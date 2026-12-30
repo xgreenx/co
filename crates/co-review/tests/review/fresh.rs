@@ -51,6 +51,7 @@ use co_review::{
         Tells,
     },
     next_piece::PieceAsk::Ended,
+    pr_row::RowOfPr,
     summary::SummaryOf,
     wanted::Wanted,
 };
@@ -253,7 +254,16 @@ fn takes(row: &str) -> Taken {
         repos: Vec::new(),
         word: None,
         goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
+    }
+}
+
+/// Dev-row takes `row` in `conversation`, which it leaves for that.
+fn moves_on(row: &str, conversation: &str) -> Taken {
+    Taken {
+        leaves: Some(conversation.to_owned()),
+        ..takes(row)
     }
 }
 
@@ -297,7 +307,7 @@ fn nobody_begins_anew_whom_the_company_does_not_name() -> Outcome {
             desk.gives("dev-row", &["A"])?;
         }
         let desk = desk.later();
-        desk.write_as("dev-row", takes("B"))?;
+        desk.write_as("dev-row", moves_on("B", "c-1"))?;
         let over = desk.over(None)?.len();
         assert_eq!(over, usize::from(anew), "{role}, known: {known}");
     }
@@ -429,12 +439,13 @@ fn a_stored_conversation_is_left_at_any_row_that_it_does_not_know() -> Outcome {
             reviews: None,
         };
         let next = format!("{}/B", desk.task).parse()?;
+        let worked = BTreeMap::new();
         for (kept, expected) in [
             (Some(named("dev-row")), stored),
             (Some(named("dev-two")), other),
             (None, other),
         ] {
-            let found = fresh.begins(member, &next, writes, kept.as_ref());
+            let found = fresh.begins((member, &worked), &next, writes, kept.as_ref());
             assert_eq!(found, expected, "knows {knows}, writes: {writes}, {kept:?}");
         }
     }
@@ -544,9 +555,8 @@ fn a_conversation_that_mended_a_row_ends_at_the_next_piece() -> Outcome {
         desk.begins("dev-row", "c-2", "2026-12-17T11:02:00+00:00", true)?;
         desk.go_to(start + Duration::from_secs(180));
         desk.judges("dev-row", 12, "b")?;
-        desk.gives("dev-row", &["A"])?;
         desk.go_to(start + Duration::from_secs(240));
-        desk.write_as("dev-row", takes("B"))?;
+        desk.write_as("dev-row", moves_on("B", "c-2"))?;
         let due = desk.due(None)?;
         Ok(due
             .into_values()
@@ -589,18 +599,16 @@ fn a_conversation_that_began_with_a_piece_ends_at_the_next_one() -> Outcome {
     let mut desk = desk_at_b()?;
     desk.begins("dev-row", "c-2", "2026-12-17T11:01:00+00:00", true)?;
     assert_eq!(desk.over(None)?, [""; 0], "it goes on with B");
-    desk.gives("dev-row", &["B"])?;
     desk.go_to(after(120));
-    desk.write_as("dev-row", takes("C"))?;
+    desk.write_as("dev-row", moves_on("C", "c-2"))?;
     assert_eq!(unsummed(&desk)?, ["B"]);
 
     let mut desk = desk_at_b()?;
     desk.go_to(after(30));
     desk.co("dev-row").sum_up(desk.id(), "B", "It is built.")?;
     desk.begins("dev-row", "c-3", "2026-12-17T11:01:00+00:00", true)?;
-    desk.gives("dev-row", &["Z"])?;
     desk.go_to(after(120));
-    desk.write_as("dev-row", takes("C"))?;
+    desk.write_as("dev-row", moves_on("C", "c-3"))?;
     assert_eq!(desk.over(None)?.len(), 1);
     assert_eq!(unsummed(&desk)?, [""; 0], "it did nothing for B");
     Ok(())
@@ -616,8 +624,7 @@ fn a_next_piece_let_go_ends_no_conversation() -> Outcome {
     desk.begins("dev-row", "c-1", HEARD, false)?;
     let desk = desk.later();
     desk.write_as("dev-row", takes("A"))?;
-    desk.gives("dev-row", &["A"])?;
-    desk.write_as("dev-row", takes("B"))?;
+    desk.write_as("dev-row", moves_on("B", "c-1"))?;
     let task = &desk.task;
     assert_eq!(desk.over(None)?, [format!("took row `B` of {task}")]);
     desk.write_as("dev-row", leaves("B", None))?;
@@ -1034,11 +1041,10 @@ fn a_review_under_way_keeps_the_memory_and_the_next_conversation_hears_what_is_o
         reviews: true,
     };
     desk.judges("dev-row", 21, "a")?;
-    desk.gives("dev-two", &["Z"])?;
     let next = Taken {
         member: "local_dev-two".to_owned(),
         name: "dev-two".to_owned(),
-        ..takes("A")
+        ..moves_on("A", "c-2")
     };
     desk.write_as("dev-two", next)?;
     assert_eq!(due("dev-row")?.leaving(reading.clone()), None);
@@ -1067,5 +1073,80 @@ fn a_review_under_way_keeps_the_memory_and_the_next_conversation_hears_what_is_o
         due("dev-row")?.leaving(reading).is_some(),
         "the latest number"
     );
+    Ok(())
+}
+
+/// Break: take the second take of the next row in the old conversation for one in the empty one.
+#[test]
+fn a_next_row_taken_twice_still_begins_anew() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let free = "free (developer)";
+    desk.plan(&[("A", free, "any", "open"), ("F", free, "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    assert!(!desk.begins_anew("A")?);
+    desk.logs_end("dev-row", "A", None)?;
+    desk.ends_first()?;
+    assert!(desk.begins_anew("F")?);
+    assert_eq!(desk.over(None)?.len(), 1);
+    let again = || -> Outcome<bool> {
+        let took = desk.co("dev-row").has_taken(desk.id(), "F")?;
+        Ok(took.ok_or("it is taken")?.anew)
+    };
+    assert!(again()?, "in the old conversation");
+    desk.begins("dev-row", "c-2", LATER, true)?;
+    assert!(!again()?, "in the empty one");
+    Ok(())
+}
+
+/// The empty conversation reads how far its rows are, and goes on with one without a take; or a link takes a free row. Break:
+/// go by what the staff log says that a conversation was given alone, and the next row begins over the memory of that one.
+#[test]
+fn a_row_worked_on_without_a_take_is_known() -> Outcome {
+    let url = "https://github.com/acme/shop/pull/12";
+    for by_link in [false, true] {
+        let desk = desk(ForWhom::Every(Every::All))?;
+        let owner = match by_link {
+            true => "free (developer)",
+            false => "dev-row (took; was free (developer))",
+        };
+        desk.plan(&[
+            ("A", owner, "any", "open"),
+            ("C", "free (developer)", "any", "open"),
+        ])?;
+        let before = if by_link { "B" } else { "A" };
+        desk.write_as("dev-row", takes(before))?;
+        match by_link {
+            true => desk.write_as("dev-row", leaves(before, None))?,
+            false => {
+                desk.co("dev-row")
+                    .sum_up(desk.id(), before, "It is built.")?;
+            }
+        }
+        desk.begins("dev-row", "c-1", HEARD, true)?;
+        let desk = desk.later();
+        desk.gives_actions("dev-row", vec!["developer/review/acme/shop#21".parse()?])?;
+        desk.write_as("dev-row", linked(url))?;
+        match by_link {
+            true => {
+                let mut co = desk.co("dev-row");
+                let row = co.open_row(desk.id(), "A")?;
+                let of = co.row_of(desk.id(), &pull(url), Some(row))?;
+                assert!(matches!(of, RowOfPr::Taken(_)), "the link took no row");
+            }
+            false => {
+                let row = PrRow {
+                    url: pull(url).into(),
+                    row: "A".to_owned(),
+                    beside: Vec::new(),
+                };
+                desk.write_as("dev-row", row)?;
+            }
+        }
+        assert_eq!(desk.over(None)?, [""; 0]);
+        desk.stand(&["A"], &Next::Approve(Vec::new()))?;
+        assert!(desk.begins_anew("C")?, "by a link: {by_link}");
+        assert_eq!(desk.over(None)?.len(), 1, "by a link: {by_link}");
+    }
     Ok(())
 }

@@ -655,6 +655,7 @@ impl Company {
                 repos: Vec::new(),
                 word: None,
                 goes_on: false,
+                leaves: None,
                 said: TakeSaid::default(),
             };
             self.log(
@@ -712,6 +713,7 @@ impl Company {
             judged: Vec::new(),
             answered: Vec::new(),
             back: Vec::new(),
+            act: None,
             taken: None,
         };
         self.log(

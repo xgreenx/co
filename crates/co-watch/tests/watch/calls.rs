@@ -132,7 +132,12 @@ use co_messages::{
 use co_store::{
     Does,
     Mover,
-    roster::Change,
+    action::Action,
+    roster::{
+        Began,
+        Change,
+        Holds,
+    },
 };
 use co_watch::{
     calls::{
@@ -2267,6 +2272,49 @@ fn who_wrote_a_part_of_a_request_holds_no_review_seat_of_it() {
     assert!(seats.take(SECOND, Some(URL)).is_ok());
 }
 
+/// Breaks: call the author while another of its role is free; call it in a conversation that knows more than the review; or
+/// leave the seat to nobody where the author's conversation was begun for it.
+#[test]
+fn an_author_reads_its_own_request_while_nobody_else_is_free() {
+    let mut seats = Seats::of(READY);
+    seats.is(AUTHOR, "developer", Presence::Idle);
+    let knows = |seats: &Seats, conversation: &str, actions: &[&str]| {
+        let at: At = NOW.parse::<jiff::Timestamp>().unwrap().into();
+        let began = Began {
+            at,
+            session: AUTHOR.to_owned(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        };
+        seats.desk.roster(Change::Began(began), "began");
+        let holds = Holds {
+            at,
+            session: AUTHOR.to_owned(),
+            conversation: conversation.to_owned(),
+            actions: actions.iter().map(|one| one.parse().unwrap()).collect(),
+            begun: true,
+            given: Vec::new(),
+        };
+        seats.desk.roster(Change::Holds(holds), "holds");
+    };
+    let review = Action::review("developer", pull(URL).into()).to_string();
+    let work = format!("developer/work/{TASK}/Menu");
+    knows(&seats, "c-1", &[&work, &review]);
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.called();
+    assert!(seats.take(AUTHOR, Some(URL)).is_err(), "it knows the work");
+    knows(&seats, "c-2", &[&review]);
+    seats.is(FIRST, "developer", Presence::Idle);
+    seats.called();
+    assert!(seats.take(AUTHOR, Some(URL)).is_err(), "a peer is free");
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.called();
+    assert!(seats.take(AUTHOR, Some(URL)).is_ok());
+    seats.is(FIRST, "developer", Presence::Idle);
+    seats.called();
+    assert!(seats.take(FIRST, Some(URL)).is_err(), "it keeps the seat");
+}
+
 /// Break: read the log of the request's own task alone, in the calls or in a take.
 #[test]
 fn who_joined_a_row_of_another_task_holds_no_review_seat_of_the_request() {
@@ -2281,6 +2329,7 @@ fn who_joined_a_row_of_another_task_holds_no_review_seat_of_the_request() {
         repos: Vec::new(),
         word: None,
         goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     let joined = PrJoined {

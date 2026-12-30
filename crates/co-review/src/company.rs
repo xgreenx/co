@@ -99,6 +99,7 @@ use co_store::{
         Roster,
         RosterError,
         Session,
+        TellsConversation,
     },
     spec,
     stamp::UtcDay as _,
@@ -146,6 +147,7 @@ use crate::{
     fresh::{
         Begins,
         FreshStart,
+        TookRow,
     },
     holds::{
         HeadLints,
@@ -430,6 +432,8 @@ pub struct Company<'a, S = Store> {
     pub stages: Box<dyn TellsStages + 'a>,
     /// What moves the members' rows on beside their own work.
     pub moves: Box<dyn TellsMoves + 'a>,
+    /// Which conversation the session acts from.
+    pub conversation: Box<dyn TellsConversation + 'a>,
 }
 
 impl<'a, S> Company<'a, S> {
@@ -447,6 +451,7 @@ impl<'a, S> Company<'a, S> {
             questions: Box::new(Untold),
             stages: Box::new(Untold),
             moves: Box::new(Untold),
+            conversation: Box::new(Untold),
         }
     }
 }
@@ -1128,7 +1133,7 @@ impl Company<'_> {
                 wanted: &wanted,
                 waits: &board.waits,
                 board: Some(&board),
-                fresh: Some(&fresh),
+                fresh: Some((&fresh, &worked)),
                 asked,
             };
             co.take_in(write, task_id, &taking)
@@ -1392,16 +1397,20 @@ impl Company<'_> {
             }
         }
         let begins = match (fresh, board) {
-            (Some(fresh), Some(board)) if joins.is_none() => {
+            (Some((fresh, worked)), Some(board)) if joins.is_none() => {
                 let first = Subtask {
                     task: task_id.clone(),
                     row: rows[0].id().to_owned(),
                 };
                 let writes = board.keeps(member, &wanted.moves);
-                fresh.begins(member, &first, writes, None)
+                fresh.begins((member, &worked.rows), &first, writes, None)
             }
             _ => Begins::First,
         };
+        // The first row stands for the piece.
+        let running = roster.running.get(&member.session);
+        let running = running.filter(|_| begins == Begins::Anew);
+        let mut left = running.map(|running| running.conversation.clone());
         let mut now = task;
         for row in &rows {
             let taken = Taken {
@@ -1416,6 +1425,7 @@ impl Company<'_> {
                     .collect(),
                 word: None,
                 goes_on: begins == Begins::Beside,
+                leaves: left.take(),
                 said: TakeSaid {
                     alone: said.alone.take(),
                     because: said.because.take(),
@@ -1461,7 +1471,8 @@ impl Company<'_> {
         })
     }
 
-    /// The open row of `task_id` that `named` gives, where this session's member has it already: as a take of it alone.
+    /// The open row of `task_id` that `named` gives, where this session's member has it already: as a take of it alone, which
+    /// still begins it in an empty conversation where its first one did.
     pub fn has_taken(
         &self,
         task_id: &TaskId,
@@ -1473,13 +1484,28 @@ impl Company<'_> {
         let [row] = &store.plan(task_id.as_str())?.named(&words)[..] else {
             return Ok(None);
         };
-        let own = !row.ended() && self.its_builder(&task, row).is_ok();
-        Ok(own.then(|| Took {
+        if row.ended() || self.its_builder(&task, row).is_err() {
+            return Ok(None);
+        }
+        let roster = self.staff()?;
+        let fresh = FreshStart {
+            served: &self.config.routing.fresh_start,
+            roster: &roster,
+            reviews: None,
+        };
+        let session = &self.session.id;
+        let worked = fresh
+            .worked_in(&store.tasks()?.tasks, Some(session))
+            .remove(session);
+        let next = worked.and_then(|worked| worked.next);
+        Ok(Some(Took {
             task: Task::clone(&task),
             row: row.clone(),
             joined: Vec::new(),
             gone: Vec::new(),
-            anew: false,
+            anew: next.is_some_and(|TookRow { row: next, .. }| {
+                next.task == *task_id && next.row == row.id()
+            }),
         }))
     }
 

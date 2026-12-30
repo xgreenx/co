@@ -253,6 +253,7 @@ pub(crate) fn taken(row: &str) -> Body {
         repos: Vec::new(),
         word: None,
         goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     }
     .into()
@@ -300,6 +301,7 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         judged: Vec::new(),
         answered: Vec::new(),
         back: Vec::new(),
+        act: None,
         taken: None,
     }
 }

@@ -258,8 +258,6 @@ const RUN_ARGS: &str = "CO_DAEMON_TEST_RUN_ARGS";
 const RUN_STDIN: &str = "CO_DAEMON_TEST_RUN_STDIN";
 /// The program the co-running child starts; the suite's own where it names none.
 const RUN_PROGRAM: &str = "CO_DAEMON_TEST_RUN_PROGRAM";
-/// The conversation that a child's record names, where a test sets one.
-const RUN_CONVERSATION: &str = "CO_DAEMON_TEST_RUN_CONVERSATION";
 /// The file that takes the errors of a co run, in place of a pipe.
 const RUN_ERRORS: &str = "CO_DAEMON_TEST_RUN_ERRORS";
 /// The line a co-running child prints before what the co binary did.
@@ -367,8 +365,6 @@ impl Ran {
 struct Record {
     pid: i32,
     proc_start: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    session_id: Option<String>,
 }
 
 /// The refusal of the commit a daemon over `tasks` would start its log from.
@@ -841,7 +837,6 @@ impl Asker {
         let record = serde_json::to_vec(&Record {
             pid: pid.0,
             proc_start: own.start().started,
-            session_id: env::var(RUN_CONVERSATION).ok(),
         })
         .unwrap_or_else(|e| panic!("{e}"));
         fs::write(records.join(format!("{}.json", pid.0)), record)
@@ -2997,6 +2992,7 @@ impl Lab {
             repos: Vec::new(),
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         };
         store.append(
@@ -3077,6 +3073,7 @@ fn an_action_tells_its_conversation_and_how_long_the_cache_holds_it()
         session: "local_peer".to_owned(),
         conversation: LAST.to_owned(),
         actions: vec![menu.parse()?],
+        begun: false,
         given: Vec::new(),
     }))?;
     lab.reads_plans()?;
@@ -3093,9 +3090,10 @@ fn an_action_tells_its_conversation_and_how_long_the_cache_holds_it()
         "{}",
         named.out
     );
+    // Beside a copy of the store the environment names the conversation.
     let own = Ran::of(
         lab.co("local_peer", "", &["action"])
-            .env(RUN_CONVERSATION, LAST),
+            .env("CLAUDE_CODE_SESSION_ID", LAST),
     );
     assert_eq!(own.out, named.out, "{:?} {}", own.code, own.err);
     let all = lab.run(&["action", "--all"]);

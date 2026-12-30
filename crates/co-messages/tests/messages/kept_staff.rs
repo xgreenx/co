@@ -227,6 +227,7 @@ impl Logs {
             repos: vec![repo.into()],
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         };
         self.event(task, taken.into());

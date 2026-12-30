@@ -3,7 +3,10 @@
 //! leads write first how far they came with their rows.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     iter,
     sync::Arc,
@@ -27,10 +30,7 @@ use co_messages::messages::{
 };
 use co_store::{
     Row,
-    action::{
-        Act,
-        Action,
-    },
+    action::Act,
     order::Subtask,
     raised::TellsQuestions,
     roster::{
@@ -92,28 +92,6 @@ impl fmt::Display for TookRow {
     }
 }
 
-/// What the conversation that a member runs was given.
-#[derive(Clone, Copy, Debug)]
-struct Knows<'r> {
-    /// The actions.
-    actions: &'r [Action],
-    /// Since when it knows one; none while it knows none.
-    since: Option<At>,
-}
-
-impl Knows<'_> {
-    fn row(&self, row: &Subtask) -> bool {
-        self.actions
-            .iter()
-            .any(|action| matches!(&action.act, Act::Work(known) if known == row))
-    }
-
-    /// Whether a take of `row` at `at` left it for an empty one: it knew something by then, and was not given the row.
-    fn is_left_for(&self, row: &Subtask, at: At) -> bool {
-        self.since.is_some_and(|since| since <= at) && !self.row(row)
-    }
-}
-
 /// What a member did for rows in its conversation.
 #[derive(Debug, Default)]
 pub(crate) struct WorkedOn {
@@ -124,12 +102,12 @@ pub(crate) struct WorkedOn {
 }
 
 impl WorkedOn {
-    /// What `events` tell, a member's own with their tasks, the oldest first, after its conversation, which `knows` that,
-    /// began with the rows `began`.
+    /// What `events` tell, a member's own with their tasks, the oldest first, after its `conversation` began with the rows
+    /// `began`.
     fn of(
         began: BTreeMap<Subtask, At>,
         events: &[(&Task, &Event)],
-        knows: &Knows<'_>,
+        conversation: Option<&str>,
     ) -> WorkedOn {
         let mut worked = WorkedOn {
             rows: began,
@@ -146,11 +124,7 @@ impl WorkedOn {
             let rows: Vec<String> = match &event.body {
                 Body::Taken(taken) => {
                     let row = named(&taken.row);
-                    // Whom the owner's word puts on a row is asked nothing of the one before it.
-                    let next = taken.said.joins.is_none()
-                        && taken.word.is_none()
-                        && !taken.goes_on;
-                    if next && knows.is_left_for(&row, event.at) {
+                    if taken.leaves.is_some() && taken.leaves.as_deref() == conversation {
                         worked.next = Some(TookRow { row, at: event.at });
                         continue;
                     }
@@ -511,8 +485,7 @@ impl Due {
             Over::Took(_) => {
                 "which begins in an empty conversation: do nothing for it in this one"
             }
-            Over::Reviews(_) => "so your next review begins in an empty conversation",
-            Over::Rested(_) | Over::Long(_) => {
+            Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
                 "so your next work begins in an empty conversation"
             }
         };
@@ -661,39 +634,42 @@ impl FreshStart<'_> {
         since.collect()
     }
 
-    /// What the conversation that `session` runs was given.
-    fn knows(&self, session: &str) -> Knows<'_> {
-        let running = self.roster.running.get(session);
-        let conversation = running.map(|running| running.conversation.as_str());
-        Knows {
-            actions: conversation
-                .map(|one| self.roster.known_to(session, one))
-                .unwrap_or_default(),
-            since: conversation.and_then(|one| self.roster.knows_since(session, one)),
-        }
+    /// The conversation that `session` runs.
+    fn running(&self, session: &str) -> Option<&str> {
+        let running = self.roster.running.get(session)?;
+        Some(&running.conversation)
     }
 
-    /// Where `member` begins `row` as it takes that: a row that its conversation does not know in another one, so that no row
-    /// is worked on over the memory of another. The conversations of those whom `kept` names are stored and come back with
-    /// their rows. Any other would be lost, so it goes on where it knows reviews alone, and while its member `writes` a row.
+    /// Where `member`, which worked on the rows of `worked` in its conversation, begins `row` as it takes that: a row that its conversation
+    /// does not know in another one, so that no row is worked on over the memory of another. It knows what it was given and
+    /// what its member wrote something for. The conversations of those whom `kept` names are stored and come back with their
+    /// rows. Any other would be lost, so it goes on where it knows reviews alone, and while its member `writes` a row.
     pub fn begins(
         &self,
-        member: &Member,
+        (member, worked): (&Member, &BTreeMap<Subtask, At>),
         row: &Subtask,
         writes: bool,
         kept: Option<&ForWhom>,
     ) -> Begins {
-        let knows = self.knows(&member.session);
-        if knows.actions.is_empty() || !self.since().contains_key(&*member.session) {
+        let session = &*member.session;
+        let given = self
+            .running(session)
+            .map(|conversation| self.roster.known_to(session, conversation));
+        let given = given.unwrap_or_default();
+        let is_new = given.is_empty() && worked.is_empty();
+        if is_new || !self.since().contains_key(session) {
             return Begins::First;
         }
-        if knows.row(row) {
+        let rows = given.iter().filter_map(|action| match &action.act {
+            Act::Work(row) => Some(row),
+            _ => None,
+        });
+        let rows: BTreeSet<&Subtask> = rows.chain(worked.keys()).collect();
+        if rows.contains(row) {
             return Begins::Beside;
         }
         let is_kept = kept.is_some_and(|kept| kept.serves(&member.name, &member.role));
-        let mut acts = knows.actions.iter().map(|action| &action.act);
-        let knows_rows = acts.any(|act| matches!(act, Act::Work(_)));
-        match is_kept || (knows_rows && !writes) {
+        match is_kept || (!rows.is_empty() && !writes) {
             true => Begins::Anew,
             false => Begins::Beside,
         }
@@ -749,8 +725,8 @@ impl FreshStart<'_> {
             events.reverse();
             events.sort_by_key(|(_, event)| event.at);
             let began = WorkedOn::began_with(tasks, session, since);
-            let knows = self.knows(session);
-            (session.to_owned(), WorkedOn::of(began, &events, &knows))
+            let worked = WorkedOn::of(began, &events, self.running(session));
+            (session.to_owned(), worked)
         });
         worked.collect()
     }

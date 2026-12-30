@@ -231,6 +231,7 @@ impl Epic {
             repos: Vec::new(),
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         };
         let taken = self
@@ -757,6 +758,7 @@ fn a_change_that_another_member_took_in_leaves_nothing_to_write() {
             repos: Vec::new(),
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         };
         let row = PrRow {
@@ -813,6 +815,7 @@ fn a_change_that_another_task_s_request_took_in_leaves_nothing_to_write() {
         repos: Vec::new(),
         word: None,
         goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     let joined = PrJoined {

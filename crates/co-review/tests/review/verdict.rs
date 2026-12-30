@@ -53,6 +53,7 @@ use co_core::{
     Taken,
     Trigger,
     Verdict,
+    VerdictAct,
 };
 use co_fixtures::{
     Prepared,
@@ -114,9 +115,11 @@ use co_review::{
 use co_store::{
     log::LogRow as _,
     roster::{
+        Began,
         CLAUDE,
         Change,
         FOLDER,
+        Holds,
         Session,
     },
     store::StoreError,
@@ -128,6 +131,7 @@ use co_store::{
         Of,
         Task,
         Tasks,
+        Voice,
     },
 };
 
@@ -158,6 +162,7 @@ use crate::{
         LATER,
         Outcome,
         Refused,
+        Runs,
         Tree,
         member,
         token,
@@ -274,6 +279,7 @@ impl Bench {
             config: &self.config,
             build: &self.build,
             store: self.folder.store(),
+            conversation: Box::new(Runs::logged(session.id.clone())),
             session,
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
@@ -420,6 +426,7 @@ impl Bench {
             repos: vec![REPO.to_owned()],
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         };
         let joined = PrJoined {
@@ -439,7 +446,10 @@ impl Bench {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let Ok(ballots) = turns.ballots(&subject(URL), Some(&commit_id(sha)), None);
-        Ok(ballots.get(&(member, role)).map(|v| v.decision))
+        let given = ballots.iter();
+        let mut given = given.filter(|((voice, _), _)| voice.member == member);
+        let of_role = given.find(|((_, position), _)| *position == role);
+        Ok(of_role.map(|(_, verdict)| verdict.decision))
     }
 }
 
@@ -501,6 +511,7 @@ fn who_took_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
             repos: vec![REPO.to_owned()],
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         })
     };
@@ -544,6 +555,113 @@ fn who_took_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
     Ok(())
 }
 
+/// Breaks: record what an author says from the conversation of its work as a review, or its review as its self-review; let a
+/// self-review judge what the review found; count the review where the author goes back to its
+/// work; or go by the staff log where the command runs in another conversation.
+#[test]
+fn an_author_works_reviews_apart_and_goes_back_to_its_work() -> Outcome {
+    let bench = Bench::seated(&["developer"])?;
+    bench.limits("")?;
+    let author = "local_developer";
+    bench.hire(author, "dev-1", "developer", CLAUDE)?;
+    let runs = |conversation: &str, actions: &[&str]| -> Outcome {
+        let at = "2026-12-17T10:00:00+00:00".parse()?;
+        let began = Change::Began(Began {
+            at,
+            session: author.to_owned(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        });
+        let actions = actions.iter().map(|action| action.parse());
+        let holds = Change::Holds(Holds {
+            at,
+            session: author.to_owned(),
+            conversation: conversation.to_owned(),
+            actions: actions.collect::<Result<_, _>>()?,
+            begun: true,
+            given: Vec::new(),
+        });
+        for change in [began, holds] {
+            let line = change.line()?;
+            let store = bench.folder.store();
+            store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
+        }
+        Ok(())
+    };
+    let gives = |doc: &Doc<'_>| -> Outcome<Verdict> {
+        let typed = bench.typed(doc)?;
+        let asked = Judgment {
+            typed: Some(&typed),
+            ..bench.ask()
+        };
+        let task = bench.verdict("developer", asked)?;
+        Ok(task.on_pr().pop().ok_or("no verdict")?)
+    };
+    let missing = || -> Outcome<Option<Decision>> {
+        let task = bench.load()?;
+        let mut carry = NoCarry;
+        let Ok(reviews) = task.turns(&mut carry).reviews(&pull(URL), Some(&AT_HEAD));
+        Ok(reviews.get("developer").map(|given| given.decision))
+    };
+    let work = format!("developer/work/{}/Menu", bench.task);
+    let review = "developer/review/ada/company#9";
+
+    runs("c-work", &[&work])?;
+    let own = gives(&Doc::of("approve", &[]))?;
+    assert_eq!(own.act, Some(VerdictAct::Work));
+    assert_eq!(missing()?, None, "a self-review fills no seat");
+    let early = bench
+        .co("developer")
+        .too_early(bench.task.as_str(), &pull(URL), None)?;
+    assert!(early.is_none(), "the work is reviewed before it is ready");
+
+    runs("c-review", &[review])?;
+    let early = bench
+        .co("developer")
+        .too_early(bench.task.as_str(), &pull(URL), None)?;
+    assert!(early.is_some(), "a draft waits as for any peer");
+    let changes = gives(&Doc::of("changes", &[KEPT]))?;
+    assert_eq!(
+        (changes.act, changes.beside),
+        (Some(VerdictAct::Review), None)
+    );
+    assert_eq!(missing()?, Some(Decision::Changes));
+
+    runs("c-work", &[&work])?;
+    let task = bench.load()?;
+    assert_eq!(task.faults_to_answer(&pull(URL)).len(), 1);
+    let judges = gives(&Doc::of("approve", &[]).after(&[FIXED]));
+    assert!(
+        judges.is_err(),
+        "the work does not end what the review found"
+    );
+    assert_eq!(missing()?, Some(Decision::Changes));
+
+    runs("c-review", &[review])?;
+    gives(&Doc::of("approve", &[]).after(&[FIXED]))?;
+    assert_eq!(missing()?, Some(Decision::Approve));
+
+    // Nobody wrote down that the chat went back to its work.
+    let live = bench.live(&AT_HEAD);
+    let typed = bench.typed(&Doc::of("approve", &[]))?;
+    let runs = Runs(Session {
+        id: author.to_owned(),
+        claude: Some("c-work".to_owned()),
+    });
+    let mut co = Company {
+        conversation: Box::new(runs),
+        ..bench.co("developer")
+    };
+    let task = co.verdict(&Judgment {
+        live: live.as_ref(),
+        typed: Some(&typed),
+        ..bench.ask()
+    })?;
+    let given = task.on_pr().pop().ok_or("no verdict")?;
+    assert_eq!(given.act, Some(VerdictAct::Work));
+    Ok(())
+}
+
 /// Breaks, each in turn: forget who took a row once they let go of it, and their approve fills the developer's seat for
 /// their own code; take the session that wrote the line for them, where `co` gave the row back; or count a row that they
 /// took after the merge.
@@ -560,6 +678,7 @@ fn who_let_go_of_a_row_that_the_request_carries_fills_no_review_seat() -> Outcom
             repos: vec![REPO.to_owned()],
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         })
     };
@@ -950,7 +1069,7 @@ fn a_finding_is_left_as_it_is_by_a_decision_that_reaches_the_request() -> Outcom
     assert!(task.open_findings(&pull(URL)).is_empty());
     let ended = task.verdicts_of(
         &pull(URL),
-        "local_security-auditor",
+        Voice::review("local_security-auditor"),
         &"security-auditor".into(),
     );
     let became = ended.last().map(|last| last.judged[0].became.clone());
@@ -1007,6 +1126,7 @@ fn the_files_at_the_last_verdict_say_whether_a_merge_ends_the_row() -> Outcome {
             repos: Vec::new(),
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         };
         let of_row = PrRow {

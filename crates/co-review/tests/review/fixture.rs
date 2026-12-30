@@ -113,6 +113,7 @@ use co_review::{
 use co_store::{
     Next,
     Stood,
+    action::Action,
     log::LogRow as _,
     order::Subtask,
     raised::{
@@ -124,10 +125,13 @@ use co_store::{
         TellsQuestions,
     },
     roster::{
+        self,
+        Began,
         Change,
         FOLDER,
         Roster,
         Session,
+        TellsConversation,
     },
     store::{
         Store,
@@ -169,6 +173,24 @@ const LONG_AGO: &str = "2026-12-17T09:00:00+00:00";
 
 /// An hour after a desk opens.
 pub(crate) const LATER: &str = "2026-12-17T11:00:00+00:00";
+
+/// The conversation of a session: the one it names, else the one that the staff log says it runs.
+pub(crate) struct Runs(pub(crate) Session);
+
+impl Runs {
+    /// The conversation that the staff log says the session `id` runs.
+    pub(crate) fn logged(id: String) -> Runs {
+        Runs(Session { id, claude: None })
+    }
+}
+
+impl TellsConversation for Runs {
+    fn conversation(&self, roster: &Roster) -> Option<String> {
+        let Runs(session) = self;
+        let logged = || Some(roster.running.get(&session.id)?.conversation.clone());
+        session.claude.clone().or_else(logged)
+    }
+}
 
 /// A clock stopped at a moment.
 struct Later(Timestamp);
@@ -647,7 +669,7 @@ impl Desk {
         self
     }
 
-    /// The same desk where `served` begin an empty conversation once a row of theirs has ended.
+    /// The same desk where `served` begin an empty conversation for a row that theirs does not know.
     pub(crate) fn starting_fresh(mut self, served: ForWhom) -> Desk {
         self.config.routing.fresh_start = served;
         self
@@ -859,6 +881,31 @@ impl Desk {
         Ok(())
     }
 
+    /// The chat of `key` runs a new conversation, which the daemon began for the review of `pr` in `role`.
+    pub(crate) fn begins_review(
+        &self,
+        key: &str,
+        role: &str,
+        pr: &PullRequestRef,
+    ) -> Outcome {
+        let at = "2026-12-17T10:00:00+00:00".parse::<At>()?;
+        let (session, conversation) = (format!("local_{key}"), "c-review".to_owned());
+        self.staff(Change::Began(Began {
+            at,
+            session: session.clone(),
+            conversation: conversation.clone(),
+            empty: true,
+        }))?;
+        self.staff(Change::Holds(roster::Holds {
+            at,
+            session,
+            conversation,
+            actions: vec![Action::review(role, pr.clone().into())],
+            begun: true,
+            given: Vec::new(),
+        }))
+    }
+
     /// From now on a run of the member `key` goes on for `row` of the task, or for the task alone.
     pub(crate) fn runs_for(&self, key: &str, row: Option<&str>) -> Outcome {
         let runs = [(self.task.parse()?, row.map(str::to_owned))].into();
@@ -933,6 +980,7 @@ impl Desk {
             questions: Box::new(&self.questions),
             stages: Box::new(&self.stages),
             moves: Box::new(&self.moves),
+            conversation: Box::new(Runs::logged(member(key).id)),
         }
     }
 

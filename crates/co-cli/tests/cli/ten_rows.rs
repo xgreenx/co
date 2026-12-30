@@ -195,18 +195,13 @@ struct Case {
 
 impl Case {
     fn new() -> Case {
-        Case::starting("[]")
-    }
-
-    /// The same, where the members that `fresh` names begin an empty conversation once a row of theirs has ended.
-    fn starting(fresh: &str) -> Case {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         let home = short_home();
         git(folder.suite().root(), &["init", "-q", "-b", "tasks"]);
         fs::write(folder.root().join(".git"), "gitdir: ../.git\n")
             .expect("the store's link to its repository");
-        let build = naming(&folder.suite().root().join("build"), fresh);
+        let build = naming(&folder.suite().root().join("build"));
         let daemon = Daemon::at(
             &build,
             Home::at(home.path()),
@@ -518,8 +513,8 @@ pub(crate) fn link_sample(at: &Path) {
     }
 }
 
-/// The sample's settings in the new folder `at`, with a next piece named to every member; those that `fresh` names start anew.
-fn naming(at: &Path, fresh: &str) -> Build {
+/// The sample's settings in the new folder `at`, with a next piece named to every member, of whom none starts anew.
+fn naming(at: &Path) -> Build {
     link_sample(at);
     let routing = at.join("routing.toml");
     let table = fs::read_to_string(&routing).expect("the routing table");
@@ -527,11 +522,7 @@ fn naming(at: &Path, fresh: &str) -> Build {
     let table = table.replacen("next_piece = []", "next_piece = \"all\"", 1);
     fs::write(
         &routing,
-        table.replacen(
-            "fresh_start = [\"dev-2\"]",
-            &format!("fresh_start = {fresh}"),
-            1,
-        ),
+        table.replacen("fresh_start = [\"dev-2\"]", "fresh_start = []", 1),
     )
     .expect("a routing table");
     Build::at(at)

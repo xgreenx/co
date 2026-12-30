@@ -170,6 +170,7 @@ impl Way {
             session: SESSION.to_owned(),
             conversation: FIRST.to_owned(),
             actions,
+            begun: false,
             given: Vec::new(),
         }))
     }
@@ -210,6 +211,12 @@ fn what_comes_back_finds_the_conversation_that_knows_it() -> Outcome {
 
     let page = way.takes(FIRST, "Page")?;
     assert!(page.contains(ANEW), "{page}");
+    let again = way.takes(FIRST, "Page")?;
+    assert_eq!(
+        known(FIRST)?,
+        first,
+        "taken again before the empty one: {again}"
+    );
     way.begins(SECOND, Timestamp::now())?;
     let page = way.takes(SECOND, "Page")?;
     assert!(!page.contains(ANEW), "{page}");

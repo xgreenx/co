@@ -269,7 +269,7 @@ pub struct Company {
     pub kept: Arc<KeptStaff>,
     /// What each member never takes.
     pub limits: StaffLimits,
-    /// Whose sessions begin an empty conversation once a row of their own has ended.
+    /// Whose sessions begin an empty conversation for a row that the present one does not know.
     pub fresh_start: ForWhom,
     /// For whom reviews end one too, and how many.
     pub fresh_reviews: Option<FreshReviews>,

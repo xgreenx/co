@@ -30,7 +30,6 @@ use co_messages::messages::record::{
     Wake,
 };
 use co_review::{
-    self,
     at_work::{
         AtRest,
         SENT_BACK,

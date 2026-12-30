@@ -5057,6 +5057,7 @@ impl Built {
             repos: vec![REPO.to_owned()],
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         }));
         folder.link(&task.id, &pr(12));

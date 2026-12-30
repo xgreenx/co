@@ -13,6 +13,7 @@ use co_core::{
     RoleKey,
     Sha,
     TaskId,
+    VerdictAct,
 };
 use co_github::{
     FileDiff,
@@ -192,6 +193,8 @@ pub(crate) struct Open {
 pub(crate) struct Asker {
     task: Task,
     pub(crate) role: RoleKey,
+    /// The act that its verdict names.
+    pub(crate) act: Option<VerdictAct>,
     /// The scopes the change is in.
     scopes: Vec<InScope>,
 }
@@ -502,7 +505,7 @@ impl Company<'_, Store> {
         };
         let parts = [
             self.weighed_own(&mut texts, asked, questions, &asker)?,
-            self.weighed_sides(&mut texts, asked, questions, &asker.role)?,
+            self.weighed_sides(&mut texts, asked, questions, &asker)?,
             self.weighed_traces(&mut texts, asked, questions, &asker.role)?,
         ];
         let (mut said, mut rows, mut open) = (String::new(), Vec::new(), Vec::new());
@@ -614,7 +617,7 @@ impl Company<'_, Store> {
             ))
             .into());
         }
-        if reviewer.task.self_reviewer(pr) == Some(&reviewer.member) {
+        if reviewer.is_author(pr) {
             return Ok(None);
         }
         self.ask(texts, questions, Sides::Unread)?;
@@ -629,6 +632,7 @@ impl Company<'_, Store> {
         Ok(Some(Asker {
             task: reviewer.task,
             role: reviewer.role,
+            act: reviewer.act,
             scopes,
         }))
     }
