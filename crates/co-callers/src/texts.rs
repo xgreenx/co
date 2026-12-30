@@ -27,7 +27,7 @@ const GIT: Duration = Duration::from_secs(60);
 
 /// The most bytes of text that one reader holds of a commit. Git gives a file once for each path that names it, so a small
 /// commit may name a lot.
-pub(crate) const MOST_TEXT: u64 = 64 << 20;
+pub const MOST_TEXT: u64 = 64 << 20;
 
 /// The most bytes that the paths of a commit may take, or what else git lists of it.
 pub(crate) const MOST_PATHS: u64 = 16 << 20;

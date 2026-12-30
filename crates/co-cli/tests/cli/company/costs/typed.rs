@@ -104,11 +104,6 @@ const STAMPS_TWICE: Grows = grows(
     2,
     "breach: the time of each task's log is asked for twice in one command",
 );
-const WORKED: Grows = grows(
-    What::Looks,
-    0,
-    "where nobody wrote down what the conversation was given, what its member did in it tells whether the row goes on there",
-);
 const ASKED_OF_GITHUB: Grows = grows(
     What::Calls,
     0,
@@ -210,7 +205,7 @@ pub(super) const TYPED: &[Typed] = &[
     )]),
     typed("developer", "take $TASK Bar")
         .may(&[PLANS, STAMPS])
-        .then(&[NAMED, WORKED]),
+        .then(&[NAMED]),
     // It ends with 1: the row builds no point of the owner.
     typed("developer", "point $TASK Bar 'P-0001.1=as asked' || [ $? = 1 ]").may(&[NAMED]),
     typed(
@@ -327,7 +322,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "github"),
     typed("developer", "take T-0003 Bar")
         .may(&[PLANS, STAMPS])
-        .then(&[NAMED, WORKED]),
+        .then(&[NAMED]),
     typed("developer", "summary T-0003 Bar --body-file -")
         .given("The bar is built.")
         .may(&[NAMED]),

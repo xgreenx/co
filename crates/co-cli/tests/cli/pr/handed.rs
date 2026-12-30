@@ -50,11 +50,13 @@ use co_core::{
     daemon::StoreId,
 };
 use co_fixtures::{
+    github::Repo as _,
     store::git,
     tasks::{
         REPO,
         pull,
         session,
+        takes,
     },
 };
 use co_messages::{
@@ -484,6 +486,48 @@ fn an_author_hands_no_work_in_from_its_review() -> Result<(), Box<dyn Error>> {
     let hand = case.co("developer", &words, &checkout.path());
     assert_eq!(hand.code, Some(0), "{}{}", hand.out, hand.err);
     assert!(hand.out.contains(" is the form of "), "{}", hand.out);
+    Ok(())
+}
+
+/// Break: ask only for the rows that a command names, and one that names none links its change to a row of another chat.
+#[test]
+fn an_act_that_finds_its_row_itself_is_refused_in_another_chat()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    case.folder
+        .append(&case.task, &member, takes("Lock"), None)?;
+    *case.strange.lock().expect("the row") = Some("Lock".to_owned());
+    let checkout = Checkout::on("main");
+    checkout.commit("a.txt", "one\n");
+    let at = checkout.path();
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    at.holds_origins("main", "main");
+    let head = checkout.commit("b.txt", "two\n");
+    case.gh(&head, &"b".repeat(40));
+    case.tells_of_a_draft()?;
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n")?;
+    let said = said.display().to_string();
+    for words in [
+        &["pr", "link", &case.task, NEW][..],
+        &["change", "open", &case.task, "--body-file", &said],
+        &["pr", "hand", NEW],
+    ] {
+        let before = case.task();
+        let ran = case.co("developer", words, &at);
+        assert_eq!(ran.code, Some(1), "{words:?}: {}", ran.out);
+        let take = format!("`co take {} Lock`", case.task);
+        assert!(ran.err.contains(&take), "{words:?}: {}", ran.err);
+        let after = case.task();
+        assert_eq!(after.prs, before.prs, "{words:?}");
+    }
     Ok(())
 }
 

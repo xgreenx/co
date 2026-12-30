@@ -27,6 +27,8 @@ use co_messages::queue::QueueCheck;
 use co_review::{
     change::Checkout,
     opened::Branch,
+    own_piece::ActOn,
+    pr_row::OpenRow,
 };
 use co_store::task::{
     Tasks as _,
@@ -75,6 +77,10 @@ impl Command for OpenArgs {
         Some(About::requests([]).rows(&self.row).within(&self.id))
     }
 
+    fn acts_on(&self) -> Option<ActOn> {
+        Some(ActOn::work().rows(&self.id, &self.row))
+    }
+
     fn run(
         self,
         ctx: &mut Context<'_>,
@@ -98,6 +104,9 @@ impl Command for OpenArgs {
             .opened_on(&branch.repo, &branch.name)
             .map(|opened| ChangeName::from(opened.change));
         let rows = co.rows_answered(&id, standing.as_ref(), rows, &points)?;
+        if row.is_empty() {
+            place.in_chat_of((&id, rows.iter().map(OpenRow::id)), standing)?;
+        }
         let opened = co.open_change(&id, &branch, &text)?;
         let name = ChangeName::from(opened.change);
         let mut post = Post {

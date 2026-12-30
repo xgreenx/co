@@ -87,6 +87,7 @@ mod handing;
 pub mod happened;
 mod landing;
 pub mod main_head;
+mod own_chat;
 pub mod piped;
 pub mod provenance;
 mod row_runs;
@@ -227,6 +228,7 @@ use co_messages::{
         QueueCheck,
     },
 };
+use co_review::own_piece::ActOn;
 use co_run::Lanes;
 use co_staff::profile::Profile;
 use co_store::{
@@ -295,6 +297,12 @@ pub trait Command: Sized {
         None
     }
 
+    /// What this command does for a piece of its caller's work, which it does from the chat of that piece alone; none for one
+    /// that any chat may run.
+    fn acts_on(&self) -> Option<ActOn> {
+        None
+    }
+
     /// Runs the command, to the exit code it ends with. `checked` is [`Context::run`]'s proof that the caller's queue
     /// allows this command at the level it declares.
     fn run(
@@ -315,6 +323,10 @@ impl<C: Command> Command for Box<C> {
 
     fn about(&self) -> Option<About> {
         (**self).about()
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        (**self).acts_on()
     }
 
     fn run(
@@ -1049,6 +1061,13 @@ impl Command for Area {
         match self {
             Area::Company(args) => args.about(),
             Area::Ledger(args) => args.about(),
+            _ => None,
+        }
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        match self {
+            Area::Company(args) => args.acts_on(),
             _ => None,
         }
     }

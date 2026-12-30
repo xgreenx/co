@@ -181,6 +181,12 @@ use co_review::{
         FilesRoute,
         MergeRequest,
     },
+    own_piece::{
+        ActOn,
+        Piece,
+        Strange,
+        StrangeRoute,
+    },
     state::{
         Brief,
         BriefsRoute,
@@ -331,6 +337,8 @@ pub(crate) struct Case {
     moves: Arc<AtomicBool>,
     /// How the daemon tells that requests stand.
     briefs: Arc<Mutex<Vec<Brief>>>,
+    /// The row that the member's chat does not work on.
+    strange: Arc<Mutex<Option<String>>>,
 }
 
 /// The id of the message that the stand-in daemon took after `at` others.
@@ -387,6 +395,7 @@ impl Case {
             hands: Arc::default(),
             moves: Arc::default(),
             briefs: Arc::default(),
+            strange: Arc::default(),
         }
     }
 
@@ -409,6 +418,7 @@ impl Case {
         let gh = self.tools.path().join("gh");
         let put = Arc::clone(&self.put);
         let briefs = Arc::clone(&self.briefs);
+        let strange = Arc::clone(&self.strange);
         stand_in.serve(move |asked: Request<Box<RawValue>>| {
             if asked.route == ChangeRoute::NAME {
                 let change = serde_json::from_str(asked.ask.get()).expect("a change");
@@ -422,6 +432,17 @@ impl Case {
             }
             if asked.route == BriefsRoute::NAME {
                 return Answer::of(&*briefs.lock().expect("the briefs"));
+            }
+            if asked.route == StrangeRoute::NAME {
+                let on: ActOn = serde_json::from_str(asked.ask.get()).expect("an act");
+                let other = strange.lock().expect("the row");
+                let mut rows = on.rows.into_iter();
+                let to = rows.find(|row| Some(&row.row) == other.as_ref());
+                return Answer::of(&to.map(|row| Strange {
+                    to: Piece::Row(row),
+                    does: on.does,
+                    stays: None,
+                }));
             }
             if asked.route == StandsRoute::NAME {
                 return Answer::of(&None::<String>);
