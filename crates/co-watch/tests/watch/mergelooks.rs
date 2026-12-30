@@ -771,7 +771,7 @@ fn a_merge_beside_it_has_the_duty_judge_only_what_that_can_change() {
         (Mover::Author(Does::Finish), false),
         (Mover::Author(Does::Answer), false),
         (Mover::Author(Does::Review), false),
-        (Mover::Author(Does::HandIn), false),
+        (Mover::Author(Does::HandIn), true),
         (Mover::Author(Does::Solve), true),
         (Mover::Author(Does::Mend), true),
         (Mover::Reviewers(Vec::new()), true),

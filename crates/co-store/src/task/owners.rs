@@ -404,8 +404,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             {
                 held.push(format!("{pr} waits on its outside author"));
             }
-            Some(Mover::Author(_)) => {
-                found.push(Found::new(&developer, "its author", Some(pr)))
+            Some(Mover::Author(does)) => {
+                found.push(Found::new(&developer, does.to_string(), Some(pr)))
             }
             None if outside => {
                 held.push(format!("{pr} waits on its outside author's merge"))

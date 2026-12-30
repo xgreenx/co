@@ -1582,14 +1582,18 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let entries = task.thread(&pr.subject());
         let Some(last) = entries.last() else {
             let linked = task.events.iter().find(|e| task.brings(&e.body, pr));
-            return Ok(linked
-                .map(|linked| Turn::new(Some(Asks::Own), linked.at, None, &[author])));
+            let asks = match task.starts_with_its_author(pr) {
+                true => Asks::Own,
+                false => Asks::Missing(Vec::new()),
+            };
+            return Ok(
+                linked.map(|linked| Turn::new(Some(asks), linked.at, None, &[author]))
+            );
         };
         let (at, sha) = (last.event.at, task.head_of(&pr.subject(), &entries));
         if task.starts_with_its_author(pr) && self.own(pr, sha)?.is_none() {
             return Ok(Some(Turn::new(Some(Asks::Own), at, sha, &[author])));
         }
-        let asks = self.asks(pr, sha)?;
         let ballots = self.reviews(pr, sha)?;
         let cast = Cast(ballots.values().copied().collect());
         let required = task.required_at(&pr.subject(), &entries, sha);
@@ -1599,16 +1603,12 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let lead = match ballots.get(judge).copied() {
             Some(lead) if silent.is_empty() => lead,
             None if silent.is_empty() && judge == MANAGER => {
-                if !self.objectors(pr, sha, None)?.is_empty() {
-                    return Ok(Some(
-                        Turn::new(asks, at, sha, &[author]).missing(&missing),
-                    ));
-                }
-                let unmet = (!missing.is_empty()).then(|| Asks::Missing(missing.clone()));
-                let managers: Vec<&str> = task.managers().collect();
-                return Ok(Some(
-                    Turn::new(asks.or(unmet), at, sha, &managers).missing(&missing),
-                ));
+                let notify: Vec<&str> = match self.objectors(pr, sha, None)?.is_empty() {
+                    true => task.managers().collect(),
+                    false => vec![author],
+                };
+                let asks = self.asks(pr, sha, Some(&missing))?;
+                return Ok(Some(Turn::new(asks, at, sha, &notify).missing(&missing)));
             }
             _ => {
                 let team_lead = [vec![TEAM_LEAD.to_owned()]];
@@ -1617,6 +1617,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 } else {
                     &silent
                 };
+                let asks = self.asks(pr, sha, Some(asked))?;
                 let answers = matches!(&asks, Some(Asks::Changes { silent, .. }) if silent.is_empty());
                 // The author asks standing members by role; it is named only when no task member holds a group asked,
                 // so its own entries never keep a member who sent the PR back asleep, or when every seat spoke and one
@@ -1631,12 +1632,12 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 } else {
                     notify
                 };
-                let asks = asks.unwrap_or_else(|| Asks::Missing(asked.to_vec()));
-                return Ok(Some(
-                    Turn::new(Some(asks), at, sha, &notify).missing(&missing),
-                ));
+                return Ok(Some(Turn::new(asks, at, sha, &notify).missing(&missing)));
             }
         };
+        // Without a team lead a PR may need no review but its author's.
+        let is_named = !required.is_empty() || judge == MANAGER;
+        let asks = self.asks(pr, sha, is_named.then_some(&missing))?;
         if lead.decision == Decision::Changes {
             let notify = if matches!(asks, Some(Asks::Again(_))) {
                 self.led_by(pr, sha)?
@@ -1650,14 +1651,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             return Ok(Some(Turn { decide, ..turn }));
         }
         let leads = self.led_by(pr, sha)?;
-        // Without a team lead a PR may need no review but its author's.
-        if (!required.is_empty() || judge == MANAGER) && missing.is_empty() {
-            return Ok(Some(Turn::new(None, at, sha, &leads)));
-        }
-        let asks = Asks::Missing(missing.clone());
-        Ok(Some(
-            Turn::new(Some(asks), at, sha, &leads).missing(&missing),
-        ))
+        Ok(Some(Turn::new(asks, at, sha, &leads).missing(&missing)))
     }
 
     /// Whom a PR waits on while a member objects at its head, where `lead` is the team lead's approve, and the
@@ -1724,17 +1718,24 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             .collect())
     }
 
-    /// What the review of a PR waits for at `sha` beside the approves it lacks; none where it waits for those alone.
+    /// What the review of a PR waits for at `sha`; none once every review it needs is in, as in [`Turn::asks`]. The groups
+    /// `missing` have not approved it there; where nobody named the groups that it needs, there are none, and any reviewer is
+    /// due.
     pub fn asks(
         &mut self,
         pr: &impl NamesChange,
         sha: Option<&Sha>,
+        missing: Option<&[Group]>,
     ) -> Result<Option<Asks>, C::Error> {
         let task = self.task;
         let objectors = self.objectors(pr, sha, None)?;
         if objectors.is_empty() {
-            let unread = task.starts_with_its_author(pr) && self.own(pr, sha)?.is_none();
-            return Ok(unread.then_some(Asks::Own));
+            if task.starts_with_its_author(pr) && self.own(pr, sha)?.is_none() {
+                return Ok(Some(Asks::Own));
+            }
+            let is_complete = missing.is_some_and(<[Group]>::is_empty);
+            let missing = missing.unwrap_or_default();
+            return Ok((!is_complete).then(|| Asks::Missing(missing.to_vec())));
         }
         let again = |seats: &Seats<'_>| {
             let roles: IndexSet<&str> = seats.iter().map(|(_, role)| *role).collect();
@@ -1775,7 +1776,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             .or_else(|| entries.iter().rfind(asked))
             .or(entries.last());
         let Some(first) = first.map(|entry| entry.event.at) else {
-            return Ok(None);
+            return Ok(Some(again(&objectors)));
         };
         let silent = self.unanswered(pr)?;
         Ok(Some(Asks::Changes { first, silent }))

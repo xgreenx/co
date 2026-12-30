@@ -490,7 +490,7 @@ fn a_standing_task_with_an_idle_open_pr_names_its_author() {
         .chain([(MGR, Standing {}.into()), (DEV, linked(URL, ""))]);
     Around::new()
         .owners(&task(bodies))
-        .is(&[(DEV, &format!("{URL}: its author"))], "");
+        .is(&[(DEV, &format!("{URL}: review it yourself first"))], "");
 }
 
 #[test]
@@ -521,7 +521,7 @@ fn an_open_pr_is_its_turns() {
     );
     Around::new()
         .owners(&linked_)
-        .is(&[(DEV, &format!("{URL}: its author"))], "");
+        .is(&[(DEV, &format!("{URL}: review it yourself first"))], "");
     let reviewed_ = task(steps(&[Step::Execution]).into_iter().chain(reviewed(&[])));
     let why = format!("{URL}: your verdict (security-auditor, team-lead missing)");
     Around::new().owners(&reviewed_).is(&[(AUDIT, &why)], "");
@@ -603,7 +603,7 @@ fn a_pr_waiting_on_its_author_keeps_its_owner_beside_one_waiting_on_the_owner() 
     };
     around
         .owners(&task(bodies))
-        .is(&[(DEV, &format!("{other}: its author"))], "");
+        .is(&[(DEV, &format!("{other}: review it yourself first"))], "");
 }
 
 #[test]
@@ -928,9 +928,10 @@ fn an_outside_authors_pr_rests_on_its_author_once_reviewed() {
             .into_iter()
             .chain([(DEV, linked(URL, "outsider"))])
     };
-    Around::new()
-        .owners(&task(linked_()))
-        .is(&[(DEV, &format!("{URL}: its author"))], "");
+    Around::new().owners(&task(linked_())).is(
+        &[(DEV, &format!("{URL}: ask its reviewers for a verdict"))],
+        "",
+    );
     let back = Verdict {
         required: required().into(),
         ..verdict(URL, "team-lead", Decision::Changes)
@@ -973,9 +974,10 @@ fn the_team_leads_changes_wait_for_every_seat_at_the_head() {
         ..verdict(URL, "security-auditor", Decision::Approve)
     };
     let answered = task(linked_().chain([(AUDIT, audit.into())]));
-    Around::new()
-        .owners(&answered)
-        .is(&[(DEV, &format!("{URL}: its author"))], "");
+    Around::new().owners(&answered).is(
+        &[(DEV, &format!("{URL}: make the changes that are asked for"))],
+        "",
+    );
 }
 
 /// A review-only task's PRs, by an author outside the company: with every position's approve, the lead is not rung to
@@ -1091,7 +1093,7 @@ fn a_fired_authors_pr_is_the_team_leads() {
     );
     around
         .owners(&task_)
-        .is(&[(LEAD, &format!("{URL}: its author"))], "");
+        .is(&[(LEAD, &format!("{URL}: review it yourself first"))], "");
 }
 
 fn blocker(id: &str, role: &str, what: &str, to: &str) -> Body {
