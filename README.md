@@ -201,7 +201,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`approvals.toml`](crates/co-fixtures/build/approvals.toml) | who merges and releases what, and what no stored text may hold |
 | [`app.toml`](crates/co-fixtures/build/app.toml) | the GitHub App's id, key file and installations, and the port where its webhook arrives |
 | [`aws.toml`](crates/co-fixtures/build/aws.toml) | the AWS accounts a member gets short sessions of, and what cuts each |
-| [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, what a member never takes, and the words that keep an ask with its reader |
+| [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, how long the text of a review is, what a member never takes, and the words that keep an ask with its reader |
 | [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
 | [`asks.toml`](crates/co-fixtures/build/asks.toml) | whose turn is held while a reply asks the owner something that stands on no list |
 | [`consents.toml`](crates/co-fixtures/build/consents.toml) | the lists whose new entries somebody agrees to before they merge |

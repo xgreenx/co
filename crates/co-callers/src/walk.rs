@@ -6,16 +6,22 @@ use crate::{
     Changed,
     Entry,
     Kind,
+    Named,
+    Namer,
     Place,
     Reaches,
     Step,
+    Upward,
     Way,
     change::Change,
     graph::{
         Graph,
         Names,
     },
-    index::Index,
+    index::{
+        How,
+        Index,
+    },
     texts::MOST_TEXT,
     traces::Traces,
 };
@@ -28,9 +34,12 @@ use co_core::{
 use std::{
     cmp::Reverse,
     collections::{
+        BTreeMap,
+        BTreeSet,
         BinaryHeap,
         HashMap,
         HashSet,
+        btree_map,
     },
     time::Duration,
 };
@@ -80,11 +89,20 @@ impl Index {
                 ways,
             }
         });
+        let (numbers, named): (Vec<u32>, Vec<Named>) = graph.named().unzip();
+        let mut types = TypesTold::of(graph, &named, &numbers);
+        let called = numbers.iter().zip(&named);
+        let called = called.filter(|(_, one)| !one.is_type && one.added);
+        let of_called = types.of_items(called.map(|(number, _)| *number));
+        let changed = changed.collect();
         Reaches {
             index: self.commit.clone(),
             source: self.source,
-            changed: changed.collect(),
-            named: graph.named().collect(),
+            changed,
+            named,
+            types: of_called,
+            steps: above.steps(&mut types),
+            users: above.users(),
             gaps: graph.gaps(),
         }
     }
@@ -259,6 +277,109 @@ impl<'g, 'i> Above<'g, 'i> {
             through,
             tested,
         })
+    }
+}
+
+/// The types that a text shows, each beside the first that names it.
+struct TypesTold<'g, 'i> {
+    graph: &'g Graph<'i>,
+    by: HashMap<u32, BTreeSet<u32>>,
+    told: HashSet<u32>,
+}
+
+impl<'g, 'i> TypesTold<'g, 'i> {
+    /// Those among `named`, whose `numbers` stand in the same order, are told.
+    fn of(graph: &'g Graph<'i>, named: &[Named], numbers: &[u32]) -> TypesTold<'g, 'i> {
+        let types = numbers.iter().zip(named).filter(|(_, one)| one.is_type);
+        TypesTold {
+            graph,
+            by: graph.types_by(),
+            told: types.map(|(number, _)| *number).collect(),
+        }
+    }
+
+    /// Those that `items` name and that were not told before.
+    fn of_items(&mut self, items: impl Iterator<Item = u32>) -> Vec<Named> {
+        let named = items.filter_map(|item| self.by.get(&item));
+        let named: BTreeSet<u32> = named.flatten().copied().collect();
+        let new = named.into_iter().filter(|number| self.told.insert(*number));
+        new.filter_map(|number| self.graph.beside(number)).collect()
+    }
+}
+
+impl Above<'_, '_> {
+    /// The functions above the changed ones, step by step, with the types that they name.
+    fn steps(&self, types: &mut TypesTold<'_, '_>) -> Vec<Upward> {
+        let is_code = |item: &u32| !self.graph.is_value(*item);
+        let mut nearer: Vec<u32> = self.graph.starts().filter(is_code).collect();
+        let mut met: HashSet<u32> = self.graph.starts().collect();
+        let mut steps = Vec::new();
+        loop {
+            let callers = self.over(&nearer, |names| names.how != How::Type);
+            let callers: BTreeMap<u32, Namer> = callers
+                .into_iter()
+                .filter(|(by, _)| met.insert(*by))
+                .collect();
+            if callers.is_empty() {
+                return steps;
+            }
+            nearer = callers.keys().copied().collect();
+            steps.push(Upward {
+                types: types.of_items(nearer.iter().copied()),
+                callers: Namer::sorted(callers),
+            });
+        }
+    }
+
+    /// What names a changed type or reads a changed constant.
+    fn users(&self) -> Vec<Namer> {
+        let starts: Vec<u32> = self.graph.starts().collect();
+        let (values, others): (Vec<u32>, Vec<u32>) =
+            starts.iter().partition(|item| self.graph.is_value(**item));
+        let mut users = self.over(&others, |names| names.how == How::Type);
+        for (by, more) in self.over(&values, |_| true) {
+            match users.entry(by) {
+                btree_map::Entry::Vacant(place) => {
+                    place.insert(more);
+                }
+                btree_map::Entry::Occupied(mut known) => {
+                    known.get_mut().uses.extend(more.uses)
+                }
+            }
+        }
+        users.retain(|by, _| !self.graph.is_start(*by));
+        Namer::sorted(users)
+    }
+
+    /// Who names one of `items` in a way that `counts`, each once.
+    fn over(
+        &self,
+        items: &[u32],
+        counts: impl Fn(&Names) -> bool,
+    ) -> BTreeMap<u32, Namer> {
+        let mut over: BTreeMap<u32, Namer> = BTreeMap::new();
+        for item in items {
+            for names in self.callers(*item).iter().filter(|names| counts(names)) {
+                let one = over.entry(names.by).or_insert_with(|| Namer {
+                    step: self.graph.step(names),
+                    uses: Vec::new(),
+                });
+                one.uses.push(self.graph.name(*item).to_owned());
+                if names.line < one.step.at.line {
+                    one.step = self.graph.step(names);
+                }
+            }
+        }
+        over
+    }
+}
+
+impl Namer {
+    /// `namers`, by file and line.
+    fn sorted(namers: BTreeMap<u32, Namer>) -> Vec<Namer> {
+        let mut sorted: Vec<Namer> = namers.into_values().collect();
+        sorted.sort_by(|one, other| one.step.at.cmp(&other.step.at));
+        sorted
     }
 }
 

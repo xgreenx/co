@@ -116,6 +116,9 @@ pub(crate) struct Item {
     pub(crate) last: u32,
     /// Whether it is a type or a trait, so that whoever names it may meet the change.
     pub(crate) is_type: bool,
+    /// Whether it is a constant or a variable, which is read and not called.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) is_value: bool,
     /// Whether it is a test, or serves tests alone.
     pub(crate) test: bool,
     /// What a person or a program knows it as.
