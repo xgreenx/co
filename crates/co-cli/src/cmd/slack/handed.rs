@@ -630,8 +630,8 @@ impl Handed {
     }
 
     /// Lets go of the words and the files of each of `messages`, and of each talk before a message that one of them
-    /// stands in, and has the application forget it. Nothing that rests on one is kept from now on. Of what went on, an addition goes under its own number, and under its
-    /// task's each time that comes again.
+    /// stands in, and has the application forget it. Nothing that rests on one is kept from now on. Of what went on, an
+    /// addition goes under its own number, and under its task's each time that comes again.
     pub fn forget(
         &mut self,
         messages: impl IntoIterator<Item = ChatMessage>,
