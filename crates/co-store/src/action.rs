@@ -78,8 +78,8 @@ pub enum Act {
     Agree(TaskId),
     /// The last look at what a row built, where it is live.
     Look(Subtask),
-    /// An answer that a role owes: by the first message of its thread, or by the duty that asks and what it asks about.
-    Ask(String),
+    /// The answers of a role on what the row of that name, or a subject of the task that no row has, asks of it.
+    Research(Subtask),
     /// An act that this version does not know, kept as it is written.
     Other {
         /// Its name.
@@ -153,7 +153,7 @@ impl Act {
             }
             "agree" => Act::Agree(on.parse().ok()?),
             "look" => Act::Look(on.parse().ok()?),
-            "ask" => Act::Ask(on.to_owned()),
+            "research" => Act::Research(on.parse().ok()?),
             kind => Act::Other {
                 kind: kind.to_owned(),
                 on: on.to_owned(),
@@ -174,7 +174,7 @@ impl fmt::Display for Act {
             Act::Draft { row, seat } => write!(f, "draft/{row}/{seat}"),
             Act::Agree(task) => write!(f, "agree/{task}"),
             Act::Look(row) => write!(f, "look/{row}"),
-            Act::Ask(about) => write!(f, "ask/{about}"),
+            Act::Research(on) => write!(f, "research/{on}"),
             Act::Other { kind, on } => write!(f, "{kind}/{on}"),
         }
     }
@@ -194,6 +194,14 @@ impl Action {
         Action {
             role: role.into(),
             act: Act::Review { change, seat: None },
+        }
+    }
+
+    /// The questions to `role` on `subject`: a row, or another subject of its task.
+    pub fn research(role: impl Into<RoleKey>, subject: Subtask) -> Action {
+        Action {
+            role: role.into(),
+            act: Act::Research(subject),
         }
     }
 
@@ -271,15 +279,16 @@ impl Action {
 }
 
 impl Act {
-    /// The row it is done on; none for an act on anything else.
+    /// The row it is done on, or the subject beside the rows that a research names; none for an act on anything else.
     pub fn row(&self) -> Option<&Subtask> {
         match self {
-            Act::Work(row) | Act::Draft { row, .. } | Act::Look(row) => Some(row),
-            Act::Review { .. }
-            | Act::Cover(_)
-            | Act::Agree(_)
-            | Act::Ask(_)
-            | Act::Other { .. } => None,
+            Act::Work(row)
+            | Act::Draft { row, .. }
+            | Act::Look(row)
+            | Act::Research(row) => Some(row),
+            Act::Review { .. } | Act::Cover(_) | Act::Agree(_) | Act::Other { .. } => {
+                None
+            }
         }
     }
 
@@ -291,7 +300,7 @@ impl Act {
             | Act::Draft { .. }
             | Act::Agree(_)
             | Act::Look(_)
-            | Act::Ask(_)
+            | Act::Research(_)
             | Act::Other { .. } => None,
         }
     }

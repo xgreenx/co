@@ -37,7 +37,10 @@ use co_messages::{
 };
 use co_store::action::Action;
 use co_watch::{
-    duty::Passed,
+    duty::{
+        Passed,
+        news::Bell,
+    },
     pieceasks::{
         PieceAsks,
         PieceAsksTold,
@@ -94,6 +97,7 @@ fn a_lead_hears_once_of_an_ask_that_waits_long_and_its_sender_of_the_end() {
         staff: staff.clone(),
         tasks: desk.staff.clone(),
         attendance: Rows::default(),
+        offers: Bell::hung().0,
         next: None,
     };
     let mut turn = |at: &str| -> Vec<(String, String)> {
@@ -135,6 +139,45 @@ fn a_lead_hears_once_of_an_ask_that_waits_long_and_its_sender_of_the_end() {
     });
 }
 
+/// Break: ring before the end of what is over, and a free chat gives up its place for a question that nobody waits for.
+#[test]
+fn a_free_chat_is_looked_for_only_while_the_question_is_not_over() {
+    for (standing, rings) in [(Standing::Open, true), (Standing::Over, false)] {
+        let desk = Desk::new();
+        desk.at("2026-12-17T10:00:00Z");
+        let ask = desk.room.read(Mailroom::next_id);
+        let at = "architect/research/T-0001/Menu";
+        let line = format!(
+            r#"{{"id":"{ask}","at":"2026-12-17T10:00:00+00:00","sender":"local_developer","name":"dry-developer","to":["{at}"],"address":"{at}","text":"Which base?","asks_back":true}}"#
+        );
+        let sent: Sent = serde_json::from_str(&line).expect("an ask");
+        desk.room.add(vec![Record::Sent(sent)]).expect("a send");
+        let staff_log = LogEnd {
+            file: PathBuf::from("staff/events.jsonl"),
+            end: 0,
+        };
+        desk.room.run(Runners::default(), Some(staff_log));
+        let (offers, news) = Bell::hung();
+        let mut duty = PieceAsks {
+            sends: desk.duties.sends.clone(),
+            staff: Arc::new(Stands {
+                staff: desk.staff.clone(),
+                standing: Mutex::new(standing),
+                lead: None,
+            }),
+            tasks: desk.staff.clone(),
+            attendance: Rows::default(),
+            offers,
+            next: None,
+        };
+        desk.duties.turn(&mut duty);
+        // Without the bell a wait ends at once, by a ring that came or by none.
+        drop(duty);
+        let mut news = news.taken().expect("the news");
+        assert_eq!(news.wait().is_ok(), rings, "{standing:?}");
+    }
+}
+
 /// Break: quote the words to the role, and each lead of the company reads what stays with the members of one task.
 #[test]
 fn without_a_lead_of_its_task_an_ask_that_waits_is_told_without_its_words() {
@@ -160,6 +203,7 @@ fn without_a_lead_of_its_task_an_ask_that_waits_is_told_without_its_words() {
         }),
         tasks: desk.staff.clone(),
         attendance: Rows::default(),
+        offers: Bell::hung().0,
         next: None,
     };
     desk.at("2026-12-17T10:31:00Z");
@@ -216,6 +260,7 @@ fn who_asked_hears_of_an_answer_that_waits_long_where_nobody_works() {
         }),
         tasks: desk.staff.clone(),
         attendance: Rows::default(),
+        offers: Bell::hung().0,
         next: None,
     };
     desk.at("2026-12-17T10:31:00Z");
@@ -274,6 +319,7 @@ fn who_has_a_row_and_rests_hears_once_that_something_waits_there() {
         }),
         tasks: desk.staff.clone(),
         attendance: rows.clone(),
+        offers: Bell::hung().0,
         next: None,
     };
     let mut turn = |at: &str| -> Vec<(String, String)> {

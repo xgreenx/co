@@ -39,6 +39,7 @@ use co_store::{
         Endings,
         NamedAction,
     },
+    exchanges::Exchanges,
     index::Index,
     order::Subtask,
     roster::{
@@ -48,6 +49,7 @@ use co_store::{
         Roster,
         Session,
     },
+    settings::SettingsSet,
     store::ReadStore,
     task::{
         Of,
@@ -127,6 +129,12 @@ pub trait Staff: Send + Sync {
             instead: None,
         })
     }
+
+    /// The sessions whose chats change their conversation by the settings `set`, as [`Exchanges::chats`] tells. A staff that
+    /// reads no staff log knows none.
+    fn exchanged(&self, _set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
+    }
 }
 
 impl Staff for ReadStore {
@@ -137,6 +145,11 @@ impl Staff for ReadStore {
         Ok(Reach {
             directory: Arc::new(Directory::of(listing.iter(), &roster)),
         })
+    }
+
+    fn exchanged(&self, set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        let roster = self.roster().map_err(Reach::unread)?;
+        Exchanges::chats(set, &roster).map_err(Refusal::of)
     }
 }
 
@@ -374,6 +387,10 @@ impl Staff for KeptStaff {
         Ok(Reach { directory })
     }
 
+    fn exchanged(&self, set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        Exchanges::chats(set, &self.members()?.roster).map_err(Refusal::of)
+    }
+
     /// The work on a row is in the role of whoever has it, whichever one is typed; a change stands under its one name.
     fn key(&self, typed: NamedAction) -> Result<Option<Action>, Refusal> {
         let row = match typed {
@@ -423,8 +440,9 @@ impl Staff for KeptStaff {
             | Act::Review { .. }
             | Act::Cover(_)
             | Act::Agree(_)
-            | Act::Look(_) => task.is_some(),
-            Act::Ask(_) | Act::Other { .. } => true,
+            | Act::Look(_)
+            | Act::Research(_) => task.is_some(),
+            Act::Other { .. } => true,
         };
         // A look comes after the end of its row, and often of its task.
         let closed = !matches!(action.act, Act::Look(_))
@@ -594,8 +612,8 @@ impl KeptStaff {
         Ok(session.map(|session| directory.label(&session).to_owned()))
     }
 
-    /// Whose chat runs each open row and review: who took the row, or has its seat in `seats`, or gave the last verdict of
-    /// a role that has no seat there now; unless its chat went on to a conversation that does not know the action, or has yet
+    /// Whose chat runs each open row, review and research: who took the row, or has its seat in `seats`, or gave the last verdict
+    /// of a role that has no seat there now, or whose conversation the daemon began for the research; unless its chat went on to a conversation that does not know the action, or has yet
     /// to go to the one that it goes on in with it: what waits there is read in that one. What the
     /// staff log says of a conversation gives an action to nobody: any member writes such a line of its own chat. A lead
     /// and a manager run no review: they are written to by name. With no `seats`, nobody is known to read.
@@ -659,6 +677,22 @@ impl KeptStaff {
                 session,
                 ahead: false,
             }));
+        }
+        // By the daemon's own word alone, which no member's line of its chat says.
+        for member in roster.members() {
+            if let Some(action) = roster.begun_for(&member.session)
+                && matches!(action.act, Act::Research(_))
+                // Another one of the role answers meanwhile.
+                && roster.rest_of(&member.name).is_none()
+                && action.role.as_str() == CompanyRoles::position_of(&member.role)
+                && !endings.is_over(action).map_err(Refusal::of)?
+            {
+                has.push(Has {
+                    action: action.clone(),
+                    session: member.session.clone(),
+                    ahead: false,
+                });
+            }
         }
         let known = Known::of(&roster);
         for one in has {

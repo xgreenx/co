@@ -549,7 +549,7 @@ fn a_taker_reads_of_the_question_where_an_architect_agrees() -> Outcome {
         told.contains("`co shape ask T-0001 Door --body-file"),
         "{told}"
     );
-    assert!(hint("Oven")?.contains("--to <the architect>"));
+    assert!(hint("Oven")?.contains("--to architect`"));
     desk.answered(None, Some(ANOTHER))?;
     assert_eq!(hint("Oven")?, "");
     Ok(())

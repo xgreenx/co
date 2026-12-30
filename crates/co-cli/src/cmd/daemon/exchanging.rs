@@ -1,7 +1,10 @@
 //! The chats whose conversation is exchanged, as the daemon knows them.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     io,
     sync::{
         Arc,
@@ -37,15 +40,22 @@ use co_messages::{
 };
 use co_review::fresh::Over;
 use co_store::{
-    action::Action,
+    action::{
+        Act,
+        Action,
+    },
+    exchanges::Exchanges,
     roster::Roster,
 };
 use co_watch::{
     calls::CallBoard,
-    conversations::exchange::{
-        Chats,
-        Exchange,
-        Next,
+    conversations::{
+        exchange::{
+            Chats,
+            Exchange,
+            Next,
+        },
+        research::Offers,
     },
     duty::Duty as _,
     kernel::Kernel,
@@ -224,7 +234,7 @@ impl ChatProcesses {
 }
 
 impl Chats for LiveChats {
-    fn next(&self) -> Result<Vec<Next>, Refusal> {
+    fn next(&self, going: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal> {
         let set = self.looks.settings();
         let company = self.looks.company(&set);
         let roster = company.store.reading().roster()?;
@@ -262,6 +272,21 @@ impl Chats for LiveChats {
             }
         });
         next.extend(rows);
+        let waiting = self.looks.unrun_research();
+        if !waiting.is_empty() {
+            let mut free = self.free(&roster)?;
+            let chats = Exchanges::chats(&set, &roster).map_err(Refusal::of)?;
+            free.retain(|session| {
+                chats.contains(session) && next.iter().all(|one| one.session != *session)
+            });
+            let offers = Offers {
+                roster: &roster,
+                waiting,
+                free,
+                going,
+            };
+            next.extend(offers.next(|session| Ok(self.keeps(session)?.is_some()))?);
+        }
         Ok(next)
     }
 
@@ -291,8 +316,15 @@ impl Chats for LiveChats {
             seats.filter_map(|seat| seat.to.as_ref()).collect();
         let set = self.looks.settings();
         let hands = self.looks.company(&set).in_hand(roster)?;
+        let asked = self.looks.waited_at();
         let free = hands.into_iter().filter(|(session, hand)| {
-            hand.rows.is_empty() && hand.meant.is_empty() && !readers.contains(session)
+            let begun = roster.begun_for(session);
+            hand.rows.is_empty()
+                && hand.meant.is_empty()
+                && !readers.contains(session)
+                && begun.is_none_or(|begun| {
+                    !matches!(begun.act, Act::Research(_)) || !asked.contains(begun)
+                })
         });
         Ok(free.map(|(session, _)| session).collect())
     }
