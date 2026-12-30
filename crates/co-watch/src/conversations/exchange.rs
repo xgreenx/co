@@ -29,7 +29,10 @@ use co_messages::messages::record::{
     MessageId,
     Wake,
 };
-use co_session::transcript::Transcript;
+use co_session::{
+    session::SessionId,
+    transcript::Transcript,
+};
 use co_store::{
     action::{
         Act,
@@ -465,24 +468,54 @@ impl<C: Chats> Exchange<C> {
         })
     }
 
-    /// The conversation that knows `action` and that a chat left under its former name as it began an empty one, for the chat of
-    /// `session`. A member writes down itself what a conversation knows and which one its chat runs, so none that another
-    /// member's chat runs by the log, or that any process does.
+    /// The transcript of `conversation`; none where none lies in a chat.
+    fn transcript(&self, conversation: &str) -> Result<Option<Transcript>, Refusal> {
+        let id = conversation.parse().map_err(Refusal::of)?;
+        Transcript::of_session(&self.home.claude_projects(), &id).map_err(Refusal::of)
+    }
+
+    /// The conversation that knows the action of `one` and that a chat left under its former name as it began an empty one, for
+    /// the chat of `session`. A member writes down itself what a conversation knows and which one its chat runs, so none that
+    /// another member's chat runs by the log, that any process does, or that lies in the folder of another chat.
     fn left<'r>(
         &self,
         roster: &'r Roster,
-        session: &str,
-        action: &Action,
+        (session, one): (&str, &Move),
     ) -> Result<Option<Holding<'r>>, Refusal> {
-        for one in roster.holding(action) {
-            if !one.runs
-                && !Self::is_of_other(roster, session, one.conversation)
-                && !self.chats.is_live(one.conversation)?
+        for left in roster.holding(&one.action) {
+            if !left.runs
+                && !Self::is_of_other(roster, session, left.conversation)
+                && !self.chats.is_live(left.conversation)?
+                && self.is_at_home(&left, (session, one))?
             {
-                return Ok(Some(one));
+                return Ok(Some(left));
             }
         }
         Ok(None)
+    }
+
+    /// Whether `left` lies in the project folder of the chat that ran it last, or in none any more: a stop came after its move.
+    /// That of `session` is the one of `one`; that of another chat is told by its process alone.
+    fn is_at_home(
+        &self,
+        left: &Holding<'_>,
+        (session, one): (&str, &Move),
+    ) -> Result<bool, Refusal> {
+        // A member may write down any text.
+        if left.conversation.parse::<SessionId>().is_err() {
+            return Ok(false);
+        }
+        let Some(lies) = self.transcript(left.conversation)? else {
+            return Ok(true);
+        };
+        if left.session == session {
+            return Ok(lies.path().parent() == one.file.parent());
+        }
+        let Some(runs) = self.chats.conversation(left.session)? else {
+            return Ok(false);
+        };
+        let own = self.transcript(&runs)?;
+        Ok(own.is_some_and(|own| own.path().parent() == lies.path().parent()))
     }
 
     /// Whether the chat of `session` runs `conversation` and no other member's does: a member writes down itself which one its
@@ -522,9 +555,7 @@ impl<C: Chats> Exchange<C> {
         if !self.is_own(roster, session, conversation)? {
             return Ok(None);
         }
-        let id = conversation.parse().map_err(Refusal::of)?;
-        let found = Transcript::of_session(&self.home.claude_projects(), &id);
-        let Some(transcript) = found.map_err(Refusal::of)? else {
+        let Some(transcript) = self.transcript(conversation)? else {
             return Ok(None);
         };
         let known = roster.known_to(session, conversation);
@@ -592,7 +623,7 @@ impl<C: Chats> Exchange<C> {
         } else {
             one.is_clear()?;
         }
-        let left = self.left(roster, session, &one.action)?;
+        let left = self.left(roster, (session, one))?;
         let found =
             conversations.finds(roster, (&one.action, left), (&away, !lies), now)?;
         if lies {

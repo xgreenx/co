@@ -751,6 +751,39 @@ fn a_row_given_to_the_conversation_of_another_chat_leaves_it_there() -> Outcome 
     Ok(())
 }
 
+/// A member writes that a conversation knows its row which no process runs and no line names: a person's closed chat, in the
+/// folder of another project. Breaks: take it by the line alone, for the chat of who wrote it or for another member's; or
+/// leave one that the other member's chat left in its own folder.
+#[test]
+fn a_closed_chat_of_another_folder_keeps_its_conversation() -> Outcome {
+    let old = "00000000-0000-4000-8000-00000000c1ea";
+    for (named, is_theirs, comes) in [
+        (WORKER, false, false),
+        (READER, false, false),
+        (READER, true, true),
+    ] {
+        let mut case = Case::open()?;
+        let chats = case.duty.home.claude_projects();
+        let folder = match is_theirs {
+            true => case.file().parent().ok_or("a folder")?.to_owned(),
+            false => chats.join("-person"),
+        };
+        fs::create_dir_all(&folder)?;
+        let file = folder.join(format!("{old}.jsonl"));
+        fs::write(&file, "its own")?;
+        case.logs(&[holds_line(named.session, old, &[BELL])?])?;
+        case.next(BELL)?;
+        let tells = case.pass(NOW)?;
+        let which = (named.name, is_theirs);
+        assert_eq!(tells[0].address, WORKER.session, "{which:?}: {tells:?}");
+        assert_eq!(file.exists(), !comes, "{which:?}");
+        let has = fs::read_to_string(case.file())?;
+        assert_eq!(has == "its own", comes, "{which:?}: {has}");
+        assert_eq!(case.knows()?, [BELL]);
+    }
+    Ok(())
+}
+
 /// Break: move the newer of two stored ones to where the older one lies, and each pass is refused while the chat has no process.
 #[test]
 fn an_older_stored_one_makes_room_for_the_next() -> Outcome {
