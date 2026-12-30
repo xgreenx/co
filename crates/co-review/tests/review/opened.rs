@@ -272,7 +272,10 @@ fn a_branch_opened_again_keeps_its_number_and_moves_its_head() -> Outcome {
     let mut carry = NoCarry;
     let mut turns = task.turns(&mut carry);
     let counted = turns.ballots(&name.subject(), Some(&there), None)?;
-    let counted: Vec<_> = counted.values().map(|verdict| verdict.decision).collect();
+    let counted: Vec<_> = counted
+        .everyones()
+        .map(|(_, verdict)| verdict.decision)
+        .collect();
     assert_eq!(counted, []);
     let asking = task.asking(&name, &"developer".into());
     assert_eq!(asking.len(), 1);

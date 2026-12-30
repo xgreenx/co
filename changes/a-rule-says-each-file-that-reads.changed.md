@@ -1,0 +1,1 @@
+- **A rule of several files says each one that reads** and names each that does not. It said the missing one alone.

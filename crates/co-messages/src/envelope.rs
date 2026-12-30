@@ -317,8 +317,6 @@ pub struct Outgoing {
     pub text: String,
     /// What it asks of its recipients.
     pub kind: Kind,
-    /// Says nothing: the version before this one takes no message without it.
-    pub no_deadline: bool,
     /// The row of its sender's that waits for the answer to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<Subtask>,
@@ -331,7 +329,6 @@ impl Outgoing {
             address: address.to_owned(),
             text,
             kind: Kind::Notice,
-            no_deadline: false,
             about: None,
         }
     }

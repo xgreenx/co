@@ -25,6 +25,7 @@ use co_core::{
     Routing,
     Sha,
     ShortSha as _,
+    Verdict,
 };
 use co_github::{
     Answers,
@@ -165,7 +166,7 @@ impl Wait {
         };
         let reviews = turns.reviews(pr, Some(&sha))?;
         let subject = pr.into();
-        let mut contested = turns.ballots(&subject, Some(&sha), None)?;
+        let ballots = turns.ballots(&subject, Some(&sha), None)?;
         // A position may hold changes that the lead decided already beside those it has still to.
         let fresh = match reviews.get(task.judge(pr)) {
             Some(lead) if !turn.decide.is_empty() => {
@@ -174,11 +175,15 @@ impl Wait {
             }
             _ => Default::default(),
         };
-        contested.retain(|seat, _| fresh.contains(seat));
+        let contested: Vec<&Verdict> = ballots
+            .reviews()
+            .filter(|(seat, _)| fresh.contains(seat))
+            .map(|(_, verdict)| verdict)
+            .collect();
         let thread = task.thread(&subject);
         let asked = thread
             .iter()
-            .filter(|entry| contested.values().any(|verdict| entry.records(verdict)));
+            .filter(|entry| contested.iter().any(|verdict| entry.records(verdict)));
         let since = turn.since.into();
         let by = |role: &str, name: &str| match name {
             "" => called(role).to_string(),
@@ -191,7 +196,7 @@ impl Wait {
                 .max()
                 .unwrap_or(since),
             findings: contested
-                .values()
+                .iter()
                 .flat_map(|verdict| &verdict.findings)
                 .map(|finding| {
                     format!(

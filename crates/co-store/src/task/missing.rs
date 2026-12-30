@@ -183,7 +183,7 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
             .ballots(&subject, Some(sha), None)
             .map_err(MissingError::Carry)?;
         let approves = || {
-            let ballots = ballots.iter().rev();
+            let ballots = ballots.everyones().rev();
             ballots.filter(|(_, verdict)| verdict.decision == Decision::Approve)
         };
         let required = iter::once(Some(sha))

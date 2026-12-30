@@ -310,39 +310,41 @@ pub(crate) struct Prints {
     pub(crate) keeps: Option<Keeps>,
 }
 
-impl SeatArgs {
+impl Written {
     /// What stands behind the change: the form of the review, and how it is handed in.
-    fn form(form: &Written, pr: &PullRequestRef) -> Result<String, Refusal> {
-        let path = form.path.display();
-        let filled = fs::read_to_string(&form.path)
+    fn behind(&self, pr: &PullRequestRef) -> Result<String, Refusal> {
+        let path = self.path.display();
+        let filled = fs::read_to_string(&self.path)
             .map_err(|e| Refusal::new(format!("{path} does not read: {e}")))?;
-        let lacks = match form.lacks.as_str() {
+        let lacks = match self.lacks.as_str() {
             "" => String::new(),
             lacks => format!(
                 "It may lack a trace of the change: `co pr take {pr}` writes it anew and keeps what you filled in.\n{lacks}"
             ),
         };
-        let line = form.line().map(|line| {
+        let line = self.line().map(|line| {
             format!("With nothing to change, one call does it without an edit:\n{line}\n")
         });
         Ok(format!(
             "{FORM}Your review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
              {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{ToAdd}\n{ANSWERS}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\nOther code at this head: `git \
              show '{}:<path>'`\n",
-            form.look_again(),
+            self.look_again(),
             line.unwrap_or_default(),
-            form.head()
+            self.head()
         ))
     }
+}
 
-    /// The `part` as it is printed again: without the form at its end, which its reviewer may have filled in since. None
-    /// where it has none.
-    fn again(part: &Part, form: &Path) -> Option<Part> {
+impl Forms<'_> {
+    /// The `part` of the text of `pr` as it is printed again: without the form at its end, which its reviewer may have filled
+    /// in since. None where it has none.
+    fn again(&self, pr: &PullRequestRef, part: &Part) -> Option<Part> {
         let at = part.text.find(FORM)?;
         let text = format!(
             "{}{FORM}It was printed before, and lies in {} as you left it.\n",
             &part.text[..at],
-            form.display()
+            self.path(pr).display()
         );
         Some(Part {
             text,
@@ -352,18 +354,17 @@ impl SeatArgs {
 
     /// The marks of each part of the text of `pr`, as it is printed first and again.
     fn marks(
+        &self,
         pr: &PullRequestRef,
-        forms: &Forms<'_>,
         length: ReviewLength,
     ) -> io::Result<Vec<BTreeSet<String>>> {
-        let folder = forms.text(pr);
-        let form = forms.path(pr);
+        let folder = self.text(pr);
         let parts = (1..)
             .filter_map(NonZeroUsize::new)
             .map(|number| Reading::part(&folder, number));
         let parts = parts.map_while(Result::transpose).map(|part| {
             part.map(|part| {
-                let again = SeatArgs::again(&part, &form);
+                let again = self.again(pr, &part);
                 let told = [Some(&part), again.as_ref()].into_iter().flatten();
                 let told = told.map(|part| Told { pr, part, length }.to_string());
                 told.map(|told| mark(&told)).collect()
@@ -372,14 +373,14 @@ impl SeatArgs {
         parts.collect()
     }
 
-    /// Prints the part `number` of what the take of `pr` said, as it lies in the caller's `forms`.
+    /// Prints the part `number` of what the take of `pr` said, as it lies in their folder.
     fn prints(
+        &self,
         out: &mut dyn Output,
         pr: &PullRequestRef,
-        forms: &Forms<'_>,
         (number, length): (NonZeroUsize, ReviewLength),
     ) -> Result<(), Refusal> {
-        let folder = forms.text(pr);
+        let folder = self.text(pr);
         let part = Reading::part(&folder, number).map_err(Refusal::of)?;
         let Some(part) = part else {
             return Err(Refusal::new(format!(
@@ -387,7 +388,7 @@ impl SeatArgs {
             )));
         };
         let left = Reading::unprinted(&folder).map_err(Refusal::of)?;
-        let again = SeatArgs::again(&part, &forms.path(pr));
+        let again = self.again(pr, &part);
         let part = again
             .filter(|_| !left.contains(&part.number))
             .unwrap_or(part);
@@ -399,7 +400,9 @@ impl SeatArgs {
         out.print(Whole(told.to_string()))?;
         Reading::prints(&folder, part.number).map_err(Refusal::of)
     }
+}
 
+impl SeatArgs {
     /// Prints what the member of `place` reads of the review that it `taken` has, with the asks `owed` at it: of a pull request
     /// the first part. What a chat is given is written down by whoever lays it there. None where the change or its form could not
     /// be printed.
@@ -471,7 +474,7 @@ impl SeatArgs {
             Reads::Chat => earlier.holds(form.head()),
         };
         if form.again && first.is_some() && !whole && has {
-            let last = SeatArgs::form(&form, pr)?;
+            let last = form.behind(pr)?;
             out.print(format_args!(
                 "{said}\nThe change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
             ))?;
@@ -488,7 +491,7 @@ impl SeatArgs {
         let summary =
             summary.map_or_else(String::new, |of| format!("How far it was, {of}\n\n"));
         let said = format!("{}{said}\n\n{summary}", earlier.lost);
-        let follows = SeatArgs::form(&form, pr)?.len();
+        let follows = form.behind(pr)?.len();
         let text = DiffArgs::to_read(
             place,
             pull,
@@ -515,13 +518,13 @@ impl SeatArgs {
         if let Some((scope, ..)) = &given {
             form.gives(*scope)?;
         }
-        let text = text.ending(&SeatArgs::form(&form, pr)?, printed);
+        let text = text.ending(&form.behind(pr)?, printed);
         text.write(&folder).map_err(Refusal::of)?;
         let length = place.build().review_length()?;
         let mut gave = given.is_some().then_some(Gave(None));
         if let Some((_, look, rests)) = given {
             let look = Look {
-                parts: SeatArgs::marks(pr, &forms, length).map_err(Refusal::of)?,
+                parts: forms.marks(pr, length).map_err(Refusal::of)?,
                 ..look
             };
             let keeps = earlier.keeps(look, rests);
@@ -535,7 +538,7 @@ impl SeatArgs {
                 }
             }
         }
-        SeatArgs::prints(out, pr, &forms, (NonZeroUsize::MIN, length))?;
+        forms.prints(out, pr, (NonZeroUsize::MIN, length))?;
         Ok(gave)
     }
 
@@ -572,7 +575,7 @@ impl SeatArgs {
         let left = Reading::unprinted(&forms.text(pr)).map_err(Refusal::of)?;
         for number in left.into_iter().filter_map(NonZeroUsize::new) {
             let mut out = Vec::new();
-            SeatArgs::prints(&mut out, pr, &forms, (number, length))?;
+            forms.prints(&mut out, pr, (number, length))?;
             calls.push(shown(format!("{command} --part {number}"), out)?);
         }
         Ok(Prints { calls, keeps })
@@ -598,7 +601,7 @@ impl Command for SeatArgs {
             };
             let forms = Forms::of(place, store, None)?;
             let length = place.build().review_length()?;
-            SeatArgs::prints(&mut *ctx.out, pr, &forms, (number, length))?;
+            forms.prints(&mut *ctx.out, pr, (number, length))?;
             return Ok(ExitCode::SUCCESS);
         }
         let taken = ask::<TakeRoute>(place.daemon()?, &self.url, ANSWER)?;

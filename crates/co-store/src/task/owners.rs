@@ -4,7 +4,6 @@ use co_core::{
     At,
     ChangeName,
     MANAGER,
-    NamesChange as _,
     PrState,
     PullRequestRef,
     REVIEWER,
@@ -399,13 +398,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             return Ok((found, held));
         }
         match thread {
-            Some(Mover::Author(_))
-                if outside && !task.thread(&pr.subject()).is_empty() =>
-            {
+            Some(Mover::Author(_)) if outside => {
                 held.push(format!("{pr} waits on its outside author"));
             }
-            Some(Mover::Author(_)) => {
-                found.push(Found::new(&developer, "its author", Some(pr)))
+            Some(Mover::Author(does)) => {
+                found.push(Found::new(&developer, does.to_string(), Some(pr)))
             }
             None if outside => {
                 held.push(format!("{pr} waits on its outside author's merge"))

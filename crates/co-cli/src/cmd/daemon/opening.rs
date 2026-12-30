@@ -344,12 +344,16 @@ impl<O: Opens> Opens for WithRules<O> {
     }
 
     fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
+        // The rules last: one whose mark is missing is read once more, while an action not written down is opened anew.
+        self.opens.lands(came, laid)?;
         let conversation: Conversation =
             came.conversation.parse().map_err(Refusal::of)?;
         let lines = Lines::of(&self.home);
         for rule in &laid.marks.rules {
-            lines.mark(&conversation, rule)?;
+            if let Err(error) = lines.mark(&conversation, rule) {
+                tracing::warn!(%error, "a rule's mark did not write: the chat reads its text again");
+            }
         }
-        self.opens.lands(came, laid)
+        Ok(())
     }
 }

@@ -61,6 +61,9 @@ impl Home {
         self.0.join(&*WORK)
     }
 
+    /// The folder of a member's forms, in their folder below [`Home::work`].
+    pub const FORMS: &str = "forms";
+
     /// The co a member runs; it is not on a member's PATH.
     pub fn co(&self) -> PathBuf {
         self.0.join(&*CHECKOUT).join("bin").join("co")

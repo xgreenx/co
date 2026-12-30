@@ -69,7 +69,7 @@ impl Opened {
     /// Who merges it, and what has to have ended before.
     pub fn merges(&self) -> String {
         let Opened { pr, laid, .. } = self;
-        let once = "once every review is in and the checks of its commit passed";
+        let once = "once every review is in and the checks of the version's own commit on main passed";
         if laid.is_empty() {
             return format!(
                 "It merges by itself {once}; `co pr hold {pr}` keeps it from that."

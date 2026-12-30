@@ -258,7 +258,7 @@ impl Open {
         }
         let thread = task.thread(&change.subject());
         let given = objecting.into_iter().filter_map(|(voice, role)| {
-            let verdict = ballots.get(&(voice, role)).copied()?;
+            let verdict = ballots.of(&(voice, role))?;
             let entry = thread.iter().find(|entry| entry.records(verdict))?;
             let given = Given {
                 by: voice.member.to_owned(),

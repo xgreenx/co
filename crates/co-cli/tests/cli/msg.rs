@@ -523,7 +523,6 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         address: "developer".to_owned(),
         text: "the text\n".to_owned(),
         kind: Kind::Notice,
-        no_deadline: false,
         about: None,
     };
     assert_eq!(outgoing, want);
@@ -774,7 +773,6 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
             unnamed: Some(Vec::new()),
             by_itself: None,
         })),
-        no_deadline: false,
         about: None,
     };
     assert_eq!(outgoing, want);

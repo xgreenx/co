@@ -467,6 +467,9 @@ fn a_listed_task_writes_as_the_boards_document_and_reads_back() -> Outcome {
     let json = StoreJson { ascii: false }.write(&listed)?;
     assert_eq!(json, WRITTEN);
     assert_eq!(serde_json::from_str::<Listed>(&json)?, listed);
+    let older = json.replace(r#""state": "open", "#, "");
+    let refused = serde_json::from_str::<Listed>(&older).expect_err("no state");
+    assert!(refused.to_string().contains("`state`"), "{refused}");
     Ok(())
 }
 

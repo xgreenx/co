@@ -259,7 +259,6 @@ impl Desk {
             address: to.to_owned(),
             text: text.to_owned(),
             kind,
-            no_deadline: false,
             about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
@@ -759,7 +758,6 @@ fn of_two_spellings_of_a_research_at_once_one_goes_in() {
         address: format!("developer/research/T-0001/{name}"),
         text: "Which base?".to_owned(),
         kind: words(),
-        no_deadline: false,
         about: None,
     };
     let mut desk = desk();

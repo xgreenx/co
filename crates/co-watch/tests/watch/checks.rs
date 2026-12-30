@@ -59,6 +59,8 @@ use co_watch::{
 use jiff::Timestamp;
 use tempfile::TempDir;
 
+use crate::duties::store_id;
+
 /// Two checks: one told once a day, one looked at every ten minutes.
 const ROWS: &str = r#"
 [[check]]
@@ -128,7 +130,7 @@ fn own_at(home: &Path) -> OwnChecks {
             store: Arc::new(ReadStore::folder("/nowhere")),
             labels: Box::new(|| Ok(None)),
         },
-        costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
+        costs: Box::new(OwnCosts::of(&Home::at("/nowhere"), &store_id('0'))),
         github: Arc::new(FakeGitHub::default()),
     }
 }

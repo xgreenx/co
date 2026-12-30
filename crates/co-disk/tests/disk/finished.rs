@@ -626,3 +626,125 @@ fn the_times_are_above_nothing() {
     let refused = rules("0h").expect_err("no time").to_string();
     assert!(refused.contains("`rests` and `trial` of `[finished]` are times above 0"));
 }
+
+/// Breaks: read a work tree's relative path from the daemon's own folder; or take one that its owner locked for gone while its
+/// disk is away.
+#[test]
+fn a_clone_stays_under_a_work_tree_that_does_not_stand_by_its_path() {
+    let shop = Shop::new(PrState::Merged);
+    assert_eq!(shop.goes(LEFT), [TREE]);
+    let tree = "../../../elsewhere/rel";
+    shop.home
+        .git(&["worktree", "add", "--quiet", "--detach", tree]);
+    let note = format!("{CLONE}/.git/worktrees/rel/gitdir");
+    shop.home
+        .write(&note, "../../../../../../elsewhere/rel/.git\n");
+    let stays = || {
+        let round = shop.round(TRIED, false);
+        let stays = round.stays.iter().find(|stay| stay.name == CLONE);
+        let stays = stays.unwrap_or_else(|| panic!("{round:?}"));
+        assert!(
+            stays.why.ends_with("/elsewhere/rel stands on it")
+                && !stays.why.contains(".."),
+            "{stays:?}"
+        );
+    };
+    stays();
+
+    let locked = format!("{CLONE}/.git/worktrees/rel/locked");
+    shop.home.write(&locked, "");
+    let away = shop.home.path("away");
+    fs::rename(shop.home.path("elsewhere"), &away).expect("its disk goes");
+    stays();
+    shop.home
+        .write(&note, &format!("{}\n", away.join("gone/.git").display()));
+    fs::remove_file(shop.home.path(&locked)).expect("it is unlocked");
+    assert_eq!(shop.goes(TRIED), [CLONE]);
+}
+
+/// Break: look for a repository inside a checkout only where `.gitmodules` stands.
+#[test]
+fn a_repository_inside_a_checkout_keeps_it_without_a_file_that_names_it() {
+    let shop = Shop::new(PrState::Merged);
+    let entry = format!("160000,{},vendor", "7".repeat(40));
+    shop.git(&["update-index", "--add", "--cacheinfo", &entry]);
+    shop.git(&["commit", "--quiet", "-m", "a vendor"]);
+    let remote = Shop::text(&shop.home.path("github/acme/engine"));
+    shop.git(&["push", "--quiet", &remote, "HEAD:refs/pull/7/head"]);
+    shop.git(&["init", "--quiet", "vendor"]);
+    shop.asks(TREE, Some("it holds a repository of its own: `vendor`"));
+}
+
+/// Breaks: know a folder by its path from the home on alone; or take a longer name for it.
+#[test]
+fn a_row_names_a_folder_by_its_owner_and_its_name() {
+    for row in [
+        "| B. Measure in `ada/brakes`. | ada |",
+        "| B. Measure in ada/brakes/src | ada |",
+    ] {
+        let mut shop = Shop::new(PrState::Merged);
+        shop.work.rows.push(row.to_owned());
+        shop.stays(TREE, "an open row names it");
+    }
+    let mut shop = Shop::new(PrState::Merged);
+    let others = "| B. Measure in canada/brakes, ada/brakes-2 and brakes | ada |";
+    shop.work.rows.push(others.to_owned());
+    assert_eq!(shop.goes(LEFT), [TREE]);
+}
+
+/// Break: take the folder of a member's forms for one of theirs, and its end takes the reviews that they began.
+#[test]
+fn nobody_is_asked_of_the_folder_of_forms() {
+    let shop = Shop::new(PrState::Open);
+    shop.home.write("work/ada/forms/request.json", "{}");
+    assert_eq!(shop.round(TRIED, false).asks, []);
+    shop.home.write(&format!("work/ada/forms/{GIVEN_UP}"), "");
+    assert_eq!(shop.goes(TRIED), [""; 0]);
+}
+
+/// Breaks: go by what git compares alone; or ask of a file that is as its commit has it.
+#[test]
+fn an_edit_that_git_was_told_to_pass_over_is_unsaved() {
+    for mark in ["--assume-unchanged", "--skip-worktree"] {
+        let shop = Shop::new(PrState::Merged);
+        shop.git(&["update-index", mark, "brake.rs"]);
+        shop.home
+            .write(&format!("{TREE}/brake.rs"), "fn stop() {}\n");
+        shop.asks(TREE, Some("in no commit: brake.rs"));
+        shop.home
+            .write(&format!("{TREE}/brake.rs"), "fn brake() {}\n");
+        assert_eq!(shop.goes(LEFT), [TREE], "{mark}");
+    }
+}
+
+/// Break: look for who needs a folder only where a repository stands at its top.
+#[test]
+fn the_owners_word_takes_no_repository_deeper_in_a_folder_from_who_needs_it() {
+    let name = "work/ada/notes";
+    let lender = "../notes/deep/lender";
+    let borrows = ["clone", "--quiet", "--shared", lender, "../other"];
+    let stands = [
+        "-C",
+        lender,
+        "worktree",
+        "add",
+        "--quiet",
+        "--detach",
+        "../../../other",
+    ];
+    for (needs, why) in [
+        (&borrows[..], "another clone borrows its objects"),
+        (&stands, "work/ada/other stands on it"),
+    ] {
+        let shop = Shop::new(PrState::Open);
+        shop.home.git(&["clone", "--quiet", ".", lender]);
+        shop.home.git(needs);
+        shop.home.write(&format!("{name}/{GIVEN_UP}"), "");
+        let round = shop.round(LEFT, false);
+        let stays = round.stays.iter().find(|stay| stay.name == name);
+        let stays = stays.unwrap_or_else(|| panic!("{round:?}"));
+        assert!(stays.why.ends_with(why), "{stays:?}");
+        fs::remove_dir_all(shop.home.path("work/ada/other")).expect("it goes");
+        assert_eq!(shop.goes(LEFT), [name]);
+    }
+}

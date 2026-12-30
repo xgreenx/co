@@ -822,7 +822,10 @@ fn an_author_owes_a_fix_after_changes() {
     desk.self_review(HEAD);
     desk.verdict("team-lead", Decision::Changes);
     desk.verdict("security-auditor", Decision::Approve);
-    assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
+    assert_eq!(
+        desk.moves("developer"),
+        [desk.on_pr("make the changes that are asked for")]
+    );
     assert_eq!(desk.moves("team-lead"), []);
 }
 
@@ -837,11 +840,17 @@ fn an_author_owes_no_fix_of_a_request_that_was_handed_on() {
     desk.self_review(HEAD);
     desk.verdict("team-lead", Decision::Changes);
     desk.verdict("security-auditor", Decision::Approve);
-    assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
+    assert_eq!(
+        desk.moves("developer"),
+        [desk.on_pr("make the changes that are asked for")]
+    );
     desk.write("manager", left);
     assert_eq!(desk.moves("developer"), []);
     desk.write("developer", taken);
-    assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
+    assert_eq!(
+        desk.moves("developer"),
+        [desk.on_pr("make the changes that are asked for")]
+    );
 }
 
 /// A branch that no request shows is named by its number: to who judges it, to its author after changes, and to the
@@ -885,7 +894,7 @@ fn a_change_without_a_request_waits_on_its_next_reader() {
     };
     judge("security-auditor", Decision::Approve);
     judge("team-lead", Decision::Changes);
-    assert_eq!(owes("developer"), ["its author"]);
+    assert_eq!(owes("developer"), ["make the changes that are asked for"]);
     judge("team-lead", Decision::Approve);
     assert_eq!(owes("team-lead"), ["your merge"]);
 }
