@@ -299,6 +299,18 @@ fn a_ringer_that_ends_fails_the_trial() {
     );
 }
 
+/// Break: start a ringer that the program does not name, whose daemon rings.
+#[test]
+fn a_program_without_a_ringer_of_its_own_rings_from_its_daemon() {
+    let unnamed = ("commands", "real commands | grep -v '^msg ring$'");
+    let gone = ("msg ring", "exit 2");
+    // The loop ends with the daemon, which takes the place of the shell.
+    let rings = "{ while sleep 1 && kill -0 $$; do echo 'no wake reaches this member trial-b' >&2; done; } & \
+                 exec \"${0%/*}/real/${0##*/}\" \"$@\"";
+    let own = Tried::other(&[unnamed, gone, ("daemon", rings)]);
+    assert_eq!(own.run(), Ok(()));
+}
+
 /// The program refuses a plan without a column that its own sample alone has. Break: try it with the plan of the version
 /// that serves.
 #[test]

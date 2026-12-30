@@ -427,11 +427,12 @@ impl Place<'_> {
         let in_step = |step: &str, why: Refusal| Refusal::new(format!("{step}: {why}"));
         self.samples().map_err(|why| in_step("samples", why))?;
         let base = self.first_commit().map_err(|why| in_step("store", why))?;
-        let daemon = self.daemon().map_err(|why| in_step("daemon", why))?;
+        let mut daemon = self.daemon().map_err(|why| in_step("daemon", why))?;
         self.plan(&base).map_err(|why| in_step("plan", why))?;
         self.gate().map_err(|why| in_step("gate", why))?;
         self.verdict().map_err(|why| in_step("verdict", why))?;
-        self.ringer().map_err(|why| in_step("ringer", why))?;
+        self.ringer(&mut daemon)
+            .map_err(|why| in_step("ringer", why))?;
         // Last: its answer takes five seconds, which the failure of another step need not wait for.
         self.wait().map_err(|why| in_step("wait", why))?;
         drop(daemon);
@@ -440,21 +441,28 @@ impl Place<'_> {
 
     /// Has the program lay its own samples over those of this version. One from before that call is tried with these.
     fn samples(&self) -> Result<(), Refusal> {
-        let asks = |words: &[&str]| {
-            let program = self.program.display().to_string();
-            let words = [program]
-                .into_iter()
-                .chain(words.iter().map(|word| (*word).to_owned()));
-            let ask = Command::new(words, CALL).cwd(&self.folder).env(self.env());
-            let told = System::default().run(&ask).and_then(Done::checked);
-            told.map(|told| String::from_utf8_lossy(&told.stdout).into_owned())
-        };
-        let call = Samples::CALL.join(" ");
-        if asks(&["commands"])?.lines().any(|line| line == call) {
+        if self.knows(&Samples::CALL)? {
             let folder = self.file(SAMPLES);
-            asks(&[&Samples::CALL[..], &[&folder]].concat())?;
+            self.asks(&[&Samples::CALL[..], &[&folder]].concat())?;
         }
         Ok(())
+    }
+
+    /// Whether the program names the command `call` among its own.
+    fn knows(&self, call: &[&str]) -> Result<bool, Refusal> {
+        let call = call.join(" ");
+        Ok(self.asks(&["commands"])?.lines().any(|line| line == call))
+    }
+
+    /// What the program prints at `words`, asked by nobody of the staff.
+    fn asks(&self, words: &[&str]) -> Result<String, Refusal> {
+        let program = self.program.display().to_string();
+        let words = [program]
+            .into_iter()
+            .chain(words.iter().map(|word| (*word).to_owned()));
+        let ask = Command::new(words, CALL).cwd(&self.folder).env(self.env());
+        let told = System::default().run(&ask).and_then(Done::checked)?;
+        Ok(String::from_utf8_lossy(&told.stdout).into_owned())
     }
 
     /// The path of the sample `name`.
@@ -644,13 +652,18 @@ impl Place<'_> {
         })
     }
 
-    /// The ringer sees the message of a member that no wake reaches. It says so in its log and nowhere else.
-    fn ringer(&self) -> Result<(), Refusal> {
-        let mut ringer = self.starts(&RINGER)?;
+    /// The ringer sees the message of a member that no wake reaches. It says so in its log and nowhere else. A program without
+    /// a command for it rings from its `daemon`.
+    fn ringer(&self, daemon: &mut Running<'_>) -> Result<(), Refusal> {
+        let says = ["no wake reaches this member", Who::Second.name()];
+        let own = self.knows(&RINGER)?.then(|| self.starts(&RINGER));
+        let own = own.transpose()?;
         self.asked(Who::Second)?;
-        ringer
-            .until(&["no wake reaches this member", Who::Second.name()])
-            .map(drop)
+        let said = match own {
+            Some(mut own) => own.until(&says),
+            None => daemon.until(&says),
+        };
+        said.map(drop)
     }
 
     /// The manager's message to `who`: its id.
