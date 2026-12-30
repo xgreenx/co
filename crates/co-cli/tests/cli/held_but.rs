@@ -9,7 +9,7 @@ use std::{
 use co_cli::cmd::msg::ring::Company;
 use co_core::{
     At,
-    StaffLimits,
+    Build,
     Way,
     WordId,
     daemon::{
@@ -53,6 +53,7 @@ use co_store::{
         Change,
         FOLDER,
     },
+    settings::Settings,
     store::{
         Store,
         StoreError,
@@ -347,7 +348,7 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
         let company = Company {
             store: Arc::clone(store.reading()),
             kept,
-            limits: StaffLimits::default(),
+            settings: Settings::of(&Build::compiled()).expect("the settings"),
             conversations: unstored(),
         };
         company.read().held()

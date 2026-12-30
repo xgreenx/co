@@ -18,7 +18,7 @@ use super::record::{
     Sent,
     Until,
 };
-use crate::envelope::Prompting;
+use crate::msg::due::Prompting;
 
 /// How many of the messages a member read last are kept with when.
 const LAST_READ: usize = 32;

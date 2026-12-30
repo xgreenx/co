@@ -28,6 +28,7 @@ use co_cli::cmd::{
         hearing::StoreHearing,
         locked::LockedSessions,
         pressing::LiveLooks,
+        ringer::OwnRinger,
     },
     hook::longrun::BehindRoute,
 };
@@ -84,7 +85,9 @@ use co_messages::{
         room::Room,
     },
     msg::{
+        asleep::Sleepers,
         decisions::LogEnd,
+        due::Dues,
         notices::WatcherSends,
     },
 };
@@ -135,6 +138,10 @@ use co_watch::{
         Passed,
         Records,
         news::Bell,
+    },
+    ring::{
+        RingState,
+        Waking,
     },
 };
 use serde_json::value::to_raw_value;
@@ -420,7 +427,25 @@ impl Case {
                 hearing: Arc::new(hearing),
                 home,
             },
+            ringer: None,
         }
+    }
+
+    /// Its daemon's ringer, which starts with the wakes of `state`.
+    fn ringer(&self, state: &RingState) -> Outcome<OwnRinger> {
+        let home = Home::at(self.home.path());
+        fs::create_dir_all(home.watcher())?;
+        fs::write(RingState::file(&home), serde_json::to_vec(state)?)?;
+        let build = Build::at(self.folder.suite().root().join("settings"));
+        let daemon = Daemon::at(&build, home, Some(self.folder.root().to_owned()))?;
+        let dues = Dues {
+            room: Arc::clone(&self.room),
+            staff: Arc::clone(&self.staff) as _,
+            sleepers: Sleepers::of(Arc::clone(&self.room), Arc::new(self.looks())),
+            clock: Arc::new(SystemClock),
+        };
+        let ringer = OwnRinger::of(&daemon.ringing(), &self.staff, dues);
+        ringer.ok_or_else(|| "it does not ring".into())
     }
 
     pub(crate) fn roster(&self) -> Outcome<Arc<Roster>> {
@@ -438,6 +463,38 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
     let roster = case.roster()?;
     let running = roster.running.get(DEV).ok_or("it is not written down")?;
     assert_eq!(running.conversation, RUNS);
+    Ok(())
+}
+
+/// The exchange noted that it is under way, and a tick had claimed a wake before. Breaks: end the chat beside the wake; or refuse
+/// the end where another member is woken.
+#[test]
+fn a_chat_whose_member_is_being_woken_does_not_end() -> Outcome {
+    let case = Case::open()?;
+    let ends = |member: &str| -> Outcome<bool> {
+        let waking = Waking {
+            unread: Vec::new(),
+            claude: RUNS.parse()?,
+            empty: false,
+            cwd: "/work".into(),
+            held: false,
+            held_at: None,
+            pid: None,
+            proc_start: None,
+            at: None,
+            stopped: false,
+        };
+        let state = RingState {
+            wakes: BTreeMap::from([(member.parse()?, waking)]),
+            ..RingState::default()
+        };
+        let chats = LiveChats {
+            ringer: Some(case.ringer(&state)?.ringer()),
+            ..case.chats()
+        };
+        Ok(chats.end(DEV).is_ok())
+    };
+    assert_eq!((ends(DEV)?, ends("local_other")?), (false, true));
     Ok(())
 }
 

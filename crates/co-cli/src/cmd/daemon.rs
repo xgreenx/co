@@ -45,6 +45,7 @@ pub mod readies;
 pub mod reads;
 pub mod removable;
 pub mod rests;
+pub mod ringer;
 pub mod routes;
 pub mod serves;
 pub mod sessions;
@@ -293,6 +294,7 @@ use reads::{
     Counting,
     OwnersReads,
 };
+use ringer::OwnRinger;
 use serves::{
     GitHubParts,
     Serves,
@@ -362,6 +364,9 @@ pub struct DaemonArgs {
     /// Runs the watcher's duties over that copy, under a HOME of its own: without GitHub, a model or a merge.
     #[arg(long, requires = "tasks")]
     rehearse: bool,
+    /// Rings and wakes the members of that copy, under a HOME of its own: for the trial of a version.
+    #[arg(long, hide = true, requires = "tasks", conflicts_with = "rehearse")]
+    rings: bool,
 }
 
 impl CliCommand for DaemonArgs {
@@ -396,7 +401,14 @@ impl CliCommand for DaemonArgs {
         // One that may not serve this store takes no lock of its daemon and writes nothing beside it.
         let serves = match self.tasks.clone() {
             Some(tasks) if self.rehearse => Serves::rehearsal(build, &home, tasks)?,
-            tasks => Serves::of(tasks)?,
+            Some(tasks) => {
+                if self.rings {
+                    // The members of the home that the company's checkout stands in are no part of a copy.
+                    Serves::rehearsal(build, &home, tasks.clone())?;
+                }
+                Serves::Copy(tasks)
+            }
+            None => Serves::of(None)?,
         };
         let store = match &self.tasks {
             Some(tasks) => tasks.clone(),
@@ -415,6 +427,10 @@ impl CliCommand for DaemonArgs {
             tracing::warn!(%error, "co daemon: a look at this version reads its log, not what happened");
         }
         let daemon = Daemon::serving(build, home, serves)?;
+        let daemon = match self.rings {
+            true => daemon.ringing(),
+            false => daemon,
+        };
         if daemon.lacks_app() {
             ctx.out.print(format_args!("{NO_APP}\n"))?;
         }
@@ -503,6 +519,8 @@ pub struct Started {
     writer: Writer,
     /// The watcher's timed duties, the company's daemon's alone.
     duties: Option<Running>,
+    /// What rings and wakes the members; none for a daemon that does not.
+    ringer: Option<OwnRinger>,
     /// The keeper of Docker's machine, the company's daemon's alone.
     docker: Option<DockerKeep>,
     /// What counts the changes no message tells of.
@@ -537,6 +555,7 @@ impl Started {
             socket,
             writer,
             duties,
+            ringer,
             docker,
             moves,
             runs,
@@ -547,6 +566,7 @@ impl Started {
             missed,
             tended,
         } = self;
+        let rings = ringer.map(OwnRinger::runs).transpose()?;
         let opens = runs.clone();
         let (ended, end) = mpsc::channel();
         let unopened = ended.clone();
@@ -689,6 +709,7 @@ impl Started {
             ))
         });
         drop(waiting);
+        drop(rings);
         if let Err(e) = hearing.save(&reads) {
             tracing::warn!(
                 "co daemon: {}: {e}; the next daemon reads each transcript from its start",
@@ -752,6 +773,8 @@ pub struct Daemon {
     /// What the settings of its optional parts say; nothing for a copy of a store, which must watch and tell nobody, and
     /// for a rehearsal what reaches nothing outside it.
     parts: Arc<Parts>,
+    /// Whether it rings and wakes the members.
+    rings: bool,
 }
 
 impl Daemon {
@@ -889,8 +912,17 @@ impl Daemon {
             parts: Arc::new(parts),
             stamps: Arc::new(Stamps::of(main.join(CLAUDE_SETTINGS))),
             main,
+            rings: serves == Serves::Company,
             serves,
         })
+    }
+
+    /// The same daemon, which rings and wakes the members of its home, over a copy too.
+    pub fn ringing(self) -> Daemon {
+        Daemon {
+            rings: true,
+            ..self
+        }
     }
 
     /// Takes the mailroom's writer lock, then binds the socket; [`Started::serve`] opens or starts the log. A second
@@ -937,6 +969,9 @@ impl Daemon {
         let handlers = chat.as_ref().map(|chat| chat.handlers(&common.identify));
         let (server, tended) =
             common.server(arriving, missing, handlers.unwrap_or_default())?;
+        if let Some(ringer) = &common.ringer {
+            ringer.begin();
+        }
         let duties = Starting::over(&common)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?).map_err(|e| {
             Refusal::new(format!(
@@ -970,6 +1005,7 @@ impl Daemon {
             socket: self.socket(),
             writer,
             duties,
+            ringer: common.ringer,
             docker,
             moves,
             runs,

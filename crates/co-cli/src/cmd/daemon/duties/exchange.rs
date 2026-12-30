@@ -23,6 +23,7 @@ use crate::cmd::{
             TakesReviews,
             WithRules,
         },
+        ringer::OwnRinger,
         serves::Serves,
     },
     hook::NOTED,
@@ -40,6 +41,7 @@ impl Starting<'_> {
             next,
             next_heard,
             board,
+            ringer,
             ..
         } = self.common;
         if daemon.serves != Serves::Company {
@@ -64,6 +66,7 @@ impl Starting<'_> {
                     home: daemon.home.clone(),
                 },
                 stirs,
+                ringer: ringer.as_ref().map(OwnRinger::ringer),
             },
             opens: Box::new(WithRules {
                 store: Arc::clone(&daemon.store),

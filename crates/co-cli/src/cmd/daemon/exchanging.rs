@@ -60,6 +60,7 @@ use co_watch::{
     },
     duty::Duty as _,
     kernel::Kernel,
+    ring::Ringer,
     watcher::Input,
 };
 use rustix::process::{
@@ -83,6 +84,8 @@ pub struct LiveChats {
     pub processes: ChatProcesses,
     /// What tells the exchange that one of them rests or ended.
     pub stirs: Stirs,
+    /// What wakes a member without a window; none where nothing does.
+    pub ringer: Option<Arc<Ringer>>,
 }
 
 /// The processes that run the members' chats.
@@ -347,7 +350,16 @@ impl Chats for LiveChats {
         self.processes.runs(session)
     }
 
+    /// Refused, too, where the member is being woken: the exchange has noted by now that it is under way, and no wake begins
+    /// after that.
     fn end(&self, session: &str) -> Result<(), Refusal> {
+        if self
+            .ringer
+            .as_ref()
+            .is_some_and(|ringer| ringer.wakes(session))
+        {
+            return Err(Refusal::new("its member is woken without a window"));
+        }
         self.processes.end(session)
     }
 }

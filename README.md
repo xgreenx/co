@@ -400,7 +400,7 @@ Launchd starts `bin/co daemon` at each login and again whenever it ends; a Claud
 
 and start it now with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/example.co.daemon.plist`. A command that waits for the daemon to start says so after three seconds, and waits a minute at most. The daemon takes no argument here and serves `.tasks`; it runs once `bin/co msg inbox` answers. A settings file you left out keeps its part of the daemon off; started with `RUST_LOG=info`, the daemon names those parts in one line. On GitHub it works through the [`gh`](https://cli.github.com) command.
 
-`bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. The team leads get a notice when a wake fails, or the managers where nobody leads. Sign in with `claude` itself: a wake gets no key or token from your environment.
+The daemon wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. The team leads get a notice when a wake fails, or the managers where nobody leads. Sign in with `claude` itself: a wake gets no key or token from your environment.
 
 ### Claude Code's hooks
 

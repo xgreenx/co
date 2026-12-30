@@ -1,14 +1,13 @@
-//! The ringer's loop, `co msg ring`: it ticks the ringer on each event and never on a clock's beat. An event is
-//! `msg.due`'s answer, which the daemon gives once its mailroom appends past the last answer; a change the kernel
-//! reports to a file it follows, the staff log, where the owner's hold is appended; the start of a wake it runs; the
-//! end of one it ran or of one an earlier ringer left; and the instant a timed rule sets, such as a failed wake's
-//! retry. The daemon answers within [`WaitRoute::POLL`] with no append, so a tick notes the members' live
+//! The ringer's loop: it ticks the ringer on each event and never on a clock's beat. An event is the answer on what is due,
+//! which comes once the mailroom appends past the last answer, a turn ends or the store is written, as the owner's hold is; the
+//! start of a wake it runs; the end of one it ran or of one an earlier ringer left; and the instant a timed rule sets, such as
+//! a failed wake's retry. An answer comes within [`WaitRoute::POLL`] with none of these, so a tick notes the members' live
 //! conversations at least that often. Each tick reads the session records and the roster afresh.
 
 use std::{
     collections::BTreeSet,
     io,
-    path::PathBuf,
+    ops::ControlFlow,
     sync::{
         Arc,
         mpsc::{
@@ -23,18 +22,15 @@ use std::{
 
 use co_core::{
     Clock,
-    daemon::{
-        self,
-        Daemon,
-        Unanswered,
-    },
+    Refusal,
 };
-use co_messages::envelope::{
-    DueAsk,
-    DueRoute,
-    DueSet,
-    Seq,
-    WaitRoute,
+use co_messages::{
+    envelope::WaitRoute,
+    msg::due::{
+        DueAsk,
+        DueSet,
+        TellsDue,
+    },
 };
 use jiff::Timestamp;
 
@@ -47,23 +43,22 @@ use crate::{
     watcher::Input,
 };
 
-/// How much longer than its `until` a `msg.due` ask waits for the answer: the trip over the socket.
-pub const GRACE: Duration = Duration::from_secs(5);
-
 /// What wakes the loop.
 #[derive(Debug)]
 pub enum Event {
-    /// `msg.due`'s answer, or why there is none.
-    Due(Result<DueSet, Unanswered>),
-    /// The kernel's word: a followed file changed, or a watched process ended.
+    /// The answer on what is due, or why there is none.
+    Due(Result<DueSet, Refusal>),
+    /// The kernel's word: a watched process ended.
     Kernel(Input),
     /// The claude of a wake the loop ran runs, its pid saved.
     Launched,
     /// A wake the loop ran ended.
     Ended,
+    /// The loop ends.
+    Stop,
 }
 
-/// The loop: the ringer, the channel every event comes on, and what the last `msg.due` answer said.
+/// The loop: the ringer, the channel every event comes on, and what the last answer said.
 pub struct Ringing {
     ringer: Arc<Ringer>,
     clock: Arc<dyn Clock + Send + Sync>,
@@ -71,33 +66,36 @@ pub struct Ringing {
     events: Sender<Event>,
     heard: Receiver<Event>,
     asks: Sender<DueAsk>,
-    /// The append the last answer was as of.
-    after: Seq,
-    /// The count of normal turn ends the last answer was as of.
-    served: u64,
-    /// The last answer's due set; none while the daemon gives none.
-    due: Option<DueSet>,
+    /// The last answer, which the next ask goes on from.
+    last: DueSet,
+    /// Whether that stands: nobody is rung or woken while there is none.
+    known: bool,
     /// Whether an ask waits for its answer.
     asking: bool,
-    /// When the last answer said the next member's quiet window ends, which the next ask waits no longer than.
-    opens: Option<Timestamp>,
     /// When to ask again after an ask got no answer.
     retry: Option<Timestamp>,
     /// The processes of earlier wakes whose exit the kernel watches.
     watched: BTreeSet<u32>,
-    /// The files whose changes tick the loop.
-    follow: Vec<PathBuf>,
-    /// Those the kernel does not follow now, each warned of once.
-    lost: BTreeSet<PathBuf>,
+}
+
+/// The loop on a thread of its own. Dropped, it ends once its tick is over, which nobody waits for: a tick may wait for a log
+/// that never opens. The wakes that run go on, and the next ringer takes them over.
+pub struct Rings(Sender<Event>);
+
+impl Drop for Rings {
+    fn drop(&mut self) {
+        if self.0.send(Event::Stop).is_err() {
+            tracing::debug!("co_watch::ringing: the loop had ended");
+        }
+    }
 }
 
 impl Ringing {
-    /// The loop of `ringer`, asking `daemon`, ticking again on each change of the files `follow` names.
+    /// The loop of `ringer`, which asks `due` what is due.
     pub fn start(
         ringer: Arc<Ringer>,
-        daemon: Arc<dyn Daemon + Send + Sync>,
+        due: Arc<dyn TellsDue>,
         clock: Arc<dyn Clock + Send + Sync>,
-        follow: &[PathBuf],
     ) -> io::Result<Ringing> {
         let (events, heard) = mpsc::channel();
         let (inputs, told) = mpsc::channel();
@@ -108,53 +106,56 @@ impl Ringing {
             .spawn(move || Self::forward(&told, &forward))?;
         let (asks, asked) = mpsc::channel();
         let answers = events.clone();
-        let asker = clock.clone();
         thread::Builder::new()
             .name("co-ring-due".into())
-            .spawn(move || Self::ask(&*daemon, &*asker, &asked, &answers))?;
-        let mut ringing = Ringing {
+            .spawn(move || Self::ask(&*due, &asked, &answers))?;
+        Ok(Ringing {
             ringer,
             clock,
             kernel,
             events,
             heard,
             asks,
-            after: Seq::default(),
-            served: 0,
-            due: None,
+            last: DueSet::default(),
+            known: false,
             asking: false,
-            opens: None,
             retry: None,
             watched: BTreeSet::new(),
-            follow: follow.to_vec(),
-            lost: BTreeSet::new(),
-        };
-        ringing.follow();
-        Ok(ringing)
+        })
     }
 
-    /// Turns until the process ends.
-    pub fn run(&mut self) -> ! {
-        loop {
-            self.turn();
-        }
+    /// Turns on a thread of its own until the answer drops; `held` is let go after its last turn.
+    pub fn runs(mut self, held: impl Send + 'static) -> io::Result<Rings> {
+        let rings = Rings(self.events.clone());
+        thread::Builder::new()
+            .name("co ringer".to_owned())
+            .spawn(move || {
+                while self.turn().is_continue() {}
+                drop(held);
+            })?;
+        Ok(rings)
     }
 
-    /// One turn: asks `msg.due` again once the last ask was answered, waits for the next event or timed rule, follows
-    /// the files again, then ticks the ringer and starts each wake it claimed on a thread of its own.
-    pub fn turn(&mut self) {
+    /// One turn: asks again what is due once the last ask was answered, waits for the next event or timed rule, then ticks the
+    /// ringer and starts each wake it claimed on a thread of its own. It breaks once the loop is to end.
+    pub fn turn(&mut self) -> ControlFlow<()> {
         let now = self.clock.now();
         // One reading of the timed rules serves the ask's deadline and the wait.
         let timed = self.ringer.next();
         if !self.asking && self.retry.is_none_or(|at| at <= now) {
-            let until = [timed, self.opens, now.checked_add(WaitRoute::POLL).ok()]
-                .into_iter()
-                .flatten()
-                .min()
-                .unwrap_or(now);
+            let until = [
+                timed,
+                self.last.opens,
+                now.checked_add(WaitRoute::POLL).ok(),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(now);
             let ask = DueAsk {
-                after: self.after,
-                served: self.served,
+                after: self.last.seq,
+                served: self.last.served,
+                stored: self.last.stored,
                 until,
             };
             if self.asks.send(ask).is_ok() {
@@ -164,18 +165,17 @@ impl Ringing {
         let first = self.next(now, timed);
         // A due error's retry counts from when the wait ended, not from before it.
         let heard = self.clock.now();
-        self.hear(first, heard);
+        self.hear(first, heard)?;
         // One tick answers every event heard so far: a burst of appends costs one tick.
         while let Ok(event) = self.heard.try_recv() {
-            self.hear(Some(event), heard);
+            self.hear(Some(event), heard)?;
         }
-        // Before the tick reads them: a line appended to a file written anew is read by this tick or heard by the next.
-        self.follow();
-        let tick = match self.ringer.tick(self.due.as_ref()) {
+        let due = Some(&self.last).filter(|_| self.known);
+        let tick = match self.ringer.tick(due) {
             Ok(tick) => tick,
             Err(error) => {
                 tracing::warn!(%error, "co_watch::ringing: the tick did not run");
-                return;
+                return ControlFlow::Continue(());
             }
         };
         for member in &tick.rung {
@@ -194,69 +194,33 @@ impl Ringing {
                 tracing::warn!(pid, %error, "co_watch::ringing: an earlier wake's exit is heard at the next answer");
             }
         }
+        ControlFlow::Continue(())
     }
 
-    /// Takes in one event, or none once a timed rule's instant came.
-    fn hear(&mut self, event: Option<Event>, now: Timestamp) {
+    /// Takes in one event, or none once a timed rule's instant came. It breaks at the word to end.
+    fn hear(&mut self, event: Option<Event>, now: Timestamp) -> ControlFlow<()> {
         match event {
             Some(Event::Due(Ok(set))) => {
-                if set.served > self.served {
+                if set.served > self.last.served {
                     self.ringer.serves();
                 }
-                (self.after, self.served) = (set.seq, set.served);
-                self.opens = set.opens;
-                (self.due, self.asking) = (Some(set), false);
+                (self.last, self.known, self.asking) = (set, true, false);
             }
             Some(Event::Due(Err(error))) => {
-                tracing::warn!(%error, "co_watch::ringing: msg.due got no answer; no member is rung or woken until it does");
-                self.due = None;
-                self.asking = false;
+                tracing::warn!(%error, "co_watch::ringing: what is due is not known; no member is rung or woken until it is");
+                (self.known, self.asking) = (false, false);
                 self.retry = now.checked_add(WaitRoute::POLL).ok();
             }
             Some(Event::Kernel(Input::Stopped(source))) => {
                 tracing::warn!(
                     source,
-                    "co_watch::ringing: the kernel's listener stopped; file changes and an earlier wake's exit are heard at answers"
+                    "co_watch::ringing: the kernel's listener stopped; an earlier wake's exit is heard at answers"
                 );
             }
-            Some(Event::Kernel(Input::Dropped(path))) => {
-                tracing::warn!(
-                    path = %path.display(),
-                    "co_watch::ringing: a followed file was replaced by one not followed; it is followed again once it is a plain file"
-                );
-            }
+            Some(Event::Stop) => return ControlFlow::Break(()),
             Some(Event::Kernel(_) | Event::Launched | Event::Ended) | None => {}
         }
-    }
-
-    /// Follows each file again: one removed and written anew is a new file, which the kernel follows only once asked,
-    /// and one followed already stays one watch. A file that is not there has its folder followed from then on, so its
-    /// writing is heard; the folder's other changes, such as the ringer's own saves of `ring.json`, then cost a tick
-    /// each, so a folder is followed only once its file is missing.
-    fn follow(&mut self) {
-        for path in &self.follow {
-            let mut followed = self.kernel.follow(path);
-            if followed.is_err()
-                && let Some(folder) = path.parent()
-            {
-                if let Err(error) = self.kernel.follow(folder) {
-                    tracing::debug!(%error, "co_watch::ringing: a missing file's folder is not followed");
-                }
-                followed = self.kernel.follow(path);
-            }
-            match followed {
-                Ok(()) => {
-                    if self.lost.remove(path) {
-                        tracing::info!(path = %path.display(), "co_watch::ringing: followed again");
-                    }
-                }
-                Err(error) => {
-                    if self.lost.insert(path.clone()) {
-                        tracing::warn!(path = %path.display(), %error, "co_watch::ringing: its changes are heard at other events until it is followed again");
-                    }
-                }
-            }
-        }
+        ControlFlow::Continue(())
     }
 
     /// The next event, waiting no later than the next timed rule, `timed` or the due retry; none once that instant
@@ -312,19 +276,10 @@ impl Ringing {
         }
     }
 
-    /// The asker's thread: each ask it is sent, asked of `daemon`, its answer sent back.
-    fn ask(
-        daemon: &dyn Daemon,
-        clock: &dyn Clock,
-        asked: &Receiver<DueAsk>,
-        answers: &Sender<Event>,
-    ) {
+    /// The asker's thread: each ask it is sent, asked of `due`, its answer sent back.
+    fn ask(due: &dyn TellsDue, asked: &Receiver<DueAsk>, answers: &Sender<Event>) {
         for ask in asked {
-            let left = Duration::try_from(ask.until.duration_since(clock.now()))
-                .unwrap_or_default()
-                .min(WaitRoute::POLL);
-            let answer = daemon::ask::<DueRoute>(daemon, &ask, left + GRACE);
-            if answers.send(Event::Due(answer)).is_err() {
+            if answers.send(Event::Due(due.due(ask))).is_err() {
                 return;
             }
         }

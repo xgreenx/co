@@ -11,11 +11,6 @@ use co_core::{
     At,
     CompanySession,
     Sessions,
-    daemon,
-};
-use co_messages::envelope::{
-    UncalledAsk,
-    UncalledRoute,
 };
 use jiff::{
     SignedDuration,
@@ -31,7 +26,6 @@ use super::{
     RingState,
     Ringer,
     Staffed,
-    notices::NOTICE,
 };
 
 /// How long a called chat has to start before the next call. One that starts has its process within two seconds, and seldom
@@ -178,13 +172,10 @@ impl Ringer {
         vain.map(|(member, _)| member.clone()).collect()
     }
 
-    /// Tells the managers that no call started `member`'s chat, once for those calls, and again at a later tick when
-    /// the daemon did not answer.
+    /// Tells the managers that no call started `member`'s chat, once for those calls, and again at a later tick where
+    /// that failed.
     pub(crate) fn tell_uncalled(&self, member: &CompanySession) {
-        let ask = UncalledAsk {
-            member: member.clone(),
-        };
-        match daemon::ask::<UncalledRoute>(&*self.daemon, &ask, NOTICE) {
+        match self.notices.uncalled(member) {
             Ok(sent) => {
                 tracing::warn!(
                     member = member.as_str(),
@@ -207,7 +198,7 @@ impl Ringer {
             Err(error) => tracing::warn!(
                 member = member.as_str(),
                 %error,
-                "co_watch::ring: the managers were not told of the chat that did not start; a later tick asks again"
+                "co_watch::ring: the managers were not told of the chat that did not start; a later tick tells them"
             ),
         }
     }

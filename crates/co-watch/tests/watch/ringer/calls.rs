@@ -6,7 +6,6 @@ use std::{
     sync::atomic::Ordering,
 };
 
-use co_messages::envelope::UncalledAsk;
 use co_watch::ring::{
     RETRY,
     Ringer,
@@ -125,9 +124,7 @@ fn after_three_calls_in_vain_the_managers_hear_it_and_the_wake_runs() {
     bench.mail.owes("peer", &[("M-200002", false)]);
     assert_eq!(bench.tick(&ringer).len(), 1);
     assert_eq!(bench.passed().len(), CALLS);
-    let told = UncalledAsk {
-        member: member(PEER),
-    };
+    let told = member(PEER);
     assert_eq!(*bench.notices.uncalled.lock().unwrap(), [told]);
 }
 

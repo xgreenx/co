@@ -1,7 +1,5 @@
-//! `msg.handover`, `msg.sized`, `msg.unwoken`, `msg.uncalled`, `msg.limited`, `msg.unheard` and `msg.unpublished`: the ringer's and the publisher's
-//! notices from `co-watch`. Each ask names facts the
-//! daemon checks, and the daemon writes the text, so a caller posts nothing of its own as `co-watch`. Beside them, the
-//! watcher's own messages, which the daemon's timed duties send in its process (messages.py's `from_watcher`).
+//! The notices from `co-watch` that the ringer and the publisher have told. Beside them, the watcher's own messages, which
+//! the daemon's timed duties send.
 
 use std::{
     collections::{
@@ -30,12 +28,7 @@ use co_core::{
     TEAM_LEAD,
     WATCHER,
     Whole as _,
-    daemon::{
-        Caller,
-        Handler,
-        Reply,
-        Route,
-    },
+    daemon::Serves,
 };
 use co_store::{
     action::{
@@ -56,30 +49,15 @@ use co_store::{
     },
 };
 use jiff::Timestamp;
-use serde_json::value::RawValue;
 use thiserror::Error;
 
 use crate::{
     envelope::{
-        HandedOver,
-        HandoverAsk,
-        HandoverRoute,
-        LimitedAsk,
-        LimitedRoute,
         MergeAsk,
         Recipient,
         SentTo,
-        SizedAsk,
-        SizedRoute,
-        UncalledAsk,
-        UncalledRoute,
-        UnheardAsk,
-        UnheardRoute,
         UnpublishedAsk,
         UnpublishedRoute,
-        UnwokenAsk,
-        UnwokenRoute,
-        WOKEN_LIMIT,
     },
     members::{
         Reach,
@@ -111,8 +89,68 @@ use crate::{
 };
 use co_store::roster::Directory;
 
-/// The ringer's notices over the daemon's mailroom, served to any peer of the daemon's socket: the ringer runs as no
-/// member.
+/// The most messages one hand-over names as its wake's.
+pub const WOKEN_LIMIT: usize = 200;
+
+/// A wake that ended while a session of its member ran beside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndedWake {
+    /// The member whose wake ended.
+    pub member: CompanySession,
+    /// The messages that it was woken for.
+    pub woken: Vec<MessageId>,
+    /// When the wake's claude started.
+    pub since: At,
+}
+
+/// What a member was told of its wake's end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandedOver {
+    /// The notice, and the member it reached.
+    pub notice: SentTo,
+    /// The messages the member sent since the wake's start, the wake's among them.
+    pub sent: Vec<MessageId>,
+}
+
+/// A wake that read more in its last call than its conversation is compacted at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LargeWake {
+    /// The member whose wake read it.
+    pub member: CompanySession,
+    /// The context its last call read, in tokens.
+    pub tokens: u64,
+    /// The context its conversation is compacted at.
+    pub limit: u64,
+}
+
+/// Messages that a live session was rung twice for and sits idle on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnheardOf {
+    /// The member that was rung.
+    pub member: CompanySession,
+    /// The messages it was rung for.
+    pub ids: Vec<MessageId>,
+}
+
+/// Who is told what the ringer sees, each in a notice from `co-watch`.
+pub trait TellsWakes: Send + Sync {
+    /// Tells a member that its wake has ended, which messages it was woken for and which it sent since.
+    fn handover(&self, ended: EndedWake) -> Result<HandedOver, NoticeError>;
+    /// Tells the managers of a wake that grew too large.
+    fn sized(&self, large: LargeWake) -> Result<SentTo, NoticeError>;
+    /// Tells the team leads, or the managers of a company without one, that a wake of `member` failed.
+    fn unwoken(&self, member: &CompanySession) -> Result<SentTo, NoticeError>;
+    /// Tells the managers that no call started the chat of `member`, whose process ended.
+    fn uncalled(&self, member: &CompanySession) -> Result<SentTo, NoticeError>;
+    /// Tells `member`, whose last turn its plan's limit ended, to go on: the plan answers again.
+    fn limited(&self, member: &CompanySession) -> Result<SentTo, NoticeError>;
+    /// Tells the sender of each message that the member still has not read, one notice a sender. A sender that is no member
+    /// now, as the watcher itself, is told nothing.
+    fn unheard(&self, unheard: UnheardOf) -> Result<Vec<SentTo>, NoticeError>;
+}
+
+/// The ringer's and the publisher's notices over the daemon's mailroom. The publisher runs as no member, so any peer of the
+/// daemon's socket may have its one told.
 #[derive(Clone)]
 pub struct WakeNotices {
     /// The daemon's mailroom.
@@ -135,42 +173,9 @@ pub enum NoticeError {
     /// The member named is no member of a task or the staff.
     #[error("{0} is no member of a task or the staff")]
     NoMember(CompanySession),
-    /// The wake's start lies ahead of now.
-    #[error("the wake's start, {since}, lies ahead of now, {now}")]
-    Ahead {
-        /// The start asked.
-        since: At,
-        /// The daemon's now.
-        now: At,
-    },
-    /// The wake's start lies before any message named the member: nothing older is the member's to hand over.
-    #[error("the wake's start, {since}, lies before any message to or from {member}")]
-    Before {
-        /// The start asked.
-        since: At,
-        /// The member asked.
-        member: CompanySession,
-    },
     /// It is for a worker, and the daemon has not read yet who works on what.
     #[error("it is not known yet who works on what")]
     Unplaced,
-    /// The ask names no message the wake was woken for.
-    #[error("a hand-over names the messages its wake was woken for, and this names none")]
-    NoWoken,
-    /// The ask names more messages than one hand-over does.
-    #[error("{0} messages are more than the {WOKEN_LIMIT} one hand-over names")]
-    TooMany(usize),
-    /// The ask names a message twice.
-    #[error("{0} is named twice")]
-    Twice(MessageId),
-    /// The ask names a message the member was never sent.
-    #[error("{id} is no message to {member}")]
-    NotTo {
-        /// The message named.
-        id: MessageId,
-        /// The member asked.
-        member: CompanySession,
-    },
     /// Origin's branch has every commit of the store.
     #[error("the task store is published: there is nothing to tell")]
     Published,
@@ -189,14 +194,6 @@ pub enum NoticeError {
     /// The store did not read.
     #[error("the task store did not read: {0}")]
     Store(#[from] StoreError),
-    /// The context is no more than a compacted wake reads.
-    #[error("{tokens} tokens is no large context: the notice is for more than {limit}")]
-    Small {
-        /// The tokens asked.
-        tokens: u64,
-        /// The context the conversation is compacted at.
-        limit: u64,
-    },
     /// The staff could not be read, or names no manager.
     #[error(transparent)]
     Staff(#[from] Refusal),
@@ -207,40 +204,16 @@ pub enum NoticeError {
 
 impl Refuses for NoticeError {}
 
-impl WakeNotices {
-    /// Tells `ask.member` that its wake for `ask.woken`, started at `ask.since`, has ended, and which messages it sent
-    /// since: the woken messages are checked and the sent ones read from the fold under one read; the notice is
-    /// written outside the lock and logged under a write.
-    pub fn handover(&self, ask: HandoverAsk) -> Result<HandedOver, NoticeError> {
+impl TellsWakes for WakeNotices {
+    fn handover(&self, ended: EndedWake) -> Result<HandedOver, NoticeError> {
         let now: At = self.clock.now().into();
-        if ask.since > now {
-            return Err(NoticeError::Ahead {
-                since: ask.since,
-                now,
-            });
-        }
-        WakeNotices::bounded(&ask.woken)?;
-        let reach = self.member(&ask.member)?;
-        let member = ask.member.as_str();
-        let sent = self.room.read(|mailroom| {
-            let traffic = mailroom.traffic();
-            if let Some(&id) = ask.woken.iter().find(|&&id| !mailroom.reached(member, id))
-            {
-                return Err(NoticeError::NotTo {
-                    id,
-                    member: ask.member.clone(),
-                });
-            }
-            if !traffic.known_by(member, ask.since) {
-                return Err(NoticeError::Before {
-                    since: ask.since,
-                    member: ask.member.clone(),
-                });
-            }
-            Ok(traffic.sent_since(member, ask.since))
-        })?;
+        let reach = self.member(&ended.member)?;
+        let member = ended.member.as_str();
+        let sent = self
+            .room
+            .read(|mailroom| mailroom.traffic().sent_since(member, ended.since));
         let text = Handover {
-            woken: &ask.woken,
+            woken: &ended.woken,
             sent: &sent,
         }
         .to_string();
@@ -252,82 +225,54 @@ impl WakeNotices {
         Ok(HandedOver { notice, sent })
     }
 
-    /// Refuses a woken list that is empty, longer than [`WOKEN_LIMIT`], or names a message twice.
-    fn bounded(woken: &[MessageId]) -> Result<(), NoticeError> {
-        if woken.is_empty() {
-            return Err(NoticeError::NoWoken);
-        }
-        if woken.len() > WOKEN_LIMIT {
-            return Err(NoticeError::TooMany(woken.len()));
-        }
-        let mut seen = HashSet::with_capacity(woken.len());
-        match woken.iter().find(|&&id| !seen.insert(id)) {
-            Some(&id) => Err(NoticeError::Twice(id)),
-            None => Ok(()),
-        }
-    }
-
-    /// Tells the managers that `ask.member`'s wake read `ask.tokens` of context in its last call.
-    pub fn sized(&self, ask: SizedAsk) -> Result<SentTo, NoticeError> {
-        if ask.tokens <= ask.limit {
-            return Err(NoticeError::Small {
-                tokens: ask.tokens,
-                limit: ask.limit,
-            });
-        }
+    fn sized(&self, large: LargeWake) -> Result<SentTo, NoticeError> {
         let now: At = self.clock.now().into();
-        let reach = self.member(&ask.member)?;
+        let reach = self.member(&large.member)?;
         let text = Large {
-            name: reach.directory.label(ask.member.as_str()),
-            member: &ask.member,
-            tokens: ask.tokens,
-            limit: ask.limit,
+            name: reach.directory.label(large.member.as_str()),
+            member: &large.member,
+            tokens: large.tokens,
+            limit: large.limit,
         }
         .to_string();
         let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Ride)?;
         self.post(&reach, notice)
     }
 
-    /// Tells the team leads, or the managers of a company without one, that `ask.member`'s wake failed.
-    pub fn unwoken(&self, ask: UnwokenAsk) -> Result<SentTo, NoticeError> {
+    fn unwoken(&self, member: &CompanySession) -> Result<SentTo, NoticeError> {
         let now: At = self.clock.now().into();
-        let reach = self.member(&ask.member)?;
+        let reach = self.member(member)?;
         let text = Unwoken {
-            name: reach.directory.label(ask.member.as_str()),
-            member: &ask.member,
+            name: reach.directory.label(member.as_str()),
+            member,
         }
         .to_string();
         let notice = WatcherNotice::to_leads(&reach.directory, text, now, Wake::Now)?;
         self.post(&reach, notice)
     }
 
-    /// Tells the managers that no call started `ask.member`'s chat.
-    pub fn uncalled(&self, ask: UncalledAsk) -> Result<SentTo, NoticeError> {
+    fn uncalled(&self, member: &CompanySession) -> Result<SentTo, NoticeError> {
         let now: At = self.clock.now().into();
-        let reach = self.member(&ask.member)?;
+        let reach = self.member(member)?;
         let text = Uncalled {
-            name: reach.directory.label(ask.member.as_str()),
-            member: &ask.member,
+            name: reach.directory.label(member.as_str()),
+            member,
         }
         .to_string();
         let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
         self.post(&reach, notice)
     }
 
-    /// Tells `ask.member`, whose last turn its plan's limit ended, to go on.
-    pub fn limited(&self, ask: LimitedAsk) -> Result<SentTo, NoticeError> {
+    fn limited(&self, member: &CompanySession) -> Result<SentTo, NoticeError> {
         let now: At = self.clock.now().into();
-        let reach = self.member(&ask.member)?;
-        let member = ask.member.as_str();
+        let reach = self.member(member)?;
         self.post(
             &reach,
-            WatcherNotice::to_member(member, LIMITED.to_owned(), now, Wake::Now),
+            WatcherNotice::to_member(member.as_str(), LIMITED.to_owned(), now, Wake::Now),
         )
     }
 
-    /// Tells the sender of each message in `ask.ids` that `ask.member` still has not read, one notice a sender. A
-    /// sender that is no member now, as the watcher itself, is told nothing.
-    pub fn unheard(&self, ask: UnheardAsk) -> Result<Vec<SentTo>, NoticeError> {
+    fn unheard(&self, ask: UnheardOf) -> Result<Vec<SentTo>, NoticeError> {
         let now: At = self.clock.now().into();
         let reach = self.member(&ask.member)?;
         let member = ask.member.as_str();
@@ -361,7 +306,9 @@ impl WakeNotices {
             })
             .collect()
     }
+}
 
+impl WakeNotices {
     /// Tells the managers that the task store is not published, as `ask.stall` says, once per stall of one backlog.
     pub fn unpublished(&self, ask: UnpublishedAsk) -> Result<SentTo, NoticeError> {
         let now: At = self.clock.now().into();
@@ -407,32 +354,12 @@ impl WakeNotices {
     }
 }
 
-impl Handler for WakeNotices {
-    fn routes(&self) -> &'static [&'static str] {
-        &[
-            HandoverRoute::NAME,
-            SizedRoute::NAME,
-            UnwokenRoute::NAME,
-            UncalledRoute::NAME,
-            LimitedRoute::NAME,
-            UnheardRoute::NAME,
-            UnpublishedRoute::NAME,
-        ]
-    }
+impl Serves for WakeNotices {
+    type Route = UnpublishedRoute;
+    type Error = NoticeError;
 
-    fn handle(&self, _: &Caller, route: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
-        match route {
-            HandoverRoute::NAME => HandoverRoute::reply(ask, |ask| self.handover(ask)),
-            SizedRoute::NAME => SizedRoute::reply(ask, |ask| self.sized(ask)),
-            UnwokenRoute::NAME => UnwokenRoute::reply(ask, |ask| self.unwoken(ask)),
-            UncalledRoute::NAME => UncalledRoute::reply(ask, |ask| self.uncalled(ask)),
-            LimitedRoute::NAME => LimitedRoute::reply(ask, |ask| self.limited(ask)),
-            UnheardRoute::NAME => UnheardRoute::reply(ask, |ask| self.unheard(ask)),
-            UnpublishedRoute::NAME => {
-                UnpublishedRoute::reply(ask, |ask| self.unpublished(ask))
-            }
-            other => Reply::Refused(format!("no route {other}")),
-        }
+    fn serve(&self, ask: UnpublishedAsk) -> Result<SentTo, NoticeError> {
+        self.unpublished(ask)
     }
 }
 
@@ -1008,7 +935,7 @@ impl fmt::Display for Unwoken<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "The wake of {} ({}) failed, so its messages wait. The ringer's log holds the reason, at `the wake failed`. \
+            "The wake of {} ({}) failed, so its messages wait. The daemon's log holds the reason, at `the wake failed`. \
              It is woken again every ten minutes. While wakes go on failing for that reason, no other is told.",
             self.name, self.member,
         )

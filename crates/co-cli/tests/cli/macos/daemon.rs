@@ -140,8 +140,6 @@ use co_messages::{
     },
     envelope::{
         AnsweredBy,
-        DueAsk,
-        DueRoute,
         InboxAsk,
         InboxRoute,
         Kind,
@@ -152,7 +150,6 @@ use co_messages::{
         Received,
         SendRoute,
         SentTo,
-        Seq,
         StandsRoute,
         WaitAsk,
         WaitRoute,
@@ -1730,39 +1727,6 @@ fn the_daemon_answers_what_a_carry_is_asked() {
     let answer = ask::<CarryRoute>(&socket, &asked, DEADLINE)
         .unwrap_or_else(|e| panic!("carry: {e}"));
     assert_eq!(answer, None);
-    drop(serving);
-}
-
-/// `co hook stop` counts each normal end of the model's work in `msg.due`'s answer, the ringer's sign that a plan
-/// answers again: a turn's end, and the end after the hook's own block, which the model answered too.
-/// Break: ask no `msg.ended`; the count stays 0 and a session the usage limit stopped is never rung again.
-/// Break: ask it only without `stop_hook_active`; the second end counts nothing.
-#[test]
-fn the_stop_hook_counts_a_normal_turn_end_for_the_ringer() {
-    let lab = Lab::open();
-    let serving = lab.serving_by_home();
-    let hook = |stdin: &str| {
-        let ran = lab.run_fed(stdin, &["hook", "stop"]);
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    };
-    let socket = Socket::at(lab.socket.clone()).unwrap_or_else(|e| panic!("{e}"));
-    // An ask whose time passed answers at once with the count as it stands.
-    let counted = || {
-        let due = DueAsk {
-            after: Seq(u64::MAX),
-            served: u64::MAX,
-            until: Timestamp::UNIX_EPOCH,
-        };
-        ask::<DueRoute>(&socket, &due, DEADLINE)
-            .unwrap_or_else(|e| panic!("msg.due: {e}"))
-            .served
-    };
-
-    assert_eq!(counted(), 0);
-    hook(r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#);
-    assert_eq!(counted(), 1);
-    hook(r#"{"hook_event_name": "Stop", "stop_hook_active": true}"#);
-    assert_eq!(counted(), 2);
     drop(serving);
 }
 

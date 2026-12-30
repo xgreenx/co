@@ -1,5 +1,5 @@
 //! A member's quiet window: its unread lines that prompt are due together, once the first one's window
-//! ends or a line that rushes arrives, so a burst of lines is one delivery. `msg.prompt`, `msg.wait` and `msg.due`
+//! ends or a line that rushes arrives, so a burst of lines is one delivery. `msg.prompt`, `msg.wait` and the ringer
 //! read the one rule.
 
 use std::time::Duration;

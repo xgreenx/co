@@ -28,7 +28,6 @@ use co_messages::{
         SendRoute,
         SentTo,
         ShowRoute,
-        UnheardAsk,
     },
     members::{
         Reach,
@@ -59,6 +58,8 @@ use co_messages::{
         notices::{
             About,
             NoticeError,
+            TellsWakes as _,
+            UnheardOf,
             WakeNotices,
             WatcherSends,
         },
@@ -1195,7 +1196,7 @@ fn what_became_of_a_workers_message_is_told_at_its_row_or_to_a_lead() {
             },
             told: Arc::default(),
         };
-        let ask = UnheardAsk {
+        let ask = UnheardOf {
             member: OTHER.parse().expect("a session"),
             ids: desk.unread(OTHER),
         };

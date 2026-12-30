@@ -42,6 +42,23 @@ fn a_turn_s_end_names_the_next_piece_behind_a_question_and_not_behind_a_row() {
     );
 }
 
+/// Each normal end tells the ringer that a plan answers again: a turn's, and the one after the hook's own block, which the model
+/// answered too. Breaks: tell of none, and a session that the usage limit stopped is never rung again; or of the first alone.
+#[test]
+fn each_normal_end_of_a_turn_is_told() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    let told = |kept_going: bool| {
+        let input =
+            format!(r#"{{"hook_event_name": "Stop", "stop_hook_active": {kept_going}}}"#);
+        let ran = case.co("dev-9", &["hook", "stop"], &input);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        post.1.lock().expect("the queue").ended
+    };
+    assert_eq!((told(false), told(true)), (1, 2));
+}
+
 /// Break: ask as one whose turn ended by itself, and a member that takes nothing goes on without end.
 #[test]
 fn a_turn_that_a_next_piece_kept_going_ends() {

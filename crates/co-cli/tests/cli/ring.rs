@@ -1,7 +1,8 @@
-//! `co msg ring`'s ports over the company: the staff as the store's roster and tasks say it, the machine's
-//! transcripts and processes, and the one ringer a home runs.
+//! The ringer's ports over the company: the staff as the store's roster and tasks say it, the machine's transcripts and
+//! processes; and the one ringer of a home, in its daemon.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs,
     io::{
@@ -17,9 +18,11 @@ use std::{
             ExitStatusExt,
         },
     },
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::{
-        Child,
         Command,
         Stdio,
     },
@@ -46,8 +49,7 @@ use co_cli::cmd::msg::ring::{
 use co_core::{
     Build,
     Home,
-    Limit,
-    Never,
+    Pid,
     SessionRecord,
     StaffLimits,
     SystemClock,
@@ -57,7 +59,6 @@ use co_fixtures::{
     Suite,
     company_session,
     logs::Warnings,
-    member_name,
     staff::{
         held,
         hired,
@@ -76,14 +77,31 @@ use co_store::{
         Laid,
         Roster,
     },
-    store::StoreError,
+    settings::{
+        Settings,
+        SettingsSet,
+    },
+    store::{
+        CURRENT,
+        StoreError,
+    },
 };
+use co_sys::FileLock;
 use co_watch::{
     conversations::Conversations,
     ring::{
         Processes,
+        RingState,
         Staff,
+        Waking,
     },
+};
+use jiff::Timestamp;
+use tempfile::TempDir;
+
+use crate::{
+    context::copy,
+    ran::short_home,
 };
 
 static HIRED: LazyLock<String> = LazyLock::new(|| {
@@ -101,8 +119,8 @@ static HELD: LazyLock<String> =
 const CONVERSATION: &str = "0f6d3a52-8a5e-4c39-9a11-6d1f2b7c4e01";
 /// The one after it.
 const NEXT: &str = "1a7e4b63-9b6f-4d4a-8b22-7e2a3c8d5f12";
-/// What a ringer logs once it holds its lock and rings.
-const RINGING: &str = "co msg ring: ringing for the store's daemon";
+/// What a daemon logs once it serves.
+const SERVES: &str = "co daemon: serving on ";
 /// How long a child may take to start: a loaded machine starts the debug binary in seconds.
 pub(crate) const STARTS_WITHIN: Duration = Duration::from_secs(60);
 
@@ -115,11 +133,14 @@ pub(crate) fn unstored() -> Conversations {
 
 /// A store whose staff log holds `lines`, and the company over it.
 fn company(lines: &[&str]) -> (GitStore, Company) {
-    limited(lines, StaffLimits::default())
+    limited(
+        lines,
+        &Settings::of(&Build::compiled()).expect("the settings"),
+    )
 }
 
-/// [`company`], whose members never take what `limits` lists.
-fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
+/// [`company`], whose members never take what `settings` say.
+fn limited(lines: &[&str], settings: &Settings) -> (GitStore, Company) {
     let git = GitStore::open();
     let store = git.store();
     let lines: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
@@ -131,7 +152,7 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
     let company = Company {
         store: Arc::clone(store.reading()),
         kept,
-        limits,
+        settings: settings.clone(),
         conversations: unstored(),
     };
     (git, company)
@@ -223,21 +244,22 @@ fn a_member_takes_work_until_it_is_put_to_rest() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A member is off by its name in the limits, whatever session it has.
+/// A member is off by its name in the limits, whatever session it has, from when the daemon takes them. Break: go by the limits of
+/// the start.
 #[test]
-fn a_member_the_limits_keep_off_reads_as_off() {
-    let limits = StaffLimits {
-        limits: vec![Limit {
-            member: member_name("dev-2"),
-            never: Never::Anything,
-            reason: "a test".into(),
-        }],
-        ..StaffLimits::default()
-    };
-    let (_git, off) = limited(&[&HIRED], limits);
-    assert!(off.read().off(&company_session("local_peer")));
-    let (_git, on) = company(&[&HIRED]);
-    assert!(!on.read().off(&company_session("local_peer")));
+fn a_member_the_limits_keep_off_reads_as_off() -> Result<(), Box<dyn Error>> {
+    let settings = Settings::of(&Build::compiled())?;
+    let (_git, company) = limited(&[&HIRED], &settings);
+    let is_off = || company.read().off(&company_session("local_peer"));
+    assert!(!is_off());
+    let build = tempfile::tempdir()?;
+    copy(Build::compiled().path(), build.path());
+    let limits =
+        "[[limit]]\nmember = \"dev-2\"\nnever = \"anything\"\nreason = \"a test\"\n";
+    fs::write(build.path().join("limits.toml"), limits)?;
+    settings.take(SettingsSet::of(&Build::at(build.path()))?)?;
+    assert!(is_off());
+    Ok(())
 }
 
 /// A member whose conversation the staff log names goes on in it once it left the one it was seen in; any other goes on
@@ -275,7 +297,7 @@ fn one_read_answers_from_one_look_at_the_store() {
     let read = company.read();
     let mut log = fs::OpenOptions::new()
         .append(true)
-        .open(company.log())
+        .open(company.store.root().join(FOLDER).join(CURRENT))
         .expect("the staff log");
     writeln!(log, "{}", *HELD).expect("the hold appended");
     assert_eq!(read.held(), Some(false));
@@ -518,118 +540,137 @@ fn a_wake_is_ended_with_every_process_of_its_group() {
         .expect("the group's child ends with it");
 }
 
-/// One ringer runs per home: a second would take the first one's wakes for those of a ringer that stopped.
-#[test]
-fn a_second_ringer_in_one_home_is_refused() {
-    // Under `/tmp`, so the daemon's socket path in it fits a socket address.
-    let dir = tempfile::Builder::new()
-        .prefix("ring")
-        .tempdir_in("/tmp")
-        .expect("a temporary folder");
-    let tasks = dir.path().join("tasks");
-    fs::create_dir_all(&tasks).expect("a store folder");
-    let ring = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
-        command
-            .args(["msg", "ring", "--tasks"])
-            .arg(&tasks)
-            .env("HOME", dir.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null());
-        command
-    };
-    // The first ringer says it rings once it holds the lock; a probe of the lock would hold it for a moment and could
-    // turn the first ringer away.
-    let mut first = ring()
-        .env("RUST_LOG", "info")
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the first ringer");
-    let said_first = Said::of(first.stderr.take().expect("its errors"));
-    said_first
-        .until(RINGING, STARTS_WITHIN)
-        .expect("the first ringer rings");
-    let mut second = ring()
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the second ringer");
-    let refused = Said::of(second.stderr.take().expect("its errors")).rest(STARTS_WITHIN);
-    if refused.is_none() {
-        second.kill().expect("the second ringer stops");
+/// A daemon over a copy of a store, in a home of its own.
+struct Rings {
+    home: TempDir,
+    git: GitStore,
+}
+
+impl Rings {
+    /// The staff log holds `lines`.
+    fn over(lines: &[&str]) -> Rings {
+        let (git, _) = company(lines);
+        Rings {
+            home: short_home(),
+            git,
+        }
     }
-    let status = second.wait().expect("its status");
-    first.kill().expect("the first ringer stops");
-    first.wait().expect("its status");
-    let refused = refused.expect("the second ringer runs beside the first");
-    assert!(!status.success());
-    assert!(
-        refused.contains("another `co msg ring` holds it"),
-        "{refused}"
-    );
-}
 
-/// `co msg ring` follows the staff log, where the owner's hold is appended: one written after its start is followed
-/// from then on. Break: leave the log out of the files it follows.
-#[test]
-fn a_ringer_follows_the_staff_log() {
-    let dir = tempfile::Builder::new()
-        .prefix("ring")
-        .tempdir_in("/tmp")
-        .expect("a temporary folder");
-    let staff = dir.path().join("tasks").join(FOLDER);
-    fs::create_dir_all(&staff).expect("the staff folder");
-    let ringer = Ringer::start(dir.path());
-    let rings = ringer.said.until(RINGING, STARTS_WITHIN);
-    fs::write(staff.join("events.jsonl"), "").expect("the staff log");
-    let follows = ringer.said.until("followed again", STARTS_WITHIN);
-    ringer.stop();
-    rings.expect("the ringer rings");
-    follows.expect("it follows the staff log");
-}
+    /// The lock that its ringer holds.
+    fn lock(&self) -> PathBuf {
+        Home::at(self.home.path()).watcher().join("ring.lock")
+    }
 
-/// The sessions a ringer starts are given the main checkout's settings file, which its first line names. Break: hand
-/// none over, and each session runs without that file's hooks and rules, and nothing says so.
-#[test]
-fn a_ringer_names_the_settings_file_its_sessions_are_given() {
-    let dir = tempfile::Builder::new()
-        .prefix("ring")
-        .tempdir_in("/tmp")
-        .expect("a temporary folder");
-    fs::create_dir_all(dir.path().join("tasks")).expect("a store folder");
-    let ringer = Ringer::start(dir.path());
-    let named = ringer.said.until("/.claude/settings.json", STARTS_WITHIN);
-    ringer.stop();
-    named.expect("the ringer names the file");
-}
-
-/// A running `co msg ring` over the store in its home's `tasks`, and what it says.
-struct Ringer {
-    child: Child,
-    said: Said,
-}
-
-impl Ringer {
-    /// Starts it in `home`.
-    fn start(home: &Path) -> Ringer {
+    /// Starts it with `flags`, and stops it once it said `words`: what it said before them.
+    fn says(&self, flags: &[&str], words: &str) -> Result<(), String> {
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
-            .args(["msg", "ring", "--tasks"])
-            .arg(home.join("tasks"))
-            .env("HOME", home)
+            .args(["daemon", "--tasks"])
+            .arg(self.git.root())
+            .args(flags)
+            .env("HOME", self.home.path())
             .env("RUST_LOG", "info")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("the ringer");
+            .expect("the daemon");
         let said = Said::of(child.stderr.take().expect("its errors"));
-        Ringer { child, said }
+        let heard = said.until(words, STARTS_WITHIN);
+        child.kill().expect("the daemon stops");
+        child.wait().expect("its status");
+        heard
     }
+}
 
-    /// Stops it and waits for its end.
-    fn stop(mut self) {
-        self.child.kill().expect("the ringer stops");
-        self.child.wait().expect("its status");
-    }
+/// The members of a copy's home may be those of the company at work. Breaks: ring for every copy; or for none, and the trial of a
+/// version hears no ringer.
+#[test]
+fn the_daemon_of_a_copy_rings_only_when_told() {
+    let daemon = Rings::over(&[&HIRED]);
+    daemon.says(&[], SERVES).expect("it serves");
+    assert!(!daemon.lock().exists(), "nothing rings");
+    daemon.says(&["--rings"], SERVES).expect("it serves");
+    assert!(daemon.lock().exists(), "it rings");
+}
+
+/// Break: ring in the home that the company's checkout stands in, whose members work.
+#[test]
+fn no_copy_rings_in_the_home_of_the_company() {
+    let daemon = Rings::over(&[&HIRED]);
+    let main = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3);
+    let ran = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["daemon", "--rings", "--tasks"])
+        .arg(daemon.git.root())
+        .env("HOME", main.expect("a folder above the checkout"))
+        .output()
+        .expect("the daemon ends");
+    let why = String::from_utf8_lossy(&ran.stderr);
+    assert!(!ran.status.success());
+    assert!(
+        why.contains("is the home that the company's checkout stands in"),
+        "{why}"
+    );
+}
+
+/// One ringer runs per home: a second would take the first one's wakes for those of a ringer that stopped. Breaks: ring without
+/// the lock; or let the daemon end over it, and nobody is served.
+#[test]
+fn a_daemon_beside_another_ringer_serves_and_says_why_it_does_not_ring() {
+    let daemon = Rings::over(&[&HIRED]);
+    fs::create_dir_all(daemon.lock().parent().expect("a folder")).expect("the folder");
+    let held = FileLock::open(&daemon.lock()).expect("another ringer's lock");
+    daemon
+        .says(&["--rings"], "another ringer holds it")
+        .expect("it says why");
+    daemon.says(&["--rings"], SERVES).expect("it serves");
+    drop(held);
+}
+
+/// The sessions a ringer starts are given the main checkout's settings file, which it names. Break: hand none over, and each
+/// session runs without that file's hooks and rules, and nothing says so.
+#[test]
+fn the_ringer_names_the_settings_file_its_sessions_are_given() {
+    let daemon = Rings::over(&[&HIRED]);
+    daemon
+        .says(&["--rings"], "/.claude/settings.json")
+        .expect("it names the file");
+}
+
+/// The daemon ended in the middle of a wake, and the owner's hold came while it was down: the next one ends that wake, whose
+/// claude outlived the last. Breaks: take over no wake; or read no hold until the staff log changes.
+#[test]
+fn a_hold_that_came_while_no_daemon_ran_ends_the_wake_it_finds()
+-> Result<(), Box<dyn Error>> {
+    let daemon = Rings::over(&[&HIRED, &HELD]);
+    let mut claude = Command::new("sleep").arg("300").process_group(0).spawn()?;
+    let started = Pid(i32::try_from(claude.id())?).read();
+    let waking = Waking {
+        unread: Vec::new(),
+        claude: CONVERSATION.parse()?,
+        empty: false,
+        cwd: "/".into(),
+        held: false,
+        held_at: None,
+        pid: Some(claude.id()),
+        proc_start: started.map(|process| process.start().started),
+        at: Some(Timestamp::now().into()),
+        stopped: false,
+    };
+    let state = RingState {
+        wakes: BTreeMap::from([(company_session("local_peer"), waking)]),
+        ..RingState::default()
+    };
+    let file = RingState::file(&Home::at(daemon.home.path()));
+    fs::create_dir_all(file.parent().ok_or("a folder")?)?;
+    fs::write(&file, serde_json::to_vec(&state)?)?;
+    let served = daemon.says(&["--rings"], SERVES);
+    let ended = claude.try_wait()?;
+    claude.kill()?;
+    claude.wait()?;
+    served?;
+    let ended = ended.ok_or("the wake runs on under the hold")?;
+    assert_eq!(ended.signal(), Some(15));
+    Ok(())
 }
 
 /// A child's output, line by line as it writes it, until the last process holding the pipe ends.

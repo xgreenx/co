@@ -1,6 +1,6 @@
-//! The ringer, `co msg ring`: it rings each member that has daemon messages it was not yet rung for, and resumes a
-//! down member's session headless through a [`Waker`], in the Claude conversation it keeps as that member's last. A
-//! member's chat whose process ended is first called through a chat that runs ([`calls`]).
+//! The ringer: it rings each member that has messages it was not yet rung for, and resumes a down member's session headless
+//! through a [`Waker`], in the Claude conversation it keeps as that member's last. A member's chat whose process ended is
+//! first called through a chat that runs ([`calls`]).
 
 use std::{
     cell::OnceCell,
@@ -33,18 +33,22 @@ use co_core::{
     SessionsError,
     Whole as _,
     company::OWNER,
-    daemon::Daemon,
 };
 use co_messages::{
-    envelope::{
-        Due,
-        DueSet,
-        MessageId,
-        Overdue,
-        Prompting,
-        UnheardAsk,
-    },
+    envelope::MessageId,
     messages::Ring,
+    msg::{
+        due::{
+            Due,
+            DueSet,
+            Overdue,
+            Prompting,
+        },
+        notices::{
+            TellsWakes,
+            UnheardOf,
+        },
+    },
 };
 use co_session::{
     session::SessionId,
@@ -183,7 +187,7 @@ pub struct Ringer {
     waker: Arc<dyn Waker>,
     doorbell: Arc<dyn Ring + Send + Sync>,
     clock: Arc<dyn Clock + Send + Sync>,
-    daemon: Arc<dyn Daemon + Send + Sync>,
+    notices: Arc<dyn TellsWakes>,
     kept: Mutex<Kept>,
 }
 
@@ -551,8 +555,8 @@ pub struct Ports {
     pub doorbell: Arc<dyn Ring + Send + Sync>,
     /// Now.
     pub clock: Arc<dyn Clock + Send + Sync>,
-    /// The daemon, which posts the ringer's notices.
-    pub daemon: Arc<dyn Daemon + Send + Sync>,
+    /// Who is told what the ringer sees.
+    pub notices: Arc<dyn TellsWakes>,
 }
 
 /// How a wake whose claude a ringer killed past [`WAKE_LIMIT`] ended.
@@ -630,7 +634,7 @@ impl Ringer {
             waker: ports.waker,
             doorbell: ports.doorbell,
             clock: ports.clock,
-            daemon: ports.daemon,
+            notices: ports.notices,
             kept: Mutex::new(Kept {
                 file,
                 state,
@@ -645,7 +649,24 @@ impl Ringer {
         })
     }
 
-    /// One tick over `due`, the daemon's last `msg.due` answer, none when it gave none. It first ends the record of
+    /// What comes before anybody is served: under the owner's hold each wake that an earlier ringer left is asked to end, and one
+    /// that runs past [`WAKE_LIMIT`] is killed. It tells nobody: the first tick does, and ends the records of those that are gone.
+    pub fn begin(&self) -> Result<(), StateError> {
+        self.stop_left(&mut self.kept());
+        match self.staff.read().held() {
+            Some(true) => self.end_wakes(),
+            Some(false) | None => Ok(()),
+        }
+    }
+
+    /// Whether a wake of `member` is claimed or runs. A tick that claims one meanwhile is waited for: who wrote down before
+    /// that the chat is exchanged knows by the answer that no wake comes any more.
+    pub fn wakes(&self, member: &str) -> bool {
+        let kept = self.kept();
+        kept.state.wakes.keys().any(|one| one.as_str() == member)
+    }
+
+    /// One tick over `due`, the last answer on what is due, none when there was none. It first ends the record of
     /// each wake an earlier ringer left whose claude no longer runs. Under the owner's hold it then ends the wakes that
     /// run and does nothing else. With no roster read it does nothing else either, so it neither wakes a member a hold
     /// may cover nor ends a wake no hold covers, and with no session records read it wakes no member whose session may
@@ -862,7 +883,7 @@ impl Ringer {
         tick: &mut Tick,
         member: &CompanySession,
         ids: &[MessageId],
-    ) -> Option<UnheardAsk> {
+    ) -> Option<UnheardOf> {
         let now = self.clock.now();
         let rung = kept.state.rung.get_mut(member)?;
         let untold = |id: &&MessageId| rung.ids.contains(id) && !rung.told.contains(id);
@@ -885,7 +906,7 @@ impl Ringer {
                 }
                 None
             }
-            Step::Again => Some(UnheardAsk {
+            Step::Again => Some(UnheardOf {
                 member: member.clone(),
                 ids: waiting,
             }),

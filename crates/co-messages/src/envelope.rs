@@ -430,41 +430,8 @@ pub struct Arrived {
     pub unread: u32,
 }
 
-/// One member's messages a ring is due for, by id alone.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Due {
-    /// The member, as the daemon's directory labels it: its session name, else its session.
-    pub name: MemberName,
-    /// The member's session, which its messages are kept under: the one a ring of them reaches, whichever session
-    /// `name` names by then.
-    pub session: CompanySession,
-    /// Its unread messages in the daemon's range that prompt: an ask, an offer, an answer to its own ask, the watcher's
-    /// notice.
-    pub ids: Vec<Prompting>,
-}
-
 /// So long a notice lies unread before it wakes a member whose session is down.
 pub const OVERDUE: Duration = Duration::from_secs(30 * 60);
-
-/// A member's notices that lay unread for [`OVERDUE`]: they wake it where no session of it runs, and ring nobody.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Overdue {
-    /// The member's name.
-    pub name: MemberName,
-    /// Its session.
-    pub session: CompanySession,
-    /// The notices, in the order logged.
-    pub ids: Vec<MessageId>,
-}
-
-/// An unread message that prompts its member.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Prompting {
-    /// The message.
-    pub id: MessageId,
-    /// Whether it also rings the member's launcher; a Claude member is woken for every prompting message.
-    pub summons: bool,
-}
 
 /// `msg.send`: send one message from the caller.
 pub struct SendRoute;
@@ -685,49 +652,6 @@ pub struct Posted {
 #[serde(transparent)]
 pub struct Seq(pub u64);
 
-/// A `msg.due` ask: the due set once the mailroom has appended past `after` or a normal turn end counted past
-/// `served`, else at `until`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DueAsk {
-    /// The append the asker's last answer was as of; a log past it answers at once.
-    pub after: Seq,
-    /// The count of normal turn ends the asker's last answer was as of; a count past it answers at once.
-    #[serde(default)]
-    pub served: u64,
-    /// When to answer with no append; the daemon waits no longer than [`WaitRoute::POLL`].
-    pub until: Timestamp,
-}
-
-/// Every member's messages a ring is due for, as of one append.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DueSet {
-    /// The append this set is as of, the next ask's `after`.
-    pub seq: Seq,
-    /// How many normal turn ends members' Stop hooks counted (`msg.ended`): a rise says the plan
-    /// answers again. The next ask's `served`.
-    #[serde(default)]
-    pub served: u64,
-    /// Each member with messages due, all of them, not a change since `after`.
-    pub due: Vec<Due>,
-    /// Each member with overdue notices, which prompt nobody.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub overdue: Vec<Overdue>,
-    /// When the next member's quiet window ends, or a notice gets overdue, with no append: the ringer asks
-    /// again then. None while nothing waits for a time.
-    #[serde(default)]
-    pub opens: Option<Timestamp>,
-}
-
-/// `msg.due`: every member's messages a ring is due for, ids only, so the ringer reads no text or sender. The ask
-/// waits for the mailroom's next append, as `msg.wait` does, so the ringer asks again only when something happened.
-pub struct DueRoute;
-
-impl Route for DueRoute {
-    const NAME: &'static str = "msg.due";
-    type Ask = DueAsk;
-    type Answer = DueSet;
-}
-
 /// `msg.ended`: the caller's turn ended without an API error, which its Stop hook says at each normal turn end: the
 /// plan answers again, so the ringer rings again each session a usage limit stopped, and the model read each message
 /// the turn took.
@@ -739,43 +663,6 @@ impl Route for EndedRoute {
     type Answer = ();
 }
 
-/// The most messages one `msg.handover` names as its wake's, so one call stays bounded.
-pub const WOKEN_LIMIT: usize = 200;
-
-/// A `msg.handover` ask: `member`'s wake for `woken`, started at `since`, has ended while a session of the member ran
-/// beside it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HandoverAsk {
-    /// The member whose wake ended.
-    pub member: CompanySession,
-    /// The messages the wake was woken for, as the ringer recorded them: one to [`WOKEN_LIMIT`] messages to `member`,
-    /// each once.
-    pub woken: Vec<MessageId>,
-    /// When the wake's claude started: no later than now, and no earlier than the first message naming `member`.
-    pub since: At,
-}
-
-/// What `msg.handover` told the member.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HandedOver {
-    /// The notice, and the member it reached.
-    pub notice: SentTo,
-    /// The messages the member sent at `since` or later, the wake's among them.
-    pub sent: Vec<MessageId>,
-}
-
-/// `msg.handover`: tells a member that its wake has ended, which messages it was woken for and which it sent, in a
-/// notice from `co-watch`, which prompts the member. Served to any peer, as `msg.due` is: the ringer runs as no member.
-/// The daemon checks the woken messages against its mailroom, reads what the member sent from it, and writes the text
-/// itself.
-pub struct HandoverRoute;
-
-impl Route for HandoverRoute {
-    const NAME: &'static str = "msg.handover";
-    type Ask = HandoverAsk;
-    type Answer = HandedOver;
-}
-
 /// A `msg.unpublished` ask: the task store's publisher stopped as `stall` says.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnpublishedAsk {
@@ -784,7 +671,7 @@ pub struct UnpublishedAsk {
 }
 
 /// `msg.unpublished`: tells the managers that the task store is not published, in a notice from `co-watch`. Served to
-/// any peer, as `msg.due` is: the publisher runs as no member. The daemon reads what origin's branch lacks from the
+/// any peer: the publisher runs as no member. The daemon reads what origin's branch lacks from the
 /// store itself, refuses a failing publish younger than co-store's `LATE`, tells each stall of one backlog once, and
 /// writes the text itself.
 pub struct UnpublishedRoute;
@@ -793,98 +680,6 @@ impl Route for UnpublishedRoute {
     const NAME: &'static str = "msg.unpublished";
     type Ask = UnpublishedAsk;
     type Answer = SentTo;
-}
-
-/// A `msg.sized` ask: `member`'s wake read `tokens` of context in its last call, more than its `limit`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SizedAsk {
-    /// The member whose wake read it.
-    pub member: CompanySession,
-    /// The context its last call read, in tokens.
-    pub tokens: u64,
-    /// The context its conversation is compacted at.
-    pub limit: u64,
-}
-
-/// `msg.sized`: tells the managers that a member's wake read more context than a compacted wake does, in a notice from
-/// `co-watch`. Served to any peer, as `msg.due` is; the ringer asks once per crossing.
-pub struct SizedRoute;
-
-impl Route for SizedRoute {
-    const NAME: &'static str = "msg.sized";
-    type Ask = SizedAsk;
-    type Answer = SentTo;
-}
-
-/// A `msg.unwoken` ask: `member`'s wake failed, so its messages wait for the next one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UnwokenAsk {
-    /// The member whose wake failed.
-    pub member: CompanySession,
-}
-
-/// `msg.unwoken`: tells the team leads that a member's wake failed, in a notice from `co-watch`. Served to any peer, as
-/// `msg.due` is; the ringer asks once for one reason while wakes go on failing for it.
-pub struct UnwokenRoute;
-
-impl Route for UnwokenRoute {
-    const NAME: &'static str = "msg.unwoken";
-    type Ask = UnwokenAsk;
-    type Answer = SentTo;
-}
-
-/// A `msg.uncalled` ask: no call through another chat started the one of `member`, whose process ended.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UncalledAsk {
-    /// The member whose chat did not start.
-    pub member: CompanySession,
-}
-
-/// `msg.uncalled`: tells the managers that a member's chat did not start, in a notice from `co-watch`. Served to any
-/// peer, as `msg.due` is; the ringer asks once for the calls of one chat.
-pub struct UncalledRoute;
-
-impl Route for UncalledRoute {
-    const NAME: &'static str = "msg.uncalled";
-    type Ask = UncalledAsk;
-    type Answer = SentTo;
-}
-
-/// A `msg.limited` ask: `member`'s live session sits idle after a turn its plan's usage limit ended, and the plan
-/// answers again.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LimitedAsk {
-    /// The member whose turn the limit ended.
-    pub member: CompanySession,
-}
-
-/// `msg.limited`: tells that member to go on, in a notice from `co-watch`, which rings its session. Served to any
-/// peer, as `msg.due` is; the ringer asks once per stop.
-pub struct LimitedRoute;
-
-impl Route for LimitedRoute {
-    const NAME: &'static str = "msg.limited";
-    type Ask = LimitedAsk;
-    type Answer = SentTo;
-}
-
-/// A `msg.unheard` ask: `member`'s live session was rung twice for `ids` and sits idle.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UnheardAsk {
-    /// The member that was rung.
-    pub member: CompanySession,
-    /// The messages it was rung for.
-    pub ids: Vec<MessageId>,
-}
-
-/// `msg.unheard`: tells the sender of each message the member still has not read, one notice from `co-watch` a
-/// sender, and answers those notices. Served to any peer, as `msg.due` is.
-pub struct UnheardRoute;
-
-impl Route for UnheardRoute {
-    const NAME: &'static str = "msg.unheard";
-    type Ask = UnheardAsk;
-    type Answer = Vec<SentTo>;
 }
 
 /// `msg.held`: tells the members of the owner's hold, or of its lift, in a notice from `co-watch`. The ask carries

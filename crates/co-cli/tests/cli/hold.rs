@@ -86,6 +86,7 @@ use co_store::{
         Lent,
         Roster,
     },
+    settings::Settings,
     store::{
         Store,
         StoreError,
@@ -282,7 +283,7 @@ impl Case {
         Company {
             store: Arc::clone(store.reading()),
             kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
-            limits: StaffLimits::default(),
+            settings: Settings::of(&Build::compiled()).expect("the settings"),
             conversations: unstored(),
         }
         .read()
