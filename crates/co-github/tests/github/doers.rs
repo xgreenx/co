@@ -1427,12 +1427,18 @@ fn a_page_has_one_start_at_a_time() {
 }
 
 /// Another process holds the lock for a second, as a member's press does. Breaks: give up at once, and the daemon takes a merge
-/// for one that nobody started; start it anew on what was judged before the wait; or tell a press that failed as done.
+/// for one that nobody started; go by GitHub's first answer, which may not show the merge yet; start it anew on what was
+/// judged before the wait; or tell a press that failed as done.
 #[test]
 fn a_merge_that_meets_another_press_of_it_reads_what_came_of_that() {
-    let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
-    for (stands, is_merged) in [(merged, true), (open(), false)] {
-        let script = ScriptedGh::new(&[stands]);
+    let merged = || pull(HEAD, "main", Some(OWNER_LOGIN));
+    for (stands, is_merged) in [
+        (vec![merged()], true),
+        (vec![open(), merged()], true),
+        (vec![mergeable("unknown"), merged()], true),
+        (vec![open()], false),
+    ] {
+        let script = ScriptedGh::new(&stands);
         let company = Company {
             waits: Duration::from_secs(60),
             ..Company::new(script.gh())

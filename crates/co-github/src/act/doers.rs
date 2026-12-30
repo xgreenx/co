@@ -476,7 +476,15 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
                 };
             }
         }
-        match on.stood(self.github, before, None) {
+        let mut stood = on.stood(self.github, before, None);
+        // The other press lets go of the lock once GitHub took its merge, which may show a few seconds later.
+        if matches!(stood, Ok(Stood::Waits(_))) {
+            self.again.until(|| {
+                stood = on.stood(self.github, before, None);
+                !matches!(stood, Ok(Stood::Waits(_)))
+            });
+        }
+        match stood {
             Ok(Stood::Waits(None)) => Seen::NotDone {
                 why: "an earlier press on it ended and did not merge it".to_owned(),
             },
