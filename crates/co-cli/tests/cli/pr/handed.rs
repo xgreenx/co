@@ -452,9 +452,16 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     assert!(told.contains(&format!("head: {head}")), "{told}");
     assert!(told.contains("-one\n+two"), "{told}");
     assert!(!told.contains("of-the-change"), "{told}");
+    let (whole, review) = told.split_once('\n').ok_or("no line")?;
+    let long = review.trim_end().chars().count();
+    assert_eq!(
+        whole,
+        format!("co prints the next {long} characters whole"),
+        "{told}"
+    );
     let size = format!("The review of {NEW}: ");
     assert!(
-        told.starts_with(&size) && told.contains(" tokens, all of them here.\n"),
+        review.starts_with(&size) && told.contains(" tokens, all of them here.\n"),
         "{told}"
     );
     let part = |number: &str| {

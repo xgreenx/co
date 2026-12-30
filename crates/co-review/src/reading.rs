@@ -79,7 +79,7 @@ impl Printed {
     /// What a session shows that does not say it.
     pub const LEAST: usize = 30_000;
     /// The most that Claude Code shows, whatever its settings say.
-    const MOST: usize = 128_000;
+    pub const MOST: usize = 128_000;
 
     /// By what the session with the variables `env` says; the least where that is no number.
     pub fn of(env: &Env) -> Printed {

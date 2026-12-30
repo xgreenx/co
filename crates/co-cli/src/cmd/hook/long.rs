@@ -1,8 +1,10 @@
 //! What a conversation reads of a long output. The settings may show more of one than [`Printed::LEAST`], for the review that
-//! `co pr take` prints: of any other output past that, its two ends stand there and the path of a file that holds all.
+//! `co pr take` prints: of any other output past that, its ends stand there and the path of a file that holds all.
 
 use std::{
     collections::BTreeMap,
+    fmt,
+    ops::Range,
     path::{
         Path,
         PathBuf,
@@ -28,12 +30,55 @@ use crate::cmd::hook::{
     },
 };
 
-/// The characters that stay at each end of an output that is cut.
+/// The characters that stay at each end of what is cut.
 const END: usize = 2_000;
-/// What joins a command to another, or sends its output elsewhere.
-const JOINS: &str = ";|&<>()`\n";
-/// The programs of co that print a review.
-const PROGRAMS: [&str; 2] = ["co", "co-current"];
+/// What stands in the line before a [`Whole`], around the number of its characters.
+const LINE: (&str, &str) = ("co prints the next ", " characters whole");
+
+/// A review as `co pr take` prints it. A line before it tells the hook how long it is, so that it stays whole whatever the same
+/// call prints beside it.
+pub struct Whole(pub String);
+
+impl fmt::Display for Whole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Claude Code takes the blanks at the end of an output away.
+        let long = self.0.trim_end().chars().count();
+        write!(f, "{}{long}{}\n{}", LINE.0, LINE.1, self.0)
+    }
+}
+
+impl Whole {
+    /// Where each stands in `output`, with its line. A length above what follows, or above what a session shows at all, is
+    /// none.
+    fn all(output: &str) -> Vec<Range<usize>> {
+        let mut all = Vec::new();
+        let mut start = 0;
+        while let Some(line) = output[start..].split_inclusive('\n').next() {
+            let text = start + line.len();
+            match Whole::length(line).and_then(|long| Whole::end(&output[text..], long)) {
+                Some(end) => {
+                    all.push(start..text + end);
+                    start = text + end;
+                }
+                None => start = text,
+            }
+        }
+        all
+    }
+
+    /// The number of characters that `line` tells.
+    fn length(line: &str) -> Option<usize> {
+        let long = line.trim_end().strip_prefix(LINE.0)?;
+        let long = long.strip_suffix(LINE.1)?.parse().ok()?;
+        (long <= Printed::MOST).then_some(long)
+    }
+
+    /// Where the first `long` characters of `text` end; none where it has fewer.
+    fn end(text: &str, long: usize) -> Option<usize> {
+        let ends = text.char_indices().map(|(at, _)| at);
+        ends.chain([text.len()]).nth(long)
+    }
+}
 
 /// What a command answered, each field as it came. Whoever replaces it gives each one back, also one that a later Claude Code
 /// adds: it takes no answer of another shape.
@@ -94,30 +139,12 @@ impl LongInput {
         names.then(|| folder.join(format!("{id}.txt")))
     }
 
-    /// Whether the command line is one call of `co pr take` and nothing else, so that all it printed is a review. A `cd` before
-    /// it prints nothing.
+    /// Whether the command line holds a call of `co pr take`, by whatever name it calls the program.
     fn takes_a_review(&self) -> bool {
         let line = self.tool_input.command.as_deref().unwrap_or_default();
-        let line = line.trim();
-        let call = match line.split_once("&&") {
-            Some((before, call)) if LongInput::is_cd(before) => call,
-            _ => line,
-        };
-        let mut words = call.split_whitespace();
-        let program = words.next().and_then(|word| word.rsplit('/').next());
-        !call.contains(|one| JOINS.contains(one))
-            && program.is_some_and(|program| PROGRAMS.contains(&program))
-            && words.next() == Some("pr")
-            && words.next() == Some("take")
-    }
-
-    /// Whether `command` goes to one folder and does nothing else.
-    fn is_cd(command: &str) -> bool {
-        let mut words = command.split_whitespace();
-        !command.contains(|one| JOINS.contains(one))
-            && words.next() == Some("cd")
-            && words.next().is_some()
-            && words.next().is_none()
+        let words = ToolInput::split(line).filter(|word| !word.is_empty());
+        let words: Vec<&str> = words.collect();
+        words.windows(2).any(|two| two == ["pr", "take"])
     }
 }
 
@@ -132,7 +159,7 @@ pub(crate) struct Long {
 
 impl Long {
     /// The long output of the command that the hook's input `text` tells of, once its file holds it; none for a short one,
-    /// for a review or a picture, for one that Claude Code wrote to a file, and where nothing is written.
+    /// for a review alone or a picture, for one that Claude Code wrote to a file, and where nothing is written.
     pub(crate) fn of(text: &str) -> Option<Long> {
         if text.len() <= Printed::LEAST {
             return None;
@@ -142,13 +169,17 @@ impl Long {
             || input.hook_event_name != Event::PostToolUse
             || input.tool_response.0.contains_key(Answered::FILE)
             || input.tool_response.is_picture()
-            || input.takes_a_review()
         {
             return None;
         }
         let file = input.file()?;
         let output = input.tool_response.printed()?;
-        let answered = input.tool_response.with(&Long::cut(&output, &file)?)?;
+        let whole = match input.takes_a_review() {
+            true => Whole::all(&output),
+            false => Vec::new(),
+        };
+        let cut = Long::cut(&output, &whole, &file)?;
+        let answered = input.tool_response.with(&cut)?;
         let written = Kept(&file).replace(output.as_bytes());
         written
             .inspect_err(|error| {
@@ -158,20 +189,39 @@ impl Long {
         Some(Long { answered, file })
     }
 
-    /// The two ends of `output` around the path of its `file`; none where it is short.
-    fn cut(output: &str, file: &Path) -> Option<String> {
-        let characters = output.chars().count();
-        if characters <= Printed::LEAST {
+    /// `output` with the parts `whole` as they are, and of a long text before, between or behind them its two ends around the
+    /// path of the `file` that holds all; none where all beside them is short.
+    fn cut(output: &str, whole: &[Range<usize>], file: &Path) -> Option<String> {
+        let mut beside = Vec::new();
+        let mut start = 0;
+        for part in whole {
+            beside.push((&output[start..part.start], &output[part.clone()]));
+            start = part.end;
+        }
+        beside.push((&output[start..], ""));
+        let characters = beside.iter().map(|(text, _)| text.chars().count());
+        if characters.sum::<usize>() <= Printed::LEAST {
             return None;
         }
-        let (begins, _) = output.char_indices().nth(END)?;
-        let (ends, _) = output.char_indices().nth(characters - END)?;
-        Some(format!(
-            "{}\n[… {} more characters; all of the output: {}]\n{}",
-            &output[..begins],
-            characters - 2 * END,
-            file.display(),
-            &output[ends..]
-        ))
+        let parts = beside
+            .iter()
+            .map(|(text, whole)| Long::ends(text, file) + whole);
+        Some(parts.collect())
+    }
+
+    /// The two ends of `text` around the path of its `file`; all of a text that is no longer than they are.
+    fn ends(text: &str, file: &Path) -> String {
+        let characters = text.chars().count();
+        let left_out = characters.saturating_sub(2 * END);
+        let place = |nth| text.char_indices().nth(nth).map(|(at, _)| at);
+        match (place(END), place(END + left_out)) {
+            (Some(begins), Some(ends)) if left_out > 0 => format!(
+                "{}\n[… {left_out} more characters; all of the output: {}]\n{}",
+                &text[..begins],
+                file.display(),
+                &text[ends..]
+            ),
+            _ => text.to_owned(),
+        }
     }
 }
