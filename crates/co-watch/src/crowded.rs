@@ -4,6 +4,7 @@
 //! request once.
 
 use std::{
+    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -664,21 +665,27 @@ impl<'l> Look<'l> {
         NoneTakes::Misfits(why.filter(|why| *why != Misfit::Alone).collect())
     }
 
-    /// The one of `others` that `change`, which is `pieces`, is best joined with, of those where that holds up least and starts
-    /// the fewest tests anew; none where none takes another in or each that does merges within minutes.
+    /// The one of `others` that `change`, which is `pieces`, is best joined with: the one that shares the most files with it, then
+    /// the one where that holds up least and starts the fewest tests anew, then the most folders, the oldest first. None where
+    /// none takes another in or each that does merges within minutes.
     fn nearest(
         &self,
         (change, pieces): (&Change<'_>, &[Piece]),
         others: impl Iterator<Item = &'l OpenPull>,
     ) -> Option<Nearest<'l>> {
-        let takes = others.filter(|one| self.takes(one, (change, pieces)).is_some());
-        let holds_up = |one| (self.holds_up(one), self.tested(one).tenths);
-        let takes: Vec<((HoldsUp, u8), &OpenPull)> =
-            takes.map(|one| (holds_up(one), one)).collect();
-        let least = takes.iter().map(|(holds_up, _)| *holds_up).min()?;
-        let takes = takes.into_iter().filter(|(holds_up, _)| *holds_up == least);
-        let takes: Vec<&OpenPull> = takes.map(|(_, one)| one).collect();
-        Some(self.joined(change, change.nearest(&takes)?))
+        let ranked = others.filter_map(|one| {
+            let shared = self.takes(one, (change, pieces))?.len();
+            let held = (self.holds_up(one), self.tested(one).tenths);
+            let rank = (
+                shared,
+                Reverse(held),
+                change.folders(one),
+                Reverse(one.opened),
+            );
+            Some((rank, one))
+        });
+        let (_, into) = ranked.max_by_key(|(rank, _)| *rank)?;
+        Some(self.joined(change, into))
     }
 
     /// The draft that `change`, which is `pieces`, goes into: the one that shares the most files with it, else any one, the same
