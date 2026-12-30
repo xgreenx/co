@@ -92,23 +92,8 @@ impl Named {
 
     /// `name` of a change of `task`, and each other name that it has there.
     fn of_change(task: &Task, name: &ChangeName) -> Vec<Named> {
-        let names = Named::names_of(task, name).into_iter();
+        let names = task.names_of(name).into_iter();
         names.map(Named::Request).collect()
-    }
-
-    /// The names of that change, each once.
-    fn names_of(task: &Task, name: &ChangeName) -> BTreeSet<ChangeName> {
-        let number = match name {
-            ChangeName::Number(number) => Some(*number),
-            ChangeName::PullRequest(pr) => task.shown.get(pr).copied(),
-        };
-        let shows = task.shown.iter().filter(|(_, of)| Some(**of) == number);
-        let links = shows.map(|(pr, _)| ChangeName::from(pr.clone()));
-        [name.clone()]
-            .into_iter()
-            .chain(number.map(ChangeName::Number))
-            .chain(links)
-            .collect()
     }
 }
 
@@ -325,7 +310,7 @@ impl Missed {
     /// What became of the request that `change` names, once it merged or closed.
     fn settled(index: &Index, change: &ChangeName) -> Option<Why> {
         index.tasks().find_map(|task| {
-            let names = Named::names_of(task, change);
+            let names = task.names_of(change);
             let mut states = names.iter().filter_map(|name| task.settled.get(name));
             states.find_map(|settled| match settled.body.state {
                 PrState::Merged => Some(Why::Merged),

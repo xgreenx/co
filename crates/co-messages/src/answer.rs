@@ -15,7 +15,10 @@ use co_core::{
         Route,
     },
 };
-use co_store::roster::Roster;
+use co_store::roster::{
+    Roster,
+    TellsConversation,
+};
 use serde_json::value::RawValue;
 
 pub use crate::envelope::Asking;
@@ -30,6 +33,20 @@ pub trait Identify: Send + Sync {
     /// none where that is not known.
     fn conversation(&self, _caller: &Caller, _roster: &Roster) -> Option<String> {
         None
+    }
+}
+
+/// The conversation that a caller asks from.
+pub struct Asks<'w> {
+    /// Who names it.
+    pub identify: &'w dyn Identify,
+    /// The caller.
+    pub caller: &'w Caller,
+}
+
+impl TellsConversation for Asks<'_> {
+    fn conversation(&self, roster: &Roster) -> Option<String> {
+        self.identify.conversation(self.caller, roster)
     }
 }
 

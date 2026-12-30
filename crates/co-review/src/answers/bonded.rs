@@ -33,6 +33,7 @@ use serde::{
 use super::{
     AnswerLog,
     Answered,
+    Answerer,
     AskedAt,
     AskedHead,
     AskedHere,
@@ -344,14 +345,17 @@ impl AnswerLog {
     /// whose word `counts`.
     fn compared_by(
         &self,
-        counts: impl Fn(&str, Option<VerdictAct>) -> bool,
-    ) -> IndexSet<(&str, Option<VerdictAct>)> {
+        counts: impl Fn(Answerer<'_>) -> bool,
+    ) -> IndexSet<Answerer<'_>> {
         let rows = self.0.iter().rev();
         rows.filter_map(|row| match &row.body {
-            RowBody::SidesAnswered { act, .. } => Some((row.session.as_str(), *act)),
+            RowBody::SidesAnswered { .. } => Some(Answerer {
+                session: &row.session,
+                act: row.act,
+            }),
             _ => None,
         })
-        .filter(|(session, act)| counts(session, *act))
+        .filter(|who| counts(*who))
         .collect()
     }
 
@@ -466,16 +470,11 @@ impl AnswerLog {
         })
     }
 
-    /// What `session` compared by `act`, its newest answer about each other side.
-    pub(crate) fn sides_answered(
-        &self,
-        (session, act): (&str, Option<VerdictAct>),
-    ) -> Vec<&SideAnswered> {
-        let mine = self.0.iter().filter(|row| row.session == session);
+    /// What `who` compared, its newest answer about each other side.
+    pub(crate) fn sides_answered(&self, who: Answerer<'_>) -> Vec<&SideAnswered> {
+        let mine = self.0.iter().filter(|row| who.wrote(row));
         let answers = mine.filter_map(|row| match &row.body {
-            RowBody::SidesAnswered {
-                answers, act: by, ..
-            } if *by == act => Some(answers),
+            RowBody::SidesAnswered { answers, .. } => Some(answers),
             _ => None,
         });
         let newest: IndexMap<&Question, &SideAnswered> = answers
@@ -485,10 +484,10 @@ impl AnswerLog {
         newest.into_values().collect()
     }
 
-    /// Those of `sides` that `who`, a session by an act, has not compared at the commit they stand at.
+    /// Those of `sides` that `who` has not compared at the commit they stand at.
     pub(crate) fn open_to(
         &self,
-        who: (&str, Option<VerdictAct>),
+        who: Answerer<'_>,
         sides: Vec<AskedPoint>,
     ) -> Vec<AskedPoint> {
         let answers = self.sides_answered(who);
@@ -554,8 +553,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             tasks.has_written(at.pr, member)
         };
         // A review apart from the work counts, whoever gave it.
-        let counts = |session: &str, act: Option<VerdictAct>| {
-            act == Some(VerdictAct::Review) || !has_written(session)
+        let counts = |who: Answerer<'_>| {
+            who.act == Some(VerdictAct::Review) || !has_written(who.session)
         };
         let reviewers = log.compared_by(counts);
         let of_each = reviewers.iter().map(|who| {
@@ -584,11 +583,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 let review = entry.review();
                 review.is_some_and(|review| {
                     review.decision == Decision::Approve
-                        && counts(&entry.event.session, review.act)
+                        && counts(Answerer {
+                            session: &entry.event.session,
+                            act: review.act,
+                        })
                 })
             });
             let approved = approved.map(|entry| entry.event.session.as_str());
-            let last = reviewers.first().map(|(session, _)| *session).or(approved);
+            let last = reviewers.first().map(|who| who.session).or(approved);
             let last = last.map(str::to_owned);
             unfitting.push(Unfitting {
                 why,
