@@ -30,7 +30,6 @@ use co_callers::{
     Namer,
     Place,
     Reaches,
-    Upward,
 };
 use co_core::{
     Env,

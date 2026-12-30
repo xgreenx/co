@@ -94,11 +94,10 @@ impl Index {
         let called = numbers.iter().zip(&named);
         let called = called.filter(|(_, one)| !one.is_type && one.added);
         let of_called = types.of_items(called.map(|(number, _)| *number));
-        let changed = changed.collect();
         Reaches {
             index: self.commit.clone(),
             source: self.source,
-            changed,
+            changed: changed.collect(),
             named,
             types: of_called,
             steps: above.steps(&mut types),

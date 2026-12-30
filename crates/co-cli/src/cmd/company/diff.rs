@@ -257,8 +257,8 @@ impl DiffArgs {
         )
     }
 
-    /// `pull` as its reader reads it behind `said`, in parts as `behind` says, which tells the bytes of what follows it too, and how much of it that is: all of it by `wanted`, else what changed since
-    /// their last verdict where that is enough.
+    /// `pull` as its reader reads it behind `said`, and how much of it that is: all of it by `wanted`, else what changed since
+    /// their last verdict where that is enough. `behind` says how much one command prints, and the bytes of what follows.
     pub(crate) fn to_read(
         place: &crate::Company<'_>,
         pull: PullRequest,
