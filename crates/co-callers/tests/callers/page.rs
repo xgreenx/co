@@ -53,14 +53,14 @@ const CARD_NAMES: &[Name] = &[
     ("    halt(task)", "page/`card.js`/halt().", None),
     ("    halt(task)", "page/`card.js`/card().(task)", None),
     ("  const again", "page/`dom.js`/button().", None),
-    ("  const again", "page/`card.js`/redo.", None),
+    ("  const again", "page/`card.js`/redo().", None),
     ("  return [stop", "page/`card.js`/sorted().", None),
     (
         "function halt",
         "page/`card.js`/halt().",
         Some("function halt"),
     ),
-    ("const redo", "page/`card.js`/redo.", Some("const redo")),
+    ("const redo", "page/`card.js`/redo().", Some("const redo")),
     ("const redo", "page/`wide.js`/wide().", None),
     (
         "function sorted",
@@ -103,7 +103,7 @@ const DOM_NAMES: &[Name] = &[
     ("export const byId", "page/`dom.js`/", Some("")),
     (
         "export const byId",
-        "page/`dom.js`/byId.",
+        "page/`dom.js`/byId().",
         Some("export const byId"),
     ),
     (
@@ -271,6 +271,21 @@ fn what_makes_the_buttons_is_none_itself() {
     assert_eq!(made, [("page::dom.js::button".to_owned(), vec![card])]);
 }
 
+/// Breaks: take a constant that holds a function for a value, and those who call it stand among its readers.
+#[test]
+fn a_function_in_a_constant_has_callers() {
+    let post = page("page/card.js");
+    let head = post.change(&[("wide(3)", "wide(4)")]);
+    let reaches = post.reaches(&post.base, head);
+    let callers = reaches.steps.iter().map(|step| {
+        let names = step.callers.iter().map(|caller| caller.step.name.as_str());
+        names.collect::<Vec<_>>()
+    });
+    let callers: Vec<Vec<&str>> = callers.collect();
+    assert_eq!(callers.first(), Some(&vec!["page::card.js::card"]));
+    assert!(reaches.users.is_empty());
+}
+
 /// Breaks: read a script by the rules of Rust, and what stands inside a function is a name of its own; or take a comment or
 /// what is brought in for a change.
 #[test]
@@ -280,7 +295,7 @@ fn a_new_function_is_known_and_a_comment_changes_nothing() {
         "page/card.js",
         ("const redo = () => wide(3)", with),
         &[
-            ("const redo", "page/`card.js`/redo.", Some("const redo")),
+            ("const redo", "page/`card.js`/redo().", Some("const redo")),
             ("const redo", "page/`card.js`/fresh().", None),
             (
                 "function fresh()",
