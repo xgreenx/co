@@ -53,9 +53,9 @@ pub(crate) struct Known {
 /// What the daemon tells before a write that gives a row to a member.
 #[derive(Clone)]
 pub(crate) struct Handing {
-    known: Known,
+    pub(crate) known: Known,
     /// What moves the rows of each member on beside its own work.
-    moves: EachMoves,
+    pub(crate) moves: EachMoves,
 }
 
 /// Why a member is free: its open pieces, each with what it waits for.
@@ -109,6 +109,11 @@ impl InWork {
         let parked =
             |(task, row): &(String, String)| *task == one.task && row == one.row.id();
         one.row.taker().is_some() || self.parked.iter().any(parked)
+    }
+
+    /// Whether the member began one of these that `counts`.
+    pub(crate) fn has_begun(&self, counts: impl Fn(&FreeRow) -> bool) -> bool {
+        self.rows.iter().any(|one| self.begun(one) && counts(one))
     }
 
     /// The pieces that keep a member from `row` of `task`: those it began, and for a free row also those that the plan

@@ -228,7 +228,10 @@ use jiff::{
 };
 use tempfile::TempDir;
 
-use crate::moves::room;
+use crate::{
+    letgo::LetGo,
+    moves::room,
+};
 
 /// The head a merge of main made on top of [`HEAD`].
 const MERGED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -821,6 +824,24 @@ fn an_author_owes_a_fix_after_changes() {
     desk.verdict("security-auditor", Decision::Approve);
     assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
     assert_eq!(desk.moves("team-lead"), []);
+}
+
+/// Breaks: name a request to its author that went with its row to whoever is free, and two members mend it; or leave it out
+/// once its author took it again, and nobody does.
+#[test]
+fn an_author_owes_no_fix_of_a_request_that_was_handed_on() {
+    let desk = Desk::open();
+    let LetGo { taken, row, left } = LetGo::new();
+    desk.write("developer", taken.clone());
+    desk.write("developer", row);
+    desk.self_review(HEAD);
+    desk.verdict("team-lead", Decision::Changes);
+    desk.verdict("security-auditor", Decision::Approve);
+    assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
+    desk.write("manager", left);
+    assert_eq!(desk.moves("developer"), []);
+    desk.write("developer", taken);
+    assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
 }
 
 /// A branch that no request shows is named by its number: to who judges it, to its author after changes, and to the
@@ -1835,6 +1856,13 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     );
     assert_eq!(shown(&desk, "team-lead"), shown(&desk, "developer"));
     assert_eq!(shown(&desk, "security-auditor"), []);
+    let LetGo { taken, row, left } = LetGo::new();
+    desk.write("developer", taken.clone());
+    desk.write("developer", row);
+    desk.write("developer", left);
+    assert_eq!(shown(&desk, "developer"), [], "it was let go");
+    desk.write("developer", taken);
+    assert_eq!(shown(&desk, "developer"), shown(&desk, "team-lead"));
     desk.conflicts = told(true);
     assert_eq!(
         (shown(&desk, "developer"), shown(&desk, "team-lead")),

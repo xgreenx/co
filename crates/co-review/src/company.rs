@@ -18,6 +18,7 @@ use co_core::{
     Build,
     CODE_OWNER,
     Cell as _,
+    ChangeName,
     Chatted,
     CompanyRoles,
     Config,
@@ -1227,7 +1228,8 @@ impl Company<'_> {
             if let Some(refusal) = last.refusal(text) {
                 return Err(refusal.into());
             }
-            let refusal = |row: &Row| {
+            // Why `row` can't be taken in one piece with the rows `beside` it.
+            let refusal = |row: &Row, beside: &[&Row]| {
                 let taker = Taker {
                     member,
                     session: &session,
@@ -1246,8 +1248,10 @@ impl Company<'_> {
                     RowState::Held(_) => true,
                     // Its member builds the rows of one feature in their order, in one request.
                     RowState::Waits { ref wait, .. }
-                        if wait
-                            .is_for(task_id, |id| plan.took_beside(&name, id, row)) =>
+                        if wait.is_for(task_id, |id| {
+                            plan.took_beside(&name, id, row)
+                                || beside.iter().any(|one| one.id() == id)
+                        }) =>
                     {
                         false
                     }
@@ -1268,7 +1272,7 @@ impl Company<'_> {
                 Some(Refusal::of(hold))
             };
             for (words, row) in named {
-                match refusal(&row) {
+                match refusal(&row, &[]) {
                     Some(refusal) => gone.push(refusal),
                     None if given.iter().any(|(_, one)| one.line == row.line) => {}
                     None => given.push((words, row)),
@@ -1324,6 +1328,29 @@ impl Company<'_> {
                 if wanted.said.alone.is_none() {
                     joined = group.beside(free.clone());
                 }
+                // The rows of a request that goes along are one piece.
+                let goes: BTreeSet<ChangeName> =
+                    rows().flat_map(|row| task.goes_with(row.id())).collect();
+                let known: BTreeSet<String> = rows()
+                    .map(|row| row.line.clone())
+                    .chain(joined.iter().map(|row| row.line.clone()))
+                    .collect();
+                let along: Vec<Row> = open
+                    .iter()
+                    .filter(|row| {
+                        let went = task.goes_with(row.id());
+                        went.iter().any(|pr| goes.contains(pr))
+                            && !known.contains(&row.line)
+                    })
+                    .cloned()
+                    .collect();
+                let named = given.iter().map(|(_, row)| row);
+                let piece: Vec<&Row> = named.chain(&along).collect();
+                let refused = along.iter().find_map(|row| refusal(row, &piece));
+                if let Some(refused) = refused {
+                    return Err(refused.into());
+                }
+                joined.extend(along);
                 free.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let area = Area::of(first, &task.repos);
                 free.sort_by_cached_key(|row| area.near(&Area::of(row, &task.repos)));
@@ -1360,6 +1387,12 @@ impl Company<'_> {
             .map(|(words, _)| one_named(&after, words))
             .collect::<Result<Vec<Row>, Refusal>>()?;
         rows.extend(joined.iter().flat_map(|row| after.named(&[row.id()])));
+        let mut goes: BTreeMap<ChangeName, Vec<String>> = BTreeMap::new();
+        for row in &rows {
+            for url in task.goes_with(row.id()) {
+                goes.entry(url).or_default().push(row.id().to_owned());
+            }
+        }
         let mut now = task;
         for row in &rows {
             let taken = Taken {
@@ -1392,16 +1425,19 @@ impl Company<'_> {
             {
                 now = self.append(write, task_id.as_str(), said.into(), None)?;
             }
-            for url in now.goes_with(row.id()) {
-                let linked = PrLinked {
-                    url: url.clone().into(),
-                    author: String::new(),
-                };
-                self.append(write, task_id.as_str(), linked.into(), None)?;
+        }
+        for (url, ids) in goes {
+            let linked = PrLinked {
+                url: url.clone().into(),
+                author: String::new(),
+            };
+            self.append(write, task_id.as_str(), linked.into(), None)?;
+            // One line names them all, since each takes the place of the one before.
+            if let [row, beside @ ..] = ids.as_slice() {
                 let named = PrRow {
                     url: url.into(),
-                    row: row.id().to_owned(),
-                    beside: Vec::new(),
+                    row: row.clone(),
+                    beside: beside.to_vec(),
                 };
                 now = self.append(write, task_id.as_str(), named.into(), None)?;
             }

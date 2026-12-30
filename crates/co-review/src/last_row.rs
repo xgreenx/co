@@ -14,6 +14,7 @@ use co_core::{
     At,
     Body,
     ChangeName,
+    Doing,
     Event,
     LastRows,
     StaffLimits,
@@ -453,10 +454,8 @@ impl<'r> Board<'r> {
         let of = |open: &OpenTask<'_>| {
             let rows = open.rows.iter().filter(|row| row.taker().is_none());
             let parked = rows.filter_map(|row| {
-                let events = open.task.events_of(row.id()).rev();
-                let until = events
-                    .map_while(|(_, event)| Some((event, self.stays_until(event.at)?)))
-                    .find_map(|(event, until)| let_go(event).then_some(until))?;
+                let (_, last) = open.task.events_of(row.id()).next_back()?;
+                let until = self.stays_until(last.at).filter(|_| let_go(last))?;
                 Some(Parked {
                     row: FreeRow::of(&open.task, row),
                     waits: !self.waits.state(&open.task.id, row).ready(),
@@ -697,7 +696,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<MembersNow<'c>, CompanyError> {
         let board = self.board(roster)?;
         let now = board.each_now();
+        let moves = self.moves.moves();
+        let asked = roster.members().iter().filter(|member| {
+            let works = now.get(&member.session).map(MemberNow::doing);
+            works == Some(Doing::Works)
+                && board.in_hand(member, &moves.of(member)).rows.is_empty()
+        });
         Ok(MembersNow {
+            asked: asked.map(|member| member.session.clone()).collect(),
             turns: board.turns(&now),
             now,
             small: SmallRows {
@@ -714,6 +720,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 pub struct MembersNow<'c> {
     /// How each stands.
     pub now: BTreeMap<String, MemberNow>,
+    /// The sessions of those whose every row in work waits for an answer that no plan names, so long that they may take
+    /// another one.
+    pub asked: BTreeSet<String>,
     /// Whose turn it is to hear of a free row first: the least of them.
     pub turns: BTreeMap<String, Turn>,
     /// What goes beside a free row for each.

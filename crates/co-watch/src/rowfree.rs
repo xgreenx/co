@@ -404,7 +404,10 @@ trait GivenBack {
 impl GivenBack for Task {
     fn given_back(&self) -> impl Iterator<Item = &Left> {
         self.events.iter().filter_map(|event| match &event.body {
-            Body::Left(left) if left.because.is_some() => Some(&**left),
+            // One that went with a sent-back request is told by who sent it on.
+            Body::Left(left) if left.because.is_some() && left.handed_on.is_empty() => {
+                Some(&**left)
+            }
             _ => None,
         })
     }
