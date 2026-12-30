@@ -291,8 +291,8 @@ pub trait Team: Send + Sync {
     fn shelf(&self) -> Result<Arc<Shelf>, TeamShut>;
     /// What an answer keeps to now, in the team's words.
     fn rules(&self) -> Result<Arc<str>, TeamShut>;
-    /// Whether `message` is forgotten, though the news of it may still be on its way.
-    fn is_forgotten(&self, message: &ChatMessage) -> Result<bool, TeamShut>;
+    /// Whether one of `messages` is forgotten, though the news of it may still be on its way.
+    fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut>;
     /// Hands somebody's words in; none where their message was forgotten, and nothing of them is kept.
     fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut>;
     /// Asks the team what no source answers; none where the message was forgotten, and nothing of it is kept.

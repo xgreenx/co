@@ -85,12 +85,12 @@ impl Route for ShelfRoute {
     const WRITES: bool = false;
 }
 
-/// Whether a message is forgotten.
+/// Whether one of some messages is forgotten.
 pub struct ForgottenRoute;
 
 impl Route for ForgottenRoute {
     const NAME: &'static str = "slack.forgotten";
-    type Ask = ChatMessage;
+    type Ask = Vec<ChatMessage>;
     type Answer = bool;
     const WRITES: bool = false;
 }
@@ -227,8 +227,8 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
         self.call::<CancelRoute>(&cancels, ANSWER)
     }
 
-    fn is_forgotten(&self, message: &ChatMessage) -> Result<bool, TeamShut> {
-        self.call::<ForgottenRoute>(message, ANSWER)
+    fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut> {
+        self.call::<ForgottenRoute>(&messages.to_vec(), ANSWER)
     }
 
     fn news(&self, after: Option<NewsId>) -> Result<Vec<News>, TeamShut> {

@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeMap,
+    slice,
     sync::{
         Mutex,
         MutexGuard,
@@ -274,7 +275,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             return Ok(());
         }
         // The news of it waits behind older news, and whoever was away may meet the message before it.
-        if self.team.is_forgotten(&message)? {
+        if self.team.forgot_any(slice::from_ref(&message))? {
             return self.forget(&message, now);
         }
         if self.book().written_by(&heard.from, heard.time, MINUTE) > A_MINUTE {
@@ -486,10 +487,13 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
         if has(&ChatStep::Passed) {
             let talk = beside.talk?;
-            let files = self.cleaned(&heard.message()).unwrap_or_else(|| {
-                let files = self.files(&talk, &heard.from, &settings);
-                files.theirs()
-            });
+            let files = match self.cleaned(&heard.message()) {
+                Some(files) => files,
+                None => {
+                    let readable = self.readable(heard, &talk)?;
+                    self.files(&readable, &heard.from, &settings).theirs()
+                }
+            };
             let asked = Passing {
                 heard,
                 before: talk.before,
@@ -623,6 +627,24 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
     }
 
+    /// `talk` beside `heard` as a model may read it. Once an earlier message of it is forgotten, which Slack may still show,
+    /// nothing said before `heard` is left: what was said after that message may repeat it.
+    fn readable(&self, heard: &Heard, talk: &Talk) -> Result<Talk, TeamShut> {
+        let is_here = |remark: &Remark| remark.time == heard.time;
+        let earlier = talk.before.iter().filter(|remark| !is_here(remark));
+        let mut earlier: Vec<_> = earlier.map(|remark| heard.at(remark.time)).collect();
+        // What is attached to a message has its time.
+        earlier.dedup();
+        let is_forgotten = !earlier.is_empty()
+            && (earlier.iter().any(|message| self.book().forgot(message))
+                || self.team.forgot_any(&earlier)?);
+        let mut talk = talk.clone();
+        if is_forgotten {
+            talk.before.retain(is_here);
+        }
+        Ok(talk)
+    }
+
     /// The files of `talk`, whose last message `from` wrote, without those that cost too much to read.
     fn files(&self, talk: &Talk, from: &SlackPerson, settings: &SlackSettings) -> Files {
         let files = self.slack.files(talk, from, &self.approvals);
@@ -746,22 +768,25 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         settings: &SlackSettings,
     ) -> Result<Answered, Unsettled> {
         let talk = talk?;
-        let files = self.files(&talk, &heard.from, settings);
+        let readable = self.readable(heard, &talk)?;
+        let files = self.files(&readable, &heard.from, settings);
+        // The team hears of the whole talk: `context` and the team look for what is forgotten themselves.
         let before = talk.before;
-        let thread: Vec<Earlier> = before
-            .iter()
+        let thread: Vec<Earlier> = readable
+            .before
+            .into_iter()
             .map(|remark| Earlier {
-                by: match &remark.by {
+                by: match remark.by {
                     Speaker::Own => "you".to_owned(),
                     Speaker::Other(person) => {
-                        settings.name(person).unwrap_or("somebody").to_owned()
+                        settings.name(&person).unwrap_or("somebody").to_owned()
                     }
                     Speaker::Program => "a program".to_owned(),
                     Speaker::Attached => {
                         "somebody else, attached to a message".to_owned()
                     }
                 },
-                text: remark.words.clone(),
+                text: remark.words,
             })
             .collect();
         let (shelf, rules) = (self.team.shelf()?, self.team.rules()?);

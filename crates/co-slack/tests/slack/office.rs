@@ -19,6 +19,7 @@ use co_core::{
 use co_reader::{
     Ask,
     AskError,
+    Earlier,
     FileContent,
     GivenFile,
     Leaving,
@@ -198,6 +199,8 @@ pub struct Office {
     pub heavy: Vec<u32>,
     /// The files that each question came with, as the model got them.
     read: Mutex<Vec<Vec<GivenFile>>>,
+    /// What was said before each question, as the model got it.
+    threads: Mutex<Vec<Vec<Earlier>>>,
     did: Mutex<Vec<Did>>,
     /// How often somebody looked through files.
     looks: Mutex<u32>,
@@ -229,6 +232,7 @@ impl Office {
             credentials: Vec::new(),
             heavy: Vec::new(),
             read: Mutex::default(),
+            threads: Mutex::default(),
             did: Mutex::default(),
             looks: Mutex::default(),
         }
@@ -237,6 +241,11 @@ impl Office {
     /// The files of each question that the model answered.
     pub fn read(&self) -> Vec<Vec<GivenFile>> {
         self.read.lock().expect("the files").clone()
+    }
+
+    /// What was said before each question that the model answered.
+    pub fn threads(&self) -> Vec<Vec<Earlier>> {
+        self.threads.lock().expect("the threads").clone()
     }
 
     /// How often somebody looked through files.
@@ -285,8 +294,8 @@ impl Team for &Office {
         Ok(Arc::from("Name the unit."))
     }
 
-    fn is_forgotten(&self, message: &ChatMessage) -> Result<bool, TeamShut> {
-        Ok(self.forgotten.contains(message))
+    fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut> {
+        Ok(messages.iter().any(|one| self.forgotten.contains(one)))
     }
 
     fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut> {
@@ -330,6 +339,10 @@ impl Mind for &Office {
             .lock()
             .expect("the files")
             .push(asked.files.to_vec());
+        self.threads
+            .lock()
+            .expect("the threads")
+            .push(asked.thread.to_vec());
         if let Some((began, goes_on)) = self.pause.lock().expect("the pause").take() {
             began.send(()).expect("the test waits");
             goes_on.recv().expect("the test goes on");

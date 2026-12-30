@@ -707,15 +707,16 @@ impl ChatTasks {
     }
 }
 
-/// Tells the application whether a message is forgotten.
+/// Tells the application whether one of some messages is forgotten.
 pub struct TellsForgotten(pub Arc<ChatTasks>);
 
 impl Serves for TellsForgotten {
     type Route = ForgottenRoute;
     type Error = HandedError;
 
-    fn serve(&self, message: ChatMessage) -> Result<bool, HandedError> {
-        Ok(self.0.file.read()?.is_forgotten(&message))
+    fn serve(&self, messages: Vec<ChatMessage>) -> Result<bool, HandedError> {
+        let handed = self.0.file.read()?;
+        Ok(messages.iter().any(|message| handed.is_forgotten(message)))
     }
 }
 
