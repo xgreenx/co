@@ -773,11 +773,13 @@ fn a_push_from_the_review_to_a_remote_of_its_own_words_is_refused() {
     assert_eq!(went, [""; 0], "sent to the request under review");
 }
 
-/// Break: take a remote that only the call's own settings name, or an address that they rewrite, for the address itself.
+/// Breaks: take a remote that only the call's own settings name, or an address that they rewrite, for the address itself; or
+/// ask git for it by the name of a remote that they give another address.
 #[test]
 fn the_stop_places_a_push_by_the_settings_of_its_own_words() {
     let case = Case::new();
     case.holds_but(&["Brakes"]);
+    let engine = "https://github.com/ada/engine.git";
     let url = "remote.there.url=https://github.com/ada/engine.git";
     let pushurl = "remote.there.pushurl=https://github.com/ada/engine.git";
     for (setting, remote) in [
@@ -786,6 +788,7 @@ fn the_stop_places_a_push_by_the_settings_of_its_own_words() {
         (REWRITES, OTHER),
         (PUSH_REWRITES, OTHER),
         (NAMED_AS_OTHER, OTHER),
+        ("remote.co-asks.pushurl=https://example.com/a.git", engine),
     ] {
         let refused = case.refused("grace", &["-c", setting, "push", remote, "lights"]);
         let why = format!("{REQUEST} is for rows Lights of");

@@ -73,9 +73,6 @@ const UNCHECKED: &str = "unchecked=";
 /// How long git and the hook that searches the commits have to say what a push would send.
 const TIMEOUT: Duration = Duration::from_secs(300);
 
-/// The name under which git is asked for the address that it makes of a text.
-const ASKED: &str = "co-asks";
-
 /// An option as git reads it, with the next word where that is its value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Given {
@@ -373,6 +370,21 @@ pub enum Would {
     Fail(Done),
 }
 
+/// What `git remote -v` printed.
+struct Remotes(Done);
+
+impl Remotes {
+    /// Each address that a push to the remote `name` goes to; none where no such remote has one.
+    fn push_addresses(&self, name: &str) -> Vec<String> {
+        String::from_utf8_lossy(&self.0.stdout)
+            .lines()
+            .filter_map(|line| line.strip_suffix(" (push)")?.split_once('\t'))
+            .filter(|(named, _)| *named == name)
+            .map(|(_, address)| address.to_owned())
+            .collect()
+    }
+}
+
 impl GitShim<'_> {
     /// What the push `call`, whose words are `push`, would do, asked of git, the remote and the clone's hook. Nothing is
     /// sent.
@@ -461,19 +473,23 @@ impl GitShim<'_> {
         call: &GitCall,
         remote: String,
     ) -> Result<Vec<String>, GitShimError> {
-        let asked = format!("remote.{ASKED}.url={remote}");
-        let told = self.ask(call, &["-c", &asked, "remote", "-v"])?;
-        let told = String::from_utf8_lossy(&told.stdout);
-        let of = |name: &str| -> Vec<String> {
-            told.lines()
-                .filter_map(|line| line.strip_suffix(" (push)")?.split_once('\t'))
-                .filter(|(named, _)| *named == name)
-                .map(|(_, address)| address.to_owned())
-                .collect()
-        };
-        let addresses = [of(&remote), of(ASKED)];
-        let found = addresses.into_iter().find(|found| !found.is_empty());
-        Ok(found.unwrap_or_else(|| vec![remote]))
+        let known = Remotes(self.ask(call, &["remote", "-v"])?);
+        let addresses = known.push_addresses(&remote);
+        if !addresses.is_empty() {
+            return Ok(addresses);
+        }
+        // git tells the address that it makes of a text only for a remote, so the text is given to one that has no other.
+        let mut free = "co-asks".to_owned();
+        while !known.push_addresses(&free).is_empty() {
+            free.push('-');
+        }
+        let asked = format!("remote.{free}.url={remote}");
+        let told = Remotes(self.ask(call, &["-c", &asked, "remote", "-v"])?);
+        let addresses = told.push_addresses(&free);
+        Ok(match addresses.is_empty() {
+            true => vec![remote],
+            false => addresses,
+        })
     }
 
     /// The repositories of GitHub that the push `call` goes to where it names `remote`, or git's own choice for none, and
