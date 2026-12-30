@@ -228,13 +228,16 @@ impl Command for TakeArgs {
             .open_requests_of(row.id(), Of::Work)
             .filter_map(|change| change.pull_request().cloned())
             .collect();
-        // The row is taken, whatever the daemon knows of its requests: without that their links stand alone.
-        let open = match requests.is_empty() {
-            true => Vec::new(),
-            false => {
-                ask::<OpenRoute>(place.daemon()?, &requests, ANSWER).unwrap_or_default()
+        let mut open = Vec::new();
+        if !requests.is_empty() {
+            match ask::<OpenRoute>(place.daemon()?, &requests, ANSWER) {
+                Ok(known) => open = known,
+                // The row is taken, and the links of its requests stand below.
+                Err(why) => out.print(format_args!(
+                    "How far its open requests are is not known: {why}\n"
+                ))?,
             }
-        };
+        }
         out.print(BeforeCode {
             taker,
             task,
@@ -252,7 +255,7 @@ impl Command for TakeArgs {
                 row: row.id().to_owned(),
             };
             if let Some(summary) = SummaryOf::of(task, &row) {
-                out.print(format_args!("How far {summary}\n"))?;
+                out.print(format_args!("Its summary, {summary}\n"))?;
             }
             for agreed in co.agreed(task, &row.row)? {
                 if !now.contains(&agreed.said.answered.point) {

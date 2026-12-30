@@ -293,7 +293,7 @@ fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
         assert_eq!(ran.code, Some(0), "{}", ran.err);
         ran.out
     };
-    assert!(!take().contains("How far"));
+    assert!(!take().contains("Its summary"));
     let writes = ["summary", &case.task, "A", "--body-file", "-"];
     let wrote = case.co("dev-9", &writes, "The lock is in.\n");
     assert_eq!(wrote.code, Some(0), "{}", wrote.err);
@@ -326,7 +326,7 @@ fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
     };
     post.1.lock().expect("the queue").requests = vec![open];
     let told = take();
-    let how_far = format!("How far {}/A, dev-9 at ", case.task);
+    let how_far = format!("Its summary, {}/A, dev-9 at ", case.task);
     assert!(told.contains(&how_far), "{told}");
     assert!(told.contains(":\nThe lock is in.\n"), "{told}");
     let waits = format!(
