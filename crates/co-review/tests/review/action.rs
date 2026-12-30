@@ -234,8 +234,8 @@ fn nobody_speaks_into_the_review_of_another() -> Outcome {
             session: "local_dev-two".to_owned(),
             conversation: "c-1".to_owned(),
             actions: vec![of(role)],
-            given: Vec::new(),
             begun: false,
+            given: Vec::new(),
         });
         let taken = case.adds("dev-two", "staff/events.jsonl", &holds.line()?)?;
         assert_eq!(taken.is_ok(), may, "{role}: {taken:?}");
@@ -290,6 +290,7 @@ fn who_wrote_a_part_by_another_task_says_nothing_of_the_review() -> Outcome {
         repos: vec![REPO.to_owned()],
         word: None,
         goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     desk.write_to(&other, "dev-two", taken)?;

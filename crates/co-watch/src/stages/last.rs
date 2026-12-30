@@ -38,15 +38,6 @@ impl LastTold {
         LastTold(Mutex::new(file))
     }
 
-    /// Has each row of `told` that waits do so since it was first told to wait.
-    pub(crate) fn date(&self, told: &mut Rows) {
-        let file = self.0.lock().whole();
-        for (row, stood) in told {
-            let before = file.state().get(row).and_then(|before| before.waits_since);
-            stood.waits_since = stood.waits_since.map(|now| before.unwrap_or(now));
-        }
-    }
-
     /// Keeps what an answer about `task`, or about every open task without one, `told`; what was last told of the rows it
     /// `left_out` stays, and is the answer. Any other row of those tasks is not open any more, so it is forgotten.
     pub(crate) fn keep(

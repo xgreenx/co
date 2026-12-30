@@ -6,8 +6,7 @@
 - **A review goes on in its own conversation too.** With the switch on, `co pr take` ends the turn, and the reader goes on in
   the conversation of that review, or in a new one where it has none. Who wrote a part of the request may take the seat then
   while nobody else of the role is free: in a conversation that knows nothing but the review.
-- **A conversation that no chat holds stays known:** `co usage` counts it once, and what a note rests on is found in it.
-- **A person's stop ends with the conversation it was given in:** one from before the chat began its conversation holds
-  the chat no more.
-- **What a conversation cost stays with it:** `co usage` reads another file under the same name as another transcript, also where
-  that one is longer.
+- **A person's stop ends with the conversation it was given in:** one from before the daemon laid the conversation in the
+  chat holds it no more.
+- **`co usage` tells two conversations under one name apart:** another file there is another transcript, also where it is longer.
+  One that no chat holds is counted once, and what a note rests on is found in it.

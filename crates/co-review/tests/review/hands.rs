@@ -1001,6 +1001,21 @@ fn an_author_hands_in_from_a_session_that_joined_as_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a member's word that its conversation begins later than now, or that the daemon laid one in its chat, which ends a
+/// person's stop.
+#[test]
+fn a_member_hands_in_no_moment_to_come_and_no_word_of_the_daemon() -> Outcome {
+    let case = Case::open()?;
+    let line = r#"{"at":"2099-01-01T00:00:00+00:00","kind":"began","session":"local_developer","conversation":"00000000-0000-4000-8000-00000000c1ea","empty":true}"#;
+    let taken = case.adds("developer", "staff/events.jsonl", line)?;
+    assert!(taken.is_err(), "{taken:?}");
+    let laid =
+        r#"{"at":"2026-12-17T10:00:00+00:00","kind":"laid","session":"local_developer"}"#;
+    let taken = case.adds("developer", "staff/events.jsonl", laid)?;
+    assert!(taken.is_err(), "{taken:?}");
+    Ok(())
+}
+
 /// Breaks: take the word of the command that it is a review apart from the work; or let a conversation give it that knows more
 /// than the review.
 #[test]

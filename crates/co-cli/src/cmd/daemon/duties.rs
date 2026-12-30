@@ -53,6 +53,7 @@ mod overtime;
 mod own_login;
 mod pace;
 mod passed_keys;
+mod piece_asks;
 mod power;
 mod recordings;
 mod releases;
@@ -75,7 +76,6 @@ mod trials;
 mod unbegun;
 mod unbuilt;
 mod unjudged;
-mod wait_ends;
 mod weekly;
 
 use std::sync::Arc;
@@ -347,6 +347,10 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.row_free(),
     },
     Timed {
+        names: &["piece-asks"],
+        start: |starting| starting.piece_asks(),
+    },
+    Timed {
         names: &["rounds"],
         start: |starting| starting.rounds(),
     },
@@ -403,10 +407,6 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["train"],
         start: |starting| starting.train(),
-    },
-    Timed {
-        names: &["wait-ends"],
-        start: |starting| starting.wait_ends(),
     },
     Timed {
         names: &["trials"],

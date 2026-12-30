@@ -48,6 +48,22 @@ use crate::cmd::daemon::{
 };
 
 impl Common<'_> {
+    /// What gives the seats of the reviews, and tells who has one.
+    pub fn seat_takes(&self) -> SeatTakes {
+        SeatTakes {
+            board: self.board.clone(),
+            sends: WatcherSends {
+                room: self.room.clone(),
+                staff: self.staff.clone(),
+                clock: self.clock.clone(),
+                settings: self.daemon.settings.clone(),
+            },
+            news: self.calls.clone(),
+            movers: Arc::new(self.merge_looks.clone()),
+            staff: Arc::clone(&self.staff),
+        }
+    }
+
     /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notice
     /// of a failed update.
     pub fn sends(&self) -> Handlers {
@@ -78,18 +94,7 @@ impl Common<'_> {
             sending: sending.clone(),
             board: self.board.clone(),
         };
-        let takes = SeatTakes {
-            board: self.board.clone(),
-            sends: WatcherSends {
-                room: self.room.clone(),
-                staff: self.staff.clone(),
-                clock: self.clock.clone(),
-                settings: self.daemon.settings.clone(),
-            },
-            news: self.calls.clone(),
-            movers: Arc::new(self.merge_looks.clone()),
-            staff: Arc::clone(&self.staff),
-        };
+        let takes = self.seat_takes();
         let by_hand = MovesByHand {
             sends: takes.sends.clone(),
             begun: self.begun.clone(),

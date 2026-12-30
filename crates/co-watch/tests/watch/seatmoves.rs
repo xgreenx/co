@@ -86,11 +86,16 @@ impl Chats for AtRest {
             session,
             action: took.action,
             apart: took.apart,
+            read: Vec::new(),
         });
         Ok(next.chain(self.row.clone()).collect())
     }
 
     fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
+
+    fn conversation(&self, _: &str) -> Result<Option<String>, Refusal> {
         Ok(None)
     }
 
@@ -262,6 +267,7 @@ fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
         session: AUTHOR.to_owned(),
         action: WORK.parse()?,
         apart: false,
+        read: Vec::new(),
     };
     case.seats.leave(AUTHOR, URL)?;
     case.goes_on(back, 3)?;
@@ -295,6 +301,7 @@ fn an_author_goes_on_in_no_review_that_knows_other_things() -> Outcome {
         session: FIRST.to_owned(),
         action: "developer/work/T-0009/Wall".parse()?,
         apart: false,
+        read: Vec::new(),
     };
     case.goes_on(other, 1)?;
     let stored = case.stored(&review)?;

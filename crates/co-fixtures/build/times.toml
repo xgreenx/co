@@ -24,5 +24,3 @@ next = "3m"
 alone = "20m"
 # The drafts of a design go out this long after its call, whoever's is missing.
 draft = "30m"
-# A member whose piece waits for somebody else stays with it for this long before it may take another.
-stuck = "15m"

@@ -350,6 +350,11 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "piece-asks",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
         of: "unbegun",
         first: &[LOG, STAMP],
         again: &[],
@@ -586,10 +591,6 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it reads one small file for each open request, whatever tasks there are",
     ),
     ("unmerged", "it reads nothing and turns one switch off"),
-    (
-        "wait-ends",
-        "it stands in `co-cli`, out of reach of the tests that count; it reads each open plan once, at most once a minute",
-    ),
     (
         "weekly-pace",
         "it reads what the accounts used, out of transcripts",

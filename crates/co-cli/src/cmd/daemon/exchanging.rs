@@ -135,6 +135,16 @@ impl ChatProcesses {
         Ok(None)
     }
 
+    /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.
+    pub fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
+        let live = self.live(session)?;
+        let first = live.first().and_then(|record| record.session_id.clone());
+        Ok(first.filter(|first| {
+            live.iter()
+                .all(|record| record.session_id.as_ref() == Some(first))
+        }))
+    }
+
     /// Whether a process of the chat runs.
     pub fn runs(&self, session: &str) -> Result<bool, Refusal> {
         Ok(!self.live(session)?.is_empty())
@@ -199,6 +209,8 @@ impl Chats for LiveChats {
                     session,
                     action: took.action,
                     apart: took.apart,
+                    // What it read stays with the conversation, which it goes back to.
+                    read: Vec::new(),
                 });
             }
         }
@@ -206,13 +218,12 @@ impl Chats for LiveChats {
             let member = roster.by_session(&session)?;
             let role = CompanyRoles::position_of(&member.role);
             match &due.over {
-                Over::Took(took) if due.clears() && Next::starts(&session) => {
-                    Some(Next {
-                        action: Action::work(role, took.row.clone()),
-                        session,
-                        apart: false,
-                    })
-                }
+                Over::Took(took) if due.clears() => Some(Next {
+                    action: Action::work(role, took.row.clone()),
+                    apart: false,
+                    read: self.looks.read_since(&session, due.unsaid_since()),
+                    session,
+                }),
                 _ => None,
             }
         });
@@ -222,6 +233,10 @@ impl Chats for LiveChats {
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.processes.keeps(session)
+    }
+
+    fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
+        self.processes.conversation(session)
     }
 
     fn runs(&self, session: &str) -> Result<bool, Refusal> {

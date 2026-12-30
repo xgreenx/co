@@ -22,6 +22,7 @@ use std::{
 use co_core::{
     Acts,
     ActsError,
+    At,
     Build,
     ChangeName,
     Config,
@@ -65,7 +66,10 @@ use co_messages::{
     },
     messages::{
         mailroom::Mailroom,
-        record::MergeLine,
+        record::{
+            MergeLine,
+            MessageId,
+        },
         room::Room,
     },
     msg::{
@@ -260,6 +264,12 @@ impl LiveLooks {
     /// The settings for one look.
     pub fn settings(&self) -> Arc<SettingsSet> {
         self.settings.now()
+    }
+
+    /// The messages that the member of `session` read since `at`.
+    pub fn read_since(&self, session: &str, at: At) -> Vec<MessageId> {
+        self.room
+            .read(|mailroom| mailroom.inbox(session).read_since(at))
     }
 
     /// The company over the daemon's own mailroom, by the settings `set`.

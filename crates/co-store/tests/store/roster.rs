@@ -383,6 +383,24 @@ fn a_later_take_moves_nothing_that_was_known_before() {
     assert!(roster.given().into_iter().eq([&bell, &fee, &menu]));
 }
 
+/// Break: read what a stored content is before a take of the same again, and the daemon's word that it began it is gone.
+#[test]
+fn a_take_of_the_same_again_leaves_what_the_daemon_began() {
+    let bell: Action = "developer/work/T-0001/Bell".parse().expect("an action");
+    let holds = |hour: u32, begun| {
+        Change::Holds(Holds {
+            at: at(&format!("2026-12-17T{hour}:00:00+00:00")),
+            session: "chat-1".to_owned(),
+            conversation: "c-1".to_owned(),
+            actions: vec![bell.clone()],
+            begun,
+            given: Vec::new(),
+        })
+    };
+    let roster = [holds(10, true), holds(11, false)].roster();
+    assert_eq!(roster.content(&bell), (&[bell.clone()][..], true));
+}
+
 /// A cleared session keeps the flags it started with, and only its record names the new conversation. Breaks: take the
 /// record's without asking the log, and a record somebody wrote names any conversation; refuse whenever the two
 /// differ, and a cleared member has none.

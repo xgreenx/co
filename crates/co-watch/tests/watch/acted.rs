@@ -35,6 +35,10 @@ use co_messages::{
     },
     files::Files,
     messages::{
+        mailroom::{
+            Mailroom,
+            Runners,
+        },
         record::{
             MessageId,
             Read,
@@ -49,6 +53,7 @@ use co_messages::{
             AskedAct,
             Named,
         },
+        decisions::LogEnd,
         delivered::Deliveries,
         reads::Reading,
         taken::Takers as _,
@@ -62,6 +67,7 @@ use co_store::order::Subtask;
 use co_watch::{
     acted::Acted,
     duty::Passed,
+    pieceasks::PieceAsks,
 };
 
 use crate::duties::Desk;
@@ -148,6 +154,7 @@ impl Asks {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
         };
         self.room().add(vec![Record::Sent(as_sent(ask))]).unwrap();
@@ -191,6 +198,7 @@ impl Asks {
             repos: Vec::new(),
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         };
         self.writes(member, taken);
@@ -249,6 +257,41 @@ impl Asks {
             clock: Arc::clone(&self.desk.duties.sends.clock),
             files: Files::beside(state),
         }
+    }
+
+    /// The lead's ask for `act` at the action `at`, which nobody works on.
+    fn waits_at(&self, at: &str, act: AskedAct) -> MessageId {
+        let staff_log = LogEnd {
+            file: self.desk.tasks.root().join("staff/events.jsonl"),
+            end: 0,
+        };
+        self.room().run(Runners::default(), Some(staff_log));
+        self.ask(LEAD, "Please do it.", |sent| Sent {
+            to: vec![at.to_owned()],
+            address: at.to_owned(),
+            acts: vec![act.clone()],
+            ..sent
+        })
+    }
+
+    /// A turn of the duty that tells of what waits at an action, whichever of the two looks first.
+    fn waited(&self) {
+        let mut duty = PieceAsks {
+            sends: self.desk.duties.sends.clone(),
+            staff: self.desk.staff.clone(),
+            tasks: self.desk.staff.clone(),
+            next: None,
+        };
+        let passed = Arc::clone(&self.desk.duties).turn(&mut duty);
+        assert_eq!(passed, Passed::Told(Vec::new()));
+    }
+
+    /// What the lead has not read.
+    fn lead_reads(&self) -> Vec<String> {
+        self.room().read(|mailroom| {
+            let unread = mailroom.inbox(LEAD).unread();
+            unread.map(|sent| sent.text.clone()).collect()
+        })
     }
 
     /// The marks `member` is shown, as `co next` prints them.
@@ -623,4 +666,49 @@ fn a_file_of_a_task_is_no_row() {
         named("C-0001, **C-0002.** and threads/C-0003.md, C-0004.md, C-0005-notes"),
         ["C-0001", "C-0002"]
     );
+}
+
+/// Break: tell its sender that nobody answered, because the end took the row from who worked on it.
+#[test]
+fn an_ask_at_a_row_for_its_end_is_ended_by_it_whichever_duty_looks_first() {
+    for waits_first in [true, false] {
+        let mut asks = Asks::new();
+        asks.takes(READER);
+        let row = format!("{TASK}/Menu").parse::<Subtask>().unwrap();
+        let at = format!("developer/work/{row}");
+        asks.waits_at(&at, AskedAct::End(row));
+        asks.at(LATER);
+        asks.ends(READER, None);
+        if waits_first {
+            asks.waited();
+        }
+        asks.open();
+        asks.waited();
+        assert_eq!(asks.marks(LEAD).len(), 1, "{waits_first}");
+        assert_eq!(asks.lead_reads(), Vec::<String>::new(), "{waits_first}");
+    }
+}
+
+/// Break: take the verdict of any role for the one that the ask waits for.
+#[test]
+fn an_ask_at_a_review_is_ended_by_a_verdict_of_its_role_alone() {
+    let mut asks = Asks::new();
+    let at = "developer/review/xgreenx/co#9";
+    let id = asks.waits_at(at, AskedAct::Verdict(pull(URL).into()));
+    asks.at(LATER);
+    let verdict = verdict_of("architect", Decision::Approve);
+    asks.writes(OTHER, verdict);
+    asks.open();
+    let waits = || {
+        let ids = |mailroom: &Mailroom| {
+            let unrun = mailroom.unrun().into_iter();
+            unrun.map(|(_, sent)| sent.id).collect::<Vec<_>>()
+        };
+        asks.room().read(ids)
+    };
+    assert_eq!(waits(), [id]);
+    asks.judges(READER, URL);
+    asks.open();
+    let marks = asks.marks(LEAD);
+    assert_eq!(marks.len(), 1, "{marks:?}");
 }

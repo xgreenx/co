@@ -49,7 +49,6 @@ use co_fixtures::{
     },
     transcript::StopMark,
 };
-use co_ledger::gripes::Minutes;
 use co_messages::{
     envelope::{
         HeldRoute,
@@ -88,6 +87,7 @@ use co_store::{
         Directory,
         FOLDER,
         InHand,
+        Laid,
         Roster,
     },
     store::{
@@ -266,6 +266,15 @@ impl Case {
         )
     }
 
+    /// Writes `change` to the staff log.
+    fn writes(&self, change: Change) {
+        let line = change.line().expect("a roster line");
+        self.folder
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
+            .expect("the line");
+    }
+
     fn roster(&self) -> Roster {
         Roster::of(self.folder.store()).expect("the roster")
     }
@@ -279,10 +288,8 @@ impl Case {
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
             fresh_reviews: None,
-            bounds: Bounds {
-                allowance: 5,
-                stuck: Minutes(15),
-            },
+            exchanges: None,
+            bounds: Bounds { allowance: 5 },
             questions: Box::new(Untold),
             stages: Box::new(Untold),
             moves: Box::new(Untold),
@@ -436,6 +443,7 @@ fn a_lift_clears_the_hold() {
     let told = Told {
         address: "every live member".to_owned(),
         sent: SentTo {
+            action: None,
             id: "M-0007".parse::<MessageId>().expect("an id"),
             to: [
                 ("local_developer", "dry-developer", true),
@@ -1278,23 +1286,41 @@ fn a_stop_from_before_the_conversation_came_to_the_chat_holds_it_no_more() {
     let case = Case::new();
     case.hire();
     let ago = |seconds| SignedDuration::from_secs(seconds);
-    let began = |since: SignedDuration| {
-        let began = Change::Began(Began {
+    let laid = |since: SignedDuration| {
+        case.writes(Change::Laid(Laid {
             at: (Timestamp::now() - since).into(),
             session: "local_developer".to_owned(),
-            conversation: DEV_CLAUDE.to_owned(),
-            empty: true,
-        });
-        let line = began.line().expect("a roster line");
-        case.folder
-            .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
-            .expect("began");
+        }));
     };
     let developer = "local_developer".parse().expect("a session");
     case.stop(ago(120));
-    began(ago(180));
+    laid(ago(180));
     assert!(case.hearing().stop_line(&developer).is_some());
-    began(ago(60));
+    laid(ago(60));
     assert_eq!(case.hearing().stop_line(&developer), None);
+}
+
+/// Breaks: end a person's stop by a line that a member writes of its conversation, whatever moment that names; or by the first
+/// line of a conversation that ran before.
+#[test]
+fn a_line_of_a_member_on_its_conversation_ends_no_stop() {
+    for (began, empty) in [
+        (SignedDuration::from_hours(24), true),
+        (SignedDuration::from_secs(-60), false),
+    ] {
+        let case = Case::new();
+        case.hire();
+        let developer = "local_developer".parse().expect("a session");
+        case.stop(SignedDuration::from_secs(120));
+        case.writes(Change::Began(Began {
+            at: (Timestamp::now() + began).into(),
+            session: "local_developer".to_owned(),
+            conversation: DEV_CLAUDE.to_owned(),
+            empty,
+        }));
+        assert!(case.hearing().stop_line(&developer).is_some(), "{began}");
+        // Stopped again, after the line was written.
+        case.stop(SignedDuration::from_secs(30));
+        assert!(case.hearing().stop_line(&developer).is_some(), "{began}");
+    }
 }

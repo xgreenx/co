@@ -142,6 +142,13 @@ impl Case {
         let ran = self.co("peer", &["pr", "take", NEW], folder);
         assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
         assert!(ran.out.contains(TAKEN), "{}", ran.out);
+        // Break: say nothing of an ask that the reader before read there, and nobody answers it.
+        let asks = format!("{TAKEN}\nAsks at developer/review/");
+        assert!(
+            ran.out.contains(&asks) && ran.out.contains("> Which base?"),
+            "{}",
+            ran.out
+        );
         ran.out
     }
 }

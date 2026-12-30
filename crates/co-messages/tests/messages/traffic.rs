@@ -259,6 +259,7 @@ impl Desk {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
         };
         change(&mut sent);

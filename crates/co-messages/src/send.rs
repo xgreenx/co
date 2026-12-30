@@ -2,6 +2,7 @@
 //! role, logged in the mailroom, which wakes every wait for it.
 
 use std::{
+    iter,
     mem,
     sync::Arc,
 };
@@ -22,6 +23,7 @@ use co_core::{
     RunRef,
     Sha,
     StaffLimits,
+    TEAM_LEAD,
     TooLong,
     WATCHER,
     WordId,
@@ -33,6 +35,11 @@ use co_github::{
     Seen,
 };
 use co_store::{
+    action::{
+        Act,
+        Action,
+        NamedAction,
+    },
     called::called,
     roster::Directory,
     settings::Settings,
@@ -56,9 +63,14 @@ use crate::{
     members::{
         Reach,
         Staff,
+        Standing,
+        Told,
     },
     messages::{
-        mailroom::Mailroom,
+        mailroom::{
+            Line,
+            Mailroom,
+        },
         record::{
             Ending,
             MergeLine,
@@ -270,6 +282,13 @@ impl Sending {
             )));
         }
         Reach::reads(&ask.address)?;
+        let typed = Reach::typed(&ask.address);
+        if merge.is_some() && typed.is_some() {
+            return Err(Refusal::new(format!(
+                "a merge line goes to the {}, not to a piece of work",
+                called(MANAGER)
+            )));
+        }
         if let Some(merge) = &merge {
             self.to_merge(merge)?;
         }
@@ -285,6 +304,19 @@ impl Sending {
         let answer = answers.is_some();
         let (address, to) = match answers {
             Some(session) => (ask.address, vec![session]),
+            None if let Some(typed) = typed => {
+                let action = self.open_action(typed)?;
+                let member = asking.member.as_str();
+                if self
+                    .room
+                    .read(|mailroom| mailroom.is_run_by(&action, member))
+                {
+                    return Err(Refusal::new(format!(
+                        "you work on {action} yourself: nobody else would read it"
+                    )));
+                }
+                (action.to_string(), vec![action.to_string()])
+            }
             None => {
                 let directory = &reach.directory;
                 let (address, to) = match directory.resolve(&ask.address) {
@@ -325,6 +357,8 @@ impl Sending {
                 let line = resolves.as_ref().map(|resolves| resolves.id);
                 let line =
                     line.filter(|&id| notice && answer && mailroom.ends_merge_line(id));
+                let member = asking.member.as_str();
+                let from = mailroom.asks_from(member, ask.about.as_ref(), &ask.text);
                 let linked = Sent {
                     id: mailroom.next_id(),
                     at,
@@ -341,6 +375,7 @@ impl Sending {
                     reply: resolves.map(|resolves| resolves.id),
                     asks_back,
                     acts,
+                    from,
                     moved_from: None,
                     follows: None,
                     offer: matches!(ask.kind, Kind::Offer),
@@ -366,6 +401,17 @@ impl Sending {
                     },
                     false => linked,
                 };
+                let readers = |sent: &Sent| -> Result<Vec<CompanySession>, Refusal> {
+                    match sent.action() {
+                        Some(action) => {
+                            let runners = mailroom.runners(&action).into_iter();
+                            let runners: Vec<String> =
+                                runners.map(str::to_owned).collect();
+                            Reach::sessions(&runners)
+                        }
+                        None => Reach::sessions(&sent.to),
+                    }
+                };
                 let earlier = mailroom.repeated(&linked);
                 let draft = match holds {
                     Some(true) if line.is_some() => linked.unlinked(line),
@@ -375,13 +421,20 @@ impl Sending {
                 match earlier.or_else(|| mailroom.repeated(&draft)) {
                     Some(earlier) => Ok((
                         Vec::new(),
-                        (earlier.clone(), Reach::sessions(&earlier.to)?, Vec::new()),
+                        (earlier.clone(), readers(earlier)?, Vec::new()),
                     )),
                     None => {
-                        let Dispatched { to, passed_over } =
-                            reach.recipients(&draft, to, mailroom, &set.limits)?;
+                        let Dispatched { to, passed_over } = match Sent::waits_at(&to) {
+                            true => Dispatched {
+                                to,
+                                passed_over: Vec::new(),
+                            },
+                            false => {
+                                reach.recipients(&draft, to, mailroom, &set.limits)?
+                            }
+                        };
                         let sent = Sent { to, ..draft };
-                        let sessions = Reach::sessions(&sent.to)?;
+                        let sessions = readers(&sent)?;
                         let line = merge.map(|merge| {
                             Record::MergeLine(MergeLine {
                                 id: sent.id,
@@ -403,10 +456,9 @@ impl Sending {
                 }
             },
             |_, (sent, sessions, passed_over)| {
-                let parked: Vec<bool> = sent
-                    .to
+                let parked: Vec<bool> = sessions
                     .iter()
-                    .map(|member| sent.prompts() && self.room.parked(member))
+                    .map(|member| sent.prompts() && self.room.parked(member.as_str()))
                     .collect();
                 (sent, sessions, passed_over, parked)
             },
@@ -447,7 +499,7 @@ impl Sending {
                 .read(|mailroom| window.due(mailroom.inbox(member.as_str()).unread()))
                 .or(Some(at))
         };
-        let unopened = self.unopened(&sent);
+        let unopened = self.unopened(&sent, &sessions);
         let to = sessions
             .into_iter()
             .zip(parked)
@@ -473,6 +525,7 @@ impl Sending {
             sent: SentTo {
                 id: sent.id,
                 to,
+                action: sent.action(),
                 unopened,
                 passed_over,
                 draft: None,
@@ -482,21 +535,98 @@ impl Sending {
         })
     }
 
+    /// The action that `typed` means, which a message may wait at. Refused where no plan holds its row or no task its
+    /// request, where it is neither a row nor a review, and where nobody would read it there: it is over, a lead has it, or
+    /// the review has neither a reader nor an open seat of that role.
+    fn open_action(&self, typed: NamedAction) -> Result<Action, Refusal> {
+        let unknown = || {
+            Refusal::new(format!(
+                "{typed} is no work of a task: no plan has such a row, or no task links the request"
+            ))
+        };
+        let action = self.staff.key(typed.clone())?.ok_or_else(unknown)?;
+        if !matches!(action.act, Act::Work(_) | Act::Review { .. }) {
+            return Err(Refusal::new(format!(
+                "a message waits at a row or at a review of a request, and {typed} is neither: write to a member by name"
+            )));
+        }
+        let Told {
+            standing, instead, ..
+        } = self.staff.told(&action)?;
+        match standing {
+            Standing::Open => {}
+            Standing::Over => {
+                return Err(Refusal::new(format!(
+                    "{typed} is over, so nobody would read it there: write to a member by name"
+                )));
+            }
+            Standing::Unknown => return Err(unknown()),
+        }
+        let is_leads = [MANAGER, TEAM_LEAD].contains(&action.role.as_str());
+        match (&action.act, instead) {
+            (Act::Work(_), Some(name)) => Err(Refusal::new(format!(
+                "{name} has {typed}, and a lead is written to by name: send it to {name}"
+            ))),
+            (Act::Work(_), None) => Ok(action),
+            _ if !is_leads && self.room.read(|mailroom| mailroom.goes_on(&action)) => {
+                Ok(action)
+            }
+            (_, Some(name)) => Err(Refusal::new(format!(
+                "nobody reads {typed} now. {name} gave the last verdict there: send it to {name}"
+            ))),
+            (_, None) => Err(Refusal::new(format!(
+                "nobody reads {typed}, and no seat of that role is open there: write to a member by name"
+            ))),
+        }
+    }
+
+    /// Where the answer that `by` gives to `asked` goes, which its sender asked from an action: there, while somebody goes on
+    /// with it, and once it is over to the lead of its task. None where the message names no action, where its review has
+    /// neither a reader nor an open seat, and where `by` would read it alone: then to its sender.
+    pub(crate) fn answers_at(
+        &self,
+        asked: &Sent,
+        by: &str,
+    ) -> Result<Option<String>, Refusal> {
+        let Some(from) = &asked.from else {
+            return Ok(None);
+        };
+        let Some(action) = self.staff.key(NamedAction::Key(from.clone()))? else {
+            return Ok(None);
+        };
+        let Told { standing, lead, .. } = self.staff.told(&action)?;
+        let goes_on = |mailroom: &Mailroom| {
+            mailroom.goes_on(&action) && !mailroom.is_run_by(&action, by)
+        };
+        Ok(match standing {
+            Standing::Open => self.room.read(goes_on).then(|| action.to_string()),
+            Standing::Over => lead.filter(|lead| lead != by),
+            Standing::Unknown => None,
+        })
+    }
+
     /// The messages `sent`'s text cites by id that its sender or one of its recipients cannot open. One the sender
     /// cannot open counts whoever got it, so the answer tells the sender nothing of mail not its own. A cited line the
     /// log does not read is left out, logged, as the message went out.
-    fn unopened(&self, sent: &Sent) -> Vec<MessageId> {
-        let readers = || [&sent.sender].into_iter().chain(&sent.to);
+    fn unopened(&self, sent: &Sent, to: &[CompanySession]) -> Vec<MessageId> {
+        let readers = || {
+            iter::once(sent.sender.as_str()).chain(to.iter().map(CompanySession::as_str))
+        };
+        let opens = |cited: &Line| -> Result<bool, Refusal> {
+            let cited = cited.message().map_err(Refusal::of)?;
+            for member in readers() {
+                if !self.room.opens(member, &cited)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
         MessageId::cited(&sent.text)
             .into_iter()
             .filter(|&id| {
-                let cited = self
-                    .room
-                    .read(|mailroom| mailroom.line(id))
-                    .map(|line| line.message())
-                    .transpose();
-                match cited {
-                    Ok(cited) => !readers().all(|member| cited.as_ref().is_some_and(|cited| cited.opens_to(member))),
+                let line = self.room.read(|mailroom| mailroom.line(id));
+                match line.as_ref().map(opens).transpose() {
+                    Ok(opens) => !opens.unwrap_or_default(),
                     Err(error) => {
                         tracing::warn!(%error, %id, "msg.send: a message the text cites did not read");
                         false
@@ -516,6 +646,14 @@ pub(crate) struct Dispatched {
 }
 
 impl Reach {
+    /// The action that `address` names, as a person types it; none for one of members.
+    pub(crate) fn typed(address: &str) -> Option<NamedAction> {
+        address
+            .contains(['/', '#'])
+            .then(|| address.parse().ok())
+            .flatten()
+    }
+
     /// Refuses `address` where it is a task from a chat or the watcher: neither reads a message.
     pub(crate) fn reads(address: &str) -> Result<(), Refusal> {
         if address == WATCHER {

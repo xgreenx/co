@@ -95,6 +95,7 @@ use co_messages::{
 use co_store::{
     OwnerCell,
     action::Act,
+    exchanges::Exchanges,
     index::Index,
     order::Subtask,
     raised::TaskQuestions,
@@ -155,7 +156,6 @@ pub use board::{
 };
 
 use crate::{
-    conversations::exchange::Exchanges,
     designdrafts::{
         DraftBox,
         DraftText,

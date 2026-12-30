@@ -7,7 +7,11 @@ use co_core::{
     Refusal,
     daemon::ask,
 };
-use co_messages::queue::QueueCheck;
+use co_messages::{
+    messages::left_open::Owed,
+    msg::runs::OwedAtRoute,
+    queue::QueueCheck,
+};
 use co_store::{
     action::{
         Action,
@@ -95,5 +99,21 @@ impl Company<'_> {
         if let Err(error) = written() {
             tracing::warn!(%error, "which conversation was given what is taken is not written down");
         }
+    }
+
+    /// The asks at `action`, which the caller just took, that were read there and not answered, as lines to print. One that
+    /// nobody read comes with the next hook.
+    pub(crate) fn owed_at(&self, action: &NamedAction) -> Result<String, Refusal> {
+        Ok(match ask::<OwedAtRoute>(self.daemon()?, action, ANSWER) {
+            Ok(owed) if owed.is_empty() => String::new(),
+            Ok(owed) => {
+                let asks: String = owed.iter().map(Owed::to_string).collect();
+                format!(
+                    "Asks at {action} that were read and not answered. They wait for you now:{asks}\n"
+                )
+            }
+            // It is taken, and each stays in its queue.
+            Err(why) => format!("Which asks wait at {action} is not known: {why}\n"),
+        })
     }
 }

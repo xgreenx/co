@@ -121,6 +121,7 @@ use co_messages::{
         record::{
             PrHold,
             Record,
+            Sent,
             Wake,
         },
         room::Part,
@@ -129,6 +130,7 @@ use co_messages::{
     msg::{
         acted::AskedAct,
         notices::WatcherSends,
+        runs::Sitting as _,
     },
     send::Sending,
 };
@@ -894,9 +896,23 @@ fn the_taken_seats_are_known_from_the_first_pass_on() {
         Some(seats.map(|seat| seat.to).collect::<Vec<_>>())
     };
     assert_eq!(readers(&seats), None);
+    assert!(seats.takes().sits().is_none());
     seats.turn();
     assert_eq!(readers(&seats), Some(vec![]));
+    let sits = |seats: &Seats| {
+        let sits = seats.takes().sits().unwrap().into_iter();
+        let sits = sits.map(|seat| (seat.action.to_string(), seat.session));
+        sits.collect::<BTreeMap<_, _>>()
+    };
+    let review = |role: &str| format!("{role}/review/ada/company#9");
+    let open = [review("developer"), review("team-lead")];
+    assert_eq!(
+        sits(&seats),
+        open.clone().map(|review| (review, None)).into()
+    );
     seats.take(FIRST, Some(URL)).unwrap();
+    let [review, _] = open;
+    assert_eq!(sits(&seats)[&review].as_deref(), Some(FIRST));
     assert_eq!(readers(&seats), Some(vec![Some(FIRST.to_owned())]));
 }
 
@@ -1713,6 +1729,31 @@ fn a_take_without_a_link_gets_the_seat_that_waited_longest() {
     assert_eq!(links, [&tenth, URL]);
 }
 
+/// Break: give the seat that waited longest all the same, and whoever asked at the other review waits on.
+#[test]
+fn a_take_without_a_link_gets_the_seat_that_an_ask_waits_at() {
+    let mut seats = Seats::of(READY);
+    seats.requests(10..=10);
+    seats.second("dry-second", Presence::Idle);
+    seats.duty.news.hear(&moved());
+    seats.called();
+    let tenth = URL.replace("/pull/9", "/pull/10");
+    let address = format!(
+        "developer/review/{}",
+        tenth
+            .replace("https://github.com/", "")
+            .replace("/pull/", "#")
+    );
+    let ask = seats.desk.room.read(Mailroom::next_id);
+    let line = format!(
+        r#"{{"id":"{ask}","at":"2026-12-17T10:00:00+00:00","sender":"{AUTHOR}","name":"dry-author","to":["{address}"],"address":"{address}","text":"Which base?"}}"#
+    );
+    let sent: Sent = serde_json::from_str(&line).unwrap();
+    seats.desk.room.add(vec![Record::Sent(sent)]).unwrap();
+    let taken = seats.take(SECOND, None).unwrap();
+    assert_eq!(taken.split(' ').next(), Some(&*tenth));
+}
+
 /// Break: tell the lead of the task though it rests, and nobody reads that the seat stays empty.
 #[test]
 fn a_seat_that_nobody_can_fill_is_told_to_somebody_at_work_while_its_lead_rests() {
@@ -2340,6 +2381,7 @@ fn who_joined_a_row_of_another_task_holds_no_review_seat_of_the_request() {
         repos: Vec::new(),
         word: None,
         goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     let joined = PrJoined {
@@ -2568,6 +2610,9 @@ fn an_author_asks_no_reader_by_hand_whom_the_duty_calls() {
         refused.contains("Whoever of that role is free takes it"),
         "{refused}"
     );
+    let at = format!("{URL}#developer");
+    let refused = seats.by_hand(&at, &review, judge()).unwrap();
+    assert!(refused.contains("ask nobody by hand"), "{refused}");
     seats.take(FIRST, None).unwrap();
     let refused = seats.by_hand("dry-peer", &review, judge()).unwrap();
     assert!(

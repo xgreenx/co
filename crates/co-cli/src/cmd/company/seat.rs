@@ -38,7 +38,10 @@ use co_review::{
     },
     summary::SummaryOf,
 };
-use co_store::roster::Session;
+use co_store::{
+    action::NamedAction,
+    roster::Session,
+};
 use co_watch::calls::{
     LeaveRoute,
     TakeRoute,
@@ -369,7 +372,10 @@ impl Command for SeatArgs {
                     .ok()
             })
             .flatten();
-        place.given(store, action);
+        place.given(store, action.clone());
+        let owed = action.map(|action| place.owed_at(&NamedAction::Key(action)));
+        let owed = owed.transpose()?.unwrap_or_default();
+        let said = format!("{said}\n{owed}").trim_end().to_owned();
         let ChangeName::PullRequest(pr) = &change else {
             ctx.out.print(format_args!("{said}\n"))?;
             return Ok(ExitCode::SUCCESS);

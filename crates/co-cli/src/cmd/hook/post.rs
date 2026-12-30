@@ -277,13 +277,16 @@ impl FromStr for Conversation {
     }
 }
 
-/// How the daemon's message log and the decisions log stood at a conversation's last ask, and which settings its session
-/// ran with: a call that finds all three so asks nothing, but where the main checkout has other settings.
+/// How the daemon's message log, the decisions log and the staff log stood at a conversation's last ask, and which settings
+/// its session ran with: a call that finds all of them so asks nothing, but where the main checkout has other settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Cursor {
     messages: Stand,
     /// None while there was no decision.
     decisions: Option<Stand>,
+    /// None where the daemon named none.
+    #[serde(default)]
+    staff: Option<Stand>,
     /// The stamp of the settings its session ran with; none where they had none.
     #[serde(default)]
     settings: Option<SettingsStamp>,
@@ -335,9 +338,13 @@ impl Cursor {
     /// The logs `posted` names, as far as the daemon read them for its answer to `asked` at `now`.
     fn read(posted: &Posted, asked: &PostAsk, now: Timestamp) -> io::Result<Cursor> {
         let decisions = posted.decisions.as_ref();
+        let staff = posted.staff.as_ref();
         Ok(Cursor {
             messages: Stand::read(&posted.log, posted.end)?,
             decisions: decisions
+                .map(|log| Stand::read(&log.file, log.end))
+                .transpose()?,
+            staff: staff
                 .map(|log| Stand::read(&log.file, log.end))
                 .transpose()?,
             settings: asked.settings.clone(),
@@ -353,11 +360,12 @@ impl Cursor {
         serde_json::from_slice(&text).ok()
     }
 
-    /// Whether both logs stand as they stood, and the session runs with the settings of its last ask.
+    /// Whether the logs stand as they stood, and the session runs with the settings of its last ask.
     fn holds(&self, asked: &PostAsk) -> bool {
         self.settings == asked.settings
             && self.messages.holds()
             && self.decisions.as_ref().is_none_or(Stand::holds)
+            && self.staff.as_ref().is_none_or(Stand::holds)
     }
 
     /// Whether the settings have to be compared again at `now`.
@@ -630,7 +638,7 @@ impl PostHook {
     /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,
     /// since it begins the member's asks about them, and so does one that started a workflow's run, or whose session took
     /// other settings over. One whose session kept its settings while the main checkout's changed asks every ten minutes,
-    /// so that the daemon hears it goes on with older ones. The cursor saves the lengths of both logs the daemon read for
+    /// so that the daemon hears it goes on with older ones. The cursor saves the lengths of the logs the daemon read for
     /// its answer, so a line appended since moves a log past it and the next call asks again; so it does while the answer
     /// says to, which saves no cursor.
     fn post(

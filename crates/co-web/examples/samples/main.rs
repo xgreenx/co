@@ -655,6 +655,7 @@ impl Company {
                 repos: Vec::new(),
                 word: None,
                 goes_on: false,
+                leaves: None,
                 said: TakeSaid::default(),
             };
             self.log(
@@ -1012,6 +1013,7 @@ impl Mail<'_> {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
         })
     }
