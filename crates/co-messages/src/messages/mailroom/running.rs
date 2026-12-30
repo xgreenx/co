@@ -45,6 +45,15 @@ use crate::{
     },
 };
 
+/// A research where a question or an answer waits and that nobody works on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskedResearch {
+    /// The research.
+    pub action: Action,
+    /// The sessions of those whose questions are open there: none gets a second view from itself.
+    pub askers: BTreeSet<String>,
+}
+
 /// Who works on which action, and which reviews wait for a reader.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Runners {
@@ -415,18 +424,32 @@ impl Mailroom {
 
     /// Each research among those actions where a question or an answer waits, the one that waits longest first: a notice alone
     /// has nobody come.
-    pub fn unrun_research(&self) -> Vec<Action> {
-        let mut all: Vec<Action> = Vec::new();
+    pub fn unrun_research(&self) -> Vec<AskedResearch> {
+        let mut all: Vec<AskedResearch> = Vec::new();
         for (action, sent) in self.unrun() {
-            let has_come = sent.answer || self.is_open(sent.id);
-            if has_come
-                && matches!(action.act, Act::Research(_))
-                && !all.contains(&action)
-            {
-                all.push(action);
+            let is_open = self.is_open(sent.id);
+            if !(sent.answer || is_open) || !matches!(action.act, Act::Research(_)) {
+                continue;
+            }
+            let asker = is_open.then(|| sent.sender.clone());
+            match all.iter_mut().find(|one| one.action == action) {
+                Some(one) => one.askers.extend(asker),
+                None => all.push(AskedResearch {
+                    action,
+                    askers: asker.into_iter().collect(),
+                }),
             }
         }
         all
+    }
+
+    /// Each research that a message was sent to.
+    pub(crate) fn researches(&self) -> BTreeSet<Action> {
+        let addresses = self.index.inboxes.keys();
+        let named = addresses.filter_map(|address| address.parse::<Action>().ok());
+        named
+            .filter(|action| matches!(action.act, Act::Research(_)))
+            .collect()
     }
 
     /// Each action that an open ask or an unread message that prompts waits at, whoever works on it.

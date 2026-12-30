@@ -7,7 +7,10 @@
 mod merging;
 mod running;
 
-pub use running::Runners;
+pub use running::{
+    AskedResearch,
+    Runners,
+};
 
 use std::{
     collections::{

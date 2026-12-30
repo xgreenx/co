@@ -118,6 +118,8 @@ struct State {
     others: Vec<String>,
     /// How often processes were ended.
     ended: usize,
+    /// The chats that the last pass could begin an exchange with.
+    begin: Vec<&'static str>,
     /// The chats with nothing to do.
     free: Vec<&'static str>,
     /// What a chat read while another conversation lay there.
@@ -153,8 +155,16 @@ impl Opens for Fake {
 }
 
 impl Chats for Fake {
-    fn next(&self, _: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal> {
-        Ok(self.0.lock().expect("no panic").next.clone())
+    fn next(
+        &self,
+        _: &BTreeMap<String, Action>,
+        begins: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Next>, Refusal> {
+        let both = [WORKER, READER].map(|chat| chat.session);
+        let begin = both.into_iter().filter(|one| begins(one)).collect();
+        let mut state = self.0.lock().expect("no panic");
+        state.begin = begin;
+        Ok(state.next.clone())
     }
 
     fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {

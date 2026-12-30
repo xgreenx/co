@@ -1,9 +1,27 @@
 //! Which free chat goes to the questions of its role.
 
 use super::*;
+use co_messages::messages::mailroom::AskedResearch;
 use co_watch::conversations::research::Offers;
 
 const ASKED: &str = "developer/research/T-0001/Bell";
+
+/// Who asks at [`ASKED`], and which chats of the role it could go to.
+#[derive(Default)]
+struct Stands<'c> {
+    /// Those that are free.
+    free: &'c [&'c Chat],
+    /// Those that are at work.
+    busy: &'c [&'c Chat],
+    /// Those that asked.
+    askers: &'c [&'c Chat],
+    /// Those that the exchange cannot begin with.
+    unmoved: &'c [&'c Chat],
+    /// Those that something keeps as they are.
+    kept: &'c [&'c Chat],
+    /// The one that is on its way there.
+    going: Option<&'c Chat>,
+}
 
 impl Case {
     /// The chats of `free` that go on with [`ASKED`], where `kept` stays as it is and `going` is on its way there.
@@ -13,17 +31,43 @@ impl Case {
         kept: &[&Chat],
         going: Option<&Chat>,
     ) -> Outcome<Vec<String>> {
+        self.goes(Stands {
+            free,
+            kept,
+            going,
+            ..Stands::default()
+        })
+    }
+
+    /// The chats that go on with [`ASKED`] as it `stands`.
+    fn goes(&self, stands: Stands<'_>) -> Outcome<Vec<String>> {
+        let Stands {
+            free,
+            busy,
+            askers,
+            unmoved,
+            kept,
+            going,
+        } = stands;
+        let sessions = |chats: &[&Chat]| -> BTreeSet<String> {
+            chats.iter().map(|chat| chat.session.to_owned()).collect()
+        };
         let roster = self.folder.store().reading().roster()?;
         let asked: Action = ASKED.parse()?;
         let going = going.map(|chat| (chat.session.to_owned(), asked.clone()));
         let offers = Offers {
             roster: &roster,
-            waiting: vec![asked],
-            free: free.iter().map(|chat| chat.session.to_owned()).collect(),
+            waiting: vec![AskedResearch {
+                action: asked,
+                askers: sessions(askers),
+            }],
+            able: &sessions(&[free, busy].concat()),
+            free: sessions(free),
             going: &going.into_iter().collect(),
         };
         let keeps = |session: &str| Ok(kept.iter().any(|kept| kept.session == session));
-        let next = offers.next(keeps)?;
+        let begins = |session: &str| unmoved.iter().all(|one| one.session != session);
+        let next = offers.next(keeps, begins)?;
         assert!(next.iter().all(|next| next.apart));
         Ok(next.into_iter().map(|next| next.session).collect())
     }
@@ -51,6 +95,58 @@ fn one_free_chat_goes_to_a_question() -> Outcome {
     }
     let went_on = case.offers(&[&READER], &[], Some(&WORKER))?;
     assert_eq!(went_on, [READER.session], "the worker took a row meanwhile");
+    Ok(())
+}
+
+/// Breaks: choose one that cannot be moved, at each pass anew, while another is free; or one that is kept before it is known
+/// whether it can be moved.
+#[test]
+fn a_question_passes_over_a_chat_that_cannot_be_moved() -> Outcome {
+    let mut case = Case::open()?;
+    let both: &[&Chat] = &[&WORKER, &READER];
+    let stands = |unmoved, kept| Stands {
+        free: both,
+        unmoved,
+        kept,
+        ..Stands::default()
+    };
+    assert_eq!(case.goes(stands(&[&WORKER], &[]))?, [READER.session]);
+    assert_eq!(case.goes(stands(&[&WORKER], both))?, [READER.session]);
+    assert!(case.goes(stands(both, &[]))?.is_empty());
+
+    case.set(|state| state.up = true);
+    case.pass("2026-12-17T12:00:00Z")?;
+    assert_eq!(case.chats.0.lock().expect("no panic").begin.len(), 2);
+    // As after a clear: its new conversation has no transcript yet.
+    fs::remove_file(case.file())?;
+    case.pass("2026-12-17T12:01:00Z")?;
+    let begin = case.chats.0.lock().expect("no panic").begin.clone();
+    assert_eq!(begin, [READER.session]);
+    Ok(())
+}
+
+/// Breaks: have who asks answer itself while another of the role could come, free or at work; or leave the question where the
+/// role has nobody else.
+#[test]
+fn who_asks_does_not_answer_itself() -> Outcome {
+    let case = Case::open()?;
+    let both: &[&Chat] = &[&WORKER, &READER];
+    let asked = |free, busy, askers| Stands {
+        free,
+        busy,
+        askers,
+        ..Stands::default()
+    };
+    let worker: &[&Chat] = &[&WORKER];
+    assert_eq!(case.goes(asked(both, &[], worker))?, [READER.session]);
+    assert!(case.goes(asked(worker, &[&READER], worker))?.is_empty());
+    assert_eq!(case.goes(asked(worker, &[], worker))?, [WORKER.session]);
+    assert_eq!(case.goes(asked(both, &[], both))?, [WORKER.session]);
+    let alone = Stands {
+        unmoved: &[&READER],
+        ..asked(both, &[], worker)
+    };
+    assert_eq!(case.goes(alone)?, [WORKER.session], "the other never comes");
     Ok(())
 }
 

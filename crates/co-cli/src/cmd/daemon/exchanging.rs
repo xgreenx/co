@@ -234,7 +234,11 @@ impl ChatProcesses {
 }
 
 impl Chats for LiveChats {
-    fn next(&self, going: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal> {
+    fn next(
+        &self,
+        going: &BTreeMap<String, Action>,
+        begins: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Next>, Refusal> {
         let set = self.looks.settings();
         let company = self.looks.company(&set);
         let roster = company.store.reading().roster()?;
@@ -282,10 +286,12 @@ impl Chats for LiveChats {
             let offers = Offers {
                 roster: &roster,
                 waiting,
+                able: &chats,
                 free,
                 going,
             };
-            next.extend(offers.next(|session| Ok(self.keeps(session)?.is_some()))?);
+            let keeps = |session: &str| Ok(self.keeps(session)?.is_some());
+            next.extend(offers.next(keeps, begins)?);
         }
         Ok(next)
     }
