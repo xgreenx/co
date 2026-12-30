@@ -670,7 +670,7 @@ fn a_next_piece_let_go_ends_no_conversation() -> Outcome {
 }
 
 /// A next piece that a team lead drops, ends or takes back before the turn is over is nobody's next one: the chat stays in its
-/// conversation, and another piece may be taken. Break: go by the member's own let-go alone.
+/// conversation, a row taken with it goes on there, and another piece may be taken. Break: go by the member's own let-go alone.
 #[test]
 fn a_next_piece_that_a_lead_ends_ends_no_conversation() -> Outcome {
     let (free, taken) = ("free (developer)", "dev-row (took; was free (developer))");
@@ -686,14 +686,25 @@ fn a_next_piece_that_a_lead_ends_ends_no_conversation() -> Outcome {
                 ("A", taken, "any", "open"),
                 ("B", owner, "any", state),
                 ("C", free, "any", "open"),
+                ("G", taken, "any", "open"),
             ])
+        };
+        let joined_anew = |desk: &Desk| -> Outcome<bool> {
+            let took = desk.co("dev-row").has_taken(desk.id(), "G")?;
+            Ok(took.ok_or("it is taken")?.anew)
         };
         plan(&desk, taken, "open")?;
         desk.begins("dev-row", "c-1", HEARD, false)?;
         let desk = desk.later();
         desk.write_as("dev-row", takes("A"))?;
         desk.write_as("dev-row", moves_on("B", "c-1"))?;
+        let said = TakeSaid {
+            joins: Some("B".to_owned()),
+            ..TakeSaid::default()
+        };
+        desk.write_as("dev-row", Taken { said, ..takes("G") })?;
         assert_eq!(desk.over()?, [format!("took row `B` of {}", desk.task)]);
+        assert!(joined_anew(&desk)?, "it goes along with its first row");
         match back {
             true => desk.write_as("lead", leaves("B", None))?,
             false => {
@@ -703,7 +714,8 @@ fn a_next_piece_that_a_lead_ends_ends_no_conversation() -> Outcome {
         }
         plan(&desk, owner, state)?;
         assert_eq!(desk.over()?, [""; 0], "{owner}, {state}");
-        desk.stand(&["A"], &Next::Approve(Vec::new()))?;
+        assert!(!joined_anew(&desk)?, "{owner}, {state}");
+        desk.stand(&["A", "G"], &Next::Approve(Vec::new()))?;
         assert!(desk.begins_anew("C")?, "{owner}, {state}");
         assert_eq!(desk.over()?, [format!("took row `C` of {}", desk.task)]);
     }

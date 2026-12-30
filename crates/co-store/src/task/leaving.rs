@@ -4,6 +4,7 @@ use co_core::Body;
 
 use super::Task;
 use crate::{
+    Plan,
     Row,
     roster::Running,
 };
@@ -11,8 +12,8 @@ use crate::{
 impl Task {
     /// Whether `row` begins in another conversation than the one that its taker's chat is `running`, by its last take, or by that
     /// of the row which it was taken with. A take from before the conversation began tells of an earlier one, which may have had
-    /// the same name.
-    pub fn leaves_for(&self, row: &str, running: &Running) -> bool {
+    /// the same name. `plan` is the task's, which tells whether that row is still ahead.
+    pub fn leaves_for(&self, plan: &Plan, row: &str, running: &Running) -> bool {
         let last = |row: &str| {
             let events = self.events.iter().rev();
             let mut since = events.take_while(|event| event.at > running.since);
@@ -33,8 +34,9 @@ impl Task {
             return false;
         };
         let first = own.1.as_deref().filter(|first| {
-            // The rows of a piece whose first one was let go begin with nothing.
-            *first != row && self.row_takes.contains_key(*first)
+            // The rows of a piece whose first one was let go, or is over, begin with nothing.
+            let ahead = |first: Row| self.take_of(&first).is_some();
+            *first != row && plan.open_row(first).is_some_and(ahead)
         });
         leaves(own) || first.and_then(last).is_some_and(leaves)
     }

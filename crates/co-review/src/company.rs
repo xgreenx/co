@@ -1488,7 +1488,8 @@ impl Company<'_> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let store = self.store;
         let mut task = store.load(task_id.as_str())?;
-        let [row] = &store.plan(task_id.as_str())?.named(&words)[..] else {
+        let plan = store.plan(task_id.as_str())?;
+        let [row] = &plan.named(&words)[..] else {
             return Ok(None);
         };
         if row.ended() || self.its_builder(&task, row).is_err() {
@@ -1500,9 +1501,9 @@ impl Company<'_> {
             task: task_id.clone(),
             row: row.id().to_owned(),
         };
-        let mut anew = self
-            .fresh_start(&roster)
-            .leaves_for(&task, &session, row.id());
+        let mut anew =
+            self.fresh_start(&roster)
+                .leaves_for((&task, &plan), &session, row.id());
         if let Some(member) = roster.by_session(&session).filter(|_| !anew) {
             let left = self.elsewhere((member, &roster), [of.clone()])?.remove(&of);
             if let Some(leaves) = left {

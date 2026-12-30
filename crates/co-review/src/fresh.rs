@@ -30,6 +30,7 @@ use co_messages::messages::{
     record::MessageId,
 };
 use co_store::{
+    Plan,
     Row,
     action::{
         Act,
@@ -175,12 +176,11 @@ impl WorkedOn {
         row: &Subtask,
     ) -> Result<bool, StoreError> {
         let plan = store.plan(&task.id)?;
-        let rows = plan.named(&[&row.row]);
-        let Some(planned) = rows.first().filter(|planned| !planned.ended()) else {
+        let Some(planned) = plan.open_row(&row.row) else {
             return Ok(false);
         };
         let own = task.names.get(task.member_id(&event.session));
-        let take = task.take_of(planned);
+        let take = task.take_of(&planned);
         Ok(take.is_some_and(|take| own == Some(&take.name) && take.at <= event.at))
     }
 
@@ -644,10 +644,15 @@ impl FreshStart<'_> {
         }
     }
 
-    /// Whether `row` of `task` begins in another conversation than `session` runs.
-    pub(crate) fn leaves_for(&self, task: &Task, session: &str, row: &str) -> bool {
+    /// Whether `row` of `task`, whose plan is `plan`, begins in another conversation than `session` runs.
+    pub(crate) fn leaves_for(
+        &self,
+        (task, plan): (&Task, &Plan),
+        session: &str,
+        row: &str,
+    ) -> bool {
         let running = self.roster.running.get(session);
-        running.is_some_and(|running| task.leaves_for(row, running))
+        running.is_some_and(|running| task.leaves_for(plan, row, running))
     }
 
     /// Whether the chat of `member` can go on with `row` in a conversation that is stored.
