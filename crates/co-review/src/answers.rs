@@ -696,45 +696,6 @@ impl AnswerLog {
         Ok(rows)
     }
 
-    /// The lines on each of `prs` there, each pull request's as [`AnswerLog::of`] reads them, and the lines of
-    /// `answers.jsonl` on any other. Within a pull request they stand as they were written, which their times may not tell:
-    /// a line gets its time before it waits for its turn to be written.
-    fn rows<'p>(
-        tasks: &(impl Tasks + ?Sized),
-        task_id: &str,
-        prs: impl IntoIterator<Item = &'p PullRequestRef>,
-    ) -> Result<Vec<AnswerRow>, LogError> {
-        let prs: Vec<&PullRequestRef> = prs
-            .into_iter()
-            .collect::<IndexSet<_>>()
-            .into_iter()
-            .collect();
-        let mut paths = vec![format!("{task_id}/{}", TaskFile::Answers.name())];
-        paths.extend(
-            prs.iter()
-                .map(|pr| format!("{task_id}/{}", AnswerLog::file(pr))),
-        );
-        let mut files = tasks.read_many(&paths)?.into_iter();
-        let shared = files.next().flatten().unwrap_or_default();
-        let mut rows = AnswerLog::parse(
-            &String::from_utf8_lossy(&shared),
-            TaskFile::Answers.name(),
-        )?;
-        let mut owned = HashSet::new();
-        let mut own = Vec::new();
-        for (pr, file) in prs.into_iter().zip(files) {
-            let Some(file) = file else { continue };
-            owned.insert(pr);
-            own.extend(AnswerLog::parse(
-                &String::from_utf8_lossy(&file),
-                OWN_FILES,
-            )?);
-        }
-        rows.retain(|row| !owned.contains(&row.url));
-        rows.extend(own);
-        Ok(rows)
-    }
-
     /// The lines on `prs` in `answers.jsonl`, which an older co wrote for every pull request of the task.
     fn shared(
         tasks: &(impl Tasks + ?Sized),
