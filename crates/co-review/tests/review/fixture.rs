@@ -61,7 +61,10 @@ use co_fixtures::{
     },
 };
 use co_github::Carry;
-use co_ledger::stages::Stages;
+use co_ledger::stages::{
+    Stages,
+    Standing,
+};
 use co_lints::Gap;
 use co_messages::{
     question,
@@ -107,7 +110,10 @@ use co_review::{
     wanted::Wanted,
 };
 use co_store::{
+    Next,
+    Stood,
     log::LogRow as _,
+    order::Subtask,
     raised::{
         Answer,
         Raised,
@@ -851,10 +857,54 @@ impl Desk {
 
     /// From now on a run of the member `key` goes on for `row` of the task, or for the task alone.
     pub(crate) fn runs_for(&self, key: &str, row: Option<&str>) -> Outcome {
-        let moves = Moves {
-            work: [(self.task.parse()?, row.map(str::to_owned))].into(),
-            ..Moves::default()
+        let runs = [(self.task.parse()?, row.map(str::to_owned))].into();
+        self.moved_by(
+            key,
+            Moves {
+                runs,
+                ..Moves::default()
+            },
+        )
+    }
+
+    /// From now on a question of the member `key` is open for `row` of the task, or for the task alone.
+    pub(crate) fn asks_for(&self, key: &str, row: Option<&str>) -> Outcome {
+        let work = [(self.task.parse()?, row.map(str::to_owned))].into();
+        self.moved_by(
+            key,
+            Moves {
+                work,
+                ..Moves::default()
+            },
+        )
+    }
+
+    /// From now on the daemon tells that each of `rows` needs `next`.
+    pub(crate) fn stand(&self, rows: &[&str], next: &Next) -> Outcome {
+        let told = |row: &&str| {
+            let stood = Stood {
+                next: next.clone(),
+                merged: 0,
+                requests: 1,
+                moved: None,
+                waits: false,
+            };
+            let row = Subtask {
+                task: self.id().clone(),
+                row: (*row).to_owned(),
+            };
+            (row, Standing::of(&stood, &[], None, None))
         };
+        self.stages.0.replace(Some(Stages {
+            rows: rows.iter().map(told).collect(),
+            failed: None,
+            before: BTreeMap::new(),
+            at: Some(LATER.parse()?),
+        }));
+        Ok(())
+    }
+
+    fn moved_by(&self, key: &str, moves: Moves) -> Outcome {
         let session = member(key).id;
         *self.moves.0.borrow_mut() = EachMoves([(session, moves)].into());
         Ok(())

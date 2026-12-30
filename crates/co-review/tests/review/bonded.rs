@@ -555,6 +555,7 @@ fn who_wrote_a_part_by_another_task_is_no_reviewer_of_the_other_side() -> Outcom
             row: "Roof".to_owned(),
             repos: vec![REPO.to_owned()],
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         };
         let joined = PrJoined {

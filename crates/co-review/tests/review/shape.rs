@@ -83,6 +83,7 @@ fn desk() -> Outcome<Desk> {
             row: row.into(),
             repos: Vec::new(),
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         };
         desk.write_as("dev-9", taken)?;

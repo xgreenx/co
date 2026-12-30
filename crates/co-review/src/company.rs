@@ -1108,21 +1108,23 @@ impl Company<'_> {
                 stages: stages.clone(),
             };
             let board = co.board_of(write, open, &roster, known)?;
+            let beside =
+                wanted.said.joins.is_none() && !worked.rows.is_empty();
+            let goes_on = beside && board.goes_on_beside(member, &wanted.moves);
             if let Some(took) = &worked.next {
                 return Err(Refusal::new(format!(
                     "you took {took} and begin it in an empty conversation: take the next row there."
                 ))
                 .into());
             }
-            if let Some(ended) = ended {
-                let fresh = co.fresh_start(&roster, None);
-                if !fresh.keeps_memory(&board, &member.session, false) {
-                    return Err(Refusal::new(format!(
-                        "you ended row {} of {}: begin an empty conversation first, then take the next row.",
-                        ended.row, ended.task
-                    ))
-                    .into());
-                }
+            if let Some(ended) = ended
+                && !fresh.keeps_memory(&board, &member.session)
+            {
+                return Err(Refusal::new(format!(
+                    "you ended row {} of {}: begin an empty conversation first, then take the next row.",
+                    ended.row, ended.task
+                ))
+                .into());
             }
             let taking = Taking {
                 member,
@@ -1131,11 +1133,14 @@ impl Company<'_> {
                 wanted: &wanted,
                 waits: &board.waits,
                 board: Some(&board),
+                goes_on,
                 asked,
             };
             let took = co.take_in(write, task_id, &taking)?;
-            let anew = wanted.said.joins.is_none() && !worked.rows.is_empty();
-            Ok(Took { anew, ..took })
+            Ok(Took {
+                anew: beside && !goes_on,
+                ..took
+            })
         })
     }
 
@@ -1175,6 +1180,7 @@ impl Company<'_> {
             wanted,
             waits,
             board,
+            goes_on,
             asked,
         } = *taking;
         let one_named = |plan: &Plan, words: &str| {
@@ -1367,6 +1373,7 @@ impl Company<'_> {
                     .map(Repo::to_string)
                     .collect(),
                 word: None,
+                goes_on,
                 said: TakeSaid {
                     alone: said.alone.take(),
                     because: said.because.take(),

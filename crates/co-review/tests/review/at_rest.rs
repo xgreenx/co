@@ -50,7 +50,7 @@ impl Desk {
             .by_session(&format!("local_{name}"))
             .ok_or("no member")?;
         let moves = Moves {
-            work: moved.iter().map(|task| (task.clone(), None)).collect(),
+            runs: moved.iter().map(|task| (task.clone(), None)).collect(),
             ..Moves::default()
         };
         Ok(self.co(name).standing_still(member, &roster, &moves)?)

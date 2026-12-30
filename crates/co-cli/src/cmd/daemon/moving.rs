@@ -56,13 +56,14 @@ impl Moving {
             let moves = |member: &Member| {
                 let open = mailroom.questions().open().map(|open| &open.question);
                 let asked = open.filter(|question| question.asker == member.session);
-                let mut work = runs.remove(&member.name).unwrap_or_default();
-                work.extend(asked.map(|question| {
+                let runs = runs.remove(&member.name).unwrap_or_default();
+                let work = asked.map(|question| {
                     let About { task, row } = question.about.clone();
                     (task, row.map(String::from))
-                }));
+                });
+                let work = work.collect();
                 let asks = mailroom.awaits(&member.session);
-                (member.session.clone(), Moves { work, asks })
+                (member.session.clone(), Moves { runs, work, asks })
             };
             members.iter().map(moves).collect()
         });

@@ -386,6 +386,7 @@ impl Reader {
                     row,
                     repos: named,
                     word: _,
+                    goes_on: _,
                     said: _,
                 } = &**taken;
                 let texts = [row].into_iter().chain(named).map(Cow::from).collect();

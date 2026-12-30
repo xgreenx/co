@@ -654,6 +654,7 @@ impl Company {
                 row: row.split(' ').next().unwrap_or_default().into(),
                 repos: Vec::new(),
                 word: None,
+                goes_on: false,
                 said: TakeSaid::default(),
             };
             self.log(

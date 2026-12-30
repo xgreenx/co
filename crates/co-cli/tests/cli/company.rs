@@ -90,8 +90,6 @@ use co_core::{
     ScopePlaces,
     SessionRecord,
     SystemClock,
-    TakeSaid,
-    Taken,
     TaskId,
     WATCHER,
     company::{
@@ -121,6 +119,7 @@ use co_fixtures::{
         linked,
         pull,
         session,
+        takes,
     },
     transcript::StopMark,
 };
@@ -1184,16 +1183,7 @@ impl Desk {
 
     /// Records that the developer took `row`, at that clock.
     pub(crate) fn takes(&self, row: &str) {
-        let taken = Taken {
-            role: "developer".to_owned(),
-            member: "local_developer".to_owned(),
-            name: "dry-developer".to_owned(),
-            row: row.to_owned(),
-            repos: Vec::new(),
-            word: None,
-            said: TakeSaid::default(),
-        };
-        self.records([taken.into()]);
+        self.records([takes(row)]);
     }
 
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.

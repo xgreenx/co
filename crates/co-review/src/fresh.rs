@@ -49,11 +49,13 @@ use serde::{
 };
 
 use crate::{
+    at_rest::Moves,
     company::{
         Company,
         CompanyError,
         Named as _,
     },
+    free::FreeRow,
     fresh_reviews::{
         FreshLeads,
         FreshReviews,
@@ -144,7 +146,8 @@ impl fmt::Display for TookRow {
 pub(crate) struct WorkedOn {
     /// Each row that it wrote something for, with when it last did; none that it let go, whose account went with it.
     pub(crate) rows: BTreeMap<Subtask, At>,
-    /// The last piece that it took after it had worked on another; none once it let that go.
+    /// The last piece that it took after it had worked on another, none of which was in work any more; none once it let
+    /// that go.
     pub(crate) next: Option<TookRow>,
 }
 
@@ -167,7 +170,11 @@ impl WorkedOn {
             let rows: Vec<String> = match &event.body {
                 Body::Taken(taken) => {
                     let row = named(&taken.row);
-                    if taken.said.joins.is_none() && !worked.rows.is_empty() {
+                    // Whom the owner's word puts on a row is asked nothing of the one before it.
+                    let next = taken.said.joins.is_none()
+                        && taken.word.is_none()
+                        && !taken.goes_on;
+                    if next && !worked.rows.is_empty() {
                         worked.next = Some(TookRow { row, at: event.at });
                         continue;
                     }
@@ -809,9 +816,8 @@ impl FreshStart<'_> {
         self.unneeded(store, over, tells, allowance)
     }
 
-    /// Those of `over` whose memory nothing needs any more. The next piece ends it whatever stands of the one before. After
-    /// anything else it is none that still writes a row which it can work on now, or could without a hold of the owner's:
-    /// at a row's end that is one it took in the same conversation; reviews and a rest end none in the middle of any row.
+    /// Those of `over` whose memory nothing needs any more: none that still writes a row which it can work on now, or could
+    /// without a hold of the owner's. The next piece itself is no such row, nor is one taken with it.
     /// What waits for others needs no memory. `tells` says what rows wait for and how far they are: a question it does not
     /// know would pass for a wait, and a half-written row for nothing to remember.
     fn unneeded(
@@ -834,10 +840,10 @@ impl FreshStart<'_> {
         let mut due = BTreeMap::new();
         for (session, over) in over {
             let keeps = match &over {
+                // Its take said that no row before it was in work.
                 Over::Took(_) => false,
-                Over::Row(_) => self.keeps_memory(&board, &session, false),
-                Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
-                    self.keeps_memory(&board, &session, true)
+                Over::Row(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
+                    self.keeps_memory(&board, &session)
                 }
             };
             let Some(member) = roster.by_session(&session).filter(|_| !keeps) else {
@@ -897,25 +903,30 @@ impl FreshStart<'_> {
         Ok((unsummed, summed))
     }
 
-    /// Whether `session`, whose conversation ended by an ended row or else (`between_rows`), still writes a row on
-    /// `board` (a held one too) that its memory is needed for, or is not running on the roster.
-    pub(crate) fn keeps_memory(
-        &self,
-        board: &Board<'_>,
-        session: &str,
-        between_rows: bool,
-    ) -> bool {
-        let Some((member, running)) = self
-            .roster
-            .by_session(session)
-            .zip(self.roster.running.get(session))
-        else {
+    /// Whether `session` still writes a row on `board` that it took (a held one too), so that its memory is needed, or is not
+    /// running on the roster.
+    pub(crate) fn keeps_memory(&self, board: &Board<'_>, session: &str) -> bool {
+        let running = self.roster.running.contains_key(session);
+        let Some(member) = self.roster.by_session(session).filter(|_| running) else {
             return true;
         };
-        board.now(member).to_start_past_hold().any(|row| {
-            let take = board.take(row).filter(|take| take.name == member.name);
-            take.is_some_and(|take| take.at > running.since || between_rows)
+        board.writes(member, |_| true)
+    }
+}
+
+impl Board<'_> {
+    /// Whether `member` took a row that `counts` and still writes it, or could without a hold of the owner's.
+    fn writes(&self, member: &Member, counts: impl Fn(&FreeRow) -> bool) -> bool {
+        self.now(member).to_start_past_hold().any(|row| {
+            let take = self.take(row);
+            take.is_some_and(|take| take.name == member.name) && counts(row)
         })
+    }
+
+    /// Whether `member` goes on in the same conversation with a row that it takes now: it still writes one before it, which
+    /// `moves` does not go on with.
+    pub(crate) fn goes_on_beside(&self, member: &Member, moves: &Moves) -> bool {
+        self.writes(member, |row| !self.goes_on_alone(row, member, moves))
     }
 }
 

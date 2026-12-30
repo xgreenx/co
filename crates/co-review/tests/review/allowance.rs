@@ -635,7 +635,11 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
 impl Desk {
     /// How far the daemon tells the member's row `A` to be.
     pub(crate) fn told(&self, writes: bool) -> Outcome<Stages> {
-        let next = if writes { Next::Answer } else { Next::Finish };
+        let next = if writes {
+            Next::Answer
+        } else {
+            Next::Approve(Vec::new())
+        };
         let stood = Stood {
             next,
             merged: 0,
@@ -657,8 +661,7 @@ impl Desk {
 }
 
 /// A member with a piece in work takes no other, whatever its points. Breaks: ask the allowance alone; go by the log where
-/// the daemon tells more; pass over a mend; leave out what a member does whose piece merged inside another's
-/// request; or count a row that is only meant for the member against another of its own.
+/// the daemon tells more; pass over a mend; or count a row that is only meant for the member against another of its own.
 #[test]
 fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
     let rows = [
@@ -684,11 +687,7 @@ fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
     for row in ["B", "C"] {
         let refused = take(&at_work, row, None).expect_err(row).to_string();
         assert!(
-            refused.contains("nothing to write") && refused.contains("--mend"),
-            "{refused}"
-        );
-        assert!(
-            refused.contains("`co pr join <its link> --row <row>`"),
+            refused.contains("A in work: hand it in or park it"),
             "{refused}"
         );
     }
