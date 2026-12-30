@@ -51,13 +51,13 @@ pub struct StrangeRoute;
 impl Route for StrangeRoute {
     const NAME: &'static str = "chat.strange";
     type Ask = ActOn;
-    type Answer = Whose<Strange>;
+    type Answer = GoesOn<Strange>;
     const WRITES: bool = false;
 }
 
 /// Where the piece that an act is of goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Whose<T> {
+pub enum GoesOn<T> {
     /// Nobody can tell yet: no row is known of what the act is on, or not what the chat was given.
     Unknown,
     /// In the caller's chat.
@@ -66,21 +66,21 @@ pub enum Whose<T> {
     Elsewhere(T),
 }
 
-impl<T> Whose<T> {
+impl<T> GoesOn<T> {
     /// The same with what `says` makes of where else it goes on.
-    pub fn map<U>(self, says: impl FnOnce(T) -> U) -> Whose<U> {
+    pub fn map<U>(self, says: impl FnOnce(T) -> U) -> GoesOn<U> {
         match self {
-            Whose::Unknown => Whose::Unknown,
-            Whose::Here => Whose::Here,
-            Whose::Elsewhere(to) => Whose::Elsewhere(says(to)),
+            GoesOn::Unknown => GoesOn::Unknown,
+            GoesOn::Here => GoesOn::Here,
+            GoesOn::Elsewhere(to) => GoesOn::Elsewhere(says(to)),
         }
     }
 
     /// What says where else it goes on; none where it goes on here, or where nobody can tell.
     pub fn elsewhere(self) -> Option<T> {
         match self {
-            Whose::Unknown | Whose::Here => None,
-            Whose::Elsewhere(to) => Some(to),
+            GoesOn::Unknown | GoesOn::Here => None,
+            GoesOn::Elsewhere(to) => Some(to),
         }
     }
 }
@@ -220,14 +220,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         (member, roster): (&Member, &Roster),
         on: &ActOn,
         has_seat: impl Fn(&ChangeName) -> bool,
-    ) -> Result<Whose<Piece>, CompanyError> {
+    ) -> Result<GoesOn<Piece>, CompanyError> {
         let exchanges = Exchanges::of(self.build)?;
         let fresh = FreshStart {
             exchanges: exchanges.as_ref(),
             ..self.fresh_start(roster)
         };
         let Some(given) = fresh.given(member).filter(|given| !given.is_empty()) else {
-            return Ok(Whose::Unknown);
+            return Ok(GoesOn::Unknown);
         };
         let store = self.store.as_ref();
         let mut rows = on.rows.clone();
@@ -246,7 +246,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     on.is_some_and(|change| names.contains(change))
                 };
                 if on.does == Does::Judges && given.iter().any(judges) {
-                    return Ok(Whose::Here);
+                    return Ok(GoesOn::Here);
                 }
                 wrote |=
                     task.self_reviewer(change) == Some(task.member_id(&member.session));
@@ -266,24 +266,24 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             && !wrote
             && let Some(change) = on.changes.iter().find(|change| has_seat(change))
         {
-            return Ok(Whose::Elsewhere(Piece::Review(change.clone())));
+            return Ok(GoesOn::Elsewhere(Piece::Review(change.clone())));
         }
-        let mut whose = Whose::Unknown;
+        let mut whose = GoesOn::Unknown;
         for row in rows {
             let task = store.shared(row.task.as_str())?;
             let piece = task.piece_of(&row.row).into_iter().chain([&*row.row]);
             let piece: BTreeSet<&str> = piece.collect();
             let knows = |action: &Action| matches!(&action.act, Act::Work(of) if of.task == row.task && piece.contains(&*of.row));
             if given.iter().any(knows) {
-                return Ok(Whose::Here);
+                return Ok(GoesOn::Here);
             }
             let open = store.plan(row.task.as_str())?.open_row(&row.row);
-            if !matches!(whose, Whose::Elsewhere(_)) {
+            if !matches!(whose, GoesOn::Elsewhere(_)) {
                 let is_own =
                     open.is_some_and(|open| task.is_taken_by(&open, &member.name));
                 whose = match is_own {
-                    true => Whose::Elsewhere(Piece::Row(row)),
-                    false => Whose::Here,
+                    true => GoesOn::Elsewhere(Piece::Row(row)),
+                    false => GoesOn::Here,
                 };
             }
         }

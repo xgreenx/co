@@ -89,10 +89,10 @@ use co_review::{
     },
     own_piece::{
         ActOn,
+        GoesOn,
         Piece,
         Strange,
         StrangeRoute,
-        Whose,
     },
 };
 use co_store::{
@@ -574,9 +574,9 @@ fn a_branch_and_a_verdict_are_of_the_piece_of_their_request() -> Outcome {
     };
     let wire = format!("{}/Wire", case.task).parse()?;
     for (requests, whose) in [
-        (Vec::new(), Whose::Unknown),
-        (vec![open(true)], Whose::Unknown),
-        (vec![open(false)], Whose::Elsewhere(Piece::Row(wire))),
+        (Vec::new(), GoesOn::Unknown),
+        (vec![open(true)], GoesOn::Unknown),
+        (vec![open(false)], GoesOn::Elsewhere(Piece::Row(wire))),
     ] {
         case.open = requests;
         let told = case.asks::<StrangeRoute>(&on)?;

@@ -31,9 +31,9 @@ use co_review::{
     },
     own_piece::{
         ActOn,
+        GoesOn,
         Strange,
         StrangeRoute,
-        Whose,
     },
 };
 use co_store::{
@@ -231,7 +231,11 @@ impl Freshness {
     }
 
     /// The piece that the act of `caller` on `on` is of, where its chat works on another one, with what keeps the chat from it.
-    fn strange(&self, caller: &Caller, mut on: ActOn) -> Result<Whose<Strange>, Refusal> {
+    fn strange(
+        &self,
+        caller: &Caller,
+        mut on: ActOn,
+    ) -> Result<GoesOn<Strange>, Refusal> {
         let session = self.identify.asking(caller)?.member;
         let session = session.as_str();
         let set = self.looks.settings();
@@ -242,15 +246,15 @@ impl Freshness {
             .by_session(session)
             .filter(|_| chats.contains(session))
         else {
-            return Ok(Whose::Here);
+            return Ok(GoesOn::Here);
         };
         let Some(running) = roster.running.get(session) else {
-            return Ok(Whose::Unknown);
+            return Ok(GoesOn::Unknown);
         };
         // Another conversation of the member's, as one that a command started, was given nothing.
         let asks = self.identify.conversation(caller, &roster);
         if asks.as_ref() != Some(&running.conversation) {
-            return Ok(Whose::Unknown);
+            return Ok(GoesOn::Unknown);
         }
         let now = self.store.reading().now();
         for (repo, branch) in &on.branches {
@@ -266,9 +270,9 @@ impl Freshness {
         };
         let company = self.looks.company(&set);
         let to = match company.strange_to((member, &roster), &on, has_seat)? {
-            Whose::Elsewhere(to) => to,
-            Whose::Here => return Ok(Whose::Here),
-            Whose::Unknown => return Ok(Whose::Unknown),
+            GoesOn::Elsewhere(to) => to,
+            GoesOn::Here => return Ok(GoesOn::Here),
+            GoesOn::Unknown => return Ok(GoesOn::Unknown),
         };
         let stays = if roster.rest_of(&member.name).is_some() {
             Some("a member at rest keeps its chat")
@@ -282,7 +286,7 @@ impl Freshness {
         } else {
             None
         };
-        Ok(Whose::Elsewhere(Strange {
+        Ok(GoesOn::Elsewhere(Strange {
             to,
             does: on.does,
             stays: stays.map(str::to_owned),

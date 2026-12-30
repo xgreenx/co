@@ -20,10 +20,10 @@ use co_core::daemon::{
 };
 use co_review::own_piece::{
     ActOn,
+    GoesOn,
     Piece,
     Strange,
     StrangeRoute,
-    Whose,
 };
 use serde::{
     Deserialize,
@@ -75,11 +75,11 @@ fn an_edit_of_another_piece_is_told_once_for_each_branch_of_a_clone()
                     |branch: &str| on.branches.iter().all(|(_, name)| name == branch);
                 // The second look finds the request that was opened since.
                 if is_at("later") && unopened.swap(false, Ordering::Relaxed) {
-                    return Answer::of(&Whose::<Strange>::Unknown);
+                    return Answer::of(&GoesOn::<Strange>::Unknown);
                 }
                 Answer::of(&match is_at("own") {
-                    true => Whose::Here,
-                    false => Whose::Elsewhere(Strange {
+                    true => GoesOn::Here,
+                    false => GoesOn::Elsewhere(Strange {
                         to: Piece::Row("T-0001/Menu".parse().expect("a row")),
                         does: on.does,
                         stays: None,

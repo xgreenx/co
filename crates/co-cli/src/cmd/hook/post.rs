@@ -58,7 +58,7 @@ use co_messages::{
         OpenRoute,
     },
 };
-use co_review::own_piece::Whose;
+use co_review::own_piece::GoesOn;
 use co_sys::{
     OwnFolder as _,
     PlainFile as _,
@@ -220,7 +220,7 @@ impl HookAdditions<'_> {
             return;
         }
         let line = match self.company.edits_strange((&clone, branch), DEADLINE) {
-            Ok(Whose::Unknown) => return,
+            Ok(GoesOn::Unknown) => return,
             Ok(whose) => whose.elsewhere(),
             Err(error) => {
                 tracing::debug!(%error, "whether an edit is of the piece that the chat works on is not known");

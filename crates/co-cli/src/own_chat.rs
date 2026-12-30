@@ -18,8 +18,8 @@ use co_core::{
 };
 use co_review::own_piece::{
     ActOn,
+    GoesOn,
     StrangeRoute,
-    Whose,
 };
 
 use crate::{
@@ -41,9 +41,9 @@ impl Company<'_> {
         &self,
         (clone, branch): (&GitDir, &str),
         within: Duration,
-    ) -> Result<Whose<String>, Refusal> {
+    ) -> Result<GoesOn<String>, Refusal> {
         let Some(repo) = clone.github_origin() else {
-            return Ok(Whose::Here);
+            return Ok(GoesOn::Here);
         };
         let on = ActOn {
             branches: vec![(repo, branch.to_owned())],
@@ -85,7 +85,7 @@ impl Company<'_> {
             .and_then(|daemon| Ok(ask::<StrangeRoute>(daemon, on, ANSWER)?));
         let strange = told.unwrap_or_else(|error| {
             tracing::debug!(%error, "whether this is of the piece that the chat works on is not known, so it goes on");
-            Whose::Unknown
+            GoesOn::Unknown
         });
         match strange.elsewhere() {
             None => Ok(()),

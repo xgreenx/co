@@ -185,10 +185,10 @@ use co_review::{
     },
     own_piece::{
         ActOn,
+        GoesOn,
         Piece,
         Strange,
         StrangeRoute,
-        Whose,
     },
     state::{
         Brief,
@@ -441,8 +441,8 @@ impl Case {
                 let other = strange.lock().expect("the row");
                 let mut rows = on.rows.into_iter();
                 let to = rows.find(|row| Some(&row.row) == other.as_ref());
-                return Answer::of(&to.map_or(Whose::Here, |row| {
-                    Whose::Elsewhere(Strange {
+                return Answer::of(&to.map_or(GoesOn::Here, |row| {
+                    GoesOn::Elsewhere(Strange {
                         to: Piece::Row(row),
                         does: on.does,
                         stays: None,

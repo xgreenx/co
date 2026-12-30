@@ -100,10 +100,10 @@ use co_messages::{
 use co_review::own_piece::{
     ActOn,
     Does,
+    GoesOn,
     Piece,
     Strange,
     StrangeRoute,
-    Whose,
 };
 use co_store::{
     log::LogRow as _,
@@ -186,10 +186,10 @@ fn an_act_of_another_piece_does_not_run() {
     };
     for level in [QueueCheck::Forward, QueueCheck::Stop(Stop::Changes)] {
         for (told, runs) in [
-            (Some(Whose::Here), true),
-            (Some(Whose::Unknown), true),
-            (Some(Whose::Elsewhere(strange(None))), false),
-            (Some(Whose::Elsewhere(strange(Some("it is stuck")))), true),
+            (Some(GoesOn::Here), true),
+            (Some(GoesOn::Unknown), true),
+            (Some(GoesOn::Elsewhere(strange(None))), false),
+            (Some(GoesOn::Elsewhere(strange(Some("it is stuck")))), true),
             (None, true),
         ] {
             let case = Case::new("local_developer");
