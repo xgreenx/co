@@ -1,0 +1,248 @@
+//! `co code`: code by its name, from the daemon's index of the repository in this folder.
+
+use std::{
+    env,
+    fmt::Write as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+};
+
+use clap::Args;
+use co_callers::{
+    Index,
+    Listed,
+    Meant,
+    Shelf,
+};
+use co_core::{
+    GitDir,
+    Refusal,
+    ShortSha as _,
+    System,
+};
+use co_messages::queue::QueueCheck;
+use co_review::reading::{
+    ByName,
+    Printed,
+};
+
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    cmd::{
+        callers::Here,
+        msg::Print as _,
+    },
+};
+
+/// The most items that a list names.
+const LISTED: usize = 60;
+/// The most others of a name that stand beside the one that is printed.
+const OTHERS: usize = 8;
+
+/// `co code <name>…`
+#[derive(Debug, Args)]
+pub struct CodeArgs {
+    /// A name by its last parts, such as `start` or `Duties::start`; a file, whose outline is printed; or a line of one, as
+    /// `src/duty.rs:40`. Several at once share the room of one output.
+    #[arg(required = true, value_name = "NAME")]
+    names: Vec<String>,
+}
+
+/// The code of a clone with the index that tells who calls whom in it.
+pub(crate) struct Indexed {
+    folder: PathBuf,
+    index: Index,
+    /// The files that differ from the index's commit.
+    differ: Vec<String>,
+}
+
+impl Indexed {
+    /// That of the clone that holds `folder`; none where no commit at or before its last one has an index.
+    pub(crate) fn at(
+        folder: &Path,
+        company: &Company<'_>,
+        own: impl FnOnce(&Here) -> Option<Shelf>,
+    ) -> Result<Option<Indexed>, Refusal> {
+        if GitDir::of(folder).is_none() {
+            return Err(Refusal::new(format!(
+                "co code: {} is in no clone of a repository: run it in one",
+                folder.display()
+            )));
+        }
+        let here = Here::of(folder, &company.records_home()?)?;
+        let head = here.commit(&["rev-parse", "--verify", "--quiet", "HEAD"])?;
+        let Some(head) = head else {
+            return Ok(None);
+        };
+        let daemon = Shelf::of(&company.state_dir()?, &here.repo);
+        let runner = System::default();
+        let mut shelves = vec![daemon.pointed()];
+        shelves.extend(own(&here));
+        let mut serves = daemon;
+        if !serves.holds(&head)? {
+            for shelf in shelves {
+                if shelf.holds(&head)? {
+                    serves = shelf;
+                    break;
+                }
+            }
+        }
+        let Some(index) = serves.nearest_index(&here.clone, &head, &runner)? else {
+            return Ok(None);
+        };
+        let (index, differ) = index.laid_on(&here.clone, &runner).map_err(Refusal::of)?;
+        Ok(Some(Indexed {
+            folder: here.clone,
+            index,
+            differ,
+        }))
+    }
+
+    /// What `word` means there; its path may begin with that of the clone.
+    pub(crate) fn meant(&self, word: &str) -> Meant {
+        let below = Path::new(word).strip_prefix(&self.folder).ok();
+        self.index
+            .meant(below.and_then(Path::to_str).unwrap_or(word))
+    }
+
+    /// The first line: which commit tells the callers, and of which files it does not know the newest code.
+    fn begins(&self) -> String {
+        let commit = self.index.commit().short_sha();
+        let differ = self.differ.len();
+        match differ {
+            0 => format!("The code of {commit}, by its index.\n"),
+            _ => format!(
+                "The code as it stands in this folder. Who calls whom is read at {commit}: calls that came or went since are not known. \
+                 Files that differ from that commit: {differ}.\n"
+            ),
+        }
+    }
+
+    /// That it holds no `word`, and why code of that name may be there all the same.
+    fn lacks(&self, word: &str) -> String {
+        let mut told = format!(
+            "\nThe index of {} holds no `{word}`. `git grep` finds what is newer, or no code.\n",
+            self.index.commit().short_sha()
+        );
+        for gap in self.index.gaps() {
+            writeln!(told, "- {gap}").ok();
+        }
+        told
+    }
+
+    /// What `names` mean, each with its code, and whether one of them means anything.
+    fn told(
+        &self,
+        names: &[String],
+        printed: Printed,
+    ) -> Result<(String, bool), Refusal> {
+        let mut told = self.begins();
+        let mut items: Vec<Listed> = Vec::new();
+        let mut is_found = false;
+        for word in names {
+            let meant = self.meant(word);
+            is_found |= meant != Meant::Nothing;
+            match meant {
+                Meant::One(item, others) => {
+                    if !others.is_empty() {
+                        let head = format!("\nOthers whose names end with `{word}`:\n");
+                        told += &(head + &others.listed(OTHERS));
+                    }
+                    if !items.contains(&item) {
+                        items.push(item);
+                    }
+                }
+                Meant::Several(all) => {
+                    writeln!(
+                        told,
+                        "\n{} have a name that ends with `{word}`: ask for one by more of its name, or by its file and line.",
+                        all.len()
+                    )
+                    .ok();
+                    told += &all.listed(LISTED);
+                }
+                Meant::File(file, holds) => {
+                    writeln!(told, "\n{file} holds {}:", holds.len()).ok();
+                    for item in &holds {
+                        writeln!(
+                            told,
+                            "{:>6}  `{}`, {}",
+                            item.at.line, item.name, item.what
+                        )
+                        .ok();
+                    }
+                }
+                Meant::Files(files) => {
+                    writeln!(told, "\n{} files end with `{word}`:", files.len()).ok();
+                    for file in files.iter().take(LISTED) {
+                        writeln!(told, "- {file}").ok();
+                    }
+                }
+                Meant::Nothing => told += &self.lacks(word),
+            }
+        }
+        let mut code = ByName::of(&self.folder, printed, told.len());
+        let count = items.len();
+        for (nth, item) in (1..).zip(&items) {
+            write!(told, "\n## `{}`, {}\n", item.name, item.what).ok();
+            told += &code.told(&self.index.around(item), count - nth)?;
+        }
+        Ok((told, is_found))
+    }
+}
+
+/// Items that are named by a line each.
+trait InLines {
+    /// The first `most` of them, and how many more there are.
+    fn listed(&self, most: usize) -> String;
+}
+
+impl InLines for Vec<Listed> {
+    fn listed(&self, most: usize) -> String {
+        let mut told: String = self
+            .iter()
+            .take(most)
+            .map(|item| format!("- {item}\n"))
+            .collect();
+        if self.len() > most {
+            writeln!(told, "- {} more", self.len() - most).ok();
+        }
+        told
+    }
+}
+
+impl Command for CodeArgs {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        let folder = env::current_dir()
+            .map_err(|error| Refusal::new(format!("co code: {error}")))?;
+        let own = |here: &Here| here.own(ctx).ok();
+        let Some(indexed) = Indexed::at(&folder, &ctx.company, own)? else {
+            return Err(Refusal::new(
+                "co code: no commit at or before the last one here has an index: the daemon makes them of main and of the open \
+                 requests of the repositories that it follows"
+                    .to_owned(),
+            ));
+        };
+        let printed = Printed::of(ctx.company.env());
+        let (told, is_found) = indexed.told(&self.names, printed)?;
+        ctx.out.print(told)?;
+        Ok(match is_found {
+            true => ExitCode::SUCCESS,
+            false => ExitCode::FAILURE,
+        })
+    }
+}

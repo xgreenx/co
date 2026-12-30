@@ -62,6 +62,10 @@ use crate::{
     },
 };
 
+mod by_name;
+
+pub use by_name::ByName;
+
 /// The title of the callers that changed too and stand in the change.
 const IN_CHANGE: &str = "Callers that changed too, whose code stands above in the change";
 /// The title of the callers in changed files whose code the change leaves out.

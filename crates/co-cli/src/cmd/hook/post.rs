@@ -151,6 +151,23 @@ impl HookAdditions<'_> {
         ));
     }
 
+    /// Adds the line that names `co code` where `call`, from a shell in `cwd`, searches for a name that it prints, within the room
+    /// left after `added`.
+    pub(crate) fn add_code(
+        &self,
+        call: Option<&ToolCall>,
+        cwd: Option<&str>,
+        added: &mut Vec<String>,
+    ) {
+        let mut room = HookRoom::hook();
+        room.take(&added.join(GAP));
+        let lines = Lines::of(self.home);
+        let line = call.and_then(|call| {
+            lines.names_code(self.company, self.conversation, (call, cwd), self.home)
+        });
+        added.extend(line.filter(|line| room.take(&format!("{GAP}{line}"))));
+    }
+
     /// Adds the questions of `runs` for `ended`, returning the room still free after them.
     pub(crate) fn add_questions(
         &self,
@@ -628,6 +645,7 @@ impl PostHook {
                     call: input.call(),
                 };
                 additions.add_lines(&refused, call.as_ref(), &mut added);
+                additions.add_code(call.as_ref(), input.cwd.as_deref(), &mut added);
                 let mut room = additions.add_questions(&runs, &ended, &mut added);
                 let mut steps: Vec<Brought<'_>> =
                     input.step(call.as_ref()).into_iter().collect();

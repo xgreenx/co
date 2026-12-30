@@ -30,6 +30,7 @@ use co_core::{
     CommandRunner,
     Env,
     RunError,
+    Sha,
 };
 use std::{
     cmp::Reverse,
@@ -41,6 +42,7 @@ use std::{
         HashSet,
         btree_map,
     },
+    path::Path,
     time::Duration,
 };
 
@@ -73,7 +75,7 @@ impl Index {
         Ok(Traces::of(&Above::of(&graph), asked.head.clone(), self))
     }
 
-    fn walk(&self, graph: &Graph<'_>) -> Reaches {
+    pub(crate) fn walk(&self, graph: &Graph<'_>) -> Reaches {
         let above = Above::of(graph);
         let nearest = above.nearest();
         let changed = graph.starts().map(|start| {
@@ -375,7 +377,7 @@ impl Above<'_, '_> {
 
 impl Namer {
     /// `namers`, by file and line.
-    fn sorted(namers: BTreeMap<u32, Namer>) -> Vec<Namer> {
+    pub(crate) fn sorted(namers: BTreeMap<u32, Namer>) -> Vec<Namer> {
         let mut sorted: Vec<Namer> = namers.into_values().collect();
         sorted.sort_by(|one, other| one.step.at.cmp(&other.step.at));
         sorted
@@ -391,7 +393,7 @@ impl Graph<'_> {
         }
     }
 
-    fn step(&self, names: &Names) -> Step {
+    pub(crate) fn step(&self, names: &Names) -> Step {
         Step {
             name: self.name(names.by).to_owned(),
             at: Place {
@@ -407,6 +409,24 @@ impl Graph<'_> {
 impl Asked<'_> {
     /// What git writes of all files between the base and the head.
     fn diff(&self, runner: &dyn CommandRunner) -> Result<String, RunError> {
+        let ends = [self.base.as_str(), self.head.as_str()];
+        Asked::written(self.clone, &ends, runner)
+    }
+
+    /// The same between `commit` and the folder `clone` as it stands now.
+    pub(crate) fn folder_diff(
+        clone: &Path,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<String, RunError> {
+        Asked::written(clone, &[commit.as_str()], runner)
+    }
+
+    fn written(
+        clone: &Path,
+        ends: &[&str],
+        runner: &dyn CommandRunner,
+    ) -> Result<String, RunError> {
         let fixed = [
             "-c",
             "core.quotePath=false",
@@ -420,9 +440,8 @@ impl Asked<'_> {
             "--src-prefix=a/",
             "--dst-prefix=b/",
         ];
-        let ends = [self.base.as_str(), self.head.as_str(), "--"];
-        let command = Command::git(fixed.iter().chain(&ends), GIT)
-            .cwd(self.clone)
+        let command = Command::git(fixed.iter().chain(ends).chain(&["--"]), GIT)
+            .cwd(clone)
             .env(Env::current().real().for_repo())
             .at_most("the lines that the change touches", MOST_TEXT);
         let done = runner.run(&command)?.checked()?;
