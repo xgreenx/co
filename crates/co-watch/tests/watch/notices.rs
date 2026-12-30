@@ -140,7 +140,6 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
-            Runners,
         },
         record::{
             Answers,
@@ -159,10 +158,7 @@ use co_messages::{
         },
         room::Room,
     },
-    msg::{
-        acted::Named,
-        decisions::LogEnd,
-    },
+    msg::acted::Named,
 };
 use co_reader::{
     FieldList,
@@ -228,7 +224,10 @@ use serde_json::value::{
 };
 use tempfile::TempDir;
 
-use crate::covers::Asks;
+use crate::{
+    covers::Asks,
+    duties::Desk,
+};
 
 /// How long a test waits for the worker's next notice.
 const TOLD: Duration = Duration::from_secs(10);
@@ -295,8 +294,16 @@ impl Notify for Notes {
         Ok(())
     }
 
-    fn place(&self, member: &str, _: &BTreeSet<Named>) -> Option<Action> {
-        self.places.lock().whole().get(member).cloned()
+    fn places(
+        &self,
+        member: &str,
+        _: &BTreeSet<Named>,
+    ) -> Result<HashSet<String>, Refusal> {
+        let place = self.places.lock().whole().get(member).cloned();
+        Ok(HashSet::from([place.map_or_else(
+            || member.to_owned(),
+            |place| place.to_string(),
+        )]))
     }
 
     fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal> {
@@ -4761,33 +4768,21 @@ fn an_ask_that_is_no_event_is_refused() {
 /// Break: forget who read a notice at a piece, and they get it again once they work on something else.
 #[test]
 fn a_notice_that_lies_at_a_piece_was_told_to_who_read_it_there() {
-    let folder = tempfile::tempdir().expect("a folder");
-    let room = folder.room(&[]);
-    let row: Action = "developer/work/T-0001/Menu".parse().expect("a row");
-    let mut runners = Runners::default();
-    runners.has(row.clone(), "local_developer");
-    runners.runs(row.clone(), "local_developer");
-    let end = LogEnd {
-        file: folder.path().join("staff.jsonl"),
-        end: 0,
-    };
-    room.run(runners, Some(end));
-    let notices = RoomNotices {
-        room: Arc::clone(&room),
-        clock: Arc::new(Stopped),
-    };
+    let desk = Desk::new();
+    let row = "developer/work/T-0001/Menu";
+    let own = [(row, "local_developer")];
+    desk.works(&own, &own);
+    let (room, notices) = (&desk.room, &desk.duties.sends);
     let text = "T-0001/Menu: its run failed.";
-    assert_eq!(
-        notices.place("local_developer", &Named::in_text(text)),
-        Some(row.clone())
-    );
-    assert_eq!(notices.place("local_peer", &Named::in_text(text)), None);
+    let on = Named::in_text(text);
+    let places = notices.places("local_developer", &on).expect("a place");
+    assert_eq!(places, HashSet::from([row.to_owned()]));
     let id = room.read(Mailroom::next_id);
     notices
-        .notify(("local_developer", &Named::in_text(text)), text, Wake::Ride)
+        .notify(("local_developer", &on), text, Wake::Ride)
         .expect("a notice");
     let told = || notices.told().expect("the notices told")[text].clone();
-    assert_eq!(told(), HashSet::from([row.to_string()]));
+    assert_eq!(told(), places);
 
     let read = |_: &Mailroom| {
         let read = Record::Read(Read {
@@ -4798,39 +4793,45 @@ fn a_notice_that_lies_at_a_piece_was_told_to_who_read_it_there() {
         Ok::<_, Refusal>((vec![read], ()))
     };
     room.append(read, |_, ()| ()).expect("a mark");
-    let both = [row.to_string(), "local_developer".to_owned()];
+    let both = [row.to_owned(), "local_developer".to_owned()];
     assert_eq!(told(), HashSet::from(both));
 }
 
+/// Breaks: write to a worker by name where the notice names no piece of theirs, or two; or lose where it went, and a daemon
+/// that starts anew tells the lead again.
 #[test]
-fn the_daemon_s_mailroom_logs_each_notice_as_the_watcher_s_to_its_member() {
-    let folder = tempfile::tempdir().expect("a folder");
-    let history = History {
-        tasks: "9a8b7c".into(),
-        log: Vec::new(),
-    };
-    let at: At = AT.parse().expect("a moment");
-    let mailroom =
-        Mailroom::start(&folder.path().join("messages"), &history, at).expect("a start");
-    let room = Arc::new(Room::of(mailroom));
-    let notices = RoomNotices {
-        room: Arc::clone(&room),
-        clock: Arc::new(Stopped),
-    };
+fn a_notice_at_no_single_piece_goes_to_the_lead_of_its_task() {
+    let desk = Desk::new();
+    let two = [
+        ("developer/work/T-0001/Menu", "local_developer"),
+        ("developer/work/T-0001/Till", "local_developer"),
+    ];
+    desk.works(&two, &two);
+    let notices = &desk.duties.sends;
+    let text = "T-0001/Menu and T-0001/Till: their run failed.";
+    let on = Named::in_text(text);
+    notices
+        .notify(("local_developer", &on), text, Wake::Ride)
+        .expect("a notice");
+    let lead = HashSet::from(["local_team-lead".to_owned()]);
+    assert_eq!(notices.told().expect("the notices told")[text], lead);
+    let places = notices.places("local_developer", &on).expect("a place");
+    assert_eq!(places, lead);
+}
 
+#[test]
+fn the_daemon_logs_each_notice_as_the_watcher_s() {
+    let desk = Desk::new();
+    let notices = &desk.duties.sends;
     notices
         .notify(
-            ("local_developer", &BTreeSet::new()),
+            ("local_team-lead", &BTreeSet::new()),
             "T-0001: merged.",
             Wake::Ride,
         )
         .expect("a notice");
-    let told = notices.told().expect("the notices told");
-    let to = HashSet::from(["local_developer".to_owned()]);
-    assert_eq!(told, HashMap::from([("T-0001: merged.".to_owned(), to)]));
-
-    let written = room.read(|mailroom| mailroom.written());
-    let logged: Vec<Sent> = written.messages("local_developer").expect("the log");
+    let written = desk.room.read(Mailroom::written);
+    let logged: Vec<Sent> = written.messages("local_team-lead").expect("the log");
     let [sent] = logged.as_slice() else {
         panic!("one notice: {logged:?}");
     };
@@ -4838,13 +4839,12 @@ fn the_daemon_s_mailroom_logs_each_notice_as_the_watcher_s_to_its_member() {
         (sent.sender.as_str(), sent.to.as_slice(), sent.text.as_str()),
         (
             WATCHER,
-            ["local_developer".to_owned()].as_slice(),
+            ["local_team-lead".to_owned()].as_slice(),
             "T-0001: merged."
         )
     );
     assert!(sent.notice && !sent.answer, "{sent:?}");
     assert_eq!(sent.wakes(), Wake::Ride, "as the route said");
-    assert_eq!(sent.at, at);
 }
 
 /// A temp folder a mailroom is started in.

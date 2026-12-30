@@ -16,7 +16,6 @@ use co_github::{
 };
 use co_messages::{
     messages::{
-        WatcherNotice,
         mailroom::Mailroom,
         record::{
             Awaited,
@@ -28,13 +27,17 @@ use co_messages::{
         },
         room::Room,
     },
-    msg::acted::Named,
+    msg::{
+        acted::Named,
+        notices::{
+            About,
+            GoesTo,
+            WatcherSends,
+        },
+    },
     send::Settlements,
 };
-use co_store::{
-    action::Action,
-    task::Task,
-};
+use co_store::task::Task;
 use std::{
     collections::{
         BTreeSet,
@@ -47,7 +50,8 @@ use std::{
 
 /// Where the watcher's notices go.
 pub trait Notify: Send + Sync {
-    /// Logs `text` as the watcher's notice to a member about what the names beside tell, which reaches its session as `wake` says.
+    /// Logs `text` as the watcher's notice to a member about what the names beside tell, which reaches its session as `wake`
+    /// says.
     fn notify(
         &self,
         to: (&str, &BTreeSet<Named>),
@@ -55,8 +59,12 @@ pub trait Notify: Send + Sync {
         wake: Wake,
     ) -> Result<(), Refusal>;
 
-    /// The piece of `member`'s at which a text about what `on` names would lie now; none where it goes to the member itself.
-    fn place(&self, member: &str, on: &BTreeSet<Named>) -> Option<Action>;
+    /// Where a text for `member` about what `on` names would go now: the action that it would lie at, or whoever would get it.
+    fn places(
+        &self,
+        member: &str,
+        on: &BTreeSet<Named>,
+    ) -> Result<HashSet<String>, Refusal>;
 
     /// Each text the watcher logged so far, with the members it went to, the actions it lies at and who read it there.
     fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal>;
@@ -173,19 +181,12 @@ impl<G: GitHub + Send + Sync> Settlements for GitHubSettlements<G> {
     }
 }
 
-/// The daemon's mailroom: each notice goes into its log as a message the watcher sent.
+/// The daemon's mailroom, in whose log each merge or close goes.
 pub struct RoomNotices {
     /// The mailroom.
     pub room: Arc<Room>,
-    /// The time each notice is logged at.
+    /// The time each is logged at.
     pub clock: Arc<dyn Clock + Send + Sync>,
-}
-
-impl RoomNotices {
-    /// The piece of `member`'s that `on` names.
-    fn piece(mailroom: &Mailroom, member: &str, on: &BTreeSet<Named>) -> Option<Action> {
-        mailroom.piece_on(member, on, &[])
-    }
 }
 
 impl Settles for RoomNotices {
@@ -279,37 +280,32 @@ impl Settles for RoomNotices {
     }
 }
 
-impl Notify for RoomNotices {
+impl Notify for WatcherSends {
     fn notify(
         &self,
         (member, on): (&str, &BTreeSet<Named>),
         text: &str,
         wake: Wake,
     ) -> Result<(), Refusal> {
-        let at: At = self.clock.now().into();
-        let staged = |mailroom: &Mailroom| {
-            let sent = WatcherNotice {
-                address: member.to_owned(),
-                to: vec![member.to_owned()],
-                text: text.to_owned(),
-                at,
-                wake,
-            }
-            .sent(mailroom.next_id());
-            let sent = match RoomNotices::piece(mailroom, member, on) {
-                Some(action) => sent.at_piece(&action),
-                None => sent,
-            };
-            Ok::<_, Refusal>((vec![Record::Sent(sent)], ()))
-        };
-        self.room
-            .append(staged, |_, ()| ())
-            .map_err(|e| e.or(|e| Refusal::new(format!("the notice did not log: {e}"))))
+        let on = About::Named(on.clone());
+        self.tell((member, &on, &[]), text, wake, |sent| sent)
+            .map(drop)
+            .map_err(|e| Refusal::new(format!("the notice did not log: {e}")))
     }
 
-    fn place(&self, member: &str, on: &BTreeSet<Named>) -> Option<Action> {
-        self.room
-            .read(|mailroom| RoomNotices::piece(mailroom, member, on))
+    fn places(
+        &self,
+        member: &str,
+        on: &BTreeSet<Named>,
+    ) -> Result<HashSet<String>, Refusal> {
+        let on = About::Named(on.clone());
+        Ok(match on.goes_to((&self.room, &*self.staff), member, &[])? {
+            GoesTo::Action(action) => HashSet::from([action.to_string()]),
+            GoesTo::Address(address) => {
+                let directory = self.staff.reach()?.directory;
+                directory.resolve(&address)?.into_iter().collect()
+            }
+        })
     }
 
     fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal> {

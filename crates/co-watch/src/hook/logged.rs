@@ -6,7 +6,6 @@ use co_messages::{
     messages::record::Wake,
     msg::acted::Named,
 };
-use co_store::action::Action;
 use std::{
     collections::{
         BTreeSet,
@@ -62,11 +61,13 @@ impl Logged {
         if to.contains(member) {
             return Ok(true);
         }
-        // At the piece where the member would get it now, it waits for them already.
-        let is_at_a_piece = to.iter().any(|to| Action::is_named(to));
+        // Where it would go now, at a piece or to a lead, it is already.
         let to = to.clone();
-        let at = || self.notify.place(member, on);
-        Ok(is_at_a_piece && at().is_some_and(|at| to.contains(&at.to_string())))
+        let places = self.notify.places(member, on).map_err(|e| {
+            tracing::warn!(%member, error = %e, "co watch.github: where a notice goes was not read");
+            Untold
+        })?;
+        Ok(!to.is_disjoint(&places))
     }
 
     /// Whether any member was told a text that opens with `opening`. Untold when the log did not read.
