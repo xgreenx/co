@@ -31,7 +31,10 @@ use co_messages::messages::{
 };
 use co_store::{
     Row,
-    action::Act,
+    action::{
+        Act,
+        Action,
+    },
     order::Subtask,
     raised::TellsQuestions,
     roster::{
