@@ -3,6 +3,7 @@
 use std::fmt;
 
 use co_core::{
+    At,
     PullRequestRef,
     WATCHER,
 };
@@ -76,14 +77,12 @@ impl fmt::Display for LeftOpen {
 }
 
 impl Mailroom {
-    /// Whether no message needs what `member` knows: it read no ask that it still owes an answer to, parked or not, it
-    /// waits for no answer to an ask of its own, and no answer waits to be read.
-    pub fn at_rest(&self, member: &str) -> bool {
-        let owes = |to: &str, ask: &Ask| to == member && ask.read.is_some();
-        let asks = self.open_asks();
-        let mut asks = asks.iter();
-        !asks.any(|(to, ask)| ask.sent.sender == member || owes(to, ask))
-            && !self.inbox(member).unread().any(|sent| sent.answer)
+    /// Whether no message needs what `member` knows: no ask came into its hands after `since` that it neither answered nor
+    /// parked. Its next conversation reads the older ones with what it [left open](Mailroom::left_open).
+    pub fn at_rest(&self, member: &str, since: At) -> bool {
+        !self
+            .in_hands()
+            .any(|(to, _, came)| to == member && came > since)
     }
 
     /// Whether `member` has done all that reached it: no message rings it, and it read no ask that it neither answered nor
