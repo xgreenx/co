@@ -285,8 +285,8 @@ impl Fetch<'_> {
 pub struct Needs(Vec<Need>);
 
 impl Needs {
-    /// What `table` asks for and what every machine has. `login` sets it up, where that is known, `starts` is the text of the table's script,
-    /// and `run_key` the public key that hands in runs.
+    /// What `table` asks for and what every machine has. `login` sets it up, where that is known, `starts` is the text of the
+    /// table's script, and `run_key` the public key that hands in runs.
     pub fn of(
         table: &ServerTable,
         login: Option<&Login>,
