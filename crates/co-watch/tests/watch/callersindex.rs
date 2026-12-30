@@ -1108,6 +1108,39 @@ fn a_build_waits_an_hour_for_the_queue() {
     }
 }
 
+/// Breaks: have a build on another machine wait for this one's runs; or take one of a repository with submodules, which this
+/// machine makes, for such a one.
+#[test]
+fn a_build_elsewhere_waits_for_no_run_here() {
+    let there = ReadBy {
+        target: Some("x86_64-unknown-linux-gnu".to_owned()),
+        ..ReadBy::default()
+    };
+    for (has_submodule, asked) in [(false, 1), (true, 0)] {
+        let desk = Desk::new();
+        let (origin, main) = desk.main_of("o/r");
+        if has_submodule {
+            let info = format!("160000,{main},lib");
+            origin.run(&["update-index", "--add", "--cacheinfo", &info]);
+            origin.run(&["commit", "-q", "-m", "a library"]);
+        }
+        desk.project(&["o/r"]);
+        desk.compiler.set(|given| {
+            given.busy = true;
+            given.settings = Some(there.clone());
+        });
+        desk.settle(&Desk::commit("c"));
+        let mut duty = desk.duty(FakeGitHub::new(), &[Desk::commit("b")]);
+        for minutes in [0, 10] {
+            // The request's own head is at no repository, so its traces fail.
+            let _ = duty.pass(&mut KeepsNothing, Desk::at(minutes));
+        }
+        assert_eq!(desk.compiler.asked().len(), asked, "{has_submodule}");
+        let target = desk.shelf().read_by().target.clone();
+        assert_eq!(target.is_none(), has_submodule);
+    }
+}
+
 /// Break: count the wait of a commit that needs no build any more for the next one, which then goes beside the queue.
 #[test]
 fn a_wait_ends_with_the_need_for_its_build() {

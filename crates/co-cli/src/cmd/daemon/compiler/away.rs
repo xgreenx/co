@@ -60,7 +60,11 @@ use super::{
     OpenPlaces,
     OwnCompiler,
 };
-use crate::cmd::run::names::NameSearch;
+use crate::cmd::{
+    compiles::Machine,
+    daemon::lacking::Lacking,
+    run::names::NameSearch,
+};
 
 /// The system of the machine that `[leaves]` names, as the compiler names it.
 pub const TARGET: &str = "x86_64-unknown-linux-gnu";
@@ -153,9 +157,29 @@ impl AwayCompiler {
         let answered = self.answered((repo, place), files.clone, read, &reads);
         match answered.map_err(|why| Unmade::ForNow(why.to_string()))? {
             Answered::Index(index) => Ok(index),
-            Answered::Never(why) => Err(Unmade::ByCommit(why)),
+            Answered::Never(why) => Err(self.lacking(repo).told(Unmade::ByCommit(why))),
             Answered::NotNow(why) => Err(Unmade::ForNow(why)),
         }
+    }
+
+    /// What a build of `repo` there goes without, and gets on this machine.
+    fn lacking(&self, repo: &Repo) -> Lacking {
+        let mut lacking = Lacking::default();
+        let lends = Machine::of(&self.own.build).map(|table| table.lends());
+        let ours = self.own.ours();
+        match (lends.map_err(Refusal::of), ours) {
+            (Ok(false), _) => {}
+            (Ok(true), Ok(ours)) => {
+                if ours.projects.of_repo(repo).next().is_some() {
+                    lacking.withheld(
+                        "the folders of `[reads]`, which stand on this machine alone: a repository whose build needs one \
+                         belongs in `here` under `[leaves]` of lanes.toml",
+                    );
+                }
+            }
+            (Err(error), _) | (_, Err(error)) => lacking.lacks(error.to_string()),
+        }
+        lacking
     }
 
     /// What `reads_as` finds in the bytes that came. It refuses some that were kept there: the commit is read anew then, once.

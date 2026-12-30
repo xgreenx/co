@@ -10,7 +10,10 @@ use sha2::{
     Sha256,
 };
 
-use super::ServerError;
+use super::{
+    ServerError,
+    place::Place,
+};
 use crate::away::Order;
 
 /// The most bytes of an order.
@@ -43,7 +46,8 @@ impl Order {
         Ok(order)
     }
 
-    /// The name of its branch as a folder has it: with a word of its own where a sign had to go.
+    /// The name of its branch as a folder has it: with a word of its own where a sign had to go, or where what stands beside
+    /// another branch's folder has that name.
     pub(crate) fn line(&self) -> String {
         let stays = |byte: u8| byte.is_ascii_alphanumeric() || b"._-".contains(&byte);
         let signs = self.branch.bytes().map(|byte| match stays(byte) {
@@ -51,7 +55,7 @@ impl Order {
             false => '_',
         });
         let mut name: String = signs.collect();
-        if name != self.branch {
+        if name != self.branch || Place::is_beside(&name) {
             let digest = Sha256::digest(&self.branch);
             let word = digest.iter().take(4).map(|byte| format!("{byte:02x}"));
             name = format!("{name}-{}", word.collect::<String>());

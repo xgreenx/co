@@ -82,7 +82,8 @@ impl Carries for Tree<'_> {
     }
 
     fn pack(&self, held: Option<&Sha>) -> Result<Pack, Stays> {
-        Pack::of(self.0, &self.1, held, &System::default())
+        let joined = self.0.with_file_name("joined");
+        Pack::of(self.0, &self.1, held, &joined, &System::default())
     }
 }
 
@@ -442,6 +443,21 @@ fn a_folder_that_git_does_not_open_begins_anew_at_the_next_run() -> Outcome {
     fs::write(world.there("one/.git/HEAD"), "")?;
     assert!(world.runs("one", "true")?.0.is_err());
     assert_eq!(world.adds("one")?, "main");
+    Ok(())
+}
+
+/// Break: give a branch the folder in which another one has its notes or its copy.
+#[test]
+fn a_branch_named_like_what_stands_beside_another_has_a_folder_of_its_own() -> Outcome {
+    let world = World::new()?;
+    world.adds("one")?;
+    let note = world.there("one.made/note");
+    fs::write(&note, "")?;
+    for branch in ["one.made", "one.new", "one.lock"] {
+        world.adds(branch)?;
+        assert!(note.exists(), "{branch}");
+        assert!(!world.there(branch).join(".git").exists(), "{branch}");
+    }
     Ok(())
 }
 

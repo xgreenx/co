@@ -1,8 +1,11 @@
 //! The files of a tree on their way to another machine: one pack of what it lacks of them.
 
-use std::path::{
-    Path,
-    PathBuf,
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_core::{
@@ -16,6 +19,9 @@ use super::{
     git::DEADLINE,
 };
 use crate::lent::LentRepo;
+
+/// How long a tree with the files of submodules in it stays after the last run that sent it, as git names a time.
+const RESTS: &str = "--expire=2.weeks.ago";
 
 /// What a machine that holds one tree lacks of another.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,12 +67,14 @@ impl Subtree {
 }
 
 impl Pack {
-    /// What a machine that holds the tree `held` lacks of `tree` in `clone`; all of it where it holds none, or one that this
-    /// clone doesn't know. Git reads the objects of the clone and of its submodules, and none of their settings.
+    /// What a machine that holds the tree `held` lacks of `tree` in `clone`; all of it where it holds none, or one that neither
+    /// this clone nor `joined` knows. Git reads the objects of the clone and of its submodules, and none of their settings.
+    /// The folder `joined` keeps the trees with the files of submodules in them, which no clone holds.
     pub fn of(
         clone: &Path,
         tree: &Sha,
         held: Option<&Sha>,
+        joined: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Pack, Stays> {
         let empty = LentRepo::empty(runner, DEADLINE).map_err(Stays::unread)?;
@@ -96,14 +104,23 @@ impl Pack {
             }
             objects.push(from);
         }
-        let repo = empty.borrows_all(&objects).map_err(Stays::unread)?;
+        let mut repo = empty.borrows_all(&objects).map_err(Stays::unread)?;
+        let has_modules = objects.len() > 1;
+        if has_modules {
+            match fs::create_dir_all(joined) {
+                Ok(()) => repo = repo.keeps_in(joined),
+                Err(error) => {
+                    tracing::warn!(path = %joined.display(), %error, "all files of a repository with submodules go again at the next run");
+                }
+            }
+        }
         let told = |words: &[&str], input: String| {
             let done = repo.fed(words, input).and_then(|done| done.checked());
             done.map(|done| done.stdout).map_err(Stays::unread)
         };
-        let tree = match objects.len() {
-            1 => tree.clone(),
-            _ => {
+        let tree = match has_modules {
+            false => tree.clone(),
+            true => {
                 told(&["update-index", "-z", "--index-info"], files)?;
                 let tree = told(&["write-tree"], String::new())?;
                 let tree = String::from_utf8_lossy(&tree);
@@ -126,6 +143,12 @@ impl Pack {
             "--stdout",
         ];
         let bytes = told(&packs, asked)?;
+        if has_modules {
+            // What was written again counts as new.
+            if let Err(why) = told(&["prune", RESTS], String::new()) {
+                tracing::warn!(path = %joined.display(), %why, "old trees of submodules stay");
+            }
+        }
         Ok(Pack { tree, bytes })
     }
 }
