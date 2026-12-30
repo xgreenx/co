@@ -574,7 +574,7 @@ const COMPACTED: &str = r#"{"type":"system","subtype":"compact_boundary"}"#;
 
 /// Breaks: take what was printed for read, where it went through a pipe or into a file; tell the whole to who has the look
 /// before; count that look as a read of a step alone; or tell only what is new to a conversation that was compacted since or
-/// that is another one, and not say why the whole stands there.
+/// that is another one, or fail where git lost the commit, and not say why the whole stands there.
 #[test]
 fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -648,9 +648,21 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
     let kept = PathBuf::from(form.ok_or("no form")?).with_extension("kept");
     let of_another = fs::read_to_string(&kept)?.replace("claude-peer", "claude-before");
     fs::write(&kept, of_another)?;
-    push("sixth\n");
+    let sixth = push("sixth\n");
     let told = case.takes(&checkout.path());
     assert!(told.contains("another conversation has it"), "{told}");
+    assert!(told.contains("+first\n"), "{told}");
+
+    // As after a push that rewrites the branch, once git has thrown the old commit away.
+    heard.hears(&told)?;
+    let of_sixth = fs::read_to_string(&kept)?;
+    fs::write(&kept, of_sixth.replace(&sixth, &"b".repeat(40)))?;
+    push("seventh\n");
+    let told = case.takes(&checkout.path());
+    assert!(
+        told.contains("git does not tell what changed since then"),
+        "{told}"
+    );
     assert!(told.contains("+first\n"), "{told}");
     Ok(())
 }
