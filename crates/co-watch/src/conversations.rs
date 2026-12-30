@@ -246,9 +246,11 @@ impl Conversations {
         });
         let holding = names.iter().flat_map(|name| roster.holding(name));
         let mut holding: Vec<Holding<'_>> = holding.collect();
-        holding.sort_by_key(|one| Reverse(one.since));
+        // One that was given it by both names knows it since the first time.
+        holding.sort_by_key(|one| one.since);
         let mut told = BTreeSet::new();
         holding.retain(|one| told.insert(one.conversation));
+        holding.sort_by_key(|one| Reverse(one.since));
         let in_chats = holding.into_iter().map(|one| {
             let Holding {
                 session,
@@ -345,7 +347,7 @@ impl fmt::Display for Place {
                 let name = name.as_deref().unwrap_or(session);
                 let runs = match runs {
                     true => "which runs it now",
-                    false => "which runs another one now",
+                    false => "which does not run it now",
                 };
                 write!(
                     f,
