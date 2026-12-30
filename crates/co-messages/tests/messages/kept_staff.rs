@@ -605,6 +605,22 @@ impl Logs {
         self.append("staff", &serde_json::to_string(&began).expect("a line"));
     }
 
+    /// The lead `boss` takes the row `Held`.
+    fn lead_takes_held(&self) {
+        self.plans(&[("Held", "boss (took; was free (team-lead))")]);
+        let taken = Taken {
+            role: "team-lead".into(),
+            member: "local_boss".into(),
+            name: "boss".into(),
+            row: "Held".into(),
+            repos: Vec::new(),
+            word: None,
+            goes_on: false,
+            said: TakeSaid::default(),
+        };
+        self.event("T-0001", taken.into());
+    }
+
     fn holds(&self, session: &str, conversation: &str, action: &str) {
         let holds = Change::Holds(Holds {
             at: AT.parse().expect("a moment"),
@@ -784,18 +800,7 @@ fn a_row_of_a_lead_names_the_lead_to_write_to() {
     let told = told.unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(told.instead.as_deref(), Some("boss"));
 
-    logs.plans(&[("Held", "boss (took; was free (team-lead))")]);
-    let taken = Taken {
-        role: "team-lead".into(),
-        member: "local_boss".into(),
-        name: "boss".into(),
-        row: "Held".into(),
-        repos: Vec::new(),
-        word: None,
-        goes_on: false,
-        said: TakeSaid::default(),
-    };
-    logs.event("T-0001", taken.into());
+    logs.lead_takes_held();
     let held = run_by("team-lead/work/T-0001/Held", "local_boss");
     assert_eq!(logs.runs(&[]), [held], "what waited there before is read");
 }
@@ -855,18 +860,7 @@ fn a_lead_that_takes_a_row_from_a_developer_reads_what_waits_there() {
     logs.append("staff", &hired(AT, "local_boss", "boss", "team-lead"));
     logs.began("local_dev", "one");
     logs.holds("local_dev", "one", HELD);
-    logs.plans(&[("Held", "boss (took; was free (team-lead))")]);
-    let taken = Taken {
-        role: "team-lead".into(),
-        member: "local_boss".into(),
-        name: "boss".into(),
-        row: "Held".into(),
-        repos: Vec::new(),
-        word: None,
-        goes_on: false,
-        said: TakeSaid::default(),
-    };
-    logs.event("T-0001", taken.into());
+    logs.lead_takes_held();
     let held = run_by("team-lead/work/T-0001/Held", "local_boss");
     assert_eq!(logs.runs(&[]), [held]);
 }
