@@ -2,6 +2,7 @@
 //! role, logged in the mailroom, which wakes every wait for it.
 
 use std::{
+    collections::BTreeSet,
     iter,
     mem,
     sync::Arc,
@@ -41,8 +42,12 @@ use co_store::{
         NamedAction,
     },
     called::called,
+    exchanges::Exchanges,
     roster::Directory,
-    settings::Settings,
+    settings::{
+        Settings,
+        SettingsSet,
+    },
 };
 
 use crate::{
@@ -251,6 +256,43 @@ impl Sending {
         })
     }
 
+    /// The members that a question at `action`, a research, waits for because all who could come to it are at rest; none for any
+    /// other action. Refused where nobody ever could: the staff has none of that role, or the settings `set` have none of
+    /// their chats change its conversation.
+    fn asleep_for(
+        &self,
+        reach: &Reach,
+        action: &Action,
+        set: &SettingsSet,
+    ) -> Result<Vec<PassedOver>, Refusal> {
+        if !matches!(action.act, Act::Research(_)) {
+            return Ok(Vec::new());
+        }
+        let role = action.role.as_str();
+        if reach.standing_in(role).next().is_none() {
+            return Err(Refusal::new(format!(
+                "the staff has no {}, so nobody would read {action}",
+                called(role)
+            )));
+        }
+        let exchanged = self.staff.exchanged(set)?;
+        let mut able = reach
+            .standing_in(role)
+            .filter(|member| exchanged.contains(*member))
+            .peekable();
+        if able.peek().is_none() {
+            return Err(Refusal::new(format!(
+                "no {} has a chat that changes its conversation, so nobody would read {action}: `for` in {} names whose do. \
+                 Write to {role} or to a member by name",
+                called(role),
+                Exchanges::FILE
+            )));
+        }
+        let asleep: Option<Vec<PassedOver>> =
+            able.map(|member| reach.directory.resting(member)).collect();
+        Ok(asleep.unwrap_or_default())
+    }
+
     /// Logs `ask` from the asking member, resolving `resolves` for it. That ask is read under the mailroom's lock, so
     /// two resolutions of one ask never both land. An answer that resolves none is the same answer sent again, or goes
     /// out as a message of its own. A merge line for a pull request that is over is refused.
@@ -302,10 +344,12 @@ impl Sending {
             .as_ref()
             .and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
+        let mut asleep = Vec::new();
         let (address, to) = match answers {
             Some(session) => (ask.address, vec![session]),
             None if let Some(typed) = typed => {
                 let action = self.open_action(typed)?;
+                asleep = self.asleep_for(&reach, &action, &set)?;
                 let member = asking.member.as_str();
                 if self
                     .room
@@ -425,7 +469,7 @@ impl Sending {
                         let Dispatched { to, passed_over } = match Sent::waits_at(&to) {
                             true => Dispatched {
                                 to,
-                                passed_over: Vec::new(),
+                                passed_over: asleep,
                             },
                             false => {
                                 reach.recipients(&draft, to, mailroom, &set.limits)?
@@ -548,12 +592,13 @@ impl Sending {
             | Act::Review { .. }
             | Act::Cover(_)
             | Act::Draft { .. }
-            | Act::Look(_) => true,
-            Act::Agree(_) | Act::Ask(_) | Act::Other { .. } => false,
+            | Act::Look(_)
+            | Act::Research(_) => true,
+            Act::Agree(_) | Act::Other { .. } => false,
         };
         if !waits {
             return Err(Refusal::new(format!(
-                "a message waits at a row, at a draft of its design, at a look at it or at a review of a request, and {typed} is \
+                "a message waits at a row, at a research beside it, at a draft of its design, at a look at it or at a review of a request, and {typed} is \
                  none: write to a member by name"
             )));
         }
@@ -689,6 +734,38 @@ impl Reach {
                 })
             })
             .collect()
+    }
+
+    /// The standing members in the position `role`, by session.
+    fn standing_in(&self, role: &str) -> impl Iterator<Item = &String> {
+        let staff = self.directory.staff.iter();
+        staff
+            .filter(move |(_, has)| CompanyRoles::position_of(has) == role)
+            .map(|(member, _)| member)
+    }
+
+    /// Where a question for the role of `research` goes: there, where the chat of a member of that role is one of `exchanged`,
+    /// which alone come to it; else to the role. Refused where `roles` has that role and nobody holds it.
+    pub fn asks_at(
+        &self,
+        research: &Action,
+        exchanged: &BTreeSet<String>,
+        roles: &CompanyRoles,
+    ) -> Result<String, Refusal> {
+        let role = research.role.as_str();
+        if self
+            .standing_in(role)
+            .any(|member| exchanged.contains(member))
+        {
+            return Ok(research.to_string());
+        }
+        if roles.holder(role) == role && self.directory.holders(role).is_empty() {
+            return Err(Refusal::new(format!(
+                "nobody is {}, so nobody would read it",
+                called(role)
+            )));
+        }
+        Ok(role.to_owned())
     }
 
     /// The recipients of `draft`'s address, which names the members `to`: a role with standing members takes its work

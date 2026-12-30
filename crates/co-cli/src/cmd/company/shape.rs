@@ -56,6 +56,7 @@ use co_messages::{
         AnsweredBy,
         Kind,
     },
+    members::Staff as _,
     queue::QueueCheck,
 };
 use co_review::shape::{
@@ -71,7 +72,12 @@ use co_staff::{
     },
     architect::Architect,
 };
-use co_store::roster::Roster;
+use co_store::{
+    action::Action,
+    order::Subtask,
+    settings::SettingsSet,
+    store::ReadStore,
+};
 use co_sys::FileLock;
 use tempfile::TempDir;
 
@@ -133,8 +139,10 @@ struct AskArgs {
     /// The shape in words, before the code; - reads standard input.
     #[arg(long, value_name = "path")]
     body_file: Option<BodyFile>,
-    /// An architect that the shape goes to with the answer below it, as one message that asks for a yes.
-    #[arg(long, value_name = "member", requires = "body_file")]
+    /// `architect`: the shape goes with the answer below it, as one message that asks for a yes, to the questions about this
+    /// row, which a free architect answers in a conversation of their own; to the role where no architect's chat changes its
+    /// conversation.
+    #[arg(long, value_name = "role", requires = "body_file")]
     to: Option<String>,
     /// The request whose code it reads, checked out here at its head.
     #[arg(long, value_name = "url")]
@@ -445,16 +453,29 @@ impl Command for ShapeArgs {
                     },
                     _ => return Err(Refusal::new("name a shape or a request.")),
                 };
-                if let Some(to) = &ask.to {
-                    let staff = Roster::of(&**place.reader()?)?;
-                    let member = staff.member(to).or_else(|| staff.by_session(to));
-                    if to != ARCHITECT
-                        && member.is_none_or(|member| member.role != ARCHITECT)
-                    {
-                        return Err(Refusal::new(format!("{to} is no architect.")));
-                    }
+                if ask.to.as_ref().is_some_and(|to| to != ARCHITECT) {
+                    return Err(Refusal::new(
+                        "a shape goes to no member by name: `--to architect` has a free architect answer it.",
+                    ));
                 }
                 let mut posed = co.pose(&settings, id, row, looked)?;
+                // Before the question, whose answer is paid for.
+                let to = match &ask.to {
+                    None => None,
+                    Some(_) => {
+                        let on = Subtask {
+                            task: id.clone(),
+                            row: posed.row.clone(),
+                        };
+                        let set = SettingsSet::of(place.build()).map_err(Refusal::of)?;
+                        let staff: &ReadStore = place.reader()?;
+                        Some(staff.reach()?.asks_at(
+                            &Action::research(ARCHITECT, on),
+                            &staff.exchanged(&set)?,
+                            &set.config.roles,
+                        )?)
+                    }
+                };
                 let main = place.main_checkout()?;
                 let repos = reads.map_or_else(Vec::new, |reads| reads.repos);
                 let today = match &repos[..] {
@@ -501,7 +522,7 @@ impl Command for ShapeArgs {
                 out.print(&told)?;
                 co.note_shape(id, asked)?;
                 drop(turn);
-                if let Some((to, shape)) = ask.to.as_deref().zip(words) {
+                if let Some((to, shape)) = to.as_deref().zip(words) {
                     let text = format!("{}\n\n---\n\n{told}", shape.trim_end());
                     let sent = place.tell(to, text, Kind::Ask(AnsweredBy::Words)).map_err(|why| {
                         Refusal::new(format!(

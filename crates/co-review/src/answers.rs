@@ -208,7 +208,7 @@ impl AnswerRow {
         tasks: &(impl Tasks + ?Sized),
         task_id: &str,
     ) -> Result<bool, LogError> {
-        Ok(AnswerLog::shared(tasks, task_id)?.contains(self))
+        Ok(AnswerLog::shared(tasks, task_id, &[&self.url])?.contains(self))
     }
 
     /// The change and the role of a reviewer's answers that say they are a review apart from any work on it.
@@ -286,8 +286,7 @@ impl AddAnswers for Write<'_> {
             if self.listed(&format!("{task_id}/{}", AnswerLog::file(url)))? {
                 continue;
             }
-            let mut older = AnswerLog::shared(&*self, task_id)?;
-            older.retain(|row| row.url == *url);
+            let older = AnswerLog::shared(&*self, task_id, &[url])?;
             self.add_task_rows(task_id, &older, "answers by pull request")?;
         }
         Ok(self.add_task_rows(task_id, rows, kind)?)
@@ -666,70 +665,68 @@ impl AnswerLog {
         task_id: &str,
         pr: &PullRequestRef,
     ) -> Result<AnswerLog, LogError> {
-        // The other file holds every pull request of its time, so it is read only where this one has none of its own.
-        let mut rows = match tasks.read(&format!("{task_id}/{}", AnswerLog::file(pr)))? {
-            Some(own) => AnswerLog::parse(&String::from_utf8_lossy(&own), OWN_FILES)?,
-            None => AnswerLog::shared(tasks, task_id)?,
-        };
-        rows.retain(|row| row.url == *pr);
-        Ok(AnswerLog(rows))
+        Ok(AnswerLog(AnswerLog::on(tasks, task_id, [pr])?))
     }
 
-    /// The lines on each of `prs` there, each pull request's as [`AnswerLog::of`] reads them, and the lines of
-    /// `answers.jsonl` on any other. Within a pull request they stand as they were written, which their times may not tell:
-    /// a line gets its time before it waits for its turn to be written.
-    fn rows<'p>(
+    /// The lines on each of `prs` and on no other, each pull request's as [`AnswerLog::of`] reads them, one behind the other.
+    fn on<'p>(
         tasks: &(impl Tasks + ?Sized),
         task_id: &str,
         prs: impl IntoIterator<Item = &'p PullRequestRef>,
     ) -> Result<Vec<AnswerRow>, LogError> {
-        let prs: Vec<&PullRequestRef> = prs
-            .into_iter()
-            .collect::<IndexSet<_>>()
-            .into_iter()
-            .collect();
-        let mut paths = vec![format!("{task_id}/{}", TaskFile::Answers.name())];
-        paths.extend(
-            prs.iter()
-                .map(|pr| format!("{task_id}/{}", AnswerLog::file(pr))),
-        );
-        let mut files = tasks.read_many(&paths)?.into_iter();
-        let shared = files.next().flatten().unwrap_or_default();
-        let mut rows = AnswerLog::parse(
-            &String::from_utf8_lossy(&shared),
-            TaskFile::Answers.name(),
-        )?;
-        let mut owned = HashSet::new();
-        let mut own = Vec::new();
+        let prs: IndexSet<&PullRequestRef> = prs.into_iter().collect();
+        let paths = prs
+            .iter()
+            .map(|pr| format!("{task_id}/{}", AnswerLog::file(pr)));
+        let files = tasks.read_many(&paths.collect::<Vec<_>>())?;
+        let mut rows = Vec::new();
+        let mut without = Vec::new();
         for (pr, file) in prs.into_iter().zip(files) {
-            let Some(file) = file else { continue };
-            owned.insert(pr);
-            own.extend(AnswerLog::parse(
-                &String::from_utf8_lossy(&file),
-                OWN_FILES,
-            )?);
+            let Some(file) = file else {
+                without.push(pr);
+                continue;
+            };
+            let own = AnswerLog::parse(&String::from_utf8_lossy(&file), OWN_FILES)?;
+            rows.extend(own.into_iter().filter(|row| row.url == *pr));
         }
-        rows.retain(|row| !owned.contains(&row.url));
-        rows.extend(own);
+        // The other file holds every pull request of its time, so it is read only where one has none of its own.
+        if !without.is_empty() {
+            rows.extend(AnswerLog::shared(tasks, task_id, &without)?);
+        }
         Ok(rows)
     }
 
-    /// The lines of `answers.jsonl`, which an older co wrote for every pull request of the task.
+    /// The lines on `prs` in `answers.jsonl`, which an older co wrote for every pull request of the task.
     fn shared(
         tasks: &(impl Tasks + ?Sized),
         task_id: &str,
+        prs: &[&PullRequestRef],
     ) -> Result<Vec<AnswerRow>, LogError> {
-        AnswerLog::parse(
-            &tasks.text(task_id, TaskFile::Answers)?,
-            TaskFile::Answers.name(),
-        )
+        let text = tasks.text(task_id, TaskFile::Answers)?;
+        // It may hold tens of megabytes: a line that has none of the links is not parsed.
+        let ends: Vec<String> =
+            prs.iter().map(|pr| format!("/{}\"", pr.number)).collect();
+        let names = |line: &str| ends.iter().any(|end| line.contains(end));
+        let mut rows = AnswerLog::parsed(&text, TaskFile::Answers.name(), names)?;
+        rows.retain(|row| prs.contains(&&row.url));
+        Ok(rows)
     }
 
     /// The rows of `text`, without a last line cut short; `folder` names it in an error.
     fn parse(text: &str, folder: &'static str) -> Result<Vec<AnswerRow>, LogError> {
+        AnswerLog::parsed(text, folder, |_| true)
+    }
+
+    /// The same of the lines that are `wanted`.
+    fn parsed(
+        text: &str,
+        folder: &'static str,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Result<Vec<AnswerRow>, LogError> {
         let whole = text.rfind('\n').map_or("", |end| &text[..end]);
         let mut rows = Vec::new();
-        for (number, line) in (1..).zip(whole.lines()) {
+        let lines = (1..).zip(whole.lines());
+        for (number, line) in lines.filter(|(_, line)| wanted(line)) {
             rows.push(
                 serde_json::from_str(line).map_err(|source| LogError::Unread {
                     folder,

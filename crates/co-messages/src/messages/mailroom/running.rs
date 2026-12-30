@@ -178,10 +178,10 @@ impl Mailroom {
     }
 
     /// Whether somebody reads what waits at `action`, or will once they take it or are there: the work on a row goes on until
-    /// its end, and a review or a draft while somebody has it or its seat is open. All do while it is not known yet who works on what.
+    /// its end, as a research does, and a review or a draft while somebody has it or its seat is open. All do while it is not known yet who works on what.
     pub fn goes_on(&self, action: &Action) -> bool {
         let place = action.place();
-        matches!(action.act, Act::Work(_))
+        matches!(action.act, Act::Work(_) | Act::Research(_))
             || self.staff.is_none()
             || self.runners.open.contains(&place)
             || self.runners.coming.contains_key(&place)
@@ -201,14 +201,14 @@ impl Mailroom {
             None => Named::in_text(text),
         };
         let is_named = |action: &&Action| match &action.act {
-            Act::Work(row) | Act::Draft { row, .. } => {
+            Act::Work(row) | Act::Draft { row, .. } | Act::Research(row) => {
                 named.contains(&Named::Row(row.clone()))
             }
             Act::Review { change, .. } | Act::Cover(change) => {
                 named.contains(&Named::Request(change.clone()))
             }
             // The row that a look is at names the work on it.
-            Act::Agree(_) | Act::Look(_) | Act::Ask(_) | Act::Other { .. } => false,
+            Act::Agree(_) | Act::Look(_) | Act::Other { .. } => false,
         };
         let own = self.runners.all().filter(|(_, one)| *one == member);
         let mut own = own.map(|(action, _)| action).filter(is_named);
@@ -360,6 +360,22 @@ impl Mailroom {
             .collect();
         waiting.sort_by_key(|(_, sent)| sent.at);
         waiting
+    }
+
+    /// Each research among those actions where a question or an answer waits, the one that waits longest first: a notice alone
+    /// has nobody come.
+    pub fn unrun_research(&self) -> Vec<Action> {
+        let mut all: Vec<Action> = Vec::new();
+        for (action, sent) in self.unrun() {
+            let has_come = sent.answer || self.is_open(sent.id);
+            if has_come
+                && matches!(action.act, Act::Research(_))
+                && !all.contains(&action)
+            {
+                all.push(action);
+            }
+        }
+        all
     }
 
     /// Each action that an open ask or an unread message that prompts waits at, whoever works on it.

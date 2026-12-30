@@ -577,8 +577,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(String::new());
         }
         Ok(format!(
-            "Before its code its shape goes to an architect: `co shape ask {} {} --body-file <the shape in words> --to <the \
-             architect>` asks one question about it and sends both. {TAKES}\n",
+            "Before its code its shape goes to an architect: `co shape ask {} {} --body-file <the shape in words> --to architect` \
+             asks one question about it and sends both. {TAKES}\n",
             task.id,
             row.id()
         ))
