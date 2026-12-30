@@ -1722,12 +1722,12 @@ impl ListArgs {
             let named = self.ids.iter().map(|id| queue.runs.one(*id));
             let named = named.collect::<Result<Vec<_>, _>>()?;
             let mut told = lines(&named, &|push| queue.runs.checks_of(push))?;
-            let owner = |seen: &Seen| seen.entry.what.owner.as_str();
             let open: Vec<_> = named.iter().filter(|seen| seen.state.open()).collect();
-            let unreached = queue.unreached(open.iter().map(|seen| owner(seen)))?;
+            let unreached = queue
+                .unreached(open.iter().map(|seen| seen.entry.what.owner.as_str()))?;
             let (asked, heard): (Vec<_>, Vec<_>) = open
                 .into_iter()
-                .partition(|seen| unreached.contains(owner(seen)));
+                .partition(|seen| unreached.contains(seen.entry.what.owner.as_str()));
             if !heard.is_empty() {
                 told.push_str("A message tells the owner of a run its end: nobody asks for it here.\n");
             }
