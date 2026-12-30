@@ -53,13 +53,13 @@ A server without the program of a commit says `lacks the program`. The daemon al
 
 ## Setting it up
 
-`co server prepare <user>@<address>` sets up an empty Ubuntu 24.04 by [`server.toml`](../crates/co-fixtures/build/server.toml), and `co server check` prints what the machine lacks, each with the command that brings it. Both may run at any time.
+`co server prepare <user>@<address>` sets up an empty Ubuntu 24.04 on x86-64 by [`server.toml`](../crates/co-fixtures/build/server.toml), and `co server check` prints what the machine lacks, each with the command that brings it. Both may run at any time.
 
 - **Before the first time:** name the folder of the machine's keys as `machine` under `[leaves]` in `lanes.toml`, and have a key of yours let you in as root, or as a user who becomes root without a password. A key that lies in that folder as `key` is taken before the account's own.
 - **The fingerprint:** `prepare` shows the machine's, and waits for your yes. Compare it with the one in your provider's panel. A script gives that one with `--fingerprint`.
 - **What each machine gets:** the user `dev` without sudo, whom the folder's `run-key` alone opens; a systemd manager of its own; the packages of a run's fence; Rust by `rustup` and a C compiler, which build the program of a version; a firewall that lets in port 22 alone; updates by themselves, with a restart at 5:00 where one needs it.
 - **What `server.toml` adds:** packages, Rust toolchains, tools with their checksum, and needs in your own shell lines.
-- **Its `starts`,** a script of your own, gets `<owner>/<name> <command>`: it sets what a repository needs, such as its version of Node, brings its packages, and starts the command. `MADE` names a folder for its notes, which stays as long as the branch's.
+- **Its `starts`,** a script of your own, gets `<owner>/<name> <command>`: it sets what a repository needs, such as its version of Node, brings its packages, and starts the command. Rust lies in `~/.cargo/bin`, which the script puts on `PATH`. `MADE` names a folder for its notes, which stays as long as the branch's.
 - **Another machine** is set up beside the old one, in the folder's `next`, and takes its place once it lacks nothing. Until then runs go to the old one.
 - **To read commits for the lints**, on x86-64 alone, `server.toml` needs two more: `typescript` with a link to `node`, as `npm install --prefix ~/.local/share/co-typescript --ignore-scripts typescript@7.1.2 && ln -sfn "$(command -v node)" ~/.local/share/co-typescript/node` lays them, and by `svm install` each version of solc that a project names, both as `dev`. Without one of them a commit that needs it stays unread. `[reads]` in `compiles.toml` names folders of your own machine, which the server does not get: keep a repository whose build reads one in `here`.
 - **Nothing clears old folders:** a machine set up by the table alone keeps every branch's folder, each commit's answer and each version's program until you remove them. Watch its free room; [A run](#a-run) says what may go, and how.

@@ -6,10 +6,6 @@ use std::{
     collections::BTreeSet,
 };
 
-use co_core::{
-    HttpsAddress,
-    attached::Sum,
-};
 use shlex::QuoteError;
 
 use crate::{
@@ -26,7 +22,7 @@ use crate::{
 };
 
 /// The packages that every run needs: its fence, its files and its limits, and what builds the program of `co` that takes it.
-const PACKAGES: [&str; 15] = [
+const PACKAGES: [&str; 14] = [
     "bubblewrap",
     "build-essential",
     "bzip2",
@@ -38,11 +34,15 @@ const PACKAGES: [&str; 15] = [
     "openssh-server",
     "procps",
     "rsync",
-    "rustup",
     "unattended-upgrades",
     "unzip",
     "xz-utils",
 ];
+/// Ubuntu's own `rustup` is older than 1.28, which first installs what a `rust-toolchain.toml` names.
+const RUSTUP: &str = "1.28.2";
+/// The checksum of its installer for x86-64.
+const RUSTUP_SUM: &str =
+    "20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c";
 /// From outside port 22 alone comes in, since tests open ports of their own.
 const FIREWALL: &str = include_str!("firewall.conf");
 /// Updates by themselves, with a restart where one needs it.
@@ -164,7 +164,7 @@ impl TryFrom<&Source> for Need {
                 "{}\nchmod 0644 {at}.new\nmv {at}.new {at}\nprintf %s {line} > {list}",
                 Fetch {
                     url: key,
-                    sum: sha256,
+                    sum: &sha256.to_string(),
                     to: &format!("{at}.new")
                 }
                 .lines()
@@ -215,7 +215,7 @@ impl From<&Tool> for Need {
         };
         let fetch = Fetch {
             url,
-            sum: sha256,
+            sum: &sha256.to_string(),
             to: ".file",
         };
         Need::new(
@@ -248,8 +248,8 @@ impl TryFrom<&Own> for Need {
 
 /// A file that comes from its maker.
 struct Fetch<'a> {
-    url: &'a HttpsAddress,
-    sum: &'a Sum,
+    url: &'a str,
+    sum: &'a str,
     to: &'a str,
 }
 
@@ -257,7 +257,6 @@ impl Fetch<'_> {
     /// The shell lines that bring it; one that brings nothing for a minute ends.
     fn lines(&self) -> String {
         let Fetch { url, sum, to } = self;
-        let url: &str = url;
         format!(
             "curl -fsSL --proto '=https' --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o {to} '{url}'\n\
              echo '{sum}  {to}' | sha256sum -c --quiet -"
@@ -290,6 +289,7 @@ impl Needs {
             needs.push(Need::packages("the company's packages", named.collect()));
         }
         needs.extend(Needs::system()?);
+        needs.push(Needs::rustup()?);
         for toolchain in &table.toolchain {
             needs.push(toolchain.try_into()?);
         }
@@ -306,6 +306,30 @@ impl Needs {
         )?);
         needs.extend(Needs::doors(login, run_key)?);
         Ok(Needs(needs))
+    }
+
+    /// What brings the Rust toolchains, and with them the program of `co`, which is built there.
+    fn rustup() -> Result<Need, QuoteError> {
+        let file = "rustup-init";
+        let url = format!(
+            "https://static.rust-lang.org/rustup/archive/{RUSTUP}/x86_64-unknown-linux-gnu/{file}"
+        );
+        let fetch = Fetch {
+            url: &url,
+            sum: RUSTUP_SUM,
+            to: file,
+        };
+        Ok(Need::new(
+            format!("rustup {RUSTUP}"),
+            Need::as_dev(&format!(
+                "[[ $(.cargo/bin/rustup --version) == 'rustup {RUSTUP} '* ]]"
+            ))?,
+            Need::as_dev(&format!(
+                "cd \"$(mktemp -d)\"\n{}\nchmod 0755 {file}\n\
+                 ./{file} -y --no-modify-path --profile minimal --default-toolchain none",
+                fetch.lines()
+            ))?,
+        ))
     }
 
     /// The user of all runs, its limits, the firewall and the updates.
