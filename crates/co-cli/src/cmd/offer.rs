@@ -53,7 +53,10 @@ use co_store::{
         called,
     },
     order::Subtask,
-    roster::Member,
+    roster::{
+        Member,
+        Roster,
+    },
     store::Store,
 };
 use co_watch::{
@@ -193,17 +196,17 @@ impl<'m> Idle<'m> {
         }
     }
 
-    /// Whether an offer reaches `member`.
-    pub fn hears(&self, member: &Member) -> bool {
+    /// Whether an offer reaches `member`, who has the row in work already where `is_on` says so.
+    pub fn hears(&self, member: &Member, is_on: bool) -> bool {
         let running = |session: CompanySession| !self.cuts.cut(&session);
         let fits = self.now.get(&member.session).is_some_and(|now| {
             let free = match now.doing() {
                 Doing::Free => true,
-                Doing::Works => self.asked.contains(&member.session),
+                Doing::Works => is_on || self.asked.contains(&member.session),
             };
             free && now.put_to_rest.is_none()
         });
-        fits && !self.busy.contains(&member.session)
+        fits && (is_on || !self.busy.contains(&member.session))
             && member.session.parse().is_ok_and(running)
     }
 }
@@ -235,6 +238,7 @@ impl Offering for LiveOffers {
             small,
         } = company.members_now(&roster)?;
         let mut round = Round {
+            roster: &roster,
             idle: Idle::of(now, asked, &self.machine),
             turns,
             first: BTreeSet::new(),
@@ -296,6 +300,8 @@ impl RowEnds for LiveOffers {
 
 /// The offers that go out together.
 struct Round<'m> {
+    /// Whose chat is on which row.
+    roster: &'m Roster,
     /// Who hears an offer.
     idle: Idle<'m>,
     /// Whose turn it is to hear of a row first, by session.
@@ -315,8 +321,14 @@ struct Round<'m> {
 }
 
 impl Round<'_> {
-    /// Whether `member` can hear of `one` in this round.
-    fn hears(&self, member: &Member, one: &Vacancy<'_>) -> bool {
+    /// Whether the chat of `member` is on the row of `one`.
+    fn is_on(&self, member: &Member, one: &Vacancy<'_>) -> bool {
+        let task = one.task.id.parse();
+        task.is_ok_and(|task| self.roster.is_on(member, &task, one.row.id()))
+    }
+
+    /// Whether `member` can hear of `one` in this round; `mends` says that they are named for it and their chat is on it.
+    fn hears(&self, member: &Member, one: &Vacancy<'_>, mends: bool) -> bool {
         let key = (
             member.session.clone(),
             (one.task.id.clone(), one.row.id().to_owned()),
@@ -326,7 +338,7 @@ impl Round<'_> {
             .heard
             .get(&member.session)
             .is_some_and(|rows| *rows >= AT_ONCE);
-        !heard && !full && self.idle.hears(member)
+        !heard && !full && self.idle.hears(member, mends)
     }
 
     /// Reads by `machine` how long the conversations of `members` are, but for those known already.
@@ -411,10 +423,17 @@ impl LiveOffers {
         if let ([], Some(lost)) = (&others[..], lost) {
             return Offer::Nobody(Some(format!("Only {lost} could, who had it last.")));
         }
+        let mends = |member: &Member| {
+            Some(member.name.as_str()) == first && round.is_on(member, one)
+        };
         let mut hearers: Vec<&Member> = others
             .into_iter()
-            .filter(|member| round.hears(member, one))
+            .filter(|member| round.hears(member, one, mends(member)))
             .collect();
+        // Whoever mends it already hears of it alone.
+        if let Some(mender) = hearers.iter().copied().find(|member| mends(member)) {
+            hearers = vec![mender];
+        }
         let row = (one.task.id.clone(), one.row.id().to_owned());
         let beside = round
             .given
