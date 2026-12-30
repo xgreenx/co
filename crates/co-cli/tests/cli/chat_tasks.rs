@@ -939,3 +939,18 @@ fn a_forgotten_message_that_never_came_brings_no_thread_back() -> Outcome {
     assert!(!kept.contains("The safe"), "{kept}");
     Ok(())
 }
+
+/// `co slack forget` came while the application looked through its files. Break: look for forgotten messages in the talk before
+/// a task alone, and its own words are kept and sent.
+#[test]
+fn a_task_forgotten_on_its_way_is_neither_kept_nor_sent() -> Outcome {
+    let office = Office::open()?;
+    let at = office.clock.now().into();
+    let file = &office.tasks.file;
+    file.change(|handed| handed.forget([message(3)], at))?;
+    let task = words(ADA, 3, 1, "Task: mend it");
+    assert_eq!(office.tasks.hand(&task)?, Handover::Forgotten);
+    assert_eq!(file.read()?.given(), []);
+    assert_eq!(office.got(MANAGER)?.len(), 0);
+    Ok(())
+}

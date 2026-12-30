@@ -114,6 +114,8 @@ pub enum Asked {
     },
     /// The team takes no more questions within this hour.
     TooMany,
+    /// Its message was forgotten first, so nothing of it is kept or sent.
+    Forgotten,
 }
 
 /// What the team did with somebody's words.
@@ -140,6 +142,8 @@ pub enum Handover {
     },
     /// No more tasks are taken today.
     TooMany,
+    /// Their message was forgotten first, so nothing of them is kept or sent.
+    Forgotten,
 }
 
 /// What became of the wish to cancel a task.

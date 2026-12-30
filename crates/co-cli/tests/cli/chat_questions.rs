@@ -827,6 +827,21 @@ fn a_question_after_a_forgotten_message_brings_no_earlier_file() -> Outcome {
     Ok(())
 }
 
+/// `co slack forget` came while the application looked through its files. Break: look for forgotten messages in the talk before
+/// a question alone, and its own words are kept and sent.
+#[test]
+fn a_question_forgotten_on_its_way_is_neither_kept_nor_sent() -> Outcome {
+    let desk = Desk::open()?;
+    let at = desk.office.clock.now().into();
+    let file = &desk.office.tasks.file;
+    file.change(|handed| handed.forget([message(9)], at))?;
+    let ask = question(BEN, 9, "Why?")?;
+    assert_eq!(desk.office.tasks.ask(&ask)?, Asked::Forgotten);
+    assert_eq!(file.read()?.asked(), []);
+    assert_eq!(desk.office.got(MANAGER)?.len(), 0);
+    Ok(())
+}
+
 /// Breaks: read more than the settings say, such as a guest or a program with the members; hide from the count what is left
 /// out; or let no word of a colleague through by default who may ask.
 #[test]

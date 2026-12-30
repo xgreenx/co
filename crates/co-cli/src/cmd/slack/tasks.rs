@@ -128,7 +128,7 @@ impl Letter {
 }
 
 impl ChatTasks {
-    /// Takes `task` in, or says why not. The same message has the same answer each time.
+    /// Takes `task` in, or says why not. The same message has the same answer each time, until it is forgotten.
     pub fn hand(&self, task: &ChatTask) -> Result<Handover, Refusal> {
         let settings = self.settings.now()?.value;
         let opened = Self::opened(&self.now.staff)?;
@@ -143,7 +143,8 @@ impl ChatTasks {
         Ok(answer)
     }
 
-    /// Takes the question `ask` in, or says why not. The same message has the same answer each time.
+    /// Takes the question `ask` in, or says why not. The same message has the same answer each time, until it is
+    /// forgotten.
     pub fn ask(&self, ask: &TeamQuestion) -> Result<Asked, Refusal> {
         let settings = self.settings.now()?.value;
         let now = self.clock.now().into();
@@ -430,6 +431,7 @@ impl ChatTasks {
             }
             Handover::Taken
             | Handover::TooMany
+            | Handover::Forgotten
             | Handover::Over
             | Handover::NoRight
             | Handover::Credential

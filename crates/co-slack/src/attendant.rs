@@ -701,6 +701,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 return Ok(Some(self.told(&text, Vec::new(), plain)));
             }
             Handover::TooMany => return Ok(Some(line(NO_MORE_TASKS))),
+            Handover::Forgotten => return Ok(None),
         };
         Ok(Some(taken.with(&files)))
     }
@@ -885,6 +886,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 self.told(&text, Vec::new(), "This is too long for a question.")
             }
             Asked::TooMany => line(NO_MORE_QUESTIONS),
+            Asked::Forgotten => return Ok(None),
         }))
     }
 

@@ -299,14 +299,17 @@ impl Handed {
             .open()
     }
 
-    /// Takes the question `ask` at `now`, or refuses it, by `terms`. A message that came before is answered as it was. Its
-    /// files are stored first: where that fails, nothing is taken.
+    /// Takes the question `ask` at `now`, or refuses it, by `terms`. Of a forgotten message nothing is kept. One that came
+    /// before is answered as it was. Its files are stored first: where that fails, nothing is taken.
     pub fn ask(
         &mut self,
         ask: &TeamQuestion,
         terms: Terms<'_>,
         now: At,
     ) -> Result<Asked, Refusal> {
+        if self.forgotten.contains(&ask.message) {
+            return Ok(Asked::Forgotten);
+        }
         if let Some(before) = self
             .asked
             .iter()
@@ -395,8 +398,8 @@ impl Handed {
         self.task_in(&given.thread).map(|task| task.id)
     }
 
-    /// Takes `task` at `now`, or refuses it, by `terms` and the tasks that are `opened`. A message that came before is
-    /// answered as it was. Its files are stored first: where that fails, nothing is taken.
+    /// Takes `task` at `now`, or refuses it, by `terms` and the tasks that are `opened`. Of a forgotten message nothing is
+    /// kept. One that came before is answered as it was. Its files are stored first: where that fails, nothing is taken.
     pub fn take(
         &mut self,
         task: &ChatTask,
@@ -404,6 +407,9 @@ impl Handed {
         opened: &[Opened],
         now: At,
     ) -> Result<Handover, Refusal> {
+        if self.forgotten.contains(&task.message) {
+            return Ok(Handover::Forgotten);
+        }
         if let Some(given) = self
             .given
             .iter()
