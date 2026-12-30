@@ -966,6 +966,12 @@ fn the_settings_say_whose_reviews_end_a_conversation_and_how_many() -> Outcome {
         fs::write(build.path().join("fresh.toml"), written)?;
         read().expect_err(bad);
     }
+    // Asked for an hour before, a summary would follow each turn.
+    for (before, is_read) in [("10m", true), ("1h", false)] {
+        let written = format!("{good}{rest}summed_before = \"{before}\"\n");
+        fs::write(build.path().join("fresh.toml"), written)?;
+        assert_eq!(read().is_ok(), is_read, "{before}");
+    }
     let leads = "[leads]\nover = 200000\n";
     fs::write(build.path().join("fresh.toml"), format!("{good}{leads}"))?;
     let read_leads = read()?.and_then(|rule| rule.leads);
@@ -977,6 +983,7 @@ fn the_settings_say_whose_reviews_end_a_conversation_and_how_many() -> Outcome {
 const REST: FreshRest = FreshRest {
     over: 100_000,
     cached: Duration::from_secs(3600),
+    summed_before: None,
 };
 
 /// Breaks: end a short conversation, a team lead's or one whose member writes a row it took; clear one that the cache still

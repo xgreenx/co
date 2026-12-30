@@ -159,6 +159,14 @@ by = "manager"
 switch = { file = "fresh.toml", key = "rest" }
 
 [[feature]]
+name = "a summary before the cache ends"
+does = "asks an idle chat how far its unfinished work and reviews are, shortly before the cache of its conversation ends"
+why = "a new company does not know yet what its long conversations cost"
+needs = "`[rest]`, then how long before the end it asks, less than `cached`"
+by = "manager"
+switch = { file = "fresh.toml", key = "rest.summed_before" }
+
+[[feature]]
 name = "an empty conversation for a lead"
 does = "begins an empty conversation for a team lead whose calls read more than a number of tokens, with a page of what goes on"
 why = "a new company has not measured what its leads' conversations cost"

@@ -702,6 +702,52 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
     Ok(())
 }
 
+/// Breaks: tell a new conversation that its member read the change before; print the summary to one that has the look still;
+/// or leave it out for one that has nothing else.
+#[test]
+fn a_new_conversation_gets_the_summary_and_the_whole_change() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    case.gh(&checkout.commit("a.txt", "two\n"), &base);
+    case.linked(NEW);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let heard = Heard {
+        case: &case,
+        transcript: case.tools.path().join("claude-peer.jsonl"),
+    };
+    heard.goes_on("{}")?;
+    heard.hears(&case.takes(&checkout.path()))?;
+    let review = format!("{NEW}#developer");
+    let writes = ["summary", &review, "--body-file", "-"];
+    let mut call = case.call("peer", &writes, &checkout.path());
+    let mut writing = call
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut text = writing.stdin.take().ok_or("no standard input")?;
+    text.write_all(b"The lock is read.\n")?;
+    drop(text);
+    let wrote = writing.wait_with_output()?;
+    let err = String::from_utf8_lossy(&wrote.stderr);
+    assert!(wrote.status.success(), "{err}");
+
+    let same = case.takes(&checkout.path());
+    assert!(same.contains("was printed to you before"), "{same}");
+    assert!(!same.contains("The lock is read."), "{same}");
+    let mut anew = case.call("peer", &["pr", "take", NEW], &checkout.path());
+    let anew = Ran::of(anew.env("CLAUDE_CODE_SESSION_ID", "claude-anew")).out;
+    assert!(anew.contains("How far it was, developer/review/"), "{anew}");
+    assert!(anew.contains(":\nThe lock is read.\n"), "{anew}");
+    assert!(anew.contains("-one\n+two"), "{anew}");
+    assert!(anew.contains("another conversation has it"), "{anew}");
+    Ok(())
+}
+
 /// Breaks: look for a compaction behind the last part alone, and the parts before it count as read.
 #[test]
 fn a_compaction_between_two_parts_ends_the_look() -> Result<(), Box<dyn Error>> {

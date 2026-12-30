@@ -7,6 +7,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    io,
     path::PathBuf,
 };
 
@@ -23,6 +24,7 @@ use co_core::{
 use co_session::{
     session::SessionId,
     transcript::Transcript,
+    turns::Begun,
 };
 use co_store::{
     action::{
@@ -45,6 +47,7 @@ use co_store::{
         StoreError,
     },
 };
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -170,6 +173,13 @@ impl Conversations {
             tracing::warn!(%error, conversation, "the transcript of a conversation was not found");
         });
         self.last_call_in(&found.ok()??)
+    }
+
+    /// What the conversation of that name began after `since`.
+    pub fn begun_after(&self, conversation: &str, since: Timestamp) -> io::Result<Begun> {
+        let id: SessionId = conversation.parse().map_err(io::Error::other)?;
+        let found = Transcript::of_session(&self.home.claude_projects(), &id)?;
+        found.map_or_else(|| Ok(Begun::default()), |found| found.begun_after(since))
     }
 
     fn last_call_in(&self, transcript: &Transcript) -> Option<LastCall> {

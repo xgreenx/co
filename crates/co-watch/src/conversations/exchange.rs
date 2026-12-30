@@ -533,6 +533,7 @@ impl<C: Chats> Exchange<C> {
             conversation: one.conversation.clone(),
             actions,
             begun,
+            given: vec![one.action.clone()],
         });
         let exchanged = [began, holds];
         self.store

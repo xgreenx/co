@@ -34,6 +34,9 @@ pub struct Holds {
     /// conversation held before.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub begun: bool,
+    /// Those of them that it is given now, though it may have known them before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub given: Vec<Action>,
 }
 
 /// A conversation that knows an action.
@@ -94,7 +97,9 @@ impl Holdings {
         let before = before.map(|one| one.since).unwrap_or_default();
         let new = (holds.at, self.lines);
         let since = holds.actions.iter().map(|action| {
-            let since = before.get(action).copied().unwrap_or(new);
+            let known = before.get(action).copied();
+            let known = known.filter(|_| !holds.given.contains(action));
+            let since = known.unwrap_or(new);
             (action.clone(), since)
         });
         let known = Known {

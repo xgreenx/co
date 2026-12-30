@@ -5,6 +5,7 @@ mod alerts;
 mod app_approvals;
 mod approved;
 mod authorless;
+mod cache_ends;
 mod callers_index;
 mod calls;
 mod checks;
@@ -128,6 +129,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["crowded"],
         start: |starting| starting.crowded(),
+    },
+    Timed {
+        names: &["cache-ends"],
+        start: |starting| starting.cache_ends(),
     },
     Timed {
         names: &["callers-index"],

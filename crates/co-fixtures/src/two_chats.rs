@@ -101,6 +101,7 @@ impl Chat {
             conversation: self.conversation.to_owned(),
             actions: vec![self.action()],
             begun: false,
+            given: Vec::new(),
         });
         let holds = holds.line().expect("a line");
         let hired = hired("2026-12-17T09:00:00+00:00", self.session, self.name, ROLE);

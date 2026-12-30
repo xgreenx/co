@@ -284,6 +284,7 @@ fn a_conversation_knows_what_its_newest_line_says() {
             conversation: conversation.to_owned(),
             actions: rows.iter().map(|row| action(row)).collect(),
             begun: false,
+            given: Vec::new(),
         })
     };
     let in_chat =
@@ -358,6 +359,7 @@ fn a_later_take_moves_nothing_that_was_known_before() {
             conversation: conversation.to_owned(),
             actions: rows.iter().map(|row| action(row)).collect(),
             begun: false,
+            given: Vec::new(),
         })
     };
     let log = [

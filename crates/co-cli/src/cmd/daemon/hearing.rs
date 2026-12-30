@@ -27,7 +27,9 @@ use co_core::{
     CompanySession,
     Home,
     MANAGER,
+    Presence,
     Refusal,
+    SessionRecord,
     SessionRecords,
     Sessions,
     SessionsError,
@@ -70,6 +72,7 @@ use co_session::{
 };
 use co_staff::wakes::Wakes;
 use co_watch::{
+    cacheends::Idling,
     ring::RingState,
     state::StateError,
 };
@@ -477,6 +480,23 @@ impl Present for StoreHearing {
     fn wakes(&self) -> Result<BTreeSet<String>, Refusal> {
         let state = RingState::read(&self.ringer)?;
         Ok(state.wakes.into_keys().map(String::from).collect())
+    }
+}
+
+impl Idling for StoreHearing {
+    fn idle(&self, sessions: &BTreeSet<&str>) -> Result<BTreeSet<String>, Refusal> {
+        let records = self.records.all()?;
+        let look = self.look();
+        let idles = |session: &str| {
+            let works = matches!(
+                records.presence(session, SessionRecord::alive, false),
+                Presence::Working | Presence::Stuck
+            );
+            let member = session.parse::<CompanySession>();
+            !works && member.is_ok_and(|member| !look.kept(&member))
+        };
+        let idle = sessions.iter().filter(|session| idles(session));
+        Ok(idle.map(|session| (*session).to_owned()).collect())
     }
 }
 
