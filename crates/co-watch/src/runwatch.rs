@@ -602,7 +602,7 @@ impl fmt::Display for Results {
 pub struct FailedPlace {
     /// Where it is and what is wrong there; the name alone of a test whose place the log lacks.
     pub line: String,
-    /// The lines under it that say more, such as the two sides of a comparison: [`BELOW`] at most, then `…` where more follow.
+    /// The lines under it that say more, such as the two sides of a comparison: [`BELOW`] at most, then how many more follow.
     pub below: Vec<String>,
 }
 
@@ -616,8 +616,9 @@ impl FailedPlace {
             .take(BELOW)
             .map(|line| JobLog::short(line.trim_end().to_owned()))
             .collect();
-        if says.next().is_some() {
-            kept.push("…".to_owned());
+        let cut = says.count();
+        if cut > 0 {
+            kept.push(format!("… and {cut} more"));
         }
         FailedPlace {
             line: JobLog::short(line),

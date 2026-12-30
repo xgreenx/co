@@ -46,6 +46,7 @@ use co_watch::{
         Tell,
     },
     runwatch::{
+        FailedPlace,
         FailedRun,
         Failure,
         JobLog,
@@ -1010,7 +1011,7 @@ mod held {
             "more\n".repeat(9)
         );
         let mut below = vec!["more"; 8];
-        below.push("…");
+        below.push("… and 1 more");
         assert_eq!(
             JobLog(&long).places(&Runners::default()),
             [failed_at("a.rs:1:1 a: why", &below)]

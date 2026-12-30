@@ -90,8 +90,8 @@ impl RunEnd<'_> {
         }
     }
 
-    /// Each place that failed, on a line of its own with what stands under it, then what the compiler offers to rewrite; nothing where its output does
-    /// not read.
+    /// Each place that failed, on a line of its own, the first [`WHOLE`] with what stands under them, then what the compiler
+    /// offers to rewrite; nothing where its output does not read.
     pub fn failed(&self) -> String {
         let id = self.seen.entry.id;
         match self.runs.output(id) {
@@ -122,6 +122,14 @@ impl RunEnd<'_> {
         }
         if places.len() > PLACES {
             let _ = write!(said, "\n  - and {} more", places.len() - PLACES);
+        }
+        let named = places.iter().take(PLACES).skip(WHOLE);
+        let bare = named.filter(|place| !place.below.is_empty()).count();
+        if bare > 0 {
+            let _ = write!(
+                said,
+                "\n  - the lines under {bare} of them stand in its output alone"
+            );
         }
         match self.runs.mends(id) {
             Ok(Some(mends)) => {

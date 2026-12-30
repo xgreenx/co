@@ -606,7 +606,8 @@ fn a_member_hears_once_that_its_run_keeps_the_short_lane() {
             .expect("its file");
         let text = format!(
             "**Run 1 may hang:** it has had the short lane for {minutes} minutes, and 1 run waits behind it. Look at its \
-             output, and end it if it hangs: `co run out 1 --because …`."
+             output, {}, and end it if it hangs: `co run out 1 --because …`.",
+            case.runs.log(1).display()
         );
         let expected = if told {
             vec![("local_ada".to_owned(), text)]
@@ -1148,7 +1149,8 @@ fn a_failed_run_tells_what_stands_under_its_first_places() {
     let first = "\n  - a.rs:1:1 t1: unlike\n      left: 1\n     right: 0\n  - a.rs:2:1 t2: unlike\n";
     assert!(text.contains(first), "{text}");
     assert!(text.contains("\n      left: 5\n"), "{text}");
-    assert!(text.ends_with("\n  - a.rs:6:1 t6: unlike"), "{text}");
+    let last = "\n  - a.rs:6:1 t6: unlike\n  - the lines under 1 of them stand in its output alone";
+    assert!(text.ends_with(last), "{text}");
 }
 
 /// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; tell it of a run

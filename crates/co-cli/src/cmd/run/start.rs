@@ -244,9 +244,7 @@ impl CliCommand for StartCommand {
         let added = add.run(&Queue::of(&ctx.company)?)?;
         let (said, code) = match &added {
             Added::Queued(..) if stand_in => (
-                format!(
-                    "{added}{name}: no result yet: the run is in the queue, and a message tells its end\n"
-                ),
+                format!("{added}{name}: no result yet\n"),
                 ExitCode::from(QUEUED),
             ),
             // GitHub's jobs give the result that the script waits for.
