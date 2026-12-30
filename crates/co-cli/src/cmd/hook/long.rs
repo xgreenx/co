@@ -18,7 +18,10 @@ use serde::{
     Deserialize,
     Serialize,
 };
-use serde_json::Value;
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 
 use crate::cmd::hook::{
     call::ToolInput,
@@ -65,14 +68,28 @@ impl Whole {
     }
 }
 
-/// What a command answered. Whoever replaces it gives each field back, also one that a later Claude Code adds: it takes
-/// no answer of another shape.
+/// The field of an answer that holds what the command printed.
+const PRINTED: &str = "stdout";
+/// The field that names the file where Claude Code wrote the output itself.
+const WRITTEN: &str = "persistedOutputPath";
+
+/// What a command answered, each field as it came. Whoever replaces it gives all of them back, also one that a later Claude
+/// Code adds: it takes no answer of another shape.
 #[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Answered {
-    /// What it printed.
-    stdout: String,
-    #[serde(flatten)]
-    others: BTreeMap<String, Value>,
+#[serde(transparent)]
+pub(crate) struct Answered(BTreeMap<String, Box<RawValue>>);
+
+impl Answered {
+    /// What the command printed.
+    fn printed(&self) -> Option<String> {
+        serde_json::from_str(self.0.get(PRINTED)?.get()).ok()
+    }
+
+    /// The same answer of a command that printed `text`.
+    fn printing(mut self, text: &str) -> Option<Answered> {
+        self.0.insert(PRINTED.to_owned(), to_raw_value(text).ok()?);
+        Some(self)
+    }
 }
 
 /// Claude Code's PostToolUse input, the fields that a long output needs.
@@ -124,11 +141,8 @@ impl Long {
         if text.len() <= Printed::LEAST {
             return None;
         }
-        let mut input: LongInput = serde_json::from_str(text).ok()?;
-        let is_told = input
-            .tool_response
-            .others
-            .contains_key("persistedOutputPath");
+        let input: LongInput = serde_json::from_str(text).ok()?;
+        let is_told = input.tool_response.0.contains_key(WRITTEN);
         if input.tool_name != "Bash"
             || input.hook_event_name != Event::PostToolUse
             || is_told
@@ -136,18 +150,17 @@ impl Long {
             return None;
         }
         let file = input.file()?;
-        let output = &input.tool_response.stdout;
-        let whole = input.starts_co().then(|| Whole::first(output)).flatten();
-        let cut = Long::cut(output, whole, &file)?;
+        let output = input.tool_response.printed()?;
+        let whole = input.starts_co().then(|| Whole::first(&output)).flatten();
+        let cut = Long::cut(&output, whole, &file)?;
         let written = Kept(&file).replace(output.as_bytes());
         written
             .inspect_err(|error| {
                 tracing::warn!(file = %file.display(), %error, "co hook post: a long output has no file, so it stands whole");
             })
             .ok()?;
-        input.tool_response.stdout = cut;
         Some(Long {
-            answered: input.tool_response,
+            answered: input.tool_response.printing(&cut)?,
             file,
         })
     }
