@@ -69,8 +69,19 @@ use co_messages::{
         Staff,
         Standing,
     },
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        room::Room,
+    },
     msg::{
         awaited::Blockers as _,
+        runs::{
+            Runs,
+            Sitting,
+        },
         traffic::Works as _,
     },
     queue::Owing,
@@ -726,6 +737,39 @@ fn an_action_is_run_by_the_chat_that_has_its_conversation_open() {
     assert_eq!(runs(), [held, review.clone()]);
     logs.began("local_dev", "two");
     assert_eq!(runs(), [review], "its chat runs another conversation");
+}
+
+/// Break: tell the room once it is open, and an answer in between knows of nobody.
+#[test]
+fn a_room_opens_knowing_who_runs_what() {
+    struct NoSeats;
+    impl Sitting for NoSeats {
+        fn sits(&self) -> Option<Vec<Sits>> {
+            Some(Vec::new())
+        }
+    }
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_dev", "dev");
+    logs.plans(&[("Held", TAKEN)]);
+    logs.take("T-0001", "Held", "o/held");
+    let room = Arc::new(Room::opening());
+    let history = History {
+        log: Vec::new(),
+        tasks: "0".repeat(40),
+    };
+    let folder = logs.root.with_file_name("messages");
+    let at = AT.parse().expect("a moment");
+    let mailroom = Mailroom::start(&folder, &history, at).expect("a mailroom");
+    Runs {
+        room: Arc::clone(&room),
+        staff: Arc::new(logs.kept()),
+        seats: Arc::new(NoSeats),
+        turn: Arc::default(),
+    }
+    .open(mailroom);
+    let held = HELD.parse().expect("an action");
+    assert!(room.read(|mailroom| mailroom.is_run_by(&held, "local_dev")));
 }
 
 /// Breaks: read the free role as it is written, and who takes the row runs another key; or refuse a row that is meant for a

@@ -2071,8 +2071,7 @@ fn a_quiet_session_on_older_settings_asks_again_after_ten_minutes()
     };
     let cursor = Home::at(lab.home.path()).cache("co/post").join("5f1c-a7");
     let compared = || -> Result<String, Box<dyn Error>> {
-        let text = fs::read_to_string(&cursor)
-            .map_err(|error| format!("{}: {error}", cursor.display()))?;
+        let text = fs::read_to_string(&cursor)?;
         let (_, rest) = text.split_once(r#""compared":""#).ok_or("a time")?;
         Ok(rest.split_once('"').ok_or("its end")?.0.to_owned())
     };
@@ -2085,13 +2084,6 @@ fn a_quiet_session_on_older_settings_asks_again_after_ten_minutes()
 
     let serving = lab.serving_by_home();
     assert_eq!(call(), "");
-    // The hook keeps where it stands once the daemon knows who runs what, which nothing tells a test.
-    let known = Instant::now() + Duration::from_secs(30);
-    while !cursor.exists() {
-        assert!(Instant::now() < known, "no {}", cursor.display());
-        thread::sleep(Duration::from_millis(100));
-        assert_eq!(call(), "");
-    }
     serving.crash();
     ages()?;
     let aged = compared()?;
