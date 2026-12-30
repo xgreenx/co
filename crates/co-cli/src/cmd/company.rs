@@ -544,11 +544,23 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Tells each other team lead of `task` in a notice who joined it by `assignment`. The member reads what the task is with
-    /// the row they take. The assignment has landed, so a message that fails is only said.
-    fn joined(&mut self, task: &Task, assignment: &Assignment<'_>) {
-        let Assignment { member, name, .. } = *assignment;
+    /// Briefs the lead who joined `task` by `assignment` with an ask, and tells each other team lead of the task in a notice. A
+    /// worker reads what the task is with the row that they take. The assignment has landed, so a message that fails is only said.
+    fn joined(&mut self, co: &Company<'_>, task: &Task, assignment: &Assignment<'_>) {
+        let Assignment {
+            task_id,
+            member,
+            name,
+            ..
+        } = *assignment;
         let role = task.members.get(member).map_or("", String::as_str);
+        if [MANAGER, TEAM_LEAD].contains(&role) {
+            let briefed = co
+                .brief(task_id, member, None)
+                .map_err(Refusal::from)
+                .and_then(|brief| self.tell(member, brief.text, brief.kind));
+            Post::landed(briefed, format!("the brief to {member} on {}", task.id));
+        }
         for lead in task.team_leads().filter(|lead| *lead != member) {
             let text = format!("{name} joined {} as {}.", task.id, called(role));
             Post::landed(
