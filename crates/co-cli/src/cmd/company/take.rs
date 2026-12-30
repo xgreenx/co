@@ -50,7 +50,10 @@ use co_review::{
 };
 use co_store::{
     Row,
-    action::Action,
+    action::{
+        Action,
+        NamedAction,
+    },
     called::{
         self,
         called,
@@ -272,6 +275,8 @@ impl Command for TakeArgs {
             if let Some(summary) = SummaryOf::of(task, &row) {
                 out.print(format_args!("Its summary, {summary}\n"))?;
             }
+            // Those that nobody read come with the next hook.
+            out.print(place.owed_at(&NamedAction::Row(row.clone()))?)?;
             for agreed in co.agreed(task, &row.row)? {
                 if !now.contains(&agreed.said.answered.point) {
                     out.print(format_args!("- {agreed}\n"))?;

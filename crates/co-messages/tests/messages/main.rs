@@ -1,6 +1,7 @@
 //! co-messages' suite: the message log and what the daemon's mailroom folds from it, each route as it is served, and
 //! the daemon's socket, driven through the crate's public types.
 
+mod actions;
 mod answer;
 mod button;
 mod button_list;

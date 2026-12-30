@@ -45,7 +45,7 @@ impl Duty for Acted {
     }
 
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, NoticeError> {
-        self.sends.take_acted(&self.staff)?;
+        self.sends.take_acted(&*self.staff)?;
         Ok(Vec::new())
     }
 }

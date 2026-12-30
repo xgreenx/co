@@ -202,6 +202,7 @@ impl Log {
                 offer: rng.random_bool(0.1),
                 wake: [None, Some(Wake::Now), Some(Wake::Ride)][rng.random_range(0..3)],
                 about: None,
+                from: None,
                 teller: None,
             }));
         }
@@ -364,19 +365,23 @@ fn a_mailroom_folds_each_inbox_as_the_whole_log_from_its_start_through_its_appen
         }
         let reopened = played.reopened();
         for member in MEMBERS.into_iter().chain([WATCHER]) {
-            let [appended, reopened] = [&played.room, &reopened]
-                .map(|room| room.read(|m| m.inbox(member).clone()));
             let case = format!(
                 "{member}, seed {seed}, history of {}, {settled:?} settled",
                 played.cut
             );
-            // A settle adds the watcher's word to who parked until it.
-            let logged = appended
-                .unread()
-                .filter(|sent| plain.sent.iter().any(|m| m.id == sent.id));
-            assert_eq!(ids(logged), plain.unread(member), "unread, {case}");
-            assert_eq!(ids(appended.queue()), queues.queue(member), "queue, {case}");
-            assert_eq!(appended, reopened, "reopened, {case}");
+            played.room.read(|room| {
+                let appended = room.inbox(member);
+                // A settle adds the watcher's word to who parked until it.
+                let logged = appended
+                    .unread()
+                    .filter(|sent| plain.sent.iter().any(|m| m.id == sent.id));
+                assert_eq!(ids(logged), plain.unread(member), "unread, {case}");
+                assert_eq!(ids(appended.queue()), queues.queue(member), "queue, {case}");
+            });
+            let same = played.room.read(|room| {
+                reopened.read(|again| room.inbox(member) == again.inbox(member))
+            });
+            assert!(same, "reopened, {case}");
         }
     }
 }

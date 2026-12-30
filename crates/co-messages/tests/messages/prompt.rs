@@ -71,6 +71,7 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
         record::{
             Record,
@@ -185,6 +186,7 @@ fn sent(n: u32, sender: &str, ago: Duration, text: &str) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     }
 }
@@ -398,8 +400,15 @@ impl Desk {
             Mailroom::start(&folder.path().join("messages"), &history, At::exact(now()))
                 .unwrap_or_else(|e| panic!("{e}"));
         let deliveries = Arc::new(Desk::deliveries(&folder));
+        let room = Room::of(mailroom);
+        let staff = LogEnd {
+            file: folder.path().join("staff/events.jsonl"),
+            end: 0,
+        };
+        // Nobody works on an action.
+        room.run(Runners::default(), Some(staff));
         Desk {
-            room: Arc::new(Room::of(mailroom)),
+            room: Arc::new(room),
             deliveries,
             begun: Arc::default(),
             stamps: Arc::new(Stamps::of(folder.path().join("settings.json"))),

@@ -203,6 +203,7 @@ impl Desk {
             follows: None,
             offer: false,
             wake: None,
+            from: None,
             teller: None,
         };
         changed(&mut sent);

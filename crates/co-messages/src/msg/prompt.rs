@@ -213,7 +213,7 @@ impl Prompting {
         let (locked, unread, mut posted) = self.room.read(|mailroom| {
             let locked = Instant::now();
             self.begun
-                .mark(mailroom.inbox(member.as_str()), member, &ask.requests);
+                .mark(&mailroom.inbox(member.as_str()), member, &ask.requests);
             let unread: Vec<Sent> = mailroom
                 .inbox(member.as_str())
                 .unread()
@@ -224,10 +224,12 @@ impl Prompting {
                 .collect();
             let posted = Posted {
                 shown: Shown::default(),
-                pending: !held.marks.is_empty(),
+                // Until it is known who runs what, mail at an action may be this member's.
+                pending: !held.marks.is_empty() || mailroom.runs_as_of().is_none(),
                 log: mailroom.file().to_owned(),
                 end: mailroom.end(),
                 decisions,
+                staff: mailroom.runs_as_of().cloned(),
             };
             (locked, unread, posted)
         });
