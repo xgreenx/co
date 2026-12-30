@@ -482,18 +482,27 @@ impl Holding for Task {
     }
 }
 
+/// An action that a member has.
+struct Has {
+    action: Action,
+    /// The member's.
+    session: String,
+    /// Whether its chat has yet to go to the conversation that it goes on in with it.
+    ahead: bool,
+}
+
 /// The requests of a task as they tell of its work.
 trait Building {
     /// Notes each open request of `task`, called `id`, as of the first row's work that it is for, where `has` holds that.
-    fn builds_all(&mut self, task: &Task, id: &TaskId, has: &[(Action, String)]);
+    fn builds_all(&mut self, task: &Task, id: &TaskId, has: &[Has]);
 }
 
 impl Building for Runners {
-    fn builds_all(&mut self, task: &Task, id: &TaskId, has: &[(Action, String)]) {
+    fn builds_all(&mut self, task: &Task, id: &TaskId, has: &[Has]) {
         for (change, _) in task.unsettled_links() {
             let row = task.rows_of(change, Of::Any).first();
             let is_its = |work: &&Action| matches!(&work.act, Act::Work(of) if of.task == *id && Some(&of.row) == row);
-            let Some(work) = has.iter().map(|(work, _)| work).find(is_its) else {
+            let Some(work) = has.iter().map(|one| &one.action).find(is_its) else {
                 continue;
             };
             for name in task.names_of(change) {
@@ -595,9 +604,7 @@ impl KeptStaff {
         let open = self.open_tasks()?;
         let mut endings = Endings::of(&self.store);
         let mut runners = Runners::default();
-        let mut has: Vec<(Action, String)> = Vec::new();
-        // What a chat has yet to go to, by its place and the session.
-        let mut ahead: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut has: Vec<Has> = Vec::new();
         for task in open.iter().filter(|task| !task.row_takes.is_empty()) {
             let Ok(id) = task.id.parse::<TaskId>() else {
                 continue;
@@ -611,17 +618,23 @@ impl KeptStaff {
                     };
                     let work = task.work_on(planned, row, &roster);
                     let running = roster.running.get(&taker.session);
-                    if running.is_some_and(|now| task.leaves_for(planned.id(), now)) {
-                        ahead.insert((work.place(), taker.session.clone()));
-                    }
-                    has.push((work, taker.session.clone()));
+                    has.push(Has {
+                        action: work,
+                        session: taker.session.clone(),
+                        ahead: running
+                            .is_some_and(|now| task.leaves_for(planned.id(), now)),
+                    });
                 }
             }
             runners.builds_all(task, &id, &has);
         }
         for (look, by) in self.later_looks()? {
             match roster.member(&by) {
-                Some(member) => has.push((look, member.session.clone())),
+                Some(member) => has.push(Has {
+                    action: look,
+                    session: member.session.clone(),
+                    ahead: false,
+                }),
                 None => runners.opens(&look),
             }
         }
@@ -633,19 +646,27 @@ impl KeptStaff {
                     judges.remove(name);
                 });
                 match &seat.session {
-                    Some(session) => {
-                        if seat.ahead {
-                            ahead.insert((seat.action.place(), session.clone()));
-                        }
-                        has.push((seat.action.clone(), session.clone()));
-                    }
+                    Some(session) => has.push(Has {
+                        action: seat.action.clone(),
+                        session: session.clone(),
+                        ahead: seat.ahead,
+                    }),
                     None => names.iter().for_each(|name| runners.opens(name)),
                 }
             }
-            has.extend(judges);
+            has.extend(judges.into_iter().map(|(action, session)| Has {
+                action,
+                session,
+                ahead: false,
+            }));
         }
         let known = Known::of(&roster);
-        for (action, session) in has {
+        for one in has {
+            let Has {
+                action,
+                session,
+                ahead,
+            } = one;
             if !directory.leads_work(&session) {
                 runners.has(action.clone(), session.clone());
             }
@@ -653,10 +674,9 @@ impl KeptStaff {
             // A lead takes no message at a review, and reads what waited at a row before its take.
             let reads =
                 matches!(action.act, Act::Work(_)) || !directory.leads_work(&session);
-            let is_ahead = ahead.contains(&(action.place(), session.clone()));
             // No take of a lead's is written down as given.
             let is_open = directory.leads_work(&session)
-                || (!is_ahead && known.is_open(&names, &session));
+                || (!ahead && known.is_open(&names, &session));
             if reads && is_open {
                 for name in names {
                     runners.runs(name, session.clone());
