@@ -17,7 +17,6 @@ use co_core::{
         StoreId,
     },
 };
-use co_github::Gh;
 use co_messages::{
     answer::Identify,
     messages::room::Room,
@@ -58,7 +57,7 @@ use co_watch::{
         HeldAction,
         Which,
     },
-    crowded::OpenPulls,
+    crowded::OfBranch,
     duty::news::Bell,
 };
 use serde_json::value::RawValue;
@@ -93,7 +92,7 @@ pub struct Freshness {
     /// Rings when a chat's next piece begins whose conversation is exchanged.
     pub next: Bell,
     /// The open requests, which tell what a branch is for.
-    pub pulls: Arc<OpenPulls<Gh>>,
+    pub pulls: Arc<dyn OfBranch>,
 }
 
 impl Freshness {

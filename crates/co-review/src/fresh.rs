@@ -650,7 +650,8 @@ impl FreshStart<'_> {
         Some(self.roster.known_to(session, self.running(session)?))
     }
 
-    /// Whether the chat of `member`, whose conversations are exchanged, runs one that was given none of `rows`.
+    /// Whether the chat of `member`, whose conversations [are exchanged](FreshStart::is_exchanged), runs one that was given none
+    /// of `rows`.
     pub(crate) fn is_strange_to(
         &self,
         member: &Member,
@@ -661,7 +662,7 @@ impl FreshStart<'_> {
         let given = running.map(|running| self.roster.known_to(session, running));
         let is_one =
             |action: &Action| matches!(&action.act, Act::Work(row) if rows.contains(row));
-        self.is_exchanged(member) && !given.unwrap_or_default().iter().any(is_one)
+        !given.unwrap_or_default().iter().any(is_one)
     }
 
     /// The conversation that `member`, who did what `worked` tells in it, leaves as it takes `row` again, which it has still. None

@@ -199,8 +199,26 @@ impl<G: GitHub> OpenPulls<G> {
         Ok(pulls)
     }
 
+    /// Those of `open` that their authors made drafts again, each once.
+    fn made_drafts<'o>(&self, open: &'o [OpenPull]) -> Vec<&'o OpenPull> {
+        let mut aside = self.aside.lock().whole();
+        let drafts = open.iter().filter(|one| aside.remove(&one.pr) && one.draft);
+        drafts.collect()
+    }
+}
+
+/// Tells which open request a branch has.
+pub trait OfBranch: Send + Sync {
     /// The open request of `branch` in `repo` at `now`, that of a fork aside; none where it has none.
-    pub fn on_branch(
+    fn on_branch(
+        &self,
+        of: (&Repo, &str),
+        now: Timestamp,
+    ) -> Result<Option<PullRequestRef>, GitHubError>;
+}
+
+impl<G: GitHub + Send + Sync> OfBranch for OpenPulls<G> {
+    fn on_branch(
         &self,
         (repo, branch): (&Repo, &str),
         now: Timestamp,
@@ -210,13 +228,6 @@ impl<G: GitHub> OpenPulls<G> {
         Ok(own
             .find(|one| one.branch == branch)
             .map(|one| one.pr.clone()))
-    }
-
-    /// Those of `open` that their authors made drafts again, each once.
-    fn made_drafts<'o>(&self, open: &'o [OpenPull]) -> Vec<&'o OpenPull> {
-        let mut aside = self.aside.lock().whole();
-        let drafts = open.iter().filter(|one| aside.remove(&one.pr) && one.draft);
-        drafts.collect()
     }
 }
 

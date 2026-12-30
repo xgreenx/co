@@ -104,14 +104,14 @@ impl ActOn {
     }
 
     /// The rows `named` of `task`, each by the first word of its name.
-    pub fn rows<'a>(
+    pub fn rows(
         mut self,
         task: &TaskId,
-        named: impl IntoIterator<Item = &'a String>,
+        named: impl IntoIterator<Item = impl AsRef<str>>,
     ) -> ActOn {
         let rows = named.into_iter().map(|name| Subtask {
             task: task.clone(),
-            row: Row::id_of(name.split_whitespace().next().unwrap_or_default())
+            row: Row::id_of(name.as_ref().split_whitespace().next().unwrap_or_default())
                 .to_owned(),
         });
         self.rows.extend(rows);
@@ -211,8 +211,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .flat_map(|change| tasks.iter().map(move |task| (change, task)))
             {
                 let names = task.names_of(change);
-                let is_review = |action: &Action| action.reviews(&names).is_some();
-                if on.does == Does::Judges && given.iter().any(is_review) {
+                // The word on a decision about a change is a verdict on it too.
+                let judges = |action: &Action| match &action.act {
+                    Act::Review { change, .. } | Act::Cover(change) => {
+                        names.contains(change)
+                    }
+                    _ => false,
+                };
+                if on.does == Does::Judges && given.iter().any(judges) {
                     return Ok(None);
                 }
                 wrote |=

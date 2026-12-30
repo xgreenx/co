@@ -487,6 +487,45 @@ fn an_author_hands_no_work_in_from_its_review() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Break: ask only for the rows that a command names, and one that names none links its change to a row of another chat.
+#[test]
+fn an_act_that_finds_its_row_itself_is_refused_in_another_chat()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    case.tells_of_a_draft()?;
+    let plan =
+        "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    *case.strange.lock().expect("the row") = Some("A".to_owned());
+    let checkout = Checkout::on("main");
+    checkout.commit("a.txt", "one\n");
+    let at = checkout.path();
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    at.holds_origins("main", "main");
+    let head = checkout.commit("b.txt", "two\n");
+    case.gh(&head, &"b".repeat(40));
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n")?;
+    let said = said.display().to_string();
+    for words in [
+        &["pr", "link", &case.task, NEW][..],
+        &["change", "open", &case.task, "--body-file", &said],
+        &["pr", "hand", NEW],
+    ] {
+        let before = case.task();
+        let ran = case.co("developer", words, &at);
+        assert_eq!(ran.code, Some(1), "{words:?}: {}", ran.out);
+        let take = format!("`co take {} A`", case.task);
+        assert!(ran.err.contains(&take), "{words:?}: {}", ran.err);
+        let after = case.task();
+        assert_eq!(after.prs, before.prs, "{words:?}");
+    }
+    Ok(())
+}
+
 /// Breaks: name the gaps of the form alone, and what else keeps the request back only once they are filled in; or write to
 /// GitHub before a row that another member brought says how to see it live.
 #[test]

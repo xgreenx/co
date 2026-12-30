@@ -37,6 +37,7 @@ use co_core::{
     ChangeName,
     Home,
     Pid,
+    PrRow,
     Refusal,
     SessionRecord,
     StaffLimits,
@@ -51,15 +52,18 @@ use co_core::{
     },
 };
 use co_fixtures::{
+    github::FakeGitHub,
     store::git,
     tasks::{
         TaskFolder,
         URL,
+        linked,
         pull,
         session,
         takes,
     },
 };
+use co_github::OpenPull;
 use co_ledger::times::Waits;
 use co_messages::{
     answer::Identify,
@@ -82,6 +86,7 @@ use co_review::{
     },
     own_piece::{
         ActOn,
+        Piece,
         Strange,
         StrangeRoute,
     },
@@ -150,6 +155,8 @@ pub(crate) struct Case {
     pub(crate) room: Arc<Room>,
     pub(crate) staff: Arc<KeptStaff>,
     pub(crate) board: CallBoard,
+    /// The requests that GitHub shows open.
+    open: Vec<OpenPull>,
 }
 
 impl Case {
@@ -198,6 +205,7 @@ impl Case {
             home,
             task,
             daemon,
+            open: Vec::new(),
         };
         case.logs(Change::Hired {
             at: BEGAN.parse()?,
@@ -276,6 +284,11 @@ impl Case {
 
     /// What the daemon answers the member's `ask`.
     fn asks<R: Route>(&self, ask: &R::Ask) -> Outcome<R::Answer> {
+        let mut github = FakeGitHub::default();
+        for open in &self.open {
+            let of = github.open_in.entry(open.pr.repo.to_string()).or_default();
+            of.push(open.clone());
+        }
         let freshness = Freshness {
             looks: self.looks(),
             room: Arc::clone(&self.room),
@@ -286,7 +299,7 @@ impl Case {
             board: self.board.clone(),
             processes: self.chats().processes,
             next: Bell::hung().0,
-            pulls: Arc::new(OpenPulls::of(self.daemon.github())),
+            pulls: Arc::new(OpenPulls::of(Arc::new(github))),
         };
         match freshness.handle(&CALLER, R::NAME, &to_raw_value(ask)?) {
             Reply::Answer(answer) => Ok(serde_json::from_str(answer.get())?),
@@ -514,6 +527,62 @@ fn an_act_of_another_row_is_refused_only_where_its_take_moves_the_chat() -> Outc
         empty: true,
     }))?;
     assert_eq!(case.strange("Wire")?, None, "asked from one that it left");
+    Ok(())
+}
+
+/// Breaks: leave the branch unread, and a push of another row goes out; take a fork's branch of the same name for the
+/// repository's own; or look for no seat, and a verdict is given over the memory of a row.
+#[test]
+fn a_branch_and_a_verdict_are_of_the_piece_of_their_request() -> Outcome {
+    let mut case = Case::open()?;
+    case.has_two_rows()?;
+    case.records(process::id(), (DEV, RUNS), "busy")?;
+    let wire = "https://github.com/acme/shop/pull/12";
+    let row = PrRow {
+        url: pull(wire).into(),
+        row: "Wire".to_owned(),
+        beside: Vec::new(),
+    };
+    for body in [linked(wire), row.into()] {
+        case.folder.append(&case.task, &session(DEV), body, None)?;
+    }
+    let repo = pull(wire).repo;
+    let on = ActOn {
+        branches: vec![(repo, "wire".to_owned())],
+        ..ActOn::work()
+    };
+    let open = |fork: bool| OpenPull {
+        pr: pull(wire),
+        title: "Wire".to_owned(),
+        body: String::new(),
+        draft: true,
+        opened: jiff::Timestamp::now().into(),
+        branch: "wire".to_owned(),
+        base: "main".to_owned(),
+        fork,
+        ours: false,
+        lines: 1,
+        files: Vec::new(),
+        commits: Vec::new(),
+    };
+    for (requests, is_strange) in [
+        (Vec::new(), false),
+        (vec![open(true)], false),
+        (vec![open(false)], true),
+    ] {
+        case.open = requests;
+        let strange = case.asks::<StrangeRoute>(&on)?;
+        let to = strange.map(|strange| strange.to);
+        let wire = format!("{}/Wire", case.task).parse()?;
+        assert_eq!(to, is_strange.then_some(Piece::Row(wire)));
+    }
+
+    let judges = ActOn::judges(pull(URL).into());
+    assert_eq!(case.asks::<StrangeRoute>(&judges)?, None, "it has no seat");
+    case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
+    let strange = case.asks::<StrangeRoute>(&judges)?;
+    let to = strange.map(|strange| strange.to);
+    assert_eq!(to, Some(Piece::Review(pull(URL).into())));
     Ok(())
 }
 

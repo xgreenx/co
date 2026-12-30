@@ -46,6 +46,7 @@ use co_review::{
         LookWords,
         OneLine,
     },
+    pr_row::OpenRow,
 };
 
 use super::Post;
@@ -298,6 +299,9 @@ impl Command for LinkArgs {
             Some(_) => rows,
             None => co.rows_answered(&id, Some(&url.name()), rows, &points)?,
         };
+        if row.is_empty() {
+            place.in_chat_of((&id, rows.iter().map(OpenRow::id)), Some(url.name()))?;
+        }
         let linking = co.may_link(id.as_str(), &url)?;
         if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {
             post.out

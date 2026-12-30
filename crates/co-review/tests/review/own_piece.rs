@@ -146,6 +146,20 @@ fn a_verdict_comes_from_the_review_and_the_author_s_from_the_work_too() -> Outco
     Ok(())
 }
 
+/// Break: go by the reviews alone, and a word on a decision about a change, given in the conversation that was made for it, is
+/// sent to a review.
+#[test]
+fn a_word_on_a_decision_is_given_where_it_was_asked() -> Outcome {
+    let (desk, _build) = at_work("\"all\"")?;
+    desk.gives_actions("dev-row", vec!["developer/cover/acme/shop#21".parse()?])?;
+    let judges = |url: &str| ActOn::judges(pull(url).into());
+    assert_eq!(desk.strange(&judges(OTHERS), OTHERS)?, None);
+    let other = "https://github.com/acme/shop/pull/22";
+    let review = Piece::Review(pull(other).into());
+    assert_eq!(desk.strange(&judges(other), other)?, Some(review));
+    Ok(())
+}
+
 /// Break: refuse an act in a chat that no take moves.
 #[test]
 fn a_chat_that_nobody_exchanges_does_all_its_member_has() -> Outcome {

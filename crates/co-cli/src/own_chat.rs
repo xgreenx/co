@@ -2,7 +2,6 @@
 //! from it.
 
 use std::{
-    fs,
     io::{
         self,
         Write as _,
@@ -11,8 +10,10 @@ use std::{
 };
 
 use co_core::{
+    ChangeName,
     GitDir,
     Refusal,
+    TaskId,
     daemon::ask,
 };
 use co_review::own_piece::{
@@ -24,35 +25,54 @@ use crate::{
     Company,
     cmd::{
         hook::longrun::KeepsChat,
-        msg::ANSWER,
+        msg::{
+            ANSWER,
+            Desk,
+        },
     },
 };
 
 impl Company<'_> {
-    /// What a member reads who edits a file of `clone` whose branch is of another piece than its chat works on; none else, and
-    /// where that is not known.
+    /// What a member reads who edits a file of `clone` whose `branch` is of another piece than its chat works on; none else. An
+    /// error where the daemon does not say it in time, one that starts anew among them.
     pub(crate) fn edits_strange(
         &self,
-        clone: &GitDir,
+        (clone, branch): (&GitDir, &str),
         within: Duration,
-    ) -> Option<String> {
-        let head = fs::read_to_string(clone.own().join("HEAD")).ok()?;
-        let branch = head.trim_end().strip_prefix("ref: refs/heads/")?;
+    ) -> Result<Option<String>, Refusal> {
+        let Some(repo) = clone.github_origin() else {
+            return Ok(None);
+        };
         let on = ActOn {
-            branches: vec![(clone.github_origin()?, branch.to_owned())],
+            branches: vec![(repo, branch.to_owned())],
             ..ActOn::work()
         };
-        let told = self
-            .daemon()
-            .and_then(|daemon| Ok(ask::<StrangeRoute>(daemon, &on, within)?));
-        let told = told.inspect_err(|error| {
-            tracing::debug!(%error, "whether an edit is of the piece that the chat works on is not known");
-        });
-        let strange = told.ok()??;
-        Some(format!(
-            "You edit {}, whose branch is {branch}: {strange}",
-            clone.checkout().display()
-        ))
+        let desk = Desk::of(self.env(), self.build())?;
+        let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
+        let strange = ask::<StrangeRoute>(&daemon, &on, within)?;
+        Ok(strange.map(|strange| {
+            format!(
+                "You edit {}, whose branch is {branch}: {strange}",
+                clone.checkout().display()
+            )
+        }))
+    }
+
+    /// Refuses the link of `change` to `rows` of a task, which its command found itself where nobody named one, as
+    /// [`Company::in_its_chat`] does.
+    pub(crate) fn in_chat_of<'r>(
+        &self,
+        (task, rows): (&TaskId, impl Iterator<Item = &'r str>),
+        change: Option<ChangeName>,
+    ) -> Result<(), Refusal> {
+        let on = ActOn::work().rows(task, rows);
+        if on.rows.is_empty() {
+            return Ok(());
+        }
+        self.in_its_chat(&ActOn {
+            changes: change.into_iter().collect(),
+            ..on
+        })
     }
 
     /// Refuses an act `on` that where it is of another piece than the caller's chat works on. One whose chat can't be moved goes

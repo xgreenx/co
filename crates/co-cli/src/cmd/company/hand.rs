@@ -315,6 +315,10 @@ impl Command for HandArgs {
             Err(broken) => return Err(broken.into()),
         };
         let (task, rows) = self.rows(&co, old.as_ref())?;
+        if self.row.is_empty() {
+            let own = rows.iter().map(String::as_str);
+            place.in_chat_of((&task, own), Some(url.clone().into()))?;
+        }
 
         let head = &opened.read.head_sha;
         // What they refuse holds the request a draft at the last step all the same.

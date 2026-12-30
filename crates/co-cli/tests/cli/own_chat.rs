@@ -8,6 +8,10 @@ use std::{
         Command,
         Stdio,
     },
+    sync::atomic::{
+        AtomicBool,
+        Ordering,
+    },
 };
 
 use co_core::daemon::{
@@ -41,9 +45,11 @@ enum Ask {
     Other(IgnoredAny),
 }
 
-/// Breaks: say it at each edit; name a clone whose branch is the chat's own; or say it of one and never of the next.
+/// Breaks: say it at each edit; name a clone whose branch is the chat's own; say it of one clone or branch and never of the next;
+/// or mark a look that the daemon did not answer, and it is never said.
 #[test]
-fn an_edit_of_another_piece_is_told_once_for_each_clone() -> Result<(), Box<dyn Error>> {
+fn an_edit_of_another_piece_is_told_once_for_each_branch_of_a_clone()
+-> Result<(), Box<dyn Error>> {
     let (home, tasks, work) = (short_home(), tempfile::tempdir()?, tempfile::tempdir()?);
     fs::create_dir_all(tasks.path().join("T-0001"))?;
     for name in ["own", "menu", "again"] {
@@ -57,9 +63,13 @@ fn an_edit_of_another_piece_is_told_once_for_each_clone() -> Result<(), Box<dyn 
         home: home.path(),
         tasks: tasks.path(),
     };
+    let refuses = AtomicBool::new(true);
     stand_in.serve(
-        |asked: Request<Ask>| match (asked.route.as_str(), asked.ask) {
+        move |asked: Request<Ask>| match (asked.route.as_str(), asked.ask) {
             (StrangeRoute::NAME, Ask::Acts(on)) => {
+                if refuses.swap(false, Ordering::Relaxed) {
+                    return Answer::refused("not now");
+                }
                 let is_own = on.branches.iter().all(|(_, name)| name == "own");
                 Answer::of(&(!is_own).then(|| Strange {
                     to: Piece::Row("T-0001/Menu".parse().expect("a row")),
@@ -90,17 +100,21 @@ fn an_edit_of_another_piece_is_told_once_for_each_clone() -> Result<(), Box<dyn 
         drop(stdin);
         Ok(String::from_utf8(child.wait_with_output()?.stdout)?)
     };
-    for (clone, told) in [
-        ("own", false),
-        ("menu", true),
-        ("menu", false),
-        ("again", true),
+    for (clone, branch, told) in [
+        ("menu", "menu", false),
+        ("menu", "menu", true),
+        ("menu", "menu", false),
+        ("own", "own", false),
+        ("own", "next", true),
+        ("again", "again", true),
     ] {
+        let head = work.path().join(clone).join(".git/HEAD");
+        fs::write(head, format!("ref: refs/heads/{branch}\n"))?;
         let said = edits(clone)?;
         assert_eq!(
             said.contains("`co take T-0001 Menu`"),
             told,
-            "{clone}: {said}"
+            "{clone} at {branch}: {said}"
         );
     }
     Ok(())

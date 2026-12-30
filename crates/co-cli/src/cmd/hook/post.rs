@@ -67,6 +67,10 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use thiserror::Error;
 
 use crate::{
@@ -172,29 +176,40 @@ impl HookAdditions<'_> {
         room
     }
 
-    /// Adds, once for each clone, that the file which `call` wrote is of another piece than the chat works on, within the room
-    /// left after `added`.
+    /// Adds, once for each branch of a clone, that the file which `call` wrote is of another piece than the chat works on, within
+    /// the room left after `added`. What the daemon did not answer, or what found no room, is asked again at the next one.
     pub(crate) fn add_piece(&self, call: &ToolCall, added: &mut Vec<String>) {
         let clone = call.written().and_then(Path::parent).and_then(GitDir::of);
         let Some(clone) = clone else {
             return;
         };
-        let place = clone.checkout().to_string_lossy().replace('/', "+");
-        // A name on the disk has 255 bytes, and the end of a path tells clones apart.
-        let cut = place.ceil_char_boundary(place.len().saturating_sub(200));
-        let mark = format!("{PIECE}{}", &place[cut..]);
-        match Lines::of(self.home).mark(self.conversation, &mark) {
-            Ok(false) => return,
-            Ok(true) => {}
+        let head = fs::read_to_string(clone.own().join("HEAD")).unwrap_or_default();
+        let Some(branch) = head.trim_end().strip_prefix("ref: refs/heads/") else {
+            return;
+        };
+        // One name on the disk, short enough for it.
+        let place = format!("{}\n{branch}", clone.checkout().display());
+        let mark = format!("{PIECE}{}", hex::encode(Sha256::digest(place)));
+        let lines = Lines::of(self.home);
+        if lines.is_marked(self.conversation, &mark) {
+            return;
+        }
+        let line = match self.company.edits_strange((&clone, branch), DEADLINE) {
+            Ok(line) => line,
             Err(error) => {
-                tracing::warn!(%error, "co hook post: the look at a clone's piece is not marked");
+                tracing::debug!(%error, "whether an edit is of the piece that the chat works on is not known");
                 return;
             }
-        }
+        };
         let mut room = HookRoom::hook();
         room.take(&added.join(GAP));
-        let line = self.company.edits_strange(&clone, DEADLINE);
-        added.extend(line.filter(|line| room.take(line)));
+        if line.as_ref().is_some_and(|line| !room.take(line)) {
+            return;
+        }
+        added.extend(line);
+        if let Err(error) = lines.mark(self.conversation, &mark) {
+            tracing::warn!(%error, "co hook post: the look at a clone's piece is not marked");
+        }
     }
 
     /// Adds a live note for `steps`, within the room left after `added`.
