@@ -26,6 +26,7 @@ use serde::{
 };
 
 use crate::{
+    pages::Pages,
     picture::Dimensions,
     session::{
         Block,
@@ -39,16 +40,20 @@ const TEXTS: usize = 40 * 1024;
 /// What a PDF with a password names in its trailer.
 const LOCK: &[u8] = b"/Encrypt";
 
-/// How many files, and how many bytes of them, are still read for one message.
+/// How many files, how many bytes of them and how many pages of its PDFs are still read for one message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Allowance {
     files: usize,
     bytes: u64,
+    pages: usize,
 }
 
 impl Allowance {
     /// The most bytes of files that are read for one message.
     const BYTES: usize = 7 * 1024 * 1024;
+    /// The most pages of PDFs. As many cost about a quarter of a dollar with a large model, which reads each as a picture and
+    /// as its text; a session's own limit is looked at only once it has read them all.
+    const PAGES: usize = 30;
     /// The letters that as many bytes are in base64, as [`FileBytes`] travel.
     pub const LETTERS: usize = Allowance::BYTES.div_ceil(3) * 4;
 }
@@ -59,6 +64,7 @@ impl Default for Allowance {
         Allowance {
             files: 4,
             bytes: Allowance::BYTES as u64,
+            pages: Allowance::PAGES,
         }
     }
 }
@@ -68,7 +74,19 @@ impl Allowance {
     pub fn take(&mut self, size: u64) -> Result<(), LeftOut> {
         let files = self.files.checked_sub(1).ok_or(LeftOut::Many)?;
         let bytes = self.bytes.checked_sub(size).ok_or(LeftOut::Large)?;
-        *self = Allowance { files, bytes };
+        *self = Allowance {
+            files,
+            bytes,
+            ..*self
+        };
+        Ok(())
+    }
+
+    /// Takes the pages of the PDF `bytes` out of it, or says why that is not read.
+    fn take_pages(&mut self, bytes: &[u8]) -> Result<(), LeftOut> {
+        let left =
+            Pages::of(bytes).and_then(|Pages(pages)| self.pages.checked_sub(pages));
+        self.pages = left.ok_or(LeftOut::Long)?;
         Ok(())
     }
 }
@@ -150,6 +168,8 @@ pub enum LeftOut {
     Kind,
     /// It has too many bytes or pixels.
     Large,
+    /// It is a PDF of too many pages, or of a number that can't be told.
+    Long,
     /// Enough others are read.
     Many,
     /// Slack did not hand it over whole.
@@ -167,6 +187,13 @@ impl fmt::Display for LeftOut {
         f.write_str(match self {
             LeftOut::Kind => "it is no picture, PDF or plain text",
             LeftOut::Large => "it is too large",
+            LeftOut::Long => {
+                return write!(
+                    f,
+                    "it is too long, or doesn't say how many pages it has: of a message's PDFs {} pages are read at most",
+                    Allowance::PAGES
+                );
+            }
             LeftOut::Many => "four are read at most",
             LeftOut::Unloaded => "it did not load",
             LeftOut::Locked => "it has a password",
@@ -187,9 +214,13 @@ pub enum FileContent {
 }
 
 impl FileContent {
-    /// The file of `bytes`, where a session may read it, a log without its colours. A text with a credential, by the patterns of `approvals`, stays
-    /// out as a whole.
-    pub fn of(bytes: FileBytes, approvals: &Approvals) -> FileContent {
+    /// The file of `bytes`, where a session may read it, a log without its colours. The pages of a PDF are taken out of
+    /// `left`. A text with a credential, by the patterns of `approvals`, stays out as a whole.
+    pub fn of(
+        bytes: FileBytes,
+        left: &mut Allowance,
+        approvals: &Approvals,
+    ) -> FileContent {
         let bytes = bytes.uncoloured();
         let kind = FileKind::of(&bytes.0);
         let why = match kind {
@@ -202,7 +233,10 @@ impl FileContent {
             }
             FileKind::Pdf => {
                 let mut places = bytes.0.windows(LOCK.len());
-                places.any(|place| place == LOCK).then_some(LeftOut::Locked)
+                match places.any(|place| place == LOCK) {
+                    true => Some(LeftOut::Locked),
+                    false => left.take_pages(&bytes.0).err(),
+                }
             }
             FileKind::Text => {
                 let text = String::from_utf8_lossy(&bytes.0);
