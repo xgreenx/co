@@ -82,6 +82,20 @@ impl<'t> ThreadRows<'t> {
         self.whole().filter(move |row| ends.of(row).is_none())
     }
 
+    /// When the rows' work, over by then, opened again last.
+    fn reopened(&self) -> Option<At> {
+        let mut ends = RowEnds::default();
+        let mut last = None;
+        for event in self.task.events.iter().skip(Hears::filed(self.task)?) {
+            let was_over = self.end(&ends).is_some();
+            ends.hear(&event.body);
+            if was_over && self.end(&ends).is_none() {
+                last = Some(event.at);
+            }
+        }
+        last
+    }
+
     /// What the thread hears of the rows' work where `ends` are all ends so far; none while one of them is open.
     fn end(&self, ends: &RowEnds<'_>) -> Option<TaskNewsKind> {
         let ends: Option<Vec<RowEnd>> = self.whole().map(|row| ends.of(row)).collect();
@@ -111,6 +125,11 @@ impl Work {
             Hears::Rows(rows) => Work::Rows(rows.waiting().map(str::to_owned).collect()),
             Hears::Nothing => Work::Unnamed,
         })
+    }
+
+    /// When the work that `task` does for its message opened again last, after it was over.
+    pub fn reopened(task: &Task) -> Option<At> {
+        ThreadRows::of(task)?.reopened()
     }
 
     /// Whether nothing of it is left to do, though its task may be open.

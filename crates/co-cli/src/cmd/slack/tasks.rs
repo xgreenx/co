@@ -235,6 +235,7 @@ impl ChatTasks {
                     id: task.id.parse().ok()?,
                     open: task.open(),
                     work: Work::of(task)?,
+                    reopened: Work::reopened(task),
                     chatted: task.chatted.clone()?,
                     kept_back: task.telling == Some(Telling::KeptBack),
                 })

@@ -291,6 +291,11 @@ fn a_row_that_opens_again_is_heard_of_to_its_next_end() -> Outcome {
         given.writes(end)?;
         given.links(5, "Door")?;
         assert_eq!(given.after_opening()?, slice::from_ref(&first));
+        given
+            .office
+            .company
+            .clock()
+            .pass(SignedDuration::from_hours(1));
         given.writes(again)?;
         given.links(6, "Door")?;
         given.merges(6)?;

@@ -38,9 +38,11 @@ use co_core::{
     Env,
     Finished,
     Refusal,
+    RowCancelled,
     StaffLimits,
     TaskId,
     Whole as _,
+    WordId,
 };
 use co_fixtures::{
     github::Repo as _,
@@ -697,6 +699,44 @@ fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
     let before = office.got(MANAGER)?.len();
     assert_eq!(office.tasks.cancel(&wish(ADA, 1))?, Cancelled::Ended);
     assert_eq!(office.got(MANAGER)?.len(), before);
+    Ok(())
+}
+
+/// Break: answer a second cancel by the first, and nobody hears that the row which opened again is wanted no more.
+#[test]
+fn a_cancel_goes_out_again_once_its_row_opened_again() -> Outcome {
+    let office = Office::open()?;
+    office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
+    let id = office.company.create("Doors", &session(MANAGER)).id;
+    let handed = office.tasks.file.read()?;
+    let given = handed.given().first().ok_or("nobody gave it")?.id;
+    let row = Some("Door".to_owned());
+    office.writes(
+        &id,
+        Chatted {
+            row,
+            ..handed.chatted(given)?
+        },
+    )?;
+    let asks = || -> Outcome<usize> {
+        assert_eq!(office.tasks.cancel(&wish(ADA, 1))?, Cancelled::Cancelled);
+        let got = office.got(MANAGER)?;
+        Ok(got
+            .iter()
+            .filter(|sent| sent.text.contains("cancels"))
+            .count())
+    };
+    assert_eq!((asks()?, asks()?), (1, 1));
+    let owner = |state: Option<&str>| RowCancelled {
+        row: "Door".to_owned(),
+        state: state.map(str::to_owned),
+        word: WordId::after(0),
+    };
+    office.writes(&id, owner(Some("open")))?;
+    office.company.clock().pass(SignedDuration::from_hours(1));
+    office.writes(&id, owner(None))?;
+    office.clock.on(SignedDuration::from_hours(2));
+    assert_eq!((asks()?, asks()?), (2, 2));
     Ok(())
 }
 

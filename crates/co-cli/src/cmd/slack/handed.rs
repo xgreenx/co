@@ -207,6 +207,8 @@ pub struct Opened {
     pub chatted: Chatted,
     /// What is still to be done of the work its message gave.
     pub work: Work,
+    /// When that work opened again last, after it was over.
+    pub reopened: Option<At>,
     /// Whether it is kept back from the chat.
     pub kept_back: bool,
 }
@@ -464,7 +466,7 @@ impl Handed {
     }
 
     /// Ends the task that `cancels` names by any message of its thread, or says why not. The same wish of the same
-    /// person is answered as it was.
+    /// person is answered as it was, until the work opens again.
     pub fn cancel(
         &mut self,
         cancels: &Cancels,
@@ -488,7 +490,12 @@ impl Handed {
         if cancels.by.person != *from && !cancels.by.gives_tasks(settings) {
             return Cancelled::NotTheirs;
         }
-        if let Some(cancel) = self.cancelled.iter().find(|cancel| cancel.task == task) {
+        // A wish from before the work opened again ended what was over then.
+        let reopened = there.and_then(|there| there.reopened);
+        let holds = |cancel: &&Cancel| {
+            cancel.task == task && reopened.is_none_or(|again| cancel.at >= again)
+        };
+        if let Some(cancel) = self.cancelled.iter().find(holds) {
             return match cancel.by.as_ref() == Some(&cancels.by.person) {
                 true => Cancelled::Cancelled,
                 false => Cancelled::Ended,
