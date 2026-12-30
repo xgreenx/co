@@ -280,3 +280,25 @@ fn who_takes_the_row_meanwhile_waits_for_its_conversation() -> Outcome {
     }
     Ok(())
 }
+
+/// Another chat's conversation of the same action comes to the store meanwhile. Break: refuse the way back for it, and the
+/// reader's chat has no conversation; or lose the older one.
+#[test]
+fn an_older_one_that_came_meanwhile_makes_room_for_the_lent_one() -> Outcome {
+    let mut case = Case::left()?;
+    let stored = case.stored(WORKER.action)?;
+    let (talk, review) = (found(&stored)?, found(&case.reads())?);
+    assert_eq!(case.pass(LATE)?.len(), 1);
+    case.turn("12:51:10")?;
+    fs::write(&stored, "an older one")?;
+    assert_eq!(case.pass("2026-12-17T12:52:00Z")?, []);
+    assert_eq!(found(&case.reads())?, review);
+    assert_eq!(found(&stored)?.1, talk.1);
+    let beside = fs::read_dir(stored.parent().ok_or("a folder")?)?;
+    let beside = beside.collect::<Result<Vec<_>, _>>()?;
+    let mut texts = beside
+        .iter()
+        .filter_map(|file| fs::read_to_string(file.path()).ok());
+    assert!(texts.any(|text| text == "an older one"));
+    Ok(())
+}

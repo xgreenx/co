@@ -543,7 +543,11 @@ impl<C: Chats> Exchange<C> {
 
     /// Moves the conversation in the store at `stored` to a name of its own beside it, by the moment `now`; nothing where none
     /// lies there.
-    fn step_aside(&self, stored: &Path, now: Timestamp) -> Result<(), Refusal> {
+    pub(crate) fn step_aside(
+        &self,
+        stored: &Path,
+        now: Timestamp,
+    ) -> Result<(), Refusal> {
         match stored.exists() {
             true => {
                 let names = (now.as_millisecond()..)

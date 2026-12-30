@@ -129,6 +129,11 @@ impl Loan {
         }
     }
 
+    /// Whether the lent conversation lies in the store at `stored`, and no other one that came there.
+    fn is_stored(&self, stored: &Path) -> bool {
+        fs::metadata(stored).is_ok_and(|file| file.ino() == self.lent)
+    }
+
     fn came_up(&self) -> Refusal {
         Refusal::new(format!(
             "another conversation came up at {}",
@@ -430,8 +435,10 @@ impl<C: Chats> Exchange<C> {
                 }
                 Some(lies) if lies == loan.own => {
                     // Nothing was moved yet.
-                    let is_late = Timestamp::from(loan.end) <= now || !stored.is_file();
+                    let is_late =
+                        Timestamp::from(loan.end) <= now || !loan.is_stored(&stored);
                     if is_late || self.is_kept(session)? {
+                        self.notes(&loan.conversation, &own, Way::Back)?;
                         conversations.end_under_way(LOANS, session)?;
                         return Ok(Step::Over(None));
                     }
@@ -442,7 +449,9 @@ impl<C: Chats> Exchange<C> {
                     return self.lays(session, loan, &stored);
                 }
                 Some(_) => return Err(loan.came_up()),
-                None if stored.is_file() => return self.lays(session, loan, &stored),
+                None if loan.is_stored(&stored) => {
+                    return self.lays(session, loan, &stored)
+                }
                 // It went from the store: the chat goes on in its own one.
                 None => {}
             }
@@ -479,6 +488,8 @@ impl<C: Chats> Exchange<C> {
                     return Ok(Step::Waits);
                 }
                 self.chats.end(session)?;
+                // Another one that came there under the same action is older.
+                self.step_aside(stored, now)?;
                 self.notes(&loan.conversation, stored, Way::Away)?;
                 loan.file.move_to(stored)?;
             }
@@ -495,8 +506,8 @@ impl<C: Chats> Exchange<C> {
         let lines = [loan.line(session, now.into(), &[])];
         self.store
             .write(|write| write.add_rows(&lines, "returned"))?;
-        conversations.end_under_way(LOANS, session)?;
         let read = self.chats.read_since(session, loan.at)?;
+        conversations.end_under_way(LOANS, session)?;
         Ok(Step::Over(Loan::returns(session, &read)))
     }
 }
