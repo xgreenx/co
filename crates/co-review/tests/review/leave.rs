@@ -12,6 +12,7 @@ use std::{
 };
 
 use co_core::{
+    Assigned,
     Body,
     ChangeName,
     Decision,
@@ -609,6 +610,14 @@ fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
 fn a_link_takes_no_row_out_of_a_request_sent_back() -> Outcome {
     let (desk, handed) = sent_back("dev-9", true)?;
     assert_eq!(handed, HandedOver::Now);
+    let assigned = Assigned {
+        role: "developer".to_owned(),
+        member: "local_dev-10".to_owned(),
+        name: "dev-10".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.write_to(&desk.task, "manager", assigned)?;
     // Either row brings the other.
     let takes = ["A", "D"].map(|row| format!("`co take {} {row}`", desk.id()));
     let names_take = |why: &str| takes.iter().any(|take| why.contains(take));
