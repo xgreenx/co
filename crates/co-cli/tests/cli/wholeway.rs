@@ -88,6 +88,7 @@ use co_store::{
         Holds,
         Roster,
     },
+    settings::Settings,
 };
 use co_watch::{
     conversations::{
@@ -429,10 +430,12 @@ impl Way {
 
     /// What the author's chat has not read of what is its to read now.
     fn unread(&self) -> Outcome<Vec<String>> {
+        let build = Build::at(self.case.folder.suite().root().join("settings"));
         let runs = Runs {
             room: Arc::clone(&self.case.room),
             staff: Arc::clone(&self.case.staff),
             seats: Arc::new(NoSeats),
+            settings: Settings::of(&build)?,
             turn: Arc::default(),
         };
         runs.tell()?;

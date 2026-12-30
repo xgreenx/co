@@ -507,7 +507,7 @@ impl<H: HandsOver> Duty for RoundTells<H> {
                         continue;
                     };
                     let texts = texts.into_iter();
-                    // That somebody else goes on is for the member: whoever has the row next needs it not.
+                    // Whoever goes on with the row would read there that they stay away from it.
                     let is_personal = found.sent_back && found.round.handed_on;
                     tells.extend(texts.map(|text| {
                         let to = match is_personal {

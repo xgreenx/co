@@ -178,6 +178,8 @@ impl Orphan {
 impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
     const NAME: &'static str = "authorless";
     const EVERY: Duration = PACE;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = AuthorlessTold;
     type Error = PassError;
 

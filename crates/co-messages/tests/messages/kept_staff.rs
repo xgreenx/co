@@ -38,6 +38,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     Resolved,
+    StaffLimits,
     StepTaken,
     TakeSaid,
     Taken,
@@ -47,6 +48,7 @@ use co_core::{
 };
 use co_fixtures::{
     assert_alike,
+    settings::settings,
     staff::{
         fired,
         hired,
@@ -73,6 +75,7 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
         room::Room,
     },
@@ -97,6 +100,7 @@ use co_store::{
         Roster,
         Session,
     },
+    settings::SettingsSet,
     store::{
         JOURNAL,
         Store,
@@ -695,7 +699,9 @@ impl Logs {
 
     /// Whose chat runs what beside `seats`, each action as its key.
     fn runs(&self, seats: &[Sits]) -> Vec<(String, String)> {
-        let runs = self.kept().runs(Some(seats));
+        let runs = self
+            .kept()
+            .runs(Some(seats), &settings(StaffLimits::default()).now());
         let runs = runs.unwrap_or_else(|e| panic!("{e}"));
         let texts = runs
             .all()
@@ -778,6 +784,73 @@ fn a_member_in_another_program_runs_the_row_that_it_took() {
         logs.runs(&[]),
         [run_by("developer/work/T-0001/Held", "local_dev")]
     );
+}
+
+/// The settings that keep nobody from anything.
+fn set() -> Arc<SettingsSet> {
+    settings(StaffLimits::default()).now()
+}
+
+/// Breaks: name the first lead of a task or of all while they rest, and a word that was for a worker is read by nobody; or name
+/// nobody at work where a manager is.
+#[test]
+fn a_lead_at_rest_hears_nothing_for_a_worker() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    for (key, role) in [
+        ("one", "team-lead"),
+        ("two", "team-lead"),
+        ("boss", "manager"),
+    ] {
+        let session = format!("local_{key}");
+        logs.append("staff", &hired(AT, &session, key, role));
+        let assigned = Assigned {
+            role: role.into(),
+            member: session,
+            name: key.into(),
+            repo: None,
+            reviews: String::new(),
+        };
+        logs.event("T-0001", assigned.into());
+    }
+    let hears = |lead: &str, of_none: &str| {
+        let mut runners = Runners::default();
+        runners.leads("T-0001".parse().expect("a task"), lead);
+        runners.all_leads(vec![of_none.to_owned()]);
+        let runs = logs.kept().runs(Some(&[]), &set());
+        assert_eq!(runs.expect("who runs what"), runners);
+        let action: Action = HELD.parse().expect("an action");
+        let told = logs.kept().told(&action, &set());
+        assert_eq!(told.expect("how it stands").lead.as_deref(), Some(lead));
+    };
+    let cases = [
+        ("one", "local_two", "local_two"),
+        ("two", "local_lead", "local_boss"),
+    ];
+    for (rests, lead, of_none) in cases {
+        let rest = Change::Rest(Rest {
+            at: AT.parse().expect("a moment"),
+            name: rests.to_owned(),
+            by: "local_boss".to_owned(),
+            why: "the night".to_owned(),
+            size: None,
+        });
+        logs.append("staff", &serde_json::to_string(&rest).expect("a line"));
+        hears(lead, of_none);
+    }
+}
+
+/// Break: count each member whose conversation the staff log names, and one whose chat nobody exchanges hears of its own work through
+/// a lead.
+#[test]
+fn a_member_whose_chat_keeps_its_conversation_is_no_worker() {
+    let logs = Logs::open();
+    logs.hire("local_dev", "dev");
+    logs.began("local_dev", "one");
+    let runners = logs
+        .kept()
+        .runs(Some(&[]), &settings(StaffLimits::default()).now());
+    assert_eq!(runners.expect("who runs what"), Runners::default());
 }
 
 /// Breaks: go by a line that a member writes of its own chat; have a chat that went on to other work read what is asked there;
@@ -880,6 +953,7 @@ fn a_room_opens_knowing_who_runs_what() {
         room: Arc::clone(&room),
         staff: Arc::new(logs.kept()),
         seats: Arc::new(NoSeats),
+        settings: settings(StaffLimits::default()),
         turn: Arc::default(),
     }
     .open(mailroom);
@@ -929,14 +1003,19 @@ fn a_review_without_a_seat_stays_with_who_gave_its_last_verdict() {
     assert_eq!(logs.runs(&[seat(SEVENTH, None)]), []);
     let taken = logs.runs(&[seat(SEVENTH, Some("local_dev"))]);
     assert_eq!(taken, [run_by(REVIEW, "local_dev")]);
-    let unseen = logs.kept().runs(None).unwrap_or_else(|e| panic!("{e}"));
+    let unseen = logs
+        .kept()
+        .runs(None, &settings(StaffLimits::default()).now())
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(unseen.all().count(), 0, "a seat may be open");
 
     logs.began("local_rev", "one");
     logs.holds("local_rev", "one", REVIEW);
     logs.began("local_rev", "two");
     assert_eq!(logs.runs(&[]), []);
-    let told = logs.kept().told(&REVIEW.parse().expect("an action"));
+    let told = logs
+        .kept()
+        .told(&REVIEW.parse().expect("an action"), &set());
     let told = told.unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(told.instead.as_deref(), Some("rev"));
 }
@@ -964,7 +1043,7 @@ fn a_row_of_a_lead_names_the_lead_to_write_to() {
     logs.task("T-0001", "local_dev");
     logs.append("staff", &hired(AT, "local_boss", "boss", "team-lead"));
     logs.plans(&[("Held", "boss")]);
-    let told = logs.kept().told(&HELD.parse().expect("an action"));
+    let told = logs.kept().told(&HELD.parse().expect("an action"), &set());
     let told = told.unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(told.instead.as_deref(), Some("boss"));
 
@@ -1041,7 +1120,12 @@ fn a_later_look_is_an_action_of_who_wrote_it_until_it_is_taken() {
     logs.task("T-0001", "local_dev");
     logs.hire("local_dev", "dev");
     let action: Action = "developer/look/T-0001/Oven".parse().expect("an action");
-    let stands = || logs.kept().told(&action).expect("how it stands").standing;
+    let stands = || {
+        logs.kept()
+            .told(&action, &set())
+            .expect("how it stands")
+            .standing
+    };
     assert_eq!(stands(), Standing::Over);
     let at = AT.parse().expect("a moment");
     let look = Look {
@@ -1072,7 +1156,10 @@ fn a_request_is_of_the_first_row_that_it_was_linked_for() {
     };
     logs.by("local_dev", linked.into());
     let of = || {
-        let runners = logs.kept().runs(Some(&[])).expect("who runs what");
+        let runners = logs
+            .kept()
+            .runs(Some(&[]), &settings(StaffLimits::default()).now())
+            .expect("who runs what");
         runners.work_of(&pr.clone().into()).map(ToString::to_string)
     };
     assert_eq!(of(), None, "its row is not known");

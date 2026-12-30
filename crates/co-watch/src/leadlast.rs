@@ -357,6 +357,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "lead-last";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     const PAUSE: Duration = PAUSE;
     type Told = LeadLastTold;
     type Error = PassError;

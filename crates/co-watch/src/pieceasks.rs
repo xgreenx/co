@@ -241,8 +241,9 @@ impl<A: Attendance> Duty for PieceAsks<A> {
         let rings = self.rings(&lie, rung, now)?;
         let (mut over, mut late) = (BTreeSet::new(), Vec::new());
         let mut is_offered = false;
+        let set = self.sends.settings.now();
         for (action, sent) in lie {
-            let Told { standing, lead, .. } = self.staff.told(&action)?;
+            let Told { standing, lead, .. } = self.staff.told(&action, &set)?;
             if standing == Standing::Over {
                 over.insert(action);
                 continue;
@@ -265,29 +266,18 @@ impl<A: Attendance> Duty for PieceAsks<A> {
         if is_offered {
             self.offers.ring();
         }
-        let askers = self.sends.askers(late.iter().map(|(_, sent, _)| sent))?;
         let tells = late.into_iter().map(|(action, sent, lead)| {
             told.insert(sent.id);
             let (id, from) = (sent.id, called(sent.sender_name()));
             let since = Minute(sent.at.into());
-            let (to, text) = match askers.get(&id) {
-                Some(asker) => (
-                    asker.clone(),
-                    format!(
-                        "{id} from {from} answers what you asked from {action}, where nobody works since: `co msg show {id}`."
-                    ),
-                ),
-                None => {
-                    // The words open to a lead of the task alone: the role reaches those of every other task.
-                    let words = lead.as_ref().map(|_| Owed::from(&sent).to_string());
-                    let text = format!(
-                        "Nobody works on {action}, and {id} from {from} waits there since {since} UTC. Who takes it on reads \
-                         it then.{}",
-                        words.unwrap_or_default()
-                    );
-                    (lead.unwrap_or_else(|| TEAM_LEAD.to_owned()), text)
-                }
-            };
+            // The words open to a lead of the task alone: the role reaches those of every other task.
+            let words = lead.as_ref().map(|_| Owed::from(&sent).to_string());
+            let text = format!(
+                "Nobody works on {action}, and {id} from {from} waits there since {since} UTC. Who takes it on reads \
+                 it then.{}",
+                words.unwrap_or_default()
+            );
+            let to = lead.unwrap_or_else(|| TEAM_LEAD.to_owned());
             // It names the action, and is for whom it goes to.
             Tell::notice(to, text, Wake::Now)
         });

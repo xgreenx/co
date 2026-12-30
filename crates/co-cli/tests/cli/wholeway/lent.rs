@@ -39,7 +39,6 @@ use co_messages::{
     },
     queue::OpenRoute,
 };
-use co_store::settings::Settings;
 use serde::{
     Deserialize,
     Serialize,

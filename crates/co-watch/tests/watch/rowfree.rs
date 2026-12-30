@@ -199,7 +199,7 @@ impl TakesBack for Gives {
 fn asks(last: &str) -> String {
     let last = At::from(last.parse::<Timestamp>().unwrap());
     format!(
-        "T-0001 row `Menu`, which you took, shows no work since {last}. Do you still work on it? Then say so with `bin/co \
+        "T-0001 row `Menu`, which dry-peer took, shows no work since {last}. Does its work go on? Then say so with `bin/co \
          msg taken` and this message's id. Without an answer it is free again in an hour."
     )
 }
@@ -471,9 +471,14 @@ impl Case {
 
     /// What the peer's queue asks of it.
     fn asked(&self) -> Vec<String> {
+        self.asked_of(PEER)
+    }
+
+    /// The same of `reader`.
+    fn asked_of(&self, reader: &str) -> Vec<String> {
         let texts = |mailroom: &Mailroom| {
             mailroom
-                .inbox(PEER)
+                .inbox(reader)
                 .queue()
                 .map(|sent| sent.text.clone())
                 .collect()
@@ -483,15 +488,19 @@ impl Case {
 
     /// The peer says of each question that it has it.
     fn answers(&self) {
+        self.answers_as(PEER);
+    }
+
+    /// The same of `reader`.
+    fn answers_as(&self, reader: &str) {
         let at = self.desk.duties.clock.now().into();
-        let ids: Vec<MessageId> = self
-            .desk
-            .room
-            .read(|mailroom| mailroom.inbox(PEER).queue().map(|sent| sent.id).collect());
+        let ids: Vec<MessageId> = self.desk.room.read(|mailroom| {
+            mailroom.inbox(reader).queue().map(|sent| sent.id).collect()
+        });
         let marks = ids.into_iter().map(|id| {
             Record::Taken(Marked {
                 id,
-                by: PEER.to_owned(),
+                by: reader.to_owned(),
                 to: WATCHER.to_owned(),
                 at,
                 acts: Vec::new(),
@@ -517,12 +526,13 @@ fn a_row_nobody_worked_on_is_free_again_and_its_log_keeps_what_is_known() {
     let clone = case.clone();
     case.run(AT);
     assert_eq!(case.told_at("2026-12-17T13:59:00Z"), [], "a minute early");
-    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
+    assert_eq!(case.told(), [(LEAD.to_owned(), asks(AT))], "its chat left");
+    assert_eq!(case.asked_of(LEAD), [asks(AT)]);
     assert_eq!(case.told_at("2026-12-17T14:59:00Z"), [], "a minute early");
     assert!(case.cell().starts_with("dry-peer (took"));
 
     let told = case.told_at(NEXT);
-    assert_eq!(case.asked(), [""; 0], "the question is taken back");
+    assert_eq!(case.asked_of(LEAD), [""; 0], "the question is taken back");
     assert_eq!(case.cell(), "free (developer)");
     let left = case.left().expect("the let-go");
     assert_eq!(left.name, "dry-peer");
@@ -676,6 +686,23 @@ fn a_member_who_says_so_or_works_again_keeps_the_row() {
     assert_eq!(case.told_at("2026-12-17T20:00:00Z"), []);
     assert_eq!(case.asked(), [""; 0], "the question is taken back");
     assert!(case.cell().starts_with("dry-peer (took"));
+}
+
+/// Breaks: ask the taker by name, whose chat works on something else; or look for the question with the taker alone, and what the
+/// lead answers counts for nothing, or no answer does as one.
+#[test]
+fn the_lead_answers_for_a_taker_whose_chat_works_on_something_else() {
+    let row = "developer/work/T-0001/Menu";
+    let left = Case::new();
+    left.desk.works(&[(row, PEER)], &[]);
+    assert_eq!(left.told(), [(LEAD.to_owned(), asks(AT))]);
+    left.answers_as(LEAD);
+    assert_eq!(left.told_at(NEXT), []);
+    assert!(left.cell().starts_with("dry-peer (took"));
+
+    let there = Case::new();
+    there.desk.works(&[(row, PEER)], &[(row, PEER)]);
+    assert_eq!(there.told(), [(row.to_owned(), asks(AT))]);
 }
 
 /// Breaks, one a line: leave the runs out of `seen`; the commits, then the changed files, out of `Clones::read`; the
@@ -836,7 +863,10 @@ fn a_question_ends_where_another_takes_the_row() {
     case.takes(LEAD, "dry-team-lead", &[]);
     assert_eq!(
         case.told_at("2026-12-17T14:30:00Z"),
-        [(LEAD.to_owned(), asks(AT))]
+        [(
+            LEAD.to_owned(),
+            asks(AT).replace("dry-peer", "dry-team-lead")
+        )]
     );
     assert_eq!(case.asked(), [""; 0]);
 }

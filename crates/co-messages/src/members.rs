@@ -131,8 +131,8 @@ pub trait Staff: Send + Sync {
         Ok(BTreeMap::new())
     }
 
-    /// How `action` stands now. A staff that reads no tasks knows none.
-    fn told(&self, _action: &Action) -> Result<Told, Refusal> {
+    /// How `action` stands now, and who leads its task by the settings `set`. A staff that reads no tasks knows none.
+    fn told(&self, _action: &Action, _set: &SettingsSet) -> Result<Told, Refusal> {
         Ok(Told {
             standing: Standing::Unknown,
             lead: None,
@@ -424,7 +424,8 @@ impl Staff for KeptStaff {
     }
 
     fn exchanged(&self, set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
-        Exchanges::chats(set, &self.members()?.roster).map_err(Refusal::of)
+        // The staff log alone tells it: no task is looked at.
+        self.store.exchanged(set)
     }
 
     fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
@@ -470,7 +471,7 @@ impl Staff for KeptStaff {
         }))
     }
 
-    fn told(&self, action: &Action) -> Result<Told, Refusal> {
+    fn told(&self, action: &Action, set: &SettingsSet) -> Result<Told, Refusal> {
         let mut endings = Endings::of(&self.store);
         let action = &endings.shown(action).map_err(Refusal::of)?;
         let of = |task: &&Arc<Task>| match &action.act {
@@ -506,7 +507,8 @@ impl Staff for KeptStaff {
             (true, true) => Standing::Over,
             (true, false) => Standing::Open,
         };
-        let lead = task.and_then(|task| task.team_leads().next().map(str::to_owned));
+        let gone = self.members()?.roster.gone(&set.limits);
+        let lead = task.and_then(|task| task.lead(&gone).map(str::to_owned));
         let instead = self.instead_of(action, &mut endings)?;
         Ok(Told {
             standing,
@@ -680,12 +682,39 @@ impl KeptStaff {
     /// to go to the one that it goes on in with it: what waits there is read in that one. What the
     /// staff log says of a conversation gives an action to nobody: any member writes such a line of its own chat. A lead
     /// and a manager run no review: they are written to by name. With no `seats`, nobody is known to read.
-    pub fn runs(&self, seats: Option<&[Sits]>) -> Result<Runners, Refusal> {
+    /// The workers are those whose chats change their conversation by the settings `set`.
+    pub fn runs(
+        &self,
+        seats: Option<&[Sits]>,
+        set: &SettingsSet,
+    ) -> Result<Runners, Refusal> {
         let Members { directory, roster } = self.members_now()?;
         let open = self.open_tasks()?;
         let mut endings = Endings::of(&self.store);
         let mut runners = Runners::default();
         let mut has: Vec<Has> = Vec::new();
+        for session in Exchanges::chats(set, &roster).map_err(Refusal::of)? {
+            if !directory.leads_work(&session) {
+                runners.is_worker(session);
+            }
+        }
+        // What is for a lead goes to one at work, else to a manager who is.
+        let gone = roster.gone(&set.limits);
+        let leads = directory.resolve(TEAM_LEAD).unwrap_or_default();
+        let (resting, mut at_work): (Vec<String>, Vec<String>) =
+            leads.into_iter().partition(|lead| gone.runs_nothing(lead));
+        if at_work.is_empty() {
+            at_work.extend(roster.managers_at_work(&gone).next().map(str::to_owned));
+        }
+        runners.all_leads(match at_work.is_empty() {
+            true => resting,
+            false => at_work,
+        });
+        for task in &open {
+            if let (Ok(id), Some(lead)) = (task.id.parse(), task.lead(&gone)) {
+                runners.leads(id, lead);
+            }
+        }
         for task in open.iter().filter(|task| !task.row_takes.is_empty()) {
             let Ok(id) = task.id.parse::<TaskId>() else {
                 continue;

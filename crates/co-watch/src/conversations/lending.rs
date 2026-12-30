@@ -68,7 +68,10 @@ use crate::{
         Pause,
         SumUp,
     },
-    duty::Tell,
+    duty::{
+        Tell,
+        To,
+    },
 };
 
 /// The folder beside the conversations of a file for each chat that has a lent one, by its session, and of its own conversation.
@@ -173,7 +176,7 @@ impl Loan {
              one comes back after it. Take nothing, and answer no message here.\n{}",
             SumUp { actions, end: *end }
         );
-        Tell::act(session, text, Wake::Now)
+        Tell::act(To::chat(session), text, Wake::Now)
     }
 
     /// When a person typed into the chat since the loan began.
@@ -214,7 +217,7 @@ impl Loan {
              meanwhile.\n{}",
             parts.join("\n")
         );
-        (!parts.is_empty()).then(|| Tell::act(session, text, Wake::Now))
+        (!parts.is_empty()).then(|| Tell::act(To::chat(session), text, Wake::Now))
     }
 }
 

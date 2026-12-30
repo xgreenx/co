@@ -42,6 +42,7 @@ use co_store::{
         Holds,
         Roster,
     },
+    settings::Settings,
 };
 use co_sys::Process;
 use co_watch::conversations::exchange::{
@@ -125,6 +126,7 @@ impl Case {
     fn opener(&self, change: &ChangeName) -> Outcome<TakesReviews> {
         self.has_seats_of(change, PEER, &[TOOK.parse()?])?;
         let seats = self.seat_takes()?;
+        let build = Build::at(self.folder.suite().root().join("settings"));
         let env = [("HOME", self.home.path()), ("CO_STORE", self.folder.root())];
         let env = env.map(|(name, value)| (name.into(), value.into()));
         Ok(TakesReviews {
@@ -132,12 +134,13 @@ impl Case {
                 room: Arc::clone(&self.room),
                 staff: Arc::clone(&self.staff),
                 seats: Arc::new(seats.clone()),
+                settings: Settings::of(&build)?,
                 turn: Arc::default(),
             },
             seats,
             reader: Reader {
                 store: Arc::clone(self.folder.shared()),
-                build: Build::at(self.folder.suite().root().join("settings")),
+                build,
                 env: Env(env.into_iter().collect()),
             },
             seat: OwnSeat::default(),

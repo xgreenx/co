@@ -67,6 +67,8 @@ impl<W: WritesLeftover> Duty for LeftoverDuty<W> {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "leftover";
     const EVERY: Duration = EVERY;
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = ();
     type Error = PassError;
 

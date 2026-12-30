@@ -26,6 +26,7 @@ use co_cli::cmd::{
         },
         fresh::Freshness,
         hearing::StoreHearing,
+        locked::LockedSessions,
         pressing::LiveLooks,
     },
     hook::longrun::BehindRoute,
@@ -127,7 +128,12 @@ use co_watch::{
         stirs::Stirs,
     },
     crowded::OpenPulls,
-    duty::news::Bell,
+    duty::{
+        Duties,
+        Passed,
+        Records,
+        news::Bell,
+    },
 };
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
@@ -716,5 +722,36 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
         let is_kept = chats.keeps(DEV)?.is_some();
         assert_eq!(is_kept, status == "busy", "{status}");
     }
+    Ok(())
+}
+
+/// Break: let the duty wait until it is known who works on what, and the lists stay as they were.
+#[test]
+fn the_lists_of_the_lock_are_written_before_it_is_known_who_works_on_what() -> Outcome {
+    let case = Case::open()?;
+    case.runs()?;
+    let sends = case.seat_takes()?.sends;
+    assert!(sends.waits_for_runners()?);
+    let build = case.home.path().join("build");
+    fs::create_dir_all(&build)?;
+    let table = "[lock]\non = true\nwho = { only = [\"developer\"] }\nplaces = []\n";
+    fs::write(build.join("shell.toml"), table)?;
+    let duties = Duties {
+        store: Arc::clone(case.folder.shared().reading()),
+        sends,
+        records: Records {
+            folder: case.home.path().join("told"),
+        },
+        clock: Arc::new(SystemClock),
+    };
+    let mut duty = LockedSessions {
+        build,
+        home: Home::at(case.home.path()),
+        staff: Arc::clone(&case.staff),
+    };
+    assert_eq!(duties.turn(&mut duty), Passed::Told(Vec::new()));
+    let list = case.home.path().join(".local/state/co/lock/sessions");
+    let listed = fs::read_to_string(list)?;
+    assert!(listed.lines().any(|session| session == DEV), "{listed}");
     Ok(())
 }

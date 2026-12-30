@@ -37,6 +37,8 @@ pub struct Acted {
 impl Duty for Acted {
     const NAME: &'static str = "acted";
     const EVERY: Duration = IDLE;
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = ();
     type Error = NoticeError;
 

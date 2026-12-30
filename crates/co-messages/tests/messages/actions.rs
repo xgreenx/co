@@ -20,11 +20,13 @@ use co_messages::{
         InboxAsk,
         InboxRoute,
         Kind,
+        MergeAsk,
         Outgoing,
         ReadRoute,
         SendRoute,
         SentTo,
         ShowRoute,
+        UnheardAsk,
     },
     members::{
         Reach,
@@ -41,6 +43,7 @@ use co_messages::{
         record::{
             MessageId,
             Sent,
+            Settling,
             Teller,
             Until,
             Wake,
@@ -50,8 +53,11 @@ use co_messages::{
     msg::{
         acted::AskedAct,
         decisions::LogEnd,
+        merge::Returned,
         notices::{
             About,
+            NoticeError,
+            WakeNotices,
             WatcherSends,
         },
         taken::TakenRoute,
@@ -65,7 +71,9 @@ use co_store::{
         NamedAction,
     },
     order::Subtask,
+    publish::Logs,
     settings::SettingsSet,
+    store::ReadStore,
 };
 
 use crate::resolve::{
@@ -129,7 +137,7 @@ impl Staff for Tasks {
         })
     }
 
-    fn told(&self, action: &Action) -> Result<Told, Refusal> {
+    fn told(&self, action: &Action, _: &SettingsSet) -> Result<Told, Refusal> {
         let standing = match action.to_string() {
             over if over == action_of(OVER).to_string() => Standing::Over,
             text if text.contains("Nowhere") => Standing::Unknown,
@@ -576,14 +584,14 @@ fn an_answer_that_rides_waits_where_nobody_works_as_any_other() {
     let answer = desk.resolved(OTHER, rides).id;
     let ends = desk.sends().end_at(&[action_of(ROW)].into());
     ends.expect("the end");
-    let told = desk.texts(ME);
+    let told = desk.over(OTHER);
     assert_eq!(told.len(), 1);
     assert!(told[0].contains(&answer.to_string()), "{}", told[0]);
 }
 
-/// Break: count open asks alone, and who asked waits for good.
+/// Breaks: count open asks alone, and nobody hears of the answer; or name it to somebody who cannot open it.
 #[test]
-fn an_answer_that_nobody_reads_waits_and_who_asked_hears_of_it_at_the_end() {
+fn an_answer_that_nobody_reads_waits_and_its_sender_hears_of_it_at_the_end() {
     let desk = desk();
     desk.room.runs(&[(ROW, ME)]);
     let ask = desk.names_its_row(TYPED);
@@ -603,14 +611,15 @@ fn an_answer_that_nobody_reads_waits_and_who_asked_hears_of_it_at_the_end() {
     let ends = || desk.sends().end_at(&[action_of(ROW)].into());
     ends().expect("the end");
     assert_eq!(waits(), []);
-    let told = desk.texts(ME);
+    let told = desk.over(OTHER);
     assert_eq!(told.len(), 1);
     assert!(told[0].contains(&answer.to_string()), "{}", told[0]);
     let shows = |who| Desk::ask::<ShowRoute, _>(desk.reading.clone(), who, &answer);
+    assert!(shows(OTHER).is_ok(), "whoever hears of it opens it");
     assert!(shows(ME).is_ok(), "who asked opens the answer");
     assert!(shows(BOSS).is_err());
     ends().expect("the end");
-    assert_eq!(desk.texts(ME).len(), 1, "once");
+    assert_eq!(desk.over(OTHER).len(), 1, "once");
 }
 
 /// Break: keep it by the role in its key, and a member of another role that has the row never reads it.
@@ -675,10 +684,7 @@ fn a_message_where_nobody_will_read_it_is_refused_with_whom_to_write_to() {
     let desk = desk();
     desk.room.runs(&[]);
     for (to, why) in [
-        (
-            REVIEW,
-            "by other: write to lead-1, the team lead of its task",
-        ),
+        (REVIEW, "by other: write to lead-1, who leads its task"),
         ("developer/review/ada/company#13", "write to lead-1"),
         ("T-0001/Led", "send it to lead-1"),
     ] {
@@ -974,6 +980,33 @@ fn an_ask_at_an_action_that_ended_ends_and_its_sender_hears_so() {
 }
 
 impl Desk {
+    /// [`ME`] is a worker whose chat runs nothing now, and has [`ROW`] with [`LINK`] where `has_row`; [`LEAD`] leads.
+    fn has_a_worker(&self, has_row: bool) {
+        let file = PathBuf::from("staff/events.jsonl");
+        self.knows_a_worker(has_row, Some(LogEnd { file, end: 0 }));
+    }
+
+    /// The same, with the staff log read as far as `staff`; none while the seats of the reviews are not known.
+    fn knows_a_worker(&self, has_row: bool, staff: Option<LogEnd>) {
+        let mut runners = Runners::default();
+        runners.is_worker(ME);
+        runners.all_leads(vec![LEAD.to_owned()]);
+        runners.leads("T-0001".parse().expect("a task"), LEAD);
+        if has_row {
+            let pr = PullRequestRef::linked(LINK).next().expect("a request");
+            runners.has(action_of(ROW), ME);
+            runners.builds(pr.into(), action_of(ROW));
+        }
+        self.room.run(runners, staff);
+    }
+
+    /// What `who` has unread of actions that are over.
+    fn over(&self, who: &str) -> Vec<String> {
+        let mut texts = self.texts(who);
+        texts.retain(|text| text.contains(" is over, and "));
+        texts
+    }
+
     /// What a duty tells [`ME`] of what `on` names, and where it lies.
     fn told_me(&self, text: &str, on: &[&str], acts: &[AskedAct]) -> Sent {
         let on = on.iter().map(|on| on.parse().expect("a row or a request"));
@@ -1056,8 +1089,8 @@ fn what_the_watcher_says_of_a_piece_lies_at_that_piece() {
         (
             "Do you still work on T-0001/Menu?",
             &[],
-            ME,
-            "the member itself",
+            LEAD,
+            "no piece, and nobody writes to a worker by name",
         ),
     ] {
         assert_eq!(at(text, on), to, "{why}");
@@ -1092,6 +1125,170 @@ fn an_ask_that_a_duty_left_with_its_member_stays_there() {
         inbox.queue().map(|ask| ask.id).collect::<Vec<_>>()
     };
     assert_eq!(desk.room.read(open), [sent]);
+}
+
+/// Breaks: send what a chat has to do itself to a lead; leave a word whose time runs out at a row that nobody reads; or take it
+/// from the row that its builder's chat runs.
+#[test]
+fn a_word_of_the_chat_reaches_it_and_an_urgent_one_whoever_reads() {
+    let desk = desk().of_workers();
+    desk.room.has(&[(ROW, ME), (SECOND, ME)], &[(SECOND, ME)]);
+    let on = |row: &str| BTreeSet::from([row.parse().expect("a row")]);
+    for (about, to) in [
+        (About::Chat, ME),
+        (About::Soon(on("T-0001/Menu")), LEAD),
+        (About::Soon(on("T-0001/Till")), SECOND),
+        (About::Soon(BTreeSet::new()), LEAD),
+    ] {
+        let said = desk
+            .sends()
+            .tell((ME, &about, &[]), "It ends.", Wake::Now, |sent| sent);
+        let sent = desk.room.logged(said.expect("a word"));
+        assert_eq!(sent.to, [to], "{about:?}");
+    }
+}
+
+/// Break: write by name to a worker while nobody knows yet who works on what, and it is read at other work.
+#[test]
+fn a_worker_is_told_nothing_before_it_is_known_who_works_on_what() {
+    let desk = desk().of_workers();
+    let on = About::Named(BTreeSet::from(["T-0001/Menu".parse().expect("a row")]));
+    let tell = |to: &str| {
+        let sends = desk.sends();
+        sends.tell((to, &on, &[]), "It is late.", Wake::Now, |sent| sent)
+    };
+    assert!(matches!(tell(ME), Err(NoticeError::Unplaced)));
+    tell(LEAD).expect("a lead is written to by name");
+    desk.room.has(&[(ROW, ME)], &[]);
+    let sent = tell(ME).expect("a word");
+    assert_eq!(desk.room.logged(sent).to, [ROW]);
+}
+
+/// Breaks: tell the worker by name that its merge line ended, whose chat runs something else; or do so while the seats of the
+/// reviews are not known.
+#[test]
+fn the_end_of_a_workers_merge_line_goes_to_its_row_or_a_lead() {
+    let read = || {
+        let file = PathBuf::from("staff/events.jsonl");
+        Some(LogEnd { file, end: 0 })
+    };
+    let cases = [
+        (true, read(), ROW),
+        (false, read(), LEAD),
+        (false, None, LEAD),
+    ];
+    for (has_row, staff, to) in cases {
+        let desk = desk();
+        let pr = PullRequestRef::linked(LINK).next().expect("a request");
+        let line = MergeAsk {
+            pr: pr.clone(),
+            sha: "abc".to_owned(),
+            tested_on: "fed".to_owned(),
+            unnamed: None,
+            by_itself: None,
+        };
+        let line = desk.to(ME, BOSS, Kind::Ask(AnsweredBy::Merge(line)));
+        let line = line.expect("a merge line").id;
+        let is_known = staff.is_some();
+        desk.knows_a_worker(has_row, staff);
+        let at = "2099-01-01T00:00:00+00:00".parse().expect("a moment");
+        desk.room
+            .settle(&pr, at, Settling::Closed)
+            .expect("a settle");
+        let ended = desk.room.logged(line.next());
+        assert!(ended.text.contains("closed unmerged"), "{}", ended.text);
+        assert_eq!(ended.to, [to], "{has_row}, {is_known}");
+    }
+}
+
+/// Breaks: tell a worker by name what became of a message of theirs, whose chat runs something else by then; or refuse to post
+/// a notice at a piece of work.
+#[test]
+fn what_became_of_a_workers_message_is_told_at_its_row_or_to_a_lead() {
+    let ended = |desk: &Desk| {
+        desk.sends()
+            .end_at(&[action_of(SECOND)].into())
+            .expect("the end");
+    };
+    let unheard = |desk: &Desk| {
+        let folder = tempfile::tempdir().expect("a folder");
+        let notices = WakeNotices {
+            room: Arc::clone(&desk.room),
+            staff: Arc::clone(&desk.sending.staff),
+            clock: Arc::clone(&desk.sending.clock),
+            store: Arc::new(ReadStore::folder(folder.path().join("tasks"))),
+            publish_logs: Logs {
+                daemon: "/daemon.log".into(),
+                commands: "/commands.log".into(),
+            },
+            told: Arc::default(),
+        };
+        let ask = UnheardAsk {
+            member: OTHER.parse().expect("a session"),
+            ids: desk.unread(OTHER),
+        };
+        assert_eq!(notices.unheard(ask).expect("a notice").len(), 1);
+    };
+    let returned = |desk: &Desk| {
+        let pr = PullRequestRef::linked(LINK).next().expect("a request");
+        let line = |mailroom: &Mailroom| mailroom.last_merge_lines(&pr).next().cloned();
+        let line = desk.room.read(line).expect("a merge line");
+        let told = desk.sending.return_merge(&line, Returned::Unsaid);
+        told.expect("a notice");
+    };
+    let merge = MergeAsk {
+        pr: PullRequestRef::linked(LINK).next().expect("a request"),
+        sha: "abc".to_owned(),
+        tested_on: "fed".to_owned(),
+        unnamed: None,
+        by_itself: None,
+    };
+    let text = "Which base has T-0001/Menu?";
+    type Happens<'a> = &'a dyn Fn(&Desk);
+    let cases: [(&str, Kind, Happens<'_>); 3] = [
+        (SECOND, words(), &ended),
+        ("other", words(), &unheard),
+        (BOSS, Kind::Ask(AnsweredBy::Merge(merge)), &returned),
+    ];
+    for (address, kind, happens) in cases {
+        for (has_row, to) in [(true, ROW), (false, LEAD)] {
+            let desk = desk();
+            let sent = desk.says(ME, address, kind.clone(), text);
+            let sent = sent.expect("a message").id;
+            desk.has_a_worker(has_row);
+            happens(&desk);
+            let told = desk.room.logged(sent.next());
+            assert_eq!(told.to, [to], "{address}, {has_row}: {}", told.text);
+        }
+    }
+}
+
+/// Break: name a message to a lead in place of the worker who sent it, and nobody who hears of it can open it.
+#[test]
+fn a_lead_reads_the_words_of_a_workers_message_that_nobody_read() {
+    let desk = desk();
+    let sent = desk.to(ME, SECOND, words()).expect("a message").id;
+    desk.has_a_worker(false);
+    let ends = desk.sends().end_at(&[action_of(SECOND)].into());
+    ends.expect("the end");
+    let told = desk.room.logged(sent.next());
+    assert_eq!(told.to, [LEAD]);
+    assert!(told.text.contains("> Which base?"), "{}", told.text);
+}
+
+/// Break: leave the words out where the action that is over names no row, though the lead of the sender's own row hears of it.
+#[test]
+fn a_lead_reads_the_words_of_a_message_to_a_review_from_a_row_that_its_sender_left() {
+    let desk = desk();
+    desk.room.runs_beside(&[(ROW, ME)], &[REVIEW]);
+    let sent = desk.to(ME, REVIEW, words()).expect("a message").id;
+    assert_eq!(desk.room.logged(sent).from, Some(action_of(ROW)));
+    desk.has_a_worker(false);
+    let ends = desk.sends().end_at(&[action_of(REVIEW)].into());
+    ends.expect("the end");
+    let told = desk.room.logged(sent.next());
+    assert_eq!(told.to, [LEAD]);
+    assert!(told.text.contains("> Which base?"), "{}", told.text);
 }
 
 /// Break: know a piece before it is known who works on what, and the message lies where nobody was found to look.
@@ -1141,6 +1338,30 @@ fn the_ask_of_who_took_a_review_is_found_and_taken_back_wherever_its_reader_work
     assert_eq!(called(OTHER), None);
     desk.sends().take_back(text).expect("the end");
     assert_eq!(called(ME), None);
+}
+
+/// Break: send the word of a parked ask that came back to a lead, who has it in no queue, and its member sleeps on.
+#[test]
+fn a_parked_ask_that_names_no_row_comes_back_to_its_member() {
+    for (text, to) in [("Which day is it?", ME), ("Which day is T-0001/Menu?", ROW)] {
+        let desk = desk();
+        let pr: PullRequestRef = LINK.parse().expect("a request");
+        let parked = desk.says(LEAD, "me", words(), text).expect("an ask").id;
+        let park = Resolve::Park {
+            item: parked,
+            until: Until::Settled(pr.clone()),
+            reason: "It waits.".to_owned(),
+        };
+        desk.resolve(ME, park).expect("a park");
+        desk.has_a_worker(true);
+        let at = "2099-01-01T00:00:00+00:00".parse().expect("a moment");
+        let settled = desk.room.settle(&pr, at, Settling::Closed);
+        assert!(settled.expect("a settle"));
+        // Behind the word to its asker that it is parked.
+        let back = desk.room.logged(parked.next().next());
+        assert!(back.text.contains("Back in your queue"), "{}", back.text);
+        assert_eq!(back.to, [to], "{text}");
+    }
 }
 
 /// Breaks: leave them with the member; move one twice; bring one that was read as a new one; or move one that names two

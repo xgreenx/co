@@ -339,7 +339,8 @@ impl Case {
     /// What waits at the review and the chat of the peer would read now.
     fn reads_at_review(&self) -> Outcome<Vec<String>> {
         let sits = self.seats.takes().sits();
-        self.reads_by(self.seats.duty.staff.runs(sits.as_deref())?)
+        let set = self.seats.desk.duties.sends.settings.now();
+        self.reads_by(self.seats.duty.staff.runs(sits.as_deref(), &set)?)
     }
 
     /// The same, where `runners` tell who runs what.
@@ -694,9 +695,10 @@ fn what_waits_at_a_review_is_known_there_while_others_read_the_staff() -> Outcom
             false => vec![is_there],
         };
         let staff = Arc::clone(&case.seats.duty.staff);
+        let set = case.seats.desk.duties.sends.settings.now();
         let runners = match by_seats {
-            true => staff.runs(Some(&sits))?,
-            false => case.while_read(move || staff.runs(Some(&sits)))??,
+            true => staff.runs(Some(&sits), &set)?,
+            false => case.while_read(move || staff.runs(Some(&sits), &set))??,
         };
         let reads = case.reads_by(runners)?;
         assert_eq!(reads, ["before the take"], "by the seats: {by_seats}");

@@ -143,7 +143,7 @@ fn an_owner_is_asked_once_of_each_folder_in_one_message() {
         ("dry-developer", "work/dry-developer/engine", 5, lost),
         ("dry-gone", "work/dry-gone/engine", 6, lost),
     ]);
-    let text = "**Say of each of these folders of yours whether it may go.** Its work is over, and what it holds is saved \
+    let text = "**Say of each of these folders of dry-developer whether it may go.** Its work is over, and what it holds is saved \
                 nowhere else:\n\
                 - `work/dry-developer/numbers`, 2 MB: no repository on GitHub has it\n\
                 - `work/dry-developer/engine`, 2 MB: in no commit: brake.rs\n\

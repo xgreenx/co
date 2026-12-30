@@ -38,7 +38,10 @@ use co_core::{
     WATCHER,
 };
 use co_messages::{
-    messages::record::Wake,
+    messages::{
+        mailroom::Mailroom,
+        record::Wake,
+    },
     msg::notices::WatcherSends,
 };
 use co_run::{
@@ -545,8 +548,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             // What it was asked before is taken back.
             return Ok(Found::Worked(asked));
         }
-        let ended =
-            |asked: &&mut Asked| asked.answered.is_none() && !self.stands(taker, asked);
+        let ended = |asked: &&mut Asked| asked.answered.is_none() && !self.stands(asked);
         if let Some(asked) = asked.as_mut().filter(ended) {
             asked.answered = Some(now);
         }
@@ -588,13 +590,24 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             None => {
                 let (id, row) = (&taken.task.id, taken.row.id());
                 let text = format!(
-                    "{id} row `{row}`, which you took, shows no work since {}. Do you still work on it? Then say so with \
+                    "{id} row `{row}`, which {} took, shows no work since {}. Does its work go on? Then say so with \
                      `{} msg taken` and this message's id. Without an answer it is free again in an hour.",
+                    taker.name,
                     At::from(last),
                     self.co.display()
                 );
-                // It answers with a mark on the message, whatever it works on now.
-                let tell = Tell::owed(&taker.session, &text, Wake::Now);
+                // Its silence frees the row, so its lead is asked while the taker works on something else.
+                let to = match id.parse() {
+                    Ok(task) => To::soon(
+                        &taker.session,
+                        [Subtask {
+                            task,
+                            row: row.to_owned(),
+                        }],
+                    ),
+                    Err(_) => To::from(&taker.session),
+                };
+                let tell = Tell::owed(to, &text, Wake::Now);
                 let asked = Asked {
                     by: taken.by.to_owned(),
                     at: now,
@@ -670,12 +683,10 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         tells
     }
 
-    /// Whether `asked` stands open in the queue of `taker`.
-    fn stands(&self, taker: &StaffRow, asked: &Asked) -> bool {
-        self.sends.room.read(|mailroom| {
-            let inbox = mailroom.inbox(&taker.session);
-            inbox.queue().any(|sent| sent.text == asked.text)
-        })
+    /// Whether `asked` stands open, at its row or with a lead.
+    fn stands(&self, asked: &Asked) -> bool {
+        let open = |mailroom: &Mailroom| mailroom.is_asked(&asked.text);
+        self.sends.room.read(open)
     }
 
     /// The notices of `left`, a row of `task`.

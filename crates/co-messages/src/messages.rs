@@ -258,8 +258,8 @@ impl MergeLine {
         } else {
             (
                 format!(
-                    "{} merged at {} from head {}, not {} as your merge line named: check what merged.",
-                    self.pr, merge.commit, merge.head, self.sha
+                    "{} merged at {} from head {}, not {} as the merge line {} named: check what merged.",
+                    self.pr, merge.commit, merge.head, self.sha, self.id
                 ),
                 Wake::Now,
             )
@@ -271,8 +271,8 @@ impl MergeLine {
     /// merges it any more.
     pub(crate) fn closed(&self, at: At) -> WatcherNotice {
         let text = format!(
-            "{} was closed unmerged, which ends your merge line.",
-            self.pr
+            "{} was closed unmerged, which ends the merge line {}.",
+            self.pr, self.id
         );
         WatcherNotice::to_member(&self.by, text, at, Wake::Now)
     }

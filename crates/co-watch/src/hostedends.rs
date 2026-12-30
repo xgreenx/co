@@ -129,6 +129,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for HostedEnds<G> {
     const NAME: &'static str = "hosted-ends";
     /// GitHub's word may be lost, or come while no daemon runs.
     const EVERY: Duration = Duration::from_secs(300);
+    /// It tells nobody.
+    const WAITS: bool = false;
 
     type Told = ();
     type Error = HostedEndsError;

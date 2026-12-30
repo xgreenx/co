@@ -32,6 +32,8 @@ pub struct IdleLints {
 impl Duty for IdleLints {
     const NAME: &'static str = "idle-lints";
     const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     /// The lints a team lead heard of. One that is mended more often again is told anew the next time.
     type Told = BTreeSet<String>;
     type Error = CompanyError;

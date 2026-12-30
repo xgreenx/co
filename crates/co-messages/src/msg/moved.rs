@@ -112,9 +112,8 @@ impl Move<'_> {
             called(directory.label(self.from)),
             called(directory.label(to)),
         );
-        let word = |member: &str, text: String, id: MessageId| {
-            let notice = WatcherNotice::to_member(member, text, at, Wake::Ride);
-            Record::Sent(notice.sent(id))
+        let word = |member: &str, text: String| {
+            WatcherNotice::to_member(member, text, at, Wake::Ride)
         };
         let (left, reads) = match self.pr {
             Some(pr) => (
@@ -127,10 +126,13 @@ impl Move<'_> {
             ),
         };
         let id = moved.id.next();
-        let mut records = vec![word(self.from, left, id)];
+        // The ask lay in that member's own queue, and only their chat can leave it. At the review the next reader would read this.
+        let left = word(self.from, left);
+        let mut records = vec![Record::Sent(left.sent(id))];
         // The watcher reads nothing.
         if ask.sender != WATCHER {
-            records.push(word(&ask.sender, reads, id.next()));
+            let reads = mailroom.of_asked(word(&ask.sender, reads), ask);
+            records.push(Record::Sent(reads.sent(id.next())));
         }
         Some(([vec![Record::Sent(moved)], records].concat(), to.to_owned()))
     }

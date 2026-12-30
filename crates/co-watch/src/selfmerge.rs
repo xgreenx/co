@@ -128,6 +128,8 @@ struct Read {
     failed: u32,
     /// Since when nothing but its checks is waited for.
     runs: Option<Timestamp>,
+    /// What it brought to tell. It counts once that went out, as the record of the duty then holds.
+    news: Vec<String>,
 }
 
 /// What the sender of a request's line was told last, at whatever head.
@@ -394,6 +396,7 @@ impl<G, J, A> SelfMerging<G, J, A> {
             base: false,
             failed: 0,
             runs: None,
+            news: Vec::new(),
         };
         let why = match looked {
             Ok(Standing::ByHand) => {
@@ -545,7 +548,16 @@ where
             return Ok(Vec::new());
         }
         let stands = |pr: &PullRequestRef| lines.iter().any(|(line, _)| line.pr == *pr);
-        self.judged.reads.retain(|pr, _| stands(pr));
+        // A turn whose words did not go out leaves its record as it was: what it judged is judged again.
+        let went_out = |pr: &PullRequestRef, read: &Read| {
+            let told = told.get(pr);
+            read.news
+                .iter()
+                .all(|why| told.is_some_and(|told| told.why.contains(why)))
+        };
+        self.judged
+            .reads
+            .retain(|pr, read| stands(pr) && went_out(pr, read));
         told.retain(|pr, _| stands(pr));
         // By whom it goes to and its request, at which it lies.
         let mut left: BTreeMap<(String, PullRequestRef), Vec<String>> = BTreeMap::new();
@@ -591,7 +603,11 @@ where
                 _ => BTreeMap::new(),
             };
             let why = self.keep(&line, subject, looked, now);
-            for why in told.entry(line.pr.clone()).or_default().news(why) {
+            let news = told.entry(line.pr.clone()).or_default().news(why);
+            if let Some(read) = self.judged.reads.get_mut(&line.pr) {
+                read.news.clone_from(&news);
+            }
+            for why in news {
                 let reader = readers.get(&why);
                 let why = self.sending.secrets.clean(why);
                 let why = why.trim_end().replace('\n', "\n  ");
@@ -604,14 +620,18 @@ where
                 left.or_default().push(said);
             }
         }
+        let directory = self.sending.staff.reach()?.directory;
         let tell = |((sender, pr), left): ((String, PullRequestRef), Vec<String>)| {
             let (to, whose) = match sender.as_str() {
                 // Nobody reads what goes to the daemon.
-                WATCHER => (TEAM_LEAD.to_owned(), "The daemon's"),
-                _ => (sender, "Your"),
+                WATCHER => (TEAM_LEAD.to_owned(), "The daemon".to_owned()),
+                _ => {
+                    let name = directory.label(&sender).to_owned();
+                    (sender, name)
+                }
             };
             let text = format!(
-                "{whose} merge line does not merge by itself:\n{}\n{BY_HAND}",
+                "{whose}'s merge line does not merge by itself:\n{}\n{BY_HAND}",
                 left.join("\n")
             );
             Tell::notice(To::piece(to, [pr]), text, Wake::Now)

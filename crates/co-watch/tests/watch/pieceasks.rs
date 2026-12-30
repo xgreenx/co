@@ -35,7 +35,10 @@ use co_messages::{
     },
     msg::decisions::LogEnd,
 };
-use co_store::action::Action;
+use co_store::{
+    action::Action,
+    settings::SettingsSet,
+};
 use co_watch::{
     duty::{
         Passed,
@@ -66,7 +69,7 @@ impl Staff for Stands {
         self.staff.reach()
     }
 
-    fn told(&self, _: &Action) -> Result<Told, Refusal> {
+    fn told(&self, _: &Action, _: &SettingsSet) -> Result<Told, Refusal> {
         Ok(Told {
             standing: *self.standing.lock().expect("a standing"),
             lead: self.lead.map(str::to_owned),
@@ -222,9 +225,9 @@ fn without_a_lead_of_its_task_an_ask_that_waits_is_told_without_its_words() {
     );
 }
 
-/// Break: tell the lead, or nobody, and who asked waits for an answer that lies there.
+/// Breaks: tell nobody of an answer that lies where nobody works; or name it alone to a lead, whom it does not open to.
 #[test]
-fn who_asked_hears_of_an_answer_that_waits_long_where_nobody_works() {
+fn a_lead_reads_an_answer_that_waits_long_where_nobody_works() {
     let desk = Desk::new();
     desk.at("2026-12-17T10:00:00Z");
     let ids: Vec<MessageId> = desk.room.read(|mailroom| {
@@ -271,8 +274,12 @@ fn who_asked_hears_of_an_answer_that_waits_long_where_nobody_works() {
         panic!("one word: {told:?}")
     };
     let told = desk.room.logged(told);
-    assert_eq!(told.to, ["local_developer"]);
-    assert!(told.text.contains(&answer.to_string()), "{}", told.text);
+    assert_eq!(told.to, ["local_team-lead"]);
+    assert!(
+        told.text.contains(&answer.to_string()) && told.text.contains("> Main."),
+        "{}",
+        told.text
+    );
 }
 
 /// Breaks: ring the member while it works on something else; leave it to a lead, whom the watcher's own word asks nothing;

@@ -454,7 +454,7 @@ impl Sending {
                 let notice = WatcherNotice::to_member(&asker, text, at, Wake::Ride);
                 match &from {
                     Some(from) => notice.at_piece(from),
-                    None => notice,
+                    None => mailroom.of_asked(notice, ask),
                 }
             });
             let mut records = mailroom.numbered(told.into_iter());

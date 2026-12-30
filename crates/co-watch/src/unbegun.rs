@@ -465,7 +465,11 @@ impl<A: Attendance> Unbegun<A> {
                 "{first} has not answered {asked} after ten minutes and is {doing}.{}",
                 way.unwrap_or_default()
             );
-            return vec![Tell::notice(&asker.session, text, Wake::Ride).of(of)];
+            let to = match &over.ask.from {
+                Some(from) => To::action(&asker.session, from.clone()),
+                None => To::from(&asker.session),
+            };
+            return vec![Tell::notice(to, text, Wake::Ride).of(of)];
         };
         let load = self
             .sends

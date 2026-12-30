@@ -256,6 +256,8 @@ impl Starts {
 impl Duty for Starts {
     const NAME: &'static str = "starts";
     const EVERY: Duration = RETRY;
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = ();
     type Error = Infallible;
 

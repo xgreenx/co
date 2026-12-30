@@ -55,6 +55,7 @@ use crate::{
         Duty,
         PassError,
         Tell,
+        To,
     },
 };
 
@@ -321,7 +322,11 @@ impl<C: Idling> Duty for CacheEnds<C> {
                 actions: &actions,
                 end,
             };
-            tells.push(Tell::act(session, text.to_string(), Wake::Now));
+            let to = match actions.first() {
+                Some(action) => To::called(session, action.clone()),
+                None => To::chat(session),
+            };
+            tells.push(Tell::act(to, text.to_string(), Wake::Now));
             let actions = running
                 .get(name)
                 .into_iter()

@@ -12,6 +12,7 @@ use co_core::{
     ChangeName,
     DEVELOPER,
     PullRequestRef,
+    TEAM_LEAD,
     TaskId,
     WATCHER,
 };
@@ -31,6 +32,7 @@ use crate::{
         inbox::Inbox,
         left_open::Owed,
         record::{
+            Awaited,
             Matter,
             MessageId,
             Sent,
@@ -67,6 +69,12 @@ pub struct Runners {
     has: BTreeMap<String, BTreeSet<Action>>,
     /// The work that each request or change is of.
     works: BTreeMap<ChangeName, Action>,
+    /// The workers whose chats change their conversation: none of them is written to by name.
+    workers: BTreeSet<String>,
+    /// Who leads each open task now.
+    leads: BTreeMap<TaskId, String>,
+    /// Who hears what is of no task.
+    all_leads: Vec<String>,
 }
 
 /// An action, and whose chat runs it.
@@ -106,6 +114,21 @@ impl Runners {
     /// Notes that `change` is of the work `action`.
     pub fn builds(&mut self, change: ChangeName, action: Action) {
         self.works.insert(change, action);
+    }
+
+    /// Notes that nobody writes to `member` by name.
+    pub fn is_worker(&mut self, member: impl Into<String>) {
+        self.workers.insert(member.into());
+    }
+
+    /// Notes that `lead` leads `task`.
+    pub fn leads(&mut self, task: TaskId, lead: impl Into<String>) {
+        self.leads.insert(task, lead.into());
+    }
+
+    /// Notes who hears what is of no task: the team leads at work, or a manager for them.
+    pub fn all_leads(&mut self, leads: Vec<String>) {
+        self.all_leads = leads;
     }
 
     /// The work that `change` is of; none for one of no row that somebody has.
@@ -201,8 +224,87 @@ impl Mailroom {
         let work = self.work_of(&pr.clone().into());
         match work.filter(|work| self.holder(work) == Some(member)) {
             Some(work) => notice.at_piece(work),
-            None => notice,
+            None => self.placed(notice, &BTreeSet::from([pr.clone().into()]), None),
         }
+    }
+
+    /// `notice`, which is for one member: where that is a worker, it lies at the one piece of theirs that `named` tells, else it
+    /// goes to the lead of `task`, or of a row in `named`, else to every lead. A lead hears it too while the seats of the reviews
+    /// are not known yet.
+    pub(crate) fn placed(
+        &self,
+        notice: WatcherNotice,
+        named: &BTreeSet<Named>,
+        task: Option<&TaskId>,
+    ) -> WatcherNotice {
+        let [member] = notice.to.as_slice() else {
+            return notice;
+        };
+        if !self.runners.workers.contains(member) {
+            return notice;
+        }
+        if let Some(piece) = self.piece_on(member, named, &[]) {
+            return notice.at_piece(&piece);
+        }
+        let of_row = named.iter().find_map(|named| match named {
+            Named::Row(row) => Some(&row.task),
+            Named::Request(_) => None,
+        });
+        let lead = task
+            .or(of_row)
+            .and_then(|task| self.runners.leads.get(task));
+        let to = lead
+            .map_or_else(|| self.runners.all_leads.clone(), |lead| vec![lead.clone()]);
+        let address = match to.as_slice() {
+            [] => return notice,
+            [lead] => lead.clone(),
+            _ => TEAM_LEAD.to_owned(),
+        };
+        WatcherNotice {
+            address,
+            to,
+            ..notice
+        }
+    }
+
+    /// `notice`, which is for who sent `asked`, of that message: it lies where its sender still reads what they sent it from, else
+    /// where [`Mailroom::placed`] lays it by that piece, or by what the message names.
+    pub(crate) fn of_asked(&self, notice: WatcherNotice, asked: &Sent) -> WatcherNotice {
+        match &asked.from {
+            Some(from) if self.is_read_by(from, &asked.sender) => notice.at_piece(from),
+            Some(from) => self.beside(notice, from),
+            None => self.placed(notice, &Named::in_text(&asked.text), None),
+        }
+    }
+
+    /// `notice`, which is for one member, of the piece `action`, which that member may not work on: it is laid by the row or
+    /// the change of it.
+    fn beside(&self, notice: WatcherNotice, action: &Action) -> WatcherNotice {
+        let row = action.act.row();
+        let change = action.act.change().cloned().map(Named::from);
+        let named = row.cloned().map(Named::Row).into_iter().chain(change);
+        self.placed(notice, &named.collect(), row.map(|row| &row.task))
+    }
+
+    /// `notice`, which is for one member, of `item` on the owner's list: at the row that its question is about, or the work on its
+    /// request, where the member has that.
+    pub(crate) fn of_item(&self, notice: WatcherNotice, item: &Awaited) -> WatcherNotice {
+        let mut named: BTreeSet<Named> =
+            item.link.iter().cloned().map(Named::from).collect();
+        if let Some(open) = self.questions().on_item(item.n)
+            && let Some(row) = &open.question.about.row
+        {
+            named.insert(Named::Row(Subtask {
+                task: open.question.about.task.clone(),
+                row: row.to_string(),
+            }));
+        }
+        self.placed(notice, &named, self.task_of_item(item.n))
+    }
+
+    /// Whether the chat of a member runs `action` or is on its way to it.
+    pub(crate) fn is_read(&self, action: &Action) -> bool {
+        self.runner(action).is_some() || self.runners.coming.contains_key(&action.place())
     }
 
     /// The member whose chat runs `action`; none while nobody works on it.
@@ -376,6 +478,11 @@ impl Mailroom {
             .filter(|sent| sent.sender == WATCHER && sent.text == text)
             .map(|sent| sent.id)
             .collect()
+    }
+
+    /// Whether an ask of the watcher's that says `text` is open, wherever it lies.
+    pub fn is_asked(&self, text: &str) -> bool {
+        !self.asks_saying(text).is_empty()
     }
 
     /// How a message to whoever has `asks`, which lie at `address`, is addressed: by the member, or by the action's key, as

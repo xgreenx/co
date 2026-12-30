@@ -1320,6 +1320,8 @@ impl<C: Chats> Exchange<C> {
 impl<C: Chats> Duty for Exchange<C> {
     const NAME: &'static str = EXCHANGE;
     const EVERY: Duration = Duration::from_secs(10 * 60);
+    /// A take waits for it. [`Chats::next`] gives what needs seats once they are read.
+    const WAITS: bool = false;
 
     type Told = Told;
     type Error = Refusal;

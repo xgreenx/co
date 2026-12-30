@@ -85,6 +85,7 @@ impl Common<'_> {
             room: Arc::clone(&self.room),
             staff: Arc::clone(&self.staff),
             seats,
+            settings: self.daemon.settings.clone(),
             turn: Arc::clone(&self.runs_turn),
         }
     }

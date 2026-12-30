@@ -66,7 +66,10 @@ use co_messages::{
     },
     members::KeptStaff,
     messages::{
-        mailroom::Mailroom,
+        mailroom::{
+            Mailroom,
+            Runners,
+        },
         record::{
             ByItself,
             MergeLine,
@@ -83,6 +86,8 @@ use co_messages::{
     },
     msg::{
         acted::AskedAct,
+        decisions::LogEnd,
+        notices::WatcherSends,
         self_merge::{
             Complete,
             Standing,
@@ -97,7 +102,10 @@ use co_watch::{
         UnderReview,
     },
     duty::{
+        Duties,
         Duty as _,
+        Passed,
+        Records,
         Tell,
     },
     event::GitHubEvent,
@@ -119,7 +127,10 @@ use jiff::{
     Timestamp,
 };
 
-use crate::moves::room;
+use crate::{
+    duties::Exchanging,
+    moves::room,
+};
 
 const NOW: &str = "2026-12-20T10:00:00+00:00";
 const LATER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -985,6 +996,59 @@ fn each_cause_is_told_once_while_it_stands() {
     desk.says(SECOND, left("its checks failed"));
     assert_eq!(desk.peer_hears(1), told(LATER, "its checks failed"));
     assert_eq!(desk.started(), Vec::<String>::new());
+}
+
+/// Break: keep a judgement whose word did not go out, and the sender of the line hears hours later what keeps it.
+#[test]
+fn a_cause_that_did_not_go_out_is_told_by_the_next_pass() {
+    let mut desk = Desk::beside("M-900002");
+    desk.says(SECOND, left("its checks failed"));
+    let mut lost = desk.told.clone();
+    let tells = desk.duty.pass(&mut lost, desk.now).expect("a pass");
+    assert_eq!(tells.len(), 1);
+    let told = [format!("- {SECOND} at {HEAD}: its checks failed")];
+    assert_eq!(desk.tells(1, "local_peer"), told);
+    assert_eq!(desk.tells(1, "local_peer"), [""; 0]);
+}
+
+/// Breaks: judge a line while no word for a worker can go out, and its sender hears hours later what keeps it; or call it the
+/// reader's own, who may lead the sender's task.
+#[test]
+fn a_line_is_judged_once_its_sender_can_hear() {
+    let mut desk = Desk::beside("M-900002");
+    desk.says(SECOND, left("its checks failed"));
+    let state = tempfile::tempdir().expect("a folder");
+    let sending = &desk.duty.sending;
+    let duties = Duties {
+        store: Arc::clone(desk.tasks.shared().reading()),
+        sends: WatcherSends {
+            room: Arc::clone(&desk.room),
+            staff: Arc::new(Exchanging {
+                staff: Arc::clone(&desk.duty.staff),
+                members: vec!["local_peer"],
+            }),
+            clock: Arc::clone(&sending.clock),
+            settings: sending.settings.clone(),
+        },
+        records: Records {
+            folder: state.path().to_owned(),
+        },
+        clock: Arc::clone(&sending.clock),
+    };
+    assert_eq!(duties.turn(&mut desk.duty), Passed::Unheard);
+    assert_eq!(desk.judged(), 0);
+    let file = desk.tasks.root().join("staff/events.jsonl");
+    let end = LogEnd { file, end: 0 };
+    desk.room.run(Runners::default(), Some(end));
+    let Passed::Told(ids) = duties.turn(&mut desk.duty) else {
+        panic!("the turn did not run")
+    };
+    let texts: Vec<String> = ids
+        .into_iter()
+        .map(|id| desk.room.logged(id).text)
+        .collect();
+    let said = "dry-peer's merge line does not merge by itself";
+    assert!(texts.iter().any(|text| text.starts_with(said)), "{texts:?}");
 }
 
 /// Break: keep what was told past a start.

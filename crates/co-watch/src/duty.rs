@@ -155,8 +155,8 @@ pub struct Tell {
     pub on: About,
 }
 
-/// Whom a duty's message is for. An address alone is its reader itself: a role, a lead, or a member that has to know it or
-/// to say something whatever it works on now.
+/// Whom a duty's message is for. An address alone is a role, a lead, or a member that nobody gives another conversation: a word
+/// to any other worker's name goes to a lead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct To {
     address: String,
@@ -182,6 +182,26 @@ impl To {
         To {
             address: member.into(),
             on: About::Action(action),
+        }
+    }
+
+    /// Whoever works on the piece that `on` names, as [`To::piece`], for a word that somebody has to read soon: the lead of the
+    /// task hears it while nobody reads there.
+    pub fn soon(
+        member: impl Into<String>,
+        on: impl IntoIterator<Item: Into<Named>>,
+    ) -> To {
+        To {
+            address: member.into(),
+            on: About::Soon(on.into_iter().map(Into::into).collect()),
+        }
+    }
+
+    /// The chat of `member` itself, for a word about its conversation and no piece of work.
+    pub fn chat(member: impl Into<String>) -> To {
+        To {
+            address: member.into(),
+            on: About::Chat,
         }
     }
 
@@ -321,6 +341,11 @@ pub trait Duty: Send + 'static {
 
     /// The shortest wait for [`Duty::next`]: a moment that is past already brings no pass upon pass.
     const PAUSE: Duration = Duration::from_secs(1);
+
+    /// Whether it waits until it is known who works on what: a pass may write down what it has to say before the word can go out,
+    /// and a later one would not say it again. That is known once the seats of the reviews are read, so the duty that reads them
+    /// goes on, and one goes on beside it for either of two reasons: it tells nobody, or it tells leads and managers alone.
+    const WAITS: bool = true;
 
     /// What the duty keeps between passes; a duty with no record yet starts from its default.
     type Told: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send;
@@ -618,7 +643,8 @@ pub enum Passed {
     Held,
     /// The pass ran and these messages went out at this turn, in order; its record is saved.
     Told(Vec<MessageId>),
-    /// The pass has something to say and the company has hired nobody yet: the record stands, so a later turn says it.
+    /// The company has hired nobody yet, or it is not known yet who works on what: the record stands, so a later turn says what
+    /// there is to say.
     Unheard,
     /// The pass, a post, the roster or the record failed, as the daemon's log says; what it told stands as it was.
     Failed,
@@ -758,6 +784,9 @@ impl Duties {
         if self.store.roster()?.full_hold().is_some() {
             return Ok(Passed::Held);
         }
+        if D::WAITS && self.sends.waits_for_runners()? {
+            return Ok(Passed::Unheard);
+        }
         let mut record = self.records.open::<D>().map_err(TurnError::Record)?;
         let mut told = record.kept.told.clone();
         let tells = duty
@@ -776,7 +805,10 @@ impl Duties {
                 posted.push(out);
                 continue;
             }
-            sent.push(tell.log::<D>(&self.sends, &tell.address, &tell.text)?);
+            match tell.log::<D>(&self.sends, &tell.address, &tell.text) {
+                Err(NoticeError::Unplaced) => return Ok(Passed::Unheard),
+                id => sent.push(id?),
+            }
             posted.push(out);
             record
                 .posted(&posted, &earlier)

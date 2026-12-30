@@ -49,6 +49,8 @@ pub struct Beside {
 impl Duty for OldSettings {
     const NAME: &'static str = "old-settings";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = Option<Beside>;
     type Error = Infallible;
 

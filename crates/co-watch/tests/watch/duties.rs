@@ -3,7 +3,10 @@
 //! panics or fails between its posts.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     convert::Infallible,
     env,
     fs,
@@ -35,6 +38,7 @@ use co_core::{
     CommandRunner,
     Done,
     Live,
+    Refusal,
     RunError,
     StaffLimits,
     company::{
@@ -56,7 +60,12 @@ use co_github::{
 };
 use co_messages::{
     envelope::MessageId,
-    members::KeptStaff,
+    members::{
+        KeptStaff,
+        Reach,
+        Staff,
+        Told,
+    },
     messages::{
         WATCHER,
         WatcherNotice,
@@ -80,7 +89,10 @@ use co_messages::{
     },
 };
 use co_store::{
-    action::Action,
+    action::{
+        Action,
+        NamedAction,
+    },
     called::called,
     log::LogRow as _,
     order::Subtask,
@@ -88,6 +100,7 @@ use co_store::{
         Change,
         FOLDER,
     },
+    settings::SettingsSet,
     store::Store,
 };
 use co_watch::{
@@ -334,6 +347,30 @@ impl Duty for Script {
     }
 }
 
+/// The staff, where the chats of these members change their conversation.
+pub(crate) struct Exchanging {
+    pub(crate) staff: Arc<KeptStaff>,
+    pub(crate) members: Vec<&'static str>,
+}
+
+impl Staff for Exchanging {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        self.staff.reach()
+    }
+
+    fn exchanged(&self, _: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        Ok(self.members.iter().map(ToString::to_string).collect())
+    }
+
+    fn key(&self, typed: NamedAction) -> Result<Option<Action>, Refusal> {
+        self.staff.key(typed)
+    }
+
+    fn told(&self, action: &Action, set: &SettingsSet) -> Result<Told, Refusal> {
+        self.staff.told(action, set)
+    }
+}
+
 /// The staffed task's store, a mailroom, the state folder and the duties over them.
 pub(crate) struct Desk {
     pub(crate) tasks: TaskFolder,
@@ -524,6 +561,29 @@ impl Desk {
             runners.runs(action(key), *member);
         }
         self.knows(runners);
+    }
+
+    /// The duties, where the chats of `members` change their conversation.
+    pub(crate) fn exchanging(&self, members: &[&'static str]) -> Duties {
+        let staff = Exchanging {
+            staff: Arc::clone(&self.staff),
+            members: members.to_vec(),
+        };
+        let Duties {
+            store,
+            sends,
+            records,
+            clock,
+        } = &*self.duties;
+        Duties {
+            store: Arc::clone(store),
+            sends: WatcherSends {
+                staff: Arc::new(staff),
+                ..sends.clone()
+            },
+            records: records.clone(),
+            clock: Arc::clone(clock),
+        }
     }
 
     /// The mailroom knows who runs what, as `runners` tells.

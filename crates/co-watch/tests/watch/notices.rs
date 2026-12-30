@@ -8,6 +8,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    error::Error,
     fs,
     iter,
     path::PathBuf,
@@ -40,6 +41,7 @@ use co_core::{
     Decision,
     Done,
     Env,
+    ForWhom,
     Home,
     Limit,
     Live,
@@ -172,9 +174,14 @@ use co_store::{
     action::Action,
     log::LogRow as _,
     roster::{
+        Began,
         Change,
         Except,
         FOLDER,
+    },
+    settings::{
+        Settings,
+        SettingsSet,
     },
     store::{
         Store,
@@ -4858,6 +4865,41 @@ fn who_read_a_notice_at_a_piece_is_told_there_what_became_of_it() {
     assert_eq!(notices.told().expect("the notices told")[passed], heard);
 }
 
+/// Break: look with the worker for what went to a lead, and the lead hears at every pass that a check passes again.
+#[test]
+fn a_notice_of_no_piece_for_a_worker_is_found_with_the_lead() -> Result<(), Box<dyn Error>>
+{
+    let desk = Desk::new();
+    desk.works(&[], &[]);
+    desk.roster(hired("local_developer"), "hired");
+    let build = tempfile::tempdir()?;
+    let set = "for = [\"developer\"]\nbegins = \"begins.jsonl\"\n";
+    fs::write(build.path().join("exchange.toml"), set)?;
+    let began = Began {
+        at: AT.parse()?,
+        session: "local_developer".to_owned(),
+        conversation: "c-1".to_owned(),
+        empty: true,
+    };
+    desk.roster(Change::Began(began), "began");
+    let mut notices = desk.duties.sends.clone();
+    let before = notices.settings.now();
+    let mut config = before.config.clone();
+    config.routing.fresh_start = ForWhom::Members(vec!["developer".to_owned()]);
+    notices.settings = Settings::from(SettingsSet {
+        build: Build::at(build.path()),
+        config,
+        limits: before.limits.clone(),
+    });
+    let (text, on) = ("`ci` passes again.", BTreeSet::new());
+    notices.notify(("local_developer", &on), text, Wake::Ride)?;
+    let told = notices.told()?[text].clone();
+    assert_eq!(told, HashSet::from(["local_team-lead".to_owned()]));
+    let places = notices.places("local_developer", &on)?;
+    assert!(!told.is_disjoint(&places), "{places:?}");
+    Ok(())
+}
+
 /// Break: look for it with the lead alone, and a daemon that starts anew tells the manager again.
 #[test]
 fn a_notice_for_a_lead_that_is_off_is_found_with_the_manager() {
@@ -5464,7 +5506,7 @@ fn a_merge_of_another_head_answers_the_line_and_prompts_its_author_naming_both()
     assert_eq!(
         notice.text,
         format!(
-            "{} merged at {MERGE} from head {HEAD}, not {named} as your merge line named: check what merged.",
+            "{} merged at {MERGE} from head {HEAD}, not {named} as the merge line M-200000 named: check what merged.",
             pr(12)
         )
     );
@@ -5497,7 +5539,7 @@ fn a_pr_closed_unmerged_ends_its_merge_line_and_tells_its_author() {
     assert_eq!(
         notice.text,
         format!(
-            "{} was closed unmerged, which ends your merge line.",
+            "{} was closed unmerged, which ends the merge line M-200000.",
             pr(12)
         )
     );
