@@ -20,6 +20,7 @@ use co_core::{
 };
 use co_run::{
     End,
+    Entry,
     Parts,
     Reader,
     Runs,
@@ -60,13 +61,16 @@ impl Step<'_> {
         self.check.state == State::Waiting
     }
 
-    /// How many of the runs that wait for a place there have their turn before it.
-    fn before(&self) -> Result<usize, RunsError> {
+    /// How many of the runs that wait for a place on another machine have their turn before it; none where it waits for none
+    /// there, as in a queue of this machine. A run that the other machine did not answer is passed over until it does.
+    fn before(&self) -> Result<Option<usize>, RunsError> {
         let seen = self.runs.unsettled()?;
-        let turns = Parts::of(&seen).turns_there(&seen);
-        let own = turns.iter().position(|run| run.id == self.check.entry.id);
-        // Its turn may have come meanwhile.
-        Ok(own.unwrap_or_default())
+        let is_own = |entry: &Entry| entry.id == self.check.entry.id;
+        let may_go = seen
+            .iter()
+            .filter(|run| run.entry.shut.is_none() || is_own(&run.entry));
+        let turns = Parts::of(&seen).turns_there(may_go);
+        Ok(turns.into_iter().position(is_own))
     }
 }
 
@@ -81,9 +85,12 @@ impl fmt::Display for Step<'_> {
             return f.write_str(", which goes on now");
         }
         match self.before() {
-            Ok(0) => f.write_str(", which is next in the queue"),
-            Ok(1) => f.write_str(", which waits in the queue behind 1 other"),
-            Ok(others) => write!(f, ", which waits in the queue behind {others} others"),
+            Ok(None) => f.write_str(", which waits in the queue"),
+            Ok(Some(0)) => f.write_str(", which is next in the queue"),
+            Ok(Some(1)) => f.write_str(", which waits in the queue behind 1 other"),
+            Ok(Some(others)) => {
+                write!(f, ", which waits in the queue behind {others} others")
+            }
             Err(error) => {
                 tracing::warn!(%error, "co git push: its place in the queue is not known");
                 f.write_str(", which waits in the queue")
