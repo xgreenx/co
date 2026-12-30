@@ -54,6 +54,7 @@ use std::{
         Write,
     },
     process::ExitCode,
+    slice,
     str::FromStr,
 };
 
@@ -108,6 +109,7 @@ use co_review::{
     },
     own_piece::ActOn,
     plan::{
+        Changed,
         HandFile,
         Planned,
     },
@@ -122,6 +124,7 @@ use co_review::{
 use co_store::{
     Plan,
     called::called,
+    order::Subtask,
     roster::{
         Roster,
         Session,
@@ -478,6 +481,33 @@ impl Post<'_, '_> {
             lead if lead == me => self.out.print(format_args!("{text}\n")),
             lead => self.tell(lead, text, kind),
         }
+    }
+
+    /// Tells in a notice that `row` of `task` is over, which was `member`'s: that member where they lead work, else the task's
+    /// lead. A worker is written to at open rows alone, so the caller reads who was not told, and how to reach them.
+    fn tell_over(
+        &mut self,
+        co: &Company<'_>,
+        task: &Task,
+        (row, member): (&Subtask, &str),
+        text: String,
+    ) -> Result<(), Refusal> {
+        let roster = co.store.roster()?;
+        let staffed = roster.by_session(member);
+        let is_lead =
+            staffed.is_some_and(|one| [MANAGER, TEAM_LEAD].contains(&one.role.as_str()));
+        if is_lead || task.heads().any(|head| head == member) {
+            return self.tell(member, text, Kind::Notice);
+        }
+        let name = staffed
+            .map(|one| one.name.as_str())
+            .or_else(|| task.names.get(member).map(String::as_str))
+            .unwrap_or(member);
+        self.out.print(format_args!(
+            "{name} was not told that {row} is over: a row that is over takes no message. If their chat still works on it, open \
+             the row again, `co msg send {row}`, and end it once they have answered.\n"
+        ))?;
+        self.tell_piece(co, Rows::none(task), text, Kind::Notice)
     }
 
     /// Prompts whoever goes on with the open request `pr`, at the row that it is for, with `text`; else the lead of its task,
@@ -1031,8 +1061,9 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Says at the rows that the `plan.md` write of the task `id` added or changed, for each member that they name but the
-    /// writer: the brief when a row is new to that member, else the cells that changed. A brief that fails is only said.
+    /// Says at each row that the `plan.md` write of the task `id` added or changed, for each member that it names but the
+    /// writer: the brief when the row is new to that member, else the cells that changed. Nobody but a lead is written to about
+    /// a row that is over, so the writer reads how to reach its worker. A brief that fails is only said.
     fn brief_changed(
         &mut self,
         co: &Company<'_>,
@@ -1041,37 +1072,36 @@ impl Post<'_, '_> {
     ) -> Result<(), Refusal> {
         let task = co.store.load(id.as_str())?;
         for changed in planned.changed(&task, task.member_of(&co.session)) {
-            let whole = changed.whole();
-            let rows: Vec<String> = whole.iter().map(|row| row.id().to_owned()).collect();
-            let sent = match changed.new {
+            let Changed {
+                member,
+                change,
+                new,
+            } = changed;
+            let row = change.row.id().to_owned();
+            let words = match new {
                 true => co
-                    .brief(id, &changed.member, Some(whole))
-                    .map_err(Refusal::from)
-                    .and_then(|brief| {
-                        self.tell_piece(
-                            co,
-                            Rows {
-                                task: &task,
-                                rows: &rows,
-                            },
-                            brief.text,
-                            brief.kind,
-                        )
-                    }),
-                false => {
-                    let text = co.rows_changed(&task, &changed.rows);
-                    self.tell_piece(
-                        co,
-                        Rows {
-                            task: &task,
-                            rows: &rows,
-                        },
-                        text,
-                        Kind::Notice,
-                    )
-                }
+                    .brief(id, &member, Some(vec![change.row.clone()]))
+                    .map(|brief| (brief.text, brief.kind))
+                    .map_err(Refusal::from),
+                false => Ok((co.row_changed(&task, &change), Kind::Notice)),
             };
-            Post::landed(sent, format!("the brief to {} on {id}", changed.member));
+            let sent = words.and_then(|(text, kind)| match change.row.ended() {
+                true => {
+                    let row = Subtask {
+                        task: id.clone(),
+                        row,
+                    };
+                    self.tell_over(co, &task, (&row, &member), text)
+                }
+                false => {
+                    let rows = Rows {
+                        task: &task,
+                        rows: slice::from_ref(&row),
+                    };
+                    self.tell_piece(co, rows, text, kind)
+                }
+            });
+            Post::landed(sent, format!("the brief to {member} on {id}"));
         }
         Ok(())
     }

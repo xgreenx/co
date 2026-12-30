@@ -5,7 +5,11 @@ use std::{
     ffi::OsStr,
 };
 
-use co_core::PrDecided;
+use co_core::{
+    Config,
+    PrDecided,
+    StaffLimits,
+};
 use co_fixtures::{
     github::TRUNK,
     staff::{
@@ -13,14 +17,31 @@ use co_fixtures::{
         hired,
         rest,
     },
+    tasks::Stopped,
 };
 use co_github::{
     Compare,
     FileDiff,
 };
-use co_store::roster::{
-    Began,
-    Holds,
+use co_messages::{
+    answer,
+    doubles::{
+        NoSecret,
+        OpenPrs,
+        Unasked,
+    },
+    envelope,
+    send::Sending,
+};
+use co_store::{
+    roster::{
+        Began,
+        Holds,
+    },
+    settings::{
+        Settings,
+        SettingsSet,
+    },
 };
 
 use super::*;
@@ -449,6 +470,135 @@ card = "cards/developer.md:5"
         )
     );
     assert!(!desk.thread().exists(), "no verdict is recorded");
+}
+
+/// Break: write to the author by name, which the daemon refuses, and nobody hears that an approve waits for their answers.
+#[test]
+fn an_approve_that_waits_for_answers_is_told_at_the_row_of_the_request() {
+    let mut desk = Desk::new();
+    let calls = r#"mode = "held"
+author = "Answer each."
+reviewer = "Open each place."
+skip = []
+[question]
+silent = "It never answers?"
+[kind.site-read]
+what = "a page"
+asks = ["silent"]
+[example]
+call = "a read"
+question = "silent"
+good = "shown: a.rs:1"
+bad = "cannot: it answers."
+why = "It hopes."
+[language.rust]
+files = [".rs"]
+comment = '^\s*//'
+[[language.rust.call]]
+kind = "site-read"
+find = ['http\.get\(']
+"#;
+    for (file, text) in [
+        ("outside.toml", calls),
+        (
+            "exchange.toml",
+            "for = \"all\"\nbegins = \"begins.jsonl\"\n",
+        ),
+    ] {
+        let file = desk.build.join(file);
+        fs::remove_file(&file).expect("the shipped settings");
+        fs::write(file, text).expect("settings");
+    }
+    let routing = desk.build.join("routing.toml");
+    let table = fs::read_to_string(&routing).expect("the routing table");
+    let table = table
+        .lines()
+        .filter(|line| !line.starts_with("fresh_start"));
+    let table: Vec<&str> = iter::once("fresh_start = \"all\"").chain(table).collect();
+    fs::remove_file(&routing).expect("the link to it");
+    fs::write(&routing, table.join("\n") + "\n").expect("a routing table");
+
+    desk.plans(OWNED);
+    let of = PrRow {
+        url: pull(URL).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    desk.records([of.into()]);
+    desk.github.add(URL, HEAD, &["src/net.rs"]);
+    let code = "fn go() {\n    http.get(first);\n}";
+    let patch = "@@ -0,0 +1,3 @@\n+fn go() {\n+    http.get(first);\n+}\n";
+    desk.github
+        .patches
+        .insert("src/net.rs".to_owned(), patch.to_owned());
+    let at = (REPO.to_owned(), "src/net.rs".to_owned(), HEAD.to_owned());
+    desk.github.texts.insert(at, code.to_owned());
+    for key in ["developer", "peer"] {
+        desk.hired(key);
+        desk.case.staff(Change::Began(Began {
+            at: NOON.parse().expect("a time"),
+            session: format!("local_{key}"),
+            conversation: format!("claude-{key}"),
+            empty: true,
+        }));
+    }
+
+    let refused = desk.verdict("peer", &[URL, "approve", "--sha", HEAD]);
+    let refused = refused.expect_err("no answers yet").to_string();
+    assert!(refused.contains("is told at its row"), "{refused}");
+    let row = format!("{}/A", desk.task());
+    let told = desk.sent.mail(&row);
+    let [(Kind::Prompt, text)] = told.as_slice() else {
+        panic!("{told:?}");
+    };
+    assert!(text.contains("waits for its author's answers"), "{text}");
+    assert_eq!(desk.sent.waiting(), 0);
+
+    let build = Build::at(&desk.build);
+    let history = History {
+        tasks: "9a8b7c".into(),
+        log: Vec::new(),
+    };
+    let messages = desk.case.home.path().join("messages");
+    let mailroom = Mailroom::start(&messages, &history, NOON.parse().expect("a time"));
+    let sending = Sending {
+        room: Arc::new(Room::of(mailroom.expect("a mailroom"))),
+        staff: Arc::new(KeptStaff::of(Arc::clone(
+            desk.case.folder.shared().reading(),
+        ))),
+        secrets: Arc::new(NoSecret),
+        settlements: Arc::new(OpenPrs),
+        hearing: Arc::new(Unasked),
+        clock: Arc::new(Stopped),
+        settings: Settings::from(SettingsSet {
+            config: Config::load(&build).expect("the settings"),
+            build,
+            limits: StaffLimits::default(),
+        }),
+    };
+    let peer = envelope::Asking {
+        name: "peer".parse().expect("a name"),
+        member: "local_peer".parse().expect("a session"),
+        session: "local_peer".parse().expect("a session"),
+    };
+    let sends = |address: &str| {
+        let outgoing = Outgoing {
+            address: address.to_owned(),
+            text: text.clone(),
+            kind: Kind::Prompt,
+            no_deadline: false,
+            about: None,
+        };
+        <Sending as answer::Answer<SendRoute>>::answer(&sending, &peer, outgoing)
+    };
+    let by_name = sends("local_developer").expect_err("a worker by name");
+    let by_name = by_name.to_string();
+    assert!(by_name.contains("not to a worker by name"), "{by_name}");
+    let landed = sends(&row).expect("the row takes it");
+    assert_eq!(
+        landed.action.map(|action| action.to_string()),
+        Some(format!("developer/work/{row}"))
+    );
 }
 
 /// Breaks: record a review of a draft; refuse its author's; lose the words, or those before them; hand them in as if no word
