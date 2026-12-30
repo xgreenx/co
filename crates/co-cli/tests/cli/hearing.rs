@@ -44,6 +44,7 @@ use std::{
 use co_cli::cmd::{
     daemon::{
         closedplaces::Walk,
+        exchanging::ChatProcesses,
         gaps::LockGaps,
         hearing::StoreHearing,
         locked::LockedSessions,
@@ -683,6 +684,76 @@ fn present_names_the_live_members_and_the_running_wakes() {
 fn a_claude_asleep() {
     println!("{RUNS}");
     io::copy(&mut io::stdin(), &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Breaks: end a chat in which a turn or a command of its own runs, or a person typed or stopped it a moment ago; keep one for
+/// good that nothing goes on in; or say that an ended one is gone while its process runs.
+#[test]
+fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<dyn Error>>
+{
+    let company = Company::new();
+    let transcript = company.conversation(&format!("{TURN}\n"));
+    let chat = ChatProcesses {
+        hearing: Arc::new(company.hearing()),
+        home: Home::at(company.home.path()),
+    };
+    assert!(!chat.runs(DEV)?);
+    let running = company.claude(&[]);
+    let pid = running.0.id();
+    let record = company.path(&format!(".claude/sessions/{pid}.json"));
+    let own: SessionRecord = serde_json::from_slice(&fs::read(&record)?)?;
+    let status = |status: &str| {
+        let status = Some(status.to_owned());
+        let record = SessionRecord {
+            status,
+            ..own.clone()
+        };
+        company.record(pid, &record);
+    };
+    let keeps = || chat.keeps(DEV).map(Option::unwrap_or_default);
+    status("busy");
+    assert_eq!(keeps()?, "a turn runs in it");
+    assert!(chat.end(DEV).is_err() && chat.runs(DEV)?);
+    status("idle");
+    assert_eq!(keeps()?, "");
+
+    let minutes = |ago: i64| Timestamp::now() - SignedDuration::from_mins(ago);
+    let typed = |ago: i64| {
+        let at = minutes(ago);
+        format!(
+            r#"{{"type":"user","uuid":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6f","timestamp":"{at:.3}","isSidechain":false,"origin":{{"kind":"human"}},"message":{{"role":"user","content":"which row is yours?"}}}}"#
+        ) + "\n"
+    };
+    fs::write(&transcript, typed(9))?;
+    assert_eq!(keeps()?, "a person typed in it a moment ago");
+    fs::write(&transcript, typed(11))?;
+    assert_eq!(keeps()?, "");
+    fs::write(
+        &transcript,
+        format!("{}\n", Company::marker(Duration::from_secs(1))),
+    )?;
+    assert_ne!(keeps()?, "", "a person's stop");
+    fs::write(&transcript, typed(11))?;
+
+    let started = |call: &str, ago: i64| {
+        let at = minutes(ago);
+        let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/{call}"));
+        Company::write(
+            &kept,
+            &format!(r#"{{"command":"make all","folder":"/w","start":"{at}"}}"#),
+        );
+    };
+    started("toolu_before", 60);
+    assert_eq!(keeps()?, "", "an earlier process of the chat started it");
+    started("toolu_now", -1);
+    assert_eq!(keeps()?, "a command runs in its background");
+    let ended = r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-17T10:50:00.000Z","content":"<tool-use-id>toolu_now</tool-use-id>\n<status>completed</status>"}"#;
+    fs::write(&transcript, format!("{}{ended}\n", typed(11)))?;
+    assert_eq!(keeps()?, "");
+
+    chat.end(DEV)?;
+    assert!(!chat.runs(DEV)?);
+    Ok(())
 }
 
 /// The safeguard stops duty reads each member's current transcript under its name, the manager's too, and leaves out

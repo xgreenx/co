@@ -7,7 +7,10 @@ use super::Starting;
 use crate::cmd::{
     daemon::{
         common::Common,
-        exchanging::LiveChats,
+        exchanging::{
+            ChatProcesses,
+            LiveChats,
+        },
         serves::Serves,
     },
     hook::{
@@ -38,8 +41,10 @@ impl Starting<'_> {
             build: daemon.build.clone(),
             chats: LiveChats {
                 looks: daemon.looks(room, github, Arc::clone(staff) as _),
-                hearing: Arc::clone(hearing),
-                home: daemon.home.clone(),
+                processes: ChatProcesses {
+                    hearing: Arc::clone(hearing),
+                    home: daemon.home.clone(),
+                },
             },
             noted: vec![seen::SEEN, lines::TOLD],
             rung: next_heard.clone(),

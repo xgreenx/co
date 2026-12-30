@@ -335,6 +335,36 @@ fn another_member_goes_on_in_the_conversation_of_the_row() -> Outcome {
     Ok(())
 }
 
+/// Breaks: go on in a long conversation that the cache holds no more, which costs more than a new one; begin a new one while the
+/// cache holds it, or where it is short; or lose the one that is left.
+#[test]
+fn a_long_conversation_past_its_cache_is_not_gone_on_with() -> Outcome {
+    let short = u64::from(WORKER.tokens);
+    for (over, back, goes_on) in [
+        (short - 1, "2026-12-18T12:20:00Z", false),
+        (short, "2026-12-18T12:20:00Z", true),
+        (short - 1, "2026-12-17T12:20:00Z", true),
+    ] {
+        let mut case = Case::open()?;
+        let rule = format!(
+            "for = []\nafter = 13\nlatest = 15\n[rest]\nover = {over}\ncached = \"12h\"\n"
+        );
+        fs::write(case.build.path().join("fresh.toml"), rule)?;
+        let talk = found(&case.file())?;
+        case.next(BELL)?;
+        case.pass(NOW)?;
+        case.next(WORKER.action)?;
+        assert_eq!(case.pass(back)?.len(), 1);
+        assert_eq!(found(&case.file())? == talk, goes_on, "{over} {back}");
+        let stored = case.stored(WORKER.action)?;
+        let kept = fs::read_dir(stored.parent().ok_or("a folder")?)?;
+        let mut kept = kept.collect::<Result<Vec<_>, _>>()?.into_iter();
+        let is_kept = kept.any(|file| found(&file.path()).is_ok_and(|one| one == talk));
+        assert_eq!(is_kept, !goes_on, "{over} {back}");
+    }
+    Ok(())
+}
+
 /// Breaks: go on with the exchange of a conversation that the chat runs no more, whose place under the old name nobody reads.
 #[test]
 fn a_chat_that_was_cleared_meanwhile_is_exchanged_as_it_is_now() -> Outcome {

@@ -56,13 +56,19 @@ const END: Duration = Duration::from_secs(20);
 pub struct LiveChats {
     /// The company over the daemon's mailroom.
     pub looks: LiveLooks,
+    /// Their processes.
+    pub processes: ChatProcesses,
+}
+
+/// The processes that run the members' chats.
+pub struct ChatProcesses {
     /// What people typed and stopped.
     pub hearing: Arc<StoreHearing>,
     /// The home with the records of the running processes.
     pub home: Home,
 }
 
-impl LiveChats {
+impl ChatProcesses {
     /// The records of the processes that run for `session`.
     fn live(&self, session: &str) -> Result<Vec<SessionRecord>, Refusal> {
         let records = SessionRecords(self.home.claude_sessions()).all()?;
@@ -71,31 +77,9 @@ impl LiveChats {
             .filter(|record| record.runs_for(session) && record.alive())
             .collect())
     }
-}
 
-impl Chats for LiveChats {
-    fn next(&self) -> Result<Vec<Next>, Refusal> {
-        let set = self.looks.settings();
-        let company = self.looks.company(&set);
-        let roster = company.store.reading().roster()?;
-        let due = company.due_fresh(&roster, None)?;
-        let next = due.into_iter().filter_map(|(session, due)| {
-            let member = roster.by_session(&session)?;
-            let role = CompanyRoles::position_of(&member.role);
-            match &due.over {
-                Over::Took(took) if due.clears() && session.starts_with(OF_THE_APP) => {
-                    Some(Next {
-                        action: Action::work(role, took.row.clone()),
-                        session,
-                    })
-                }
-                _ => None,
-            }
-        });
-        Ok(next.collect())
-    }
-
-    fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
+    /// What keeps the chat of `session` as it is now; none where nothing does.
+    pub fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         let live = self.live(session)?;
         if live
             .iter()
@@ -107,7 +91,7 @@ impl Chats for LiveChats {
             return Ok(Some("its member was woken without a window".to_owned()));
         }
         let member = session.parse().map_err(Refusal::of)?;
-        if let Some(stop) = self.hearing.stop_line(&member) {
+        if let Some(stop) = self.hearing.newest_stop_line(&member) {
             return Ok(Some(stop));
         }
         let now = SystemTime::now();
@@ -142,11 +126,13 @@ impl Chats for LiveChats {
         Ok(None)
     }
 
-    fn runs(&self, session: &str) -> Result<bool, Refusal> {
+    /// Whether a process of the chat runs.
+    pub fn runs(&self, session: &str) -> Result<bool, Refusal> {
         Ok(!self.live(session)?.is_empty())
     }
 
-    fn end(&self, session: &str) -> Result<(), Refusal> {
+    /// Ends the processes of the chat; refused where a turn began in one, or one still runs afterwards.
+    pub fn end(&self, session: &str) -> Result<(), Refusal> {
         let stays = |why: &dyn std::fmt::Display| {
             Refusal::new(format!("the process of the chat does not end: {why}"))
         };
@@ -187,5 +173,40 @@ impl Chats for LiveChats {
             true => Err(stays(&"another one came up")),
             false => Ok(()),
         }
+    }
+}
+
+impl Chats for LiveChats {
+    fn next(&self) -> Result<Vec<Next>, Refusal> {
+        let set = self.looks.settings();
+        let company = self.looks.company(&set);
+        let roster = company.store.reading().roster()?;
+        let due = company.due_fresh(&roster, None)?;
+        let next = due.into_iter().filter_map(|(session, due)| {
+            let member = roster.by_session(&session)?;
+            let role = CompanyRoles::position_of(&member.role);
+            match &due.over {
+                Over::Took(took) if due.clears() && session.starts_with(OF_THE_APP) => {
+                    Some(Next {
+                        action: Action::work(role, took.row.clone()),
+                        session,
+                    })
+                }
+                _ => None,
+            }
+        });
+        Ok(next.collect())
+    }
+
+    fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
+        self.processes.keeps(session)
+    }
+
+    fn runs(&self, session: &str) -> Result<bool, Refusal> {
+        self.processes.runs(session)
+    }
+
+    fn end(&self, session: &str) -> Result<(), Refusal> {
+        self.processes.end(session)
     }
 }
