@@ -1280,7 +1280,7 @@ fn a_lead_reads_the_words_of_a_workers_message_that_nobody_read() {
 #[test]
 fn a_lead_reads_the_words_of_a_message_to_a_review_from_a_row_that_its_sender_left() {
     let desk = desk();
-    desk.room.has(&[(ROW, ME)], &[(ROW, ME)]);
+    desk.room.runs_beside(&[(ROW, ME)], &[REVIEW]);
     let sent = desk.to(ME, REVIEW, words()).expect("a message").id;
     assert_eq!(desk.room.logged(sent).from, Some(action_of(ROW)));
     desk.has_a_worker(false);
