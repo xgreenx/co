@@ -347,7 +347,6 @@ impl Duty for Script {
     }
 }
 
-/// The staffed task's store, a mailroom, the state folder and the duties over them.
 /// The staff, where the chats of these members change their conversation.
 pub(crate) struct Exchanging {
     pub(crate) staff: Arc<KeptStaff>,
@@ -372,6 +371,7 @@ impl Staff for Exchanging {
     }
 }
 
+/// The staffed task's store, a mailroom, the state folder and the duties over them.
 pub(crate) struct Desk {
     pub(crate) tasks: TaskFolder,
     pub(crate) store: Arc<Store>,

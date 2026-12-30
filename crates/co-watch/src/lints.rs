@@ -1253,6 +1253,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
     const NAME: &'static str = "lints";
     const EVERY: Duration = EVERY;
     const PAUSE: Duration = EVERY;
+    /// Who asked for a merge is taken out before they hear that it goes.
+    const NOTES_ITSELF: bool = true;
     type Told = LintsTold;
     type Error = PassError;
 
