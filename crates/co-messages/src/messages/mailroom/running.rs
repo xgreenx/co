@@ -165,6 +165,12 @@ impl Mailroom {
         self.runners.at(&action.place())
     }
 
+    /// What the chat of `member` runs now; none while it runs nothing.
+    pub(crate) fn run_by(&self, member: &str) -> Option<&Action> {
+        let mut all = self.runners.all();
+        all.find_map(|(action, one)| (one == member).then_some(action))
+    }
+
     /// Whether the chat of `member` runs `action`.
     pub fn is_run_by(&self, action: &Action, member: &str) -> bool {
         self.runner(action) == Some(member)

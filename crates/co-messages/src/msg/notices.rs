@@ -448,7 +448,8 @@ pub struct WatcherSends {
 pub enum About {
     /// The one piece of the member's that these name; the member itself where they name none of its pieces or more than one.
     Named(BTreeSet<Named>),
-    /// This action, where the member's chat runs it or is on its way to it; the member itself where it does not.
+    /// This action: it lies there where the member's chat runs it or is on its way to it. Else it names the action and rings
+    /// the member, who may take it.
     Action(Action),
 }
 
@@ -487,6 +488,14 @@ impl Place<'_> {
                 mailroom.knows_runners().then(|| action.clone())
             }
             _ => None,
+        }
+    }
+
+    /// The address of a word that lies with its members, which `address` reaches: the action that it is about, where it says one.
+    fn named(self, address: String) -> String {
+        match self {
+            Place::Piece(About::Action(action)) => action.to_string(),
+            _ => address,
         }
     }
 }
@@ -558,7 +567,7 @@ impl WatcherSends {
     }
 
     /// Logs what `shaped` makes of the watcher's notice `text` to `address`, reaching its recipients as `wake` says, and
-    /// answers its id. It lies at the piece of its one reader's that `on` tells, and with them where that is none.
+    /// answers its id. It lies at the piece of its one reader's that `on` tells, and with them where they do not read there.
     pub fn tell(
         &self,
         (address, on): (&str, &About),
@@ -666,7 +675,11 @@ impl WatcherSends {
                 None => {
                     let Dispatched { to, .. } =
                         reach.recipients(&draft, to.clone(), mailroom, &set.limits)?;
-                    Sent { to, ..draft }
+                    Sent {
+                        to,
+                        address: place.named(draft.address),
+                        ..draft
+                    }
                 }
             };
             let records = [Record::Sent(sent.clone())]

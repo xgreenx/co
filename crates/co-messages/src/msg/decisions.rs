@@ -318,7 +318,8 @@ impl StoreDecisions {
         Ok(look.ledger.unheard(&work, heard, &self.moment(look, now)))
     }
 
-    /// Logs `shown`, and with it a notice of each of `texts`, unless another look recorded one since `last`; whether it did.
+    /// Logs `shown`, and with it a notice of each of `texts`, unless another look recorded one since `last`; whether it did. The
+    /// notice lies at what the member's chat runs, so that conversation holds it, and with the member while that runs nothing.
     fn record(
         &self,
         shown: DecisionsShown,
@@ -331,13 +332,18 @@ impl StoreDecisions {
                     if mailroom.decisions_shown(&shown.member) != last {
                         return Ok::<_, Refusal>((Vec::new(), false));
                     }
+                    let runs = mailroom.run_by(&shown.member);
                     let notice = |text| {
-                        WatcherNotice::to_member(
+                        let notice = WatcherNotice::to_member(
                             &shown.member,
                             text,
                             shown.at,
                             Wake::Ride,
-                        )
+                        );
+                        match runs {
+                            Some(action) => notice.at_piece(action),
+                            None => notice,
+                        }
                     };
                     let mut records: Vec<Record> =
                         mailroom.numbered(texts.into_iter().map(notice));

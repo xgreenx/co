@@ -176,8 +176,8 @@ impl To {
         }
     }
 
-    /// Whoever works on `action`, where it waits for them; `member` itself where its chat neither runs that nor is on its way
-    /// to it.
+    /// Whoever works on `action`, where it waits for them; where the chat of `member` neither runs that nor is on its way to it,
+    /// it rings that chat under the action's name.
     pub fn action(member: impl Into<String>, action: Action) -> To {
         To {
             address: member.into(),

@@ -19,6 +19,7 @@ use co_core::{
     Body,
     Build,
     ChangeName,
+    CompanyRoles,
     CompanySession,
     Doing,
     Presence,
@@ -30,10 +31,7 @@ use co_messages::messages::record::{
     Wake,
 };
 use co_review::{
-    at_work::{
-        AtRest,
-        SENT_BACK,
-    },
+    at_work::SENT_BACK,
     beside::SmallRows,
     free::FreeRow,
     last_row::{
@@ -49,6 +47,7 @@ use co_review::{
 };
 use co_store::{
     Row,
+    action::Action,
     called::{
         self,
         called,
@@ -86,8 +85,6 @@ const AT_ONCE: usize = 5;
 /// The offer of a freed row: the row, its role and its take line, then the row
 /// as written, then the small rows for the same pull request, and who else hears of it.
 pub struct Offered<'a> {
-    /// Why its reader is free, where that is known.
-    pub rest: Option<AtRest>,
     /// The row's task.
     pub task: &'a str,
     /// The row, and who takes it.
@@ -105,9 +102,6 @@ pub struct Offered<'a> {
 impl fmt::Display for Offered<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (task, row) = (self.task, &self.freed.row);
-        if let Some(rest) = &self.rest {
-            writeln!(f, "{rest}")?;
-        }
         writeln!(
             f,
             "{task} row {} is free for a {}: run `{} take {task} {}{}`.",
@@ -474,11 +468,9 @@ impl LiveOffers {
         let names: Vec<&str> =
             hearers.iter().map(|member| member.name.as_str()).collect();
         let task = one.task.id.parse().ok();
-        let of = task.map(|task| {
-            Matter::Row(Subtask {
-                task,
-                row: one.row.id().to_owned(),
-            })
+        let at = task.map(|task| Subtask {
+            task,
+            row: one.row.id().to_owned(),
         });
         let tells = hearers.iter().zip(&beside).map(|(member, beside)| {
             let given = beside
@@ -489,7 +481,6 @@ impl LiveOffers {
                 .extend(given.map(|row| (member.session.clone(), row)));
             *round.heard.entry(member.session.clone()).or_default() += 1;
             let text = Offered {
-                rest: round.idle.now.get(&member.session).map(MemberNow::at_rest),
                 task: &one.task.id,
                 freed,
                 reopened: row.reopened.as_deref(),
@@ -498,9 +489,16 @@ impl LiveOffers {
                 co: &self.co,
             }
             .to_string();
+            let to = match &at {
+                Some(row) => {
+                    let role = CompanyRoles::position_of(&member.role);
+                    To::action(&member.session, Action::work(role, row.clone()))
+                }
+                None => To::from(&member.session),
+            };
             Tell {
-                of: of.clone(),
-                ..Tell::notice(&member.session, text, Wake::Now)
+                of: at.clone().map(Matter::Row),
+                ..Tell::notice(to, text, Wake::Now)
             }
         });
         Offer::Told(tells.collect())

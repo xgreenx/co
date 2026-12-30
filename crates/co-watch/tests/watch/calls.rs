@@ -678,6 +678,11 @@ impl Seats {
                     "an offer is a notice, an ask is none: {}",
                     sent.text
                 );
+                assert!(
+                    !offer || Action::is_named(&sent.address),
+                    "an offer names its seat, not its reader: {}",
+                    sent.address
+                );
                 (sent.to.join(" "), sent.text)
             })
             .collect();
