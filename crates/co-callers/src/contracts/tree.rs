@@ -117,27 +117,45 @@ impl From<&str> for Role {
     }
 }
 
-/// Where a node stands: its first byte, its length and the source it is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a node stands.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(try_from = "String")]
 pub(crate) struct Span {
-    pub(crate) start: usize,
-    pub(crate) length: usize,
+    /// The source, by its number in the compile.
     pub(crate) source: i64,
+    /// The first byte.
+    pub(crate) start: usize,
+    /// How many bytes it takes.
+    pub(crate) length: usize,
+}
+
+impl Span {
+    /// Whether `other` stands within it.
+    pub(crate) fn holds(self, other: Span) -> bool {
+        self.source == other.source
+            && self.start <= other.start
+            && other.end() <= self.end()
+    }
+
+    /// The first byte behind it.
+    pub(crate) fn end(self) -> usize {
+        self.start + self.length
+    }
 }
 
 impl Default for Span {
     fn default() -> Span {
         Span {
+            source: -1,
             start: 0,
             length: 0,
-            source: -1,
         }
     }
 }
 
 /// A place that is no `start:length:source`.
 #[derive(Debug, thiserror::Error)]
-#[error("the place {0:?}")]
+#[error("solc gives the place {0:?}")]
 pub(crate) struct NoSpan(String);
 
 impl FromStr for Span {
@@ -149,10 +167,18 @@ impl FromStr for Span {
         let mut number = || parts.next().flatten().ok_or_else(refused);
         let (start, length, source) = (number()?, number()?, number()?);
         Ok(Span {
+            source,
             start: usize::try_from(start).map_err(|_| refused())?,
             length: usize::try_from(length).map_err(|_| refused())?,
-            source,
         })
+    }
+}
+
+impl TryFrom<String> for Span {
+    type Error = NoSpan;
+
+    fn try_from(text: String) -> Result<Span, NoSpan> {
+        text.parse()
     }
 }
 

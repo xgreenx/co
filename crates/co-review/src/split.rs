@@ -116,7 +116,7 @@ impl Split {
             longest,
             points: rows.iter().map(InWork::weight).sum(),
             over: over
-                .filter(|(_, points)| *points > u32::from(board.allowance))
+                .filter(|(_, points)| *points > u32::from(board.bounds.allowance))
                 .collect(),
             shared: order.shared(task),
             ready: Ready::of(board, task, members, limits, moves),

@@ -53,14 +53,25 @@ impl Company<'_> {
         if self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
+        self.conversation_by(&Roster::of(store)?)
+    }
+
+    /// [`Company::conversation`] by a `roster` that was read already.
+    pub(crate) fn conversation_by(
+        &self,
+        roster: &Roster,
+    ) -> Result<Option<String>, Refusal> {
+        if self.chat.is_some() || self.copy()?.is_some() {
+            return Ok(self.session()?.claude.clone());
+        }
         let records = Company::user_records()?;
-        Ok(Roster::of(store)?.conversation(&records, &Pid::own().ancestors()))
+        Ok(roster.conversation(&records, &Pid::own().ancestors()))
     }
 
     /// Whether the claude that runs the command was started inside another one; beside a `CO_STORE` folder, which the
     /// environment names the session of, never.
     pub(crate) fn nested(&self) -> Result<bool, Refusal> {
-        if self.copy()?.is_some() {
+        if self.chat.is_some() || self.copy()?.is_some() {
             return Ok(false);
         }
         Proc::nested(&Pid::own().ancestors()).ok_or_else(|| {
@@ -143,25 +154,26 @@ impl Company<'_> {
             .map_err(|e| Refusal::new(format!("cannot tell who runs as a member: {e}")))
     }
 
-    /// The name of the manager for whom somebody types the command in a terminal, outside every session and every sandbox:
-    /// the one whose session the environment names, else the company's. None for a command of a member's, and where the
-    /// environment names the session of anybody else.
-    pub(crate) fn typed_for(&self) -> Result<Option<String>, Refusal> {
-        let user = Company::user_home()?;
-        match Session::of_process(&user, self.started()) {
-            Ok(_) => return Ok(None),
-            Err(SessionError::NoClaude) => {}
-            Err(error) => return Err(Refusal::of(error)),
-        }
-        if self.is_member_s(&user)? {
+    /// The name of the manager whose command it is, outside every sandbox: the one whose session runs it, or, typed in a
+    /// terminal outside every session, the one whose session the environment names, else the company's. None for a
+    /// command of anybody else's. Beside a `CO_STORE` folder no running session is a manager's, since whoever made the
+    /// folder says there who is one.
+    pub(crate) fn unsandboxed_manager(&self) -> Result<Option<String>, Refusal> {
+        if Process(Pid::own().0).sandboxed() {
             return Ok(None);
         }
+        let user = Company::user_home()?;
+        let session = match Session::of_process(&user, self.started()) {
+            Ok(_) if self.copy_folder().is_some() => return Ok(None),
+            Ok(session) => Some(session),
+            Err(SessionError::NoClaude) if self.is_member_s(&user)? => return Ok(None),
+            Err(SessionError::NoClaude) => Session::from_env(self.env, None).ok(),
+            Err(error) => return Err(Refusal::of(error)),
+        };
         let directory = Directory::load(self.reader()?)?;
-        let manager = match Session::from_env(self.env, None) {
-            Ok(session) => directory
-                .member(&session)
-                .filter(|member| directory.is_manager(member)),
-            Err(_) => directory.manager(),
+        let manager = match &session {
+            Some(session) => directory.manager_in(session),
+            None => directory.manager(),
         };
         Ok(manager.map(|member| directory.label(member).to_owned()))
     }
@@ -177,8 +189,7 @@ impl Company<'_> {
         };
         let directory = Directory::load(store)?;
         Ok(directory
-            .member(session)
-            .filter(|member| directory.is_manager(member))
+            .manager_in(session)
             .map(|member| directory.label(member).to_owned()))
     }
 }

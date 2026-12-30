@@ -12,7 +12,10 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    path::Path,
+    path::{
+        Component,
+        Path,
+    },
     time::Duration,
 };
 
@@ -24,7 +27,7 @@ const GIT: Duration = Duration::from_secs(60);
 
 /// The most bytes of text that one reader holds of a commit. Git gives a file once for each path that names it, so a small
 /// commit may name a lot.
-pub(crate) const MOST_TEXT: u64 = 64 << 20;
+pub const MOST_TEXT: u64 = 64 << 20;
 
 /// The most bytes that the paths of a commit may take, or what else git lists of it.
 pub(crate) const MOST_PATHS: u64 = 16 << 20;
@@ -55,6 +58,41 @@ pub struct Files<'c> {
 /// The id of what each file of a commit holds, by its path.
 #[derive(Debug)]
 pub(crate) struct Ids(pub(crate) BTreeMap<String, String>);
+
+/// What stands at each path of a commit.
+#[derive(Debug)]
+pub(crate) struct Tree {
+    /// Its files, without the links.
+    files: BTreeSet<String>,
+    /// The folders of its submodules.
+    submodules: BTreeSet<String>,
+}
+
+impl Tree {
+    /// Whether `path` is one of its files and no link.
+    pub(crate) fn has(&self, path: &str) -> bool {
+        self.files.contains(path)
+    }
+
+    /// The paths of those.
+    pub(crate) fn paths(&self) -> Vec<String> {
+        self.files.iter().cloned().collect()
+    }
+
+    /// Whether `path` leads into one of its submodules and stays there.
+    pub(crate) fn is_below_submodule(&self, path: &str) -> bool {
+        Tree::is_inside(path)
+            && path
+                .match_indices('/')
+                .any(|(end, _)| self.submodules.contains(path.split_at(end).0))
+    }
+
+    /// Whether `path` stays in the folder that it starts from.
+    pub(crate) fn is_inside(path: &str) -> bool {
+        let mut parts = Path::new(path).components();
+        parts.all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+    }
+}
 
 impl Ids {
     /// Those of the file or the folder `path`, all for an empty one; none where nothing stands there.
@@ -100,6 +138,33 @@ impl Files<'_> {
             .env(Env::current().real().for_repo())
             .at_most("the paths of the commit", most);
         Ok(self.runner.run(&command)?.checked()?.stdout)
+    }
+
+    /// Whether a submodule stands among them.
+    pub fn has_submodule(&self) -> Result<bool, RunError> {
+        Ok(!self.tree()?.submodules.is_empty())
+    }
+
+    /// What stands at each path of the commit.
+    pub(crate) fn tree(&self) -> Result<Tree, RunError> {
+        let listed = self.listed("--format=%(objectmode) %(path)", MOST_PATHS)?;
+        let listed = String::from_utf8_lossy(&listed);
+        let mut tree = Tree {
+            files: BTreeSet::new(),
+            submodules: BTreeSet::new(),
+        };
+        for line in listed.split_terminator('\0') {
+            match line.split_once(' ') {
+                Some(("100644" | "100755", path)) => {
+                    tree.files.insert(path.to_owned());
+                }
+                Some(("160000", path)) => {
+                    tree.submodules.insert(path.to_owned());
+                }
+                _ => {}
+            }
+        }
+        Ok(tree)
     }
 
     /// Refuses them where they take more on the disk, with those `beside` them, than a build may lay there.

@@ -2,10 +2,7 @@
 //! keeps from that process, and passes nothing itself.
 
 use std::{
-    io::{
-        self,
-        Read as _,
-    },
+    io,
     os::{
         fd::OwnedFd,
         unix::net::{
@@ -33,6 +30,7 @@ use std::{
 use co_core::{
     Home,
     Refusal,
+    Sha,
     StartsAlone as _,
     TEAM_LEAD,
     daemon::{
@@ -47,8 +45,9 @@ use co_messages::{
     unaccepted::Unaccepted,
 };
 use co_run::{
-    JOB,
+    AtDoor,
     Relayed,
+    Stays,
 };
 use co_sys::NewSession as _;
 
@@ -97,7 +96,12 @@ pub struct Calls {
     pub installed: Installed,
     /// The installed `co`.
     pub program: PathBuf,
+    /// Brings the program of a commit to the other machine, and answers once it stands there.
+    pub brings: Arc<Brings>,
 }
+
+/// Brings the program of a commit there.
+pub type Brings = dyn Fn(&Sha) -> Result<(), Stays> + Send + Sync;
 
 impl Calls {
     /// Where the daemon of the store `id` opens the door, beside its socket below `home`.
@@ -125,38 +129,45 @@ impl Calls {
             thread::Builder::new()
                 .name("co call".to_owned())
                 .spawn(move || match calls.answer(stream) {
-                    Ok(status) => {
+                    Ok(Some(status)) => {
                         tracing::debug!(%status, "co daemon: a call to the other machine ended");
                         calls.refusals.ended(status.code());
                     }
+                    Ok(None) => {}
                     Err(error) => tracing::warn!(%error, "co daemon: no call to the other machine"),
                 })?;
         }
         Ok(())
     }
 
-    /// Starts the call for the process behind `stream` and waits for its end.
-    fn answer(&self, mut stream: UnixStream) -> Result<ExitStatus, Refusal> {
+    /// Does what the process behind `stream` asks for, and waits for its end; none where that is no call.
+    fn answer(&self, mut stream: UnixStream) -> Result<Option<ExitStatus>, Refusal> {
         let lost =
             |error: io::Error| Refusal::new(format!("the caller is lost: {error}"));
         let caller = Caller::peer(&stream).map_err(lost)?;
         let asker = self.installed.asker(&caller)?;
         stream.set_read_timeout(Some(SAYS)).map_err(lost)?;
-        let mut word = [0; JOB.len()];
-        stream.read_exact(&mut word).map_err(lost)?;
-        if word != *JOB {
-            return Err(Refusal::new(format!("{asker} names no call")));
-        }
+        let asked = AtDoor::read(&mut stream).map_err(lost)?;
+        let asked =
+            asked.ok_or_else(|| Refusal::new(format!("{asker} names no call")))?;
         stream.set_read_timeout(None).map_err(lost)?;
+        let commit = match asked {
+            AtDoor::Installs(commit) => {
+                AtDoor::installed(stream, (self.brings)(&commit)).map_err(lost)?;
+                return Ok(None);
+            }
+            AtDoor::Runs(commit) => commit,
+        };
         tracing::info!(%asker, "co daemon: a run is handed to the other machine");
         // In a session of its own it outlives this daemon, and the run with it.
         let mut call = Command::new(&self.program);
-        call.args(["run", "call"])
-            .stdin(OwnedFd::from(stream))
+        call.args(["run", "call", "--program", commit.as_str()]);
+        call.stdin(OwnedFd::from(stream))
             .stdout(Stdio::null())
             .new_session();
         call.start_alone()
             .and_then(|mut call| call.wait())
+            .map(Some)
             .map_err(|error| Refusal::new(format!("{}: {error}", self.program.display())))
     }
 }

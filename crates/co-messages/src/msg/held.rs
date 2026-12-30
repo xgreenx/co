@@ -4,6 +4,7 @@
 
 use std::{
     collections::{
+        BTreeMap,
         BTreeSet,
         HashSet,
     },
@@ -29,6 +30,7 @@ use co_store::{
         Directory,
         Except,
         Hold,
+        InHand,
         Roster,
     },
     store::ReadStore,
@@ -69,6 +71,8 @@ pub trait Present: Send + Sync {
 pub trait HaveRows: Send + Sync {
     /// The sessions of those with a row of their own that they can work on now, or an open pull request.
     fn with_rows(&self) -> Result<BTreeSet<String>, Refusal>;
+    /// The rows and requests that each member of the staff has in hand, by its session.
+    fn in_hand(&self) -> Result<BTreeMap<String, InHand>, Refusal>;
 }
 
 /// `msg.held`'s answer, over the daemon's mailroom, the store's roster and the members' sessions.

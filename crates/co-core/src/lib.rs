@@ -14,6 +14,7 @@ mod ancestry;
 mod at;
 pub mod attached;
 pub mod blank;
+mod change_notes;
 mod chat;
 mod clock;
 mod code_language;
@@ -84,6 +85,10 @@ pub use at::{
     AtError,
     Minute,
 };
+pub use change_notes::{
+    NOTE_ASKS,
+    NOTES,
+};
 pub use chat::{
     ChatMessage,
     ChatPerson,
@@ -116,6 +121,7 @@ pub use default_branch::{
 };
 pub use event::{
     ActGranted,
+    ActionSummed,
     Answer,
     Answered,
     Assigned,
@@ -201,6 +207,7 @@ pub use event::{
     Routed,
     RowCancelled,
     RowMoved,
+    RowOpened,
     RowsDesigned,
     RunGranted,
     RunOver,
@@ -224,6 +231,8 @@ pub use event::{
     Unplaced,
     UnreadFiles,
     Verdict,
+    VerdictAct,
+    WentBack,
     WindowGranted,
     json_lines,
 };
@@ -257,7 +266,10 @@ pub use ids::{
 };
 pub use json::StoreJson;
 pub use last_test::LastTest;
-pub use launchd::LaunchdJob;
+pub use launchd::{
+    LaunchdJob,
+    Loaded,
+};
 pub use lenient::{
     Lenient,
     Object,

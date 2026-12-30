@@ -42,36 +42,6 @@ impl Asked for Room {
     }
 }
 
-/// Breaks: let one rest that owes an answer to an ask it read, that waits for an answer, or that has one to read; or keep
-/// one from it for an ask that it has not read, which is what wakes it.
-#[test]
-fn a_member_rests_while_no_message_needs_what_it_knows() {
-    const PEER: &str = "local_peer";
-    let room = Log::started().opened();
-    let rests = |member: &str| room.read(|mailroom| mailroom.at_rest(member));
-    assert!(rests(PEER));
-    room.add(vec![sent(5, LEAD, PEER)]).expect("an append");
-    assert!(rests(PEER), "it has not read the ask");
-    room.add(vec![read(5, PEER)]).expect("an append");
-    assert!(!rests(PEER), "it owes an answer");
-    let answers = |n: u32, from: &str, to: &str, ask: u32| {
-        let Record::Sent(mut answer) = sent(n, from, to) else {
-            unreachable!("a message")
-        };
-        answer.answer = true;
-        answer.reply = Some(id(ask));
-        Record::Sent(answer)
-    };
-    room.add(vec![answers(6, PEER, LEAD, 5), sent(7, PEER, LEAD)])
-        .expect("an append");
-    assert!(!rests(PEER), "it waits for an answer");
-    room.add(vec![answers(8, LEAD, PEER, 7)])
-        .expect("an append");
-    assert!(!rests(PEER), "the answer waits for it");
-    room.add(vec![read(8, PEER)]).expect("an append");
-    assert!(rests(PEER));
-}
-
 /// Breaks: call a member done that has a message to read or an ask in hand; or keep it from that for an ask that it parked,
 /// for a notice, or for an ask of its own.
 #[test]

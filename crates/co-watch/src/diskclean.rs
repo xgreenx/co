@@ -101,6 +101,8 @@ pub enum CleanError {
 impl<D: Disk> Duty for DiskClean<D> {
     const NAME: &'static str = "disk-clean";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     type Told = DiskCleanTold;
     type Error = CleanError;
@@ -230,6 +232,7 @@ impl<D: Disk> DiskClean<D> {
                 KindName::Caches => "caches",
                 KindName::Packages => "folders of installed packages",
                 KindName::Images => "Docker images",
+                KindName::Folders => "finished folders",
             };
             format!("{} {kind} ({})", gone.things, Bytes(gone.bytes))
         });

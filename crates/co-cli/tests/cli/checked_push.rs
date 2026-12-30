@@ -9,6 +9,7 @@ use std::{
     io::{
         BufRead as _,
         BufReader,
+        Read as _,
     },
     path::PathBuf,
     process::{
@@ -71,8 +72,10 @@ use co_run::{
     Entry,
     Files,
     Lane,
+    OfPush,
     Reading,
     Runs,
+    Shut,
     State,
     What,
 };
@@ -1084,11 +1087,27 @@ fn a_red_check_stops_no_later_one_and_pushes_nothing() {
 #[test]
 fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     let pushes = Pushes::new();
-    pushes.checks(
-        "case \"$*\" in *clippy*) printf 'error: unused `lamp`\\n  --> src/lamp.rs:3:7\\n'; exit 101;; esac",
-    );
-    let (is_pushed, said) = pushes.ends(&["push", "origin", "lights"]);
-    assert!(!is_pushed, "{said}");
+    let goes_on = pushes.halts("clippy");
+    pushes.checks(&format!(
+        "case \"$*\" in *clippy*) read code < '{0}'; printf 'error: unused `lamp`\\n  --> src/lamp.rs:3:7\\n'; exit $code;; \
+         *--workspace*) read code < '{0}'; exit $code;; esac",
+        goes_on.display()
+    ));
+    let mut call = pushes.call(&["push", "origin", "lights"]);
+    let mut call = call.stderr(Stdio::piped()).spawn().expect("co runs");
+    let mut lines = BufReader::new(call.stderr.take().expect("its words"));
+    let mut said = String::new();
+    // Each check ends once the push said that it waits for it.
+    for (step, code) in [("waits for run 2, ", "101\n"), ("waits for run 4, ", "0\n")] {
+        while !said.contains(step) {
+            let read = lines.read_line(&mut said).expect("text");
+            assert_ne!(read, 0, "{step}: {said}");
+        }
+        fs::write(&goes_on, code).expect("the check ends");
+    }
+    lines.read_to_string(&mut said).expect("text");
+    let ended = call.wait().expect("its end");
+    assert_eq!(ended.code(), Some(1), "{said}");
     let parts = [
         "co: not pushed yet: run 1 checks ",
         "co: the push waits for run 2, `cargo clippy --locked`",
@@ -1174,27 +1193,44 @@ fn a_push_whose_call_is_cut_off_goes_on_and_a_message_tells_its_end() {
     assert_eq!(reading(), Reading::Nobody);
 }
 
-/// Breaks: say nothing of the runs before it; count one that is over; or say it once alone, and not when its turn comes.
+/// Breaks: say nothing of the runs before it; or count one that is over, one that goes on, one that the other machine did not
+/// answer, or one by hand, which was added before it and has its turn after it.
 #[test]
 fn a_push_says_how_many_wait_before_it() {
     let pushes = Pushes::new();
-    let waits = || {
+    let goes_on = pushes.halts("lamps");
+    pushes.case.passes("ada", &added("cargo test lamps"));
+    pushes.halted();
+    let waits = |push| {
         let what = What {
             lane: Lane::Away,
+            push,
             ..What::of("bo", pushes.clone(), ["cargo", "test", "--workspace"])
         };
         let now = At::from(Timestamp::now());
         pushes.runs().add(what, now).expect("it is queued")
     };
-    let (over, first, second) = (waits(), waits(), waits());
+    let check = || Some(OfPush::Checks(1));
+    let (over, by_hand, before) = (waits(check()), waits(None), waits(check()));
+    let unanswered = waits(check());
     drop(over);
+    let runs = pushes.runs();
+    let mut shut = runs.one(5).expect("the run").entry;
+    shut.shut = Some(Shut {
+        at: At::from(Timestamp::now()),
+        newest: 5,
+        others: Vec::new(),
+    });
+    let shut = serde_json::to_vec(&shut).expect("a run");
+    fs::write(runs.folder().join("5.json"), shut).expect("its file");
     let call = pushes.call(&["push", "origin", "lights"]);
     let said = pushes.starts(call, "co: the push waits for ");
     let place =
-        "run 5, `cargo clippy --locked`, which waits in the queue behind 2 others";
+        "run 7, `cargo clippy --locked`, which waits in the queue behind 1 other\n";
     assert!(said.contains(place), "{said}");
-    drop((first, second));
-    assert!(pushes.tells(4).starts_with("**Pushed: "));
+    drop((by_hand, before, unanswered));
+    fs::write(goes_on, "0\n").expect("it passes");
+    assert!(pushes.tells(6).starts_with("**Pushed: "));
 }
 
 /// Break: wait for ever for a run that somebody took out, or say that it was pushed.
@@ -1294,11 +1330,18 @@ fn an_end_that_nobody_could_read_is_told_by_a_message() {
 fn a_push_names_no_check_that_another_one_s_job_does() {
     let pushes = Pushes::new();
     let goes_on = pushes.halts("clippy");
+    // The last check halts too: one that ends at once is over before the push looks, and is not named.
+    pushes.checks(&format!(
+        "case \"$*\" in *clippy*|*--workspace*) echo up > '{}'; read code < '{}'; exit $code;; esac",
+        pushes.case.path("asked").display(),
+        goes_on.display()
+    ));
     let call = pushes
         .call(&["push", "origin", "lights"])
         .stderr(Stdio::piped())
         .spawn();
-    let call = call.expect("co runs");
+    let mut call = call.expect("co runs");
+    let mut lines = BufReader::new(call.stderr.take().expect("its words"));
     pushes.halted();
     let runs = pushes.runs();
     let carried = What {
@@ -1308,10 +1351,16 @@ fn a_push_names_no_check_that_another_one_s_job_does() {
     let carried = runs
         .add(carried, SystemClock.now().into())
         .expect("a place");
+    fs::write(&goes_on, "0\n").expect("it passes");
+    pushes.halted();
+    let mut said = String::new();
+    while !said.contains("`cargo test --workspace`") {
+        let read = lines.read_line(&mut said).expect("text");
+        assert_ne!(read, 0, "it names each check: {said}");
+    }
     fs::write(goes_on, "0\n").expect("it passes");
-    let ran = call.wait_with_output().expect("it ends");
-    let said = String::from_utf8(ran.stderr).expect("text");
-    assert!(said.contains("`cargo test --workspace`"), "{said}");
+    lines.read_to_string(&mut said).expect("text");
+    assert!(call.wait().expect("it ends").success(), "{said}");
     let named = format!("waits for run {},", carried.id());
     assert!(!said.contains(&named), "{said}");
 }

@@ -715,8 +715,9 @@ impl<'a> Carry<'a> {
     }
 
     /// Keeps what an answer asked for `age` ago tells of `pr`: the parents of its head, and its base where none is kept
-    /// that is still reused, so that every comparison of a pass uses one commit. A base of another branch replaces one
-    /// read before the question at once, and what was read of the PR's earlier heads goes with it.
+    /// that is still reused, so that every comparison of a pass uses one commit. One that an event of `pr` moved since is
+    /// reused no more. A base of another branch replaces one read before the question at once, and what was read of the PR's
+    /// earlier heads goes with it.
     pub fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
         let asked = (self.clock)().saturating_sub(age);
         self.alone(pr, |carry| {
@@ -729,11 +730,16 @@ impl<'a> Carry<'a> {
                 .map(|kept| &kept.branch);
             let same = named == Some(&tips.base.branch);
             let moved = named.is_some() && !same;
-            if kept
-                .is_some_and(|(at, _)| carry.fresh(*at, now) && !(moved && *at <= asked))
-            {
+            let announced = carry.read.announced.enter();
+            let stands = |at: Duration| {
+                carry.fresh(at, now)
+                    && !announced.moved(pr, at)
+                    && !(moved && at <= asked)
+            };
+            if kept.is_some_and(|(at, _)| stands(*at)) {
                 return;
             }
+            drop(announced);
             bases.insert(pr.clone(), (asked, Ok(tips.base.clone())));
             drop(bases);
             if !same {

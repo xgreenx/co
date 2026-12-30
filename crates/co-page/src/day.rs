@@ -357,6 +357,7 @@ impl Reader {
                     lifts: _,
                     judged: _,
                     answered: _,
+                    act: _,
                     taken: _,
                 } = &**verdict;
                 let pr = subject.of(&**task).link();
@@ -386,6 +387,7 @@ impl Reader {
                     row,
                     repos: named,
                     word: _,
+                    leaves: _,
                     said: _,
                 } = &**taken;
                 let texts = [row].into_iter().chain(named).map(Cow::from).collect();
@@ -430,9 +432,12 @@ impl Reader {
             | Body::Resumed(_)
             | Body::Unplaced(_)
             | Body::RowCancelled(_)
+            | Body::RowOpened(_)
             | Body::LookOpened(_)
             | Body::LookLater(_)
+            | Body::WentBack(_)
             | Body::Summed(_)
+            | Body::ActionSummed(_)
             | Body::LookTaken(_)
             | Body::LookGiven(_)
             | Body::LookWaits(_)

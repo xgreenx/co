@@ -36,6 +36,7 @@ use co_github::{
 use co_store::{
     Need,
     Stands,
+    action::Action,
     order::Subtask,
 };
 use jiff::{
@@ -173,9 +174,10 @@ pub struct Sent {
     pub sender: String,
     /// The sender's name as recipients read it.
     pub name: String,
-    /// The members it reached, by id; for an answer to the owner, the word it answers.
+    /// The members it reached, by id; the action it waits at, by its text; for an answer to the owner, the word it
+    /// answers.
     pub to: Vec<String>,
-    /// What its sender addressed: a member, a name, a role or `manager`.
+    /// What its sender addressed: a member, a name, a role, `manager` or an action.
     pub address: String,
     /// Its words.
     pub text: String,
@@ -188,7 +190,7 @@ pub struct Sent {
     /// A notice asks no answer, so it never keeps its recipient busy.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub notice: bool,
-    /// A review for a busy reviewer that may go to a free performance engineer.
+    /// A review for a busy reviewer that might go to a free performance engineer, as versions before this one let it.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub no_deadline: bool,
     /// An answer to the recipient's own ask: unless it asks one back, it summons no harness turn.
@@ -224,6 +226,14 @@ pub struct Sent {
     /// The row of its sender's that waits for the answer to it; none where its sender named none and it tells none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<Subtask>,
+    /// The action its sender worked on as it was sent and that it names, where the answer goes; none where it names none of
+    /// its sender's.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub from: Option<Action>,
     /// The duty of the watcher's that tells it; none for any other message.
     #[serde(
         default,
@@ -232,6 +242,12 @@ pub struct Sent {
     )]
     pub teller: Option<Teller>,
 }
+
+/// The duty that lays the conversations into the chats, and that asks a lent one for its summary.
+pub const EXCHANGE: &str = "exchange";
+
+/// The duty that calls the readers of a change to its seats.
+pub const CALLS: &str = "calls";
 
 /// The duty that a message of the watcher's comes from, and the one thing that it is of.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -620,7 +636,8 @@ pub struct PrHold {
     pub at: At,
     /// Why it must not merge.
     pub reason: String,
-    /// The session of the member whose finding it stands for, by whose word alone it ends; none for the holder's own.
+    /// The session of the member whose finding it stands for, by whose word alone it ends; none where it stops the merge
+    /// alone.
     #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
     pub finder: Option<String>,
 }

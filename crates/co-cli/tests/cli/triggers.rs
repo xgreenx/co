@@ -390,7 +390,7 @@ fn the_build_s_task_rule_fires_on_co_s_merge_notice_to_the_pr_s_author() {
     let table = Table::of(&Build::compiled()).unwrap();
     let merged = "https://github.com/o/r/pull/876 merged at 5d6395c4db721eeb22837cd9eb4f2b3072f7acde";
     let another_head = " from head 8bd703318f4182bba17bd3cc2bebd6f545510869, not \
-                        e30e155b3c0dba3eb7446f2edf914e7b403ec725 as your merge line named: check what merged.";
+                        e30e155b3c0dba3eb7446f2edf914e7b403ec725 as the merge line M-0012 named: check what merged.";
     for rest in [".", another_head] {
         let transcript = Transcript::default()
             .call("a", "Bash", r#"{"command":"co msg inbox"}"#)

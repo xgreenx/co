@@ -1,13 +1,23 @@
 //! Whose move the requests of a test wait for.
 
-use std::sync::Mutex;
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
 use co_core::PullRequestRef;
+use co_github::Carried;
 use co_store::{
     LastMover,
     Mover,
     Movers,
+    board::TellsCarried,
 };
+
+/// That no verdict of an earlier commit counts.
+pub fn none_carried() -> Box<TellsCarried> {
+    Box::new(|| Arc::new(Box::new(Carried::default())))
+}
 
 /// One answer for every request, as a test says it.
 pub struct FoundLast(Mutex<Option<LastMover>>);

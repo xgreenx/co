@@ -2,6 +2,7 @@
 //! hold of all work, which holds the queue too, and of all work but some rows, which holds the runs of the others.
 
 use std::{
+    error::Error,
     fs::{
         self,
         File,
@@ -30,10 +31,16 @@ use co_callers::{
     Index,
     Shelf,
 };
-use co_cli::cmd::run::{
-    names::NameSearch,
-    order::OrderArgs,
-    start::QUEUED,
+use co_cli::cmd::{
+    hook::{
+        lines::Lines,
+        post::Conversation,
+    },
+    run::{
+        names::NameSearch,
+        order::OrderArgs,
+        start::QUEUED,
+    },
 };
 use co_command::names::Names;
 use co_core::{
@@ -41,6 +48,7 @@ use co_core::{
     Build,
     Env,
     Home,
+    Pid,
     PrOutside,
     RoleKey,
     RunRef,
@@ -88,9 +96,12 @@ use co_run::{
 use co_store::{
     log::LogRow as _,
     roster::{
+        Began,
         Change,
         Except,
         FOLDER,
+        Holds,
+        StartedPrograms,
     },
     store::{
         StoreError,
@@ -103,6 +114,7 @@ use co_watch::pointed::{
     PointAsk,
     Pointing,
 };
+use jiff::Timestamp;
 use nix::{
     sys::stat::Mode,
     unistd::mkfifo,
@@ -181,7 +193,7 @@ impl Case {
         );
         case.path("bin/cargo").script(&cargo).expect("a program");
         case.path("bin/gh")
-            .script(&format!(
+            .stand_in(&format!(
                 "#!/bin/sh\ncase \"$*\" in\n{NONE_OPEN}\nesac\nexit 1\n"
             ))
             .expect("a program");
@@ -204,7 +216,7 @@ impl Case {
             cargo
                 .script(&format!(
                     "#!/bin/sh\necho \"{says} $*\" >> '{}'\n\
-                     {{ echo \"${{PATH%%:*}}\"; env | grep -E '^(RUSTUP_|CARGO|RUSTC)' | sort; }} > '{}'\n",
+                     {{ echo \"${{PATH%%:*}}\"; env | grep -E '^(RUSTUP_|CARGO|RUSTC|RUSTFLAGS)' | sort; }} > '{}'\n",
                     journal.display(),
                     self.path("got").display()
                 ))
@@ -316,6 +328,25 @@ impl Case {
             .expect("a program");
         fs::write(case.path("clone/Cargo.toml"), "[workspace]\n").expect("the manifest");
         (company, case)
+    }
+
+    /// The case whose company has another machine for what runs on Linux, and a commit in its clone.
+    fn with_a_commit() -> (Renamed, Case, String) {
+        let (company, case) = Case::copied("");
+        case.settings(
+            &company,
+            "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n",
+        );
+        let commit = case.path("clone").commit_all("a change");
+        let commit = commit.trim().to_owned();
+        (company, case, commit)
+    }
+
+    /// The words that add a test of `commit` that macOS alone answers.
+    fn of_commit(commit: &str) -> [&str; 9] {
+        [
+            "add", "--mac", "macos", "--commit", commit, "--", "cargo", "test", "a_name",
+        ]
     }
 
     /// The case whose clone has a test that starts a sandbox, `a_door_stays_shut`.
@@ -647,6 +678,88 @@ fn a_list_of_numbers_tells_of_these_runs_alone() {
     assert!(said.contains("the queue has no run 9"), "{said}");
 }
 
+/// Breaks: leave out what failed, or that a run goes on; or ask the queue's folder for more than the runs named; or name the
+/// output of a run that has not ended, and its owner watches it.
+#[test]
+fn a_run_shows_its_end_with_each_place_that_failed() {
+    let (_company, case) = Case::scripted("");
+    case.path("bin/cargo")
+        .script(
+            "#!/bin/sh\necho 'test turns::first ... FAILED'\necho 'test turns::second ... ok'\n\
+             echo 'test result: FAILED. 1 passed; 1 failed; 0 ignored'\nexit 101\n",
+        )
+        .expect("a cargo");
+    let added = case.passes(
+        "ada",
+        &["add", "--", "cargo", "test", "-p", "engine", "turns"],
+    );
+    case.ended(1);
+    let log = Home::at(case.home.path()).work().join("runs/1.log");
+    assert!(
+        added.contains("Its end comes to you as a message"),
+        "{added}"
+    );
+    assert!(added.contains("`co run show 1` prints it too"), "{added}");
+    assert!(!added.contains(&log.display().to_string()), "{added}");
+    assert_eq!(
+        case.passes("ada", &["show", "1"]),
+        format!(
+            "**Run 1 failed, exit code 101, 2 tests ran:** `cargo test -p engine turns`; its output: {}\n  - turns::first\n",
+            log.display()
+        )
+    );
+    let said = case.refused("ada", &["show", "9"]);
+    assert!(said.contains("the queue has no run 9"), "{said}");
+}
+
+/// Breaks: promise a message to whoever is not on the staff, or keep it from a member; or turn such a caller away from
+/// `co run show` while its run waits.
+#[test]
+fn a_caller_that_no_message_reaches_is_told_to_ask_for_the_end() {
+    let case = Case::new();
+    let hold = ["hold", "--front", "measurement", "--because", "quiet"];
+    case.passes("lead", &hold);
+    let add = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    let strange = case.passes("nobody", &add);
+    let own = case.passes("ada", &add);
+    let shown = case.passes("nobody", &["show", "2"]);
+    let both = case.passes("ada", &["show", "2", "3"]);
+    case.passes("lead", &["out", "1", "--because", "over"]);
+    case.ended(2);
+    case.ended(3);
+    let asks = "No message tells the end of run 2, whose owner is not on the staff: `co run show 2` prints it once the run \
+                is over.\n";
+    let hears = "A message tells the owner of a run its end";
+    assert!(strange.ends_with(asks), "{strange}");
+    assert!(!strange.contains("as a message"), "{strange}");
+    assert!(own.contains("Its end comes to you as a message"), "{own}");
+    assert!(shown.ends_with(asks) && !shown.contains(hears), "{shown}");
+    assert!(both.contains(asks) && both.contains(hears), "{both}");
+    let end = case.passes("nobody", &["show", "2"]);
+    assert!(end.starts_with("**Run 2 passed"), "{end}");
+}
+
+/// Breaks: refuse to list or show an open run whose owner the staff does not tell, or say whom a message reaches.
+#[test]
+fn an_open_run_is_told_though_the_staff_does_not_read() {
+    let case = Case::new();
+    let hold = ["hold", "--front", "measurement", "--because", "quiet"];
+    case.passes("lead", &hold);
+    let add = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &add);
+    let staff = case.folder.root().join("staff/events.jsonl");
+    let held = fs::read(&staff).expect("the staff");
+    fs::write(&staff, "{\n").expect("a staff that does not read");
+    let told = ["list", "show"].map(|verb| case.passes("ada", &[verb, "2"]));
+    fs::write(&staff, held).expect("the staff");
+    case.passes("lead", &["out", "1", "--because", "over"]);
+    case.ended(2);
+    for told in told {
+        assert!(told.contains("a_name"), "{told}");
+        assert!(!told.contains("message tells"), "{told}");
+    }
+}
+
 /// Breaks: list the end of a run alone; take a number that is not known for none; ask for one where no test program
 /// started, or of a run that never began.
 #[test]
@@ -821,6 +934,35 @@ fn a_run_records_its_adder_s_role_and_whether_they_send_it() {
     }
 }
 
+/// Break: look for the chat by the name of who adds the run, and no run knows the review that it was started from.
+#[test]
+fn a_run_records_the_review_that_its_adder_s_chat_works_on() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company.at("away").script("#!/bin/sh\n").expect("a script");
+    let roster = case.folder.store().reading().roster().expect("the staff");
+    let session = roster.member("ada").expect("a member").session.clone();
+    let review = "developer/review/ada/engine#7";
+    case.staff(Change::Began(Began {
+        at: at(),
+        session: session.clone(),
+        conversation: "c-1".to_owned(),
+        empty: true,
+    }));
+    case.staff(Change::Holds(Holds {
+        at: at(),
+        session,
+        conversation: "c-1".to_owned(),
+        actions: vec![review.parse().expect("an action")],
+        begun: true,
+        given: Vec::new(),
+    }));
+    case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
+    case.ended(1);
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let what = runs.one(1).expect("the run").entry.what;
+    assert_eq!(what.action.as_deref(), Some(review));
+}
+
 /// Breaks: say of a run that starts in its folder that it takes the files as they are now; or say so where the other
 /// machine may send it back to one; or name the order of the other machine for a run here, or for none.
 #[test]
@@ -962,7 +1104,7 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
     let said = case.refused("ada", &words);
     let place = clone.canonicalize().expect("the clone");
     let run = format!(
-        "- In a terminal outside any sandbox, since a run starts in the sandbox of whoever adds it: cd {} && co run add --task T-0001 --commit {} --mac macos -- cargo test stays_shut -- '$name'\n",
+        "- Outside any sandbox, since a run starts in the sandbox of whoever adds it: cd {} && co run add --task T-0001 --commit {} --mac macos -- cargo test stays_shut -- '$name'\n",
         place.display(),
         commit.trim()
     );
@@ -1109,6 +1251,34 @@ fn a_commits_test_for_macos_is_the_managers_in_a_terminal() {
     assert_eq!(case.journal(), "as it was read\n");
     let listed = case.passes("ada", &["list", "--all"]);
     assert!(listed.contains("manager"), "{listed}");
+}
+
+/// Breaks: take the test of a commit from a member's session; refuse it to the manager's; or take a program that runs as the
+/// manager of a store that `CO_STORE` names for the company's.
+#[test]
+fn a_commits_test_for_macos_is_taken_from_the_managers_session_alone() {
+    let (_company, case, commit) = Case::with_a_commit();
+    let words = Case::of_commit(&commit);
+    let said = case.refused("ada", &words);
+    assert!(
+        said.contains("what cannot run on Linux is the chef's"),
+        "{said}"
+    );
+
+    let home = Home::at(case.home.path());
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let programs = StartedPrograms::of(&home.state_dir(&store));
+    let own = Pid::own().read().expect("this process").start();
+    let manager = "manager".parse().expect("a name");
+    programs.keep(&manager, &own).expect("a record");
+    let ran = case.typed(&words);
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(!ran.status.success(), "{said}");
+    assert!(said.contains("run inside a Claude Code session"), "{said}");
+    fs::remove_dir_all(home.state_dir(&store).join("started")).expect("no program");
+
+    case.passes("manager", &words);
+    case.ended(1);
 }
 
 /// Breaks: let a member say it; refuse it to the manager in a terminal; or leave what was compiled.
@@ -1489,6 +1659,49 @@ fn a_project_that_no_settings_name_asks_the_other_machine_and_then_runs_here() {
     assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
 }
 
+/// Breaks: read no commit after `--program`, as the daemon names it; or take any word for one.
+#[test]
+fn a_call_for_a_program_there_names_its_commit() {
+    let (_company, case) = Case::strange();
+    let commit = "5e".repeat(20);
+    let said = case.refused("ada", &["call", "--program", &commit]);
+    assert!(
+        said.contains("co run call: there is no other machine"),
+        "{said}"
+    );
+    let said = case.refused("ada", &["call", "--program", "main"]);
+    assert!(said.contains("invalid value 'main'"), "{said}");
+}
+
+/// Breaks: start a test here that lacks what the settings say it needs; send one away whose environment has it; or ask the
+/// same of a run that is no test.
+#[test]
+fn a_test_that_needs_what_is_not_here_waits_for_the_other_machine() {
+    let (company, case) = Case::scripted("needs = [\"DATABASE_URL\"]");
+    case.settings(
+        &company,
+        "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n",
+    );
+    let test = ["add", "--", "cargo", "test", "a_name"];
+    let said = case.passes("ada", &test);
+    assert!(said.contains("it waits for the other machine"), "{said}");
+    case.passes("ada", &["out", "1", "--because", "seen"]);
+    case.ended(1);
+
+    let clone = case.path("clone");
+    let has = case
+        .command(&clone, "ada", &test)
+        .env("DATABASE_URL", "postgres://here")
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&has.stdout);
+    assert!(said.contains("it runs on this machine"), "{said}");
+    case.ended(2);
+    let said = case.passes("ada", &["add", "--", "cargo", "check"]);
+    assert!(!said.contains("it waits for the other machine"), "{said}");
+    case.ended(3);
+}
+
 /// A `gh` that knows one open request, somebody's.
 pub(crate) trait OpenRequest {
     /// Writes one that answers with request 7, which holds `commit`, from a fork or not. Each question about the open ones
@@ -1592,7 +1805,7 @@ fn a_name_of_the_base_stops_only_what_github_shows() {
     let shown = finds(&same, Readers::Anybody).expect("a find");
     assert!(shown.contains("notes.md:1: Lovelace"), "{shown}");
     let stays = finds(&new, Readers::Machine).expect("a find");
-    assert!(stays.ends_with("notes.md:1: LovelaceNew\n"), "{stays}");
+    assert!(stays.ends_with("notes.md:1: LovelaceNew"), "{stays}");
 }
 
 /// Break: say that the run waits before the line on GitHub, and who reads the last line alone takes it for refused.
@@ -1631,6 +1844,38 @@ fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
     );
     case.ended(2);
     assert_eq!(case.journal(), "cargo test\ncargo test -p engine a_name\n");
+}
+
+/// Break: end the turn with an answer that GitHub gave at once: no run ends later, so no message ever tells it.
+#[test]
+fn a_turn_ends_with_a_run_that_waits_and_not_with_githubs_answer()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.checked("success");
+    let conversation: Conversation = "claude-ada".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let ends = |args: &[&str]| -> Result<(String, bool), Box<dyn Error>> {
+        let mut call = case.co(&case.path("clone"), "ada");
+        let ran = call.env("CLAUDE_CODE_SESSION_ID", "claude-ada").args(args);
+        let ran = ran.output()?;
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+        let is_last = lines.take_last(&conversation, Timestamp::UNIX_EPOCH)?;
+        Ok((String::from_utf8(ran.stdout)?, is_last))
+    };
+    let add = ["run", "add", "--last"];
+    let test = ["--", "cargo", "test"];
+    for answered in [
+        &[&add[..], &test].concat()[..],
+        &["--last", "cargo", "test"],
+    ] {
+        let (said, is_last) = ends(answered)?;
+        assert!(said.starts_with("not queued: on GitHub"), "{said}");
+        assert!(!is_last, "{answered:?}");
+    }
+    let (said, is_last) = ends(&[&add[..], &["--mac", "macos"], &test].concat())?;
+    assert!(is_last, "a message tells its end: {said}");
+    case.ended(1);
+    Ok(())
 }
 
 /// Breaks: queue all tests of files that GitHub has not seen, and they take the machine from the tests that only it
@@ -2308,7 +2553,7 @@ fn a_clone_that_went_while_its_run_waited_costs_no_copy() {
     assert_eq!(fs::metadata(&laid).expect("the copy stands").ino(), before);
 }
 
-/// Breaks: start the run; refuse it and keep the output, though that could have made room; or say nothing of why.
+/// Breaks: start the run; have what was compiled there go for its room; or say nothing of why.
 #[test]
 fn no_run_starts_on_a_disk_under_its_floor() {
     let (company, case) = Case::copied("echo ran >> \"$HOME/journal\"");
@@ -2327,7 +2572,7 @@ fn no_run_starts_on_a_disk_under_its_floor() {
         "{listed}"
     );
     assert_eq!(case.journal(), "");
-    assert!(!target.exists());
+    assert!(target.exists());
 }
 
 /// Breaks: look for the file when the run is added; leave out a job, a thread, the words before it or a variable; go
@@ -2974,11 +3219,209 @@ fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
     assert_eq!(
         got,
         format!(
-            "{0}\nCARGO_HOME={1}\nRUSTC={0}/rustc\n",
+            "{0}\nCARGO_HOME={1}\nRUSTC={0}/rustc\nRUSTC_WORKSPACE_WRAPPER=\nRUSTC_WRAPPER=\nRUSTFLAGS=\n",
             programs.display(),
             own.display()
         )
     );
+}
+
+/// The real cargo in a clone whose settings name both wrappers and flags that no rustc takes, beside a variable, a target's
+/// flags and an alias that stay, and a `cargo-fmt` in the sessions' CARGO_HOME. Breaks: leave out one of the three
+/// variables; refuse a setting that starts nothing; or leave the folder of that `cargo-fmt` off PATH, and cargo takes it
+/// before the toolchain's.
+#[test]
+fn a_light_command_keeps_to_the_toolchain() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    fs::write(&lanes, format!("by_hand = [\"cargo fmt\"]\n{settings}"))
+        .expect("the settings");
+    let real = Path::new(env!("CARGO"));
+    for name in ["cargo", "rustc"] {
+        let program = case.path(&format!(".rustup/toolchains/{STABLE}/bin/{name}"));
+        let real = real.with_file_name(name);
+        program
+            .script(&format!("#!/bin/sh\nexec '{}' \"$@\"\n", real.display()))
+            .expect("a program");
+    }
+    let kept = case.kept();
+    kept.lay(&Kept::Cargo(STABLE.parse().expect("a toolchain")))
+        .expect("a copy");
+    let started = case.path("started");
+    let wrapper = case.path("wrapper");
+    wrapper
+        .script(&format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nexec \"$@\"\n",
+            started.display()
+        ))
+        .expect("a wrapper");
+    let clone = case.path("clone");
+    for (file, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"engine\"\nedition = \"2024\"\n[workspace]\n".to_owned(),
+        ),
+        ("src/lib.rs", String::new()),
+        (
+            ".cargo/config.toml",
+            format!(
+                "[build]\nrustc-wrapper = '{0}'\nrustc-workspace-wrapper = '{0}'\nrustflags = [\"--no-such\"]\n\
+                 [env]\nRUSTC_BOOTSTRAP = \"1\"\n[target.'cfg(unix)']\nrustflags = [\"--no-such\"]\n\
+                 [alias]\nxtask = \"run -p xtask --\"\n",
+                wrapper.display()
+            ),
+        ),
+    ] {
+        let path = clone.join(file);
+        fs::create_dir_all(path.parent().expect("its folder")).expect("a folder");
+        fs::write(path, text).expect("a file");
+    }
+    for command in ["generate-lockfile", "tree", "metadata", "fetch", "clean"] {
+        let ran = case
+            .co(&clone, "ada")
+            .args(["cargo", command])
+            .output()
+            .expect("co runs");
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{command}: {said}");
+        assert!(!started.exists(), "{command} started a wrapper");
+    }
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let own = Home::at(case.home.path()).members_dir(&store).join("cargo");
+    let formatted = case.path("formatted");
+    for (folder, says) in [
+        (
+            case.path(&format!(".rustup/toolchains/{STABLE}/bin")),
+            &formatted,
+        ),
+        (own.join("bin"), &started),
+    ] {
+        fs::create_dir_all(&folder).expect("a folder");
+        folder
+            .join("cargo-fmt")
+            .script(&format!("#!/bin/sh\necho fmt >> '{}'\n", says.display()))
+            .expect("a program");
+    }
+    let ran = case
+        .co(&clone, "ada")
+        .args(["cargo", "fmt"])
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    assert!(formatted.exists() && !started.exists(), "{said}");
+}
+
+/// Each setting of a checkout by which cargo starts a program or takes in a library of its own is refused before cargo
+/// starts, in either file, in a folder above, in the home and in the sessions' CARGO_HOME, and so is an option that reads
+/// settings from elsewhere. Breaks: leave out one key, one file, one of the folders or one option; or look for an alias by
+/// the long name alone.
+#[test]
+fn a_light_command_is_refused_where_the_checkout_starts_more() {
+    const NEW: &str = ".cargo/config.toml";
+    const OLD: &str = ".cargo/config";
+    const SESSIONS: &str = "config.toml";
+    let ways: [(&str, &str, &[&str], &str); 16] = [
+        (
+            NEW,
+            "[registry]\ncredential-provider = [\"own\"]",
+            &["fetch"],
+            "`registry.credential-provider`",
+        ),
+        (
+            NEW,
+            "[registries.a]\ncredential-provider = \"own\"",
+            &["tree"],
+            "`registries.a.credential-provider`",
+        ),
+        (
+            OLD,
+            "[registry]\nglobal-credential-providers = [\"own\"]",
+            &["fetch"],
+            "`registry.global-credential-providers`",
+        ),
+        (
+            NEW,
+            "[credential-alias]\na = [\"own\"]",
+            &["fetch"],
+            "`credential-alias`",
+        ),
+        (NEW, "include = [\"more.toml\"]", &["tree"], "`include`"),
+        (NEW, "[host]\nrunner = \"own\"", &["metadata"], "`host`"),
+        (
+            NEW,
+            "[env]\nDYLD_INSERT_LIBRARIES = \"own\"",
+            &["metadata"],
+            "`env.DYLD_INSERT_LIBRARIES`",
+        ),
+        (
+            OLD,
+            "[env]\nLD_PRELOAD = { value = \"own\", relative = true }",
+            &["metadata"],
+            "`env.LD_PRELOAD`",
+        ),
+        (NEW, "[alias]\nfmt = \"run\"", &["fmt"], "`alias.fmt`"),
+        (
+            NEW,
+            "[alias]\nxtask = \"run\"",
+            &["xtask", "--help"],
+            "`alias.xtask`",
+        ),
+        (NEW, "[alias]\nt = \"run\"", &["t", "--help"], "`alias.t`"),
+        (
+            "../.cargo/config.toml",
+            "include = \"more.toml\"",
+            &["tree"],
+            "`include`",
+        ),
+        (
+            "../../.cargo/config.toml",
+            "[env]\nLD_PRELOAD = \"own\"",
+            &["tree"],
+            "`env.LD_PRELOAD`",
+        ),
+        (
+            SESSIONS,
+            "[env]\nLD_PRELOAD = \"own\"",
+            &["tree"],
+            "`env.LD_PRELOAD`",
+        ),
+        (
+            NEW,
+            "",
+            &["--config", "more.toml", "tree"],
+            "leave out `--config`",
+        ),
+        (NEW, "", &["-C../other", "tree"], "leave out `-C../other`"),
+    ];
+    for (file, settings, words, says) in ways {
+        let (company, case) = Case::scripted("format = \"nightly-2026-08-10\"");
+        let lanes = company.at("build/lanes.toml");
+        let lanes_said = fs::read_to_string(&lanes).expect("the settings");
+        fs::write(&lanes, format!("by_hand = [\"cargo fmt\"]\n{lanes_said}"))
+            .expect("the settings");
+        let start = case.path("clone/below");
+        fs::create_dir(&start).expect("a folder");
+        let store = StoreId::of(case.folder.root()).expect("a store");
+        let sessions = Home::at(case.home.path()).members_dir(&store).join("cargo");
+        let file = match file {
+            SESSIONS => sessions.join(file),
+            _ => start.join(file),
+        };
+        fs::create_dir_all(file.parent().expect("its folder")).expect("a folder");
+        fs::write(&file, settings).expect("cargo's settings");
+        let refused = case
+            .co(&start, "ada")
+            .arg("cargo")
+            .args(words)
+            .output()
+            .expect("co runs");
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success(), "{settings}: {words:?}");
+        assert!(said.contains(says), "{settings}: {words:?}: {said}");
+        assert_eq!(case.journal(), "", "{settings}: {words:?}");
+    }
 }
 
 /// A run starts the daemon's copy where the original refuses: over the clone, over the lane's copy and for a commit, with

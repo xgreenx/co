@@ -35,10 +35,7 @@ use co_github::{
         JOINED,
     },
 };
-use co_messages::{
-    envelope::Kind,
-    queue::QueueCheck,
-};
+use co_messages::queue::QueueCheck;
 use co_review::{
     company::Company,
     pr_row::{
@@ -93,9 +90,9 @@ const WRITES: usize = 3;
 /// files are named. A draft takes in a change of any feature and size. They are checked before they go there, as at
 /// each push, and this waits for it. Where the wait is cut off, a message says that they are pushed, and the call that
 /// this prints then writes the text and the notice and records the rows. While another push to that branch is still
-/// being checked, nothing is joined. Nothing is pushed to a ready PR that would hold too much with yours, by what the
-/// line for a place puts together. With `--row` and a PR that merged with your work in it, the PR is recorded for those
-/// rows of yours, and nothing else is written.
+/// being checked, this waits for its end and then goes on. Nothing is pushed to a ready PR that would hold too much
+/// with yours, by what the line for a place puts together. With `--row` and a PR that merged with your work in it, the
+/// PR is recorded for those rows of yours, and nothing else is written.
 #[derive(Debug, Args)]
 pub struct JoinArgs {
     /// The PR that takes them in: https://github.com/<owner>/<repo>/pull/<n>
@@ -156,13 +153,24 @@ impl Command for JoinArgs {
             ))?;
             return Ok(ExitCode::SUCCESS);
         };
-        let into = open.swap_remove(at);
-        if into.fork {
+        if open[at].fork {
             return Err(Refusal::new(format!(
                 "{url} comes from a fork, whose branch is not ours"
             )));
         }
+        // Joined into the branch as it stands now, this one would lack the commits of that push and take their place.
+        if Queue::of(place)?.pushes_end(&url.repo, &open[at].branch)? {
+            return JoinArgs {
+                url,
+                row,
+                anew,
+                because,
+            }
+            .run(ctx, checked);
+        }
+        let into = open.swap_remove(at);
         let mut co = place.acting(place.store(&checked)?)?;
+        co.works_on(&url)?;
         let Some((author, _)) = co.author_of(&url)? else {
             return Err(Refusal::new(format!(
                 "{url} takes nothing in: no open task of a member that goes on with it links it"
@@ -254,13 +262,13 @@ impl Command for JoinArgs {
             },
         };
         let joined = here.join((&into, &joins), is_checked, goes_on, || {
-            // Made from the branch as it stands there, this one would lack those commits and take their place.
+            // One that began since this call looked.
             let under_way = Queue::of(place)?.runs.pushing_to(&url.repo, &into.branch)?;
             if let Some(push) = under_way.first() {
                 let (id, what) = (push.entry.id, &push.entry.what);
                 return Err(Refusal::new(format!(
-                    "nothing is joined: run {id} of {owner} still checks a push to the branch of {url}. A message tells \
-                     {owner} its end: run this again then",
+                    "nothing is joined: run {id} of {owner} began to check a push to the branch of {url} just now. Run \
+                     this again: it waits for its end",
                     owner = what.owner
                 )));
             }
@@ -361,7 +369,7 @@ impl Command for JoinArgs {
         );
         if author != co.session.id {
             Post::landed(
-                post.tell(&author, piece.told(&url), Kind::Prompt),
+                post.tell_author(&co, &url, piece.told(&url)),
                 format!("the notice to the author of {url}"),
             );
         }

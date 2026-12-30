@@ -10,6 +10,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     ChangeId,
     ChangeName,
     ChangeOpened,
@@ -45,7 +46,6 @@ use co_store::{
         Task,
         Tasks as _,
         Turn,
-        Who,
     },
 };
 use serde::{
@@ -387,11 +387,18 @@ impl Company<'_> {
             Some(turn) if !turn.missing.is_empty() => {
                 return Ok(Some(needs(&turn.missing)));
             }
-            Some(turn) if turn.who != Who::Merge => {
-                return Ok(Some(format!("it waits for its {} at {at}.", turn.who)));
+            Some(turn) => {
+                let now = At::from(self.store.as_ref().now());
+                if let Some(mover) = turn.mover(now) {
+                    return Ok(Some(format!("at {at} it waits for {}.", mover.step())));
+                }
             }
-            None => return Ok(Some(format!("nobody has read it at {at}."))),
-            Some(_) => {}
+            None => {
+                return Ok(Some(match task.settled.get(name) {
+                    Some(settled) => format!("it is {} already.", settled.body.state),
+                    None => format!("nobody has read it at {at}."),
+                }));
+            }
         }
         let tags: Vec<Group> = task.tagged_groups(name).into_iter().cloned().collect();
         let mut asked = self

@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     env,
+    fmt,
     fs,
     io::Write,
     path::{
@@ -19,6 +20,7 @@ use co_core::{
     ChangeName,
     Decision,
     GitDir,
+    MANAGER,
     NamesChange as _,
     PullRequestRef,
     Refusal,
@@ -59,7 +61,6 @@ use co_review::{
         AskedAt,
         Callers,
         NoCallers,
-        Ring,
         ToReview,
     },
     change::{
@@ -75,14 +76,13 @@ use co_review::{
         DiffAsk,
         Whole,
     },
-    early::{
-        Early,
-        EarlyAsk,
-        EarlyDoes,
-        EarlyRoute,
-    },
     findings::Findings,
     finish::MetAnswer,
+    form::{
+        Answers,
+        Approves,
+        DraftWords,
+    },
     handed::Others,
     live::{
         Live,
@@ -105,10 +105,11 @@ use co_store::{
     task::{
         Carries,
         CarryError,
+        Of,
         ROUND,
         Task,
         Tasks as _,
-        Who,
+        Voice,
     },
 };
 use co_watch::{
@@ -124,6 +125,7 @@ use super::{
     Keys,
     Post,
     Recorded,
+    Rows,
     form::{
         Forms,
         HandIn,
@@ -145,6 +147,7 @@ use crate::{
         settings::kept::KeptChecks,
     },
 };
+use co_review::own_piece::ActOn;
 
 /// What a verdict begins with: the link of a pull request whose form is handed in, or the task of the thing judged.
 #[derive(Clone, Debug)]
@@ -167,15 +170,43 @@ impl FromStr for Judges {
 }
 
 /// Record this session's role verdict, which answers the PR author's open ask for that review: `co verdict <link>` hands in
-/// the form that `co pr take <link>` wrote. A form with gaps, or of an earlier head, records nothing and says why.
+/// the form that `co pr take <link>` wrote, and `co verdict <link> approve` fills it in first, by what the line says. A form
+/// with gaps, or of an earlier head, records nothing and says why.
 #[derive(Debug, Args)]
 pub struct VerdictArgs {
     /// The link of the pull request whose form you filled in, alone; or the task, before what you judge of it.
     pub judges: Judges,
-    /// PR link, `release:<owner/repo>@<tag>`, `push:<owner/repo>@<branch>`, or `route`.
-    pub subject: Option<Subject>,
+    /// PR link, `release:<owner/repo>@<tag>`, `push:<owner/repo>@<branch>`, or `route`; behind the link of a form, `approve`
+    /// for a review with nothing to change, which needs no edit of the form.
+    #[arg(value_name = "SUBJECT|approve")]
+    pub subject: Option<Second>,
+    /// With `co verdict <link> approve`: the answers that the form asks for, a line each as `question=answer`, and each
+    /// component that the change can affect and that holds, as `held=component: why (path:line)`; - reads standard input.
+    /// `co pr take` prints the call with a blank for each of them.
+    #[arg(long)]
+    answers: Option<BodyFile>,
     #[command(flatten)]
     said: Said,
+}
+
+/// What stands behind the first word of a verdict.
+#[derive(Clone, Debug)]
+pub enum Second {
+    /// The thing judged.
+    Subject(Subject),
+    /// What the form of the link before it decides.
+    Decision(Decision),
+}
+
+impl FromStr for Second {
+    type Err = Refusal;
+
+    fn from_str(text: &str) -> Result<Second, Refusal> {
+        match text.parse() {
+            Ok(decision) => Ok(Second::Decision(decision)),
+            Err(_) => text.parse().map(Second::Subject).map_err(Refusal::of),
+        }
+    }
 }
 
 /// What a verdict says.
@@ -222,6 +253,15 @@ pub(crate) struct Said {
     pub met: Vec<MetAnswer>,
 }
 
+/// What a verdict leaves to its giver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leaves {
+    /// It is recorded, and its giver has nothing more to say.
+    Nothing,
+    /// What was printed asks for more.
+    More,
+}
+
 impl Command for VerdictArgs {
     /// A `changes` stops the work it judges; an approve, a route agreement and a release or push verdict step forward. A form
     /// is read first, and then handed in as a command of its own ([`HandIn`]), which its decision checks.
@@ -242,11 +282,25 @@ impl Command for VerdictArgs {
     /// Its pull request; a verdict on a release, a push or a route waits on each unread message.
     fn about(&self) -> Option<About> {
         match (&self.judges, &self.subject) {
-            (Judges::Form(pr), _) | (_, Some(Subject::PullRequest(pr))) => {
+            (Judges::Form(pr), _)
+            | (_, Some(Second::Subject(Subject::PullRequest(pr)))) => {
                 Some(About::requests([pr]))
             }
             (Judges::Of(_), _) => None,
         }
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        let change = match (&self.judges, &self.subject) {
+            (Judges::Form(pr), _) => pr.clone().into(),
+            (Judges::Of(_), Some(Second::Subject(subject))) => subject.change()?,
+            (Judges::Of(_), _) => return None,
+        };
+        // Without a decision it prints the questions alone, and one for a subagent is the manager's.
+        let is_given = matches!(self.judges, Judges::Form(_))
+            || self.said.decision.is_some()
+            || self.said.findings.is_some();
+        is_given.then(|| ActOn::judges(change))
     }
 
     fn run(
@@ -257,7 +311,15 @@ impl Command for VerdictArgs {
         let store = ctx.company.store(&checked)?;
         match self.judged(&ctx.company, store)? {
             Judged::Form(form) => ctx.run(*form),
-            given @ Judged::Given(_) => given.on_github(ctx, &checked),
+            Judged::Given(given) => {
+                let request = given.subject.pull_request().cloned();
+                let judged = request.zip(given.said.sha.clone());
+                Judged::Given(given).on_github(ctx, &checked)?;
+                if let Some((pr, head)) = &judged {
+                    ctx.tells_brief(pr, head);
+                }
+                Ok(ExitCode::SUCCESS)
+            }
         }
     }
 }
@@ -276,7 +338,7 @@ impl Judged {
         self,
         ctx: &mut Context<'_>,
         checked: &Checked<C>,
-    ) -> Result<ExitCode, Refusal> {
+    ) -> Result<(), Refusal> {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let reads = VerdictReads {
@@ -284,8 +346,11 @@ impl Judged {
             carry: Box::new(place.carry()?.map(Lent::lenient)),
             source: Source::github(place.build().fetches_as()),
         };
-        self.record(place, place.store(checked)?, reads, &mut *ctx.out)?;
-        Ok(ExitCode::SUCCESS)
+        let leaves = self.record(place, place.store(checked)?, reads, &mut *ctx.out)?;
+        if leaves == Leaves::More {
+            place.leaves_more();
+        }
+        Ok(())
     }
 
     /// Records the verdict through `store` as `place`'s session, and prints then what the member's earlier reviews missed,
@@ -296,16 +361,21 @@ impl Judged {
         store: &Store,
         reads: VerdictReads<'_, impl GitHub>,
         out: &mut dyn Write,
-    ) -> Result<(), Refusal> {
-        match self {
+    ) -> Result<Leaves, Refusal> {
+        let leaves = match self {
             Judged::Given(given) => given.write(place, store, reads, out)?,
             Judged::Form(form) => form.record(place, store, reads, out)?,
-        }
+        };
         // The verdict is recorded: a question that can't be read holds nothing up.
-        if let Ok(overlooked) = place.acting(store)?.overlooked() {
-            out.print(overlooked)?;
-        }
-        Ok(())
+        let Ok(overlooked) = place.acting(store)?.overlooked() else {
+            return Ok(leaves);
+        };
+        let asked = overlooked.to_string();
+        out.print(&asked)?;
+        Ok(match asked.is_empty() {
+            true => leaves,
+            false => Leaves::More,
+        })
     }
 }
 
@@ -319,23 +389,54 @@ impl VerdictArgs {
         let VerdictArgs {
             judges,
             subject,
+            answers,
             said,
         } = self;
+        let is_line = matches!(
+            (&judges, &subject),
+            (Judges::Form(_), Some(Second::Decision(Decision::Approve)))
+        );
+        if !is_line && answers.is_some() {
+            return Err(Refusal::new(
+                "--answers goes with `co verdict <link> approve`: any other review says it in its form or its findings",
+            ));
+        }
         match (judges, subject) {
-            (Judges::Of(id), Some(subject)) => Ok(Judged::Given(Box::new(Given {
-                id,
-                subject,
-                typed: said.typed()?,
-                said,
-            }))),
+            (Judges::Of(id), Some(Second::Subject(subject))) => {
+                Ok(Judged::Given(Box::new(Given {
+                    id,
+                    subject,
+                    typed: said.typed()?,
+                    said,
+                })))
+            }
             (Judges::Form(pr), None) => {
                 let forms = Forms::of(place, store, said.on_behalf.clone())?;
                 Ok(Judged::Form(Box::new(HandIn::of(&forms, &pr, said)?)))
             }
-            (Judges::Of(id), None) => Err(Refusal::new(format!(
-                "`co verdict {id}` names nothing to judge: a pull request's link, `release:…`, `push:…` or `route`"
-            ))),
-            (Judges::Form(pr), Some(_)) => Err(Refusal::new(format!(
+            (Judges::Form(pr), Some(Second::Decision(Decision::Approve))) => {
+                let forms = Forms::of(place, store, said.on_behalf.clone())?;
+                let answers = answers.map(|text| text.parsed::<Answers>()).transpose()?;
+                let line = Approves {
+                    answers: answers.unwrap_or_default(),
+                    checks: said.checks.0.clone(),
+                    critical: said.critical.clone(),
+                    sha: said.sha.clone(),
+                };
+                let form = HandIn::approving(&forms, &pr, (line, said))?;
+                Ok(Judged::Form(Box::new(form)))
+            }
+            (Judges::Form(pr), Some(Second::Decision(Decision::Changes))) => {
+                Err(Refusal::new(format!(
+                    "a `changes` names its findings: write them into the form of the review, then `co verdict {pr} --last`"
+                )))
+            }
+            (Judges::Of(id), None | Some(Second::Decision(_))) => {
+                Err(Refusal::new(format!(
+                    "`co verdict {id}` names nothing to judge: a pull request's link, `release:…`, `push:…` or `route`"
+                )))
+            }
+            (Judges::Form(pr), Some(Second::Subject(_))) => Err(Refusal::new(format!(
                 "the task comes first: `co verdict <task> {pr} …`; `co verdict {pr}` alone hands its form in"
             ))),
         }
@@ -533,15 +634,6 @@ impl Given {
             on_behalf: self.said.on_behalf.as_deref(),
         };
         let asked = asking.asked(&self.id)?.map(|asked| asked.said);
-        // The questions stand without the words of before.
-        let early = self.early(place, pr, EarlyDoes::Read);
-        let early = early.inspect_err(|error| {
-            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft did not read");
-        });
-        let asked = match early.ok().flatten() {
-            Some(early) => Some(format!("{}{early}", asked.unwrap_or_default())),
-            None => asked,
-        };
         let word = match co.reviewer(pr, self.said.on_behalf.as_deref()) {
             Ok(reviewer) => co.word_asked(&reviewer.task, pr, reviewer.role.as_str())?,
             // The verdict itself says why.
@@ -556,21 +648,6 @@ impl Given {
             Some(found) => format!("{asked}{found}\n"),
             None => asked,
         }))
-    }
-
-    /// Asks the daemon for what this session wrote on `pr` while it was a draft, and `does` that with it.
-    fn early(
-        &self,
-        place: &crate::Company<'_>,
-        pr: &PullRequestRef,
-        does: EarlyDoes,
-    ) -> Result<Option<Early>, Refusal> {
-        let asked = EarlyAsk {
-            pr: pr.clone(),
-            on_behalf: self.said.on_behalf.clone(),
-            does,
-        };
-        Ok(ask::<EarlyRoute>(place.daemon()?, &asked, ANSWER)?)
     }
 
     /// What the task's team lead hears of `pr` where `--critical` says why the company does not merge it. Refuses an approve
@@ -638,14 +715,14 @@ impl Given {
         }
     }
 
-    /// Refuses the verdict on `pr`, a draft, unless it is its author's, and keeps what `words` say until its reviewer
-    /// gives one.
+    /// Refuses the verdict on `pr`, a draft, unless it is its author's, and writes what `words` say into the form of its
+    /// review.
     fn wait(
         &self,
-        place: &crate::Company<'_>,
+        (place, store): (&crate::Company<'_>, &Store),
         co: &Company<'_>,
         pr: &PullRequestRef,
-        words: Early,
+        words: DraftWords,
     ) -> Result<(), Refusal> {
         let Some(refused) =
             co.too_early(self.id.as_str(), pr, self.said.on_behalf.as_deref())?
@@ -655,15 +732,16 @@ impl Given {
         if !words.speaks() {
             return Err(refused);
         }
-        if let Err(error) = self.early(place, pr, EarlyDoes::Keep(words)) {
-            return Err(Refusal::new(format!(
-                "{refused} Your words are not kept: {error}"
-            )));
-        }
-        Err(Refusal::new(format!(
-            "{refused} Your words are kept: `co verdict {} {pr}` prints them once it is ready.",
-            self.id
-        )))
+        let forms = Forms::of(place, store, self.said.on_behalf.clone());
+        Err(Refusal::new(
+            match forms.and_then(|forms| forms.begin(&self.id, pr, words)) {
+                Ok(form) => format!(
+                    "{refused} Your words lie in the form of its review, {}: `co` tells you once the request is ready.",
+                    form.display()
+                ),
+                Err(error) => format!("{refused} Your words are not kept: {error}"),
+            },
+        ))
     }
 
     /// What the lints say of the change at the live head, for an approve of a member's request; none where nobody is asked
@@ -729,7 +807,7 @@ impl Given {
         store: &Store,
         reads: VerdictReads<'_, impl GitHub>,
         out: &mut dyn Write,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Leaves, Refusal> {
         let VerdictReads {
             github,
             carry,
@@ -769,7 +847,8 @@ impl Given {
             && self.said.checks.0.is_empty()
             && let Some(asked) = self.before(place, store, (github, &source), pr)?
         {
-            return out.print(asked);
+            out.print(asked)?;
+            return Ok(Leaves::More);
         }
         let mut words = Vec::new();
         for id in typed.iter().flat_map(Findings::words) {
@@ -813,7 +892,7 @@ impl Given {
             },
             _ => None,
         };
-        if let Some(pr) = pr
+        if let Some((pr, sha)) = pr.zip(self.said.sha.as_ref())
             && live.as_ref().is_some_and(|live| live.draft)
         {
             let read = |path: &PathBuf| {
@@ -822,15 +901,14 @@ impl Given {
                 })
             };
             let findings = self.said.findings.as_ref().map(read).transpose()?;
-            let words = Early {
-                at: store.now().into(),
-                sha: self.said.sha.clone(),
+            let words = DraftWords {
+                sha: sha.clone(),
                 decision: self.said.decision,
                 note: self.said.note.clone(),
                 text: text.clone(),
                 findings,
             };
-            self.wait(place, &co, pr, words)?;
+            self.wait((place, store), &co, pr, words)?;
         }
         let critical = match pr {
             Some(pr) => {
@@ -884,9 +962,9 @@ impl Given {
             self.linted(place, task, (pr, live.as_ref()), approves)
         };
         let weighed = co.weigh(github, &judgment, linted)?;
-        if let Some(Ring { member, text }) = weighed.rings {
-            let rung = Post { place, out }.tell(&member, text, Kind::Prompt);
-            Post::landed(rung, format!("telling {member}"));
+        if let (Some(text), Some(pr)) = (weighed.rings, pr) {
+            let told = Post { place, out }.tell_author(&co, pr, text);
+            Post::landed(told, format!("the word to the author of {pr}"));
         }
         let refused = weighed.refused;
         let tasks = match refused {
@@ -938,6 +1016,7 @@ impl Given {
             .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         let member = task.member_id(recorded.session);
+        let voice = Voice::of(member, recorded.body);
         let unsaid = match pr {
             Some(pr) if approves => {
                 let head = live
@@ -952,24 +1031,28 @@ impl Given {
         let change = task.first_name(&self.subject).change();
         // First, so that nobody who reads that it is recorded and no further misses them.
         if let Some(change) = &change {
-            out.print(Others::on(&task, change, member, &recorded.body.role))?;
+            out.print(Others::on(&task, change, voice, &recorded.body.role))?;
         }
         out.print(Recorded(&task, recorded.body))?;
         out.print(&weighed.said)?;
+        let mut leaves = Leaves::Nothing;
         if let Some(word) = unsaid {
+            leaves = Leaves::More;
             out.print(format_args!(
                 "This approve says no word on the owner's decision, so the request still waits for yours: {word}\n"
             ))?;
         }
         let Some(change) = &change else {
-            return Ok(());
+            return Ok(leaves);
         };
+        // Whoever is no standing member has no forms.
         if let Some(pr) = pr
-            && let Err(error) = self.early(place, pr, EarlyDoes::Done)
+            && let Ok(forms) = Forms::of(place, store, self.said.on_behalf.clone())
+            && let Err(error) = forms.end_draft(pr)
         {
-            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft stay");
+            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the form begun on the draft stays");
         }
-        let times = task.verdict_times(change, member, &recorded.body.role);
+        let times = task.verdict_times(change, voice, &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
                 out.print(format_args!(
@@ -979,7 +1062,7 @@ impl Given {
             }
         }
         if !task.is_held_change(&self.subject) {
-            return Ok(());
+            return Ok(leaves);
         }
         let roster = Roster::of(store)?;
         let gone = roster.gone(&place.build().limits().map_err(Refusal::of)?);
@@ -999,6 +1082,7 @@ impl Given {
             && let Some((pr, head)) = pr.zip(head)
             && let Some(asked) = co.decision_to_name(&task, (pr, member), &head.files)
         {
+            leaves = Leaves::More;
             out.print(format_args!("{asked}\n"))?;
         }
         let mut post = Post { place, out };
@@ -1014,26 +1098,86 @@ impl Given {
             );
         }
         // The verdict is recorded: what fails from here on is only said, so nobody gives it a second time.
-        for lifted in recorded.body.lifts.keys() {
-            let by = task.reviewer(member, recorded.body);
-            let text = format!(
-                "{by}'s review of {change} judged each finding of your changes there and ends it: read nothing again."
-            );
-            Post::landed(
-                post.tell(lifted, text, Kind::Notice),
-                format!("the word to {lifted} that its changes ended"),
-            );
-        }
         if let Some(critical) = critical {
-            let lead = task.lead(&gone).unwrap_or(task.judge(change));
+            let lead = task.lead(&gone).unwrap_or(MANAGER);
             Post::landed(
                 post.tell(lead, critical, Kind::Prompt),
-                format!("the word to the team lead why {change} is critical"),
+                format!("the word to {lead} why {change} is critical"),
             );
         }
-        let round = written.round(co.carry.as_mut(), &mut post);
+        let round = written.round(&mut co, &mut post).map(|left| {
+            if left == Leaves::More {
+                leaves = Leaves::More;
+            }
+        });
         Post::landed(round, format!("telling whose move {change} is"));
-        Ok(())
+        Ok(leaves)
+    }
+}
+
+/// What is told once every review of a change that no pull request shows is in.
+pub struct ReviewsIn<'t> {
+    /// The task of the change.
+    pub task: &'t Task,
+    /// The change.
+    pub change: &'t ChangeName,
+    /// Who is told: a member of the task, or the role of the managers while nobody who may lead it is at work.
+    pub to: &'t str,
+    /// The roles that merge it, by the settings.
+    pub owners: Vec<&'t str>,
+    /// Whether `co change merge` merges it, as it does in a repository of this computer.
+    pub merges_here: bool,
+    /// The staff.
+    pub roster: &'t Roster,
+    /// Who of it runs no task.
+    pub gone: &'t Absent,
+}
+
+impl fmt::Display for ReviewsIn<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (id, change) = (&self.task.id, self.change);
+        write!(f, "{id}: every review of {change} is in.")?;
+        if !self.merges_here {
+            return Ok(());
+        }
+        write!(f, " `co change merge {change}` merges it")?;
+        if self.to != MANAGER {
+            return f.write_str(".");
+        }
+        let owners: Vec<String> = self
+            .owners
+            .iter()
+            .map(|role| called(role).to_string())
+            .collect();
+        write!(
+            f,
+            ", for a {} of {id} alone, and nobody who leads {id} is at work.",
+            owners.join(" or ")
+        )?;
+        let at_work = self.task.holding(&self.owners, self.gone);
+        let mut at_work = at_work
+            .into_iter()
+            .filter_map(|member| self.roster.by_session(member));
+        if let Some(member) = at_work.next() {
+            let name = &member.name;
+            return write!(f, " {name} may and is at work: ask {name} to merge it.");
+        }
+        let resting = self.task.members.iter().filter(|(member, role)| {
+            self.owners.contains(&role.as_str()) && !self.gone.has(member)
+        });
+        let resting = resting.filter_map(|(member, _)| self.roster.by_session(member));
+        for member in resting {
+            let name = &member.name;
+            write!(
+                f,
+                " `co staff rest {name} --end` brings {name} back: then ask {name} to merge it."
+            )?;
+        }
+        write!(
+            f,
+            " A {} joins {id} by taking a row that is free for one: `co take {id} <row>`.",
+            called(MANAGER)
+        )
     }
 }
 
@@ -1051,12 +1195,12 @@ struct Written<'t> {
 impl Written<'_> {
     /// Says whose move the PR is after the write: the daemon hears of an approve, and tells the author once every review
     /// is in and CI passed; it tells the author of `changes` at the end of the round, which is printed. Then prints whom
-    /// the writer wakes. A verdict beside the seats moves nobody.
+    /// the writer wakes. A verdict beside the seats moves nobody, and may leave its writer a message to send.
     fn round(
         &self,
-        carry: &mut dyn Carries<Error = CarryError>,
+        co: &mut Company<'_>,
         post: &mut Post<'_, '_>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Leaves, Refusal> {
         let last = self.task.verdicts().next_back();
         if last.is_some_and(|given| given.body.beside.is_some()) {
             return self.untold(post.out);
@@ -1065,7 +1209,7 @@ impl Written<'_> {
             Some(Decision::Approve) => {
                 let told = match self.change {
                     ChangeName::PullRequest(pr) => post.approved(pr),
-                    ChangeName::Number(_) => self.ready(carry, post),
+                    ChangeName::Number(_) => self.ready(co, post),
                 };
                 Post::landed(
                     told,
@@ -1078,71 +1222,90 @@ impl Written<'_> {
             Some(Decision::Changes) => self.later(post.out)?,
             None => {}
         }
-        self.notify(carry, post.out)
+        self.notify(co.carry.as_mut(), post.out)?;
+        Ok(Leaves::Nothing)
     }
 
-    /// Says when the PR's developer hears of the `changes` just recorded; nothing after the developer's own, nor on a PR
-    /// merged or closed.
+    /// Says when the PR's developer, or who hears in its place, hears of the `changes` just recorded; nothing after that
+    /// one's own, nor on a PR merged or closed.
     fn later(&self, out: &mut dyn Write) -> Result<(), Refusal> {
         let writer = self.task.verdicts().next_back();
         let writer = writer.map(|given| self.task.member_id(given.session));
-        let developer = self.task.developer(self.change, self.gone);
-        if let Some(to) = developer.filter(|to| {
+        let hears = self.task.hears_of(self.change, self.gone);
+        if let Some(to) = hears.filter(|to| {
             Some(*to) != writer && !self.task.settled.contains_key(self.change)
         }) {
             out.print(format_args!(
-                "{to} ({}) hears of your changes by itself: once every seat has its verdict, or {} minutes after the first \
+                "{} hears of your changes by itself: once every seat has its verdict, or {} minutes after the first \
                  changes at this commit\n",
-                self.label(to),
+                self.named(to),
                 ROUND.as_secs() / 60
             ))?;
         }
         Ok(())
     }
 
-    /// Tells the author of a change that no pull request shows of the approve that was its last.
+    /// Tells the author of a change that no pull request shows, or who hears in its place, of the approve that was its last.
     fn ready(
         &self,
-        carry: &mut dyn Carries<Error = CarryError>,
+        co: &mut Company<'_>,
         post: &mut Post<'_, '_>,
     ) -> Result<(), Refusal> {
         let (task, change) = (self.task, self.change);
-        let author = task.developer(change, self.gone);
-        match author {
-            Some(author) if task.turns(carry).complete(change)? => {
-                let mut text = format!("{}: every review of {change} is in.", task.id);
+        match task.hears_of(change, self.gone) {
+            Some(to) if task.turns(co.carry.as_mut()).complete(change)? => {
                 let opened = task.unshown(&change.subject());
                 let here = |repo: &Repo| places().iter().any(|place| place.repo == *repo);
-                let kind = match opened.is_some_and(|opened| here(&opened.repo)) {
-                    true => {
-                        text += &format!(" `co change merge {change}` merges it.");
-                        Kind::Prompt
-                    }
+                let merges_here = opened.is_some_and(|opened| here(&opened.repo));
+                let text = ReviewsIn {
+                    task,
+                    change,
+                    to,
+                    owners: co.merge_owners(),
+                    merges_here,
+                    roster: self.roster,
+                    gone: self.gone,
+                };
+                let kind = match merges_here {
+                    true => Kind::Prompt,
                     false => Kind::Notice,
                 };
-                post.tell(author, text, kind)
+                let rows = task.rows_of(change, Of::Work);
+                post.tell_piece(co, Rows { task, rows }, text.to_string(), kind)
             }
             _ => Ok(()),
         }
     }
 
-    /// Says that the PR's developer did not hear of the `changes` just recorded, and how the writer tells it; nothing
-    /// after another verdict, or the developer's own.
-    fn untold(&self, out: &mut dyn Write) -> Result<(), Refusal> {
+    /// Says that the PR's developer, or who hears in its place, did not hear of the `changes` just recorded, and how the
+    /// writer tells it, which it leaves to the writer; nothing after another verdict, or that one's own.
+    fn untold(&self, out: &mut dyn Write) -> Result<Leaves, Refusal> {
         let Some(verdict) = self.task.verdicts().next_back() else {
-            return Ok(());
+            return Ok(Leaves::Nothing);
         };
         let writer = self.task.member_id(verdict.session);
-        let developer = self.task.developer(self.change, self.gone);
-        if let Some(to) = developer
-            .filter(|to| *to != writer && verdict.body.decision == Decision::Changes)
+        let hears = self.task.hears_of(self.change, self.gone);
+        if let Some(to) =
+            hears.filter(|to| *to != writer && verdict.body.decision == Decision::Changes)
         {
-            let label = self.label(to);
+            let named = self.named(to);
+            let rows = self.task.rows_of(self.change, Of::Work);
+            let piece = rows.first().map(|row| format!("{}/{row}", self.task.id));
+            let at = piece.as_deref().unwrap_or(MANAGER);
             out.print(format_args!(
-                "{to} ({label}) was not told of your changes: write to it with `co msg send {to} --ask --body-file -`\n"
+                "{named} was not told of your changes: write to it with `co msg send {at} --ask --body-file -`\n"
             ))?;
+            return Ok(Leaves::More);
         }
-        Ok(())
+        Ok(Leaves::Nothing)
+    }
+
+    /// `member` with its label in brackets, where that says more.
+    fn named(&self, member: &str) -> String {
+        match self.label(member) {
+            label if label == member => member.to_owned(),
+            label => format!("{member} ({label})"),
+        }
     }
 
     /// `member`'s name on the task, else its role there, else its staff name, else its id.
@@ -1170,26 +1333,26 @@ impl Written<'_> {
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
         let (task, pr) = (self.task, self.change);
+        if let Some(settled) = task.settled.get(pr) {
+            out.print(format_args!("{}: no one to wake\n", settled.body.state))?;
+            return Ok(());
+        }
         let Some(turn) = task.turns(carry).turn(pr)? else {
             return Ok(());
         };
-        if turn.who == Who::Merge {
+        if turn.is_complete() {
             return Ok(());
         }
-        let settled = task.settled.contains_key(pr);
         let told = !task
             .turns(carry)
             .objectors(pr, turn.sha.as_ref(), None)?
             .is_empty();
         let developer = task.developer(pr, self.gone);
-        let wake: Vec<&str> = match (turn.notify.is_empty(), settled) {
-            (false, _) => turn.notify.iter().map(String::as_str).collect(),
-            (true, true) => Vec::new(),
-            (true, false) => task.managers().collect(),
+        let wake: Vec<&str> = if turn.notify.is_empty() {
+            task.managers().collect()
+        } else {
+            turn.notify.iter().map(String::as_str).collect()
         };
-        if settled {
-            out.print(format_args!("{}: no one to wake\n", turn.who))?;
-        }
         let short = turn.sha.as_ref().map_or("", ShortSha::short_sha);
         for member in wake
             .into_iter()

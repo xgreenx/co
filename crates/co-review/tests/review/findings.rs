@@ -611,10 +611,49 @@ fn a_file_with_several_gaps_is_refused_once_naming_each() -> Outcome {
         "the findings.decision: ",
         "the findings.findings[0].text: is blank",
         "the findings.components[1].why: is blank",
+        "the findings.components[1]: a component that holds says why, and names in shown",
         "the findings.prior[1].fixed: ",
         "the findings.own[0].shown: is blank",
         "the findings.traces[0].cannot: is blank",
         "the findings.back: is empty",
+    ];
+    let lines: Vec<&str> = refusal.lines().collect();
+    assert_eq!(lines.len(), starts.len(), "{refusal}");
+    for (line, start) in lines.iter().zip(starts) {
+        assert!(line.starts_with(start), "{start}: {refusal}");
+    }
+    Ok(())
+}
+
+/// Breaks: stop at the first wrong field of a finding or of a component, or at a key it does not know; name a missing one
+/// without what it takes; or tell a component that holds of its finding alone, and not of the why it lacks.
+#[test]
+fn an_entry_with_several_wrong_fields_is_refused_once_naming_each() -> Outcome {
+    let text = r#"{"decision": "changes", "read": "whole",
+        "findings": [{"where": "a.py:1", "text": "", "severity": "big", "trigger": "real"},
+                     {"where": "a.py:2", "text": "t", "severity": "low", "trigger": "crafted", "fix": "small", "rule": "none"},
+                     {"where": "a.py:3", "title": "t", "severity": "big", "trigger": "crafted", "rule": "none", "line": 3}],
+        "components": [{"held": "yes", "shown": "a.py:1"},
+                       {"name": "m", "held": true, "why": "w", "shown": ["a.py", "a.py:1", "b.py:0"]},
+                       {"name": "n", "held": false, "finding": "1"},
+                       {"name": "o", "held": true, "finding": 1, "reason": "w"}]}"#;
+    let refusal = Desk::new()?.refused(text)?;
+    let starts = [
+        "the findings.findings[0].text: is blank",
+        "the findings.findings[0].severity: unknown variant `big`, expected one of `low`, `medium`, `high`",
+        "the findings.findings[0].trigger: unknown variant `real`, expected `realistic` or `crafted`",
+        r#"the findings.findings[0]: missing field `fix`, `rule` of {"where": "path:line", "#,
+        "the findings.findings[2].severity: unknown variant `big`, expected one of `low`, `medium`, `high`",
+        r#"the findings.findings[2]: unknown field `line`, `title`, missing field `text`, `fix` of {"where": "path:line", "#,
+        "the findings.components[0].held: invalid type: string",
+        "the findings.components[0].shown: invalid type: string \"a.py:1\", expected a sequence",
+        r#"the findings.components[0]: missing field `name` of {"name": "#,
+        "the findings.components[1].shown[0]: shown \"a.py\" names no line",
+        "the findings.components[1].shown[2]: shown \"b.py:0\" names no line",
+        "the findings.components[2].finding: invalid type: string",
+        r#"the findings.components[3]: unknown field `reason` of {"name": "#,
+        "the findings.components[3]: a component that holds names no finding",
+        "the findings.components[3]: a component that holds says why, and names in shown",
     ];
     let lines: Vec<&str> = refusal.lines().collect();
     assert_eq!(lines.len(), starts.len(), "{refusal}");

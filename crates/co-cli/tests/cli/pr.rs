@@ -13,12 +13,20 @@ use std::{
         self,
         Permissions,
     },
+    io::{
+        BufRead as _,
+        BufReader,
+        Read as _,
+    },
     os::unix::fs::PermissionsExt as _,
     path::{
         Path,
         PathBuf,
     },
-    process::Command,
+    process::{
+        Command,
+        Stdio,
+    },
     slice,
     sync::{
         Arc,
@@ -33,12 +41,25 @@ use std::{
 };
 
 use clap::Parser;
-use co_cli::cmd::{
-    company::{
-        MergeArgs,
-        Reached,
+use co_cli::{
+    Cli,
+    cmd::{
+        company::{
+            MergeArgs,
+            Reached,
+            ReviewsIn,
+        },
+        hook::{
+            lines::Lines,
+            longrun::{
+                BehindRoute,
+                InBackground,
+                KeepsChat,
+            },
+            post::Conversation,
+        },
+        run::start::QUEUED,
     },
-    run::start::QUEUED,
 };
 use co_command::ghapp::handed::{
     Handed,
@@ -47,13 +68,17 @@ use co_command::ghapp::handed::{
 };
 use co_core::{
     Assigned,
+    At,
     Body,
     Build,
+    ChangeId,
     ChangeName,
+    ChangeOpened,
     Created,
     Fix,
     Home,
     LintsPassed,
+    MANAGER,
     NamesChange as _,
     PrLinked,
     PrRow,
@@ -61,6 +86,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     RunError,
+    Scope,
     Severity,
     Tags,
     Trigger,
@@ -81,6 +107,13 @@ use co_fixtures::{
         Repo,
     },
     name,
+    staff::{
+        NOON,
+        fired,
+        hired,
+        nobody_at_work,
+        rest,
+    },
     store::{
         git,
         repository,
@@ -89,9 +122,11 @@ use co_fixtures::{
         REPO,
         TaskFolder,
         URL,
+        linked,
         pull,
         session,
         subject,
+        takes,
         verdict_of,
     },
 };
@@ -127,7 +162,11 @@ use co_messages::{
         Sort,
         StandsRoute,
     },
-    messages::record::MergeLine,
+    messages::{
+        left_open::Owed,
+        record::MergeLine,
+    },
+    msg::runs::OwedAtRoute,
     question::{
         self,
         ChangeRoute,
@@ -149,7 +188,16 @@ use co_review::{
         FilesRoute,
         MergeRequest,
     },
+    own_piece::{
+        ActOn,
+        GoesOn,
+        Piece,
+        Strange,
+        StrangeRoute,
+    },
     state::{
+        Brief,
+        BriefsRoute,
         Head,
         Remembered,
         StateRoute,
@@ -164,11 +212,15 @@ use co_run::{
     What,
 };
 use co_store::{
+    action::Action,
     log::LogRow as _,
     raised::TaskQuestions,
     roster::{
+        Began,
         Change,
         FOLDER,
+        Holds,
+        Roster,
     },
     spec::FeatureName,
     store::{
@@ -289,6 +341,12 @@ pub(crate) struct Case {
     put: Arc<Mutex<Vec<question::Change>>>,
     /// Whether the daemon hands out a token of the App, and reads GitHub for what takes the owner's login.
     hands: Arc<AtomicBool>,
+    /// Whether the chat of who takes a review goes on with it in another conversation.
+    moves: Arc<AtomicBool>,
+    /// How the daemon tells that requests stand.
+    briefs: Arc<Mutex<Vec<Brief>>>,
+    /// The row that the member's chat does not work on.
+    strange: Arc<Mutex<Option<String>>>,
 }
 
 /// The id of the message that the stand-in daemon took after `at` others.
@@ -343,6 +401,9 @@ impl Case {
             sent: Arc::default(),
             put: Arc::default(),
             hands: Arc::default(),
+            moves: Arc::default(),
+            briefs: Arc::default(),
+            strange: Arc::default(),
         }
     }
 
@@ -361,8 +422,11 @@ impl Case {
             tasks: self.folder.root(),
         };
         let (sent, hands) = (Arc::clone(&self.sent), Arc::clone(&self.hands));
+        let moves = Arc::clone(&self.moves);
         let gh = self.tools.path().join("gh");
         let put = Arc::clone(&self.put);
+        let briefs = Arc::clone(&self.briefs);
+        let strange = Arc::clone(&self.strange);
         stand_in.serve(move |asked: Request<Box<RawValue>>| {
             if asked.route == ChangeRoute::NAME {
                 let change = serde_json::from_str(asked.ask.get()).expect("a change");
@@ -373,6 +437,22 @@ impl Case {
                     members: Vec::new(),
                     item: Some(1),
                 });
+            }
+            if asked.route == BriefsRoute::NAME {
+                return Answer::of(&*briefs.lock().expect("the briefs"));
+            }
+            if asked.route == StrangeRoute::NAME {
+                let on: ActOn = serde_json::from_str(asked.ask.get()).expect("an act");
+                let other = strange.lock().expect("the row");
+                let mut rows = on.rows.into_iter();
+                let to = rows.find(|row| Some(&row.row) == other.as_ref());
+                return Answer::of(&to.map_or(GoesOn::Here, |row| {
+                    GoesOn::Elsewhere(Strange {
+                        to: Piece::Row(row),
+                        does: on.does,
+                        stays: None,
+                    })
+                }));
             }
             if asked.route == StandsRoute::NAME {
                 return Answer::of(&None::<String>);
@@ -400,7 +480,28 @@ impl Case {
                 return Answer::of(&Taken {
                     change: pull(NEW).into(),
                     said: TAKEN.to_owned(),
+                    // Whoever has nothing of the change gets it whole all the same.
+                    reads: Scope::Since,
+                    action: Some(Action::review("developer", pull(NEW).into())),
+                    moves: moves.load(Ordering::Relaxed),
                 });
+            }
+            if asked.route == BehindRoute::NAME {
+                return Answer::of(&KeepsChat {
+                    commands: vec![InBackground {
+                        command: "make all".to_owned(),
+                        start: Timestamp::UNIX_EPOCH,
+                        task: Some("b1".to_owned()),
+                    }],
+                    rests: false,
+                });
+            }
+            if asked.route == OwedAtRoute::NAME {
+                return Answer::of(&[Owed {
+                    id: "M-0014".parse().expect("an id"),
+                    from: "dry-developer".to_owned(),
+                    text: "Which base?".to_owned(),
+                }]);
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
                 return Answer::of(&Handed::Token(Secret("a-token".to_owned())));
@@ -473,20 +574,64 @@ impl Case {
 
     /// `co <args>` run by the member `local_<key>` from the folder `cwd`, with the stand-in tools first on PATH.
     pub(crate) fn co(&self, key: &str, args: &[&str], cwd: &Path) -> Ran {
+        Ran::of(&mut self.call(key, args, cwd))
+    }
+
+    /// That call before it starts.
+    fn call(&self, key: &str, args: &[&str], cwd: &Path) -> Command {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![self.tools.path().to_path_buf()];
         paths.extend(std::env::split_paths(&path));
-        Ran::of(
-            Command::new(&self.program)
-                .args(args)
-                .current_dir(cwd)
-                .env_clear()
-                .env("PATH", std::env::join_paths(paths).expect("a PATH"))
-                .env("HOME", self.home.path())
-                .env("CO_STORE", self.folder.root())
-                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-                .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}")),
-        )
+        let mut call = Command::new(&self.program);
+        call.args(args)
+            .current_dir(cwd)
+            .env_clear()
+            .env("PATH", std::env::join_paths(paths).expect("a PATH"))
+            .env("HOME", self.home.path())
+            .env("CO_STORE", self.folder.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
+            .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"));
+        call
+    }
+
+    /// The queue of its home.
+    fn runs(&self) -> Runs {
+        Runs::home(&Home::at(self.home.path())).expect("the queue")
+    }
+
+    /// A run that has a commit of `folder` checked for a push of ada to `branch`.
+    fn pushes_to(&self, folder: PathBuf, branch: &str) -> Place {
+        let target = Target {
+            remote: "origin".to_owned(),
+            refs: BTreeSet::from([format!("refs/heads/{branch}")]),
+        };
+        let what = What {
+            repo: Some(pull(URL).repo),
+            lane: Lane::Away,
+            push: Some(OfPush::Sends(target)),
+            ..What::of("ada", folder, ["git", "push"])
+        };
+        let added = self.runs().add(what, Timestamp::now().into());
+        added.expect("a push")
+    }
+
+    /// How `call` ends that waits for `push`: once it said so, `meanwhile` runs, and then the push ends.
+    fn waited(&self, mut call: Command, push: Place, meanwhile: impl FnOnce()) -> Ran {
+        let id = push.id();
+        let piped = call.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = piped.spawn().expect("co starts");
+        let mut told = BufReader::new(child.stderr.take().expect("its words"));
+        let mut line = String::new();
+        told.read_line(&mut line).expect("a line");
+        let says = format!("run {id} of ada still checks a push");
+        assert!(line.contains(&says), "{line}");
+        meanwhile();
+        drop(push);
+        // A run that ends writes into this folder; one whose process died does not.
+        fs::write(self.runs().folder().join("ended"), "").expect("the news");
+        let mut ran = Ran::from(child.wait_with_output().expect("co ends"));
+        told.read_to_string(&mut ran.err).expect("the rest");
+        ran
     }
 
     /// The staffed task as the store holds it now.
@@ -680,12 +825,14 @@ impl Case {
     }
 }
 
+/// Settings that ask an author about the points of the owner.
+const QUESTIONS: &str = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n[points]\nbefore = \"As he asked?\"\n[points.question]\n\
+                         name = \"as-asked\"\ntext = \"As the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
+
 /// A company whose program asks about the points of the owner, before the code and in a request, with its folder: the row
 /// `Lock`, whose owner cell is `owner`, builds P-0001.1, "One key opens all".
 fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
-    let questions = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n[points]\nbefore = \"As he asked?\"\n[points.question]\n\
-                     name = \"as-asked\"\ntext = \"As the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
-    let (case, company) = Case::new().set("questions.toml", questions)?;
+    let (case, company) = Case::new().set("questions.toml", QUESTIONS)?;
     let plan = "| task | owner | feature | state |\n|---|---|---|---|\n\
                 | Lock: one key | dry-developer | Keys | open |\n"
         .replace("dry-developer", owner);
@@ -1024,7 +1171,7 @@ fn a_link_takes_how_to_see_each_row_live() {
 
 /// Breaks: ask the linker for a row of its own; tell nobody, or each time it is linked.
 #[test]
-fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author() {
+fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_lead() {
     let case = Case::new();
     let peer = session("local_peer");
     let row = PrRow {
@@ -1056,14 +1203,11 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     let mends = format!("{NEW} mends {FIRST}, and is for Lights as that was.\n");
     assert!(ran.out.contains(&mends), "{}", ran.out);
     assert_eq!(case.task().rows_of(&pull(NEW), Of::Any), ["Lights"]);
-    let told = [format!(
-        "{NEW} mends your {FIRST}, for Lights of {}.",
-        case.task
-    )];
-    assert_eq!(case.inbox("peer"), told);
+    let told = [format!("{NEW} mends {FIRST}, for Lights of {}.", case.task)];
+    assert_eq!(case.inbox("team-lead"), told);
     let again = case.co("developer", &words, &checkout.path());
     assert_eq!(again.code, Some(0), "{}", again.err);
-    assert_eq!(case.inbox("peer"), told, "once");
+    assert_eq!(case.inbox("team-lead"), told, "once");
 }
 
 /// Breaks, each in turn: leave the decision out of a first link; go on with the whole link where the request is linked
@@ -1120,17 +1264,241 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
     assert_eq!(lead.out, format!("{NEW} is to merge by P-0002.\n"));
     assert_eq!(named(), Some("P-0002".parse()?));
 
-    let look = ["--look", "the door", "--shows", "it opens"];
-    let words = ["pr", "link", &case.task, NEW, "--decision", "P-0001"];
-    let both = case.co("developer", &[&words[..], &look].concat(), &checkout.path());
-    assert!(both.out.contains("is to merge by P-0001"), "{}", both.out);
-    assert_eq!(named(), Some("P-0001".parse()?));
-
     let words = ["pr", "link", &case.task, NEW, "--decision", "P-0002"];
     let row = [&words[..], &["--row", "Nowhere"]].concat();
     let row = case.co("developer", &row, &checkout.path());
     assert_eq!(row.code, Some(1), "{}", row.out);
     assert!(row.err.contains("Nowhere"), "{}", row.err);
+    assert_eq!(
+        named(),
+        Some("P-0002".parse()?),
+        "nothing is written before"
+    );
+    Ok(())
+}
+
+/// Break: ask who may name the decision before the link, while another member stands as the author, and the real one is refused,
+/// with a look or without.
+#[test]
+fn the_real_author_names_the_decision_in_the_link_that_corrects_another()
+-> Result<(), Box<dyn Error>> {
+    for look in [&[][..], &["--look", "the door", "--shows", "it opens"]] {
+        let case = Case::new();
+        case.hires_developers()?;
+        let plan = "| task | owner | state |\n|---|---|---|\n\
+                    | Lock: one key | dry-developer (took; was free (developer)) | open |\n";
+        fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+        let member = session("local_developer");
+        let wrong = session("local_architect");
+        let on = |who, body| case.folder.append(&case.task, who, body, None);
+        on(&member, takes("Lock"))?;
+        on(&wrong, linked(NEW))?;
+        let company = Reach::of(Level::Company, Ends::Replaced)?;
+        case.folder.root().decided_for(vec![("P-0001", company)])?;
+        let checkout = Checkout::on(BRANCH);
+        let head = checkout.commit("a.txt", "one\n");
+        case.gh(&head, &"b".repeat(40));
+        let words = [
+            "pr",
+            "link",
+            &case.task,
+            NEW,
+            "--row",
+            "Lock",
+            "--decision",
+            "P-0001",
+        ];
+        let ran = case.co("developer", &[&words, look].concat(), &checkout.path());
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let task = case.task();
+        let author = task.prs.get(&pull(NEW)).map(String::as_str);
+        assert_eq!(author, Some("local_developer"));
+        let named = task.request(&pull(NEW)).and_then(LinkedRequest::decision);
+        assert_eq!(named, Some("P-0001".parse()?));
+        assert_eq!(task.looks.contains_key("Lock"), !look.is_empty());
+    }
+    Ok(())
+}
+
+/// Breaks: write the decision before the look, and a look that is refused leaves it; or write the look before it is asked who
+/// may name the decision, and a refused decision leaves the look.
+#[test]
+fn a_look_and_a_decision_are_recorded_together_or_not_at_all()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n\
+                | Bell: one tone | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    let row = PrRow {
+        url: pull(NEW).into(),
+        row: "Lock".to_owned(),
+        beside: vec!["Bell".to_owned()],
+    };
+    for body in [takes("Lock"), takes("Bell"), linked(NEW), row.into()] {
+        case.folder.append(&case.task, &member, body, None)?;
+    }
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    case.folder.root().decided_for(vec![("P-0001", company)])?;
+    let checkout = Checkout::on(BRANCH);
+    let link = |key: &str, more: &[&str]| {
+        let look = ["--look", "the door", "--shows", "it opens"];
+        let words = ["pr", "link", &case.task, NEW, "--decision", "P-0001"];
+        case.co(key, &[&words[..], &look, more].concat(), &checkout.path())
+    };
+    let kept = || {
+        let task = case.task();
+        let decision = task.request(&pull(NEW)).and_then(LinkedRequest::decision);
+        (decision, task.looks.len())
+    };
+
+    for (key, more) in [("developer", &[][..]), ("peer", &["--row", "Lock"])] {
+        let refused = link(key, more);
+        assert_eq!(refused.code, Some(1), "{key}: {}", refused.out);
+        assert_eq!(kept(), (None, 0), "{key}: {}", refused.err);
+    }
+    let both = link("developer", &["--row", "Lock"]);
+    assert_eq!(both.code, Some(0), "{}", both.err);
+    assert_eq!(kept(), (Some("P-0001".parse()?), 1));
+    Ok(())
+}
+
+/// Break: look at how to see a row live once the link is written, and a refused one leaves the link and its decision.
+#[test]
+fn a_first_link_whose_look_is_refused_writes_nothing() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n\
+                | Bell: one tone | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    for body in [takes("Lock"), takes("Bell")] {
+        case.folder.append(&case.task, &member, body, None)?;
+    }
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    case.folder.root().decided_for(vec![("P-0001", company)])?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let link = |look: &str, rows: &[&str]| {
+        let look = ["--look", look, "--shows", "it opens"];
+        let words = ["pr", "link", &case.task, NEW, "--decision", "P-0001"];
+        case.co(
+            "developer",
+            &[&words[..], &look, rows].concat(),
+            &checkout.path(),
+        )
+    };
+
+    let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+    let (door, one_row) = ("the door", "a look is for one row");
+    for (look, rows, why) in [
+        (door, &[][..], one_row),
+        (door, &["--row", "Lock", "--row", "Bell"], one_row),
+        (&token, &["--row", "Lock"], "holds a credential"),
+    ] {
+        let refused = link(look, rows);
+        assert_eq!(refused.code, Some(1), "{rows:?}: {}", refused.out);
+        assert!(refused.err.contains(why), "{rows:?}: {}", refused.err);
+        let task = case.task();
+        assert!(!task.prs.contains_key(&pull(NEW)), "{rows:?}: no link");
+        assert!(task.looks.is_empty(), "{rows:?}: no look");
+    }
+    let one = link(door, &["--row", "Lock"]);
+    assert_eq!(one.code, Some(0), "{}", one.err);
+    let task = case.task();
+    let named = task.request(&pull(NEW)).and_then(LinkedRequest::decision);
+    assert_eq!((named, task.looks.len()), (Some("P-0001".parse()?), 1));
+    Ok(())
+}
+
+/// Break: look for the row to see among those that the link names alone, and a request that shows a change of one row is refused.
+#[test]
+fn a_look_finds_the_row_of_the_change_that_a_request_shows() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n\
+                | Bell: one tone | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    let change: ChangeId = "C-0001".parse()?;
+    let opened = ChangeOpened {
+        change,
+        repo: pull(NEW).repo,
+        branch: BRANCH.to_owned(),
+        base: base.parse()?,
+        head: head.parse()?,
+    };
+    let row = PrRow {
+        url: change.into(),
+        row: "Lock".to_owned(),
+        beside: Vec::new(),
+    };
+    for body in [takes("Lock"), takes("Bell"), opened.into(), row.into()] {
+        case.folder.append(&case.task, &member, body, None)?;
+    }
+    let ours = Author {
+        login: APP_LOGIN,
+        is_bot: true,
+    };
+    case.gh_by(&head, &"b".repeat(40), &ours);
+    let look = ["--look", "the door", "--shows", "it opens"];
+    let words = [&["pr", "link", &case.task, NEW][..], &look].concat();
+    let ran = case.co("developer", &words, &checkout.path());
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let looks: Vec<String> = case.task().looks.into_keys().collect();
+    assert_eq!(looks, ["Lock"]);
+    Ok(())
+}
+
+/// Break: write the decision first, and a link that says that nothing was done has recorded it.
+#[test]
+fn a_link_refused_in_another_chat_records_no_decision() -> Result<(), Box<dyn Error>> {
+    let (case, _company) = Case::new().set("questions.toml", QUESTIONS)?;
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    for body in [takes("Lock"), linked(NEW)] {
+        case.folder.append(&case.task, &member, body, None)?;
+    }
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    case.folder.root().decided_for(vec![("P-0001", company)])?;
+    let answers = case.tools.path().join("answers.json");
+    fs::write(&answers, "[]")?;
+    let answers = answers.display().to_string();
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let link = || {
+        let decides = ["--decision", "P-0001", "--answers", &answers];
+        let words = [&["pr", "link", &case.task, NEW][..], &decides].concat();
+        case.co("developer", &words, &checkout.path())
+    };
+    let decision = || {
+        let task = case.task();
+        task.request(&pull(NEW)).and_then(LinkedRequest::decision)
+    };
+
+    *case.strange.lock().expect("the row") = Some("Lock".to_owned());
+    let refused = link();
+    assert_eq!(refused.code, Some(1), "{}", refused.out);
+    assert!(refused.err.contains("nothing was done"), "{}", refused.err);
+    assert_eq!(decision(), None);
+
+    *case.strange.lock().expect("the row") = None;
+    let own = link();
+    assert_eq!(own.code, Some(0), "{}{}", own.out, own.err);
+    assert_eq!(decision(), Some("P-0001".parse()?));
     Ok(())
 }
 
@@ -1210,10 +1578,10 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
     assert_eq!(case.inbox("team-lead"), [told]);
 }
 
-/// Break: tell the linker or the manager beside the lead, drop the notice from the link, or leave its take of the row
-/// untold. The staffed task holds one open PR of the developer already.
+/// Break: tell the lead or the manager of it, or leave the free rows out of what the link prints. The staffed task holds
+/// one open PR of the developer already.
 #[test]
-fn a_link_for_a_members_last_row_tells_its_team_lead() {
+fn a_link_for_a_members_last_row_names_its_free_rows_and_tells_no_lead() {
     let case = Case::new();
     // The second one is there to review what the first one links.
     let lines = ["developer", "second"].map(|key| {
@@ -1242,16 +1610,9 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
         &checkout.path(),
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    let last = format!(
-        "{}: dry-developer owns 1 open row and has 2 open pull requests; no other row waits for them. Free rows that \
-         fit: none.",
-        case.task
-    );
-    assert_eq!(case.inbox("team-lead"), [last]);
-    assert_eq!(
-        (case.inbox("developer"), case.inbox("manager")),
-        (vec![], vec![])
-    );
+    for member in ["team-lead", "developer", "manager"] {
+        assert_eq!(case.inbox(member), Vec::<String>::new(), "{member}");
+    }
     let none = format!(
         "{}: no other row of yours is left to work on. No row is free for you now.\n",
         case.task
@@ -1336,12 +1697,12 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
         })
         .collect();
     let replaced = format!(
-        "{task}: dry-architect is the author of {NEW} now, in your place, and a verdict you gave there does not count. \
-         If you review it, record your review again. If you wrote it, give no verdict: run `co pr link {task} {NEW}` \
-         from the checkout of its branch before dry-architect self-reviews it.",
+        "{task}: dry-architect is the author of {NEW} now, in place of dry-developer, and a verdict dry-developer gave there does \
+         not count. If dry-developer wrote it, `co pr link {task} {NEW}` from the checkout of its branch sets that right, \
+         before dry-architect self-reviews it.",
         task = case.task
     );
-    assert_eq!(sent, [("local_developer", Kind::Notice, replaced.as_str())]);
+    assert_eq!(sent, [("local_team-lead", Kind::Notice, replaced.as_str())]);
 }
 
 /// A harness member's client names the checkout itself: --head and --branch stand in for the working folder's.
@@ -1439,35 +1800,6 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(ran.out.starts_with(&read), "{}", ran.out);
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
     assert!(!ran.out.contains("[1]"), "{}", ran.out);
-}
-
-/// Breaks: print the change in place of the files; name a file that is not there; show three lines around a change; or leave
-/// out what `co pr diff` prints beside it.
-#[test]
-fn a_diff_is_written_to_files_as_a_reviewer_reads_it() -> Result<(), Box<dyn Error>> {
-    let case = Case::new();
-    let checkout = Checkout::on(BRANCH);
-    let code = |last: &str| {
-        let steps: String = (0..20).map(|step| format!("    step({step});\n")).collect();
-        format!("fn run() {{\n{steps}    {last}();\n}}\n")
-    };
-    let base = checkout.commit("a.rs", &code("one"));
-    let head = checkout.commit("a.rs", &code("two"));
-    case.gh(&head, &base);
-    let clone = checkout.path().display().to_string();
-    let words = ["pr", "diff", NEW, "--clone", &clone, "--into", "read"];
-    let folder = tempfile::tempdir()?;
-    let ran = case.co("developer", &words, folder.path());
-    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    let parts = ran.out.lines().map(fs::read_to_string);
-    let parts = parts.collect::<Result<Vec<String>, _>>()?;
-    let first = parts.first().ok_or("a part")?;
-    assert!(first.contains(&format!("head: {head}")), "{first}");
-    assert!(first.contains("     step(0);"), "{first}");
-    assert!(first.contains("-    one();\n+    two();"), "{first}");
-    assert!(first.contains("not known here"), "{first}");
-    assert!(parts.concat().contains("### a.rs"), "{}", ran.out);
-    Ok(())
 }
 
 /// Breaks: look for the commits in the folder alone; or write to it.
@@ -1605,7 +1937,8 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lints_say() {
     assert!(of_a_fork.contains(to_post), "{of_a_fork}");
 }
 
-/// Break: start gh without the empty settings: it ends at the login that it may not read, and each command here fails.
+/// Breaks: start gh without the empty settings: it ends at the login that it may not read, and each command here fails; or end a
+/// verdict without how its request stands.
 #[test]
 fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
     let case = Case::new();
@@ -1636,6 +1969,13 @@ fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
             ],
         ),
     ];
+    *case.briefs.lock().expect("the briefs") = vec![Brief {
+        pr: pull(NEW),
+        head: head.parse().expect("a commit"),
+        draft: false,
+        next: None,
+        stands: "1 passed".to_owned(),
+    }];
     let mut said = String::new();
     for (key, call) in calls {
         let ran = case.co(key, call, &checkout.path());
@@ -1648,6 +1988,7 @@ fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
         said = ran.out;
     }
     assert!(said.starts_with("recorded: developer approve"), "{said}");
+    assert!(said.contains(&format!("now: {NEW}: 1 passed\n")), "{said}");
 }
 
 /// Breaks: hand a reviewer the change alone; or refuse the change where the plan does not read.
@@ -2316,19 +2657,9 @@ impl Joining {
         git.script(&script).expect("the stand-in git");
     }
 
-    /// A run of `runs` that has a commit checked for a push of ada to `branch`.
-    fn pushes_to(&self, runs: &Runs, branch: &str) -> Place {
-        let target = Target {
-            remote: "origin".to_owned(),
-            refs: BTreeSet::from([format!("refs/heads/{branch}")]),
-        };
-        let what = What {
-            repo: Some(pull(URL).repo),
-            lane: Lane::Away,
-            push: Some(OfPush::Sends(target)),
-            ..What::of("ada", self.checkout.path(), ["git", "push"])
-        };
-        runs.add(what, Timestamp::now().into()).expect("a push")
+    /// A run that has a commit checked for a push of ada to `branch`.
+    fn pushes_to(&self, branch: &str) -> Place {
+        self.case.pushes_to(self.checkout.path(), branch)
     }
 
     fn joins(&self) -> Ran {
@@ -2442,6 +2773,7 @@ fn a_join_into_a_request_that_merges_within_minutes_asks_once_more() {
 /// What the daemon answers a message that rang nobody.
 fn sent_to_nobody() -> SentTo {
     SentTo {
+        action: None,
         id: "M-0001".parse().expect("an id"),
         to: Vec::new(),
         unopened: Vec::new(),
@@ -2509,12 +2841,7 @@ fn a_join_asks_whether_both_go_together() {
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert!(!ran.out.contains("not checked"), "{}", ran.out);
     assert_ne!(joining.theirs(), before);
-    let told = joining.case.inbox("developer");
-    assert!(
-        matches!(told.as_slice(), [one] if one.contains(because)),
-        "{told:?} {}",
-        ran.err
-    );
+    assert!(ran.out.contains(because), "{} {}", ran.out, ran.err);
 }
 
 /// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing, or by a notice that
@@ -2548,16 +2875,13 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
         body,
         format!("{why}\n\n**Joined**\n\n- Keep the order, from {NEW}\n")
     );
-    let told = joining.case.inbox("developer");
+    // The request is for no row, and who joins leads the task: they read here what is told of it.
     assert!(
-        matches!(told.as_slice(), [one] if one.contains("- c.txt") && one.contains(NEW)),
-        "{told:?}"
+        ran.out.contains("- c.txt") && ran.out.contains(NEW),
+        "{}",
+        ran.out
     );
-    let sent = joining.case.sent.lock().expect("the messages");
-    let to_author = sent.iter().filter(|one| one.address == "local_developer");
-    let kinds: Vec<&Kind> = to_author.map(|one| &one.kind).collect();
-    assert_eq!(kinds, [&Kind::Prompt], "it wakes an author who sits idle");
-    drop(sent);
+    assert_eq!(joining.case.inbox("developer"), [""; 0]);
     assert!(
         ran.out.contains(&format!("{URL} is for Bread too now")),
         "{}",
@@ -2575,6 +2899,46 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// Break: let an author bring commits there from the conversation that was begun for the review of their own request.
+#[test]
+fn a_join_from_the_conversation_of_its_review_is_refused() -> Result<(), Box<dyn Error>> {
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let case = &joining.case;
+    case.hires(&["developer"])?;
+    let at: At = "2026-12-17T10:00:00+00:00".parse()?;
+    let (session, conversation) = ("local_developer", "claude-developer");
+    let began = Change::Began(Began {
+        at,
+        session: session.to_owned(),
+        conversation: conversation.to_owned(),
+        empty: true,
+    });
+    let holds = Change::Holds(Holds {
+        at,
+        session: session.to_owned(),
+        conversation: conversation.to_owned(),
+        actions: vec![Action::review("developer", pull(URL).into())],
+        begun: true,
+        given: Vec::new(),
+    });
+    let lines = [began.line()?, holds.line()?];
+    case.folder
+        .store()
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines.to_vec()))?;
+    let before = joining.theirs();
+    let call = ["pr", "join", URL];
+    let ran = case.co("developer", &call, &joining.checkout.path());
+    let why = format!("this conversation was begun for the review of {URL}");
+    assert!(ran.err.contains(&why), "{}{}", ran.out, ran.err);
+    assert_eq!(ran.code, Some(1));
+    assert_eq!(joining.theirs(), before);
+    Ok(())
 }
 
 /// Somebody writes into the text while the join pushes. Breaks: write the line into the text that was read before the push;
@@ -3211,9 +3575,8 @@ fn a_join_whose_request_left_the_list_during_the_checks_writes_nothing() {
 #[test]
 fn a_request_stays_a_draft_while_a_push_to_its_branch_is_checked() {
     let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
-    let runs = Runs::home(&Home::at(joining.case.home.path())).expect("the queue");
-    let _other = joining.pushes_to(&runs, "another");
-    let theirs = joining.pushes_to(&runs, Joining::THEIRS);
+    let _other = joining.pushes_to("another");
+    let theirs = joining.pushes_to(Joining::THEIRS);
     let ready = || {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         joining
@@ -3230,25 +3593,35 @@ fn a_request_stays_a_draft_while_a_push_to_its_branch_is_checked() {
     assert!(!said.contains("still checks a push"), "{said}");
 }
 
-/// Breaks: put a join in the place of a push to that branch which is still being checked; or let one to another branch hold
-/// it.
+/// Breaks: put a join in the place of a push to that branch which is still being checked; refuse it in place of waiting;
+/// join into the branch as it was before that push; or let one to another branch hold it.
 #[test]
 fn a_join_waits_for_the_push_to_that_branch_that_is_being_checked() {
     let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
     let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     joining.plans();
-    let runs = Runs::home(&Home::at(joining.case.home.path())).expect("the queue");
-    let _other = joining.pushes_to(&runs, "another");
-    let theirs = joining.pushes_to(&runs, Joining::THEIRS);
+    let _other = joining.pushes_to("another");
+    let theirs = joining.pushes_to(Joining::THEIRS);
     let before = joining.theirs();
-    let ran = joining.joins_with(&["--row", "Bread"]);
-    assert_eq!(ran.code, Some(1), "{}", ran.out);
-    let says = format!("run {} of ada still checks a push", theirs.id());
-    assert!(ran.err.contains(&says), "{}", ran.err);
-    assert_eq!(joining.theirs(), before);
-    drop(theirs);
-    let ran = joining.joins_with(&["--row", "Bread"]);
+    let folder = joining.checkout.path();
+    let call = ["pr", "join", URL, "--row", "Bread"];
+    let call = joining.case.call("team-lead", &call, &folder);
+    let ran = joining.case.waited(call, theirs, || {
+        assert_eq!(joining.theirs(), before);
+        let pushed = Checkout::on("main");
+        let other = pushed.path();
+        let origin = joining.origin.path().display().to_string();
+        other.run(&["fetch", "--quiet", &origin, Joining::THEIRS]);
+        other.run(&["checkout", "--quiet", "-B", "main", "FETCH_HEAD"]);
+        pushed.commit("d.txt", "later\n");
+        let to = format!("main:{}", Joining::THEIRS);
+        other.run(&["push", "--quiet", &origin, &to]);
+    });
     assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let theirs = joining.theirs();
+    for subject in ["c.txt", "d.txt"] {
+        assert!(theirs.lines().any(|line| line == subject), "{theirs}");
+    }
 }
 
 /// Breaks: refuse a caller without a row once the commits stand there, or go on where the branch brought nothing.
@@ -3318,7 +3691,7 @@ fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
     assert_ne!(ran.code, Some(0), "{}", ran.out);
     assert!(ran.err.contains("the same lines of clé.txt"), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
-    assert!(joining.case.inbox("developer").is_empty());
+    assert!(joining.case.inbox("team-lead").is_empty());
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
 }
@@ -3744,54 +4117,253 @@ fn a_team_lead_lets_a_file_of_a_stranger_s_request_pass() {
     assert!(passes("a") && !passes("c"), "at this commit alone");
 }
 
-/// Break: tell the author at each approve, complete or not.
-#[test]
-fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
-    let case = Case::new();
-    let checkout = Checkout::on("main");
-    checkout.commit("a.txt", "one\n");
-    let at = checkout.path();
-    at.run(&["switch", "-q", "-c", BRANCH]);
-    let origin = format!("https://github.com/{REPO}");
-    at.run(&["remote", "add", "origin", &origin]);
-    at.holds_origins("main", "main");
-    let head = checkout.commit("b.txt", "two\n");
-    case.gh(&head, &"b".repeat(40));
-    let said = case.tools.path().join("text.md");
-    fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
-    let said = said.display().to_string();
-    let words = ["change", "open", &case.task, "--body-file", &said];
-    let ran = case.co("developer", &words, &at);
-    assert!(
-        ran.out
-            .contains("It needs the approve of: developer, team-lead."),
-        "{}",
-        ran.out
-    );
+/// A change of `developer` that no pull request shows, and the review that approves it.
+struct Unshown<'c> {
+    case: &'c Case,
+    checkout: Checkout,
+    head: String,
+    review: String,
+}
 
-    let review = case.tools.path().join("review.json");
-    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried", "shown": ["a.rs:1"]}]}"#;
-    fs::write(&review, held).expect("a review");
-    let review = review.display().to_string();
-    let in_now = format!("{}: every review of C-0001 is in.", case.task);
-    let heard_after = |key: &str| {
+impl Case {
+    fn unshown(&self) -> Unshown<'_> {
+        let checkout = Checkout::on("main");
+        checkout.commit("a.txt", "one\n");
+        let at = checkout.path();
+        at.run(&["switch", "-q", "-c", BRANCH]);
+        let origin = format!("https://github.com/{REPO}");
+        at.run(&["remote", "add", "origin", &origin]);
+        at.holds_origins("main", "main");
+        let head = checkout.commit("b.txt", "two\n");
+        self.gh(&head, &"b".repeat(40));
+        let said = self.tools.path().join("text.md");
+        fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
+        let said = said.display().to_string();
+        let words = ["change", "open", &self.task, "--body-file", &said];
+        let ran = self.co("developer", &words, &at);
+        assert!(
+            ran.out
+                .contains("It needs the approve of: developer, team-lead."),
+            "{}",
+            ran.out
+        );
+        let review = self.tools.path().join("review.json");
+        let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried", "shown": ["a.rs:1"]}]}"#;
+        fs::write(&review, held).expect("a review");
+        Unshown {
+            case: self,
+            checkout,
+            head,
+            review: review.display().to_string(),
+        }
+    }
+}
+
+impl Unshown<'_> {
+    /// Who was told so far that every review is in, once `key` approved.
+    fn heard_after(&self, key: &str) -> Vec<String> {
+        let task = &self.case.task;
         let words = [
             "verdict",
-            &case.task,
+            task,
             "C-0001",
             "--sha",
-            &head,
+            &self.head,
             "--findings",
-            &review,
+            &self.review,
         ];
-        let ran = case.co(key, &words, &at);
+        let ran = self.case.co(key, &words, &self.checkout.path());
         assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
-        let heard = case.inbox("developer");
-        heard.into_iter().filter(|text| *text == in_now).count()
+        let in_now = format!("{task}: every review of C-0001 is in.");
+        let sent = self.case.sent.lock().expect("the messages");
+        let told = sent.iter().filter(|outgoing| outgoing.text == in_now);
+        told.map(|outgoing| outgoing.address.clone()).collect()
+    }
+}
+
+/// Breaks: end the turn with a verdict that was refused, or let it go on after one that was recorded; or end it without the
+/// option.
+#[test]
+fn a_verdict_that_is_recorded_can_end_the_turn() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    let change = case.unshown();
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let is_last = || lines.take_last(&conversation, Timestamp::UNIX_EPOCH);
+    let at = change.checkout.path();
+    let verdict = |sha: &str, more: &[&str]| {
+        let review = ["--findings", &change.review];
+        let words = ["verdict", &case.task, "C-0001", "--sha", sha];
+        case.co("developer", &[&words, &review[..], more].concat(), &at)
     };
-    assert_eq!(heard_after("developer"), 0);
-    assert_eq!(heard_after("team-lead"), 0);
-    assert_eq!(heard_after("peer"), 1);
+    let refused = verdict(&"b".repeat(40), &["--last"]);
+    assert_ne!(refused.code, Some(0), "{}", refused.out);
+    assert!(!is_last()?, "it was refused");
+    let recorded = verdict(&change.head, &["--last"]);
+    assert_eq!(recorded.code, Some(0), "{}{}", recorded.out, recorded.err);
+    assert!(is_last()?, "it is recorded: {}", recorded.out);
+    let recorded = verdict(&change.head, &[]);
+    assert!(!is_last()?, "{}{}", recorded.out, recorded.err);
+    Ok(())
+}
+
+/// Breaks: keep the option to the commands of a request; or end the turn with a command that failed.
+#[test]
+fn any_command_that_went_through_can_end_the_turn() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let is_last = || lines.take_last(&conversation, Timestamp::UNIX_EPOCH);
+    let at = case.home.path();
+    let listed = |more: &[&str]| {
+        case.co(
+            "developer",
+            &[&["decision", "list", &case.task], more].concat(),
+            at,
+        )
+    };
+    let plain = listed(&[]);
+    assert_eq!(plain.code, Some(0), "{}{}", plain.out, plain.err);
+    assert!(!is_last()?, "nobody called it the last act");
+    let last = listed(&["--last"]);
+    assert_eq!(last.code, Some(0), "{}{}", last.out, last.err);
+    assert!(is_last()?, "the turn goes on");
+    let failed = case.co("developer", &["decision", "list", "T-9999", "--last"], at);
+    assert_ne!(failed.code, Some(0), "{}", failed.out);
+    assert!(!is_last()?, "it failed");
+    Ok(())
+}
+
+/// A shell goes on past a command that failed and ends with the code of the last one. Breaks: end the turn over a refusal, a
+/// command line that does not read, or an answer that asks for more, and nobody reads it.
+#[test]
+fn a_last_act_behind_a_command_that_asks_for_more_ends_no_turn()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.linked(NEW);
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let co = |words: &[&str]| case.co("developer", words, &checkout.path());
+    let ends = || -> Result<bool, Box<dyn Error>> {
+        let last = co(&["decision", "list", &case.task, "--last"]);
+        assert_eq!(last.code, Some(0), "{}{}", last.out, last.err);
+        Ok(lines.take_last(&conversation, Timestamp::UNIX_EPOCH)?)
+    };
+    for (first, passes) in [
+        (&["decision", "list", "T-9999"][..], false),
+        (&["decision", "lst"], false),
+        (&["pr", "link", &case.task, NEW], true),
+    ] {
+        let ran = co(first);
+        assert_eq!(ran.code == Some(0), passes, "{}{}", ran.out, ran.err);
+        assert!(!ends()?, "{first:?}");
+        assert!(ends()?, "a later call is held by nothing of it");
+    }
+    Ok(())
+}
+
+/// Breaks: end the turn behind messages that the call marked read, or behind the questions on a request, and nobody reads them.
+#[test]
+fn no_turn_ends_with_what_its_member_has_yet_to_act_on() -> Result<(), Box<dyn Error>> {
+    let read_on = |line: &str| -> Result<bool, clap::Error> {
+        Ok(Cli::try_parse_from(line.split(' '))?.is_read_on())
+    };
+    assert!(read_on("co msg inbox --last")?);
+    assert!(!read_on("co msg taken M-74001 --last")?);
+    assert!(!read_on(&format!("co pr hand {NEW} --last"))?);
+    let case = Case::new();
+    case.linked(NEW);
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let words = ["pr", "link", &case.task, NEW, "--last"];
+    let ran = case.co("developer", &words, &checkout.path());
+    assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    assert!(!lines.take_last(&conversation, Timestamp::UNIX_EPOCH)?);
+    Ok(())
+}
+
+/// Breaks: tell at each approve, complete or not; or write to the author by name where the change is for no row.
+#[test]
+fn the_lead_hears_once_when_the_last_review_of_a_branch_is_in() {
+    let case = Case::new();
+    let change = case.unshown();
+    assert_eq!(change.heard_after("developer"), [""; 0]);
+    assert_eq!(change.heard_after("team-lead"), [""; 0]);
+    assert_eq!(change.heard_after("peer"), ["local_team-lead"]);
+}
+
+/// Break: tell nobody where the author left while the task's lead and manager rest.
+#[test]
+fn the_managers_hear_of_the_last_review_while_nobody_of_the_task_is_at_work()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    let change = case.unshown();
+    change.heard_after("developer");
+    change.heard_after("team-lead");
+    case.folder.store().log(
+        FOLDER,
+        "staff",
+        |_| Ok::<_, StoreError>(nobody_at_work()),
+    )?;
+    assert_eq!(change.heard_after("peer"), [MANAGER]);
+    Ok(())
+}
+
+/// Breaks: tell a manager outside the task of the command alone, which refuses them; name one who left the staff, or a role that
+/// does not merge; or send them to one at rest while another who merges is at work.
+#[test]
+fn a_manager_outside_the_task_reads_who_merges_its_change() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    let id = &case.task;
+    let store = case.folder.store();
+    let staff = [
+        hired(NOON, "local_manager", "dry-manager", "manager"),
+        fired(NOON, "dry-manager"),
+        hired(NOON, "local_team-lead", "dry-team-lead", "team-lead"),
+        Change::Rest(rest("dry-team-lead", NOON)).line()?,
+        hired(NOON, "local_developer", "dry-dev", "developer"),
+    ];
+    store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(staff.to_vec()))?;
+    let (task, roster) = (store.load(id)?, Roster::of(store)?);
+    let gone = roster.gone(&Build::compiled().limits()?);
+    let change = "C-0001".parse()?;
+    let told = |to, owners: &[&'static str]| {
+        let told = ReviewsIn {
+            task: &task,
+            change: &change,
+            to,
+            owners: owners.to_vec(),
+            merges_here: true,
+            roster: &roster,
+            gone: &gone,
+        };
+        told.to_string()
+    };
+    let merges =
+        format!("{id}: every review of C-0001 is in. `co change merge C-0001` merges it");
+    let owners = ["team-lead", "manager"];
+    assert_eq!(told("local_developer", &owners), format!("{merges}."));
+    assert_eq!(
+        told(MANAGER, &owners),
+        format!(
+            "{merges}, for a team-lead or manager of {id} alone, and nobody who leads {id} is at work. `co staff rest dry-team-lead --end` \
+             brings dry-team-lead back: then ask dry-team-lead to merge it. A manager joins {id} by taking a row that is \
+             free for one: `co take {id} <row>`."
+        )
+    );
+    let at_work = told(MANAGER, &["team-lead", "developer"]);
+    assert!(
+        at_work.ends_with(" dry-dev may and is at work: ask dry-dev to merge it."),
+        "{at_work}"
+    );
+    Ok(())
 }
 
 /// A change starts where its branch left the main branch that `origin` names, so commits that a local `main` holds alone are

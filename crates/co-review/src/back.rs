@@ -14,8 +14,10 @@ use co_core::{
 use co_store::task::{
     BackFiles,
     Task,
+    Voice,
 };
 use indexmap::IndexSet;
+use jiff::Timestamp;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -77,15 +79,17 @@ pub(crate) struct Approver<'a> {
     pub(crate) pr: &'a ChangeName,
     /// Its repository.
     pub(crate) repo: &'a Repo,
-    pub(crate) member: &'a str,
+    pub(crate) voice: Voice<'a>,
     pub(crate) role: &'a RoleKey,
     pub(crate) files: &'a [String],
+    pub(crate) now: Timestamp,
 }
 
 impl Approver<'_> {
     /// Whether its approve has to name them: `co` calls the request's reviewers, so it calls this one again.
     pub(crate) fn asked(&self) -> bool {
-        self.task.calls_reviewers(self.pr, &self.config.routing)
+        self.task
+            .calls_reviewers(self.pr, &self.config.routing, self.now)
     }
 
     /// Every file where a tag asks for its role; else what its last approve named, the files that its findings are in and
@@ -96,7 +100,7 @@ impl Approver<'_> {
         if tagged.into_iter().flatten().any(|asked| asked == role) {
             return Offer(vec![EVERY.to_owned()]);
         }
-        let given = self.task.verdicts_of(self.pr, self.member, self.role);
+        let given = self.task.verdicts_of(self.pr, self.voice, self.role);
         let named = given.iter().rev().find(|verdict| !verdict.back.is_empty());
         let named = named.map_or(&[][..], |verdict| &verdict.back);
         let held = BackFiles::of(named);

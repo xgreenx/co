@@ -18,6 +18,8 @@ use co_core::{
     Build,
     CODE_OWNER,
     Cell as _,
+    ChangeName,
+    ChatMessage,
     Chatted,
     CompanyRoles,
     Config,
@@ -45,6 +47,7 @@ use co_core::{
     Repo,
     ReposAdded,
     ReposRemoved,
+    RowOpened,
     SECURITY_AUDITOR,
     SessionRecords,
     Sha,
@@ -55,6 +58,7 @@ use co_core::{
     Titled,
     Unassigned,
     WATCHER,
+    WentBack,
     company::OWNER,
 };
 use co_github::{
@@ -81,10 +85,12 @@ use co_store::{
     Waits,
     What,
     called::called,
+    exchanges::Exchanges,
     goal::Goal,
     order::{
         OrderError,
         PutError,
+        Subtask,
     },
     raised::{
         TaskQuestions,
@@ -97,6 +103,7 @@ use co_store::{
         Roster,
         RosterError,
         Session,
+        TellsConversation,
     },
     spec,
     stamp::UtcDay as _,
@@ -141,6 +148,11 @@ use crate::{
         Group,
     },
     free::FreeRow,
+    fresh::{
+        Begins,
+        FreshStart,
+        WorkedOn,
+    },
     holds::{
         HeadLints,
         Holds,
@@ -195,8 +207,7 @@ pub struct Took {
     pub joined: Vec<Row>,
     /// Why it gave none of these, which the member named too.
     pub gone: Vec<Refusal>,
-    /// Whether they are the next piece of a member who worked on another in its conversation, so that an empty one begins
-    /// for them.
+    /// Whether they go on in another conversation than its member runs.
     pub anew: bool,
 }
 
@@ -425,6 +436,8 @@ pub struct Company<'a, S = Store> {
     pub stages: Box<dyn TellsStages + 'a>,
     /// What moves the members' rows on beside their own work.
     pub moves: Box<dyn TellsMoves + 'a>,
+    /// Which conversation the session acts from.
+    pub conversation: Box<dyn TellsConversation + 'a>,
 }
 
 impl<'a, S> Company<'a, S> {
@@ -442,6 +455,7 @@ impl<'a, S> Company<'a, S> {
             questions: Box::new(Untold),
             stages: Box::new(Untold),
             moves: Box::new(Untold),
+            conversation: Box::new(Untold),
         }
     }
 }
@@ -606,12 +620,17 @@ impl Company<'_> {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// [`Named::named_in`], as whoever tells the company its questions knows them.
+    /// [`Named::named_in`], as whoever tells the company its questions knows them, with the rows that an ask waits at. Where
+    /// no row names a question, whoever does not answer keeps nothing from being offered: the asked rows only come first.
     pub fn questions_of(
         &self,
         tasks: &[Arc<Task>],
     ) -> Result<TaskQuestions, CompanyError> {
-        self.questions.named_in(self.store.as_ref(), tasks)
+        let open = self.store.as_ref().question_tasks(tasks)?;
+        Ok(match open.is_empty() {
+            true => self.questions.of(&[]).unwrap_or_default(),
+            false => self.questions.of(&open)?,
+        })
     }
 
     /// The member of `roster` this session is, refused to one that is none.
@@ -871,6 +890,7 @@ impl Company<'_> {
             self.append(write, id, split.into(), None)?;
         }
         if rewrite.file == HandFile::Plan {
+            self.tells_opened(write, rewrite.task_id, (&before, &after))?;
             self.print_decisions(write, rewrite.task_id.as_str())?;
         }
         if rewrite.file == HandFile::Spec {
@@ -883,6 +903,22 @@ impl Company<'_> {
             owes,
             lost,
         })
+    }
+
+    /// Records each row that was over in the plan `before` and is open in the one `after`, which `write` put in its place.
+    pub(crate) fn tells_opened(
+        &mut self,
+        write: &mut Write<'_>,
+        task: &TaskId,
+        (before, after): (&str, &str),
+    ) -> Result<(), CompanyError> {
+        for row in Plan::from(after).opened_since(&Plan::from(before)) {
+            let opened = RowOpened {
+                row: row.id().to_owned(),
+            };
+            self.append(write, task.as_str(), opened.into(), None)?;
+        }
+        Ok(())
     }
 }
 
@@ -1090,39 +1126,32 @@ impl Company<'_> {
             self.build.limits_by(&self.config.routing)?,
         );
         let stages = self.stages.stages();
+        let exchanges = Exchanges::of(self.build)?;
         self.write_with_questions(|co, write, asked| {
             let open = Open::of(write)?;
             let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
             let listing = write.tasks()?;
-            let fresh = co.fresh_start(&roster, None);
-            let ended = fresh
-                .ended_in(&listing.tasks, Some(&member.session))
-                .remove(&member.session);
-            let worked = fresh
-                .worked_in(&listing.tasks, Some(&member.session))
-                .remove(&member.session)
-                .filter(|_| wanted.said.joins.is_none())
-                .unwrap_or_default();
+            let fresh = FreshStart {
+                roster: &roster,
+                exchanges: exchanges.as_ref(),
+            };
+            let (mut worked, mut next) = (WorkedOn::default(), None);
+            if wanted.said.joins.is_none() {
+                let session = &member.session;
+                let all = fresh.worked_in(&listing.tasks, Some(session));
+                worked.rows.extend(all.into_values().flat_map(|one| one.rows));
+                next = fresh.next(&*write, &listing.tasks, session)?;
+            }
             let known = Known {
                 questions,
                 stages: stages.clone(),
             };
             let board = co.board_of(write, open, &roster, known)?;
-            if let Some(took) = &worked.next {
+            if let Some(took) = &next {
                 return Err(Refusal::new(format!(
-                    "you took {took} and begin it in an empty conversation: take the next row there."
+                    "you took {took} and begin it in another conversation: take the next row there."
                 ))
                 .into());
-            }
-            if let Some(ended) = ended {
-                let fresh = co.fresh_start(&roster, None);
-                if !fresh.keeps_memory(&board, &member.session, false) {
-                    return Err(Refusal::new(format!(
-                        "you ended row {} of {}: begin an empty conversation first, then take the next row.",
-                        ended.row, ended.task
-                    ))
-                    .into());
-                }
             }
             let taking = Taking {
                 member,
@@ -1131,11 +1160,10 @@ impl Company<'_> {
                 wanted: &wanted,
                 waits: &board.waits,
                 board: Some(&board),
+                fresh: Some((&fresh, &worked)),
                 asked,
             };
-            let took = co.take_in(write, task_id, &taking)?;
-            let anew = wanted.said.joins.is_none() && !worked.rows.is_empty();
-            Ok(Took { anew, ..took })
+            co.take_in(write, task_id, &taking)
         })
     }
 
@@ -1175,6 +1203,7 @@ impl Company<'_> {
             wanted,
             waits,
             board,
+            fresh,
             asked,
         } = *taking;
         let one_named = |plan: &Plan, words: &str| {
@@ -1221,7 +1250,8 @@ impl Company<'_> {
             if let Some(refusal) = last.refusal(text) {
                 return Err(refusal.into());
             }
-            let refusal = |row: &Row| {
+            // Why `row` can't be taken in one piece with the rows `beside` it.
+            let refusal = |row: &Row, beside: &[&Row]| {
                 let taker = Taker {
                     member,
                     session: &session,
@@ -1240,8 +1270,10 @@ impl Company<'_> {
                     RowState::Held(_) => true,
                     // Its member builds the rows of one feature in their order, in one request.
                     RowState::Waits { ref wait, .. }
-                        if wait
-                            .is_for(task_id, |id| plan.took_beside(&name, id, row)) =>
+                        if wait.is_for(task_id, |id| {
+                            plan.took_beside(&name, id, row)
+                                || beside.iter().any(|one| one.id() == id)
+                        }) =>
                     {
                         false
                     }
@@ -1262,7 +1294,7 @@ impl Company<'_> {
                 Some(Refusal::of(hold))
             };
             for (words, row) in named {
-                match refusal(&row) {
+                match refusal(&row, &[]) {
                     Some(refusal) => gone.push(refusal),
                     None if given.iter().any(|(_, one)| one.line == row.line) => {}
                     None => given.push((words, row)),
@@ -1279,15 +1311,28 @@ impl Company<'_> {
                     None => PointsTaken::unasked(&wanted.points)?,
                 })
             };
+            // The rows of a request that goes along are one piece.
+            let goes: BTreeSet<ChangeName> = given
+                .iter()
+                .flat_map(|(_, row)| task.goes_with(row.id()))
+                .collect();
+            let mut along = plan.open_rows();
+            along.retain(|row| {
+                task.goes_with(row.id()).iter().any(|pr| goes.contains(pr))
+                    && !given.iter().any(|(_, one)| one.line == row.line)
+            });
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
                 let hand = board.in_hand(member, &wanted.moves);
                 let before =
                     rows().fold(hand, |sum, row| sum.without(task_id.as_str(), row));
+                // Whose chat is on the row goes on with it, whatever else they have.
+                let is_on = |row: &Row| roster.is_on(member, task_id, row.id());
                 if wanted.said.mend.is_none()
                     && joins.is_none()
-                    && let Some(refusal) =
-                        rows().find_map(|row| before.refuses(&task, row))
+                    && let Some(refusal) = rows()
+                        .filter(|row| !is_on(row))
+                        .find_map(|row| before.refuses(&task, row))
                 {
                     let unnamed = board.unnamed(&before, member, &wanted.moves);
                     return Err(
@@ -1318,6 +1363,15 @@ impl Company<'_> {
                 if wanted.said.alone.is_none() {
                     joined = group.beside(free.clone());
                 }
+                let mut along = along;
+                along.retain(|row| !joined.iter().any(|one| one.line == row.line));
+                let named = given.iter().map(|(_, row)| row);
+                let piece: Vec<&Row> = named.chain(&along).collect();
+                let refused = along.iter().find_map(|row| refusal(row, &piece));
+                if let Some(refused) = refused {
+                    return Err(refused.into());
+                }
+                joined.extend(along);
                 free.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let area = Area::of(first, &task.repos);
                 free.sort_by_cached_key(|row| area.near(&Area::of(row, &task.repos)));
@@ -1337,6 +1391,18 @@ impl Company<'_> {
                     points,
                 };
                 (said, answered) = filled.asks()?;
+            } else if let Some(beside) = along.first()
+                && let Some(change) = task
+                    .goes_with(beside.id())
+                    .iter()
+                    .find(|pr| goes.contains(pr))
+            {
+                let beside: Vec<String> = along
+                    .iter()
+                    .filter(|row| task.goes_with(row.id()).contains(change))
+                    .map(|row| row.id().to_owned())
+                    .collect();
+                return Err(task.goes_whole(first.id(), &beside, change).into());
             } else {
                 answered = points_of(&[])?.all()?;
             }
@@ -1354,6 +1420,26 @@ impl Company<'_> {
             .map(|(words, _)| one_named(&after, words))
             .collect::<Result<Vec<Row>, Refusal>>()?;
         rows.extend(joined.iter().flat_map(|row| after.named(&[row.id()])));
+        let mut goes: BTreeMap<ChangeName, Vec<String>> = BTreeMap::new();
+        for row in &rows {
+            for url in task.goes_with(row.id()) {
+                goes.entry(url).or_default().push(row.id().to_owned());
+            }
+        }
+        let begins = match (fresh, board) {
+            (Some((fresh, worked)), Some(_)) if joins.is_none() => {
+                let first = Subtask {
+                    task: task_id.clone(),
+                    row: rows[0].id().to_owned(),
+                };
+                fresh.begins((member, &worked.rows), &first)
+            }
+            _ => Begins::First,
+        };
+        // The first row stands for the piece.
+        let running = roster.running.get(&member.session);
+        let running = running.filter(|_| begins == Begins::Anew);
+        let mut left = running.map(|running| running.conversation.clone());
         let mut now = task;
         for row in &rows {
             let taken = Taken {
@@ -1367,6 +1453,7 @@ impl Company<'_> {
                     .map(Repo::to_string)
                     .collect(),
                 word: None,
+                leaves: left.take(),
                 said: TakeSaid {
                     alone: said.alone.take(),
                     because: said.because.take(),
@@ -1385,16 +1472,19 @@ impl Company<'_> {
             {
                 now = self.append(write, task_id.as_str(), said.into(), None)?;
             }
-            for url in now.goes_with(row.id()) {
-                let linked = PrLinked {
-                    url: url.clone().into(),
-                    author: String::new(),
-                };
-                self.append(write, task_id.as_str(), linked.into(), None)?;
+        }
+        for (url, ids) in goes {
+            let linked = PrLinked {
+                url: url.clone().into(),
+                author: String::new(),
+            };
+            self.append(write, task_id.as_str(), linked.into(), None)?;
+            // One line names them all, since each takes the place of the one before.
+            if let [row, beside @ ..] = ids.as_slice() {
                 let named = PrRow {
                     url: url.into(),
-                    row: row.id().to_owned(),
-                    beside: Vec::new(),
+                    row: row.clone(),
+                    beside: beside.to_vec(),
                 };
                 now = self.append(write, task_id.as_str(), named.into(), None)?;
             }
@@ -1405,29 +1495,55 @@ impl Company<'_> {
             row,
             joined: rows,
             gone,
-            anew: false,
+            anew: begins == Begins::Anew,
         })
     }
 
-    /// The open row of `task_id` that `named` gives, where this session's member has it already: as a take of it alone.
+    /// The open row of `task_id` that `named` gives, where this session's member has it already: as a take of it alone. A row
+    /// of the piece that begins in another conversation still does. One whose conversation is stored, while the member runs
+    /// another that does not know it, goes on in its own, which this writes down.
     pub fn has_taken(
-        &self,
+        &mut self,
         task_id: &TaskId,
         named: &str,
     ) -> Result<Option<Took>, CompanyError> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let store = self.store;
-        let task = store.load(task_id.as_str())?;
-        let [row] = &store.plan(task_id.as_str())?.named(&words)[..] else {
+        let mut task = store.load(task_id.as_str())?;
+        let plan = store.plan(task_id.as_str())?;
+        let [row] = &plan.named(&words)[..] else {
             return Ok(None);
         };
-        let own = !row.ended() && self.its_builder(&task, row).is_ok();
-        Ok(own.then(|| Took {
-            task: Task::clone(&task),
+        if row.ended() || self.its_builder(&task, row).is_err() {
+            return Ok(None);
+        }
+        let roster = self.staff()?;
+        let session = self.session.id.clone();
+        let of = Subtask {
+            task: task_id.clone(),
+            row: row.id().to_owned(),
+        };
+        let mut anew =
+            FreshStart::leaves_for(&roster, (&task, &plan), &session, row.id());
+        if let Some(member) = roster.by_session(&session).filter(|_| !anew) {
+            let left = self.elsewhere((member, &roster), [of.clone()])?.remove(&of);
+            if let Some(leaves) = left {
+                let back = WentBack {
+                    row: of.row,
+                    leaves,
+                };
+                task = store.write(|write| {
+                    self.append(write, task_id.as_str(), back.clone().into(), None)
+                })?;
+                anew = true;
+            }
+        }
+        Ok(Some(Took {
+            task,
             row: row.clone(),
             joined: Vec::new(),
             gone: Vec::new(),
-            anew: false,
+            anew,
         }))
     }
 
@@ -1493,9 +1609,8 @@ impl Company<'_> {
             .into());
         }
         let given = |task: &Task| {
-            task.chatted
-                .as_ref()
-                .is_some_and(|of| Some(&of.message) == chatted.map(|of| &of.message))
+            let mut messages = task.chatted.iter().map(|of| &of.message);
+            chatted.is_some_and(|of| messages.any(|message| *message == of.message))
         };
         if let Some(task) = listing.tasks.iter().find(|task| given(task)) {
             return Err(Refusal::new(format!(
@@ -1580,15 +1695,104 @@ impl Company<'_> {
             ))
             .into());
         }
-        // A task keeps one message of a chat and tells its news to that thread alone.
-        if task.chatted.is_some() {
-            return Err(Refusal::new(format!(
-                "{into} came from another message of the chat, whose thread alone hears of it: open a new task for \
-                 this one, saying what differs."
-            ))
-            .into());
+        match &chatted.row {
+            Some(row) => {
+                if write.plan(into)?.open_row(row).is_none() {
+                    return Err(Refusal::new(format!(
+                        "{into} has no open row `{row}`: name the one that does the message's work."
+                    ))
+                    .into());
+                }
+                Company::no_other_message_has(&task, chatted, row)?;
+            }
+            // The thread of a second message without a row would hear nothing, and nobody knew what its cancel ends.
+            None if !task.chatted.is_empty() => {
+                return Err(Refusal::new(format!(
+                    "{into} came from another message of the chat, or took one: name the row that does the work of this \
+                     one with --row, or open a new task for it, saying what differs."
+                ))
+                .into());
+            }
+            None => {}
         }
         self.append(write, &task.id, chatted.clone().into(), None)
+    }
+
+    /// Refuses `row` for `chatted`, a message that `task` takes, where it, or a row that a design split off it, does the work of
+    /// another one: a cancel of one would end both.
+    fn no_other_message_has(
+        task: &Task,
+        chatted: &Chatted,
+        row: &str,
+    ) -> Result<(), Refusal> {
+        let mut others = task
+            .chatted
+            .iter()
+            .filter(|other| other.message != chatted.message);
+        let rows = task.with_parts(row);
+        let is_theirs = |other: &Chatted| {
+            let theirs = other.row.as_deref();
+            let theirs = theirs.map_or_else(Vec::new, |theirs| task.with_parts(theirs));
+            theirs.iter().any(|theirs| rows.contains(theirs))
+        };
+        match others.any(is_theirs) {
+            false => Ok(()),
+            true => Err(Refusal::new(format!(
+                "row `{row}` of {} does the work of another message of the chat: each has a row of its own.",
+                task.id
+            ))),
+        }
+    }
+
+    /// Has the thread of a chat's message that the task of `of` took hear of that row alone, for the task's manager:
+    /// `message`, or where that is none the only one the task took, or the only one without a row. The row may have ended
+    /// since the message came: the thread then hears so.
+    pub fn name_thread_row(
+        &mut self,
+        of: &Subtask,
+        message: Option<&ChatMessage>,
+    ) -> Result<Task, CompanyError> {
+        let Subtask { task: id, row } = of;
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(id.as_str())?;
+            self.member(&task, &[MANAGER])?;
+            if !task.open() {
+                return Err(Refusal::new(format!(
+                    "{id} is closed: its thread heard so and hears no more."
+                ))
+                .into());
+            }
+            let taken = &task.chatted;
+            let bare: Vec<&Chatted> = taken.iter().filter(|of| of.row.is_none()).collect();
+            let chatted = match (message, &taken[..], &bare[..]) {
+                (_, [], _) => Err("took no message of a chat: no thread hears of it."),
+                (Some(message), all, _) => all
+                    .iter()
+                    .find(|of| of.message == *message)
+                    .ok_or("did not take that message of the chat."),
+                (None, [only], _) => Ok(only),
+                (None, _, [only]) => Ok(*only),
+                (None, _, _) => Err(
+                    "took several messages of a chat: say with --slack which one's thread is to hear of the row.",
+                ),
+            };
+            let chatted =
+                chatted.map_err(|why| Refusal::new(format!("{id} {why}")))?;
+            Company::no_other_message_has(&task, chatted, row)?;
+            let is_open = write.plan(id.as_str())?.open_row(row).is_some();
+            if !is_open && task.ended_since(&chatted.message).of(row).is_none() {
+                return Err(Refusal::new(format!(
+                    "{id} has no row `{row}` that is open or ended after the message came: its thread would hear nothing."
+                ))
+                .into());
+            }
+            let chatted = Chatted {
+                row: Some(row.clone()),
+                ..chatted.clone()
+            };
+            self.append(write, id.as_str(), chatted.into(), None)
+        })
     }
 
     /// Gives the session `assignment.member` a role on a task, as its manager: one role per session per task, a role

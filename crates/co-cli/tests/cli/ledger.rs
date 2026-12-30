@@ -1596,8 +1596,9 @@ fn the_manager_ends_a_gripe_and_a_no_goes_to_who_named_it() -> Outcome {
                 no: no.map(str::to_owned),
             };
             let answered = desk.by(key, |pen| end.run(pen))?;
-            let untold: Vec<String> = answered.untold().map(str::to_owned).collect();
-            Ok::<_, Box<dyn Error>>((answered.to_string(), untold))
+            let told = answered.told.iter().map(|told| told.address.clone());
+            let told: Vec<String> = told.collect();
+            Ok::<_, Box<dyn Error>>((answered.to_string(), told))
         };
     let refused = |answered: Result<(String, Vec<String>), Box<dyn Error>>| {
         answered.map_err(|e| e.to_string())
@@ -1613,8 +1614,8 @@ fn the_manager_ends_a_gripe_and_a_no_goes_to_who_named_it() -> Outcome {
     );
 
     let list = |all| desk.by("developer", |pen| GripesArgs::list(all, &pen.office));
-    let (_, untold) = end("manager", Some("B"), None, None)?;
-    assert!(untold.is_empty());
+    let (_, told) = end("manager", Some("B"), None, None)?;
+    assert!(told.is_empty());
     assert!(list(false)?.ends_with(&format!("; in mend: {}/B\n", desk.task)));
     fs::write(
         &plan,
@@ -1626,9 +1627,63 @@ fn the_manager_ends_a_gripe_and_a_no_goes_to_who_named_it() -> Outcome {
     assert_eq!(list(false)?, "no open gripe\n");
     assert!(list(true)?.ends_with(&format!("; ended by {}/B\n", desk.task)));
 
-    let (said, untold) = end("manager", None, None, Some("One oven is enough"))?;
+    let (said, told) = end("manager", None, None, Some("One oven is enough"))?;
     assert_eq!(said, "G-0001 is ended by no: One oven is enough\n");
-    assert_eq!(untold, ["dry-developer"]);
+    assert_eq!(told, [format!("{}/A", desk.task)]);
+    Ok(())
+}
+
+/// Breaks: write to a lead at their own row, which `co` refuses; to a row that is over, where nobody reads it; to the one who
+/// gives the no; or say nothing of who hears none of it.
+#[test]
+fn the_no_to_a_gripe_reaches_a_lead_by_name_and_the_lead_of_a_row_that_is_over() -> Outcome
+{
+    let desk = Desk::open();
+    let plan = desk.folder.root().join(&desk.task).join("plan.md");
+    let rows =
+        format!("{ROWS}| **D.** the key | dry-team-lead | acme/widgets | open |\n");
+    fs::write(&plan, &rows)?;
+    let named = desk.gripe("The oven queue is long", "A")?;
+    desk.by("developer", |pen| named.run(pen))?;
+    let same = |row: Option<&str>| -> Result<GripeArgs, Box<dyn Error>> {
+        let named = desk.gripe("The oven queue is long", row.unwrap_or("A"))?;
+        Ok(GripeArgs {
+            same: Some("G-0001".parse()?),
+            row: row.and(named.row),
+            ..named
+        })
+    };
+    for (key, row) in [("team-lead", Some("D")), ("architect", None)] {
+        let named = same(row)?;
+        desk.by(key, |pen| named.run(pen))?;
+    }
+    fs::write(
+        &plan,
+        rows.replace(
+            "dry-developer | acme/widgets | open",
+            "dry-developer | acme/widgets | done (baked)",
+        ),
+    )?;
+    let no = GripesEnd {
+        id: "G-0001".parse()?,
+        subtask: None,
+        decision: None,
+        no: Some("One oven is enough".to_owned()),
+    };
+    let answered = desk.by("manager", |pen| no.run(pen))?;
+    let told: Vec<(&str, bool)> = answered
+        .told
+        .iter()
+        .map(|told| (told.address.as_str(), told.text.contains("dry-developer")))
+        .collect();
+    assert_eq!(
+        told,
+        [("local_team-lead", true), ("local_team-lead", false)]
+    );
+    assert_eq!(
+        answered.to_string(),
+        "G-0001 is ended by no: One oven is enough\nnot told: dry-architect: they named it on no row\n"
+    );
     Ok(())
 }
 
@@ -2339,6 +2394,7 @@ fn a_note_is_given_the_event_that_brings_it() -> Outcome {
         fs::create_dir_all(&projects).expect("a folder");
         let transcripts = Transcripts {
             projects,
+            stored: PathBuf::new(),
             members: BTreeSet::new(),
         };
         let closed = Build::compiled().closed_tasks().expect("the closed tasks");
@@ -2702,7 +2758,7 @@ fn whoever_records_a_decision_says_that_it_settles_something() -> Outcome {
 /// one holds for no row of theirs; the others read the new one among their new decisions. It rings nobody. Breaks: tell
 /// every owner under the old one, and who the new one holds for hears it twice; tell none, and who still works by the old
 /// rule never hears; send it as a prompt; look at the old one's task alone, and who the new one holds for by another task
-/// hears that it holds for others; tell the manager who records it.
+/// hears that it holds for others; tell the manager who records it; or write to a lead at their own row, which `co` refuses.
 #[test]
 fn a_replacing_decision_tells_whom_it_no_longer_holds_for_and_rings_nobody() -> Outcome {
     let desk = Desk::open();
@@ -2716,7 +2772,9 @@ fn a_replacing_decision_tells_whom_it_no_longer_holds_for_and_rings_nobody() -> 
     };
     desk.folder
         .append(&desk.task, &manager, on("manager").into(), None)?;
-    let rows = format!("{ROWS}| **D.** the key | dry-manager | acme/widgets | open |\n");
+    let rows = format!(
+        "{ROWS}| **D.** the key | dry-manager | acme/widgets | open |\n| **E.** the bell | dry-team-lead | acme/widgets | open |\n"
+    );
     fs::write(desk.folder.root().join(&desk.task).join("plan.md"), rows)?;
     let garden = desk.folder.create("The garden", &manager).id;
     let repos = ReposAdded {
@@ -2730,24 +2788,23 @@ fn a_replacing_decision_tells_whom_it_no_longer_holds_for_and_rings_nobody() -> 
     let company = || reach("company", None, "replaced");
     let task = |rows| reach(&desk.task, Some(rows), "task");
     let other = || reach("acme/other", None, "replaced");
+    let [a, b] = ["A", "B"].map(|row| format!("{}/{row}", desk.task));
+    let lead = "local_team-lead";
     let cases = [
         (task("A"), company(), vec![]),
         (task("A"), task("all"), vec![]),
         (task("A"), task("A"), vec![]),
-        (task("A"), task("B"), vec!["local_developer"]),
-        (task("all"), task("A"), vec!["local_architect"]),
-        (
-            task("all"),
-            other(),
-            vec!["local_architect", "local_developer"],
-        ),
+        (task("A"), task("B"), vec![a.as_str()]),
+        (task("all"), task("A"), vec![b.as_str(), lead]),
+        (task("all"), other(), vec![a.as_str(), b.as_str(), lead]),
+        (task("E"), task("A"), vec![lead]),
         (task("A"), reach(&garden, Some("A"), "task"), vec![]),
         (
             task("A"),
             reach(&garden, Some("B"), "task"),
-            vec!["local_developer"],
+            vec![a.as_str()],
         ),
-        (task("all"), its_repo(), vec!["local_architect"]),
+        (task("all"), its_repo(), vec![b.as_str(), lead]),
         (company(), task("A"), vec![]),
     ];
     for (before, now, released) in cases {

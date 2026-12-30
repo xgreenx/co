@@ -18,7 +18,7 @@ use co_store::{
         Task,
         TaskFile,
         Tasks,
-        Who,
+        Turn,
     },
 };
 use jiff::Timestamp;
@@ -215,7 +215,7 @@ impl Approved {
                 let mut carry = AsTold(carried);
                 let mut turns = task.turns(&mut carry);
                 let Ok(turn) = turns.turn(pr);
-                let Some(turn) = turn.filter(|turn| turn.who == Who::Merge) else {
+                let Some(turn) = turn.filter(Turn::is_complete) else {
                     continue;
                 };
                 let Ok(leads) = turns.leads(pr);

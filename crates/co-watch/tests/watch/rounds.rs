@@ -1,22 +1,30 @@
 //! The rounds of review: when the author of a change hears of the `changes` asked there, and of which.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
 use co_core::{
     Body,
+    ChangeName,
     Decision,
     Group,
     PrRow,
     PrSettled,
     PrState,
+    Refusal,
     Sha,
     StaffLimits,
     Summed,
+    TaskId,
     Verdict,
+    VerdictAct,
 };
 use co_fixtures::{
     github::FakeGitHub,
     settings::settings,
+    staff,
     tasks::{
         HEAD,
         URL,
@@ -28,11 +36,18 @@ use co_fixtures::{
 };
 use co_messages::{
     members::KeptStaff,
-    messages::record::Wake,
+    messages::{
+        mailroom::Runners,
+        record::Wake,
+    },
 };
 use co_store::{
+    action::Action,
     roster::Change,
-    task::Task,
+    task::{
+        HandedOver,
+        Task,
+    },
 };
 use co_watch::{
     duty::{
@@ -40,6 +55,7 @@ use co_watch::{
         Passed,
     },
     rounds::{
+        HandsOver,
         Looked,
         RoundTells,
         RoundsTold,
@@ -64,10 +80,30 @@ const LEAD: (&str, &str) = ("team-lead", "team-lead");
 const AUDITOR: (&str, &str) = ("security-auditor", "security-auditor");
 const ARCHITECT: (&str, &str) = ("architect", "architect");
 
+/// Gives each request that was sent back on as a test says; with its author until then.
+#[derive(Default)]
+pub(crate) struct Hands {
+    handed: Option<HandedOver>,
+    /// What is still to do, as each ask said it.
+    left: Arc<Mutex<Vec<String>>>,
+}
+
+impl HandsOver for Hands {
+    fn hand_over(
+        &self,
+        _: &TaskId,
+        _: &ChangeName,
+        left: &str,
+    ) -> Result<HandedOver, Refusal> {
+        self.left.lock().expect("the asks").push(left.to_owned());
+        Ok(self.handed.unwrap_or(HandedOver::Stays))
+    }
+}
+
 /// The staffed task, whose developer wrote PR 9 that its three other positions read, and the duty over it.
 struct Reviews {
     desk: Desk,
-    duty: RoundTells,
+    duty: RoundTells<Hands>,
 }
 
 impl Reviews {
@@ -79,10 +115,11 @@ impl Reviews {
     }
 
     /// The duty as a daemon starts it.
-    fn started(desk: &Desk) -> RoundTells {
+    fn started(desk: &Desk) -> RoundTells<Hands> {
         let mut github = FakeGitHub::new();
         github.add(URL, HEAD, &[]);
         RoundTells {
+            hands: Hands::default(),
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             room: Arc::clone(&desk.room),
             carry: desk.carry(&Arc::new(github)),
@@ -180,6 +217,55 @@ fn the_changes_of_a_round_come_in_one_message_once_every_seat_answered() {
     assert_eq!(reviews.told(SOON), [reviews.whole(AUTHOR, by)]);
     reviews.approve(&[ARCHITECT, AUDITOR]);
     assert_eq!(reviews.told(OVER), []);
+}
+
+/// Breaks: have an author who is on the next piece fold the changes too; tell them at each later `changes`; or hand on a
+/// request that its author pushed to since.
+#[test]
+fn an_author_on_the_next_piece_hears_that_somebody_else_goes_on() {
+    let sent_back = |handed: HandedOver, pushed: bool| {
+        let mut reviews = Reviews::new();
+        reviews.duty.hands.handed = Some(handed);
+        reviews.approve(&[DEVELOPER, ARCHITECT, AUDITOR]);
+        reviews.changes(PEER);
+        assert_eq!(reviews.told(SOON), []);
+        match pushed {
+            true => reviews.says_at(commit_id(NEXT), DEVELOPER, Decision::Approve),
+            false => reviews.changes(LEAD),
+        }
+        let told = reviews.told(SOON);
+        let left = reviews.duty.hands.left.lock().expect("the asks").clone();
+        (told, left)
+    };
+    let (told, left) = sent_back(HandedOver::Now, false);
+    let [(to, text)] = &told[..] else {
+        panic!("{told:?}")
+    };
+    assert_eq!(to, AUTHOR);
+    assert!(text.contains("whoever is free goes on with it"), "{text}");
+    assert_eq!(left.len(), 1);
+    assert!(left[0].contains("answer the changes"), "{left:?}");
+
+    let (told, left) = sent_back(HandedOver::Now, true);
+    assert!(told[0].1.contains("before the round ended"), "{told:?}");
+    assert_eq!(left, [""; 0]);
+}
+
+/// Breaks: say nothing where a daemon ended between the let-go and its message; or say it again at each later `changes`.
+#[test]
+fn an_author_hears_once_of_a_request_that_was_let_go_before() {
+    let mut reviews = Reviews::new();
+    reviews.duty.hands.handed = Some(HandedOver::Before);
+    reviews.approve(&[DEVELOPER, ARCHITECT, AUDITOR, LEAD]);
+    reviews.changes(PEER);
+    let told = reviews.told(SOON);
+    let [(to, text)] = &told[..] else {
+        panic!("{told:?}")
+    };
+    assert_eq!(to, AUTHOR);
+    assert!(text.contains("whoever is free goes on with it"), "{text}");
+    reviews.changes(AUDITOR);
+    assert_eq!(reviews.told(SOON), []);
 }
 
 /// Break: name no summary, and the author whose conversation holds the row no more looks for how far it was.
@@ -304,6 +390,23 @@ fn the_leads_approve_ends_the_changes_before_it_alone() {
     assert_eq!(reviews.told(OVER), [reviews.whole(AUTHOR, by)]);
 }
 
+/// Break: go by who gave the `changes` in place of the act that speaks in it, and nobody hears what an author's own review
+/// found.
+#[test]
+fn an_author_hears_the_changes_of_its_review_apart() {
+    let mut reviews = Reviews::new();
+    reviews.approve(&[DEVELOPER, AUDITOR, LEAD]);
+    let (by, role) = DEVELOPER;
+    let apart = Verdict {
+        name: format!("dry-{by}"),
+        act: Some(VerdictAct::Review),
+        ..verdict_of(role, Decision::Changes)
+    };
+    reviews.write(by, apart);
+    let by = "developer (dry-developer)";
+    assert_eq!(reviews.told(SOON), [reviews.whole(AUTHOR, by)]);
+}
+
 /// Breaks: tell the author its own `changes`; or read no end of the request, and ask for a push to one that is closed.
 #[test]
 fn the_authors_own_changes_and_a_settled_request_tell_nobody() {
@@ -332,4 +435,47 @@ fn the_lead_hears_the_changes_for_an_author_that_left() {
     reviews.changes(ARCHITECT);
     let by = "architect (dry-architect)";
     assert_eq!(reviews.told(OVER), [reviews.whole("local_team-lead", by)]);
+}
+
+/// Break: leave the word at the row, and whoever goes on with it is told to stay away.
+#[test]
+fn that_somebody_else_goes_on_is_told_to_the_author_and_not_at_the_row() {
+    let mut reviews = Reviews::new();
+    let row = PrRow {
+        url: pull(URL).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    reviews.write("developer", row);
+    reviews.duty.hands.handed = Some(HandedOver::Now);
+    let work: Action = "developer/work/T-0001/A".parse().unwrap();
+    let mut runners = Runners::default();
+    runners.has(work.clone(), AUTHOR);
+    runners.builds(pull(URL).into(), work);
+    reviews.desk.knows(runners);
+    reviews.approve(&[DEVELOPER, ARCHITECT, AUDITOR, LEAD]);
+    reviews.changes(PEER);
+    let told = reviews.told(SOON);
+    assert_eq!(told[0].0, AUTHOR, "{told:?}");
+}
+
+/// Break: tell nobody while the task's lead and manager rest, and the changes wait for a hand that never comes.
+#[test]
+fn a_manager_hears_the_changes_while_nobody_of_the_task_is_at_work() {
+    let mut reviews = Reviews::new();
+    reviews.fires();
+    reviews.desk.hire("local_second", "second", "manager");
+    for (session, role) in [
+        ("local_team-lead", "team-lead"),
+        ("local_manager", "manager"),
+    ] {
+        let name = format!("first-{role}");
+        reviews.desk.hire(session, &name, role);
+        let rest = staff::rest(&name, "2026-12-17T10:00:00+00:00");
+        reviews.desk.roster(Change::Rest(rest), "staff rest");
+    }
+    reviews.approve(&[PEER, AUDITOR, LEAD]);
+    reviews.changes(ARCHITECT);
+    let to: Vec<String> = reviews.told(OVER).into_iter().map(|(to, _)| to).collect();
+    assert_eq!(to, ["local_manager local_second"]);
 }

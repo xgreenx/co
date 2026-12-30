@@ -8,11 +8,13 @@ use std::{
     },
     fs,
     io,
+    num::NonZeroU32,
     path::{
         Path,
         PathBuf,
     },
     slice,
+    str::FromStr,
     time::Duration,
 };
 use toml::de::Error as TomlError;
@@ -478,6 +480,12 @@ impl Build {
         Ok((!task.is_empty()).then_some(task))
     }
 
+    /// How long the printed text of a review is, as `reviews.toml` sets it.
+    pub fn review_length(&self) -> Result<ReviewLength, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().printed)
+    }
+
     /// The task whose plan takes a row for each note a program could take the place of, as `notes.toml` names it; none
     /// when empty.
     pub fn notes_task(&self) -> Result<Option<String>, ConfigError> {
@@ -857,4 +865,116 @@ struct Reviews {
     roles: Vec<String>,
     #[serde(default)]
     task: String,
+    #[serde(default)]
+    printed: ReviewLength,
+}
+
+/// How long the text of a review is that one member reads, as `reviews.toml` sets it under `[printed]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewLength {
+    /// The most tokens that it takes.
+    tokens: u32,
+    /// How many tokens 1,000 characters of code take, by which the others are counted.
+    tokens_per_1000_characters: NonZeroU32,
+    /// Up to which step up the call stack callers stand whole.
+    callers_whole: WholeSteps,
+}
+
+/// Up to which step up the call stack the callers of a change stand whole, with the types that they name; those above are told
+/// by their places. In the settings it is a number, 0 for none and 1 for the direct callers, or `"all"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "WrittenSteps")]
+pub enum WholeSteps {
+    /// Up to this one.
+    UpTo(usize),
+    /// Each of them.
+    All,
+}
+
+impl WholeSteps {
+    /// Whether the callers `step` steps up, the direct ones at 1, stand whole.
+    pub fn takes(self, step: usize) -> bool {
+        match self {
+            WholeSteps::UpTo(last) => step <= last,
+            WholeSteps::All => true,
+        }
+    }
+}
+
+/// A text that names no steps.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{0:?} is no level of callers: it is 0 for their places alone, 1 for the direct callers whole, 2 and so on, or all"
+)]
+pub struct WholeStepsError(String);
+
+impl FromStr for WholeSteps {
+    type Err = WholeStepsError;
+
+    fn from_str(text: &str) -> Result<WholeSteps, WholeStepsError> {
+        match text {
+            "all" => Ok(WholeSteps::All),
+            _ => {
+                let last = text.parse().map_err(|_| WholeStepsError(text.to_owned()))?;
+                Ok(WholeSteps::UpTo(last))
+            }
+        }
+    }
+}
+
+/// [`WholeSteps`] as the settings write them.
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "a number of steps, 0 for none, or \"all\"")]
+enum WrittenSteps {
+    UpTo(usize),
+    Word(AllSteps),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AllSteps {
+    All,
+}
+
+impl From<WrittenSteps> for WholeSteps {
+    fn from(written: WrittenSteps) -> WholeSteps {
+        match written {
+            WrittenSteps::UpTo(last) => WholeSteps::UpTo(last),
+            WrittenSteps::Word(AllSteps::All) => WholeSteps::All,
+        }
+    }
+}
+
+impl Default for ReviewLength {
+    fn default() -> ReviewLength {
+        ReviewLength {
+            tokens: 150_000,
+            tokens_per_1000_characters: const { NonZeroU32::new(400).unwrap() },
+            callers_whole: WholeSteps::UpTo(1),
+        }
+    }
+}
+
+impl ReviewLength {
+    /// Up to which step up the call stack callers stand whole.
+    pub fn callers_whole(self) -> WholeSteps {
+        self.callers_whole
+    }
+
+    /// The most bytes of a review.
+    pub fn bytes(self) -> usize {
+        let bytes = u64::from(self.tokens) * 1000
+            / u64::from(self.tokens_per_1000_characters.get());
+        usize::try_from(bytes).unwrap_or(usize::MAX)
+    }
+
+    /// About how many tokens a text of `bytes` takes.
+    pub fn tokens_in(self, bytes: usize) -> u64 {
+        let rate = u64::from(self.tokens_per_1000_characters.get());
+        u64::try_from(bytes)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(rate)
+            / 1000
+    }
 }

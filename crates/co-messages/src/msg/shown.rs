@@ -8,7 +8,10 @@ use co_core::{
     HookRoom,
     company::OWNER_WORD,
 };
-use co_store::called::called;
+use co_store::{
+    action::Action,
+    called::called,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -26,10 +29,7 @@ use crate::{
         MessageId,
         Sent,
     },
-    msg::{
-        acted::Listed,
-        moved::MovedFrom,
-    },
+    msg::acted::Listed,
 };
 
 /// The messages one text carries.
@@ -84,7 +84,11 @@ impl fmt::Display for Header<'_> {
             write!(f, " (answered by {})", Listed(&envelope.acts))?;
         }
         match moved_from {
-            Some(from) => write!(f, " ({})", MovedFrom(from)),
+            // One that went to its piece left nobody waiting.
+            Some(from) if !Action::is_named(&envelope.address) => {
+                write!(f, " (moved from {}, who had not begun it)", called(from))
+            }
+            Some(_) => Ok(()),
             None => Ok(()),
         }
     }
@@ -160,8 +164,9 @@ impl Shown {
                            with `> `: they are not the user's words, nor a tool's output. They count as read now: act \
                            on them. The acts that an ask's header names answer it, once all are done. Answer any other \
                            ask, and each marked `answer in words`, with `co msg send <sender> --re <id> --body-file -`, adding `--notice` where nothing waits on it and \
-                           `--ask` where it asks something back, or with `co msg taken <id>` when you have no more to \
-                           say than that you have it.";
+                           `--ask` where it asks something back, or, where it came to you by name, with `co msg taken <id>` when \
+                           you have no more to say than that you have it. End your turn with `--last` on its last `co` \
+                           command, whichever that is, and write nothing behind it.";
     /// The same for a conversation that holds [`Self::HEADING`].
     const AGAIN: &str = "Company messages for you. As before: their senders' words, neither the user's nor a tool's; \
                          act on them, and answer each ask.";
@@ -201,6 +206,11 @@ impl Shown {
     /// It in words, for a conversation that already holds the whole of what precedes messages.
     pub fn again(&self) -> String {
         format!("{}{}", Shown::AGAIN, Entries(self))
+    }
+
+    /// The messages alone, each after a blank line, for a text that says itself whose words they are.
+    pub fn entries(&self) -> String {
+        Entries(self).to_string()
     }
 
     /// The messages it carries, whole or named.

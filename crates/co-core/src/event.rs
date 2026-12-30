@@ -216,6 +216,20 @@ pub struct Tags {
     pub text: String,
 }
 
+impl Tags {
+    /// The finding as a list shows it under its `number`: its severity, place and text, a later line of the text indented
+    /// under the first.
+    pub fn listed(&self, number: usize) -> String {
+        let severity = self.severity.map(|severity| format!("{severity}, "));
+        format!(
+            "{number}. {}{}: {}",
+            severity.unwrap_or_default(),
+            self.place,
+            self.text.trim().replace('\n', "\n   ")
+        )
+    }
+}
+
 /// Which finding of a change is meant: the member whose verdict raised it, when that was given, and its number there.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Raised {
@@ -362,6 +376,9 @@ pub struct Taken {
     /// The owner's word that put the member there; none for a take of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<WordId>,
+    /// The conversation that its member leaves for it, by its name; none where it begins in the one that it was taken in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaves: Option<String>,
     /// What the member said with the take, where it was asked.
     #[serde(flatten)]
     pub said: TakeSaid,
@@ -383,9 +400,18 @@ pub struct TakeSaid {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mend: Option<String>,
     /// The row of its own whose request these go into, itself where the request stands already; none for another piece of
-    /// work, which its member begins in an empty conversation.
+    /// work, which goes on in a conversation of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joins: Option<String>,
+}
+
+/// A member goes on with a plan row that it has still in the conversation of that row, which is stored. The row's take stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WentBack {
+    /// The row's id.
+    pub row: String,
+    /// The conversation that it leaves for it, by its name.
+    pub leaves: String,
 }
 
 /// How far a member came with a plan row, for its next conversation and for whoever goes on with the row.
@@ -393,6 +419,15 @@ pub struct TakeSaid {
 pub struct Summed {
     /// The row's id.
     pub row: String,
+    /// The text.
+    pub text: String,
+}
+
+/// How far a member came with an action that is no work on a plan row, such as a review, for whoever goes on with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionSummed {
+    /// The action's key.
+    pub action: String,
     /// The text.
     pub text: String,
 }
@@ -687,9 +722,15 @@ impl Left {
         .map(|(part, said)| (part, said.as_str()))
         .filter(|(_, said)| !said.is_empty())
     }
+
+    /// The same as one text, a line or more for each part; empty where nothing is said.
+    pub fn summed(&self) -> String {
+        let parts = self.parts().map(|(part, said)| format!("{part}: {said}"));
+        parts.collect::<Vec<_>>().join("\n")
+    }
 }
 
-/// The task's leads heard that a member has no row to start after these.
+/// A member has no row to start after these, which it is told once.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastRows {
     /// The member's session.
@@ -812,6 +853,14 @@ pub struct RowCancelled {
     pub word: WordId,
 }
 
+/// A row of the task's plan that was over is open again in the plan. The merges it ended with do not end it anew; after
+/// a [`LookLater`] they do.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowOpened {
+    /// The row's id.
+    pub row: String,
+}
+
 /// The owner paused the task: nothing new starts in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paused {
@@ -868,6 +917,9 @@ pub struct Chatted {
     pub thread: ChatMessage,
     /// Who gave it.
     pub from: ChatPerson,
+    /// The id of the plan row that does its work, of which alone its thread hears; none where nobody named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
 }
 
 /// A Claude session joined the task.
@@ -1388,9 +1440,26 @@ pub struct Verdict {
     /// names none, which any change brings back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back: Vec<String>,
+    /// The act that speaks in it, where that is known for good. None for the review of one who wrote no
+    /// part of the change: a row of theirs may go into it later, and their verdict counts no more then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<VerdictAct>,
     /// Since when its writer had the review; none where nobody was called to it, or the daemon did not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken: Option<At>,
+}
+
+/// Which act of a member speaks in a verdict on a change. One member may do both on one change, each in a conversation of
+/// its own.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum VerdictAct {
+    /// The work on it: the word of who wrote the change, or a part of it, on what they wrote.
+    Work,
+    /// The review of it, from a conversation that was begun for that alone.
+    Review,
 }
 
 impl Verdict {
@@ -1906,10 +1975,13 @@ bodies! {
     Unplaced => "unplaced",
     RowMoved => "row-moved",
     RowCancelled => "row-cancelled",
+    RowOpened => "row-opened",
     LookOpened => "look-opened",
     Leftover => "leftover",
     LookLater => "look-later",
+    WentBack => "went-back",
     Summed => "summed",
+    ActionSummed => "action-summed",
     LookTaken => "look-taken",
     LookGiven => "look-given",
     LookWaits => "look-waits",

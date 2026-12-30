@@ -53,7 +53,6 @@ use co_run::{
     OfPush,
     Out,
     Reader,
-    Runners,
     Seen,
     Silence,
     Starts,
@@ -65,7 +64,7 @@ use co_run::{
 };
 use co_watch::{
     kernel::Kernel,
-    runwatch::JobLog,
+    runends::RunEnd,
 };
 
 use super::{
@@ -116,8 +115,6 @@ const WAITS_ALONG: &str = "This call ends once it is pushed or refused, and prin
                            no more of it: push again.";
 /// Why neither the lints nor the ways to a change can be told.
 const NO_BUILD: &str = "this commit has no build here";
-/// How many places of one failed check its message names.
-const PLACES: usize = 40;
 
 /// What becomes of a call of git once its push was looked at.
 pub(crate) enum Next {
@@ -455,10 +452,16 @@ impl Queue<'_, '_> {
             .map(|member| RoleKey::from(member.role.as_str()));
         let row = Stopped::one_row(store, &owner)?;
         let (task, row) = row.unzip();
+        let of = task.as_ref().zip(row.as_deref());
+        let action = store
+            .roster()?
+            .started_from(&owner, of)
+            .map(ToString::to_string);
         Ok(What {
             owner,
             task,
             row,
+            action,
             adder: Adder { role },
             ..What::by_itself((repo, clone, commit), words)
         })
@@ -874,31 +877,19 @@ impl PushRun<'_, '_, '_> {
     /// The check `seen` with each place of its output that failed.
     fn failed(&self, seen: &Seen) -> String {
         let id = seen.entry.id;
-        let output = self.queue.runs.output(id).unwrap_or_default();
-        let runners = Runners::readable(self.queue.company.build());
-        let places = JobLog(&output).places(&runners);
-        let mut said = format!(
-            "- `{}`: run {id} {}; its output: {}\n",
+        let runs = &self.queue.runs;
+        let end = RunEnd {
+            runs,
+            build: self.queue.company.build(),
+            seen,
+        };
+        format!(
+            "- `{}`: run {id} {}; its output: {}{}\n",
             seen.entry.what.said(),
             seen.state,
-            self.queue.runs.log(id).display()
-        );
-        for place in places.iter().take(PLACES) {
-            let _ = writeln!(said, "  - {place}");
-        }
-        if places.len() > PLACES {
-            let _ = writeln!(said, "  - and {} more", places.len() - PLACES);
-        }
-        match self.queue.runs.mends(id) {
-            Ok(Some(mends)) => {
-                let _ = writeln!(said, "  - {}", mends.offer(id));
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(id, %error, "co run: what the compiler offers to rewrite does not read")
-            }
-        }
-        said
+            runs.log(id).display(),
+            end.failed()
+        )
     }
 
     fn pushed(&self, cleared: &Cleared) -> String {
@@ -914,7 +905,8 @@ impl PushRun<'_, '_, '_> {
             let _ = write!(how, "; `{left}` did not run, since `programs` lacks it");
         }
         format!(
-            "**Pushed: {self}**, {how}. Next, for a branch without a pull request: `gh pr create`, then `co pr hand <link>`."
+            "**Pushed: {self}**, {how}. Next, for a branch without a pull request: `gh pr create`, then `co pr hand <link> --last`. For one that has it, `co` tells you of a \
+             failed check, a conflict and each review at this commit: ask for none of it."
         )
     }
 
@@ -946,7 +938,7 @@ impl PushRun<'_, '_, '_> {
         let git = git.shim();
         let call = git.judged(call)?;
         let owner = Some(self.what.owner.as_str());
-        if let Some(refusal) = Held::by_the_stop(company, (&call, clone), owner)? {
+        if let Some(refusal) = Held::by_the_stop(company, git, (&call, clone), owner)? {
             return Err(refusal);
         }
         let done = git.run(PUSH, &call)?;

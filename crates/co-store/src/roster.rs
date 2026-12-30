@@ -8,6 +8,7 @@ use std::{
     },
     fmt,
     mem,
+    ops::Not,
     str::FromStr,
     time::SystemTime,
 };
@@ -41,6 +42,7 @@ use serde::{
 use thiserror::Error;
 
 use crate::{
+    action::Action,
     log::LogRow,
     raised::TaskQuestions,
     store::StoreError,
@@ -49,18 +51,24 @@ use crate::{
         Tasks,
     },
 };
+use holding::Holdings;
 use proof::{
     Proven,
     Unlifted,
 };
+use seats::Seats;
 
 mod callers;
 mod directory;
 mod hire;
+mod holding;
+mod in_hand;
 mod proof;
 mod rest;
 mod seating;
+mod seats;
 mod session;
+mod size;
 mod started;
 mod stop;
 
@@ -71,6 +79,15 @@ pub use directory::{
     Former,
 };
 pub use hire::Hire;
+pub use holding::{
+    Holding,
+    Holds,
+    TellsConversation,
+};
+pub use in_hand::{
+    InHand,
+    Nearness,
+};
 pub use proof::Proof;
 pub use rest::{
     Rest,
@@ -80,9 +97,24 @@ pub use seating::{
     Seating,
     Sitter,
 };
+pub use seats::{
+    Assigned,
+    Released,
+    SeatOf,
+    Why,
+};
 pub use session::{
     Session,
     SessionError,
+};
+pub use size::{
+    Every,
+    Places,
+    Resized,
+    Resizing,
+    Size,
+    Sizes,
+    Unmanaged,
 };
 pub use started::StartedPrograms;
 pub use stop::{
@@ -179,11 +211,21 @@ pub enum Change {
     Agreed(Agreed),
     /// A member's session runs another conversation since.
     Began(Began),
+    /// Which actions the conversation of a chat knows.
+    Holds(Holds),
+    /// The daemon laid another conversation in the chat of a member, under the name of the one before.
+    Laid(Laid),
+    /// The daemon lent the chat of a member a conversation for the summaries of what it knows, or took it back.
+    Lent(Lent),
     /// A lead or the manager put a member to rest. An older co passes it over and goes on offering it work.
     Rest(Rest),
     /// The rest of a member ended.
     #[serde(rename = "rest-end")]
     RestEnd(RestEnd),
+    /// A member has a seat of a review or of a design.
+    Assigned(Assigned),
+    /// A member has a seat no more.
+    Released(Released),
     /// A kind this version does not know.
     #[serde(other)]
     Other,
@@ -200,6 +242,43 @@ pub struct Began {
     pub conversation: String,
     /// Whether it began with nothing said in it; else it was under way before `co` first heard of it.
     pub empty: bool,
+}
+
+impl From<Began> for Change {
+    fn from(began: Began) -> Change {
+        Change::Began(began)
+    }
+}
+
+/// Another conversation that the daemon laid in a chat. The daemon alone writes it: a person's stop from before was given to
+/// whoever ran the conversation then, and holds the chat no more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Laid {
+    /// When.
+    pub at: At,
+    /// The chat, by its member's session.
+    pub session: String,
+    /// The folder that the chat runs in, whichever one the conversation names: another member's may have been laid there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Whether it began empty, where a stored one goes on otherwise.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub anew: bool,
+}
+
+/// The conversation that lies in a chat for the summaries of its actions alone. The daemon alone writes it: it lets the member
+/// write them, though others were given the actions. What the chat knows by the lines before counts still, as its own
+/// conversation comes back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lent {
+    /// When.
+    pub at: At,
+    /// The chat, by its member's session.
+    pub session: String,
+    /// The folder that the chat runs in.
+    pub folder: String,
+    /// What the member sums up; none once the conversation went back.
+    pub actions: Vec<Action>,
 }
 
 /// The conversation a member's session runs.
@@ -501,7 +580,7 @@ impl fmt::Display for Left<'_> {
 /// Who is on the staff now: each hire, less each fire, in the order hired; the sessions that left it and were not hired
 /// again; the name each session was last hired under; the hold that stands; the prompts that lifted a hold or a stop; by
 /// session, when the owner last said that its stop is lifted; when the latest hold began, lifted or not, and what each
-/// was said with; how this machine's builds go; the conversation each session runs; and each revoke the watcher read in a member's conversation.
+/// was said with; how this machine's builds go; the conversation each session runs; which actions each conversation knows; and each revoke the watcher read in a member's conversation.
 #[derive(Clone, Default, PartialEq)]
 pub struct Roster {
     members: Vec<Member>,
@@ -523,6 +602,16 @@ pub struct Roster {
     pub agreed: BTreeMap<(String, usize), Agreed>,
     /// By session, the conversation it runs; none for a session whose conversations `co` never heard of.
     pub running: BTreeMap<String, Running>,
+    /// Which actions each conversation knows.
+    holdings: Holdings,
+    /// Who was given which seat.
+    seats: Seats,
+    /// By session, when the daemon last laid another conversation in its chat, one for its summary too.
+    pub laid: BTreeMap<String, At>,
+    /// By session, the folder that its chat ran in as the daemon last laid a conversation there.
+    pub folders: BTreeMap<String, String>,
+    /// By session, what its chat has for a summary now.
+    pub lent: BTreeMap<String, Lent>,
     /// The prompts that lifted a hold or a stop.
     pub lifts: BTreeSet<String>,
     /// The prompts and words that let rows go on under a hold: none of them lifts the hold itself.
@@ -544,12 +633,21 @@ pub struct Roster {
 /// The sessions that no work or notice goes to, as [`Roster::gone`] alone finds them: a member who is switched off runs
 /// no task, as one who left the staff does. A session that a task names and the staff never held is not among them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Absent(BTreeSet<String>);
+pub struct Absent {
+    gone: BTreeSet<String>,
+    /// Those put to rest. What they have in hand stays theirs, and they run no task meanwhile.
+    resting: BTreeSet<String>,
+}
 
 impl Absent {
     /// Whether nothing goes to `session`.
     pub fn has(&self, session: &str) -> bool {
-        self.0.contains(session)
+        self.gone.contains(session)
+    }
+
+    /// Whether `session` runs no task now: it is gone or rests.
+    pub fn runs_nothing(&self, session: &str) -> bool {
+        self.has(session) || self.resting.contains(session)
     }
 }
 
@@ -593,6 +691,13 @@ impl Roster {
             .get(&session)
             .map(|running| running.conversation.as_str());
         records.conversation(chain, began)
+    }
+
+    /// The roster once `change` is written.
+    pub fn after(&self, change: impl Into<Change>) -> Roster {
+        let mut after = self.clone();
+        after.apply(change.into());
+        after
     }
 
     fn apply(&mut self, change: Change) {
@@ -690,6 +795,7 @@ impl Roster {
                 conversation,
                 empty,
             }) => {
+                self.holdings.runs(&conversation, &session, at);
                 let running = self.running.entry(session).or_insert_with(|| Running {
                     conversation: conversation.clone(),
                     since: at,
@@ -701,6 +807,36 @@ impl Roster {
                     running.ended.insert(before);
                 }
                 running.ended.remove(&running.conversation);
+            }
+            Change::Holds(holds) => self.holdings.add(holds),
+            Change::Assigned(assigned) => self.seats.assign(assigned),
+            Change::Released(released) => self.seats.release(released),
+            Change::Laid(Laid {
+                at,
+                session,
+                folder,
+                anew,
+            }) => {
+                if let Some(running) = self.running.get(&session) {
+                    self.holdings
+                        .laid(&running.conversation, anew.then_some(at));
+                }
+                if let Some(folder) = folder {
+                    self.folders.insert(session.clone(), folder);
+                }
+                self.laid.insert(session, at);
+            }
+            Change::Lent(lent) => {
+                self.folders
+                    .insert(lent.session.clone(), lent.folder.clone());
+                // A person's stop came along with the conversation, given to whoever ran it then.
+                match lent.actions.is_empty() {
+                    true => drop(self.lent.remove(&lent.session)),
+                    false => {
+                        self.laid.insert(lent.session.clone(), lent.at);
+                        self.lent.insert(lent.session.clone(), lent);
+                    }
+                }
             }
             Change::Revoked { at, entry, words } => {
                 let revoke = Prompted {
@@ -945,14 +1081,29 @@ impl Roster {
         self.holds.contains(entry)
     }
 
-    /// The sessions no work or notice goes to: the fired, and the members `limits` keep off.
+    /// The sessions no work or notice goes to: the fired, and the members `limits` keep off; and beside them those at rest.
     pub fn gone(&self, limits: &StaffLimits) -> Absent {
         let off = self
             .members
             .iter()
             .filter(|member| limits.off(&member.name).is_some());
         let gone = self.fired.iter().chain(off.map(|member| &member.session));
-        Absent(gone.cloned().collect())
+        let resting = self
+            .members
+            .iter()
+            .filter(|member| self.rest_of(&member.name).is_some());
+        Absent {
+            gone: gone.cloned().collect(),
+            resting: resting.map(|member| member.session.clone()).collect(),
+        }
+    }
+
+    /// The standing managers neither among `gone` nor at rest, by session.
+    pub fn managers_at_work(&self, gone: &Absent) -> impl Iterator<Item = &str> {
+        let managers = self.members.iter().filter(|member| member.role == MANAGER);
+        managers
+            .map(|member| member.session.as_str())
+            .filter(|session| !gone.runs_nothing(session))
     }
 
     /// Whether `session` runs in Claude Code: every session but a standing member's in another harness.

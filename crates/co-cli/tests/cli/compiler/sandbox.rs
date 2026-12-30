@@ -18,15 +18,6 @@ use super::*;
 /// A run of the queue sets it, and `xcrun` then starts `xcodebuild` for each question: seconds in place of a hundredth of
 /// one, and more beside other builds. The daemon has none.
 const NO_CACHE: &str = "xcrun_nocache";
-/// The clippy that compiles in these tests: the one that they are built with, else what `cargo build --release` makes in its
-/// folder.
-pub(crate) const TESTED: &str = match option_env!("TESTED_CLIPPY") {
-    Some(named) => named,
-    None => concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../clippy/1.101.0/target/release/co-clippy"
-    ),
-};
 
 /// A repository whose build never ends, in the way that a daemon has it built.
 struct Endless {
@@ -138,7 +129,7 @@ fn what_a_dead_daemon_s_build_left_running_is_ended_first() -> Outcome {
         &repo,
         Place::Main,
         &endless.clone,
-        (&endless.commit, &USUAL),
+        ToRead::of(&endless.commit, &USUAL),
     );
     assert_eq!(
         made.expect_err("no commit"),
@@ -214,7 +205,7 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
         &"acme/station".parse()?,
         Place::Main,
         &clone,
-        (&commit, &USUAL),
+        ToRead::of(&commit, &USUAL),
     )?;
     assert_eq!(index.commit(), &commit);
     let made = world.path().canonicalize()?.join("made");
@@ -281,14 +272,14 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         ..compiler(world.path(), &[])?
     };
     let repo = "acme/station".parse()?;
-    let index = compiler.index(&repo, Place::Main, &clone, (&good, &USUAL))?;
+    let index = compiler.index(&repo, Place::Main, &clone, ToRead::of(&good, &USUAL))?;
     assert_eq!(index.commit(), &good);
     let written = String::from_utf8(index.written()?)?;
     assert!(written.contains("depart"), "{written}");
     let left = compiler.folder.join("acme/station/main");
     assert!(left.exists(), "the next build goes on from this one");
     let lacks = |place: Place| -> Result<String, Box<dyn Error>> {
-        let index = compiler.index(&repo, place, &clone, (&bad, &USUAL))?;
+        let index = compiler.index(&repo, place, &clone, ToRead::of(&bad, &USUAL))?;
         let index = String::from_utf8(index.written()?)?;
         let why = index.split_once(r#""The code of the top folder was not read":""#);
         let (_, why) = why.ok_or("it compiled")?;
@@ -349,7 +340,7 @@ fn another_version_compiles_nothing_again_and_another_clippy_all() -> Outcome {
             &"acme/station".parse()?,
             Place::Main,
             &clone,
-            (&commit, &USUAL),
+            ToRead::of(&commit, &USUAL),
         )?;
         let mut left = BTreeMap::new();
         let mut folders = vec![compiler.folder.join("acme/station/main/target")];

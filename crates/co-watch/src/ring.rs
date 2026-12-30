@@ -1,5 +1,6 @@
-//! The ringer, `co msg ring`: it rings each member that has daemon messages it was not yet rung for, and resumes a
-//! down member's session headless through a [`Waker`], in the Claude conversation it keeps as that member's last.
+//! The ringer: it rings each member that has messages it was not yet rung for, and resumes a down member's session headless
+//! through a [`Waker`], in the Claude conversation it keeps as that member's last. A member's chat whose process ended is
+//! first called through a chat that runs ([`calls`]).
 
 use std::{
     cell::OnceCell,
@@ -9,6 +10,10 @@ use std::{
     },
     io,
     ops::Not,
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
     path::{
         Path,
         PathBuf,
@@ -32,18 +37,22 @@ use co_core::{
     SessionsError,
     Whole as _,
     company::OWNER,
-    daemon::Daemon,
 };
 use co_messages::{
-    envelope::{
-        Due,
-        DueSet,
-        MessageId,
-        Overdue,
-        Prompting,
-        UnheardAsk,
-    },
+    envelope::MessageId,
     messages::Ring,
+    msg::{
+        due::{
+            Due,
+            DueSet,
+            Overdue,
+            Prompting,
+        },
+        notices::{
+            TellsWakes,
+            UnheardOf,
+        },
+    },
 };
 use co_session::{
     session::SessionId,
@@ -64,6 +73,13 @@ use crate::state::{
     StateFile,
 };
 
+use calls::{
+    Called,
+    Down,
+    Passer,
+};
+
+pub mod calls;
 mod notices;
 
 /// How long a member whose wake failed waits before the next one, so a failure that repeats is not retried every tick.
@@ -109,10 +125,15 @@ pub trait Staffed {
         session: &CompanySession,
         last: Option<&SessionId>,
     ) -> Option<SessionId>;
+    /// The folder that `session`'s chat runs in, where the daemon laid a conversation there, which may name another member's;
+    /// none where it did not, or the folder is gone.
+    fn folder(&self, session: &CompanySession) -> Option<PathBuf>;
     /// Whether `session` is a standing member that nobody put to rest: a notice wakes no other.
     fn takes_work(&self, session: &CompanySession) -> bool;
-    /// Whether `session`'s member begins an empty conversation before anything new.
-    fn begins_empty(&self, session: &CompanySession) -> bool;
+    /// Whether the daemon exchanges the conversation of `session`'s chat right now: the message that starts the chat again comes
+    /// once the next one lies there. A wake before that would keep the chat in the one that it leaves, or begin an empty one in
+    /// the place of the next.
+    fn is_exchanging(&self, session: &CompanySession) -> bool;
     /// Whether the owner's hold stands; none when the roster did not read, which the ringer takes for neither.
     fn held(&self) -> Option<bool>;
 }
@@ -172,12 +193,23 @@ pub struct Ringer {
     waker: Arc<dyn Waker>,
     doorbell: Arc<dyn Ring + Send + Sync>,
     clock: Arc<dyn Clock + Send + Sync>,
-    daemon: Arc<dyn Daemon + Send + Sync>,
+    notices: Arc<dyn TellsWakes>,
     kept: Mutex<Kept>,
 }
 
+/// Why a tick did not run to its end.
+#[derive(Debug, thiserror::Error)]
+pub enum TickError {
+    /// Its state did not save.
+    #[error(transparent)]
+    State(#[from] StateError),
+    /// The log says where.
+    #[error("the tick panicked")]
+    Panicked,
+}
+
 /// The ringer's state, saved, and what it keeps for this run alone.
-struct Kept {
+pub(crate) struct Kept {
     file: StateFile<RingState>,
     state: RingState,
     /// When each member's last wake failed.
@@ -265,6 +297,19 @@ pub struct RingState {
     /// wake of the member read no more.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub large: BTreeMap<CompanySession, u64>,
+    /// By member's session, the Claude conversation its chat in the app last ran, which the app starts it in again. A
+    /// headless wake that went on in another leaves it as it is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chats: BTreeMap<CompanySession, SessionId>,
+    /// By member's session, the calls of its chat since that last ran.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub called: BTreeMap<CompanySession, Called>,
+    /// By member's session, its chat that has no process.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub down: BTreeMap<CompanySession, Down>,
+    /// The processes that run through which the last call started nothing.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub lost: BTreeSet<Passer>,
 }
 
 /// A wake not ended yet, as the ringer claimed it, and once its claude started, that process.
@@ -447,16 +492,31 @@ impl RingState {
             .ok()
     }
 
+    /// Forgets that `member`'s chat was down, and its calls, as it runs: what the last one went through passes calls on.
+    fn came_up(&mut self, member: &CompanySession) {
+        self.down.remove(member);
+        let called = self.called.remove(member);
+        if let Some(by) = called.and_then(|called| called.by) {
+            self.lost.remove(&by);
+        }
+    }
+
     /// Notes each Claude member's conversation its newest live record in `records` names, `alive` telling which
-    /// records live and `claude` which sessions are Claude members.
+    /// records live and `claude` which sessions are Claude members. Where no wake runs it, its chat does: that is
+    /// noted too, and the calls of the chat are forgotten. Every other chat is down, since `now` where it was not before.
     fn note(
         &mut self,
         records: &Sessions,
+        now: Timestamp,
         alive: impl Fn(&SessionRecord) -> bool,
         claude: impl Fn(&CompanySession) -> bool,
     ) {
         let mut newest: BTreeMap<CompanySession, &SessionRecord> = BTreeMap::new();
-        for record in records.0.iter().filter(|record| alive(record)) {
+        let live: Vec<&SessionRecord> =
+            records.0.iter().filter(|record| alive(record)).collect();
+        self.lost
+            .retain(|by| live.iter().any(|record| record.pid == Some(by.pid)));
+        for record in live {
             let Some(member) = record.session().and_then(|session| session.parse().ok())
             else {
                 continue;
@@ -468,12 +528,26 @@ impl RingState {
                 newest.insert(member, record);
             }
         }
+        let mut up = BTreeSet::new();
         for (member, record) in newest {
-            if let Some(conversation) =
-                record.session_id.as_deref().and_then(|id| id.parse().ok())
+            if let Some(conversation) = record
+                .session_id
+                .as_deref()
+                .and_then(|id| id.parse::<SessionId>().ok())
             {
+                let chat = record.host_session_id.as_deref() == Some(member.as_str());
+                if chat && !self.wakes.contains_key(&member) {
+                    self.chats.insert(member.clone(), conversation.clone());
+                    self.came_up(&member);
+                    up.insert(member.clone());
+                }
                 self.resumed.insert(member, conversation);
             }
+        }
+        for member in self.chats.keys().filter(|member| !up.contains(*member)) {
+            self.down
+                .entry(member.clone())
+                .or_insert_with(|| Down::since(now));
         }
     }
 
@@ -510,8 +584,8 @@ pub struct Ports {
     pub doorbell: Arc<dyn Ring + Send + Sync>,
     /// Now.
     pub clock: Arc<dyn Clock + Send + Sync>,
-    /// The daemon, which posts the ringer's notices.
-    pub daemon: Arc<dyn Daemon + Send + Sync>,
+    /// Who is told what the ringer sees.
+    pub notices: Arc<dyn TellsWakes>,
 }
 
 /// How a wake whose claude a ringer killed past [`WAKE_LIMIT`] ended.
@@ -535,6 +609,8 @@ struct Found {
     /// Whether it is for overdue notices alone.
     late: bool,
     oldest: MessageId,
+    /// Whether its member's chat, once called, goes on in the wake's conversation.
+    chat: bool,
     wake: Wake,
 }
 
@@ -587,7 +663,7 @@ impl Ringer {
             waker: ports.waker,
             doorbell: ports.doorbell,
             clock: ports.clock,
-            daemon: ports.daemon,
+            notices: ports.notices,
             kept: Mutex::new(Kept {
                 file,
                 state,
@@ -602,18 +678,49 @@ impl Ringer {
         })
     }
 
-    /// One tick over `due`, the daemon's last `msg.due` answer, none when it gave none. It first ends the record of
+    /// What comes before anybody is served: under the owner's hold each wake that an earlier ringer left is asked to end, and one
+    /// that runs past [`WAKE_LIMIT`] is killed. It tells nobody: the first tick does, and ends the records of those that are gone.
+    pub fn begin(&self) -> Result<(), StateError> {
+        self.stop_left(&mut self.kept());
+        match self.staff.read().held() {
+            Some(true) => self.end_wakes(),
+            Some(false) | None => Ok(()),
+        }
+    }
+
+    /// Whether a wake of `member` is claimed or runs. A tick that claims one meanwhile is waited for: who wrote down before
+    /// that the chat is exchanged knows by the answer that no wake comes any more.
+    pub fn wakes(&self, member: &str) -> bool {
+        let kept = self.kept();
+        kept.state.wakes.keys().any(|one| one.as_str() == member)
+    }
+
+    /// One tick over `due`, the last answer on what is due, none when there was none. It first ends the record of
     /// each wake an earlier ringer left whose claude no longer runs. Under the owner's hold it then ends the wakes that
     /// run and does nothing else. With no roster read it does nothing else either, so it neither wakes a member a hold
     /// may cover nor ends a wake no hold covers, and with no session records read it wakes no member whose session may
     /// run. Otherwise it rings each due member's live session or launcher for the
     /// messages it was not yet rung for, and claims a wake for each down Claude member with messages it was not yet
-    /// woken for, while fewer than [`WAKES_AT_ONCE`] run. An overdue notice wakes a down member that takes work, and
+    /// woken for, while fewer than [`WAKES_AT_ONCE`] run. One whose chat goes on in the wake's conversation is called
+    /// in place of the wake, as long as a call can start it. An overdue notice wakes a down member that takes work, and
     /// rings no live session. A live session that sits idle on what it was rung for is rung a second time, and then the
     /// messages' senders are told; one idle after a turn its plan's limit ended is told to go on once the plan answers.
     /// Both wait [`IDLE_LIMIT`], which the loop's minute tick finds past. It reads the staff once, and the cuts once a
-    /// member it would wake is down, however many members are due.
-    pub fn tick(&self, due: Option<&DueSet>) -> Result<Tick, StateError> {
+    /// member it would wake is down, however many members are due. One that panics leaves the state as it was saved last, so
+    /// the next one claims anew what it had claimed.
+    pub fn tick(&self, due: Option<&DueSet>) -> Result<Tick, TickError> {
+        let ticked = panic::catch_unwind(AssertUnwindSafe(|| self.ticks(due)));
+        match ticked {
+            Ok(tick) => Ok(tick?),
+            Err(_) => {
+                let mut kept = self.kept();
+                kept.state = kept.file.state().clone();
+                Err(TickError::Panicked)
+            }
+        }
+    }
+
+    fn ticks(&self, due: Option<&DueSet>) -> Result<Tick, StateError> {
         self.kept().ticked = Some(self.clock.now());
         self.settle();
         let staff = self.staff.read();
@@ -643,9 +750,11 @@ impl Ringer {
         let serves = std::mem::take(&mut kept.serves);
         kept.state.note(
             &records,
+            self.clock.now(),
             |record| self.processes.alive(record),
             |member| staff.is_member(member) && staff.is_claude(member),
         );
+        self.expire_calls(&mut kept);
         for Owed {
             name,
             session,
@@ -703,6 +812,9 @@ impl Ringer {
                 self.ring(&mut kept, &mut tick, call);
                 continue;
             }
+            if staff.is_exchanging(&member) {
+                continue;
+            }
             let woken: BTreeSet<MessageId> = kept
                 .state
                 .woken
@@ -715,7 +827,9 @@ impl Ringer {
             let fresh: Vec<MessageId> =
                 wakes.into_iter().filter(|id| !woken.contains(id)).collect();
             let failed = kept.failed.get(&member);
+            let called = kept.state.called.get(&member);
             if fresh.is_empty()
+                || called.is_some_and(|called| called.waits(self.clock.now()))
                 || cuts.get_or_init(|| self.processes.cuts()).cut(&member)
                 || failed.is_some_and(|at| self.clock.now().duration_since(*at) < RETRY)
             {
@@ -727,9 +841,10 @@ impl Ringer {
             };
             // A conversation that ended before its first turn has no transcript to resume.
             let begun = self.processes.folder(&claude);
-            let empty = begun.is_none() || staff.begins_empty(&member);
+            let empty = begun.is_none();
             let left = last.as_ref().filter(|last| **last != claude);
-            let Some(cwd) = begun.or_else(|| self.processes.folder(left?)) else {
+            let named = || begun.or_else(|| self.processes.folder(left?));
+            let Some(cwd) = staff.folder(&member).or_else(named) else {
                 kept.strand(&mut tick, name, "its conversation has no folder");
                 continue;
             };
@@ -737,6 +852,7 @@ impl Ringer {
             found.push(Found {
                 late: !fresh.iter().any(|id| ids.contains(id)),
                 oldest: fresh[0],
+                chat: !empty && kept.state.chats.get(&member) == Some(&claude),
                 wake: Wake {
                     member,
                     claude,
@@ -747,10 +863,16 @@ impl Ringer {
             });
         }
         found.sort_by_key(|f| (f.late, f.oldest));
-        for Found { wake, .. } in found {
-            if kept.state.wakes.len() >= WAKES_AT_ONCE {
+        for Found { wake, chat, .. } in found {
+            let now = self.clock.now();
+            let starting = kept.state.called.values().filter(|one| one.waits(now));
+            if kept.state.wakes.len() + starting.count() >= WAKES_AT_ONCE {
                 break;
             }
+            if chat && self.call(&mut kept, &records, &*staff, &wake.member) {
+                continue;
+            }
+            kept.state.leaves(&wake);
             kept.state.wakes.insert(
                 wake.member.clone(),
                 Waking {
@@ -775,6 +897,7 @@ impl Ringer {
         } else {
             Vec::new()
         };
+        let uncalled = self.uncalled(&kept);
         if let Err(error) = kept.save() {
             for wake in &tick.wakes {
                 kept.forget(wake);
@@ -783,11 +906,22 @@ impl Ringer {
             return Err(error);
         }
         drop(kept);
-        for ask in unheard {
-            self.tell_senders(&ask);
-        }
-        for (member, since) in stopped {
-            self.go_on(&member, since);
+        let tells = || {
+            for ask in unheard {
+                self.tell_senders(&ask);
+            }
+            for (member, since) in stopped {
+                self.go_on(&member, since);
+            }
+            for chat in uncalled {
+                self.tell_uncalled(&chat);
+            }
+        };
+        // The wakes are claimed and saved: they start whatever becomes of a word to others.
+        if panic::catch_unwind(AssertUnwindSafe(tells)).is_err() {
+            tracing::error!(
+                "co_watch::ring: a notice panicked; a later tick tells what is left"
+            );
         }
         Ok(tick)
     }
@@ -801,7 +935,7 @@ impl Ringer {
         tick: &mut Tick,
         member: &CompanySession,
         ids: &[MessageId],
-    ) -> Option<UnheardAsk> {
+    ) -> Option<UnheardOf> {
         let now = self.clock.now();
         let rung = kept.state.rung.get_mut(member)?;
         let untold = |id: &&MessageId| rung.ids.contains(id) && !rung.told.contains(id);
@@ -824,7 +958,7 @@ impl Ringer {
                 }
                 None
             }
-            Step::Again => Some(UnheardAsk {
+            Step::Again => Some(UnheardOf {
                 member: member.clone(),
                 ids: waiting,
             }),
@@ -930,7 +1064,8 @@ impl Ringer {
         saved.map(|_| ran)
     }
 
-    /// The next time a timed rule changes what a tick does: a failed wake's retry, a running wake's time limit, the
+    /// The next time a timed rule changes what a tick does: a failed wake's retry, a running wake's time limit, the end
+    /// of a called chat's time to start, the
     /// kill of a wake the owner's hold asked to end. One that came since the last tick began is due now; one before it
     /// was answered by that tick. None while no such time is left.
     pub fn next(&self) -> Option<Timestamp> {
@@ -948,7 +1083,11 @@ impl Ringer {
                     .checked_add(HOLD_GRACE)
                     .ok()
             });
-            (kept.ticked, retries.chain(limits).chain(kills).collect())
+            let calls = kept.state.called.values().filter_map(Called::over);
+            (
+                kept.ticked,
+                retries.chain(limits).chain(kills).chain(calls).collect(),
+            )
         };
         timed
             .into_iter()
@@ -1247,6 +1386,15 @@ impl Kept {
         now: Timestamp,
     ) -> Ran {
         let held = self.held(&wake.member);
+        let is_elsewhere =
+            matches!(&ended, Ok(Some(continued)) if *continued != wake.claude);
+        // However it ended, the history that the chat opens may lie there again. The chat is called only where it does.
+        if wake.empty
+            && !is_elsewhere
+            && self.state.chats.get(&wake.member) == Some(&wake.claude)
+        {
+            self.state.called.remove(&wake.member);
+        }
         let ran = match ended {
             Ok(continued) => {
                 self.failed.remove(&wake.member);

@@ -15,6 +15,7 @@ use co_core::{
 };
 use co_store::{
     Label,
+    order::Subtask,
     roster::Member,
     task::Tasks as _,
 };
@@ -28,7 +29,10 @@ use serde::{
 };
 
 use crate::{
-    at_rest::Moves,
+    at_rest::{
+        GoesBack,
+        Moves,
+    },
     at_work::{
         AtRest,
         SENT_BACK,
@@ -134,6 +138,8 @@ pub struct NextPiece {
     pub decided: WholeTask,
     /// Why its member is free.
     pub rest: AtRest,
+    /// The row, where its member has it already and its chat runs another conversation than the row's own.
+    pub elsewhere: Option<Subtask>,
 }
 
 impl NextPiece {
@@ -157,6 +163,7 @@ impl fmt::Display for NextPiece {
             free,
             decided,
             rest,
+            elsewhere,
         } = self;
         let FreeRow { task, row, .. } = free;
         write!(f, "{rest}\nYour next piece, which nothing holds: ")?;
@@ -168,9 +175,13 @@ impl fmt::Display for NextPiece {
             None => write!(f, "{free}")?,
         }
         write!(f, "\n{decided}")?;
+        let go_on = elsewhere.as_ref().map_or_else(
+            || "Go on with it now".to_owned(),
+            |row| GoesBack(row).to_string(),
+        );
         write!(
             f,
-            "Go on with it now. If it can't start, tell your team lead what it waits for and end the turn: it is not \
+            "{go_on}. If it can't start, tell your team lead what it waits for and end the turn: it is not \
              named again today. {SENT_BACK}"
         )
     }
@@ -252,8 +263,7 @@ impl Board<'_> {
 
 impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
-    /// it. Only for a member the company names next pieces to, none under the owner's hold, and
-    /// none before a fresh conversation that the company asks of it: its own rows that it can start and that
+    /// it. Only for a member the company names next pieces to, and none under the owner's hold: its own rows that it can start and that
     /// `co take` does not refuse it, else those that `co take` gives it, but for one it gave back, the free ones before
     /// those that name another member; of each, in the one order that rows are offered in. A free one is left out while as
     /// many others as the settings let hear at a time heard of it in the last [`OFFERED`].
@@ -281,12 +291,6 @@ impl Company<'_> {
         let board = self.board(&roster)?;
         let stands = board.now(member);
         if stands.put_to_rest.is_some() {
-            return Ok(None);
-        }
-        if !self
-            .awaiting_fresh(&roster, Some(&member.session))?
-            .is_empty()
-        {
             return Ok(None);
         }
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
@@ -343,12 +347,15 @@ impl Company<'_> {
         let Some(free) = next else {
             return Ok(None);
         };
+        let taken = free.row.taker().map(|_| free.subtask()).transpose()?;
+        let elsewhere = self.elsewhere((member, &roster), taken)?.into_keys().next();
         let task = self.store.shared(&free.task)?;
         let decided = self.decided_for_all(&task);
         Ok(Some(NextPiece {
             free,
             decided,
             rest,
+            elsewhere,
         }))
     }
 

@@ -17,6 +17,8 @@ bench = false
 [dependencies]
 # base64: the bytes of a file that a session is given, and that go from one program of ours to the other.
 base64.workspace = true
+# co-command: a call of curl, which counts the tokens of a file at the API.
+co-command.workspace = true
 co-core.workspace = true
 co-github.workspace = true
 # co-ledger: the owner's decisions, which a note is held against.
@@ -24,6 +26,8 @@ co-ledger.workspace = true
 co-store.workspace = true
 # co-usage: a reading's tokens and dollars, as `co usage` counts a session's jobs.
 co-usage.workspace = true
+# flate2: the packed objects of a PDF, among which its pages stand.
+flate2.workspace = true
 # indexmap: the programs are named in the order of their file.
 indexmap.workspace = true
 # jiff: the day a list is of.

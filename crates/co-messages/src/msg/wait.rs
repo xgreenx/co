@@ -66,9 +66,10 @@ pub trait Hearing: Send + Sync {
 /// One look's view of the company, read once: each question the look asks is answered from that read, so a look
 /// judges all its messages against one state of the company.
 pub trait Heard {
-    /// Whether `sent` reaches its recipients now: every message, or while the owner's hold stands only the managers'
-    /// and the watcher's word of the hold.
-    fn heard(&self, sent: &Sent) -> bool;
+    /// Whether `sent` reaches `member` now: every message, or while the owner's hold stands only the managers'
+    /// and the watcher's word of the hold. A chat that holds a lent conversation hears what that is asked, and nothing of its
+    /// member's own.
+    fn heard(&self, member: &CompanySession, sent: &Sent) -> bool;
 
     /// How long `member` stays quiet after a message before a wait wakes it: the longest of its roles' windows.
     fn quiet(&self, member: &CompanySession) -> Duration;
@@ -82,9 +83,13 @@ pub trait Heard {
     /// Whether a watcher's wake of `member`'s session runs now, which has its messages, or cannot be told.
     fn in_wake(&self, member: &CompanySession) -> bool;
 
-    /// Whether something keeps `member` from its mail now: a watcher's wake of its session, or a person's stop of it.
+    /// Whether `member` sleeps: it was put to rest, has no open request and owes no answer.
+    fn asleep(&self, member: &CompanySession) -> bool;
+
+    /// Whether something keeps `member` from its mail now: its sleep, a watcher's wake of its session, or a person's stop
+    /// of it.
     fn kept(&self, member: &CompanySession) -> bool {
-        self.in_wake(member) || self.stopped(member)
+        self.asleep(member) || self.in_wake(member) || self.stopped(member)
     }
 }
 
@@ -125,8 +130,8 @@ impl Wait {
     }
 
     /// One look at the asking member's unread messages at `now`: the heard ones, once one that prompts is past the
-    /// member's quiet window and [`GRACE`], or at once when `all` are due, while neither a stop nor a wake keeps the
-    /// member. A notice that rides never ends a wait alone, and rides with one that does: while no message that prompts
+    /// member's quiet window and [`GRACE`], or at once when `all` are due, while neither its sleep, a stop nor a wake keeps
+    /// the member. A notice that rides never ends a wait alone, and rides with one that does: while no message that prompts
     /// is unread, nothing of the company is read.
     fn look(
         &self,
@@ -142,7 +147,7 @@ impl Wait {
         let company = self.hearing.look();
         let heard: Vec<Sent> = unread
             .into_iter()
-            .filter(|sent| company.heard(sent))
+            .filter(|sent| company.heard(member, sent))
             .collect();
         let window = Window {
             quiet: company.quiet(member),

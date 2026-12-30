@@ -20,11 +20,15 @@ use std::{
     },
     process::ExitCode,
     str::FromStr,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use clap::Args;
 use co_core::{
+    GitDir,
     Home,
     HookRoom,
     Lenient,
@@ -44,11 +48,17 @@ use co_messages::{
         PostRoute,
         Posted,
     },
+    messages::Prompt,
     msg::{
         shown::Shown,
         stamps::PATIENCE,
     },
+    queue::{
+        Item,
+        OpenRoute,
+    },
 };
+use co_review::own_piece::GoesOn;
 use co_sys::{
     OwnFolder as _,
     PlainFile as _,
@@ -58,15 +68,28 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use thiserror::Error;
 
 use crate::{
     Company,
     Context,
     cmd::{
+        company::brief::Named,
         hook::{
+            After,
+            Behind,
+            Block,
+            StopHook,
             call::ToolCall,
             lines::Lines,
+            long::{
+                Answered,
+                Long,
+            },
             longrun::{
                 Ended,
                 LongRuns,
@@ -77,16 +100,29 @@ use crate::{
                 Showable,
             },
             refused::Gained,
+            seen::{
+                Seen,
+                SeenPart,
+            },
             settings::SETTINGS,
         },
         msg::Desk,
+        staff::manager::{
+            Fitted,
+            Section,
+        },
     },
 };
 
 /// How long the ask of the daemon waits: a tool's result waits on it.
 const DEADLINE: Duration = Duration::from_secs(2);
+/// How long the questions behind a turn's last act take at most, all together: Claude Code ends the hook after 10 s, and what
+/// the daemon named by then would reach nobody.
+const LAST_ACT: Duration = Duration::from_secs(6);
 /// The folder in the home's cache of one file per Claude conversation: how the daemon's message log stood at its last ask.
 const CURSORS: &str = "co/post";
+/// What the mark of a clone begins with whose piece was looked at.
+const PIECE: &str = "piece.of.";
 /// What separates the parts of one hook's text.
 pub(crate) const GAP: &str = "\n\n";
 
@@ -123,6 +159,29 @@ impl HookAdditions<'_> {
         ));
     }
 
+    /// Adds the line that names `co code` where `call`, from a shell in `cwd`, searches for a name that it prints, within the room
+    /// left after `added`.
+    pub(crate) fn add_code(
+        &self,
+        call: Option<&ToolCall>,
+        cwd: Option<&str>,
+        added: &mut Vec<String>,
+    ) {
+        let mut room = HookRoom::hook();
+        room.take(&added.join(GAP));
+        let lines = Lines::of(self.home);
+        let line = call.and_then(|call| {
+            let fits = |line: &str| room.take(&format!("{GAP}{line}"));
+            lines.names_code(
+                self.company,
+                self.conversation,
+                (call, cwd),
+                (self.home, fits),
+            )
+        });
+        added.extend(line);
+    }
+
     /// Adds the questions of `runs` for `ended`, returning the room still free after them.
     pub(crate) fn add_questions(
         &self,
@@ -141,6 +200,47 @@ impl HookAdditions<'_> {
         room
     }
 
+    /// Adds, once for each branch of a clone, that the file which `call` wrote is of another piece than the chat works on, within
+    /// the room left after `added`. What the daemon did not answer or could not tell yet, as of a branch
+    /// without an open request, or what found no room, is asked again at the next one.
+    pub(crate) fn add_piece(&self, call: &ToolCall, added: &mut Vec<String>) {
+        let clone = call.written().and_then(Path::parent).and_then(GitDir::of);
+        let Some(clone) = clone else {
+            return;
+        };
+        let head = fs::read_to_string(clone.own().join("HEAD")).unwrap_or_default();
+        let Some(branch) = head.trim_end().strip_prefix("ref: refs/heads/") else {
+            return;
+        };
+        // One name on the disk, short enough for it.
+        let place = format!("{}\n{branch}", clone.checkout().display());
+        let mark = format!("{PIECE}{}", hex::encode(Sha256::digest(place)));
+        let lines = Lines::of(self.home);
+        if lines.is_marked(self.conversation, &mark) {
+            return;
+        }
+        let line = match self.company.edits_strange((&clone, branch), DEADLINE) {
+            Ok(GoesOn::Unknown) => return,
+            Ok(whose) => whose.elsewhere(),
+            Err(error) => {
+                tracing::debug!(%error, "whether an edit is of the piece that the chat works on is not known");
+                return;
+            }
+        };
+        let mut room = HookRoom::hook();
+        room.take(&added.join(GAP));
+        if line
+            .as_ref()
+            .is_some_and(|line| !room.take(&format!("{GAP}{line}")))
+        {
+            return;
+        }
+        added.extend(line);
+        if let Err(error) = lines.mark(self.conversation, &mark) {
+            tracing::warn!(%error, "co hook post: the look at a clone's piece is not marked");
+        }
+    }
+
     /// Adds a live note for `steps`, within the room left after `added`.
     pub(crate) fn add_note(&self, steps: &[Brought<'_>], added: &mut Vec<String>) {
         let mut room = HookRoom::hook();
@@ -153,6 +253,43 @@ impl HookAdditions<'_> {
             room,
         };
         added.extend(showable.note(steps));
+    }
+
+    /// Whether the turn ended since a call `began`: what is told behind it then, nobody reads.
+    pub(crate) fn is_over(&self, began: Option<Timestamp>) -> bool {
+        began.is_some_and(|began| {
+            Lines::of(self.home)
+                .ended_since(self.conversation, began)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "co hook: whether the turn ended is not known");
+                    false
+                })
+        })
+    }
+
+    /// Adds the messages `shown` with the line of the rule they fire, then how the requests stand that they or `prompt` name,
+    /// within `room`: the steps that the messages are.
+    pub(crate) fn add_messages(
+        &self,
+        shown: &Shown,
+        prompt: Option<&str>,
+        mut room: HookRoom,
+        added: &mut Vec<String>,
+    ) -> Vec<Brought<'static>> {
+        if !shown.is_empty() {
+            let lines = Lines::of(self.home);
+            let messages = lines.messages(self.conversation, shown);
+            room.take(&format!("{messages}{GAP}"));
+            let heard =
+                lines.heard(self.company.build(), self.conversation, &messages, room);
+            room.take(&format!("{}{GAP}", heard.as_deref().unwrap_or_default()));
+            added.push(messages);
+            added.extend(heard);
+        }
+        let texts = || shown.whole.iter().map(|one| &*one.message.text);
+        let named = Named::of(prompt.into_iter().chain(texts()));
+        added.extend(self.stand(&named, room));
+        texts().map(Brought::message).collect()
     }
 }
 
@@ -219,6 +356,12 @@ impl PostInput {
         self.tool_use_id.as_ref()
     }
 
+    /// When the call began, as far as its hook can tell at `now`; none where Claude Code does not say how long it took.
+    pub(crate) fn began(&self, now: Timestamp) -> Option<Timestamp> {
+        let took = Duration::from_millis(self.duration_ms?);
+        now.checked_sub(took).ok()
+    }
+
     /// The step the input is, `call` the tool call it holds: that call, or the prompt.
     pub(crate) fn step<'c>(&'c self, call: Option<&'c ToolCall>) -> Option<Brought<'c>> {
         match (call, self.prompt.as_deref()) {
@@ -269,13 +412,16 @@ impl FromStr for Conversation {
     }
 }
 
-/// How the daemon's message log and the decisions log stood at a conversation's last ask, and which settings its session
-/// ran with: a call that finds all three so asks nothing, but where the main checkout has other settings.
+/// How the daemon's message log, the decisions log and the staff log stood at a conversation's last ask, and which settings
+/// its session ran with: a call that finds all of them so asks nothing, but where the main checkout has other settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Cursor {
     messages: Stand,
     /// None while there was no decision.
     decisions: Option<Stand>,
+    /// None where the daemon named none.
+    #[serde(default)]
+    staff: Option<Stand>,
     /// The stamp of the settings its session ran with; none where they had none.
     #[serde(default)]
     settings: Option<SettingsStamp>,
@@ -327,9 +473,13 @@ impl Cursor {
     /// The logs `posted` names, as far as the daemon read them for its answer to `asked` at `now`.
     fn read(posted: &Posted, asked: &PostAsk, now: Timestamp) -> io::Result<Cursor> {
         let decisions = posted.decisions.as_ref();
+        let staff = posted.staff.as_ref();
         Ok(Cursor {
             messages: Stand::read(&posted.log, posted.end)?,
             decisions: decisions
+                .map(|log| Stand::read(&log.file, log.end))
+                .transpose()?,
+            staff: staff
                 .map(|log| Stand::read(&log.file, log.end))
                 .transpose()?,
             settings: asked.settings.clone(),
@@ -345,11 +495,12 @@ impl Cursor {
         serde_json::from_slice(&text).ok()
     }
 
-    /// Whether both logs stand as they stood, and the session runs with the settings of its last ask.
+    /// Whether the logs stand as they stood, and the session runs with the settings of its last ask.
     fn holds(&self, asked: &PostAsk) -> bool {
         self.settings == asked.settings
             && self.messages.holds()
             && self.decisions.as_ref().is_none_or(Stand::holds)
+            && self.staff.as_ref().is_none_or(Stand::holds)
     }
 
     /// Whether the settings have to be compared again at `now`.
@@ -369,7 +520,7 @@ impl Cursor {
     /// Says that no cursor stands at `path`: the next call asks again.
     fn unsaved(path: &Path, error: &io::Error) {
         let path = path.display();
-        writeln!(io::stderr(), "co hook post: the cursor {path}: {error}").ok();
+        writeln!(io::stderr(), "co hook: the cursor {path}: {error}").ok();
     }
 }
 
@@ -424,6 +575,12 @@ pub enum Skipped {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Output {
+    /// `false` where the turn ends with this call; Claude Code runs no Stop hook then.
+    #[serde(rename = "continue", skip_serializing_if = "Option::is_none")]
+    goes_on: Option<bool>,
+    /// What the person reads of that end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_reason: Option<&'static str>,
     hook_specific_output: Added,
 }
 
@@ -431,11 +588,39 @@ impl Output {
     /// `text` for the prompt or the tool call the hook event `event` reports.
     pub(crate) fn of(event: Event, text: String) -> Output {
         Output {
+            goes_on: None,
+            stop_reason: None,
             hook_specific_output: Added {
                 hook_event_name: event,
-                additional_context: text,
+                additional_context: Some(text).filter(|text| !text.is_empty()),
+                updated_tool_output: None,
             },
         }
+    }
+
+    /// The same, where the conversation reads `answered` in place of what the tool answered.
+    fn with(mut self, answered: Option<Answered>) -> Output {
+        self.hook_specific_output.updated_tool_output = answered;
+        self
+    }
+
+    /// The same, where `ends` says that the turn ends with this call.
+    fn ending(mut self, ends: bool) -> Output {
+        self.goes_on = ends.then_some(false);
+        self.stop_reason = ends.then_some("The turn ends with its last act.");
+        self
+    }
+
+    /// Whether it says nothing.
+    fn is_empty(&self) -> bool {
+        let Added {
+            additional_context,
+            updated_tool_output,
+            ..
+        } = &self.hook_specific_output;
+        self.goes_on.is_none()
+            && additional_context.is_none()
+            && updated_tool_output.is_none()
     }
 
     /// Prints it as the hook's answer.
@@ -451,7 +636,10 @@ impl Output {
 #[serde(rename_all = "camelCase")]
 struct Added {
     hook_event_name: Event,
-    additional_context: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    additional_context: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updated_tool_output: Option<Answered>,
 }
 
 impl PostHook {
@@ -473,14 +661,25 @@ impl PostHook {
 
     /// Prints what to add to the prompt or tool result for the hook's input `text`: where the messages the call read
     /// are when its output went to a file, the line of the trigger rule it fires, the messages with the line of the rule
-    /// they fire, then the note the step needs; or nothing. A part that fails adds nothing, with one line on standard
+    /// they fire, then the note the step needs; or nothing. With them goes what the conversation reads in place of a long
+    /// output. A turn whose last act this call was ends with it, where nothing was added and `co hook stop` would let it end;
+    /// else what that would say is added. A part that fails adds nothing, with one line on standard
     /// error, so the hook never holds a prompt or a tool's result.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
         let mut added = Vec::new();
         let mut event = Event::default();
+        let mut ends = false;
         // The tool part reads apart from the input's routing fields, so a tool's own shape never holds the messages; a
         // call it does not fit fires no rule.
-        let call = serde_json::from_str::<ToolCall>(text).ok();
+        let mut call = serde_json::from_str::<ToolCall>(text).ok();
+        // As where Claude Code writes an output to a file, what follows reads it there.
+        let answered = Long::of(text).map(|Long { answered, file }| {
+            let answer = call.as_mut().and_then(|call| call.tool_response.as_mut());
+            if let Some(answer) = answer {
+                answer.persisted_output_path = Some(file.display().to_string());
+            }
+            answered
+        });
         let placed = serde_json::from_str::<PostInput>(text)
             .map_err(Skipped::Garbled)
             .and_then(|input| {
@@ -493,7 +692,22 @@ impl PostHook {
             });
         match placed {
             Ok(None) => {}
+            Ok(Some((_, input, _))) if self.is_stale(ctx, &input) => {
+                Block::of("Every message that this prompt names is read.".to_owned())
+                    .print(ctx)?;
+                return Ok(ExitCode::SUCCESS);
+            }
             Ok(Some((conversation, input, home))) => {
+                let seen = Seen::of(&home, &conversation);
+                for part in SeenPart::all(text) {
+                    if let Err(error) = seen.add(&part) {
+                        writeln!(
+                            io::stderr(),
+                            "co hook post: the part of a review is not noted, so it is printed again: {error}"
+                        )
+                        .ok();
+                    }
+                }
                 let lines = Lines::of(&home);
                 if let Some(call) = &call {
                     // A file that does not read is named with all.
@@ -523,42 +737,60 @@ impl PostHook {
                     call: input.call(),
                 };
                 additions.add_lines(&refused, call.as_ref(), &mut added);
-                let mut room = additions.add_questions(&runs, &ended, &mut added);
+                additions.add_code(call.as_ref(), input.cwd.as_deref(), &mut added);
+                if let Some(call) = &call {
+                    additions.add_piece(call, &mut added);
+                }
+                let room = additions.add_questions(&runs, &ended, &mut added);
                 let mut steps: Vec<Brought<'_>> =
                     input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
-                let requests = call.as_ref().map(ToolCall::requests).unwrap_or_default();
-                let asked = PostAsk {
+                let mut asked = PostAsk {
                     conversation: conversation.0.parse().ok(),
                     room,
-                    requests,
                     runs: call
                         .as_ref()
                         .map(|call| lines.started(&conversation, call))
                         .unwrap_or_default(),
                     settings: SettingsStamp::in_env(ctx.company.env()),
                 };
-                match self.post(ctx, &conversation, &home, &asked) {
-                    Ok(shown) => {
-                        steps.extend(
-                            shown
-                                .whole
-                                .iter()
-                                .map(|received| Brought::message(&received.message.text)),
-                        );
-                        if !shown.is_empty() {
-                            let messages = lines.messages(&conversation, &shown);
-                            room.take(&format!("{messages}{GAP}"));
-                            let heard = lines.heard(
-                                ctx.company.build(),
-                                &conversation,
-                                &messages,
-                                room,
-                            );
-                            added.push(messages);
-                            added.extend(heard);
-                        }
-                    }
+                let began = input.began(ctx.company.now());
+                let is_over = additions.is_over(began);
+                // Taken also where something was added: the note is of this call alone.
+                let went_through = began.is_some_and(|began| {
+                    call.as_ref().is_some_and(ToolCall::may_be_last)
+                        && lines.take_last(&conversation, began).unwrap_or_else(|error| {
+                            tracing::warn!(%error, "co hook post: whether the last act went through is not known");
+                            false
+                        })
+                });
+                let until = Instant::now() + LAST_ACT;
+                let due = match went_through {
+                    true => StopHook {}.due(ctx, text, until),
+                    false => None,
+                };
+                let behind = Behind {
+                    due: due.as_ref(),
+                    until,
+                };
+                let moves = behind.moves();
+                // The conversation that the chat moves to reads the messages.
+                let is_left = is_over || moves;
+                if is_left {
+                    asked.room = HookRoom::none();
+                }
+                // Whoever started a run is known from this call alone.
+                let posted = match is_left && asked.runs.is_empty() {
+                    true => Ok(Shown::default()),
+                    false => additions.post(&asked),
+                };
+                match posted {
+                    Ok(shown) => steps.extend(additions.add_messages(
+                        &shown,
+                        input.prompt.as_deref(),
+                        room,
+                        &mut added,
+                    )),
                     Err(skipped) => {
                         writeln!(
                             io::stderr(),
@@ -567,40 +799,122 @@ impl PostHook {
                         .ok();
                     }
                 }
-                additions.add_note(&steps, &mut added);
+                // What was added waits for a chat that moves until it comes back.
+                let is_said = call.as_ref().is_some_and(ToolCall::is_last);
+                if went_through && (moves || is_said && added.is_empty()) {
+                    match self.ends(ctx, (&lines, &conversation), (behind, text)) {
+                        Ok(After::Ends) => ends = true,
+                        Ok(After::GoesOn(reason)) => added.extend(reason),
+                        Err(why) => {
+                            writeln!(
+                                io::stderr(),
+                                "co hook post: {why}; the turn goes on"
+                            )
+                            .ok();
+                        }
+                    }
+                }
+                if !ends {
+                    additions.add_note(&steps, &mut added);
+                }
             }
             Err(skipped) => {
                 writeln!(io::stderr(), "co hook post: {skipped}; nothing is added").ok();
             }
         }
-        if !added.is_empty() {
-            Output::of(event, added.join(GAP)).print(ctx)?;
+        let output = Output::of(event, added.join(GAP))
+            .with(answered)
+            .ending(ends);
+        if !output.is_empty() {
+            output.print(ctx)?;
         }
         Ok(ExitCode::SUCCESS)
     }
 
-    /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,
-    /// since it begins the member's asks about them, and so does one that started a workflow's run, or whose session took
-    /// other settings over. One whose session kept its settings while the main checkout's changed asks every ten minutes,
-    /// so that the daemon hears it goes on with older ones. The cursor saves the lengths of both logs the daemon read for
-    /// its answer, so a line appended since moves a log past it and the next call asks again; so it does while the answer
-    /// says to, which saves no cursor.
-    fn post(
+    /// Whether `input` is a prompt of the mod's that waited behind a turn which read all that it names, and nothing else that
+    /// begins a turn came since. Where the daemon does not say, the prompt goes on.
+    fn is_stale(&self, ctx: &Context<'_>, input: &PostInput) -> bool {
+        let prompt = input.prompt.as_deref();
+        let named = prompt.map(Prompt::named_in).unwrap_or_default();
+        if input.hook_event_name != Event::UserPromptSubmit || named.is_empty() {
+            return false;
+        }
+        let open = Desk::of(ctx.company.env(), ctx.company.build())
+            .and_then(|desk| Ok(desk.daemon()?.restarting_within(Duration::ZERO)))
+            .map_err(Skipped::from)
+            .and_then(|daemon| {
+                ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Skipped::Unanswered)
+            });
+        match open {
+            Ok(open) => !open.iter().any(|item| match item {
+                Item::Unread { id, .. } => named.contains(id) || item.holds_a_turn(),
+                Item::Ask { id, .. } => named.contains(id),
+                Item::Learned { .. } => false,
+            }),
+            Err(error) => {
+                tracing::warn!(%error, "co hook prompt: whether the messages it names are read is not known");
+                false
+            }
+        }
+    }
+
+    /// What comes `behind` the last act of the turn whose hook input is `text`. From the first question on, a call beside the act
+    /// is told no message, so that none comes between the questions and the end.
+    fn ends(
         &self,
         ctx: &Context<'_>,
-        conversation: &Conversation,
-        home: &Home,
-        asked: &PostAsk,
-    ) -> Result<Shown, Skipped> {
-        let saved = home.cache(CURSORS).join(&conversation.0);
-        let now = ctx.company.now();
-        let quiet = asked.requests.is_empty() && asked.runs.is_empty();
+        (lines, conversation): (&Lines, &Conversation),
+        (behind, text): (Behind<'_>, &str),
+    ) -> Result<After, Refusal> {
+        lines.note_end(conversation, ctx.company.now())?;
+        let after = (StopHook {}).behind_last_act(ctx, text, behind);
+        if !matches!(after, Ok(After::Ends)) {
+            lines.end_no_turn(conversation)?;
+        }
+        after.map_err(Refusal::of)
+    }
+}
+
+impl HookAdditions<'_> {
+    /// How the requests `named` stand, as many as fit `room`; none where there is none, or the daemon keeps none of them. That
+    /// it does not answer, or that some do not fit, is logged.
+    fn stand(&self, named: &Named, mut room: HookRoom) -> Option<String> {
+        if named.is_empty() {
+            return None;
+        }
+        let ask = || -> Result<Section, Skipped> {
+            let desk = Desk::of(self.company.env(), self.company.build())?;
+            let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
+            named.stand(&daemon, DEADLINE).map_err(Skipped::Unanswered)
+        };
+        let section = ask()
+            .inspect_err(|why| {
+                tracing::warn!(%why, "co hook: how the requests stand is not told");
+            })
+            .ok()?;
+        room.take(GAP);
+        let Fitted { text, left_out } = section.fitted(room);
+        if left_out > 0 {
+            tracing::warn!(left_out, "co hook: how some requests stand does not fit");
+        }
+        (!text.is_empty()).then(|| text.trim_end().to_owned())
+    }
+
+    /// The messages `asked` for; none when nothing is new. A call that started a workflow's run asks the daemon even then,
+    /// and so does one whose session took other settings over. One whose session kept its settings while the main checkout's changed asks every ten minutes,
+    /// so that the daemon hears it goes on with older ones. The cursor saves the lengths of the logs the daemon read for
+    /// its answer, so a line appended since moves a log past it and the next call asks again; so it does while the answer
+    /// says to, which saves no cursor.
+    pub(crate) fn post(&self, asked: &PostAsk) -> Result<Shown, Skipped> {
+        let saved = self.home.cache(CURSORS).join(&self.conversation.0);
+        let now = self.company.now();
+        let quiet = asked.runs.is_empty();
         let cursor = quiet.then(|| Cursor::saved(&saved)).flatten();
         if let Some(cursor) = cursor.filter(|cursor| cursor.holds(asked)) {
             if !cursor.is_due(now) {
                 return Ok(Shown::default());
             }
-            let main = ctx.company.main_checkout().ok();
+            let main = self.company.main_checkout().ok();
             let stamp =
                 main.and_then(|main| SettingsStamp::in_file(&main.join(SETTINGS)));
             if stamp.is_none() || stamp == asked.settings {
@@ -609,7 +923,7 @@ impl PostHook {
                 return Ok(Shown::default());
             }
         }
-        let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
+        let desk = Desk::of(self.company.env(), self.company.build())?;
         let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
         let posted =
             ask::<PostRoute>(&daemon, asked, DEADLINE).map_err(Skipped::Unanswered)?;

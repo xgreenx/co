@@ -6,16 +6,22 @@ use crate::{
     Changed,
     Entry,
     Kind,
+    Named,
+    Namer,
     Place,
     Reaches,
     Step,
+    Upward,
     Way,
     change::Change,
     graph::{
         Graph,
         Names,
     },
-    index::Index,
+    index::{
+        How,
+        Index,
+    },
     texts::MOST_TEXT,
     traces::Traces,
 };
@@ -24,14 +30,19 @@ use co_core::{
     CommandRunner,
     Env,
     RunError,
+    Sha,
 };
 use std::{
     cmp::Reverse,
     collections::{
+        BTreeMap,
+        BTreeSet,
         BinaryHeap,
         HashMap,
         HashSet,
+        btree_map,
     },
+    path::Path,
     time::Duration,
 };
 
@@ -64,7 +75,7 @@ impl Index {
         Ok(Traces::of(&Above::of(&graph), asked.head.clone(), self))
     }
 
-    fn walk(&self, graph: &Graph<'_>) -> Reaches {
+    pub(crate) fn walk(&self, graph: &Graph<'_>) -> Reaches {
         let above = Above::of(graph);
         let nearest = above.nearest();
         let changed = graph.starts().map(|start| {
@@ -80,11 +91,15 @@ impl Index {
                 ways,
             }
         });
+        let (numbers, named): (Vec<u32>, Vec<Named>) = graph.named().unzip();
+        let mut types = TypesTold::of(graph, &named, &numbers);
         Reaches {
             index: self.commit.clone(),
             source: self.source,
             changed: changed.collect(),
-            named: graph.named().collect(),
+            named,
+            steps: above.steps(&mut types),
+            users: above.users(),
             gaps: graph.gaps(),
         }
     }
@@ -262,6 +277,109 @@ impl<'g, 'i> Above<'g, 'i> {
     }
 }
 
+/// The types that a text shows, each beside the first that names it.
+struct TypesTold<'g, 'i> {
+    graph: &'g Graph<'i>,
+    by: HashMap<u32, BTreeSet<u32>>,
+    told: HashSet<u32>,
+}
+
+impl<'g, 'i> TypesTold<'g, 'i> {
+    /// Those among `named`, whose `numbers` stand in the same order, are told.
+    fn of(graph: &'g Graph<'i>, named: &[Named], numbers: &[u32]) -> TypesTold<'g, 'i> {
+        let types = numbers.iter().zip(named).filter(|(_, one)| one.is_type);
+        TypesTold {
+            graph,
+            by: graph.types_by(),
+            told: types.map(|(number, _)| *number).collect(),
+        }
+    }
+
+    /// Those that `items` name and that were not told before.
+    fn of_items(&mut self, items: impl Iterator<Item = u32>) -> Vec<Named> {
+        let named = items.filter_map(|item| self.by.get(&item));
+        let named: BTreeSet<u32> = named.flatten().copied().collect();
+        let new = named.into_iter().filter(|number| self.told.insert(*number));
+        new.filter_map(|number| self.graph.beside(number)).collect()
+    }
+}
+
+impl Above<'_, '_> {
+    /// The functions above the changed ones, step by step, with the types that they name.
+    fn steps(&self, types: &mut TypesTold<'_, '_>) -> Vec<Upward> {
+        let is_code = |item: &u32| !self.graph.is_value(*item);
+        let mut nearer: Vec<u32> = self.graph.starts().filter(is_code).collect();
+        let mut met: HashSet<u32> = self.graph.starts().collect();
+        let mut steps = Vec::new();
+        loop {
+            let callers = self.over(&nearer, |names| names.how != How::Type);
+            let callers: BTreeMap<u32, Namer> = callers
+                .into_iter()
+                .filter(|(by, _)| met.insert(*by))
+                .collect();
+            if callers.is_empty() {
+                return steps;
+            }
+            nearer = callers.keys().copied().collect();
+            steps.push(Upward {
+                types: types.of_items(nearer.iter().copied()),
+                callers: Namer::sorted(callers),
+            });
+        }
+    }
+
+    /// What names a changed type or reads a changed constant.
+    fn users(&self) -> Vec<Namer> {
+        let starts: Vec<u32> = self.graph.starts().collect();
+        let (values, others): (Vec<u32>, Vec<u32>) =
+            starts.iter().partition(|item| self.graph.is_value(**item));
+        let mut users = self.over(&others, |names| names.how == How::Type);
+        for (by, more) in self.over(&values, |_| true) {
+            match users.entry(by) {
+                btree_map::Entry::Vacant(place) => {
+                    place.insert(more);
+                }
+                btree_map::Entry::Occupied(mut known) => {
+                    known.get_mut().uses.extend(more.uses)
+                }
+            }
+        }
+        users.retain(|by, _| !self.graph.is_start(*by));
+        Namer::sorted(users)
+    }
+
+    /// Who names one of `items` in a way that `counts`, each once.
+    fn over(
+        &self,
+        items: &[u32],
+        counts: impl Fn(&Names) -> bool,
+    ) -> BTreeMap<u32, Namer> {
+        let mut over: BTreeMap<u32, Namer> = BTreeMap::new();
+        for item in items {
+            for names in self.callers(*item).iter().filter(|names| counts(names)) {
+                let one = over.entry(names.by).or_insert_with(|| Namer {
+                    step: self.graph.step(names),
+                    uses: Vec::new(),
+                });
+                one.uses.push(self.graph.name(*item).to_owned());
+                if names.line < one.step.at.line {
+                    one.step = self.graph.step(names);
+                }
+            }
+        }
+        over
+    }
+}
+
+impl Namer {
+    /// `namers`, by file and line.
+    pub(crate) fn sorted(namers: BTreeMap<u32, Namer>) -> Vec<Namer> {
+        let mut sorted: Vec<Namer> = namers.into_values().collect();
+        sorted.sort_by(|one, other| one.step.at.cmp(&other.step.at));
+        sorted
+    }
+}
+
 impl Graph<'_> {
     fn known_as(&self, item: u32, kind: Kind, name: &str) -> Entry {
         Entry {
@@ -271,7 +389,7 @@ impl Graph<'_> {
         }
     }
 
-    fn step(&self, names: &Names) -> Step {
+    pub(crate) fn step(&self, names: &Names) -> Step {
         Step {
             name: self.name(names.by).to_owned(),
             at: Place {
@@ -287,6 +405,35 @@ impl Graph<'_> {
 impl Asked<'_> {
     /// What git writes of all files between the base and the head.
     fn diff(&self, runner: &dyn CommandRunner) -> Result<String, RunError> {
+        let ends = [self.base.as_str(), self.head.as_str()];
+        Asked::written(self.clone, &ends, runner)
+    }
+
+    /// The words that ask git for the same between `commit` and the commit `to`, or a folder as it stands now where that is
+    /// none, without submodules.
+    pub(crate) fn words_to<'w>(commit: &'w Sha, to: Option<&'w Sha>) -> Vec<&'w str> {
+        let ends = ["--ignore-submodules=all", commit.as_str()];
+        let ends: Vec<&str> = ends.into_iter().chain(to.map(Sha::as_str)).collect();
+        let mut words = Asked::words(&ends);
+        // Git would else write the index anew, and a commit that runs beside it finds that locked.
+        words.splice(0..0, ["-c", "diff.autoRefreshIndex=false"]);
+        words
+    }
+
+    fn written(
+        clone: &Path,
+        ends: &[&str],
+        runner: &dyn CommandRunner,
+    ) -> Result<String, RunError> {
+        let command = Command::git(Asked::words(ends), GIT)
+            .cwd(clone)
+            .env(Env::current().real().for_repo())
+            .at_most("the lines that the change touches", MOST_TEXT);
+        let done = runner.run(&command)?.checked()?;
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+
+    fn words<'w>(ends: &[&'w str]) -> Vec<&'w str> {
         let fixed = [
             "-c",
             "core.quotePath=false",
@@ -300,12 +447,6 @@ impl Asked<'_> {
             "--src-prefix=a/",
             "--dst-prefix=b/",
         ];
-        let ends = [self.base.as_str(), self.head.as_str(), "--"];
-        let command = Command::git(fixed.iter().chain(&ends), GIT)
-            .cwd(self.clone)
-            .env(Env::current().real().for_repo())
-            .at_most("the lines that the change touches", MOST_TEXT);
-        let done = runner.run(&command)?.checked()?;
-        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+        fixed.iter().chain(ends).chain(&["--"]).copied().collect()
     }
 }

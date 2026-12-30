@@ -3,6 +3,7 @@
 
 use co_core::{
     CODE_OWNER,
+    ChangeName,
     CompanyRoles,
     MANAGER,
     REVIEWER,
@@ -27,6 +28,10 @@ use co_store::{
 
 use crate::{
     company::AskedQuestions,
+    fresh::{
+        FreshStart,
+        WorkedOn,
+    },
     last_row::Board,
     wanted::Wanted,
 };
@@ -61,6 +66,8 @@ pub(crate) struct Taking<'a> {
     /// The open tasks; none where it takes work that has begun, which only a person's hold and the question of a let-go
     /// stop.
     pub(crate) board: Option<&'a Board<'a>>,
+    /// Whose chats go on with a row in the conversation of that row, with what the member worked on in its own; none where the take leaves that as it is.
+    pub(crate) fresh: Option<(&'a FreshStart<'a>, &'a WorkedOn)>,
     /// What the write asked and read already.
     pub(crate) asked: &'a AskedQuestions,
 }
@@ -70,6 +77,10 @@ pub trait Takes {
     /// Why a take refuses `row` to every member taking it as `role`, whoever it is: a paused task, or a code owner's row
     /// across more than one repo.
     fn row_refusal(&self, row: &Row, role: &str) -> Option<Refusal>;
+
+    /// Why a link gives nobody the open `row`: it goes with `beside`, the other open rows of the request `change`, to
+    /// whoever takes it.
+    fn goes_whole(&self, row: &str, beside: &[String], change: &ChangeName) -> Refusal;
 
     /// Why a take refuses `taker` every row of the task: a closed or paused task, another role held in it, or a peer bound
     /// to review an author.
@@ -107,6 +118,14 @@ impl Takes for Task {
             )));
         }
         None
+    }
+
+    fn goes_whole(&self, row: &str, beside: &[String], change: &ChangeName) -> Refusal {
+        let id = &self.id;
+        let beside = beside.join(", ");
+        Refusal::new(format!(
+            "{change} goes with its rows {row}, {beside} to whoever takes them: `co take {id} {row}` gives them together."
+        ))
     }
 
     fn member_refusal(&self, taker: &Taker<'_>) -> Option<Refusal> {
@@ -234,18 +253,7 @@ impl Takes for Task {
                 works.join(", ")
             )));
         }
-        // Whoever takes the row becomes the author of its open request.
-        let judged = self
-            .goes_with(row.id())
-            .into_iter()
-            .find(|pr| self.is_reviewer(pr, known));
-        judged.map(|pr| {
-            Refusal::new(format!(
-                "you reviewed {pr}, which goes with row {} of {}, so you can't become its author.",
-                row.id(),
-                self.id
-            ))
-        })
+        None
     }
 
     fn refused_take(

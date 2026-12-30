@@ -6,6 +6,7 @@ use std::{
     borrow::Borrow,
     cell::RefCell,
     fmt,
+    ptr,
     slice,
     sync::OnceLock,
     thread,
@@ -24,6 +25,7 @@ use co_core::{
     HelpGiven,
     MANAGER,
     MergeTable,
+    OneLine as _,
     PrState,
     PullRequestRef,
     Refusal,
@@ -72,19 +74,18 @@ use co_store::{
         MissingError,
         OwnChecks,
         Pin,
-        ROUND,
         Said,
         TagNote,
         Task,
         Tasks,
         Turn,
+        Voice,
     },
 };
 use indexmap::{
     IndexMap,
     IndexSet,
 };
-use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -210,6 +211,8 @@ pub struct State {
     waits: Result<Option<Critical>, Refusal>,
     /// The files it changes, once somebody asked for them.
     pub(crate) files: OnceLock<Option<Vec<FileDiff>>>,
+    /// Why GitHub did not tell the files as its reviews were counted, by what the verdicts wrote down then; none where it did.
+    pub(crate) unlisted: OnceLock<String>,
     /// What GitHub says of the facts on which it moves a pinned line, once somebody asked.
     pin: OnceLock<Pin>,
 }
@@ -230,21 +233,6 @@ impl State {
             .chain(self.covers.clone())
             .collect();
         (!missing.is_empty()).then(|| missing.join("; "))
-    }
-
-    /// How an open one stands, on one line: what `co pr state` says of its merge, its checks and what is missing.
-    pub fn in_short(&self) -> String {
-        let standing = &self.standing;
-        let draft = if standing.ci.draft { "draft; " } else { "" };
-        let missing = self
-            .missing()
-            .map(|missing| format!("; missing: {missing}"))
-            .unwrap_or_default();
-        format!(
-            "{draft}mergeable: {}; checks: {}{missing}",
-            standing.mergeable(),
-            standing.checks()
-        )
     }
 
     /// The files the PR changes, read from `github` once for this state; none where GitHub may have cut the list short.
@@ -280,6 +268,136 @@ impl State {
     }
 }
 
+/// What the kept answers do not tell of a pull request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gap {
+    /// The files it changes, on which hangs whether a path waits for a check and whose merge it is.
+    Files,
+    /// Whether its tests passed: that hangs on a commit of its base.
+    Tests,
+    /// Which of the verdicts on it count at its head.
+    Reviews,
+    /// Whether one of the lines it changes waits for a check.
+    Lines,
+}
+
+impl fmt::Display for Gap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Gap::Files => "the files it changes",
+            Gap::Tests => "whether its tests passed",
+            Gap::Reviews => "which reviews count at its head",
+            Gap::Lines => "whether a line it changes waits for a check",
+        })
+    }
+}
+
+/// When what is told of a pull request was read, where that is long ago.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OldReads {
+    /// Whether it merges.
+    pub merge: Option<At>,
+    /// Its checks.
+    pub checks: Option<At>,
+}
+
+/// Where a pull request stands by what was kept of GitHub's answers, with what those do not tell.
+#[derive(Clone, Debug)]
+pub struct Partly {
+    state: State,
+    gaps: Vec<Gap>,
+}
+
+impl Partly {
+    /// The state, where all of it is told.
+    fn whole(self) -> Option<State> {
+        self.gaps.is_empty().then_some(self.state)
+    }
+
+    /// Whether something keeps it from its merge, by what is told.
+    pub fn lacks_some(&self) -> bool {
+        let standing = &self.state.standing;
+        standing.merge.state == PrState::Open
+            && (standing.ci.draft
+                || standing.merge.blocks().next().is_some()
+                || standing.checks_mover().is_some()
+                || self.state.missing().is_some())
+    }
+
+    /// How it stands, on one line: what `co pr state` says of its merge, its checks and what is missing, with the time of
+    /// each of the `old` reads; then what is not told.
+    pub fn in_short(&self, old: &OldReads) -> String {
+        let standing = &self.state.standing;
+        if standing.merge.state != PrState::Open {
+            return standing.merge.state.to_string();
+        }
+        let read = |at: Option<At>| {
+            at.map(|at| format!(", as told at {at}"))
+                .unwrap_or_default()
+        };
+        let gaps: Vec<String> = self.gaps.iter().map(Gap::to_string).collect();
+        let parts = [
+            standing.ci.draft.then(|| "draft".to_owned()),
+            Some(format!(
+                "mergeable: {}{}",
+                standing.mergeable(),
+                read(old.merge)
+            )),
+            Some(format!("checks: {}{}", standing.checks(), read(old.checks))),
+            self.state
+                .missing()
+                .map(|missing| format!("missing: {missing}")),
+            (!gaps.is_empty()).then(|| format!("not told: {}", gaps.join(", "))),
+        ];
+        parts.into_iter().flatten().collect::<Vec<_>>().join("; ")
+    }
+}
+
+impl Partly {
+    /// How `pr`, which waits for `next`, stands in a line, with the time of each of the `old` reads.
+    pub fn brief(
+        &self,
+        pr: &PullRequestRef,
+        old: &OldReads,
+        next: Option<LastMover>,
+    ) -> Brief {
+        let ci = &self.state.standing.ci;
+        Brief {
+            pr: pr.clone(),
+            head: ci.head.clone(),
+            draft: ci.draft,
+            next,
+            stands: self.for_its_author(old),
+        }
+    }
+
+    /// How it stands for whoever goes on with it, on one line: its head, each verdict that counts, those that ask for
+    /// changes first, and [`Partly::in_short`], whose names of checks can be long: the line may be cut at its end.
+    pub fn for_its_author(&self, old: &OldReads) -> String {
+        let head = &self.state.standing.ci.head;
+        let given = self.state.reviews.iter().flat_map(|(_, given)| given);
+        let mut given: Vec<_> = given.filter(|one| one.counts()).collect();
+        given.sort_by_key(|one| one.decision != Decision::Changes);
+        let given = given.into_iter().map(|one| {
+            let at = one.sha.as_ref().filter(|sha| *sha != head);
+            let at = at.map(|sha| format!(" at {}", sha.short_sha()));
+            format!(
+                "{} {} {}{}",
+                called(one.role.as_str()),
+                one.by,
+                one.decision,
+                at.unwrap_or_default()
+            )
+        });
+        let given: Vec<String> = given.collect();
+        let verdicts = match given.is_empty() {
+            true => "none".to_owned(),
+            false => given.join(", "),
+        };
+        format!("at {}; verdicts: {verdicts}; {}", head, self.in_short(old))
+    }
+}
+
 /// `pr.state`: where a pull request stands by what the daemon keeps of it; none where GitHub has to be asked.
 pub struct StateRoute;
 
@@ -288,6 +406,137 @@ impl Route for StateRoute {
     type Ask = PullRequestRef;
     type Answer = Option<Remembered>;
     const WRITES: bool = false;
+}
+
+/// `pr.brief`: how each of some pull requests stands in a line, by what the daemon keeps of it; one that it does not keep is
+/// left out.
+pub struct BriefsRoute;
+
+impl Route for BriefsRoute {
+    const NAME: &'static str = "pr.brief";
+    type Ask = Vec<PullRequestRef>;
+    type Answer = Vec<Brief>;
+    const WRITES: bool = false;
+}
+
+/// How a pull request stands, in a line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Brief {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// The head it is told at.
+    pub head: Sha,
+    /// Whether it is told as a draft.
+    pub draft: bool,
+    /// Whose move it waits for; none where nobody looked yet.
+    pub next: Option<LastMover>,
+    /// [`Partly::for_its_author`].
+    pub stands: String,
+}
+
+impl Brief {
+    /// The most characters of a line: `co pr state` has the rest.
+    const LINE: usize = 600;
+
+    /// It on one line, cut where that is too long.
+    pub fn line(&self) -> String {
+        Brief::cut(&self.to_string())
+    }
+
+    /// What is said of a request that has no such line, `said`, as a line of the same length at most.
+    pub fn cut(said: &str) -> String {
+        said.one_line().first_words(Self::LINE)
+    }
+
+    /// What precedes the lines of `requests`, such as `Your open requests`.
+    pub fn heading(requests: &str) -> String {
+        format!(
+            "{requests} as they stand now, so ask for none of it, but a newer head that you read of wins; `co pr state <link>` \
+             has the rest of a line that ends with `…`"
+        )
+    }
+}
+
+impl fmt::Display for Brief {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Brief {
+            pr, next, stands, ..
+        } = self;
+        let next = next.as_ref();
+        write!(f, "{}{stands}", BriefStart { pr, next })
+    }
+}
+
+/// How the line of a pull request begins, also where nothing more is told of it: its link and whom it waits for.
+pub struct BriefStart<'b> {
+    /// The pull request.
+    pub pr: &'b PullRequestRef,
+    /// Whose move it waits for; none where nobody looked yet.
+    pub next: Option<&'b LastMover>,
+}
+
+impl fmt::Display for BriefStart<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: ", self.pr)?;
+        match self.next {
+            Some(next) => write!(f, "waits for {next}; "),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `pr.open`: how far each of some requests is, by what the daemon keeps of it; one that it does not follow, or knows as
+/// merged or closed, is left out.
+pub struct OpenRequestsRoute;
+
+impl Route for OpenRequestsRoute {
+    const NAME: &'static str = "pr.open";
+    type Ask = Vec<PullRequestRef>;
+    type Answer = Vec<OpenRequest>;
+    const WRITES: bool = false;
+}
+
+/// How many files of a request are named; the rest are counted.
+const NAMED: usize = 20;
+
+/// An open request, as whoever goes on with it reads of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenRequest {
+    /// The request.
+    pub request: PullRequestRef,
+    /// Whose move it waits for; none where nobody looked yet.
+    pub next: Option<LastMover>,
+    /// The files that it changes; none where they are not read, or GitHub may not have told all.
+    pub files: Option<Vec<String>>,
+}
+
+impl fmt::Display for OpenRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let OpenRequest {
+            request,
+            next,
+            files,
+        } = self;
+        write!(f, "{request}")?;
+        if let Some(next) = next {
+            write!(f, ", waits for {next}")?;
+        }
+        let Some(files) = files else {
+            return f.write_str("; its files are not known");
+        };
+        if files.is_empty() {
+            return f.write_str("; it changes no file");
+        }
+        write!(
+            f,
+            "; it changes {}",
+            files[..files.len().min(NAMED)].join(", ")
+        )?;
+        match files.len().saturating_sub(NAMED) {
+            0 => Ok(()),
+            more => write!(f, " and {more} more"),
+        }
+    }
 }
 
 /// Where a pull request stands, as `co pr state` prints it from memory.
@@ -407,6 +656,31 @@ pub struct Approved {
     asks: Option<Asks>,
 }
 
+/// The files of one request, read from GitHub once, by whoever asks first.
+struct Listed<'g, G> {
+    github: &'g G,
+    /// None where GitHub may have cut the list short.
+    files: OnceLock<Option<Vec<FileDiff>>>,
+    /// Why it did not tell them.
+    unlisted: OnceLock<String>,
+}
+
+impl<G: GitHub> ChangedPaths for Listed<'_, G> {
+    /// None too where GitHub does not answer, which [`State::unlisted`] keeps: all else that was read is told still.
+    fn paths(&self, pr: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
+        if self.files.get().is_none() {
+            match self.github.whole_files(pr) {
+                Ok(read) => _ = self.files.set(read),
+                Err(error) => {
+                    self.unlisted.get_or_init(|| error.to_string());
+                }
+            }
+        }
+        let files = self.files.get().and_then(Option::as_deref);
+        Ok(files.map(FileDiff::all_paths))
+    }
+}
+
 impl Approved {
     /// What the approves of `pr` that count at `head` come to in `listing`, by what `carry` and `files` tell; nothing while
     /// no task links it.
@@ -415,7 +689,7 @@ impl Approved {
         config: &Config,
         files: &F,
         carry: &mut C,
-        (pr, head): (&PullRequestRef, &Sha),
+        ((pr, head), is_merged): ((&PullRequestRef, &Sha), bool),
     ) -> Result<Approved, MissingError<C::Error>> {
         let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Approved::default());
@@ -425,14 +699,19 @@ impl Approved {
             config,
             files,
             allowed: OwnChecks::<()>::allowed(&config.approvals.merge, pr, links),
+            is_merged,
         };
         let mut turns = task.turns(carry);
         let missing = turns.missing(pr, head, &own)?;
         let author = task.self_reviewer(pr);
         let reviews = turns.reviews(pr, Some(head)).map_err(MissingError::Carry)?;
-        // The author's own stands only where the table lets it; another's while the last review of its role approves.
-        let counts = |member: &str, role: &str| match Some(member) == author {
-            true => own.allowed,
+        let word = turns.own(pr, Some(head)).map_err(MissingError::Carry)?;
+        // The author's own stands only where the table lets it, and none that they gave as a peer before the request was
+        // theirs; another's while the last review of its role approves.
+        let counts = |voice: Voice<'_>, role: &str, given: &Verdict| match voice
+            .is_authors(author)
+        {
+            true => own.allowed && word.is_some_and(|word| ptr::eq(word, given)),
             false => reviews
                 .get(role)
                 .is_some_and(|last| last.decision == Decision::Approve),
@@ -442,15 +721,15 @@ impl Approved {
             .map_err(MissingError::Carry)?;
         let by: IndexSet<&str> = ballots
             .iter()
-            .filter(|((member, role), verdict)| {
-                verdict.decision == Decision::Approve && counts(member, role)
+            .filter(|((voice, role), verdict)| {
+                verdict.decision == Decision::Approve && counts(*voice, role, verdict)
             })
-            .map(|((member, _), verdict)| task.reviewer(member, verdict))
+            .map(|((voice, _), verdict)| task.reviewer(voice.member, verdict))
             .collect();
         let said = turns
             .said(pr, Some(head), listing.iter())
             .map_err(MissingError::Carry)?;
-        let asks = turns.asks(pr, head).map_err(MissingError::Carry)?;
+        let asks = turns.asks(pr, Some(head)).map_err(MissingError::Carry)?;
         Ok(Approved {
             asks,
             by: by.into_iter().map(str::to_owned).collect(),
@@ -461,22 +740,10 @@ impl Approved {
         })
     }
 
-    /// Whose move the review is `now`, while it lacks something. `changes` are its author's once the round is over, so
-    /// that one push answers them all.
+    /// Whose move the review is `now`, while it lacks something.
     pub(crate) fn mover(&self, now: At) -> Mover {
-        match &self.asks {
-            Some(Asks::Own) => Mover::Author(Does::Review),
-            Some(Asks::Lead) => Mover::Lead,
-            Some(Asks::Again(positions)) => Mover::Reviewers(positions.clone()),
-            Some(Asks::Changes { first, silent }) => {
-                let over = Timestamp::from(*first) + ROUND <= Timestamp::from(now);
-                match over || silent.is_empty() {
-                    true => Mover::Author(Does::Answer),
-                    false => Mover::Reviewers(silent.clone()),
-                }
-            }
-            None => Mover::Reviewers(self.missing.clone().unwrap_or_default()),
-        }
+        let missing = || Asks::Missing(self.missing.clone().unwrap_or_default());
+        self.asks.clone().unwrap_or_else(missing).mover(now)
     }
 
     /// The reviews the change needs and lacks, in words, if any.
@@ -514,6 +781,8 @@ impl Approved {
 impl Standing {
     /// The most characters of a note's first line a line quotes; its link holds the rest.
     const QUOTED: usize = 200;
+    /// The most characters of a check's name.
+    const NAME: usize = 60;
 
     /// `pr` as `github` answers it now, with the requests it joins and where its two ends stood in that answer. Its
     /// checks and all else are asked together, so a push can fall between the two answers: where they name two heads
@@ -631,7 +900,8 @@ impl Standing {
             .into_iter()
             .partition(|name| self.ci.unstarted.contains(name));
         let named = |what: &str, names: Vec<&String>| {
-            let names: Vec<&str> = names.into_iter().map(String::as_str).collect();
+            let names: Vec<String> =
+                names.into_iter().map(|name| Self::quoted(name)).collect();
             (!names.is_empty()).then(|| format!("{what}: {}", names.join(", ")))
         };
         let parts: Vec<String> = [
@@ -648,8 +918,8 @@ impl Standing {
                 format!("{} passed; {cancelled}", self.ci.passed.len())
             }
             (false, _) => parts.join("; "),
-            (true, _) if matches!(required, RequiredChecks::Untested(_)) => {
-                required.to_string()
+            (true, _) if let RequiredChecks::Untested(names) = &required => {
+                named("not tested yet", names.iter().collect()).unwrap_or_default()
             }
             (true, None) => "none".to_owned(),
             (true, Some(RollupState::Success)) => {
@@ -664,6 +934,13 @@ impl Standing {
                     .join("; ")
             }
         }
+    }
+
+    /// The `name` of a check in backticks, cut at [`Self::NAME`]. Whoever wrote the workflow chose it, somebody outside too: none
+    /// of its characters ends the quote or the line.
+    fn quoted(name: &str) -> String {
+        let name = one_line(&name.replace('`', ""));
+        format!("`{}`", name.beginning(Self::NAME))
     }
 
     /// The first line of `text` that says something, without control characters and cut at [`Self::QUOTED`].
@@ -700,7 +977,7 @@ impl LastVerdict {
     /// Each reviewer's last verdict on `pr` of `task`, by member and position, in the order they first spoke. One given
     /// beside the seats stands next to the member's last that counts.
     pub(crate) fn all(task: &Task, pr: &PullRequestRef) -> Vec<LastVerdict> {
-        let mut last: IndexMap<(&str, &str, bool), LastVerdict> = IndexMap::new();
+        let mut last: IndexMap<(Voice<'_>, &str, bool), LastVerdict> = IndexMap::new();
         let thread = task.thread(&pr.into());
         let author = task.self_reviewer(pr);
         for entry in &thread {
@@ -712,13 +989,13 @@ impl LastVerdict {
                 let by = task.member_id(&next.event.session);
                 Some(task.reviewer(by, next.verdict()?).to_owned())
             });
-            let member = task.member_id(&entry.event.session);
+            let voice = task.voice(entry);
             let beside = verdict.beside.is_some();
             last.insert(
-                (member, verdict.role.as_str(), beside),
+                (voice, verdict.role.as_str(), beside),
                 LastVerdict {
                     role: verdict.role.clone(),
-                    by: task.reviewer(member, verdict).to_owned(),
+                    by: task.reviewer(voice.member, verdict).to_owned(),
                     decision: verdict.decision,
                     checks: verdict.checks.clone(),
                     sha: verdict.sha.clone(),
@@ -726,7 +1003,7 @@ impl LastVerdict {
                     beside,
                     back: verdict.back.clone(),
                     replaced,
-                    own: author == Some(member),
+                    own: voice.is_authors(author),
                     given_on: verdict.given_on(),
                 },
             );
@@ -782,10 +1059,24 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         } = self.recorded(pr, &standing.ci.head)?;
         let base = &tips.base.tip;
         let task = reviews.as_ref().map(|(task, _)| task.as_str());
+        let listed = Listed {
+            github,
+            files: files().map_or_else(OnceLock::new, OnceLock::from),
+            unlisted: OnceLock::new(),
+        };
         let state = State {
             at,
             tests: self.tested(&standing, base, task),
-            approved: self.approved(github, pr, &standing.ci.head)?,
+            approved: Approved::read(
+                &self.store.as_ref().tasks()?,
+                self.config,
+                &listed,
+                self.carry.as_mut(),
+                (
+                    (pr, &standing.ci.head),
+                    standing.merge.state == PrState::Merged,
+                ),
+            )?,
             reviews,
             covers,
             is_of_several,
@@ -796,7 +1087,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             holds: self.holds.on(pr),
             standing,
             waits: Ok(None),
-            files: files().map_or_else(OnceLock::new, OnceLock::from),
+            files: listed.files,
+            unlisted: listed.unlisted,
             pin: OnceLock::new(),
         };
         self.judge_pin(github, pr, &state);
@@ -907,21 +1199,37 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if settled || kept.merge.status == MergeStatus::Unknown {
             return Ok(None);
         }
-        let Some(paths) = kept.files.paths(pr)? else {
-            return Ok(None);
-        };
-        let Some(state) = self.kept_state(pr, kept)? else {
-            return Ok(None);
-        };
-        let files: Vec<Changed<'_>> =
-            paths.iter().map(|path| Changed::at(path)).collect();
-        let waits = self.waits(pr, &files, &state.approved.said);
-        let covers = self.is_owners(pr, &files, &state);
-        Ok(waits.map(|waits| State {
-            waits: Ok(waits),
-            covers: state.covers.clone().filter(|_| covers),
-            ..state
-        }))
+        Ok(self.partly(pr, kept)?.whole())
+    }
+
+    /// Where `pr` stands by what was `kept` of GitHub's answers and by the store as it is now, with what they do not tell.
+    pub fn partly<F: ChangedPaths, C: Carries>(
+        &self,
+        pr: &PullRequestRef,
+        kept: Kept<'_, F, C>,
+    ) -> Result<Partly, CompanyError> {
+        let paths = kept.files.paths(pr)?;
+        let Partly {
+            mut state,
+            mut gaps,
+        } = self.by_kept(pr, kept)?;
+        let covers = state.covers.take();
+        match paths {
+            None => gaps.push(Gap::Files),
+            // What a path waits for hangs on what the reviews say.
+            Some(_) if gaps.contains(&Gap::Reviews) => {}
+            Some(paths) => {
+                let files: Vec<Changed<'_>> =
+                    paths.iter().map(|path| Changed::at(path)).collect();
+                match self.waits(pr, &files, &state.approved.said) {
+                    Some(waits) => state.waits = Ok(waits),
+                    None => gaps.push(Gap::Lines),
+                }
+                let owners = self.is_owners(pr, &files, &state);
+                state.covers = covers.filter(|_| owners);
+            }
+        }
+        Ok(Partly { state, gaps })
     }
 
     /// Whether the merge of `pr`, which changes `files` and stands as `state` says, is the owner's, whatever the roles that
@@ -943,11 +1251,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub(crate) fn kept_state<F: ChangedPaths, C: Carries>(
         &self,
         pr: &PullRequestRef,
-        mut kept: Kept<'_, F, C>,
+        kept: Kept<'_, F, C>,
     ) -> Result<Option<State>, CompanyError> {
-        // Whether its tests passed hangs on a commit of its base, which is not kept.
-        if self.owes_tests(pr, kept.ci, kept.merge) {
-            return Ok(None);
+        Ok(self.by_kept(pr, kept)?.whole())
+    }
+
+    /// The same, with what of it is not told.
+    fn by_kept<F: ChangedPaths, C: Carries>(
+        &self,
+        pr: &PullRequestRef,
+        mut kept: Kept<'_, F, C>,
+    ) -> Result<Partly, CompanyError> {
+        let mut gaps = Vec::new();
+        let owes_tests = self.owes_tests(pr, kept.ci, kept.merge);
+        if owes_tests {
+            gaps.push(Gap::Tests);
         }
         let listing = self.store.as_ref().tasks()?;
         let at_head = (pr, &kept.ci.head);
@@ -956,10 +1274,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             self.config,
             kept.files,
             &mut kept.carry,
-            at_head,
+            (at_head, kept.merge.state == PrState::Merged),
         ) {
             Ok(approved) => approved,
-            Err(MissingError::Carry(_)) => return Ok(None),
+            Err(MissingError::Carry(_)) => {
+                gaps.push(Gap::Reviews);
+                Approved {
+                    missing: Some(Vec::new()),
+                    ..Approved::default()
+                }
+            }
             Err(MissingError::GitHub(error)) => return Err(error.into()),
         };
         let Recorded {
@@ -970,7 +1294,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             is_of_several,
             asks_owner,
         } = self.recorded(pr, &kept.ci.head)?;
-        Ok(Some(State {
+        let state = State {
             at: kept.at,
             standing: Standing {
                 pr: pr.clone(),
@@ -987,12 +1311,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             tags,
             approved,
             holds: self.holds.on(pr),
-            tests: Company::<S>::is_unchecked(kept.ci, kept.merge)
+            tests: (!owes_tests && Company::<S>::is_unchecked(kept.ci, kept.merge))
                 .then(|| Tested::by_no_row(&pr.repo)),
             waits: Ok(None),
             files: OnceLock::new(),
+            unlisted: OnceLock::new(),
             pin: OnceLock::new(),
-        }))
+        };
+        Ok(Partly { state, gaps })
     }
 
     /// The one of `paths` that still waits for a check of a reviewer, if any. None where that hangs on the lines `pr`
@@ -1023,17 +1349,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    /// What the approves of `pr` that count at `head` come to; nothing while no task links it.
-    fn approved(
-        &mut self,
-        github: &impl GitHub,
-        pr: &PullRequestRef,
-        head: &Sha,
-    ) -> Result<Approved, CompanyError> {
-        self.stored_reviews(github).of(pr, head)
-    }
-
-    /// The approves of the store's tasks, carried as this company carries them.
+    /// The approves of the store's tasks for merged requests, carried as this company carries them.
     pub fn stored_reviews<'r, G: GitHub>(
         &'r mut self,
         github: &'r G,
@@ -1062,6 +1378,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             config: self.config,
             files: github,
             allowed: false,
+            is_merged: false,
         };
         Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
     }
@@ -1080,7 +1397,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             self.config,
             github,
             self.carry.as_mut(),
-            (pr, head),
+            ((pr, head), false),
         )?;
         if listing.task_of(&pr.into()).is_none() {
             return Ok(approved.lacks());
@@ -1312,7 +1629,7 @@ impl<G: GitHub> StoredReviews<'_, G> {
             self.config,
             self.github,
             carry,
-            (pr, head),
+            ((pr, head), true),
         )?)
     }
 }

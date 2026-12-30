@@ -1,9 +1,12 @@
 //! The form of a request: what its author still says before it goes to its reviewers. `co pr hand <link>` writes it and hands
 //! it in.
 
-use std::path::{
-    Path,
-    PathBuf,
+use std::{
+    collections::BTreeMap,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_core::{
@@ -21,7 +24,10 @@ use co_messages::messages::record::{
 };
 use co_store::{
     store::Store,
-    task::Tasks as _,
+    task::{
+        Tasks as _,
+        Voice,
+    },
 };
 use serde::{
     Deserialize,
@@ -35,6 +41,7 @@ use sha2::{
     Digest as _,
     Sha256,
 };
+use thiserror::Error;
 
 use super::{
     Check,
@@ -59,10 +66,15 @@ use crate::{
         GivenAnswers,
         SetName,
         ToAuthor,
+        UNBUILT,
     },
     company::{
         Company,
         CompanyError,
+    },
+    findings::{
+        Findings,
+        Prior,
     },
     look::LookWords,
     outside::QuestionName,
@@ -108,6 +120,10 @@ pub struct RequestForm {
     /// another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     handed: Option<String>,
+    /// The mark of how to see each row live as the task last had it, which `co` writes too. A mark holds no word of the form,
+    /// which an edit of the whole file would change with it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    looks_said: BTreeMap<String, String>,
 }
 
 /// A row that the request is for.
@@ -122,6 +138,21 @@ struct FormRow {
     /// What that has to show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shows: Option<String>,
+}
+
+impl FormRow {
+    /// The mark of how to see it live.
+    fn mark(&self) -> String {
+        let text = |said: &Option<String>| said.clone().unwrap_or_default();
+        let said = format!("{}\n{}", text(&self.look), text(&self.shows));
+        hex::encode(Sha256::digest(said))
+    }
+
+    /// Whether it says nothing of how to see it live.
+    fn is_blank(&self) -> bool {
+        let mut texts = [&self.look, &self.shows].into_iter().flatten();
+        texts.all(|text| text.trim().is_empty())
+    }
 }
 
 /// A question on the change with its author's answer: one of the fields after `asks`.
@@ -188,6 +219,18 @@ pub struct Request {
     pub review: Filled,
     /// What the merge line says.
     pub merge: ToMerge,
+}
+
+/// A form with gaps.
+#[derive(Debug, Error)]
+#[error("{wrong}")]
+pub struct Unfilled {
+    /// Each gap.
+    wrong: WrongFields,
+    /// The points of the owner that it speaks of.
+    pub points: Vec<AnsweredPoint>,
+    /// The answers that read.
+    pub answers: Option<Answers>,
 }
 
 /// The answers of a form.
@@ -263,6 +306,20 @@ impl AuthorAnswer {
         }
     }
 
+    /// The answers that its question takes, for one that has none yet.
+    fn wanted(&self) -> &'static str {
+        let is = |set: SetName| self.set == set;
+        if is(SetName::points()) {
+            UNBUILT
+        } else if is(SetName::lints()) {
+            "answer it in `cannot`: why it can't go wrong, in words"
+        } else if is(SetName::bonds()) {
+            "answer it in `compared`: what you compared, in words"
+        } else {
+            "answer it in `shown`: one `file:line`, or a reason in words where no line fits"
+        }
+    }
+
     /// Whether its author has yet to answer.
     fn is_blank(&self) -> bool {
         let texts = [&self.shown, &self.cannot, &self.compared];
@@ -325,9 +382,14 @@ impl RequestForm {
         self.text = None;
     }
 
-    /// The mark of its author's review as the form has it, whatever white space stands between.
+    /// The mark of its author's review as the form has it, whatever white space stands between. An earlier finding that it
+    /// leaves open says nothing new.
     fn review_mark(&self) -> Result<String, FormError> {
-        let said = (&self.checks, &self.critical, &self.review);
+        let mut review = self.review.clone();
+        review
+            .prior
+            .retain(|raw| raw.says::<Prior>().is_some_and(|prior| prior.ends()));
+        let said = (&self.checks, &self.critical, &review);
         let mut text = serde_json::to_string(&said).map_err(FormError::Unwritten)?;
         text.retain(|one| !one.is_whitespace());
         Ok(hex::encode(Sha256::digest(text)))
@@ -345,8 +407,14 @@ impl RequestForm {
         Ok(self.handed.as_ref().is_some_and(|handed| *handed != mark))
     }
 
+    /// Takes how to see its rows live for said.
+    pub fn looks_are_said(&mut self) {
+        let rows = self.rows.iter().filter_map(|row| row.says::<FormRow>());
+        self.looks_said = rows.map(|row| (row.row.clone(), row.mark())).collect();
+    }
+
     /// This form, which nobody filled in, with what `old` holds and still stands after `moved`; none where both are of one
-    /// head. The author's decision, what they read, the checks and the test runs are asked again at another head.
+    /// head. What the author read, the checks and the test runs are asked again at another head.
     pub fn keeping(
         self,
         old: RequestForm,
@@ -354,7 +422,12 @@ impl RequestForm {
     ) -> Result<RequestForm, FormError> {
         let changed = old.review_changed()?;
         let handed = old.handed.clone().filter(|_| moved.is_none());
-        let rows: Vec<FormRow> = old.rows.iter().filter_map(|row| row.says()).collect();
+        // Of a row whose words its author left as they were, or left out, the task has the newest.
+        let mut rows: Vec<FormRow> =
+            old.rows.iter().filter_map(|row| row.says()).collect();
+        rows.retain(|row| {
+            !row.is_blank() && old.looks_said.get(&row.row) != Some(&row.mark())
+        });
         let rows = self.rows.into_iter().map(|raw| {
             let Some(blank) = raw.says::<FormRow>() else {
                 return Ok(raw);
@@ -423,6 +496,7 @@ impl RequestForm {
                 task: self.task,
                 head: self.head,
                 handed,
+                looks_said: self.looks_said,
             })
         };
         let mut form = written().map_err(FormError::Unwritten)?;
@@ -433,8 +507,8 @@ impl RequestForm {
         Ok(form)
     }
 
-    /// What its author filled in; refused naming every gap.
-    pub fn filled(&self) -> Result<Request, WrongFields> {
+    /// What its author filled in; one with gaps names each, and gives what can be checked beside them.
+    pub fn filled(&self) -> Result<Request, Unfilled> {
         let mut gaps = Gaps::of("the form");
         if self
             .text
@@ -455,6 +529,9 @@ impl RequestForm {
         let mut own = Gaps::of("the form's review");
         let review =
             Filled::of(&mut own, (&self.checks, &[]), &self.critical, &self.review);
+        if self.review.components.is_empty() {
+            own.no_component();
+        }
         if let Some(Decision::Changes) = self.review.decision() {
             own.wrong(
                 ".decision",
@@ -463,16 +540,22 @@ impl RequestForm {
         }
         gaps.join(own);
         let merge = self.to_merge(&mut gaps);
-        let whole = review.zip(merge).map(|(review, merge)| Request {
-            text: self.text.clone(),
-            rows,
-            looks,
-            points,
-            answers,
-            review,
-            merge,
-        });
-        gaps.none_in(whole)
+        match gaps.none_in(review.zip(merge)) {
+            Ok((review, merge)) => Ok(Request {
+                text: self.text.clone(),
+                rows,
+                looks,
+                points,
+                answers,
+                review,
+                merge,
+            }),
+            Err(wrong) => Err(Unfilled {
+                wrong,
+                points,
+                answers,
+            }),
+        }
     }
 
     /// Its rows, and how to see each of which that is asked.
@@ -520,7 +603,7 @@ impl RequestForm {
             };
             let said = said.said();
             if said.is_blank() {
-                gaps.empty(&at, "answer it in the field that is empty, or in `cannot`");
+                gaps.empty(&at, said.wanted());
                 continue;
             }
             match to_raw_value(&said) {
@@ -614,7 +697,7 @@ impl Company<'_, Store> {
         let known = Known {
             to_answer: &ToAnswer::default(),
             to_judge: &[],
-            own: &task.prior(request, member, &role.into()),
+            own: &task.prior(request, Voice::work(member), &role.into()),
             theirs: &[],
             back: &[],
             checks: merge.asked_of(&request.repo, role, files),
@@ -645,7 +728,7 @@ impl Company<'_, Store> {
             .iter()
             .map(|one| answered::ToAnswer::of(&task, &change, one));
         let written = || {
-            Ok::<_, serde_json::Error>(RequestForm {
+            let mut form = RequestForm {
                 request: request.clone(),
                 task: id.clone(),
                 head: head.clone(),
@@ -659,6 +742,8 @@ impl Company<'_, Store> {
                 checks: known.checks()?,
                 critical: None,
                 review: Entries {
+                    // Its author hands it in by an approve, and by nothing else.
+                    decision: to_raw_value(&Decision::Approve)?,
                     answered: raw(faults)?,
                     ..known.review()?
                 },
@@ -669,9 +754,25 @@ impl Company<'_, Store> {
                     runs: runs.collect(),
                 })?,
                 handed: None,
-            })
+                looks_said: BTreeMap::new(),
+            };
+            form.looks_are_said();
+            Ok::<_, serde_json::Error>(form)
         };
         Ok(written().map_err(Refusal::of)?)
+    }
+
+    /// Refused where the author's `review` of the request at `at` can't be recorded on its change.
+    pub fn may_review(
+        &self,
+        at: &RequestAt<'_>,
+        review: &Findings,
+    ) -> Result<(), CompanyError> {
+        let task = self.store.load(at.rows.0.as_str())?;
+        let role = self.member(&task, &[])?;
+        let member = task.member_id(&self.session.id);
+        let before = task.prior(at.request, Voice::work(member), &role.into());
+        Ok(review.refusal(at.files, &before).map_or(Ok(()), Err)?)
     }
 
     /// Refused where one of `texts` holds a credential.

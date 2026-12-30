@@ -8,6 +8,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    error::Error,
     fs,
     iter,
     path::PathBuf,
@@ -84,7 +85,12 @@ use co_fixtures::{
         ci_at,
     },
     member_name,
-    settings::configured,
+    settings::{
+        configured,
+        off,
+        settings,
+    },
+    staff,
     tasks::{
         AT,
         REPO,
@@ -148,6 +154,7 @@ use co_messages::{
             Ending,
             MergeLine,
             Parked,
+            Read,
             Record,
             Sent,
             Settling,
@@ -156,17 +163,24 @@ use co_messages::{
         },
         room::Room,
     },
+    msg::acted::Named,
 };
 use co_reader::{
     FieldList,
     ReportReader,
 };
 use co_store::{
+    action::Action,
     log::LogRow as _,
     roster::{
+        Began,
         Change,
         Except,
         FOLDER,
+    },
+    settings::{
+        Settings,
+        SettingsSet,
     },
     store::{
         Store,
@@ -220,7 +234,10 @@ use serde_json::value::{
 };
 use tempfile::TempDir;
 
-use crate::covers::Asks;
+use crate::{
+    covers::Asks,
+    duties::Desk,
+};
 
 /// How long a test waits for the worker's next notice.
 const TOLD: Duration = Duration::from_secs(10);
@@ -247,6 +264,8 @@ pub(crate) type Heard = (String, String, Wake);
 struct Notes {
     told: Sender<Heard>,
     logged: Logged,
+    places: Places,
+    gone: Gone,
     held: Option<Mutex<Receiver<()>>>,
     refusing: Arc<AtomicUsize>,
     panicking: Arc<AtomicUsize>,
@@ -254,7 +273,12 @@ struct Notes {
 }
 
 impl Notify for Notes {
-    fn notify(&self, member: &str, text: &str, wake: Wake) -> Result<(), Refusal> {
+    fn notify(
+        &self,
+        (member, _): (&str, &BTreeSet<Named>),
+        text: &str,
+        wake: Wake,
+    ) -> Result<(), Refusal> {
         if self
             .refusing
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
@@ -266,6 +290,9 @@ impl Notify for Notes {
             .panicking
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         assert!(panics.is_err(), "the notice log panicked");
+        if self.gone.lock().whole().contains(member) {
+            return Err(Refusal::new(format!("no member {member}")));
+        }
         let mut logged = self.logged.lock().expect("an unpoisoned log");
         logged
             .entry(text.to_owned())
@@ -281,6 +308,21 @@ impl Notify for Notes {
         Ok(())
     }
 
+    fn places(
+        &self,
+        member: &str,
+        _: &BTreeSet<Named>,
+    ) -> Result<HashSet<String>, Refusal> {
+        if self.gone.lock().whole().contains(member) {
+            return Ok(HashSet::new());
+        }
+        let place = self.places.lock().whole().get(member).cloned();
+        Ok(HashSet::from([place.map_or_else(
+            || member.to_owned(),
+            |place| place.to_string(),
+        )]))
+    }
+
     fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal> {
         let unread = self
             .unread
@@ -294,7 +336,7 @@ impl Notify for Notes {
 
 impl Addressed for Notes {
     fn tell(&self, address: &str, text: &str) -> Result<(), Refusal> {
-        self.notify(address, text, Wake::Now)
+        self.notify((address, &Named::in_text(text)), text, Wake::Now)
     }
 }
 
@@ -361,6 +403,10 @@ impl CommandRunner for Prints {
 
 /// The texts logged so far, each with its members.
 type Logged = Arc<Mutex<HashMap<String, HashSet<String>>>>;
+/// The piece at which each member would get a notice now.
+type Places = Arc<Mutex<HashMap<String, Action>>>;
+/// Who left the staff, whom no notice reaches.
+type Gone = Arc<Mutex<HashSet<String>>>;
 
 /// No ask waits on any PR.
 pub(crate) struct NoParks;
@@ -480,6 +526,8 @@ pub(crate) struct Ground {
     store: Arc<Store>,
     pub(crate) github: Arc<FakeGitHub>,
     logged: Logged,
+    places: Places,
+    pub(crate) gone: Gone,
     home: Home,
     reviewing: Live<Option<String>>,
     issues: Live<Option<WatchedIssues>>,
@@ -500,6 +548,8 @@ impl Ground {
             store: Arc::new(Store::folder(folder.root().to_owned())),
             github: Arc::new(github),
             logged: Logged::default(),
+            places: Places::default(),
+            gone: Gone::default(),
             home: Home::at(folder.suite().root().join("home")),
             reviewing: Live::default(),
             issues: Some(watched_issues()).into(),
@@ -556,6 +606,8 @@ impl Worker {
         let notify = Arc::new(Notes {
             told: send,
             logged: Arc::clone(&on.logged),
+            places: Arc::clone(&on.places),
+            gone: Arc::clone(&on.gone),
             held: held.then(|| Mutex::new(releases)),
             refusing: Arc::clone(&refusing),
             panicking: Arc::clone(&panicking),
@@ -1645,10 +1697,10 @@ fn a_merge_wakes_the_member_whose_pr_was_stacked_on_it() {
     }
 }
 
-/// Break: tell the linker of the merge whoever else hears of it, and it reads the merge twice; one notice per PR, and
-/// the developer is woken twice.
+/// Break: tell the linker of the merge whoever else hears of it, and it reads the merge twice; name both freed ones
+/// in one notice, which can lie at the piece of one alone.
 #[test]
-fn a_merge_that_frees_the_linker_s_own_prs_is_one_notice_naming_them() {
+fn a_merge_that_frees_the_linker_s_own_prs_is_a_notice_for_each() {
     let own = |folder: &TaskFolder, task: &Task| {
         folder.link(&task.id, &pr(12));
         folder.link(&task.id, &pr(13));
@@ -1662,8 +1714,10 @@ fn a_merge_that_frees_the_linker_s_own_prs_is_one_notice_naming_them() {
     watched.event(Kind::PullRequest, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
 
-    let freed = format!("{}, stacked on it; {}, stacked on it", pr(12), pr(13));
-    assert_eq!(watched.next(), watched.freed("local_developer", &freed));
+    for own in [12, 13] {
+        let freed = format!("{}, stacked on it", pr(own));
+        assert_eq!(watched.next(), watched.freed("local_developer", &freed));
+    }
     assert_eq!(watched.next(), watched.reviewed());
 }
 
@@ -1752,8 +1806,10 @@ fn a_merge_told_and_recorded_is_told_at_no_later_event() {
     let watched = Watched::with(both, false, two);
     watched.event(Kind::PullRequest, Some(9));
     assert_eq!(watched.next(), watched.merged());
-    let freed = format!("{}, stacked on it; {}, stacked on it", pr(12), pr(13));
-    assert_eq!(watched.next(), watched.freed("local_architect", &freed));
+    for own in [12, 13] {
+        let freed = format!("{}, stacked on it", pr(own));
+        assert_eq!(watched.next(), watched.freed("local_architect", &freed));
+    }
     watched.recorded();
 
     let merged = Head {
@@ -1892,6 +1948,31 @@ fn a_push_to_a_head_that_runs_no_check_tells_each_reviewer_it_left_behind_once()
         watched.event(Kind::PullRequestReview, Some(9));
         assert_eq!(watched.next(), watched.reviewed());
     }
+}
+
+/// Breaks: take a word that lies at the review of one reviewer for told to every other one; or tell it once more to the one
+/// at whose review it waits.
+#[test]
+fn a_word_at_the_review_of_one_reviewer_still_goes_to_the_others() {
+    let judged = |folder: &TaskFolder, task: &Task| {
+        for member in ["local_peer", "local_architect"] {
+            folder.approve(&task.id, member, BEFORE);
+        }
+    };
+    let watched = Watched::with(open_at(HEAD), false, judged);
+    let review =
+        Action::review("architect", URL.parse::<PullRequestRef>().unwrap().into());
+    let (_, text, _) = watched.past("local_architect");
+    let at = HashSet::from([review.to_string()]);
+    watched.ground.logged.lock().whole().insert(text, at);
+    let place = ("local_architect".to_owned(), review);
+    watched.ground.places.lock().whole().extend([place]);
+
+    watched.event(Kind::PullRequest, Some(9));
+    watched.a_minute_on(3);
+    assert_eq!(watched.next(), watched.past("local_peer"));
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed());
 }
 
 /// The word that CI passed at the head rides to each reviewer it left behind and not to the author, with how to read what
@@ -2218,10 +2299,10 @@ fn a_released_tag_s_run_wakes_the_manager_of_a_company_without_a_release_operato
 }
 
 /// Break: count a fork's run from a branch of the tag's name, and the release did not build; count any role's approve,
-/// and the manager's takes it from the operator; ride, and the operator's session sleeps on; drop the attempt from the
+/// and the manager's takes the operator's place; tell the operator by name; ride, and the lead's session sleeps on; drop the attempt from the
 /// run's link, and a second failure of one run is taken for told.
 #[test]
-fn a_released_tag_s_ended_run_wakes_its_operator_once_per_attempt() {
+fn a_released_tag_s_ended_run_wakes_a_team_lead_once_per_attempt() {
     let approved = |folder: &TaskFolder, task: &Task| {
         folder.release(
             &task.id,
@@ -2237,7 +2318,7 @@ fn a_released_tag_s_ended_run_wakes_its_operator_once_per_attempt() {
     let watched = Watched::with(first, false, approved);
     let told = |ended: &str| {
         let text = format!("{}: {REPO} v1.2.0 {ended}", watched.task);
-        ("local_release-operator".to_owned(), text, Wake::Now)
+        ("local_team-lead".to_owned(), text, Wake::Now)
     };
     let link = format!("https://github.com/{REPO}/actions/runs/5/attempts");
 
@@ -4539,6 +4620,86 @@ fn a_review_request_whose_lead_is_off_goes_to_the_manager() {
     assert_eq!(watched.next(), ("local_manager".to_owned(), text, wake));
 }
 
+/// Break: tell nobody of the request while the review task's lead and manager rest, though another manager works.
+#[test]
+fn a_review_request_whose_task_rests_whole_goes_to_the_manager_at_work() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let staff = folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    let rests = |name: &str| Change::Rest(staff::rest(name, AT)).line().expect("a line");
+    let hired = staff::hired;
+    let lines = [
+        hired(AT, "local_team-lead", "lead-1", "team-lead"),
+        hired(AT, "local_manager", "mia", "manager"),
+        hired(AT, "local_second", "ben", "manager"),
+        rests("lead-1"),
+        rests("mia"),
+    ];
+    fs::write(staff.join("events.jsonl"), lines.join("\n") + "\n").expect("the staff");
+    let wiring = Wiring {
+        reviewing: Some(task.clone()),
+        ..Wiring::default()
+    };
+    let watched = Watched::over(folder, task, heads([(pr(12), asking())]), wiring);
+
+    watched.event(Kind::PullRequest, Some(12));
+
+    let (_, text, wake) = watched.requested(HEAD);
+    assert_eq!(watched.next(), ("local_second".to_owned(), text, wake));
+}
+
+/// Break: pass by the lead who rests as one who is at work, and the notice waits unread.
+#[test]
+fn a_pr_whose_linker_was_fired_goes_past_a_lead_at_rest() {
+    let watched = Watched::with(merged(), false, |folder, _| {
+        folder.log_staff(&[
+            hired("local_developer"),
+            Change::Fired {
+                at: AT.parse().expect("co's form of a time"),
+                name: "local_developer".into(),
+            },
+            hired("local_team-lead"),
+            Change::Rest(staff::rest("local_team-lead", AT)),
+        ]);
+    });
+
+    watched.event(Kind::PullRequest, Some(9));
+
+    assert_eq!(watched.next(), watched.merge_to("local_manager"));
+}
+
+/// Break: go back to those of the task who rest while a manager of the company works.
+#[test]
+fn a_pr_whose_task_rests_whole_goes_to_the_manager_at_work() {
+    let watched = Watched::with(merged(), false, |folder, _| {
+        let manager = |session: &str| Change::Hired {
+            at: AT.parse().expect("co's form of a time"),
+            session: session.into(),
+            name: session.into(),
+            role: MANAGER.into(),
+            harness: "claude".into(),
+        };
+        let rests = |name: &str| Change::Rest(staff::rest(name, AT));
+        folder.log_staff(&[
+            hired("local_developer"),
+            Change::Fired {
+                at: AT.parse().expect("co's form of a time"),
+                name: "local_developer".into(),
+            },
+            hired("local_team-lead"),
+            manager("local_manager"),
+            manager("local_second"),
+            rests("local_team-lead"),
+            rests("local_manager"),
+        ]);
+    });
+
+    watched.event(Kind::PullRequest, Some(9));
+
+    assert_eq!(watched.next(), watched.merge_to("local_second"));
+}
+
 #[test]
 fn a_fired_team_lead_s_notices_go_to_the_manager() {
     let fired = |folder: &TaskFolder, _: &Task| {
@@ -4626,31 +4787,152 @@ fn an_ask_that_is_no_event_is_refused() {
     assert!(matches!(refused, Reply::Refused(_)), "{refused:?}");
 }
 
+/// Break: forget who read a notice at a piece, and they get it again once they work on something else.
 #[test]
-fn the_daemon_s_mailroom_logs_each_notice_as_the_watcher_s_to_its_member() {
-    let folder = tempfile::tempdir().expect("a folder");
-    let history = History {
-        tasks: "9a8b7c".into(),
-        log: Vec::new(),
-    };
-    let at: At = AT.parse().expect("a moment");
-    let mailroom =
-        Mailroom::start(&folder.path().join("messages"), &history, at).expect("a start");
-    let room = Arc::new(Room::of(mailroom));
-    let notices = RoomNotices {
-        room: Arc::clone(&room),
-        clock: Arc::new(Stopped),
-    };
-
+fn a_notice_that_lies_at_a_piece_was_told_to_who_read_it_there() {
+    let desk = Desk::new();
+    let row = "developer/work/T-0001/Menu";
+    let own = [(row, "local_developer")];
+    desk.works(&own, &own);
+    let (room, notices) = (&desk.room, &desk.duties.sends);
+    let text = "T-0001/Menu: its run failed.";
+    let on = Named::in_text(text);
+    let places = notices.places("local_developer", &on).expect("a place");
+    assert_eq!(places, HashSet::from([row.to_owned()]));
+    let id = room.read(Mailroom::next_id);
     notices
-        .notify("local_developer", "T-0001: merged.", Wake::Ride)
+        .notify(("local_developer", &on), text, Wake::Ride)
         .expect("a notice");
-    let told = notices.told().expect("the notices told");
-    let to = HashSet::from(["local_developer".to_owned()]);
-    assert_eq!(told, HashMap::from([("T-0001: merged.".to_owned(), to)]));
+    let told = || notices.told().expect("the notices told")[text].clone();
+    assert_eq!(told(), places);
 
-    let written = room.read(|mailroom| mailroom.written());
-    let logged: Vec<Sent> = written.messages("local_developer").expect("the log");
+    let read = |_: &Mailroom| {
+        let read = Record::Read(Read {
+            id,
+            reader: "local_developer".to_owned(),
+            at: AT.parse().expect("a moment"),
+        });
+        Ok::<_, Refusal>((vec![read], ()))
+    };
+    room.append(read, |_, ()| ()).expect("a mark");
+    let both = [row.to_owned(), "local_developer".to_owned()];
+    assert_eq!(told(), HashSet::from(both));
+}
+
+/// Breaks: write to a worker by name where the notice names no piece of theirs, or two; or lose where it went, and a daemon
+/// that starts anew tells the lead again.
+#[test]
+fn a_notice_at_no_single_piece_goes_to_the_lead_of_its_task() {
+    let desk = Desk::new();
+    let two = [
+        ("developer/work/T-0001/Menu", "local_developer"),
+        ("developer/work/T-0001/Till", "local_developer"),
+    ];
+    desk.works(&two, &two);
+    let notices = &desk.duties.sends;
+    let text = "T-0001/Menu and T-0001/Till: their run failed.";
+    let on = Named::in_text(text);
+    notices
+        .notify(("local_developer", &on), text, Wake::Ride)
+        .expect("a notice");
+    let lead = HashSet::from(["local_team-lead".to_owned()]);
+    assert_eq!(notices.told().expect("the notices told")[text], lead);
+    let places = notices.places("local_developer", &on).expect("a place");
+    assert!(places.is_superset(&lead), "{places:?}");
+}
+
+/// Break: look for the action's key among the members, and the word that a check passes again ends all that comes after it.
+#[test]
+fn who_read_a_notice_at_a_piece_is_told_there_what_became_of_it() {
+    let desk = Desk::new();
+    let row = "developer/work/T-0001/Menu";
+    let own = [(row, "local_developer")];
+    desk.works(&own, &own);
+    let notices = &desk.duties.sends;
+    let red = "T-0001/Menu: `ci` failed.";
+    notices
+        .notify(("local_developer", &Named::in_text(red)), red, Wake::Ride)
+        .expect("a notice");
+    let heard = notices.told().expect("the notices told")[red].clone();
+    assert_eq!(heard, HashSet::from([row.to_owned()]));
+    let passed = "`ci` passes again.";
+    for reader in &heard {
+        notices
+            .notify((reader, &Named::in_text(passed)), passed, Wake::Ride)
+            .expect("a notice");
+    }
+    assert_eq!(notices.told().expect("the notices told")[passed], heard);
+}
+
+/// Break: look with the worker for what went to a lead, and the lead hears at every pass that a check passes again.
+#[test]
+fn a_notice_of_no_piece_for_a_worker_is_found_with_the_lead() -> Result<(), Box<dyn Error>>
+{
+    let desk = Desk::new();
+    desk.works(&[], &[]);
+    desk.roster(hired("local_developer"), "hired");
+    let build = tempfile::tempdir()?;
+    let set = "for = [\"developer\"]\nbegins = \"begins.jsonl\"\n";
+    fs::write(build.path().join("exchange.toml"), set)?;
+    let began = Began {
+        at: AT.parse()?,
+        session: "local_developer".to_owned(),
+        conversation: "c-1".to_owned(),
+        empty: true,
+    };
+    desk.roster(Change::Began(began), "began");
+    let mut notices = desk.duties.sends.clone();
+    let before = notices.settings.now();
+    let config = before.config.clone();
+    notices.settings = Settings::from(SettingsSet {
+        build: Build::at(build.path()),
+        config,
+        limits: before.limits.clone(),
+    });
+    let (text, on) = ("`ci` passes again.", BTreeSet::new());
+    notices.notify(("local_developer", &on), text, Wake::Ride)?;
+    let told = notices.told()?[text].clone();
+    assert_eq!(told, HashSet::from(["local_team-lead".to_owned()]));
+    let places = notices.places("local_developer", &on)?;
+    assert!(!told.is_disjoint(&places), "{places:?}");
+    Ok(())
+}
+
+/// Break: look for it with the lead alone, and a daemon that starts anew tells the manager again.
+#[test]
+fn a_notice_for_a_lead_that_is_off_is_found_with_the_manager() {
+    let desk = Desk::new();
+    let two = [
+        ("developer/work/T-0001/Menu", "local_developer"),
+        ("developer/work/T-0001/Till", "local_developer"),
+    ];
+    desk.works(&two, &two);
+    let mut notices = desk.duties.sends.clone();
+    notices.settings = settings(off("dry-team-lead"));
+    let text = "T-0001/Menu and T-0001/Till: their run failed.";
+    let on = Named::in_text(text);
+    notices
+        .notify(("local_developer", &on), text, Wake::Ride)
+        .expect("a notice");
+    let told = notices.told().expect("the notices told")[text].clone();
+    assert_eq!(told, HashSet::from(["local_manager".to_owned()]));
+    let places = notices.places("local_developer", &on).expect("a place");
+    assert!(!told.is_disjoint(&places), "{places:?}");
+}
+
+#[test]
+fn the_daemon_logs_each_notice_as_the_watcher_s() {
+    let desk = Desk::new();
+    let notices = &desk.duties.sends;
+    notices
+        .notify(
+            ("local_team-lead", &BTreeSet::new()),
+            "T-0001: merged.",
+            Wake::Ride,
+        )
+        .expect("a notice");
+    let written = desk.room.read(Mailroom::written);
+    let logged: Vec<Sent> = written.messages("local_team-lead").expect("the log");
     let [sent] = logged.as_slice() else {
         panic!("one notice: {logged:?}");
     };
@@ -4658,13 +4940,12 @@ fn the_daemon_s_mailroom_logs_each_notice_as_the_watcher_s_to_its_member() {
         (sent.sender.as_str(), sent.to.as_slice(), sent.text.as_str()),
         (
             WATCHER,
-            ["local_developer".to_owned()].as_slice(),
+            ["local_team-lead".to_owned()].as_slice(),
             "T-0001: merged."
         )
     );
     assert!(sent.notice && !sent.answer, "{sent:?}");
     assert_eq!(sent.wakes(), Wake::Ride, "as the route said");
-    assert_eq!(sent.at, at);
 }
 
 /// A temp folder a mailroom is started in.
@@ -4717,6 +4998,7 @@ fn asked(id: &str, member: &str, text: String) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     }
 }
@@ -4887,6 +5169,7 @@ fn lined(id: &str, pr: &str, sha: &str) -> [Record; 2] {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     };
     let line = MergeLine {
@@ -5056,6 +5339,7 @@ impl Built {
             row: "Menu".to_owned(),
             repos: vec![REPO.to_owned()],
             word: None,
+            leaves: None,
             said: TakeSaid::default(),
         }));
         folder.link(&task.id, &pr(12));
@@ -5220,7 +5504,7 @@ fn a_merge_of_another_head_answers_the_line_and_prompts_its_author_naming_both()
     assert_eq!(
         notice.text,
         format!(
-            "{} merged at {MERGE} from head {HEAD}, not {named} as your merge line named: check what merged.",
+            "{} merged at {MERGE} from head {HEAD}, not {named} as the merge line M-200000 named: check what merged.",
             pr(12)
         )
     );
@@ -5253,7 +5537,7 @@ fn a_pr_closed_unmerged_ends_its_merge_line_and_tells_its_author() {
     assert_eq!(
         notice.text,
         format!(
-            "{} was closed unmerged, which ends your merge line.",
+            "{} was closed unmerged, which ends the merge line M-200000.",
             pr(12)
         )
     );

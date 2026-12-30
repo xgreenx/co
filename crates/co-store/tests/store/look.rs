@@ -16,6 +16,7 @@ use co_core::{
     LookTaken,
     PartEnd,
     PartSeen,
+    RowOpened,
     TakeSaid,
     Taken,
 };
@@ -26,7 +27,10 @@ use co_fixtures::tasks::{
     session,
 };
 use co_store::{
-    page::Page,
+    page::{
+        Page,
+        Told,
+    },
     task::Task,
 };
 
@@ -67,6 +71,7 @@ impl Case {
             row: "Menu".into(),
             repos: Vec::new(),
             word: None,
+            leaves: None,
             said: TakeSaid::default(),
         };
         self.after(member, taken)
@@ -127,6 +132,9 @@ fn the_merges_that_a_row_ended_with_end_it_once() {
     let task = case.finished("local_builder", None);
     assert!(!task.ends_by("Menu", &about(&[ONE])));
     assert!(task.ends_by("Menu", &about(&[ONE, TWO])));
+    let opened = RowOpened { row: "Menu".into() };
+    let task = case.after("local_builder", opened);
+    assert!(!task.ends_by("Menu", &about(&[ONE])), "opened in the plan");
 
     let later = LookLater {
         row: "Menu".into(),
@@ -210,7 +218,7 @@ fn the_task_s_page_tells_with_what_a_row_ended_and_what_was_seen_of_it() {
         let store = case.folder.store();
         let store = store.reading();
         let index = store.index().expect("the index");
-        let page = Page::of(store, &index, task, None, None).expect("the page");
+        let page = Page::of(store, &index, task, Told::default()).expect("the page");
         page.to_string()
     };
     let told = |task: &Task| {

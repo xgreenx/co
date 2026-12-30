@@ -5,6 +5,7 @@
 use std::{
     collections::BTreeSet,
     fmt,
+    slice,
     str::FromStr,
     sync::Arc,
 };
@@ -19,6 +20,10 @@ use co_core::{
     StaffLimits,
     TEAM_LEAD,
     TaskId,
+};
+use co_messages::envelope::{
+    AnsweredBy,
+    Kind,
 };
 use co_store::{
     Plan,
@@ -58,14 +63,14 @@ use crate::{
     },
 };
 
-/// The rows a `plan.md` write added or changed that name one member of its task.
+/// A row that a `plan.md` write added or changed, and a member of its task that it names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Changed {
     /// The member's id on the task.
     pub member: String,
-    /// The rows, each with its cells that changed.
-    pub rows: Vec<RowChange>,
-    /// Whether one is new to it, so it hears its brief rather than the rows alone.
+    /// The row, with its cells that changed.
+    pub change: RowChange,
+    /// Whether it is new to the member, who then hears a brief rather than the cells alone.
     pub new: bool,
 }
 
@@ -105,14 +110,14 @@ impl fmt::Display for Ended {
     }
 }
 
-impl Changed {
-    /// The rows as written.
-    pub fn whole(&self) -> Vec<String> {
-        self.rows
-            .iter()
-            .map(|change| change.row.line.clone())
-            .collect()
-    }
+/// What a member hears of its part of a task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Brief {
+    /// The words.
+    pub text: String,
+    /// A notice of rows that are the member's: the duty that tells what a row waits for wakes it for one that can start. An ask
+    /// for words where it has none.
+    pub kind: Kind,
 }
 
 impl Freed {
@@ -614,9 +619,9 @@ impl Planned {
             .collect()
     }
 
-    /// For each member of `task` but `writer` that a row the write added or changed names in its owner cell, those
-    /// rows ([`Plan::changed_since`]), and whether one is new to it ([`Plan::new_to`]). Where none is, only what the member
-    /// builds by ([`RowChange::to_build`]).
+    /// Each row that the write added or changed ([`Plan::changed_since`]), once for each member of `task` but `writer` that its
+    /// owner cell names, and whether it is new to them ([`Plan::new_to`]). Of one that is not, only what the member builds by
+    /// ([`RowChange::to_build`]).
     pub fn changed(&self, task: &Task, writer: Option<&str>) -> Vec<Changed> {
         let (before, after) = (
             Plan::from(self.before.as_str()),
@@ -626,20 +631,19 @@ impl Planned {
         task.names
             .iter()
             .filter(|(member, _)| Some(member.as_str()) != writer)
-            .filter_map(|(member, name)| {
+            .flat_map(|(member, name)| {
                 let named = changes.iter().filter(|change| change.row.names(name));
-                let named: Vec<RowChange> = named.cloned().collect();
-                let rows: Vec<Row> =
-                    named.iter().map(|change| change.row.clone()).collect();
-                let new = after.new_to(&before, &rows, name);
-                let rows = match new {
-                    true => named,
-                    false => named.into_iter().filter_map(RowChange::to_build).collect(),
-                };
-                (!rows.is_empty()).then(|| Changed {
-                    member: member.clone(),
-                    new,
-                    rows,
+                named.filter_map(|change| {
+                    let new = after.new_to(&before, slice::from_ref(&change.row), name);
+                    let change = match new {
+                        true => Some(change.clone()),
+                        false => change.clone().to_build(),
+                    };
+                    change.map(|change| Changed {
+                        member: member.clone(),
+                        change,
+                        new,
+                    })
                 })
             })
             .collect()
@@ -694,20 +698,31 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &self,
         task_id: &TaskId,
         member: &str,
-        rows: Option<&[String]>,
-    ) -> Result<String, CompanyError> {
+        rows: Option<Vec<Row>>,
+    ) -> Result<Brief, CompanyError> {
         let task = self.store.as_ref().load(task_id.as_str())?;
         let folder = self.store.as_ref().root().join(task_id.as_str());
         let role = task.members.get(member).ok_or_else(|| {
             Refusal::new(format!("{member} is no member of {task_id}."))
         })?;
+        let name = task.names.get(member).map_or("", String::as_str);
         let rows = match rows {
-            Some(rows) => rows.to_vec(),
-            None => self
-                .store
-                .as_ref()
-                .plan(task_id.as_str())?
-                .rows_naming(task.names.get(member).map_or("", String::as_str)),
+            Some(rows) => rows,
+            None => {
+                let mut rows = self.store.as_ref().plan(task_id.as_str())?.rows();
+                rows.retain(|row| row.names(name));
+                rows
+            }
+        };
+        let (kind, answer) = match rows.iter().any(|row| row.owned_by(name)) {
+            true => (
+                Kind::Notice,
+                "`co` tells you once one of them can start, and its take says that you have begun. Say only what blocks it.",
+            ),
+            false => (
+                Kind::Ask(AnsweredBy::Words),
+                "Answer in a line once you have started, or say what blocks it.",
+            ),
         };
         let part = match rows.is_empty() {
             true => "Your part comes in the plan.\n".to_owned(),
@@ -715,22 +730,22 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 "Your rows of {}:\n{}",
                 folder.join(HandFile::Plan.name()).display(),
                 rows.iter()
-                    .map(|row| format!("{row}\n"))
+                    .map(|row| format!("{}\n", row.line))
                     .collect::<String>()
             ),
         };
-        Ok(format!(
-            "{task_id} {}: you are its {role}. Intake: {}.\n{part}{}Answer in a line once you have started, or say what \
-             blocks it.",
+        let text = format!(
+            "{task_id} {}: you are its {role}. Intake: {}.\n{part}{}{answer}",
             task.title,
             folder.join(TaskFile::Intake.name()).display(),
             self.wider_decisions(&task)?,
             role = called(role)
-        ))
+        );
+        Ok(Brief { text, kind })
     }
 
-    /// What a member hears when rows of `plan.md` that name it change and none is new to it: the cells that changed.
-    pub fn rows_changed(&self, task: &Task, rows: &[RowChange]) -> String {
+    /// What a member hears when a row of `plan.md` that names it changes and is not new to it: the cells that changed.
+    pub fn row_changed(&self, task: &Task, change: &RowChange) -> String {
         let task_id = &task.id;
         let plan = self
             .store
@@ -739,9 +754,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .join(task_id)
             .join(HandFile::Plan.name());
         format!(
-            "{task_id}: your rows of {} changed:\n{}",
-            plan.display(),
-            rows.iter().map(RowChange::to_string).collect::<String>()
+            "{task_id}: your row of {} changed:\n{change}",
+            plan.display()
         )
     }
 }

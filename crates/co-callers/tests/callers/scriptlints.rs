@@ -241,8 +241,8 @@ fn scripts_and_pages_of_too_much_text_are_not_read() -> Outcome {
 /// script itself, `a`, `f`, what `f` takes, `g`, and what the browser calls to have a listener called.
 fn told_of(names: &str) -> String {
     format!(
-        r#"{{"symbols":["scip-typescript npm . . `a.js`/","scip-typescript npm . . `a.js`/a.",
-        "scip-typescript npm . . `a.js`/f.","scip-typescript npm . . `a.js`/f.(cb)","scip-typescript npm . . `a.js`/g().",
+        r#"{{"symbols":["scip-typescript npm . . `a.js`/","scip-typescript npm . . `a.js`/a().",
+        "scip-typescript npm . . `a.js`/f().","scip-typescript npm . . `a.js`/f().(cb)","scip-typescript npm . . `a.js`/g().",
         "scip-typescript npm typescript . lib/`lib.dom.d.ts`/Element#addEventListener()."],
         "files":[{{"file":"a.js","names":[[1,0,0,1,2],{names}]}}],"finds":[],"unread":[],"broken":[]}}"#
     )

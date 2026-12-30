@@ -43,7 +43,6 @@ use co_github::{
     Part,
     Work,
 };
-use co_messages::members::KeptStaff;
 use co_sys::{
     ThisThread,
     Used,
@@ -191,7 +190,6 @@ impl Kitchen {
 
     /// The duty of `version`, started at `until`.
     fn duty(&self, version: &str, until: Timestamp) -> Costs<FakeGitHub> {
-        let staff = Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading())));
         let serving = Serving {
             version: version.to_owned(),
             commit: Some("bbbb".to_owned()),
@@ -201,7 +199,6 @@ impl Kitchen {
             Arc::clone(&self.github),
             (&self.home(), &self.id),
             serving,
-            staff,
             until,
         )
     }
@@ -856,10 +853,10 @@ fn a_stretch_that_lasted_too_long_is_passed_over() {
     assert!(said[0].to_string().contains("before 100.0 s"), "{said:?}");
 }
 
-/// The one whose request changed the part hears of it, a team lead of what no request changed, each once. Breaks: tell
+/// A team lead hears once of each part that costs more, with the request that changed it. Breaks: tell its author; tell
 /// before the stretch is full; tell again after a restart; tell whoever changed a test; or ask GitHub for each commit.
 #[test]
-fn whoever_changed_a_part_hears_that_it_costs_more() {
+fn a_team_lead_hears_which_request_made_a_part_cost_more() {
     let meter = meter();
     let kitchen = Kitchen::open();
     kitchen.keeps(&stretch("1.0", 0, (100, 50), 100));
@@ -877,33 +874,22 @@ fn whoever_changed_a_part_hears_that_it_costs_more() {
     assert_eq!(short, []);
     let tells = duty.pass(&mut told, at(2) + MINUTE).expect("a pass");
     assert_eq!(kitchen.github.take_calls()["merged"].calls, 1);
-    let to: BTreeMap<&str, &str> = tells
-        .iter()
-        .map(|tell| (&*tell.address, &*tell.text))
-        .collect();
-    assert_eq!(
-        to.keys().copied().collect::<Vec<_>>(),
-        [DEVELOPER, TEAM_LEAD],
-        "{to:?}"
-    );
-    let developer = to[DEVELOPER];
+    let [tell] = tells.as_slice() else {
+        panic!("one message: {tells:?}")
+    };
+    assert_eq!(tell.address, TEAM_LEAD);
     for part in [
         "duty offers",
         "400.0 s",
         "100.0 s",
         "4.0 times",
-        &Changed::request(7),
+        &format!("\n  Changed by {}", Changed::request(7)),
+        "**co next:** 200 ms",
+        "**the whole daemon:**",
     ] {
-        assert!(developer.contains(part), "{part} in {developer}");
+        assert!(tell.text.contains(part), "{part} in {}", tell.text);
     }
-    for other in ["co next", "the whole daemon", &Changed::request(8)] {
-        assert!(!developer.contains(other), "{other} in {developer}");
-    }
-    let lead = to[TEAM_LEAD];
-    assert!(
-        lead.contains("**co next:** 200 ms") && lead.contains("**the whole daemon:**"),
-        "{lead}"
-    );
+    assert!(!tell.text.contains(&Changed::request(8)), "{}", tell.text);
 
     assert_eq!(duty.pass(&mut told, at(4)).expect("a pass"), []);
     let mut again = kitchen.duty("2.0", at(5));

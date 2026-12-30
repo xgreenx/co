@@ -251,7 +251,7 @@ impl Reader for Contracts<'_> {
         let fence = match self.whose.bounds() {
             None => None,
             Some(bounds) => {
-                let within = (bounds, Instant::now());
+                let within = (self.whose.wall(), bounds, Instant::now());
                 Some(Fence::around(
                     &folder,
                     // Solc ends where it is not told which folder it is in.
@@ -845,6 +845,7 @@ impl<'c, 't> Laid<'c, 't> {
                 first,
                 last,
                 is_type: self.code.is_type(*id),
+                is_value: self.code.is_value(*id),
                 test: false,
                 entry,
                 off: false,
@@ -926,6 +927,7 @@ impl<'c, 't> Laid<'c, 't> {
                     first,
                     last,
                     is_type: false,
+                    is_value: false,
                     test: false,
                     off: false,
                     tested,

@@ -189,8 +189,8 @@ const CALLER: Caller = Caller {
 const PR: &str = "https://github.com/ada/company/pull/12";
 
 /// Two developers, their lead and the manager, each standing; two sessions that left the staff; and a task's member with
-/// a standing one's name.
-fn directory() -> Directory {
+/// a standing one's name. The developers lead a task too, so everybody is written to by name.
+pub(crate) fn directory() -> Directory {
     let names = [
         (ME, "me"),
         (LEAD, "lead-1"),
@@ -209,6 +209,10 @@ fn directory() -> Directory {
                 [ME, OTHER].map(str::to_owned).into(),
             ),
             ("manager".to_owned(), [BOSS].map(str::to_owned).into()),
+            (
+                "team-lead".to_owned(),
+                [LEAD, ME, OTHER].map(str::to_owned).into(),
+            ),
         ]
         .into(),
         aliases: Default::default(),
@@ -1467,7 +1471,7 @@ fn an_answer_to_a_member_that_is_off_closes_its_ask() {
 }
 
 /// The answer "main" to `item`, addressed to `to`.
-fn re(item: MessageId, to: &str) -> Resolve {
+pub(crate) fn re(item: MessageId, to: &str) -> Resolve {
     Resolve::Re {
         item,
         to: to.to_owned(),
@@ -2637,7 +2641,7 @@ fn a_hold_for_a_finding_ends_by_the_word_of_who_found_it() {
 }
 
 /// Breaks: take a role for a member, and any of several lets it go; take the address alone, and a finding that a message
-/// tells has nobody; keep the caller as the finder, and its own hold asks it for a message of its own.
+/// tells has nobody; forget that a finding is the caller's own; or ask the caller for a message of its own to end that hold.
 #[test]
 fn a_hold_names_one_member_whose_finding_it_is() {
     let desk = Desk::new();
@@ -2650,7 +2654,12 @@ fn a_hold_names_one_member_whose_finding_it_is() {
         Ok::<_, String>(holds.into_iter().next().and_then(|hold| hold.finder))
     };
     assert_eq!(finder(Finding::In(told)), Ok(Some("other".to_owned())));
-    assert_eq!(finder(Finding::Of("me".to_owned())), Ok(None));
+    for own in [Finding::Own, Finding::Of("me".to_owned())] {
+        assert_eq!(finder(own), Ok(Some("me".to_owned())));
+    }
+    desk.hold_for(ME, "it loses a verdict", Some(Finding::Own))
+        .expect("a hold");
+    assert_eq!(desk.unhold(ME), Ok(vec!["me".to_owned()]));
     for nobody in [
         Finding::Of("developer".to_owned()),
         Finding::Of("nobody".to_owned()),

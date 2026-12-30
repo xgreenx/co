@@ -223,7 +223,9 @@ impl Alone {
         let until = Instant::now() + LOOKED;
         loop {
             let ran = Ran::of(self.lab.co(member, text, args).current_dir(folder));
-            if !ran.err.contains("resolve them first") || Instant::now() > until {
+            let kept = ["unread message(s)", "resolve them first"];
+            if !kept.iter().any(|words| ran.err.contains(words)) || Instant::now() > until
+            {
                 return ran;
             }
             self.mail(member);

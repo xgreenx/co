@@ -2,6 +2,7 @@
 //! reviewers read with the change.
 
 use std::{
+    collections::BTreeSet,
     fmt,
     str::FromStr,
 };
@@ -133,6 +134,43 @@ impl Company<'_> {
         Ok(task.prs.contains_key(pr) || task.joined_prs().any(|joined| joined == pr))
     }
 
+    /// The row that `words` tell how to see live: the one `named`, or the only one of `pr`, which a link brings `more` rows.
+    /// Refused where that is no one open row, or the words may not be public.
+    pub fn row_to_see(
+        &self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+        (named, more): (&[String], &[String]),
+        words: &LookWords,
+    ) -> Result<String, CompanyError> {
+        let LookWords { how, shows } = words;
+        self.clean(&how.0)?;
+        self.clean(&shows.0)?;
+        let task = self.store.load(task_id.as_str())?;
+        let rows: BTreeSet<&String> =
+            task.rows_of(pr, Of::Any).iter().chain(more).collect();
+        let row = match (named, rows.first()) {
+            ([row], _) => row,
+            ([], Some(only)) if rows.len() == 1 => *only,
+            _ => {
+                let rows: Vec<&str> = rows.into_iter().map(String::as_str).collect();
+                let of = match rows.is_empty() {
+                    true => String::new(),
+                    false => format!(", of those of {pr}: {}", rows.join(", ")),
+                };
+                return Err(Refusal::new(format!(
+                    "a look is for one row: name it with one --row{of}."
+                ))
+                .into());
+            }
+        };
+        if !rows.contains(row) {
+            return Err(Refusal::new(format!("{pr} is not for row {row}.")).into());
+        }
+        self.open_row(task_id, row)?;
+        Ok(row.clone())
+    }
+
     /// Records `words` as how to see one of the rows of `pr` live: the one `named`, or its only one. Whoever builds the row
     /// says it, whoever linked the request. What is recorded already is written no second time.
     pub fn say_look(
@@ -142,25 +180,8 @@ impl Company<'_> {
         named: &[String],
         words: &LookWords,
     ) -> Result<(), CompanyError> {
+        let row = self.row_to_see(task_id, pr, (named, &[]), words)?;
         let LookWords { how, shows } = words;
-        self.clean(&how.0)?;
-        self.clean(&shows.0)?;
-        let task = self.store.load(task_id.as_str())?;
-        let rows = task.rows_of(pr, Of::Any);
-        let row = match (named, rows) {
-            ([row], _) | ([], [row]) => row.clone(),
-            _ => {
-                return Err(Refusal::new(format!(
-                    "a look is for one row: name it with one --row, of those of {pr}: {}.",
-                    rows.join(", ")
-                ))
-                .into());
-            }
-        };
-        if !rows.contains(&row) {
-            return Err(Refusal::new(format!("{pr} is not for row {row}.")).into());
-        }
-        self.open_row(task_id, &row)?;
         let look = PrLook {
             url: pr.clone().into(),
             row,
@@ -193,5 +214,29 @@ impl Company<'_> {
         let task = self.store.load(task_id.as_str())?;
         let untold = self.untold_looks(&task, pr)?;
         Ok(untold.map_or(String::new(), |untold| untold.to_string()))
+    }
+
+    /// Refused where another member took a row of `pr` and nobody told how to see it live, naming who has to: the author's
+    /// form asks for no such row.
+    pub fn others_told(
+        &self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+    ) -> Result<(), CompanyError> {
+        if !self.asks_authors()? {
+            return Ok(());
+        }
+        let task = self.store.load(task_id.as_str())?;
+        let Some(mut untold) = self.untold_looks(&task, pr)? else {
+            return Ok(());
+        };
+        let own = task.names.get(task.member_id(&self.session.id));
+        untold
+            .rows
+            .retain(|(_, by)| by.is_some() && by.as_ref() != own);
+        match untold.rows.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::new(untold.to_string().trim_end()).into()),
+        }
     }
 }

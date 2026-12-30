@@ -832,8 +832,8 @@ impl Asked for TriggerLine {
                 ));
             }
             if let Some(end) = &self.file {
-                let file = said.first().and_then(|said| said.file.as_ref());
-                if !file.is_some_and(|file| file.ends_with(end)) {
+                let mut files = said.first().into_iter().flat_map(|said| &said.files);
+                if !files.any(|file| file.ends_with(end)) {
                     unmet.push(format!("{name} brings no file that ends in {end}"));
                 }
             }

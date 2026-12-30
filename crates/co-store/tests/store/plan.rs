@@ -279,6 +279,23 @@ fn each_path_stands_in_the_repository_named_before_it() {
     );
 }
 
+/// Break: ask for a source file alone, and a row of whole folders is of no language.
+#[test]
+fn a_files_cell_tells_whether_it_is_of_rust() {
+    for (files, is_rust) in [
+        (
+            "xgreenx/co: crates/co-cli/src/cmd/hook/**, their tests",
+            true,
+        ),
+        ("`src/main.rs`", true),
+        ("rust/Cargo.toml", true),
+        ("xgreenx/co-ui: src/crates.ts, tests/*.spec.ts", false),
+        ("xgreenx/co: the places found", false),
+    ] {
+        assert_eq!(owned("dev-1", files).holds_rust(), is_rust, "{files}");
+    }
+}
+
 /// Break: match a branch inside a longer one.
 #[test]
 fn a_row_names_a_branch_whole() {

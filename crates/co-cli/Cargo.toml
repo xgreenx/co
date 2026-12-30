@@ -64,7 +64,7 @@ regex.workspace = true
 regex-syntax.workspace = true
 rustix.workspace = true
 serde.workspace = true
-# serde_json: Claude Code's transcripts, whose first `cwd` msg ring reads.
+# serde_json: Claude Code's transcripts, whose first `cwd` the ringer reads.
 serde_json.workspace = true
 # shlex: the call `co decision add` asks to send again, quoted for the shell.
 shlex.workspace = true

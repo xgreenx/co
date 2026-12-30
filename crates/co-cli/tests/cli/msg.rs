@@ -485,6 +485,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         ..recipient("dev-4", false)
     };
     let sent = SentTo {
+        action: None,
         id: id("M-74007"),
         to: vec![recipient("dev-3", true), later],
         unopened: Vec::new(),
@@ -498,7 +499,6 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         to: "developer".to_owned(),
         body_file: body("send", "the text\n"),
         notice: true,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: Vec::new(),
@@ -529,10 +529,65 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
     assert_eq!(outgoing, want);
 }
 
+/// The message `number`, which went to `name` alone and of which nothing more is told.
+fn sent_to(number: &str, name: &str) -> SentTo {
+    SentTo {
+        id: id(number),
+        to: vec![recipient(name, false)],
+        action: None,
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        draft: None,
+        question: None,
+        line: None,
+    }
+}
+
+/// Break: print the address alone, and its sender believes that somebody reads it.
+#[test]
+fn a_send_to_a_piece_of_work_says_who_works_on_it_or_that_nobody_does() {
+    for (to, said) in [
+        (Vec::new(), "nobody works on it now, so it waits there"),
+        (vec![recipient("dev-3", false)], "dev-3 works on it"),
+    ] {
+        let sent = SentTo {
+            action: Some("developer/work/T-0001/Menu".parse().expect("an action")),
+            id: id("M-74007"),
+            to,
+            unopened: Vec::new(),
+            passed_over: Vec::new(),
+            draft: None,
+            question: None,
+            line: None,
+        };
+        let member = Member::with(Scripted::new().then(&sent));
+        let send = Send {
+            to: "T-0001/Menu".to_owned(),
+            body_file: body("send-piece", "the text\n"),
+            notice: true,
+            re: None,
+            ask: false,
+            verdict: Vec::new(),
+            link: Vec::new(),
+            take: Vec::new(),
+            end: Vec::new(),
+            merge: None,
+            sha: None,
+            by_itself: false,
+            after: Vec::new(),
+            file: Vec::new(),
+            row: None,
+        };
+        let ran = member.run(Msg::Send(send)).expect("the send answers");
+        assert_eq!(ran.out, format!("sent M-74007 to T-0001/Menu: {said}\n"));
+    }
+}
+
 /// Break: print nothing of the draft, and its author waits for a review.
 #[test]
 fn a_sender_is_told_that_the_request_is_a_draft() {
     let sent = SentTo {
+        action: None,
         id: id("M-0009"),
         to: vec![recipient("dev-3", false)],
         unopened: Vec::new(),
@@ -553,7 +608,6 @@ fn a_sender_is_told_that_the_request_is_a_draft() {
             "Please review https://github.com/ada/company/pull/9.\n",
         ),
         notice: false,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: vec![
@@ -586,6 +640,7 @@ fn a_sender_is_told_that_the_request_is_a_draft() {
 #[test]
 fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
     let sent = SentTo {
+        action: None,
         id: id("M-74011"),
         to: vec![recipient("dev-3", false)],
         unopened: vec![id("M-74001"), id("M-74002")],
@@ -599,7 +654,6 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         to: "dev-3".to_owned(),
         body_file: body("send-citing", "as M-74001 and M-74002 say\n"),
         notice: true,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: Vec::new(),
@@ -658,6 +712,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
     let older = repo.path().run(&["rev-parse", &format!("{x}^")]);
     repo.path().run(&["update-ref", &default, &older]);
     let sent = SentTo {
+        action: None,
         id: id("M-74010"),
         to: vec![recipient("manager", true)],
         unopened: Vec::new(),
@@ -685,7 +740,6 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         to: "manager".to_owned(),
         body_file: body("merge", "What: parcels arrive on Sundays.\n"),
         notice: false,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: Vec::new(),
@@ -755,7 +809,6 @@ impl<'a> Merging<'a> {
             to: "manager".to_owned(),
             body_file: body(self.name, self.text),
             notice: false,
-            no_deadline: false,
             re: None,
             file: Vec::new(),
             ask: false,
@@ -821,15 +874,7 @@ impl<'a> Merging<'a> {
         fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static,
     ) -> (Outgoing, String) {
         let (repo, head, _) = merged_main_then_main_moved();
-        let sent = SentTo {
-            id: id("M-74012"),
-            to: vec![recipient("manager", false)],
-            unopened: Vec::new(),
-            passed_over: Vec::new(),
-            draft: None,
-            question: None,
-            line: None,
-        };
+        let sent = sent_to("M-74012", "manager");
         let clone = repo.path().to_owned();
         let url = format!("https://github.com/{REPO}/pull/7");
         let pr = url.parse().expect("a PR");
@@ -855,6 +900,7 @@ impl<'a> Merging<'a> {
         let (repo, head, held) = merged_main_then_main_moved();
         let later = repo.path().run(&["rev-parse", "refs/heads/main"]);
         let sent = SentTo {
+            action: None,
             id: id(&format!("M-{}", 74013)),
             to: vec![recipient("manager", false)],
             unopened: Vec::new(),
@@ -973,7 +1019,6 @@ fn a_line_that_waits_for_its_own_merge_is_not_sent() {
         to: "manager".to_owned(),
         body_file: body("own-merge", "Reviewed.\n"),
         notice: false,
-        no_deadline: false,
         re: None,
         file: Vec::new(),
         ask: false,
@@ -1006,7 +1051,6 @@ fn a_send_that_says_no_answer_is_refused_with_each_call_to_type() {
         to: "dev-2".to_owned(),
         body_file: file.clone(),
         notice: false,
-        no_deadline: false,
         re: None,
         file: Vec::new(),
         ask: false,
@@ -1330,15 +1374,7 @@ fn a_merge_line_names_the_changed_settings_that_do_not_read() -> Result<(), Box<
         let line = Merging::of("settings", "Reviewed.\n");
         let pr = part(7);
         let asked = line.send(pr.clone(), &head);
-        let sent = SentTo {
-            id: id("M-74012"),
-            to: vec![recipient("manager", false)],
-            unopened: Vec::new(),
-            passed_over: Vec::new(),
-            draft: None,
-            question: None,
-            line: None,
-        };
+        let sent = sent_to("M-74012", "manager");
         let member = Member {
             from: MergeFolder {
                 folder: Checkout::on_disk(&build),
@@ -1385,7 +1421,6 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
         to: "manager".to_owned(),
         body_file: body("merge-unpushed", "Checks pass.\n"),
         notice: false,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: Vec::new(),
@@ -1426,6 +1461,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         ..recipient("dev-5", false)
     };
     let sent = SentTo {
+        action: None,
         id: id("M-74008"),
         to: vec![stopped, recipient("dev-4", true), left],
         unopened: Vec::new(),
@@ -1439,7 +1475,6 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         to: "developer".to_owned(),
         body_file: body("send-deaf", "T-0001/Menu is yours\n"),
         notice: false,
-        no_deadline: false,
         re: None,
         ask: true,
         verdict: Vec::new(),
@@ -1474,7 +1509,6 @@ fn a_send_whose_body_file_is_missing_refuses_before_asking() {
         to: "manager".to_owned(),
         body_file: missing,
         notice: false,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: Vec::new(),
@@ -1871,13 +1905,18 @@ fn a_prompt_names_the_messages_and_carries_none_of_their_words() {
     assert_eq!(member.daemon.requests(), 1, "it marks nothing read");
 }
 
-/// `co msg prompt --text` prints the messages alone, every line of their text quoted.
+/// `co msg prompt --text` prints the messages alone, every line of their text quoted, under how a turn ends without words.
 #[test]
 fn the_text_prints_the_messages_alone() {
     let member = Member::with(Scripted::new().then(&Delivery::Carries(carried())));
     let ran = member.run(prompt(true)).expect("the prompt answers");
     assert!(
         ran.out.starts_with("Company messages for you. "),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out.contains("End your turn with `--last` on"),
         "{}",
         ran.out
     );
@@ -2216,7 +2255,6 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
         to: "dev-99".to_owned(),
         body_file: body("refused", "x"),
         notice: false,
-        no_deadline: false,
         re: None,
         ask: true,
         verdict: Vec::new(),
@@ -2240,41 +2278,6 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
     );
 }
 
-#[test]
-fn a_send_with_no_deadline_asks_with_it() {
-    let sent = SentTo {
-        id: id("M-74009"),
-        to: vec![recipient("perf-1", false)],
-        unopened: Vec::new(),
-        passed_over: Vec::new(),
-        draft: None,
-        question: None,
-        line: None,
-    };
-    let member = Member::with(Scripted::new().then(&sent));
-    let send = Send {
-        to: "reviewer".to_owned(),
-        body_file: body("no-deadline", "review this"),
-        notice: false,
-        no_deadline: true,
-        re: None,
-        ask: true,
-        verdict: Vec::new(),
-        link: Vec::new(),
-        take: Vec::new(),
-        end: Vec::new(),
-        merge: None,
-        sha: None,
-        by_itself: false,
-        after: Vec::new(),
-        file: Vec::new(),
-        row: None,
-    };
-    member.run(Msg::Send(send)).expect("the send answers");
-    let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
-    assert!(outgoing.no_deadline);
-}
-
 /// Breaks, each in turn: read only the body's first line, empty or not; take any first word for `merge`; read a text
 /// that goes with `--merge`.
 #[test]
@@ -2282,15 +2285,7 @@ fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_
  {
     let sent = |text: &str, re: Option<MessageId>| {
         let answer = re.is_some();
-        let sent = SentTo {
-            id: id("M-0002"),
-            to: vec![recipient("manager", false)],
-            unopened: Vec::new(),
-            passed_over: Vec::new(),
-            draft: None,
-            question: None,
-            line: None,
-        };
+        let sent = sent_to("M-0002", "manager");
         let member = match answer {
             true => Member::with(Scripted::new().then(&Resolved::Sent(sent))),
             false => Member::with(Scripted::new().then(&sent)),
@@ -2299,7 +2294,6 @@ fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_
             to: "manager".to_owned(),
             body_file: body("send", text),
             notice: !answer,
-            no_deadline: false,
             re,
             ask: false,
             verdict: Vec::new(),
@@ -2366,15 +2360,7 @@ fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_
 /// take one for another; or take a verdict on a row, or the take of a request.
 #[test]
 fn a_new_message_says_what_answers_it_whatever_its_words_are() {
-    let sent = SentTo {
-        id: id("M-0002"),
-        to: vec![recipient("lead-1", false)],
-        unopened: Vec::new(),
-        passed_over: Vec::new(),
-        draft: None,
-        question: None,
-        line: None,
-    };
+    let sent = sent_to("M-0002", "lead-1");
     let kind = |text: &str, flags: &[&str]| {
         let BodyFile::Path(file) = body("kind", text) else {
             panic!("a file")
@@ -2445,15 +2431,7 @@ fn a_new_message_says_what_answers_it_whatever_its_words_are() {
 /// nothing is asked; take `--row` for an answer that asks nothing; or refuse it beside an act.
 #[test]
 fn an_ask_goes_with_the_row_that_waits_and_says_which() {
-    let sent = || SentTo {
-        id: id("M-0002"),
-        to: vec![recipient("lead-1", false)],
-        unopened: Vec::new(),
-        passed_over: Vec::new(),
-        draft: None,
-        question: None,
-        line: None,
-    };
+    let sent = || sent_to("M-0002", "lead-1");
     let held: [Subtask; 2] =
         ["T-0001/Bell", "T-0001/Menu"].map(|row| row.parse().expect("a row"));
     let send = |args: &[&str]| {
@@ -2519,15 +2497,7 @@ fn an_ask_goes_with_the_row_that_waits_and_says_which() {
 /// Breaks: ask back what the words seem to ask; or drop the flag's value on the way.
 #[test]
 fn an_answer_asks_back_what_its_flags_say() {
-    let sent = || SentTo {
-        id: id("M-0002"),
-        to: vec![recipient("lead-1", false)],
-        unopened: Vec::new(),
-        passed_over: Vec::new(),
-        draft: None,
-        question: None,
-        line: None,
-    };
+    let sent = || sent_to("M-0002", "lead-1");
     let answer = |resolved: Resolved, text: &str, flags: &[&str]| {
         let member = Member::with(Scripted::new().then(&resolved));
         let BodyFile::Path(file) = body("answer", text) else {
@@ -2590,6 +2560,7 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
     let question = Some("Q-0071".parse().expect("a question"));
     let stays = "Q-0071 stays open: `co answer Q-0071` ends it";
     let sent = SentTo {
+        action: None,
         id: id("M-0002"),
         to: vec![recipient("dev-1", false)],
         unopened: Vec::new(),
@@ -2602,7 +2573,6 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
         to: "dev-1".to_owned(),
         body_file: body("question", "Yes."),
         notice: false,
-        no_deadline: false,
         re: Some(id("M-0001")),
         ask: false,
         verdict: Vec::new(),
@@ -2635,6 +2605,7 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
 #[test]
 fn an_answer_to_the_owner_names_no_member_and_no_flag() {
     let sent = SentTo {
+        action: None,
         id: id("M-0002"),
         to: Vec::new(),
         unopened: Vec::new(),
@@ -2648,7 +2619,6 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
         to: "owner".to_owned(),
         body_file: body("answer", "It is. Shall I clean it?"),
         notice: false,
-        no_deadline: false,
         re: Some(id("M-0001")),
         ask: false,
         verdict: Vec::new(),
@@ -2720,6 +2690,7 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
     assert!(!files.exists(), "a refused file is laid");
 
     let sent = SentTo {
+        action: None,
         id: id("M-0002"),
         to: Vec::new(),
         unopened: Vec::new(),
@@ -2754,7 +2725,6 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
             to: to.to_owned(),
             body_file: body("files", "It is off."),
             notice: false,
-            no_deadline: false,
             re: Some(id("M-0001")),
             ask: false,
             verdict: Vec::new(),

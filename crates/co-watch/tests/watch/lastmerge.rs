@@ -33,6 +33,7 @@ use co_fixtures::{
     github::FakeGitHub,
     pr,
     settings::nobody,
+    staff,
     tasks::{
         AT,
         URL,
@@ -247,6 +248,7 @@ impl Case {
             row: row.to_owned(),
             repos: vec!["acme/company".to_owned()],
             word: None,
+            leaves: None,
             said: TakeSaid::default(),
         });
     }
@@ -634,8 +636,8 @@ fn a_builder_with_an_open_step_is_asked_once_and_ten_minutes_are_a_no() {
     case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
     let text = format!(
         "Each request linked for your row `Menu` of T-0001 is merged:\n- {URL}\nIs more to come there? This step is open: \
-         Print it\nYes: `bin/co look later T-0001 Menu \"<what comes>\"`, and the row stays yours.\nNo answer for a \
-         row in ten minutes is a no: it is done then."
+         Print it\nYes: `bin/co look later T-0001 Menu \"<what comes>\"`, and the row stays yours.\nNo answer in \
+         ten minutes is a no: the row is done then."
     );
     assert_eq!(case.told(), [(PEER.to_owned(), text)]);
     case.desk.at("2026-12-17T10:14:00Z");
@@ -667,7 +669,7 @@ fn a_builder_is_asked_which_waiting_rows_it_built() {
         let text = format!(
             "Each request linked for your row `Menu` of T-0001 is merged:\n- {URL}\nHave they built one of these too, which \
              wait for it? T-0001/Door, T-0001/Bell\nYes: `bin/co look built T-0001 Menu <row>...` with each that is built \
-             whole. It ends with your requests, and nobody begins it.\nNo answer for a row in ten minutes is a no: it is \
+             whole. It ends with your requests, and nobody begins it.\nNo answer in ten minutes is a no: the row is \
              done then."
         );
         assert_eq!(case.told(), [(PEER.to_owned(), text)]);
@@ -743,17 +745,19 @@ fn a_row_with_more_to_come_stays_its_builders_for_a_day() {
     assert!(case.ended(), "the next merge ends the word");
 }
 
-/// Breaks: ask a builder once for each row; or take the question back while one of its rows waits for the answer.
+/// Breaks: ask of several rows in one message, which can lie at one of them alone; or take the question back while another row
+/// waits for its answer.
 #[test]
-fn the_rows_of_one_builder_are_one_question() {
+fn each_row_of_a_builder_has_its_own_question() {
     let mut case = Case::three();
     let rows = ROWS.map(|(row, _)| row);
     case.steps_of(&rows, &["Write the page", "live: the page is seen"], 0);
     let told = case.told();
-    assert_eq!(told.len(), 1);
+    assert_eq!(told.len(), rows.len());
     for row in rows {
         let answer = format!("`bin/co look later T-0001 {row} ");
-        assert!(told[0].1.contains(&answer), "{told:?}");
+        let asks = told.iter().filter(|(_, text)| text.contains(&answer));
+        assert_eq!(asks.count(), 1, "{told:?}");
     }
     let clock = case.desk.tasks.clock();
     clock.set("2026-12-17T10:06:00Z".parse().unwrap());
@@ -792,6 +796,23 @@ fn the_pass_that_ends_a_row_tells_its_builder_and_the_next_one_does_not() {
     assert_eq!(case.told(), []);
 }
 
+/// Break: end the row while no word for a worker can go out, and its builder never hears that it ended.
+#[test]
+fn a_row_ends_once_its_builder_can_hear_so() {
+    let mut case = Case::merged();
+    *case.kept.word.lock().unwrap() = "row Menu done.".to_owned();
+    let duties = case.desk.exchanging(&[PEER]);
+    assert_eq!(duties.turn(&mut case.duty), Passed::Unheard);
+    assert!(!case.ended());
+    case.desk.works(&[], &[]);
+    let told = duties.turn(&mut case.duty);
+    assert!(
+        matches!(&told, Passed::Told(ids) if ids.len() == 1),
+        "{told:?}"
+    );
+    assert!(case.ended());
+}
+
 /// Break: read the steps again while there is nothing to say.
 #[test]
 fn a_pass_with_nothing_to_say_reads_no_steps() {
@@ -802,4 +823,71 @@ fn a_pass_with_nothing_to_say_reads_no_steps() {
     case.told();
     let (told, cost) = Cost::of(&FakeGitHub::new(), || case.told());
     assert_eq!((told, cost.used.files), (vec![], 0));
+}
+
+/// Breaks: let the time run while the builder is on another row, and it ends unheard as done; ask them by name, and their chat
+/// reads it at the other row; end the row as soon as they are back; wait for them for ever; or end it with no word of the open
+/// step, which nobody then misses.
+#[test]
+fn the_question_waits_at_its_row_for_a_builder_that_is_on_another_one() {
+    let menu = "developer/work/T-0001/Menu";
+    let till = "developer/work/T-0001/Till";
+    let runs = |case: &Case, row: &str| {
+        case.desk
+            .works(&[(menu, PEER), (till, PEER)], &[(row, PEER)]);
+    };
+    for comes_back in [true, false] {
+        let mut case = Case::merged();
+        *case.kept.word.lock().unwrap() = "It is done.".to_owned();
+        case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
+        runs(&case, till);
+        let to: Vec<String> = case.told().into_iter().map(|(to, _)| to).collect();
+        assert_eq!(to, [menu]);
+        let mut at = |clock: &str| {
+            case.desk.at(&format!("2026-12-17T{clock}:00Z"));
+            assert_eq!(case.told(), []);
+            case.ended()
+        };
+        assert!(!at("10:15") && !at("10:50"));
+        if comes_back {
+            runs(&case, menu);
+            case.desk.at("2026-12-17T10:55:00Z");
+            assert_eq!((case.told(), case.ended()), (vec![], false));
+            case.desk.at("2026-12-17T11:00:00Z");
+        } else {
+            case.desk.at("2026-12-17T11:05:00Z");
+        }
+        let open = match comes_back {
+            true => "",
+            false => {
+                "\nIts builder went on to something else and did not say whether more is to come. This step is open: Print it\n\
+                 Is it missing? `bin/co look fails T-0001 Menu \"<what is missing>\"` frees the row again."
+            }
+        };
+        let said: Vec<String> = case.told().into_iter().map(|(_, text)| text).collect();
+        assert_eq!(said, [format!("It is done.{open}")]);
+        assert!(case.ended(), "{comes_back}");
+    }
+}
+
+/// Break: tell nobody of a merged design while the task's lead and manager rest.
+#[test]
+fn a_merged_design_is_told_to_a_manager_while_nobody_of_the_task_is_at_work() {
+    let mut case = Case::new();
+    case.desk.hire("local_second", "second", "manager");
+    for (session, role) in [
+        ("local_team-lead", "team-lead"),
+        ("local_manager", "manager"),
+    ] {
+        let name = format!("first-{role}");
+        case.desk.hire(session, &name, role);
+        let rest = staff::rest(&name, "2026-12-17T10:00:00+00:00");
+        case.desk.roster(Change::Rest(rest), "staff rest");
+    }
+    case.plan("| Menu: the page | free (developer) | | open |");
+    case.links(URL);
+    case.log(designs(URL));
+    case.settles(URL, PrState::Merged);
+    let to: Vec<String> = case.told().into_iter().map(|(to, _)| to).collect();
+    assert_eq!(to, ["local_manager local_second"]);
 }

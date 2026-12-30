@@ -96,10 +96,7 @@ use co_messages::{
         MergeLine,
         Record,
     },
-    msg::{
-        begun::Begun,
-        merge::Whose,
-    },
+    msg::merge::Whose,
     question::Asking,
     send::Sending,
 };
@@ -118,6 +115,7 @@ use co_watch::{
         Rounds,
     },
     approved::Approved,
+    attendance::Attendance,
     authorless::Authorless,
     calls::{
         CallBoard,
@@ -186,11 +184,6 @@ use co_watch::{
     },
     storelink::StoreLink,
     turns::TurnServed,
-    unbegun::{
-        Attendance,
-        Clocks,
-        Unbegun,
-    },
     unjudged::Unjudged,
     weekly::WeeklyRuns,
 };
@@ -210,6 +203,7 @@ use crate::{
     },
     duties::Desk,
     resolved::AtWork,
+    rounds::Hands,
     selfmerge::Unknown,
 };
 
@@ -479,6 +473,7 @@ impl Company {
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
                 word: None,
+                leaves: None,
                 said: TakeSaid::default(),
             };
             let row = PrRow {
@@ -600,8 +595,9 @@ impl Company {
         }
     }
 
-    fn round_tells(&self) -> RoundTells {
+    fn round_tells(&self) -> RoundTells<Hands> {
         RoundTells {
+            hands: Hands::default(),
             staff: self.staff(),
             room: Arc::clone(&self.desk.room),
             carry: self.desk.carry(&self.github),
@@ -765,7 +761,7 @@ impl Company {
         let drafts = Arc::new(Seats::drafts(&self.desk, &staff, &board, &news));
         Calls {
             staff,
-            store: Arc::clone(self.desk.store.reading()),
+            store: Arc::clone(&self.desk.store),
             sends: self.desk.duties.sends.clone(),
             checks: Arc::new(HeadChecks::of(
                 Arc::clone(&self.github),
@@ -806,16 +802,6 @@ impl Company {
         Acted {
             sends: self.desk.duties.sends.clone(),
             staff: self.staff(),
-        }
-    }
-
-    fn unbegun(&self) -> Unbegun<AtRest> {
-        Unbegun {
-            sends: self.desk.duties.sends.clone(),
-            begun: Arc::new(Begun::default()),
-            staff: self.staff(),
-            attendance: self.at_rest(),
-            clocks: Clocks::default(),
         }
     }
 
@@ -1032,7 +1018,7 @@ fn the_rounds_duty_asks_for_all_requests_at_once() {
         let company = Company::of(size, Requests::Asked);
         company.turns(company.round_tells())
     });
-    line(RoundTells::NAME).holds_costs(&few, &many);
+    line(RoundTells::<Hands>::NAME).holds_costs(&few, &many);
 }
 
 #[test]
@@ -1072,7 +1058,6 @@ fn a_duty_over_approved_requests_asks_once_for_all_of_them() {
         .hold(Company::gripes)
         .hold(Company::unjudged)
         .hold(Company::acted)
-        .hold(Company::unbegun)
         .hold(Company::store_link)
         .hold(Company::run_ends)
         .hold(Company::app_approvals)

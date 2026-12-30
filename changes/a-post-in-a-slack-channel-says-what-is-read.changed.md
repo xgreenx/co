@@ -1,2 +1,3 @@
-- **Under each post of the application in a Slack channel stands "In a channel I read only messages that name me.":** a
-  reply that does not name it never reaches it. In a direct message, where it reads all, the line is left out.
+- **Under each post of the application in a Slack channel stands "In a channel I read a message that names me, and what was
+  said just before it.":** a reply that does not name it brings no answer. In a direct message, where it reads all, the line
+  is left out.

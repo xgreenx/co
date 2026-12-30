@@ -9,10 +9,10 @@ use co_core::{
 use co_slack::{
     Asked,
     ChatAsker,
+    ChatContext,
     ChatWords,
     QuestionNews,
     QuestionNewsKind,
-    SaidBefore,
     TeamQuestion,
 };
 use jiff::{
@@ -48,7 +48,8 @@ pub struct Question {
     pub by: ChatAsker,
     /// What was said; none where it was refused, or is forgotten.
     pub said: Option<Wording>,
-    /// What it was answered at the door, and is again however often it comes.
+    /// What it was answered at the door, and is again however often it comes, until it is
+    /// forgotten.
     pub answer: Asked,
     /// How the team ended it; none while the team owes an answer.
     pub end: Option<QuestionEnd>,
@@ -56,14 +57,12 @@ pub struct Question {
 
 /// The words of a question.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Wording {
     /// The question; empty once its words are let go and its files stay.
     pub words: ChatWords,
-    /// What its asker and the application said before it, the oldest first.
-    pub before: Vec<SaidBefore>,
-    /// The messages of its thread that `before` and the earlier files rest on; none where there are neither.
-    pub after: Vec<ChatMessage>,
+    /// What was said before it; none of it where neither that nor an earlier file is kept.
+    #[serde(flatten)]
+    pub context: ChatContext,
     /// The asker's files.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Posted>,
@@ -145,17 +144,11 @@ impl Question {
 }
 
 impl Wording {
-    /// The words of `ask`, with as much of what was said before it as fits, and no file yet.
+    /// The words of `ask`, with what may be kept of what was said before it, and no file yet.
     fn of(ask: &TeamQuestion, terms: Terms<'_>) -> Wording {
-        let before = Wording::fitting(&ask.before, terms);
-        let rests = !before.is_empty() || ask.files.iter().any(|file| file.earlier);
         Wording {
             words: ask.words.clone(),
-            after: match rests {
-                true => ask.after.clone(),
-                false => Vec::new(),
-            },
-            before,
+            context: ask.context.clone().kept(terms.keeps.approvals),
             files: Vec::new(),
         }
     }
@@ -163,34 +156,16 @@ impl Wording {
     /// Lets go of every word. What its earlier files rest on stays, so that they go with it.
     pub fn let_words_go(&mut self) {
         self.words = ChatWords::from(String::new());
-        self.before.clear();
+        self.context.let_words_go();
     }
 
     /// Lets go of what was said and posted before the question where that rests on `message`; whether it did.
     pub fn forget(&mut self, message: &ChatMessage) -> bool {
-        let rests = self.after.contains(message);
+        let rests = self.context.forget(message);
         if rests {
-            self.before.clear();
-            self.after.clear();
             self.files.retain(|file| !file.earlier);
         }
         rests
-    }
-
-    /// The latest of `before` that together are no longer than a task may be. One that holds a credential stays out.
-    fn fitting(before: &[SaidBefore], terms: Terms<'_>) -> Vec<SaidBefore> {
-        let mut left = terms.settings.limits.task_characters.get();
-        let mut kept: Vec<SaidBefore> = before
-            .iter()
-            .rev()
-            .filter(|remark| !remark.words.hold_secret(terms.keeps.approvals))
-            .map_while(|remark| {
-                left = left.checked_sub(remark.words.characters())?;
-                Some(remark.clone())
-            })
-            .collect();
-        kept.reverse();
-        kept
     }
 }
 

@@ -173,6 +173,8 @@ impl<F: Follows> FollowMain<F> {
 impl<F: Follows> Duty for FollowMain<F> {
     const NAME: &'static str = "follow-main";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = FollowTold;
     type Error = Refusal;
 

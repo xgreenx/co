@@ -22,6 +22,7 @@ use std::{
     },
     fmt,
     iter,
+    path::Path,
     sync::{
         LazyLock,
         OnceLock,
@@ -50,10 +51,12 @@ pub use label::{
 pub use mover::{
     Comes,
     Does,
+    Judged,
     Lack,
     LastMover,
     Mover,
     Movers,
+    Unjudged,
 };
 pub use one_row::{
     NewCell,
@@ -282,6 +285,18 @@ impl Row {
         self.cell().map(OwnerCell::meant_for).unwrap_or_default()
     }
 
+    /// The names of the members who work on it: those that it is for alone, and who took it from them.
+    pub fn workers(&self) -> Vec<&str> {
+        match self.cell() {
+            Some(OwnerCell::Only(names)) => names,
+            Some(OwnerCell::Took { by, was }) => match OwnerCell::try_from(was) {
+                Ok(OwnerCell::Only(names)) => names.into_iter().chain([by]).collect(),
+                _ => vec![by],
+            },
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether the owner cell names the member anywhere, as an owner, a peer or a reviewer.
     pub fn names(&self, name: &str) -> bool {
         holds_name(&self.owner, name)
@@ -416,6 +431,15 @@ impl Row {
             .find_iter(&files)
             .map(|m| m.as_str().to_owned())
             .collect()
+    }
+
+    /// Whether they are of Rust, as far as they tell: a source file, cargo's manifest or a folder of crates.
+    pub fn holds_rust(&self) -> bool {
+        self.paths().iter().map(Path::new).any(|path| {
+            path.extension().is_some_and(|kind| kind == "rs")
+                || path.ends_with("Cargo.toml")
+                || path.iter().any(|folder| folder == "crates")
+        })
     }
 
     /// Those paths, each with the name of the repository that stands before it in the cell; the only one of `repos`, those
@@ -1053,15 +1077,6 @@ impl Plan {
             .map(|cells| format!("\"{}\"", first_words(&cells)))
     }
 
-    /// The rows whose `owner` cell names a member by its session name, as written.
-    pub fn rows_naming(&self, name: &str) -> Vec<String> {
-        self.rows()
-            .into_iter()
-            .filter(|r| r.names(name))
-            .map(|r| r.line)
-            .collect()
-    }
-
     /// The rows here done, with a note behind it or none, where `before` held one of the same id with something left to
     /// do, without those `before` already held as they read here.
     pub fn ended_since(&self, before: &Plan) -> Vec<Row> {
@@ -1071,6 +1086,17 @@ impl Plan {
             row.done()
                 && open.iter().any(|held| held.id() == row.id())
                 && old.iter().all(|held| held.line != row.line)
+        });
+        rows
+    }
+
+    /// The rows open here of which `before` held one of the same id, and none of it open.
+    pub fn opened_since(&self, before: &Plan) -> Vec<Row> {
+        let old = before.rows();
+        let mut rows = self.open_rows();
+        rows.retain(|row| {
+            let mut held = old.iter().filter(|held| held.id() == row.id()).peekable();
+            held.peek().is_some() && held.all(Row::ended)
         });
         rows
     }

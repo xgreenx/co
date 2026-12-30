@@ -196,6 +196,8 @@ pub(super) const TYPED: &[Typed] = &[
         .may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("developer", "run list"),
     // It ends with 1: no run is kept there.
+    typed("developer", "run show 1 || [ $? = 1 ]"),
+    // It ends with 1: no run is kept there.
     typed("developer", "run mend 1 || [ $? = 1 ]").may(&[grows(
         What::Files,
         0,
@@ -253,6 +255,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "task needed --because used $TASK").may(&[NAMED]),
     typed("manager", "task move $TASK now").may(&[LOGS, STAMPS]),
     typed("manager", "task release $TASK").may(&[NAMED]),
+    typed("manager", "task thread T-0002/Menu").may(&[NAMED]),
     typed("developer", "research new wallet"),
     typed("developer", "research run wallet || [ $? = 1 ]"),
     typed("developer", "research show wallet || [ $? = 1 ]"),
@@ -272,6 +275,7 @@ pub(super) const TYPED: &[Typed] = &[
         .may(&[LOGS, STAMPS]),
     typed("manager", "staff rest dev-7 --because sick").may(&[LOGS, STAMPS]),
     typed("manager", "staff rest dev-7 --end").may(&[LOGS, STAMPS]),
+    typed("manager", "staff size full").may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
     typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
@@ -297,6 +301,12 @@ pub(super) const TYPED: &[Typed] = &[
         What::Programs,
         0,
         "git tells what the change does and who uses its names",
+    )]),
+    // It ends with 1: no commit of the clone has an index.
+    typed("developer", "code start || [ $? = 1 ]").may(&[grows(
+        What::Programs,
+        0,
+        "git names the last commit, whose index is looked for",
     )]),
     typed("developer", "commands"),
     typed("developer", "unreleased"),
@@ -404,6 +414,7 @@ pub(super) const ASKS: &[Asks] = &[
         &["self_merge.look", "self_merge.standing"],
     ),
     asks("developer", "word show W-0001", &["word.show"]),
+    asks("developer", "slack thread S-0007", &["slack.thread"]),
     asks("developer", "answer Q-0001 yes", &["question.answer"]),
     asks("developer", "docker extend $TASK", &["docker.extend"]),
     asks(
@@ -422,8 +433,8 @@ pub(super) const ASKS: &[Asks] = &[
         "msg park --until M-0002 --reason r M-0001",
         &["queue.resolve"],
     ),
-    asks("developer", "msg move M-0001", &["msg.move"]),
     asks("manager", "msg gate on", &["queue.gate"]),
+    asks("developer", "action T-0001/Menu", &["action.held"]),
     asks("developer", "wait add --recommend r look", &["wait.add"]),
     asks("developer", "wait done 1", &["wait.done"]),
     asks("developer", "wait edit --what look 1", &["wait.edit"]),
@@ -505,6 +516,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "self-merge list",
     "self-merge off",
     "self-merge on",
+    "server run",
     "settings check",
     "settings lay",
     "settings stamp",

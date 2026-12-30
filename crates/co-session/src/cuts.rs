@@ -153,7 +153,7 @@ impl Verdict {
 
 impl Cuts<'_> {
     /// How long after a marker it can be judged: the other members' markers of the same cut are written by then.
-    const SETTLE: Duration = Duration::from_secs(5);
+    pub const SETTLE: Duration = Duration::from_secs(5);
     /// How many members cut together make a cut of the staff; fewer is a person's stop.
     const MEMBERS: usize = 3;
     /// How far apart the markers of one cut are at most.

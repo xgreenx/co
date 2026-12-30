@@ -505,6 +505,19 @@ impl CommandPath {
         every
     }
 
+    /// The commands in `printed`, which a binary's `co commands` printed.
+    fn listed(printed: &str) -> impl Iterator<Item = CommandPath> {
+        printed.lines().map(|line| {
+            let Ok(path) = line.parse::<CommandPath>();
+            path
+        })
+    }
+
+    /// Whether `printed`, which a binary's `co commands` printed, has the command of these `words`.
+    fn is_listed(printed: &str, words: &[&str]) -> bool {
+        CommandPath::listed(printed).any(|path| path.0 == words)
+    }
+
     /// The arguments that ask this command for its help: its words, then `--help`.
     fn help(&self) -> Vec<String> {
         let mut argv = self.0.clone();
@@ -791,6 +804,7 @@ impl Update<'_> {
             self.restart(&bin, &tree, out, err);
         }
         Update::prune(&bin, &tree, moved.then_some(previous.as_deref()), err);
+        self.clear_builds(err);
         // One of launchd's that did not restart keeps its marker, and was told of.
         if !bin.join(Job::Daemon.marker()).exists() {
             self.left(&binary, out, err);

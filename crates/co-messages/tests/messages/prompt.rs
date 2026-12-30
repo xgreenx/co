@@ -71,6 +71,7 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
         record::{
             Record,
@@ -80,7 +81,6 @@ use co_messages::{
         room::Room,
     },
     msg::{
-        begun::Begun,
         decisions::{
             Decisions,
             LogEnd,
@@ -185,6 +185,7 @@ fn sent(n: u32, sender: &str, ago: Duration, text: &str) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     }
 }
@@ -263,6 +264,7 @@ struct Ear {
     held: bool,
     stopped: bool,
     waking: bool,
+    asleep: bool,
 }
 
 impl Hearing for Ear {
@@ -272,7 +274,7 @@ impl Hearing for Ear {
 }
 
 impl Heard for Ear {
-    fn heard(&self, sent: &Sent) -> bool {
+    fn heard(&self, _: &CompanySession, sent: &Sent) -> bool {
         !self.held || sent.sender == MANAGER
     }
 
@@ -294,6 +296,11 @@ impl Heard for Ear {
         assert_eq!(member.as_str(), DEV, "a wake is the member's");
         self.waking
     }
+
+    fn asleep(&self, member: &CompanySession) -> bool {
+        assert_eq!(member.as_str(), DEV, "a rest is the member's");
+        self.asleep
+    }
 }
 
 /// The developer's hearing, stalled inside `heard` until the test lets it go, as the daemon's stalls while it reads
@@ -311,10 +318,10 @@ impl Hearing for Stalling {
 }
 
 impl Heard for &Stalling {
-    fn heard(&self, sent: &Sent) -> bool {
+    fn heard(&self, member: &CompanySession, sent: &Sent) -> bool {
         self.gate.wait();
         self.gate.wait();
-        self.ear.heard(sent)
+        self.ear.heard(member, sent)
     }
 
     fn quiet(&self, member: &CompanySession) -> Duration {
@@ -331,6 +338,10 @@ impl Heard for &Stalling {
 
     fn in_wake(&self, member: &CompanySession) -> bool {
         self.ear.in_wake(member)
+    }
+
+    fn asleep(&self, member: &CompanySession) -> bool {
+        self.ear.asleep(member)
     }
 }
 
@@ -352,7 +363,6 @@ fn post_ask(conversation: &str, room: HookRoom) -> PostAsk {
     PostAsk {
         conversation: Some(conversation.parse().unwrap_or_else(|e| panic!("{e}"))),
         room,
-        requests: BTreeSet::new(),
         runs: BTreeSet::new(),
         settings: None,
     }
@@ -364,7 +374,6 @@ struct Desk {
     folder: TempDir,
     room: Arc<Room>,
     deliveries: Arc<Deliveries>,
-    begun: Arc<Begun>,
     stamps: Arc<Stamps>,
     ear: Ear,
     decisions: Looks,
@@ -388,13 +397,20 @@ impl Desk {
             Mailroom::start(&folder.path().join("messages"), &history, At::exact(now()))
                 .unwrap_or_else(|e| panic!("{e}"));
         let deliveries = Arc::new(Desk::deliveries(&folder));
+        let room = Room::of(mailroom);
+        let staff = LogEnd {
+            file: folder.path().join("staff/events.jsonl"),
+            end: 0,
+        };
+        // Nobody works on an action.
+        room.run(Runners::default(), Some(staff));
         Desk {
-            room: Arc::new(Room::of(mailroom)),
+            room: Arc::new(room),
             deliveries,
-            begun: Arc::default(),
             stamps: Arc::new(Stamps::of(folder.path().join("settings.json"))),
             ear: Ear {
                 held: false,
+                asleep: false,
                 stopped: false,
                 waking: false,
             },
@@ -437,7 +453,6 @@ impl Desk {
             })),
             hearing,
             deliveries: Arc::clone(&self.deliveries),
-            begun: Arc::clone(&self.begun),
             decisions: Arc::new(self.decisions.clone()),
             starts: Arc::new(Untold),
             stamps: Arc::clone(&self.stamps),
@@ -576,11 +591,13 @@ impl Desk {
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
-    /// The developer's turn ends, as its Stop hook says.
+    /// The developer's turn ends, as its Stop hook says; it counts as a plan that answers.
     fn end(&self) {
         let asking = As(JOINED).asking(&CALLER).unwrap_or_else(|e| panic!("{e}"));
+        let served = self.room.served();
         Answer::<EndedRoute>::answer(&self.reading(), &asking, ())
             .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(self.room.served(), served + 1);
     }
 
     /// The conversation's transcript file.
@@ -907,6 +924,21 @@ fn a_stop_delivers_nothing() {
     assert!(!desk.record().exists());
 }
 
+/// A member that sleeps is neither prompted nor shown a message at a call, and reads it once awake. Break: drop the
+/// `asleep` check in `due` or in `post`.
+#[test]
+fn a_member_that_sleeps_is_told_nothing_until_it_wakes() {
+    let lines = [sent(1, LEAD, QUIET * 2, "ready")];
+    let desk = Desk::new(&lines).with(|ear| Ear {
+        asleep: true,
+        ..ear
+    });
+    assert_eq!(desk.prompt(), Delivery::Nothing);
+    assert_eq!(desk.post(), []);
+    let awake = Desk::new(&lines);
+    assert_eq!(awake.prompt().carried(), [id(1)]);
+}
+
 /// Under the owner's hold only the manager is heard; a hold over a member's whole inbox delivers nothing.
 #[test]
 fn a_hold_carries_only_what_it_lets_through() {
@@ -1151,7 +1183,6 @@ fn an_ask_naming_a_session_is_refused() {
         ask: PostAsk {
             conversation: Some(conversation()),
             room: HookRoom::hook(),
-            requests: BTreeSet::new(),
             runs: BTreeSet::new(),
             settings: None,
         },
@@ -1356,38 +1387,6 @@ impl AsRead for Posted {
     fn said(&self) -> String {
         self.shown.to_string()
     }
-}
-
-/// Break: mark nothing in the post, or every ask whatever its text names.
-#[test]
-fn a_call_that_names_a_request_begins_each_ask_that_links_it() {
-    let link = |n: u32| format!("Please review https://github.com/acme/site/pull/{n}.");
-    let asks = [
-        (200_001, link(7)),
-        (200_002, link(8)),
-        (200_003, "Which base for 7?".to_owned()),
-    ];
-    let gate = Switch {
-        at: At::exact(now() - SignedDuration::from_mins(2)),
-        by: MANAGER.to_owned(),
-    };
-    let asks =
-        asks.map(|(n, text)| Record::Sent(sent(n, LEAD, Duration::from_secs(60), &text)));
-    let desk = Desk::new(&[]);
-    desk.room
-        .add([vec![Record::Gated(gate)], asks.to_vec()].concat())
-        .unwrap_or_else(|e| panic!("{e}"));
-    let ask = PostAsk {
-        requests: BTreeSet::from([7]),
-        ..post_ask(CONVERSATION, HookRoom::hook())
-    };
-    desk.posting_ask(As(JOINED), now(), Arc::new(desk.ear), ask);
-    let begun = [200_001, 200_002, 200_003].map(|n| desk.begun.holds(DEV, id(n)));
-    assert_eq!(begun, [true, false, false]);
-    assert!(
-        !desk.begun.holds(LEAD, id(200_001)),
-        "it is the member's own"
-    );
 }
 
 /// A message counts as read once its text stands in the conversation's transcript, with no command,

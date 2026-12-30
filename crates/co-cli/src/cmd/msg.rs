@@ -1,11 +1,10 @@
-//! `msg`: the company's messages, and the ringer that wakes their readers.
+//! `msg`: the company's messages, and what the ringer that wakes their readers knows.
 
 mod asks;
 mod changed;
 mod filtered;
 mod inbox;
 mod list;
-mod moving;
 pub mod outbox;
 pub mod ring;
 mod send;
@@ -30,7 +29,6 @@ pub use list::{
     List,
     Since,
 };
-pub use moving::MoveOn;
 pub(crate) use send::Sent;
 pub use send::{
     BodyFile,
@@ -113,7 +111,7 @@ use crate::{
         post::Conversation,
     },
 };
-pub(crate) use filtered::Reads;
+use filtered::Filtered as _;
 use outbox::Outbox;
 
 /// What a member reads whose message or mark ended a question's ask, but not the question.
@@ -128,7 +126,7 @@ impl fmt::Display for StaysOpen {
 /// `msg`: the company's messages.
 #[derive(Debug, Subcommand)]
 pub enum MsgArgs {
-    /// The company's messages: send to a session, a role or the manager; read; wait; ring.
+    /// The company's messages: send to a session, a role or the manager; read; wait.
     #[command(subcommand, name = "msg")]
     Msg(MsgCommand),
 }
@@ -139,7 +137,9 @@ pub enum MsgCommand {
     /// The caller's own mail, asked of the store's daemon.
     #[command(flatten)]
     Mail(Box<Msg>),
-    /// Ring and wake members for the co daemon's messages until stopped; launchd runs it, as no member's session.
+    /// Stays until it is stopped and rings nobody: the daemon does.
+    // `co commands` names no command without help: whoever tries this program knows by it that the daemon rings.
+    #[command(hide = true, disable_help_flag = true)]
     Ring(ring::Ring),
 }
 
@@ -204,7 +204,7 @@ impl Command for MsgArgs {
                     home: &desk.home,
                     session: &desk.session,
                     conversation,
-                    filtered: company.reads() != Reads::Out,
+                    filtered: company.has_hooks() && io::stdout().filtered(),
                     out: &mut *ctx.out,
                 })?;
                 if let Some(to) = to {
@@ -218,7 +218,7 @@ impl Command for MsgArgs {
                 }
                 Ok(code)
             }
-            MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(ctx.company.build()),
+            MsgArgs::Msg(MsgCommand::Ring(ring)) => Ok(ring.run(ctx.company.build())),
         }
     }
 }
@@ -234,12 +234,10 @@ impl Company<'_> {
         }
     }
 
-    /// What the session that ran the command reads whole of what it prints.
-    pub(crate) fn reads(&self) -> Reads {
-        match self.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) {
-            true => Reads::of(&io::stdout(), &io::stderr()),
-            false => Reads::Out,
-        }
+    /// Whether the caller runs in a Claude Code session, whose hooks bring it its unread messages: a member in another
+    /// program and a terminal have none.
+    pub(crate) fn has_hooks(&self) -> bool {
+        self.env().0.contains_key(OsStr::new(CLAUDE_CHILD))
     }
 }
 
@@ -353,15 +351,13 @@ pub enum Msg {
     Read(MarkRead),
     /// Run in the background: exits when this session has unread messages.
     Wait(Wait),
-    /// Hand one of your asks on to another member of the staff, as a new ask in that member's queue.
+    /// Hand one of your asks on to a team lead or the manager, as a new ask in their queue.
     Hand(Hand),
     /// Park one of your asks until something that `co` sees come returns it to your queue: an answer, a pull request's merge or
     /// close, a row, a release or a run.
     Park(Park),
     /// Say only that you have a message: it ends the ask, and its sender finds it in `co next`, with no message.
     Taken(Take),
-    /// Give an ask of yours that its reader has not begun to a free member of the same role: the first one loses it
-    Move(MoveOn),
     /// A manager's switch of the ask gate: while on, each new ask keeps its member's turn from ending until resolved.
     Gate(GateSwitch),
 }
@@ -442,7 +438,6 @@ impl Msg {
             Msg::Hand(hand) => hand.queue(),
             Msg::Park(park) => park.queue(),
             Msg::Taken(take) => take.queue(),
-            Msg::Move(moving) => moving.queue(),
             Msg::Gate(gate) => gate.queue(),
         }
     }
@@ -461,7 +456,6 @@ impl Msg {
             Msg::Hand(hand) => hand.run(mail),
             Msg::Park(park) => park.run(mail),
             Msg::Taken(take) => take.run(mail),
-            Msg::Move(moving) => moving.run(mail),
             Msg::Gate(gate) => gate.run(mail),
         }
     }

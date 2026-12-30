@@ -1,6 +1,7 @@
 //! co-review's suite: the change a seat reviews and its typed findings, the task actions and the verdict, the hand
 //! files a task's manager or team lead writes, and a session that left the staff, which writes none of them.
 
+mod action;
 mod advance;
 mod allowance;
 mod answers;
@@ -19,10 +20,10 @@ mod busy;
 mod by_content;
 mod by_itself;
 mod change;
+mod chats;
 mod decided;
 mod design;
 mod design_rows;
-mod early;
 mod features;
 mod fence;
 mod findings;
@@ -36,6 +37,7 @@ mod hands;
 mod helped;
 mod hindsight;
 mod joined;
+mod kept;
 mod last_look;
 mod last_row;
 mod learned;
@@ -57,6 +59,7 @@ mod opened;
 mod order;
 mod outside;
 mod overlooked;
+mod own_piece;
 mod owners_yes;
 mod picks;
 mod pins;

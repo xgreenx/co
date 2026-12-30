@@ -5,20 +5,18 @@ use std::{
     collections::BTreeSet,
     ffi::OsStr,
     fs,
-    mem,
     path::{
         Path,
         PathBuf,
     },
-    sync::LazyLock,
 };
 
 use co_core::{
+    Lenient,
     RunRef,
-    pattern,
 };
 use co_messages::envelope::MessageId;
-use regex::Regex;
+use co_session::shown::ShownCall;
 use serde::{
     Deserialize,
     Serialize,
@@ -133,13 +131,14 @@ pub struct ToolResponse {
     /// The id of the command where it went to the background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_task_id: Option<String>,
+    /// The id of what a Monitor runs. Other tools give another thing this name.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub task_id: Option<String>,
 }
-
-/// A pull request as a link or a ref's path names it.
-static REQUEST: LazyLock<Regex> = pattern!(r"\b(?:pull|pr)/(\d+)\b");
-
-/// The options of `gh pr` and `co pr` with a value behind them that is no pull request's number.
-const VALUED: [&str; 6] = ["-R", "--repo", "-L", "--limit", "-i", "--interval"];
 
 /// The tools that write a file whole or in part.
 const WRITES: [&str; 3] = ["Write", "Edit", "MultiEdit"];
@@ -147,58 +146,24 @@ const WRITES: [&str; 3] = ["Write", "Edit", "MultiEdit"];
 /// How a transcript's result of a Write opens when the file was not there before.
 const CREATED: &str = "File created successfully at";
 
+impl From<&ShownCall> for ToolCall {
+    fn from(shown: &ShownCall) -> ToolCall {
+        ToolCall {
+            tool_name: "Bash".to_owned(),
+            tool_input: ToolInput {
+                command: Some(shown.command.clone()),
+                ..ToolInput::default()
+            },
+            tool_response: Some(ToolResponse {
+                stdout: Some(shown.printed.clone()),
+                ..ToolResponse::default()
+            }),
+            error: None,
+        }
+    }
+}
+
 impl ToolCall {
-    /// The numbers of the pull requests Bash's command line names: each in a link, a `pull/<n>` or `pr/<n>` path, and
-    /// each number that stands behind `gh pr`, `co pr` or `co verdict` itself, not one in a variable. A message that names one
-    /// is no work on it, and neither is a heredoc's text.
-    pub fn requests(&self) -> BTreeSet<u64> {
-        let words: Vec<&str> = self.tool_input.typed().collect();
-        if words
-            .windows(2)
-            .any(|two| two[0].rsplit('/').next() == Some("co") && two[1] == "msg")
-        {
-            return BTreeSet::new();
-        }
-        let mut requests: BTreeSet<u64> = words
-            .iter()
-            .flat_map(|word| REQUEST.captures_iter(word))
-            .filter_map(|found| found[1].parse().ok())
-            .collect();
-        requests.extend(
-            self.tool_input
-                .before_text()
-                .map_or_else(Vec::new, ToolCall::taken),
-        );
-        requests
-    }
-
-    /// The numbers that `gh pr`, `co pr` and `co verdict` take in `line`.
-    fn taken(line: &str) -> Vec<u64> {
-        let mut taken = Vec::new();
-        for command in line.split([';', '|', '&', '(', '`', '\n']) {
-            let mut words = ToolInput::split(command).filter(|word| !word.is_empty());
-            let Some(program) = words.find_map(|word| {
-                let name = word.rsplit('/').next();
-                name.filter(|name| matches!(*name, "gh" | "co"))
-            }) else {
-                continue;
-            };
-            let mut valued = false;
-            let mut args = words.filter(|arg| {
-                !mem::replace(&mut valued, VALUED.contains(arg)) && !arg.starts_with('-')
-            });
-            let on_requests = match args.next() {
-                Some("pr") => true,
-                Some("verdict") => program == "co",
-                _ => false,
-            };
-            if on_requests {
-                taken.extend(args.filter_map(|arg| arg.parse::<u64>().ok()));
-            }
-        }
-        taken
-    }
-
     /// Whether the command line speaks of a workflow.
     pub fn names_workflow(&self) -> bool {
         self.tool_input.words().any(|word| word == "workflow")
@@ -299,6 +264,18 @@ impl ToolCall {
             || self.diffs_rust()
     }
 
+    /// A search in Rust, as a call that touches it and names no file.
+    pub(crate) fn seeks_rust() -> ToolCall {
+        ToolCall {
+            tool_name: "Grep".to_owned(),
+            tool_input: ToolInput {
+                kind: Some("rust".to_owned()),
+                ..ToolInput::default()
+            },
+            ..ToolCall::default()
+        }
+    }
+
     /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` whose
     /// output goes nowhere else, or the Skill tool loading its folder. Paths compare by their last two parts, the folder and the file,
     /// as `~`, `$HOME` and an absolute path all name it.
@@ -339,7 +316,7 @@ impl ToolCall {
         }
     }
 
-    /// Whether the output was too long for the conversation, which holds its start alone.
+    /// Whether the output was too long for the conversation, which holds its start alone or its two ends.
     pub fn went_to_a_file(&self) -> bool {
         let response = self.tool_response.as_ref();
         response.is_some_and(|response| response.persisted_output_path.is_some())

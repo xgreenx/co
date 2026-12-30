@@ -8,16 +8,34 @@ use co_messages::{
         EndedRoute,
         FindRoute,
         InboxRoute,
+        LentRoute,
         ReadRoute,
         ShowRoute,
     },
     files::Files,
-    msg::reads::Reading,
+    msg::{
+        reads::Reading,
+        runs::{
+            OwedAtRoute,
+            Runs,
+            Sitting,
+        },
+    },
     queue::OpenRoute,
 };
+use co_store::action::Action;
 
 use super::Handlers;
 use crate::cmd::daemon::common::Common;
+
+/// The seats over a copy of a store: known, and none, since no duty calls a reviewer there.
+struct NoSeats;
+
+impl Sitting for NoSeats {
+    fn open(&self) -> Option<Vec<Action>> {
+        Some(Vec::new())
+    }
+}
 
 impl Common<'_> {
     /// The handlers of a member's inbox.
@@ -45,8 +63,31 @@ impl Common<'_> {
                 reading.clone(),
                 identify.clone(),
             )),
+            Arc::new(Served::<LentRoute, _>::of(
+                reading.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<OpenRoute, _>::of(reading, identify.clone())),
+            Arc::new(Served::<OwedAtRoute, _>::of(
+                self.runs_told(),
+                identify.clone(),
+            )),
         ]
+    }
+
+    /// What tells the mailroom who runs which action.
+    pub fn runs_told(&self) -> Runs {
+        let seats: Arc<dyn Sitting> = match self.daemon.is_copy() {
+            true => Arc::new(NoSeats),
+            false => Arc::new(self.seat_takes()),
+        };
+        Runs {
+            room: Arc::clone(&self.room),
+            staff: Arc::clone(&self.staff),
+            seats,
+            settings: self.daemon.settings.clone(),
+            turn: Arc::clone(&self.runs_turn),
+        }
     }
 
     /// The files that words, answers and messages name.

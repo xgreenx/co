@@ -5,8 +5,23 @@ use co_store::{
     roster::{
         CLAUDE,
         Change,
+        Rest,
     },
 };
+
+/// A noon, since when a member rests.
+pub const NOON: &str = "2026-12-17T12:00:00+00:00";
+
+/// The rest that a manager put `name` to at `since`, for a test.
+pub fn rest(name: &str, since: &str) -> Rest {
+    Rest {
+        at: since.parse().expect("a moment"),
+        name: name.to_owned(),
+        by: "local_manager".to_owned(),
+        why: "a test".to_owned(),
+        size: None,
+    }
+}
 
 /// `session` hired at `at` as `name` in `role`, in Claude Code.
 pub fn hired(at: &str, session: &str, name: &str, role: &str) -> String {
@@ -27,6 +42,21 @@ pub fn fired(at: &str, name: &str) -> String {
         name: name.to_owned(),
     }
     .written()
+}
+
+/// The staff of [`crate::tasks::TaskFolder::staffed`]'s task with nobody left at work who may lead it: its developer left,
+/// and its team lead and its manager rest.
+pub fn nobody_at_work() -> Vec<String> {
+    let mut staff = vec![
+        hired(NOON, "local_developer", "dry-developer", "developer"),
+        fired(NOON, "dry-developer"),
+    ];
+    for role in ["team-lead", "manager"] {
+        let name = format!("dry-{role}");
+        staff.push(hired(NOON, &format!("local_{role}"), &name, role));
+        staff.push(Change::Rest(rest(&name, NOON)).written());
+    }
+    staff
 }
 
 /// The owner's stop of all work at `at`, which its prompt `entry` says in `words`.

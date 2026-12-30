@@ -126,6 +126,8 @@ impl<S: Staffed> Safeguards<S> {
 impl<S: Staffed + Send + 'static> Duty for Safeguards<S> {
     const NAME: &'static str = "safeguards";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = SafeguardsTold;
     type Error = Infallible;
 

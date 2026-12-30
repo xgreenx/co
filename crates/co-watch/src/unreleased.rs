@@ -14,7 +14,10 @@ use std::{
 use co_core::{
     Build,
     ConfigError,
+    MANAGER,
     MemberName,
+    NOTE_ASKS,
+    NOTES,
     Positions,
     SwitchPosition,
     TEAM_LEAD,
@@ -47,11 +50,8 @@ use crate::{
     },
 };
 
-/// The folder of the notes on what a version changes, and the file that a number's notes move into.
-const NOTES: &str = "changes/";
+/// The file that a number's notes move into.
 const LOG: &str = "CHANGELOG.md";
-/// How the name of a note ends whose change asks something of a company.
-const DO: &str = ".do.md";
 
 /// `build/unreleased.toml`: why each switch that is off is off, and who turns it on.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -310,7 +310,7 @@ impl Merged {
                 untold.push(name.to_owned());
                 continue;
             };
-            let then = match name.ends_with(DO) {
+            let then = match name.ends_with(NOTE_ASKS) {
                 true => "; it asks something of us first",
                 false => "",
             };
@@ -385,6 +385,8 @@ pub enum TrialsError {
 impl Duty for Trials {
     const NAME: &'static str = "trials";
     const EVERY: Duration = DAY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = BTreeSet<Asked>;
     type Error = TrialsError;
 
@@ -414,8 +416,11 @@ impl Duty for Trials {
                 until: *until,
             };
             if !told.contains(&asked) {
-                let there = self.store.roster()?.member(lead.as_str()).is_some();
-                let address = if there { lead.as_str() } else { TEAM_LEAD };
+                let roster = self.store.roster()?;
+                let is_lead = roster
+                    .member(lead.as_str())
+                    .is_some_and(|one| [MANAGER, TEAM_LEAD].contains(&&*one.role));
+                let address = if is_lead { lead.as_str() } else { TEAM_LEAD };
                 let (place, ends) = match &feature.switch {
                     Some(switch) => (
                         format!(

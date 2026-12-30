@@ -147,7 +147,7 @@ fn one_member_hears_of_a_piece_at_a_time_until_the_routing_table_says_how_many()
 /// Break: take a missing line for every member, read `all` as the name of one, or a role as nobody.
 #[test]
 fn a_rule_for_members_is_on_for_nobody_until_the_routing_table_says_for_whom() {
-    for key in ["next_piece", "fresh_start"] {
+    for key in ["next_piece", "news"] {
         let company = Rewritten::new();
         let serves = |name: &str, role: &str| {
             let routing = Config::load(&company.build())
@@ -155,7 +155,7 @@ fn a_rule_for_members_is_on_for_nobody_until_the_routing_table_says_for_whom() {
                 .routing;
             let rule = match key {
                 "next_piece" => routing.next_piece,
-                _ => routing.fresh_start,
+                _ => routing.news,
             };
             rule.serves(name, role)
         };
@@ -1474,6 +1474,7 @@ fn a_file_that_guards_something_leaves_out_no_key_but_a_switch_at_its_top() {
         "lanes.toml",
         "limits.toml",
         "page.toml",
+        "sizes.toml",
         "slack.toml",
         "wake.toml",
         "web.toml",

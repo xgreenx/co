@@ -1,4 +1,5 @@
-//! One member's part of the messages log: its unread messages, its queue of asks and its last message's place.
+//! What the messages log holds for one address, a member or an action: its unread messages, its queue of asks and its
+//! last message's place; and a member's mail, which is its own and that of the actions its chat runs.
 
 use std::collections::{
     BTreeMap,
@@ -17,12 +18,12 @@ use super::record::{
     Sent,
     Until,
 };
-use crate::envelope::Prompting;
+use crate::msg::due::Prompting;
 
 /// How many of the messages a member read last are kept with when.
 const LAST_READ: usize = 32;
 
-/// What the messages log holds for one member, as far as its commands ask.
+/// What the messages log holds for one address, as far as the commands of whoever reads there ask.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inbox {
     /// The messages to the member it has not read, by their place in the log: in the order logged.
@@ -43,6 +44,8 @@ pub struct Inbox {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Ask {
     pub(crate) sent: Sent,
+    /// Its place in the log.
+    place: u64,
     /// When the member first read it.
     pub(crate) read: Option<At>,
     /// The event a park waits for, until it comes.
@@ -86,9 +89,10 @@ impl Inbox {
     }
 
     /// A message that asks the member, which reached it already: it waits in the queue until resolved.
-    pub(crate) fn add_ask(&mut self, sent: &Sent) {
+    pub(crate) fn add_ask(&mut self, sent: &Sent, place: u64) {
         self.asks.push(Ask {
             sent: sent.clone(),
+            place,
             read: self.ahead.read.get(&sent.id).copied(),
             parked: None,
             came: None,
@@ -115,19 +119,8 @@ impl Inbox {
     }
 
     /// Whether the member has a message `id` it has not read.
-    pub fn waits(&self, id: MessageId) -> bool {
+    fn waits(&self, id: MessageId) -> bool {
         self.unread_place(id).is_some()
-    }
-
-    /// When the member first read its open ask `id`; none for one it has not read, answered, handed on or took.
-    pub fn read_at(&self, id: MessageId) -> Option<At> {
-        self.asks.iter().find(|ask| ask.sent.id == id)?.read
-    }
-
-    /// The messages the member read at `at` or later, of the last ones it read.
-    pub fn read_since(&self, at: At) -> Vec<MessageId> {
-        let since = self.last.iter().filter(|(_, read)| *read >= at);
-        since.map(|(id, _)| *id).collect()
     }
 
     /// The place in the log of the first unread message with id `id`.
@@ -170,48 +163,12 @@ impl Inbox {
         }
     }
 
-    /// Whether the member ever parked its open ask `id`: it said when it comes back to it.
-    pub fn kept(&self, id: MessageId) -> bool {
-        self.asks.iter().any(|a| a.sent.id == id && a.kept)
-    }
-
-    /// What its open ask `id` is parked for; none for one that stands in the queue.
-    pub fn parked(&self, id: MessageId) -> Option<&Until> {
-        let ask = self.asks.iter().find(|ask| ask.sent.id == id)?;
-        ask.parked.as_ref()
-    }
-
-    /// Whether an ask of the member's not resolved yet, parked or not, links `pr`.
-    pub fn asked_about(&self, pr: &PullRequestRef) -> bool {
-        self.asks
-            .iter()
-            .any(|a| PullRequestRef::linked(&a.sent.text).any(|linked| linked == *pr))
-    }
-
-    /// The first open ask of the watcher's that says one of `texts`.
-    pub fn told(&self, texts: &[&str]) -> Option<&Sent> {
-        let mut asks = self.asks.iter().map(|ask| &ask.sent);
-        asks.find(|sent| sent.sender == WATCHER && texts.contains(&sent.text.as_str()))
-    }
-
     /// Parks each ask parked until `event` until `instead`.
     pub(crate) fn reparked(&mut self, event: &Until, instead: &Until) {
         self.asks
             .iter_mut()
             .filter(|a| a.parked.as_ref() == Some(event))
             .for_each(|a| a.parked = Some(instead.clone()));
-    }
-
-    /// Its asks parked until `event`, in the order logged.
-    pub(crate) fn until<'i>(
-        &'i self,
-        event: &'i Until,
-    ) -> impl Iterator<Item = MessageId> + 'i {
-        let parked = self
-            .asks
-            .iter()
-            .filter(|a| a.parked.as_ref() == Some(event));
-        parked.map(|a| a.sent.id)
     }
 
     /// Returns each ask parked until `event` to the queue: the event came at `at`.
@@ -226,13 +183,96 @@ impl Inbox {
         }
     }
 
-    /// The messages to the member it has not read, in the order logged.
-    pub fn unread(&self) -> impl Iterator<Item = &Sent> {
+    /// Whether nothing in it is unread or open.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.unread.is_empty() && self.asks.is_empty()
+    }
+
+    /// Its ask `id` not resolved yet, parked or not.
+    pub(crate) fn ask(&self, id: MessageId) -> Option<&Sent> {
+        self.asks
+            .iter()
+            .map(|ask| &ask.sent)
+            .find(|sent| sent.id == id)
+    }
+
+    /// Its messages that nobody read, in the order logged.
+    pub(crate) fn unread(&self) -> impl Iterator<Item = &Sent> {
         self.unread.values()
     }
 
+    /// Its asks not resolved yet, parked or not, in the order logged.
+    pub(crate) fn open(&self) -> impl Iterator<Item = &Ask> {
+        self.asks.iter()
+    }
+}
+
+/// A member's mail as it stands now: what the log holds for the member, and for each action that its chat runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mail<'r>(pub(crate) Vec<&'r Inbox>);
+
+impl<'r> Mail<'r> {
+    /// Whether the member has a message `id` it has not read.
+    pub fn waits(&self, id: MessageId) -> bool {
+        self.0.iter().any(|inbox| inbox.waits(id))
+    }
+
+    /// When its open ask `id` was first read; none for one that is unread, answered, handed on or taken.
+    pub fn read_at(&self, id: MessageId) -> Option<At> {
+        self.of_id(id)?.read
+    }
+
+    /// The messages the member read at `at` or later, of the last ones it read.
+    pub fn read_since(&self, at: At) -> Vec<MessageId> {
+        let last = self.0.iter().flat_map(|inbox| &inbox.last);
+        let mut read: Vec<(At, MessageId)> = last
+            .filter(|(_, read)| *read >= at)
+            .map(|(id, read)| (*read, *id))
+            .collect();
+        read.sort_by_key(|(read, _)| *read);
+        read.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Whether the member ever parked its open ask `id`: it said when it comes back to it.
+    pub fn kept(&self, id: MessageId) -> bool {
+        self.of_id(id).is_some_and(|ask| ask.kept)
+    }
+
+    /// What its open ask `id` is parked for; none for one that stands in the queue.
+    pub fn parked(&self, id: MessageId) -> Option<&'r Until> {
+        self.of_id(id)?.parked.as_ref()
+    }
+
+    /// Whether an ask of the member's not resolved yet, parked or not, links `pr`.
+    pub fn asked_about(&self, pr: &PullRequestRef) -> bool {
+        self.open()
+            .any(|a| PullRequestRef::linked(&a.sent.text).any(|linked| linked == *pr))
+    }
+
+    /// The first open ask of the watcher's that says one of `texts`.
+    pub fn told(&self, texts: &[&str]) -> Option<&'r Sent> {
+        let mut asks = self.open().map(|ask| &ask.sent);
+        asks.find(|sent| sent.sender == WATCHER && texts.contains(&sent.text.as_str()))
+    }
+
+    /// Its asks parked until `event`, in the order logged.
+    pub(crate) fn until(&self, event: &Until) -> Vec<MessageId> {
+        let parked = self.open().filter(|a| a.parked.as_ref() == Some(event));
+        parked.map(|a| a.sent.id).collect()
+    }
+
+    /// The messages to the member it has not read, in the order logged.
+    pub fn unread(&self) -> impl Iterator<Item = &'r Sent> + use<'r> {
+        let mut unread: Vec<(u64, &'r Sent)> = Vec::new();
+        for inbox in &self.0 {
+            unread.extend(inbox.unread.iter().map(|(place, sent)| (*place, sent)));
+        }
+        unread.sort_by_key(|(place, _)| *place);
+        unread.into_iter().map(|(_, sent)| sent)
+    }
+
     /// Its unread messages that prompt it now, in the order logged.
-    pub fn prompting(&self) -> impl Iterator<Item = Prompting> + '_ {
+    pub fn prompting(&self) -> impl Iterator<Item = Prompting> + use<'r> {
         self.unread()
             .filter(|sent| sent.prompts())
             .map(|sent| Prompting {
@@ -243,37 +283,49 @@ impl Inbox {
 
     /// Its unread notices that a member or a person sent, in the order logged: they prompt nobody and ride with its next
     /// prompt, as the watcher's own do.
-    pub fn notices(&self) -> impl Iterator<Item = &Sent> {
+    pub fn notices(&self) -> impl Iterator<Item = &'r Sent> + use<'r> {
         self.unread()
             .filter(|sent| !sent.prompts() && sent.sender != WATCHER)
     }
 
     /// The member's queue: its asks it has not answered, handed on or parked, and each parked one
     /// whose event came, in the order logged.
-    pub fn queue(&self) -> impl Iterator<Item = &Sent> {
-        self.asks.iter().filter(|a| a.queued()).map(|a| &a.sent)
+    pub fn queue(&self) -> impl Iterator<Item = &'r Sent> + use<'r> {
+        self.open().filter(|a| a.queued()).map(|a| &a.sent)
     }
 
     /// Its asks not resolved yet, parked or not, in the order logged.
-    pub(crate) fn open(&self) -> impl Iterator<Item = &Ask> {
-        self.asks.iter()
+    pub(crate) fn open(&self) -> impl Iterator<Item = &'r Ask> + use<'r> {
+        let mut asks: Vec<&'r Ask> = Vec::new();
+        for inbox in &self.0 {
+            asks.extend(&inbox.asks);
+        }
+        if self.0.len() > 1 {
+            asks.sort_by_key(|ask| ask.place);
+        }
+        asks.into_iter()
     }
 
     /// The member's ask `id` it has not resolved, parked or not: the one an answer, a hand or a park of it names.
-    pub fn ask(&self, id: MessageId) -> Option<&Sent> {
-        self.asks.iter().map(|a| &a.sent).find(|m| m.id == id)
+    pub fn ask(&self, id: MessageId) -> Option<&'r Sent> {
+        self.of_id(id).map(|ask| &ask.sent)
+    }
+
+    fn of_id(&self, id: MessageId) -> Option<&'r Ask> {
+        let mut asks = self.0.iter().flat_map(|inbox| &inbox.asks);
+        asks.find(|ask| ask.sent.id == id)
     }
 
     /// The place in the log of the last message that reached the member.
     pub(crate) fn place(&self) -> Option<u64> {
-        self.place
+        self.0.iter().filter_map(|inbox| inbox.place).max()
     }
 
     /// The member's load for a dispatch: its unread messages that prompt and the asks in its queue it read;
     /// a notice that rides is no work until the member's next wake.
     pub fn load(&self) -> usize {
-        let read = |a: &&Ask| self.unread_place(a.sent.id).is_none();
+        let read = |a: &&Ask| !self.waits(a.sent.id);
         self.unread().filter(|m| m.prompts()).count()
-            + self.asks.iter().filter(read).filter(|a| a.queued()).count()
+            + self.open().filter(read).filter(|a| a.queued()).count()
     }
 }

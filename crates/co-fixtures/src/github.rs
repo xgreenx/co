@@ -233,6 +233,8 @@ pub struct FakeGitHub {
     pub files: BTreeMap<String, Vec<String>>,
     /// The old path of each renamed path, as a PR's own file list gives it.
     pub renamed: BTreeMap<String, String>,
+    /// The paths that a PR's own file list gives as removed.
+    pub removed: BTreeSet<String>,
     /// The patch of each path that has one, as a PR's own file list gives it.
     pub patches: BTreeMap<String, String>,
     /// How many lines each path's patch adds and removes, by path; 1 where unnamed.
@@ -352,6 +354,8 @@ pub struct FakeGitHub {
     pub while_listing: Mutex<Option<Meanwhile>>,
     /// What happens once, while the checks of PRs are read.
     pub while_checking: Mutex<Option<Meanwhile>>,
+    /// What happens once, while PRs are looked at.
+    pub while_looking: Mutex<Option<Meanwhile>>,
     /// Each commit's parents, answered before `clone`'s for every sha it names.
     pub parents_of: BTreeMap<String, Vec<String>>,
     /// Whether every parents read fails.
@@ -1206,6 +1210,10 @@ impl GitHub for FakeGitHub {
 
     fn looks(&self, prs: &[PullRequestRef]) -> Result<Answers<Look>> {
         self.called("looks", prs.len());
+        let meanwhile = self.while_looking.lock().whole().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         let nth = self.looks_asked.fetch_add(1, Ordering::Relaxed);
         let (mut looks, mut unread, mut paused) = (ByPr::new(), Unread::default(), None);
         for pr in prs {
@@ -1273,10 +1281,10 @@ impl GitHub for FakeGitHub {
                 let previous = self.renamed.get(path).cloned();
                 FileDiff {
                     filename: path.clone(),
-                    status: if previous.is_some() {
-                        "renamed"
-                    } else {
-                        "modified"
+                    status: match previous {
+                        Some(_) => "renamed",
+                        None if self.removed.contains(path) => "removed",
+                        None => "modified",
                     }
                     .into(),
                     previous_filename: previous,

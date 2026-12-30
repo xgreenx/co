@@ -5,6 +5,12 @@
 //! recomputes it from the edited line on passes, and keeping other writers out of the folder is what stops one.
 
 mod merging;
+mod running;
+
+pub use running::{
+    AskedResearch,
+    Runners,
+};
 
 use std::{
     collections::{
@@ -38,10 +44,13 @@ use std::{
     },
 };
 
-use crate::messages::{
-    Came,
-    TakenOff,
-    WatcherNotice,
+use crate::{
+    messages::{
+        Came,
+        TakenOff,
+        WatcherNotice,
+    },
+    msg::acted::Named,
 };
 use co_core::{
     At,
@@ -62,6 +71,7 @@ use co_github::{
 };
 use co_store::{
     Need,
+    action::Action,
     by_id::ById,
     order::Subtask,
     store::CURRENT,
@@ -90,6 +100,7 @@ use super::{
     inbox::{
         Ask,
         Inbox,
+        Mail,
     },
     lately::Lately,
     lists::KeptList,
@@ -131,7 +142,10 @@ use super::{
         Wake,
     },
     self_merges::SelfMerges,
-    shown::DecisionsShown,
+    shown::{
+        DecisionsShown,
+        ShownTo,
+    },
     stops::Stops,
     taken::{
         Marks,
@@ -146,6 +160,7 @@ use crate::{
     },
     envelope::Seq,
     files::Sum,
+    msg::decisions::LogEnd,
     queue::ReviewAsk,
 };
 
@@ -174,8 +189,12 @@ pub struct Mailroom {
     /// Where an append writes, under the writers' lock.
     tail: Arc<Mutex<Tail>>,
     index: Index,
-    /// The inbox of a member the log never named.
-    empty: Inbox,
+    /// Whose chat runs each action now, as the staff log and the tasks say. No line of this log tells it.
+    runners: Runners,
+    /// The staff log as far as `runners` was read from it; none before the first reading that held all of them.
+    staff: Option<LogEnd>,
+    /// How often that changed for an action with mail that is unread or open.
+    turns: u64,
 }
 
 /// The log the daemon starts from: the messages of the company's store, read in order, at one commit of its tasks
@@ -435,7 +454,9 @@ impl Mailroom {
             own,
             end,
             index,
-            empty: Inbox::default(),
+            runners: Runners::default(),
+            staff: None,
+            turns: 0,
         })
     }
 
@@ -542,20 +563,28 @@ impl Mailroom {
         &self.index.files
     }
 
-    /// How many records the log holds: it rises with every record folded, whoever wrote it.
+    /// How many records the log holds, and how often an action with mail went to another chat: it rises with every
+    /// record folded, whoever wrote it, and with each such turn.
     pub fn seq(&self) -> Seq {
-        Seq(self.index.records)
+        Seq(self.index.records + self.turns)
     }
 
-    /// Each recipient with unread messages, by its key in the log, in the keys' order.
-    pub fn unread(&self) -> Vec<(&str, &Inbox)> {
-        let inboxes = self.index.inboxes.iter();
-        let mut unread: Vec<(&str, &Inbox)> = inboxes
-            .map(|(member, inbox)| (member.as_str(), inbox))
-            .filter(|(_, inbox)| inbox.unread().next().is_some())
+    /// Each member that the log holds something for, itself or by an action that its chat runs, in their keys' order.
+    fn members(&self) -> impl Iterator<Item = (&str, Mail<'_>)> {
+        let addresses = self.index.inboxes.keys();
+        let members: BTreeSet<&str> = addresses
+            .filter_map(|address| self.reader(address))
             .collect();
-        unread.sort_unstable_by_key(|(member, _)| *member);
-        unread
+        members
+            .into_iter()
+            .map(|member| (member, self.inbox(member)))
+    }
+
+    /// Each member with unread messages, by its key in the log, in the keys' order.
+    pub fn unread(&self) -> Vec<(&str, Mail<'_>)> {
+        self.members()
+            .filter(|(_, mail)| mail.unread().next().is_some())
+            .collect()
     }
 
     /// Whether the owner's word `word` went out as a message.
@@ -591,9 +620,11 @@ impl Mailroom {
         )
     }
 
-    /// A member's part of the log.
-    pub fn inbox(&self, member: &str) -> &Inbox {
-        self.index.inboxes.get(member).unwrap_or(&self.empty)
+    /// A member's mail: its own, and that of each action its chat runs. For an action's text, what waits there.
+    pub fn inbox(&self, member: &str) -> Mail<'_> {
+        let addresses = iter::once(member).chain(self.runners.places_of(member));
+        let inboxes = addresses.filter_map(|address| self.index.inboxes.get(address));
+        Mail(inboxes.collect())
     }
 
     /// What [`Room::mark_read`](super::room::Room::mark_read) appends: a read for each of `reader`'s unread messages
@@ -636,6 +667,17 @@ impl Mailroom {
                 path: self.own.path.clone(),
             },
             end: self.end,
+            mailed: HashMap::new(),
+        }
+    }
+
+    /// [`Mailroom::written`], whose reads of `member`'s messages find those that reached it by an action too.
+    pub fn written_for(&self, member: &str) -> Written {
+        let mailed = self.index.mailed.iter();
+        let mailed = mailed.filter(|(id, _)| self.reached(member, **id));
+        Written {
+            mailed: mailed.map(|(id, action)| (*id, action.clone())).collect(),
+            ..self.written()
         }
     }
 
@@ -718,7 +760,17 @@ impl Mailroom {
 
     /// How far `member` was shown the owner's decisions the last time; none before the first.
     pub fn decisions_shown(&self, member: &str) -> Option<&DecisionsShown> {
-        self.index.decisions_shown.get(member)
+        self.index.decisions_shown.last(member)
+    }
+
+    /// How far the conversation that one action keeps and that began then holds the owner's decisions wider than for one task, for
+    /// `member` who goes on in it; none where no line tells it.
+    pub(crate) fn wide_shown_in(
+        &self,
+        member: &str,
+        kept: (&Action, Option<At>),
+    ) -> Option<u64> {
+        self.index.decisions_shown.wide_in(member, kept)
     }
 
     /// Each need an ask is parked until, once each: one that a plan's row can name too.
@@ -772,14 +824,22 @@ impl Mailroom {
             Settling::Merged(Some(merge)) if !lines.is_empty() => merge,
             Settling::Merged(_) => return records,
             Settling::Closed => {
-                records
-                    .extend(self.numbered(lines.into_iter().map(|line| line.closed(at))));
+                records.extend(
+                    self.numbered(
+                        lines
+                            .into_iter()
+                            .map(|line| self.of_request(line.closed(at), &line.by, pr)),
+                    ),
+                );
                 return records;
             }
         };
         lines.retain(|line| line.sha != merge.head || !asked.contains(&line.by));
-        let notices =
-            self.numbered(lines.into_iter().map(|line| line.merged(&merge, at)));
+        let notices = self.numbered(
+            lines
+                .into_iter()
+                .map(|line| self.of_request(line.merged(&merge, at), &line.by, pr)),
+        );
         records.push(Record::Merged(Merged {
             pr: pr.clone(),
             at,
@@ -801,10 +861,11 @@ impl Mailroom {
             records.iter().any(|record| match record {
                 Record::Sent(sent) => {
                     sent.answer
-                        && (sent.sender == member
-                            || sent.reaches(member) && sent.prompts())
+                        && (self.reader(member) == Some(sent.sender.as_str())
+                            || sent.to.iter().any(|to| Action::place_of(to) == member)
+                                && sent.prompts())
                 }
-                Record::Taken(taken) => taken.by == member,
+                Record::Taken(taken) => self.reader(member) == Some(taken.by.as_str()),
                 _ => false,
             })
         };
@@ -825,11 +886,9 @@ impl Mailroom {
                 .flatten()
                 .filter(|m| !told(m))
             {
-                let asks: Vec<MessageId> = self
-                    .inbox(member)
-                    .until(&until)
-                    .filter(|ask| !ended(ask))
-                    .collect();
+                let mut asks = Mail(self.index.inboxes.get(member).into_iter().collect())
+                    .until(&until);
+                asks.retain(|ask| !ended(ask));
                 returned.entry((member, came)).or_insert((asks, *at));
             }
         }
@@ -844,7 +903,20 @@ impl Mailroom {
         let notices = returned
             .iter()
             .filter(|(_, (asks, _))| !asks.is_empty())
-            .map(|((member, came), (asks, at))| came.returned(member, asks, *at));
+            .map(|((address, came), (asks, at))| {
+                let notice = came.returned(&self.written_to(address, asks), asks, *at);
+                let inbox = self.index.inboxes.get(*address);
+                let ask = asks.first().and_then(|ask| inbox?.ask(*ask));
+                let named = ask.map(|ask| match &ask.about {
+                    Some(row) => BTreeSet::from([row.clone().into()]),
+                    None => Named::in_text(&ask.text),
+                });
+                // It is back in the queue of that member, whom no lead can answer for.
+                match self.piece_on(address, &named.unwrap_or_default(), &[]) {
+                    Some(piece) => notice.at_piece(&piece),
+                    None => notice,
+                }
+            });
         notices
             .zip(ids)
             .map(|(notice, id)| Record::Sent(notice.sent(id)))
@@ -858,12 +930,7 @@ impl Mailroom {
 
     /// The open question that `ask` carries, handed on or not.
     pub fn question_of(&self, ask: MessageId) -> Option<QuestionId> {
-        let carries =
-            |open: &&Open| open.ask == ask || self.index.latest(open.ask) == ask;
-        self.questions()
-            .open()
-            .find(carries)
-            .map(|open| open.question.id)
+        self.index.question_of(ask)
     }
 
     /// The items on the owner's list, in the order added.
@@ -986,6 +1053,14 @@ impl Mailroom {
         iter::once(item.by.as_str()).chain(joined)
     }
 
+    /// `notice` of `items`, which one member hears of together, placed by the first of them.
+    fn of_first(&self, notice: WatcherNotice, items: &[&Awaited]) -> WatcherNotice {
+        match items.first() {
+            Some(item) => self.of_item(notice, item),
+            None => notice,
+        }
+    }
+
     /// The number the next item on the owner's list gets.
     pub(crate) fn next_item(&self) -> u32 {
         self.index.last_item.saturating_add(1)
@@ -1073,11 +1148,12 @@ impl Mailroom {
                     RunEnding::Approved(_) => Wake::Ride,
                     RunEnding::Rejected(_) | RunEnding::Ended(_) => Wake::Now,
                 };
-                TakenOff { by, items }.off(
+                let told = TakenOff { by, items }.off(
                     format!("{run} {ending}, seen at {at}"),
                     at,
                     wake,
-                )
+                );
+                self.of_first(told, items)
             })
             .collect();
         if let Some(how) = &now.ended
@@ -1096,11 +1172,10 @@ impl Mailroom {
                 "{run} {}, seen at {at}.{by}",
                 RunEnding::Ended(how.to_string())
             );
-            notices.extend(
-                approved
-                    .iter()
-                    .map(|by| WatcherNotice::to_member(by, text.clone(), at, Wake::Now)),
-            );
+            notices.extend(approved.iter().map(|by| {
+                let notice = WatcherNotice::to_member(by, text.clone(), at, Wake::Now);
+                self.placed(notice, &BTreeSet::new(), None)
+            }));
         }
         records.extend(self.numbered(notices.into_iter()));
         records
@@ -1133,26 +1208,19 @@ impl Mailroom {
                 adders.entry(member).or_default().push(item);
             }
         }
-        let told = adders
-            .iter()
-            .map(|(by, items)| TakenOff { by, items }.ended(pr, ending, at));
+        let told = adders.iter().map(|(by, items)| {
+            self.of_first(TakenOff { by, items }.ended(pr, ending, at), items)
+        });
         records.extend(self.numbered(told));
         records
     }
 
     /// Each member with asks in its queue, and those asks in the order logged, by member.
     pub fn queues(&self) -> Vec<(&str, Vec<&Sent>)> {
-        let mut queues: Vec<(&str, Vec<&Sent>)> = self
-            .index
-            .inboxes
-            .iter()
-            .map(|(member, inbox)| {
-                (member.as_str(), inbox.queue().collect::<Vec<&Sent>>())
-            })
+        self.members()
+            .map(|(member, mail)| (member, mail.queue().collect::<Vec<&Sent>>()))
             .filter(|(_, asks)| !asks.is_empty())
-            .collect();
-        queues.sort_by_key(|(member, _)| *member);
-        queues
+            .collect()
     }
 
     /// The asks of `asker`'s that somebody owes it an answer to, one that its reader handed on among them as it was sent;
@@ -1173,11 +1241,27 @@ impl Mailroom {
         first.map_or(&ask.sent.sender, |first| &first.asker)
     }
 
+    /// The members whom the ask that carries `question` went to, and whoever works now on an action that it went to.
+    pub(crate) fn got(&self, question: &Open) -> Vec<String> {
+        let got = question.got.iter();
+        got.flat_map(|address| self.reader(address).map(str::to_owned))
+            .collect()
+    }
+
+    /// The asks of `asker`'s that nobody answered yet, those that lie at an action nobody works on among them, by their
+    /// ids.
+    pub(crate) fn unanswered(&self, asker: &str) -> BTreeSet<MessageId> {
+        let open = self.index.inboxes.values().flat_map(Inbox::open);
+        open.filter(|ask| ask.sent.sender == asker)
+            .map(|ask| ask.sent.id)
+            .collect()
+    }
+
     /// Each open ask with the member that owes its answer, by member.
     pub(crate) fn open_asks(&self) -> Vec<(&str, &Ask)> {
-        let inboxes = self.index.inboxes.iter();
-        let mut asks: Vec<(&str, &Ask)> = inboxes
-            .flat_map(|(member, inbox)| inbox.open().map(|ask| (member.as_str(), ask)))
+        let mut asks: Vec<(&str, &Ask)> = self
+            .members()
+            .flat_map(|(member, mail)| mail.open().map(move |ask| (member, ask)))
             .collect();
         asks.sort_by_key(|(member, ask)| (*member, ask.sent.at));
         asks
@@ -1187,6 +1271,13 @@ impl Mailroom {
     pub fn in_hands(&self) -> impl Iterator<Item = (&str, &Sent, At)> {
         let open = self.open_asks().into_iter();
         open.filter_map(|(member, ask)| Some((member, &ask.sent, ask.in_hands()?)))
+    }
+
+    /// Each ask that its member has not read, with the member.
+    pub(crate) fn unread_asks(&self) -> impl Iterator<Item = (&str, &Sent)> {
+        let unread = self.open_asks().into_iter();
+        let unread = unread.filter(|(_, ask)| ask.read.is_none());
+        unread.map(|(member, ask)| (member, &ask.sent))
     }
 
     /// The messages at `since` or later, in the order logged, as far back as
@@ -1245,28 +1336,13 @@ impl Mailroom {
 
     /// The member of a role a new message goes to: a free one (nothing unread that prompts, nothing read in
     /// its queue) first, else the least loaded, ties to the one whose last message was logged first, by its place in
-    /// the log. Ids cannot order them: a Python message imported after a daemon one holds the lower id. A free `spare`
-    /// member stands in when none of `members` is free. None with no members.
-    pub fn dispatch<'a>(
-        &self,
-        members: &[&'a str],
-        spare: &[&'a str],
-    ) -> Option<&'a str> {
-        let load = |member: &'a str| {
+    /// the log. Ids cannot order them: a Python message imported after a daemon one holds the lower id. None with no members.
+    pub fn dispatch<'a>(&self, members: &[&'a str]) -> Option<&'a str> {
+        let load = |member: &&str| {
             let inbox = self.inbox(member);
-            (member, (inbox.load(), inbox.place()))
+            (inbox.load(), inbox.place())
         };
-        let free = |(_, (work, _)): &(&str, (usize, Option<u64>))| *work == 0;
-        let mut pool: Vec<_> = members.iter().map(|m| load(m)).collect();
-        if !pool.iter().any(free) {
-            let spares: Vec<_> = spare.iter().map(|m| load(m)).filter(free).collect();
-            if !spares.is_empty() {
-                pool = spares;
-            }
-        }
-        pool.into_iter()
-            .min_by_key(|(_, load)| *load)
-            .map(|(m, _)| m)
+        members.iter().copied().min_by_key(load)
     }
 }
 
@@ -1302,15 +1378,22 @@ pub struct Written {
     history: LogFile,
     own: LogFile,
     end: u64,
+    /// The messages to actions that reached the member it is read for, each with its action.
+    mailed: HashMap<MessageId, String>,
 }
 
 impl Written {
+    /// Whether `sent` is from `member` or reached it.
+    fn opens(&self, sent: &Sent, member: &str) -> bool {
+        sent.opens_to(member) || self.mailed.contains_key(&sent.id)
+    }
+
     /// Every message to or from `member`, oldest first: what `co msg inbox --all` shows. Read from the log's files,
     /// since the fold keeps only each member's unread messages.
     pub fn messages(&self, member: &str) -> Result<Vec<Sent>, MailroomError> {
         let mut found = Vec::new();
         self.each(|sent| {
-            if sent.opens_to(member) {
+            if self.opens(&sent, member) {
                 found.push(sent);
             }
         })?;
@@ -1324,15 +1407,17 @@ impl Written {
         member: &str,
         mut each: impl FnMut(Sent) -> bool,
     ) -> Result<(), MailroomError> {
-        let name = Finder::new(member);
+        let actions: BTreeSet<&str> = self.mailed.values().map(String::as_str).collect();
+        let names: Vec<Finder<'_>> =
+            iter::once(member).chain(actions).map(Finder::new).collect();
         for (file, end) in [(&self.own, Some(self.end)), (&self.history, None)] {
             let whole = file.back(end, |line| {
                 // Most lines are other members', and reading a record costs far more than finding the name.
-                if name.find(line).is_none() {
+                if names.iter().all(|name| name.find(line).is_none()) {
                     return Ok(true);
                 }
                 Ok(match file.logged(line, 0)? {
-                    Record::Sent(sent) if sent.opens_to(member) => each(sent),
+                    Record::Sent(sent) if self.opens(&sent, member) => each(sent),
                     _ => true,
                 })
             });
@@ -1346,32 +1431,51 @@ impl Written {
         Ok(())
     }
 
-    /// Who heard each text the watcher ever sent, from the whole log; [`Mailroom::watcher_lines`] has those of late.
+    /// Who heard each text the watcher ever sent, from the whole log: whom it went to, each action it lies at, and who read
+    /// it there. [`Mailroom::watcher_lines`] has those of late.
     pub fn told(&self) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
         let mut told: HashMap<String, HashSet<String>> = HashMap::new();
-        self.each(|sent| {
-            if sent.sender == WATCHER {
+        let mut at_actions: HashMap<MessageId, String> = HashMap::new();
+        self.records(|record| match record {
+            Record::Sent(sent) if sent.sender == WATCHER => {
+                if sent.action().is_some() {
+                    at_actions.insert(sent.id, sent.text.clone());
+                }
                 told.entry(sent.text).or_default().extend(sent.to);
             }
+            Record::Read(read) => {
+                if let Some(text) = at_actions.get(&read.id) {
+                    told.entry(text.clone()).or_default().insert(read.reader);
+                }
+            }
+            _ => {}
         })?;
         Ok(told)
     }
 
-    /// Runs `each` on every message of the history, then of the daemon's own file up to `end`.
+    /// Runs `each` on every message of the history, then of the daemon's own file up to `end`, as
+    /// [`Written::records`] reads them.
+    pub fn each(&self, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
+        self.records(|record| {
+            if let Record::Sent(sent) = record {
+                each(sent);
+            }
+        })
+    }
+
+    /// Runs `each` on every record of the history, then of the daemon's own file up to `end`.
     /// Both files are checked as a start checks them before any message is read: the own file's chain line by line,
     /// and the history against the hash its genesis line names, so a line rewritten in place refuses the read. Each
-    /// file is read a line at a time, once to check it and once for its messages.
-    pub fn each(&self, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
+    /// file is read a line at a time, once to check it and once for its records.
+    fn records(&self, mut each: impl FnMut(Record)) -> Result<(), MailroomError> {
         self.check()?;
         for (file, end) in [(&self.history, None), (&self.own, Some(self.end))] {
             let mut number = 0;
             file.scan(end, |line| {
                 number += 1;
                 let line = line.strip_suffix(b"\n").unwrap_or(line);
-                if !line.trim_ascii().is_empty()
-                    && let Record::Sent(sent) = file.logged(line, number)?
-                {
-                    each(sent);
+                if !line.trim_ascii().is_empty() {
+                    each(file.logged(line, number)?);
                 }
                 Ok(true)
             })?;
@@ -1569,13 +1673,16 @@ struct AskGate {
     asks: HashSet<MessageId>,
 }
 
-/// What the log folds to: the last messages sent, and the inbox of each member it names.
+/// What the log folds to: the last messages sent, and the inbox of each member and action it names.
 #[derive(Debug, Default)]
 struct Index {
     recent: Recent,
     /// The messages of the last days, in the order logged.
     lately: Lately,
+    /// What each address got: a member, by its session, or an action, by its place.
     inboxes: HashMap<String, Inbox>,
+    /// The place of the action that each message to one went to.
+    mailed: HashMap<MessageId, String>,
     /// Whether the fold is past the genesis line, from where messages ask.
     asking: bool,
     /// The messages answered.
@@ -1647,7 +1754,7 @@ struct Index {
     /// The files that messages name, but for those of a chat.
     files: BTreeSet<Sum>,
     /// How far each member was shown the owner's decisions the last time, by its session.
-    decisions_shown: HashMap<String, DecisionsShown>,
+    decisions_shown: ShownTo,
     /// Which messages their readers have lately.
     taken: Marks,
     /// The lines of no kind this co knows, folded into nothing.
@@ -1679,7 +1786,7 @@ impl Index {
                 if let Some(reply) = sent.reply {
                     self.keeps_first(sent, reply);
                     let holder = sent.moved_from.as_ref().unwrap_or(&sent.sender);
-                    self.inbox(holder).resolved(reply);
+                    self.inbox_of(reply, holder).resolved(reply);
                 }
                 let own = self.inbox(&sent.sender);
                 if sent.reaches(&sent.sender) {
@@ -1696,10 +1803,14 @@ impl Index {
                         if asks {
                             self.asked.insert(sent.id);
                         }
-                        let inbox = self.inbox(to);
+                        let address = Action::place_of(to);
+                        if Action::is_named(to) {
+                            self.mailed.insert(sent.id, address.clone());
+                        }
+                        let inbox = self.inbox(&address);
                         inbox.got(sent, place);
                         if asks {
-                            inbox.add_ask(sent);
+                            inbox.add_ask(sent, place);
                             if let Some(gate) =
                                 self.gate.as_mut().filter(|_| sent.prompts())
                             {
@@ -1709,8 +1820,22 @@ impl Index {
                     }
                 }
                 self.answers(sent);
+                let mut got = sent.to.iter().filter(|to| sent.asks(to)).peekable();
+                if self.asking
+                    && !sent.answer
+                    && got.peek().is_some()
+                    && let Some(question) = self.question_of(sent.id)
+                {
+                    self.questions
+                        .reached(question, got.map(|to| Action::place_of(to)));
+                }
             }
-            Record::Read(Read { id, reader, at }) => self.inbox(reader).read(*id, *at),
+            Record::Read(Read { id, reader, at }) => {
+                if self.mailed.contains_key(id) && reader != WATCHER {
+                    self.traffic.reached_by(reader, *id);
+                }
+                self.inbox_of(*id, reader).read(*id, *at)
+            }
             Record::Parked(parked) | Record::ParkedNeed(parked) => {
                 let Parked {
                     id, by, until, at, ..
@@ -1719,13 +1844,14 @@ impl Index {
                     Until::Answer(answered) => Until::Answer(self.latest(*answered)),
                     Until::Settled(_) | Until::Past(_) | Until::Need(_) => until.clone(),
                 };
-                self.inbox(by).park(*id, &until);
+                self.inbox_of(*id, by).park(*id, &until);
                 match &until {
                     Until::Answer(answered) if self.answered.contains(answered) => {
-                        self.inbox(by).returned(&until, *at)
+                        self.inbox_of(*id, by).returned(&until, *at)
                     }
                     Until::Answer(_) | Until::Settled(_) | Until::Need(_) => {
-                        self.waiting.entry(until).or_default().push(by.clone());
+                        let address = self.address_of(*id, by).to_owned();
+                        self.waiting.entry(until).or_default().push(address);
                     }
                     Until::Past(_) => {}
                 }
@@ -1883,8 +2009,7 @@ impl Index {
                 }
             }
             Record::DecisionsShown(shown) => {
-                self.decisions_shown
-                    .insert(shown.member.clone(), shown.clone());
+                self.decisions_shown.take(shown);
             }
             Record::Taken(taken) if taken.by == WATCHER => {
                 for inbox in self
@@ -1897,7 +2022,7 @@ impl Index {
                 }
             }
             Record::Taken(taken) => {
-                let inbox = self.inbox(&taken.by);
+                let inbox = self.inbox_of(taken.id, &taken.by);
                 if inbox.ask(taken.id).is_some() {
                     inbox.resolved(taken.id);
                     self.answered.insert(taken.id);
@@ -1916,8 +2041,26 @@ impl Index {
         }
     }
 
-    fn inbox(&mut self, member: &str) -> &mut Inbox {
-        self.inboxes.entry(member.to_owned()).or_default()
+    fn inbox(&mut self, address: &str) -> &mut Inbox {
+        self.inboxes.entry(address.to_owned()).or_default()
+    }
+
+    /// Where the message `id` lies for `member`: at the action it was sent to, else with the member.
+    fn address_of<'a>(&'a self, id: MessageId, member: &'a str) -> &'a str {
+        self.mailed.get(&id).map_or(member, String::as_str)
+    }
+
+    /// The inbox there.
+    fn inbox_of(&mut self, id: MessageId, member: &str) -> &mut Inbox {
+        let address = self.address_of(id, member).to_owned();
+        self.inbox(&address)
+    }
+
+    /// The open question that `ask` carries, handed on or not.
+    fn question_of(&self, ask: MessageId) -> Option<QuestionId> {
+        let carries = |open: &&Open| open.ask == ask || self.latest(open.ask) == ask;
+        let open = self.questions.open().find(carries)?;
+        Some(open.question.id)
     }
 
     /// Takes `ask`, which carried a question until it went on, out of every queue: whoever it reached has it no more.
@@ -1979,8 +2122,9 @@ impl Index {
                     .collect()
             }
             Record::Taken(taken)
-                if self.inboxes.iter().any(|(member, inbox)| {
-                    (*member == taken.by || taken.by == WATCHER)
+                if self.inboxes.iter().any(|(address, inbox)| {
+                    (address == self.address_of(taken.id, &taken.by)
+                        || taken.by == WATCHER)
                         && inbox.ask(taken.id).is_some()
                 }) =>
             {

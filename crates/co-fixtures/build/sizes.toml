@@ -1,0 +1,15 @@
+# The sizes that `co staff size` makes the company: how many members of each role take work. The others rest, once they are done
+# with what they have in hand, until a larger size or `co staff rest <name> --end` brings them back.
+# `roles` is the number of each role, or `"all"`; `others` that of each role it leaves out. A manager has a place in each size.
+
+[small]
+others = 0
+roles = { manager = 1, team-lead = 1, developer = 1, reviewer = 1 }
+
+[medium]
+others = 1
+roles = { developer = 2 }
+
+[full]
+others = "all"
+roles = {}

@@ -85,6 +85,12 @@ impl Seats {
 
     /// One pass of the drafts' duty at `now`: whom it told, by name, and the words.
     fn sent(&self, now: &str) -> Vec<(String, String)> {
+        let woken = self.wakes(now).into_iter();
+        woken.map(|(to, _, text)| (to, text)).collect()
+    }
+
+    /// The same, with whether each wakes its reader.
+    fn wakes(&self, now: &str) -> Vec<(String, bool, String)> {
         self.desk.at(now);
         let mut duty = DesignDrafts {
             drafts: Arc::clone(&self.duty.drafts),
@@ -95,7 +101,9 @@ impl Seats {
             panic!("the pass did not run")
         };
         let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
-        let mut sent: Vec<_> = sent.map(|sent| (sent.to.join(" "), sent.text)).collect();
+        let mut sent: Vec<_> = sent
+            .map(|sent| (sent.to.join(" "), sent.prompts(), sent.text))
+            .collect();
         sent.sort();
         sent
     }
@@ -181,10 +189,12 @@ fn all_drafts_go_out_once_as_soon_as_the_last_is_in() {
     seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
     seats.starts_anew();
 
-    let sent = seats.sent(SOON);
+    let woken = seats.wakes(SOON);
 
-    let to: Vec<&str> = sent.iter().map(|(to, _)| to.as_str()).collect();
-    assert_eq!(to, [ARCHITECT, FIRST]);
+    let to: Vec<_> = woken.iter().map(|(to, wakes, _)| (&**to, *wakes)).collect();
+    assert_eq!(to, [(ARCHITECT, true), (FIRST, false)], "its writer has it");
+    let sent = woken.into_iter().map(|(to, _, text)| (to, text));
+    let sent: Vec<(String, String)> = sent.collect();
     for (_, text) in &sent {
         for words in [
             OURS,
@@ -281,31 +291,52 @@ fn a_stop_of_its_row_ends_before_its_time_begins() {
     seats.goes_out_after_let_go();
 }
 
-/// The same of a request that a member holds.
-#[test]
-fn a_hold_of_its_request_ends_before_its_time_begins() {
-    let seats = Seats::designing(CALLED);
-    seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
-    let hold = PrHold {
+/// The lead's hold of the request from [`SOON`] on, for the finding of `finder`.
+fn held(finder: Option<&str>) -> Record {
+    Record::PrHeld(PrHold {
         pr: pull(URL),
         by: LEAD.into(),
         at: SOON.parse::<jiff::Timestamp>().unwrap().into(),
         reason: "The goal is wrong.".into(),
-        finder: None,
-    };
-    seats.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
-    assert_eq!(seats.sent(AT_THE_END), []);
+        finder: finder.map(str::to_owned),
+    })
+}
 
-    let end = PrUnhold {
+/// The end of [`held`] at `at`.
+fn let_go(finder: Option<&str>, at: &str) -> Record {
+    Record::PrUnheld(PrUnhold {
         pr: pull(URL),
         holder: LEAD.into(),
-        finder: None,
+        finder: finder.map(str::to_owned),
         yes: None,
         by: LEAD.into(),
-        at: LET_GO.parse::<jiff::Timestamp>().unwrap().into(),
-    };
-    seats.desk.room.add(vec![Record::PrUnheld(end)]).unwrap();
+        at: at.parse::<jiff::Timestamp>().unwrap().into(),
+    })
+}
+
+/// The same of a request that a member holds for a finding.
+#[test]
+fn a_hold_of_its_request_for_a_finding_ends_before_its_time_begins() {
+    let seats = Seats::designing(CALLED);
+    seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
+    seats.desk.room.add(vec![held(Some(LEAD))]).unwrap();
+    assert_eq!(seats.sent(AT_THE_END), []);
+
+    let end = let_go(Some(LEAD), LET_GO);
+    seats.desk.room.add(vec![end]).unwrap();
     seats.goes_out_after_let_go();
+}
+
+/// Breaks: keep the drafts back under a hold that stops the merge alone; or begin their time anew as it ends.
+#[test]
+fn a_hold_that_stops_the_merge_alone_keeps_no_draft_back() {
+    let ended = let_go(None, BEFORE_THE_END);
+    for holds in [vec![held(None)], vec![held(None), ended]] {
+        let seats = Seats::designing(CALLED);
+        seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
+        seats.desk.room.add(holds).unwrap();
+        assert_ne!(seats.sent(AT_THE_END), []);
+    }
 }
 
 /// Break: keep a draft, or a reason for none, that holds a credential.

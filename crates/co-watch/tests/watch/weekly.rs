@@ -70,8 +70,10 @@ impl Desk {
                 assert!(sent.notice, "a run's notice asks no answer");
                 let covers = sent
                     .text
-                    .strip_prefix("Weekly run due: cover ")
-                    .expect("a run");
+                    .strip_prefix("Weekly run of ")
+                    .and_then(|run| run.split_once(" due: cover "))
+                    .expect("a run")
+                    .1;
                 let covers = covers
                     .strip_suffix(&format!(" UTC; report to the {}.", called("manager")))
                     .expect("a run");

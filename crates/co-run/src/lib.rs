@@ -40,33 +40,44 @@ mod report;
 mod room;
 mod runners;
 mod runs;
+mod server;
 mod silent;
 mod standing;
 mod tree;
 mod turn;
 
 pub use away::{
+    AtDoor,
     Away,
     Branches,
+    Calls,
+    Carries,
     Ended,
     GITHUB,
     Goes,
+    Heads,
+    Held,
     Host,
     Hosted,
-    JOB,
+    Install,
     Job,
     Leaves,
     Look,
     Machine,
     Offers,
+    Pack,
     Part,
     Reach,
     Readers,
+    Reads,
     Relayed,
+    RunFolder,
+    RunFolderError,
     Search,
     Sends,
     Stays,
     Tests,
+    Wanted,
     Whole,
 };
 pub use begun::Begun;
@@ -151,6 +162,7 @@ pub use picked::{
 };
 pub use pinned::{
     Lacking,
+    OtherRust,
     Pinned,
 };
 pub use push::{
@@ -189,6 +201,10 @@ pub use runs::{
     Seen,
     Standing,
     USUAL_BACK,
+};
+pub use server::{
+    Server,
+    ServerError,
 };
 pub use tree::{
     Files,

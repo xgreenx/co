@@ -20,12 +20,16 @@ use co_core::{
     PrRow,
     PrState,
     RowMoved,
+    StaffLimits,
     TakeSaid,
 };
 use co_fixtures::{
     orders::Orders as _,
     pr,
-    tasks::pull,
+    tasks::{
+        AT,
+        pull,
+    },
 };
 use co_ledger::stages::{
     Stages,
@@ -33,7 +37,10 @@ use co_ledger::stages::{
 };
 use co_messages::messages::mailroom::OpenAsk;
 use co_review::{
-    at_rest::Moves,
+    at_rest::{
+        Moves,
+        OpenQuestion,
+    },
     at_work::SENT_BACK,
     leave::Leaving,
     next_piece::{
@@ -64,7 +71,10 @@ use co_store::{
     task::Tasks as _,
 };
 use co_sys::Used;
-use jiff::SignedDuration;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::fixture::{
     Desk,
@@ -227,8 +237,12 @@ fn who_was_put_to_rest_is_named_no_piece() -> Outcome {
     let desk = desk()?;
     desk.plan(&[("A", "free (developer)", "any", "open")])?;
     let now = desk.store().now();
-    let rest =
-        Roster::of(desk.store())?.put_to_rest("dev-row", "local_lead", "a test", now)?;
+    let rest = Roster::of(desk.store())?.put_to_rest(
+        "dev-row",
+        "local_lead",
+        "a test",
+        (now, &StaffLimits::default()),
+    )?;
     desk.staff(rest)?;
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     let called = Roster::of(desk.store())?.call("dev-row", "local_lead", now)?;
@@ -410,7 +424,7 @@ fn an_own_row_comes_before_a_free_one() -> Outcome {
     desk.plan(&rows)?;
     let running = Beside {
         moves: Moves {
-            work: BTreeSet::from([(desk.id().clone(), None)]),
+            runs: BTreeSet::from([(desk.id().clone(), None)]),
             ..Moves::default()
         },
         ..Beside::default()
@@ -420,17 +434,70 @@ fn an_own_row_comes_before_a_free_one() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name a row whose member waits for an answer about it; or let an ask from before the take, or one that is
-/// answered, keep it silent.
+/// Break: name nothing while a run for one row goes on, and a row beside it that a review sent back stays unsaid.
+#[test]
+fn a_run_for_one_row_hides_only_what_is_not_begun() -> Outcome {
+    let desk = desk()?;
+    let taken = "dev-row (took; was free (developer))";
+    let beside = Beside {
+        moves: Moves {
+            runs: BTreeSet::from([(desk.id().clone(), Some("A".to_owned()))]),
+            ..Moves::default()
+        },
+        ..Beside::default()
+    };
+    for (second, expected) in [(taken, Some("B")), ("dev-row", None)] {
+        desk.plan(&[
+            ("A", taken, "any", "open"),
+            ("B", second, "any", "open"),
+            ("F", "free (developer)", "any", "open"),
+        ])?;
+        let piece = desk.piece_beside("dev-row", Ended, &beside)?;
+        let named = piece.map(|piece| piece.free.row.id().to_owned());
+        assert_eq!(named.as_deref(), expected, "{second}");
+    }
+    Ok(())
+}
+
+/// By the plan a row waits for another one, or for a run: the first frees its member at once, the second never. Breaks: let
+/// either do what the other does.
+#[test]
+fn a_row_that_waits_by_the_plan_keeps_its_member_for_its_run_alone() -> Outcome {
+    for (waits, expected) in [("`C`", Some("B")), ("`run 128`", None)] {
+        let desk = desk()?;
+        let free = "free (developer)";
+        desk.plan(&[
+            ("A", free, "any", "open"),
+            ("B", free, "any", "open"),
+            ("C", "dev-two", "any", "open"),
+        ])?;
+        desk.co("dev-row")
+            .take(desk.id(), alone("A", Moves::default()))?;
+        let plan = desk.file("plan.md");
+        let plan = plan.replacen("| any |", &format!("| {waits} |"), 1);
+        fs::write(desk.path("plan.md"), plan)?;
+        let named = desk.piece("dev-row", Ended)?;
+        assert_eq!(named.as_deref(), expected, "{waits}");
+        let took = desk
+            .co("dev-row")
+            .take(desk.id(), alone("B", Moves::default()));
+        assert_eq!(took.is_ok(), expected.is_some(), "{waits}");
+    }
+    Ok(())
+}
+
+/// Breaks: name a row whose member has long waited for an answer about it; or let an ask from before the take, or one that
+/// is answered, keep it silent.
 #[test]
 fn a_taken_row_is_not_named_while_its_member_waits_for_an_answer() -> Outcome {
-    let desk = desk()?;
+    let mut desk = desk()?;
     desk.plan(&[
         ("A", "dev-row", "any", "open"),
         ("B", "dev-row", "any", "open"),
     ])?;
     desk.co("dev-row").take(desk.id(), "A")?;
     let take = desk.store().load(&desk.task)?.row_takes["A"].at;
+    desk = desk.later();
     let second = Duration::from_secs(1);
     let about: Subtask = format!("{}/A", desk.task).parse()?;
     let named =
@@ -490,19 +557,29 @@ fn open_ask(at: At, about: Option<&Subtask>) -> Outcome<OpenAsk> {
 }
 
 /// What a turn's end names, `co take` lists and gives; what it refuses, neither names. A begun row keeps its member from
-/// another one, but for one that waits for an answer, a run or a question that is about it.
-/// Breaks: count an ask, a run or a question for another row, or an ask that tells none, as one for this row; count none
-/// of them for it; or let the three answer by rules of their own.
+/// another one, a run for it too, but for one that waits for an answer or a question about it. Breaks: let a wait free its
+/// member never; let a run free its member; count an ask or a question for another row, or an ask that tells none, as one for this
+/// row; count none of them for it; or let the three answer by rules of their own.
 #[test]
-fn who_waits_for_an_answer_or_a_run_is_named_the_row_that_a_take_gives() -> Outcome {
+fn who_waits_for_an_answer_is_named_the_row_that_a_take_gives() -> Outcome {
     let row = |desk: &Desk, id: &str| -> Outcome<Subtask> {
         Ok(format!("{}/{id}", desk.task).parse()?)
     };
     let after = |desk: &Desk| -> Outcome<At> {
         Ok(desk.store().load(&desk.task)?.row_takes["A"].at + Duration::from_secs(1))
     };
-    let work = |desk: &Desk, of: Option<&str>| Moves {
-        work: BTreeSet::from([(desk.id().clone(), of.map(str::to_owned))]),
+    let question = |desk: &Desk, of: Option<&str>| -> Outcome<Moves> {
+        Ok(Moves {
+            questions: BTreeSet::from([OpenQuestion {
+                task: desk.id().clone(),
+                row: of.map(str::to_owned),
+                at: after(desk)?,
+            }]),
+            ..Moves::default()
+        })
+    };
+    let runs = |desk: &Desk, of: Option<&str>| Moves {
+        runs: BTreeSet::from([(desk.id().clone(), of.map(str::to_owned))]),
         ..Moves::default()
     };
     let asks = |ask: OpenAsk| Moves {
@@ -511,7 +588,7 @@ fn who_waits_for_an_answer_or_a_run_is_named_the_row_that_a_take_gives() -> Outc
     };
     type Waits<'a> = &'a dyn Fn(&Desk) -> Outcome<Moves>;
     // What waits, why its member is free, and what a refused take says beside the row in work.
-    let cases: [(Waits<'_>, Result<&str, &str>); 7] = [
+    let cases: [(Waits<'_>, Result<&str, &str>); 9] = [
         (&|_| Ok(Moves::default()), Err("")),
         (
             &|desk| Ok(asks(open_ask(after(desk)?, Some(&row(desk, "A")?))?)),
@@ -525,15 +602,11 @@ fn who_waits_for_an_answer_or_a_run_is_named_the_row_that_a_take_gives() -> Outc
             &|desk| Ok(asks(open_ask(after(desk)?, None)?)),
             Err("M-0007 waits for an answer and tells no row"),
         ),
-        (
-            &|desk| Ok(work(desk, Some("A"))),
-            Ok("a run or a question of yours"),
-        ),
-        (
-            &|desk| Ok(work(desk, None)),
-            Ok("a run or a question of yours"),
-        ),
-        (&|desk| Ok(work(desk, Some("B"))), Err("")),
+        (&|desk| question(desk, Some("A")), Ok("a question of yours")),
+        (&|desk| question(desk, None), Ok("a question of yours")),
+        (&|desk| Ok(runs(desk, Some("A"))), Err("")),
+        (&|desk| Ok(runs(desk, None)), Err("")),
+        (&|desk| question(desk, Some("B")), Err("")),
     ];
     // Both rows are free, or the plan means them for the member.
     for owner in ["free (developer)", "dev-row"] {
@@ -570,7 +643,6 @@ fn who_waits_for_an_answer_or_a_run_is_named_the_row_that_a_take_gives() -> Outc
                     let refused = took.err().ok_or("taken")?.to_string();
                     assert!(refused.contains("A in work"), "{case}: {refused}");
                     assert!(refused.contains(says), "{case}: {refused}");
-                    assert_eq!(refused.contains("M-0007"), !says.is_empty(), "{case}");
                 }
             }
         }
@@ -578,27 +650,33 @@ fn who_waits_for_an_answer_or_a_run_is_named_the_row_that_a_take_gives() -> Outc
     Ok(())
 }
 
-/// Break: let a run or a question that names a task alone excuse each row that its member holds there, and one of them
+/// Break: let a question that names a task alone excuse each row that its member holds there, and one of them
 /// gathers all the rows of the task.
 #[test]
-fn a_run_for_the_whole_task_excuses_the_only_row_held_there() -> Outcome {
-    let desk = desk()?;
+fn a_question_for_the_whole_task_excuses_the_only_row_held_there() -> Outcome {
+    let mut desk = desk()?;
     let free = "free (developer)";
     desk.plan(&[
         ("A", free, "any", "open"),
         ("B", free, "any", "open"),
         ("C", free, "any", "open"),
     ])?;
-    let take = |row: &str| {
+    let at: At = AT.parse()?;
+    let take = |desk: &Desk, row: &str| {
         let moves = Moves {
-            work: BTreeSet::from([(desk.id().clone(), None)]),
+            questions: BTreeSet::from([OpenQuestion {
+                task: desk.id().clone(),
+                row: None,
+                at,
+            }]),
             ..Moves::default()
         };
         desk.co("dev-row").take(desk.id(), alone(row, moves))
     };
-    take("A")?;
-    take("B")?;
-    let refused = take("C").err().ok_or("taken")?.to_string();
+    take(&desk, "A")?;
+    desk = desk.later();
+    take(&desk, "B")?;
+    let refused = take(&desk, "C").err().ok_or("taken")?.to_string();
     assert!(refused.contains("A, "), "{refused}");
     assert!(refused.contains("names no row"), "{refused}");
     Ok(())
@@ -876,7 +954,7 @@ fn an_offer_to_all_anew_begins_its_time_again() -> Outcome {
         co.offered(&to.into_iter().map(told).collect::<Vec<_>>())?;
         Ok(())
     };
-    let since = |desk: &Desk| -> Outcome<(Vec<jiff::Timestamp>, usize)> {
+    let since = |desk: &Desk| -> Outcome<(Vec<Timestamp>, usize)> {
         let roster = Roster::of(desk.store())?;
         let untaken = desk.co("dev-row").untaken(&roster)?;
         let heard = untaken.iter().map(|one| one.heard.len()).sum();

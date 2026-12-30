@@ -38,7 +38,7 @@ impl Starting<'_> {
         let runs = self.queue()?;
         self.start(CallersIndex {
             github: daemon.github(),
-            compiler: Arc::clone(compiler),
+            compiler: compiler.clone(),
             state,
             members: daemon.home.members_dir(&daemon.id),
             mirrors: daemon.mirrors(CopyUse::Callers),

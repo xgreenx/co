@@ -367,6 +367,8 @@ impl<S: Staffed> ReadDays<S> {
 impl<S: Staffed + Send + 'static> Duty for ReadDays<S> {
     const NAME: &'static str = "dayreader";
     const EVERY: Duration = DAY;
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = DaysTold;
     type Error = DayError;
 

@@ -458,12 +458,12 @@ test('each declaration is named with its lines', () => {
   assert.deepEqual(names('src/a.ts', { 'package.json': '{"name": "rail", "version": "1.0.0"}', 'src/a.ts': text }), [
     '1:0 1-19 rail 1.0.0 src/`a.ts`/',
     '1:13 1-1 rail 1.0.0 src/`a.ts`/low.',
-    '2:13 2-5 rail 1.0.0 src/`a.ts`/top.',
+    '2:13 2-5 rail 1.0.0 src/`a.ts`/top().',
     '3:16 rail 1.0.0 src/`a.ts`/low.',
     '6:6 6-14 rail 1.0.0 src/`a.ts`/Train#',
     '7:2 7-7 rail 1.0.0 src/`a.ts`/Train#seats.',
     '8:2 8-10 rail 1.0.0 src/`a.ts`/Train#depart().',
-    '9:11 rail 1.0.0 src/`a.ts`/top.',
+    '9:11 rail 1.0.0 src/`a.ts`/top().',
     '11:2 11-13 rail 1.0.0 src/`a.ts`/Train#stop().',
     '12:9 rail 1.0.0 src/`a.ts`/Train#depart().',
     '15:5 15-18 rail 1.0.0 src/`a.ts`/Stop#',
@@ -481,7 +481,7 @@ test('a name from another file means what stands there', () => {
     'type.ts': "export let all: typeof import('./low.mjs')\n",
   }
   const met = (file) => names(file, files).filter((one) => one.includes('low.mjs'))
-  assert.deepEqual(met('top.mjs'), ['1:9 . . `low.mjs`/low.', '1:16 . . `low.mjs`/low.', '2:0 . . `low.mjs`/low.', '4:10 . . `low.mjs`/low.', '5:2 . . `low.mjs`/low.', '1:28 . . `low.mjs`/', '4:31 . . `low.mjs`/'])
+  assert.deepEqual(met('top.mjs'), ['1:9 . . `low.mjs`/low().', '1:16 . . `low.mjs`/low().', '2:0 . . `low.mjs`/low().', '4:10 . . `low.mjs`/low().', '5:2 . . `low.mjs`/low().', '1:28 . . `low.mjs`/', '4:31 . . `low.mjs`/'])
   assert.deepEqual(met('type.ts'), ['1:30 . . `low.mjs`/'])
 })
 

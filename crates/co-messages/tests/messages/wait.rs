@@ -189,6 +189,7 @@ impl Message {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
         }
     }
@@ -220,7 +221,7 @@ impl Hearing for Ear {
 }
 
 impl Heard for &Ear {
-    fn heard(&self, sent: &Sent) -> bool {
+    fn heard(&self, _: &CompanySession, sent: &Sent) -> bool {
         self.managers
             .as_ref()
             .is_none_or(|managers| managers.contains(&sent.sender))
@@ -240,6 +241,10 @@ impl Heard for &Ear {
     }
 
     fn in_wake(&self, _: &CompanySession) -> bool {
+        panic!("a wait asks whether the member is kept, not which keeps it")
+    }
+
+    fn asleep(&self, _: &CompanySession) -> bool {
         panic!("a wait asks whether the member is kept, not which keeps it")
     }
 

@@ -635,6 +635,7 @@ impl Changes<'_> {
                 row: row_id,
                 repos: found.iter().flatten().map(Repo::to_string).collect(),
                 word: Some(said.id),
+                leaves: None,
                 said: TakeSaid::default(),
             };
             let writer = Writer {
@@ -816,7 +817,7 @@ impl Changes<'_> {
                 until: until(before)?.filter(|until| *until > said.at),
                 word: said.id,
             };
-            let notice = item.moved(&later);
+            let notice = mailroom.of_item(item.moved(&later), item);
             Ok((
                 vec![
                     Record::AwaitedLater(later),

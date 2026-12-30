@@ -99,22 +99,19 @@ fn a_silent_row_is_told_of_where_a_take_asks_for_its_feature() {
 
 /// test_a_plan_edit_briefs_only_the_members_its_changed_rows_name. Breaks: drop the briefs from `co plan`, and the
 /// developer never hears of its row; brief each member a row names rather than a changed row, and the developer hears
-/// again; send the brief as a notice, and a new owner owes no answer.
+/// again; ask for an answer, and a new owner writes a line that its take says.
 #[test]
 fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     let case = Case::new();
     let post = case.daemon();
     let out = case.plan(OWNED);
     assert!(
-        out.contains("sent M-0001 to local_developer: dry-developer"),
+        out.contains(&format!("sent M-0001 to {}/A", case.task)),
         "{out}"
     );
     assert_eq!(
-        post.mail("developer"),
-        [(
-            Kind::Ask(AnsweredBy::Words),
-            case.brief("developer", &format!("{ROW_A}\n"))
-        )]
+        post.mail(&format!("{}/A", case.task)),
+        [(Kind::Notice, case.brief("developer", &format!("{ROW_A}\n")))]
     );
     case.hire("dev-ring", "developer");
     let row = "| C. watcher | dry-peer | `build/co/turnwatch.py` | open |";
@@ -123,13 +120,10 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
     ));
     let unreached = format!("{}: D names dev-ring, who is not on the task", case.task);
     assert!(out.contains(&unreached), "{out}");
-    assert!(out.contains("to local_peer: dry-peer"), "{out}");
+    assert!(out.contains(&format!(" to {}/C: ", case.task)), "{out}");
     assert_eq!(
-        post.mail("peer"),
-        [(
-            Kind::Ask(AnsweredBy::Words),
-            case.brief("developer", &format!("{row}\n"))
-        )]
+        post.mail(&format!("{}/C", case.task)),
+        [(Kind::Notice, case.brief("developer", &format!("{row}\n")))]
     );
     assert_eq!(
         post.waiting(),
@@ -146,17 +140,18 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
     let case = Case::new();
     let post = case.daemon();
     case.plan(OWNED);
-    post.mail("developer");
+    let row = format!("{}/A", case.task);
+    post.mail(&row);
     let noted = "| A. `next_owners` (the wake keeps its order) | dry-developer | `build/co/task.py` | open |";
     case.plan(&OWNED.replace(ROW_A, noted));
     let plan = case.folder.root().join(&case.task).join("plan.md");
     let label = "A, task: A. `next_owners` (the wake keeps its order)";
     let changed = format!(
-        "{}: your rows of {} changed:\n{label}\n",
+        "{}: your row of {} changed:\n{label}\n",
         case.task,
         plan.display()
     );
-    assert_eq!(post.mail("developer"), [(Kind::Notice, changed)]);
+    assert_eq!(post.mail(&row), [(Kind::Notice, changed)]);
     let own =
         "| D. replay | dry-team-lead | `build/tests/test_turnwatch_replay.py` | open |";
     let ran = case.plan_as(
@@ -165,6 +160,39 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
     );
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert_eq!(post.waiting(), 0, "{}", ran.out);
+}
+
+/// Break: tell all that changed at the first row of its owner, and whoever builds the second reads the old text.
+#[test]
+fn each_changed_row_of_one_member_is_told_at_that_row() {
+    let case = Case::new();
+    let post = case.daemon();
+    let second = "| B. the bell | dry-developer | `build/co/bell.py` | open |\n";
+    let plan = format!("{OWNED}{second}");
+    let at = |row: &str| post.mail(&format!("{}/{row}", case.task));
+    case.plan(&plan);
+    for (row, line) in [("A", format!("{ROW_A}\n")), ("B", second.to_owned())] {
+        assert_eq!(
+            at(row),
+            [(Kind::Notice, case.brief("developer", &line))],
+            "{row}"
+        );
+    }
+    case.plan(
+        &plan
+            .replace("task.py", "tasks.py")
+            .replace("bell.py", "bells.py"),
+    );
+    let file = case.folder.root().join(&case.task).join("plan.md");
+    for (row, files) in [("A", "tasks.py"), ("B", "bells.py")] {
+        let changed = format!(
+            "{}: your row of {} changed:\n{row}, files it owns: `build/co/{files}`\n",
+            case.task,
+            file.display()
+        );
+        assert_eq!(at(row), [(Kind::Notice, changed)], "{row}");
+    }
+    assert_eq!(post.waiting(), 0);
 }
 
 /// test_a_brief_that_fails_leaves_the_assignment, for a plan. Break: return the failed brief as the command's
@@ -336,4 +364,48 @@ fn an_unassign_and_a_handover_say_what_they_did() {
     );
     let ran = case.co("manager", &["handover", "local_gone", "local_manager"], "");
     assert_eq!(ran.out, "local_gone manages no open task\n", "{}", ran.err);
+}
+
+/// Breaks: say nothing where the row of a chat's thread leaves the plan; tell the managers of another row; or tell them
+/// again at each later write.
+#[test]
+fn the_managers_hear_that_a_thread_lost_its_row() {
+    let case = Case::new();
+    let post = case.daemon();
+    let row =
+        |id: &str| format!("| {id}. its part | free (developer) | `a.py` | open |\n");
+    let head = "| task | owner | files it owns | state |\n|---|---|---|---|\n";
+    let plan = |ids: &[&str]| {
+        let rows: String = ids.iter().map(|id| row(id)).collect();
+        format!("{head}{rows}")
+    };
+    case.plan(&plan(&["Door", "Wall", "Roof"]));
+    case.folder
+        .append(
+            &case.task,
+            &session("local_manager"),
+            chatted(Some("Door")).into(),
+            None,
+        )
+        .expect("a message");
+    post.mail("manager");
+    let writes = |ids: &[&str]| {
+        let ran = case.plan_as("team-lead", &plan(ids));
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let mail = post.mail("manager").into_iter();
+        let told: Vec<String> = mail
+            .filter(|(_, text)| text.contains("co task thread"))
+            .map(|(_, text)| text)
+            .collect();
+        assert_eq!(ran.out.contains("co task thread"), !told.is_empty());
+        told
+    };
+    assert_eq!(writes(&["Door", "Roof"]), [""; 0]);
+    let told = writes(&["Gate", "Roof"]);
+    let start = format!("{}: Door is open no more in the plan", case.task);
+    assert!(
+        matches!(told.as_slice(), [one] if one.starts_with(&start)),
+        "{told:?}"
+    );
+    assert_eq!(writes(&["Gate"]), [""; 0]);
 }

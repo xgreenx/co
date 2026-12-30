@@ -53,6 +53,7 @@ use super::{
     AddArgs,
     Added,
     Queue,
+    checkouts::Checkout as _,
 };
 use crate::{
     Checked,
@@ -94,6 +95,9 @@ pub struct StartArgs {
 
 /// The exit code of a stand-in's call whose run waits in the queue: `EX_TEMPFAIL`, so `cargo test && git push` stops.
 pub const QUEUED: u8 = 75;
+
+/// The options by which cargo reads settings from elsewhere than the folder it starts in.
+const ELSEWHERE: &[&str] = &["--config", "-C"];
 
 /// How long a light command or a run waits for the daemon to lay the copy of its program: a copy and two hashes.
 const LAY: Duration = Duration::from_secs(60);
@@ -238,11 +242,10 @@ impl CliCommand for StartCommand {
         }
         let add = AddArgs::of((task, row), asked.command);
         let added = add.run(&Queue::of(&ctx.company)?)?;
+        added.told_to(&ctx.company);
         let (said, code) = match &added {
             Added::Queued(..) if stand_in => (
-                format!(
-                    "{added}{name}: no result yet: the run is in the queue, and a message tells its end\n"
-                ),
+                format!("{added}{name}: no result yet\n"),
                 ExitCode::from(QUEUED),
             ),
             // GitHub's jobs give the result that the script waits for.
@@ -276,11 +279,18 @@ impl StartCommand {
                  `{toolchain}`: leave it out"
             )));
         }
+        if let Some(option) = asked.option(ELSEWHERE) {
+            return Err(Refusal::new(format!(
+                "a light command of cargo reads the settings of the folder it starts in alone: leave out `{option}`"
+            )));
+        }
         let home = ctx.company.home()?;
         let folders = ShellToml::folders(ctx.company.build());
         let kept = KeptPrograms::of(home, &ctx.company.state_dir()?, folders.clone());
         let folder = env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
+        let cargo_home = ctx.company.sessions_cargo()?;
+        folder.starts_no_more(&asked.words(), &cargo_home)?;
         let rustup = kept.rustup().ok_or_else(|| {
             let among: Vec<&str> = folders.below_home().collect();
             Refusal::new(format!(
@@ -292,17 +302,21 @@ impl StartCommand {
         let toolchain = kept.toolchain(&rustup, &folder, named.as_deref())?;
         let programs = kept.programs(&toolchain)?;
         let copy = ctx.company.kept_copy(&Kept::Cargo(toolchain))?;
-        let cargo_home = ctx.company.sessions_cargo()?;
         let Env(mut env) = Env::current().without_builds().without_toolchain();
         // The toolchain's own programs first: cargo finds rustc, cargo-fmt and rustfmt there, and cargo-fmt reads the
-        // copy from CARGO, which cargo sets for it.
+        // copy from CARGO, which cargo sets for it. The programs of CARGO_HOME last, which cargo would put before all others
+        // if PATH did not name their folder: each session can write there.
         let path = env.get(OsStr::new("PATH")).cloned().unwrap_or_default();
-        let path =
-            env::join_paths(iter::once(programs.clone()).chain(env::split_paths(&path)))
-                .map_err(|error| Refusal::new(format!("co cargo: {error}")))?;
+        let first = iter::once(programs.clone()).chain(env::split_paths(&path));
+        let path = env::join_paths(first.chain([cargo_home.join("bin")]))
+            .map_err(|error| Refusal::new(format!("co cargo: {error}")))?;
         env.insert("PATH".into(), path);
         env.insert("CARGO_HOME".into(), cargo_home.into());
         env.insert("RUSTC".into(), programs.join("rustc").into());
+        // Empty is none for cargo, and goes before what the settings in the folder name.
+        for name in ["RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTFLAGS"] {
+            env.insert(name.into(), "".into());
+        }
         Ok(process::Command::new(copy)
             .args(words.iter().filter(|word| !word.starts_with('+')))
             .started("cargo", Env(env)))

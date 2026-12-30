@@ -18,6 +18,7 @@ pub mod cmd {
     pub mod callers;
     pub(crate) mod changed;
     pub mod claude;
+    pub mod code;
     pub mod company;
     pub mod compiles;
     mod counted;
@@ -50,6 +51,7 @@ pub mod cmd {
     pub mod roles;
     pub mod run;
     pub mod self_merge;
+    pub mod server;
     pub mod settings;
     pub mod shims;
     pub mod slack;
@@ -85,6 +87,7 @@ mod handing;
 pub mod happened;
 mod landing;
 pub mod main_head;
+mod own_chat;
 pub mod piped;
 pub mod provenance;
 mod row_runs;
@@ -93,7 +96,10 @@ pub mod unwound;
 pub mod wake;
 
 use std::{
-    cell::OnceCell,
+    cell::{
+        Cell,
+        OnceCell,
+    },
     collections::BTreeSet,
     env,
     ffi::{
@@ -130,7 +136,11 @@ use cmd::{
     aws::AwsArgs,
     callers::CallersArgs,
     claude::ClaudeArgs,
-    company::CompanyArgs,
+    code::CodeArgs,
+    company::{
+        CompanyArgs,
+        PrArgs,
+    },
     daemon::{
         DaemonArgs,
         calls::Calls,
@@ -170,6 +180,7 @@ use cmd::{
         },
     },
     self_merge::SelfMergeCommand,
+    server::ServerCommand,
     settings::SettingsArgs,
     shims::ShimsArgs,
     slack::SlackArgs,
@@ -224,6 +235,7 @@ use co_messages::{
         QueueCheck,
     },
 };
+use co_review::own_piece::ActOn;
 use co_run::Lanes;
 use co_staff::profile::Profile;
 use co_store::{
@@ -292,6 +304,12 @@ pub trait Command: Sized {
         None
     }
 
+    /// What this command does for a piece of its caller's work, which it does from the chat of that piece alone; none for one
+    /// that any chat may run.
+    fn acts_on(&self) -> Option<ActOn> {
+        None
+    }
+
     /// Runs the command, to the exit code it ends with. `checked` is [`Context::run`]'s proof that the caller's queue
     /// allows this command at the level it declares.
     fn run(
@@ -312,6 +330,10 @@ impl<C: Command> Command for Box<C> {
 
     fn about(&self) -> Option<About> {
         (**self).about()
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        (**self).acts_on()
     }
 
     fn run(
@@ -353,7 +375,9 @@ pub use gate::{
 struct Held {
     /// The messages the refusal printed, read by now.
     shown: Vec<Item>,
-    /// The items still open.
+    /// The unread messages that a hook of the caller's brings.
+    coming: Vec<Item>,
+    /// The other items still open.
     open: Vec<Item>,
 }
 
@@ -375,7 +399,23 @@ impl fmt::Display for Held {
                 }
             }
         }
-        if !self.shown.is_empty() && !self.open.is_empty() {
+        if !self.coming.is_empty() {
+            write!(
+                f,
+                "you have {} unread message(s), and this step waits for them. Their text comes with the result of this call or \
+                 of your next one: act on them, then run this again",
+                self.coming.len()
+            )?;
+            for item in &self.coming {
+                if let Item::Unread { id, from, at, .. } = item {
+                    write!(
+                        f,
+                        "\n- {id} from {from} at {at}: where it does not come, co msg show {id} prints it"
+                    )?;
+                }
+            }
+        }
+        if !(self.shown.is_empty() && self.coming.is_empty() || self.open.is_empty()) {
             writeln!(f)?;
         }
         if !self.open.is_empty() {
@@ -401,10 +441,9 @@ impl fmt::Display for Open<'_> {
                     id, from, at, left, ..
                 } => write!(
                     f,
-                    "\n- ask {id} from {from} at {at}{}: answer it (co msg send {from} --re {id}), say only that you \
-                     have it (co msg taken {id}), hand it on (co msg hand {id} <member>) or park it (co msg park \
-                     {id} --until \
-                     <event> --reason <why>)",
+                    "\n- ask {id} from {from} at {at}{}: answer it (co msg send {from} --re {id}); where it came to you \
+                     by name, you may also say only that you have it (co msg taken {id}), hand it on (co msg hand {id} \
+                     <lead or manager>) or park it (co msg park {id} --until <event> --reason <why>)",
                     LeftOf(left),
                 )?,
                 Item::Unread { id, from, at, .. } => write!(
@@ -431,8 +470,13 @@ pub struct Company<'a> {
     main: OnceCell<PathBuf>,
     stores: gate::Stores,
     session: OnceCell<Session>,
+    /// The folder of the chat that the daemon runs the command for, in the place of the member of `session`; none for a command
+    /// that somebody typed.
+    chat: Option<PathBuf>,
     config: OnceCell<Config>,
     daemon: OnceCell<Socket>,
+    /// Whether the command printed something that asks its caller for more, so that it is not the turn's last act.
+    leaves_more: Cell<bool>,
 }
 
 impl<'a> Company<'a> {
@@ -450,9 +494,25 @@ impl<'a> Company<'a> {
             main: OnceCell::new(),
             stores: gate::Stores::default(),
             session: OnceCell::new(),
+            chat: None,
             config: OnceCell::new(),
             daemon: OnceCell::new(),
+            leaves_more: Cell::new(false),
         }
+    }
+
+    /// The same for what the daemon runs in the place of the member of `session`, whose chat is in `folder`.
+    pub(crate) fn in_chat(self, session: Session, folder: PathBuf) -> Company<'a> {
+        Company {
+            session: OnceCell::from(session),
+            chat: Some(folder),
+            ..self
+        }
+    }
+
+    /// The folder that the command works in.
+    pub(crate) fn folder(&self) -> &Path {
+        self.chat.as_deref().unwrap_or(Path::new("."))
     }
 
     /// The environment the command started with.
@@ -598,6 +658,11 @@ static VERSION: LazyLock<String> = LazyLock::new(|| Provenance::here().to_string
 pub struct Cli {
     #[command(subcommand)]
     command: Area,
+    /// End your turn with this call once it went through: write nothing after it, and call nothing beside it. The turn goes on
+    /// where something still waits for you, and behind `co msg inbox` and `co pr link`, whose answers are for you to act on.
+    /// What you wrote before the call is not looked through for questions to the owner.
+    #[arg(long, global = true)]
+    last: bool,
 }
 
 /// A command that runs, for the record of how long each takes.
@@ -640,8 +705,13 @@ impl Cli {
         let args = env::args_os().collect();
         // Without settings that read there is no company whose table could name a program.
         let build = Settings::check().is_ok().then(Build::compiled);
-        let (cli, words) =
-            Cli::of(args, build.as_ref()).unwrap_or_else(|error| error.exit());
+        let (cli, words) = Cli::of(args, build.as_ref()).unwrap_or_else(|error| {
+            // Help and a version are no failure.
+            if let Some(build) = build.filter(|_| error.use_stderr()) {
+                Company::new(&Env::current(), build, SystemClock).note_goes_on();
+            }
+            error.exit()
+        });
         let name = (!cli.waits()).then(|| words.join(" "));
         (cli, Timed { name, began, build })
     }
@@ -673,6 +743,7 @@ impl Cli {
                         name: name.to_owned(),
                         args,
                     }),
+                    last: matches.get_flag("last"),
                 })
             }
             _ => Cli::from_arg_matches(&matches),
@@ -732,6 +803,18 @@ impl Cli {
         Cli::command().subcommands(started)
     }
 
+    /// Whether what the command prints is for its caller to act on, so that no turn ends with it: messages that it marks read,
+    /// and the questions on a request.
+    pub fn is_read_on(&self) -> bool {
+        match &self.command {
+            Area::Msg(MsgArgs::Msg(MsgCommand::Mail(msg))) => {
+                matches!(**msg, Msg::Inbox(_))
+            }
+            Area::Company(CompanyArgs::Pr(pr)) => matches!(pr, PrArgs::Link(_)),
+            _ => false,
+        }
+    }
+
     /// Whether the command lasts as long as what it waits for, starts or serves, so that its time tells nothing of co.
     pub fn waits(&self) -> bool {
         if let Area::Msg(MsgArgs::Msg(MsgCommand::Mail(msg))) = &self.command {
@@ -748,11 +831,12 @@ impl Cli {
                 | Area::Version(_)
                 | Area::Run(
                     RunCommand::Turn(_)
-                        | RunCommand::Call
+                        | RunCommand::Call(_)
                         | RunCommand::Again(_)
                         | RunCommand::Stop(_)
                 )
                 | Area::Callers(CallersArgs::Make(_))
+                | Area::Server(_)
                 | Area::Start(_)
                 | Area::Agent(_)
                 | Area::Research(ResearchCommand::Run { .. })
@@ -771,6 +855,18 @@ impl Cli {
         // The fence around it keeps the settings closed.
         if let Area::FreeFunctions(args) = &self.command {
             let code = args.alone();
+            Cli::tell_used();
+            return code;
+        }
+        // It reads code by its own words alone, on a machine without a company too.
+        if let Area::Callers(CallersArgs::Make(args)) = &self.command {
+            let code = args.run();
+            Cli::tell_used();
+            return code;
+        }
+        // The machine that builds for others has no company.
+        if let Area::Server(command) = &self.command {
+            let code = command.alone();
             Cli::tell_used();
             return code;
         }
@@ -794,6 +890,7 @@ impl Cli {
         .serve();
         System::tell_ended(Used::ended);
         let env = Env::current();
+        let (is_last, is_read_on) = (self.last, self.is_read_on());
         let mut out = Piped::new(io::stdout());
         let mut ctx = Context {
             company: Company::new(&env, Build::compiled(), SystemClock),
@@ -804,6 +901,11 @@ impl Cli {
             writeln!(io::stderr(), "co: {refusal}").ok();
             ExitCode::FAILURE
         });
+        if code != ExitCode::SUCCESS || is_read_on || ctx.company.leaves_more.get() {
+            ctx.company.note_goes_on();
+        } else if is_last {
+            ctx.company.note_last_act();
+        }
         Cli::tell_used();
         code
     }
@@ -931,6 +1033,8 @@ pub enum Area {
     /// Who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
     #[command(subcommand)]
     Callers(CallersArgs),
+    /// Code by its name: a function, a type or a constant whole, with who calls it, its types and its tests.
+    Code(CodeArgs),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
     /// It deletes nothing.
     Disk(DiskArgs),
@@ -941,6 +1045,9 @@ pub enum Area {
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
+    /// The part of a machine that builds for others: this one calls it there.
+    #[command(subcommand, hide = true)]
+    Server(ServerCommand),
     /// A program with its own words, as [`Cli::of`] reads its name from the table of started programs.
     #[command(skip)]
     Start(StartCommand),
@@ -981,7 +1088,7 @@ impl Command for Area {
             Area::Daemon(args) => args.queue(),
             Area::Page(args) => args.queue(),
             // Both run before any settings, store or queue are read.
-            Area::Init(_) | Area::FreeFunctions(_) => QueueCheck::Read,
+            Area::Init(_) | Area::FreeFunctions(_) | Area::Server(_) => QueueCheck::Read,
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
             Area::Unreleased(args) => args.queue(),
@@ -996,6 +1103,7 @@ impl Command for Area {
             Area::Prs(args) => args.queue(),
             Area::SelfMerge(args) => args.queue(),
             Area::Callers(args) => args.queue(),
+            Area::Code(args) => args.queue(),
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
@@ -1017,6 +1125,13 @@ impl Command for Area {
         match self {
             Area::Company(args) => args.about(),
             Area::Ledger(args) => args.about(),
+            _ => None,
+        }
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        match self {
+            Area::Company(args) => args.acts_on(),
             _ => None,
         }
     }
@@ -1050,8 +1165,9 @@ impl Command for Area {
             Area::Page(args) => checked.hand(ctx, args),
             // `Cli::run` makes the company before anything is read.
             Area::Init(args) => Ok(args.run()),
-            // `Cli::run` answers it before the settings are read.
+            // `Cli::run` answers both before the settings are read.
             Area::FreeFunctions(args) => Ok(args.alone()),
+            Area::Server(command) => Ok(command.alone()),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
             Area::Unreleased(args) => checked.hand(ctx, args),
@@ -1066,6 +1182,7 @@ impl Command for Area {
             Area::Prs(args) => checked.hand(ctx, args),
             Area::SelfMerge(args) => checked.hand(ctx, args),
             Area::Callers(args) => checked.hand(ctx, args),
+            Area::Code(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),

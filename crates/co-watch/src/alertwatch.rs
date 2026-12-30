@@ -835,6 +835,8 @@ pub struct AlertsTold {
 impl<K: Kube + Send + 'static> Duty for SiteAlerts<K> {
     const NAME: &'static str = "alerts";
     const EVERY: Duration = ALERT_WATCH;
+    /// An alert is told whatever else does not answer; one for a worker waits in its record.
+    const WAITS: bool = false;
     type Told = AlertsTold;
     type Error = Infallible;
 
@@ -907,6 +909,8 @@ impl From<Day> for String {
 impl<K: Kube + Send + 'static> Duty for DailyLine<K> {
     const NAME: &'static str = "daily";
     const EVERY: Duration = DAY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = DailyTold;
     type Error = Infallible;
 

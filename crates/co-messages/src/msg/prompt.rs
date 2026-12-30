@@ -44,7 +44,6 @@ use crate::{
         room::Room,
     },
     msg::{
-        begun::Begun,
         decisions::{
             Decisions,
             LogEnd,
@@ -85,8 +84,6 @@ pub struct Prompting {
     pub hearing: Arc<dyn Hearing>,
     /// What each calling session was delivered.
     pub deliveries: Arc<Deliveries>,
-    /// Which asks their members have begun.
-    pub begun: Arc<Begun>,
     /// The owner's decisions for each member's open rows.
     pub decisions: Arc<dyn Decisions>,
     /// What hears of the runs their commands start.
@@ -101,7 +98,7 @@ pub struct Prompting {
 
 impl Prompting {
     /// What to deliver to `asking`'s member of its unread messages `unread` at `now`, before any is shaped: the heard
-    /// ones, none while a stop stands; nothing while none of them prompts but those a hook posted to `asking`'s session
+    /// ones, none while a stop stands or the member sleeps; nothing while none of them prompts but those a hook posted to `asking`'s session
     /// within [`DELIVERED`], which are that turn's, and those whose name it has as too long to carry; a wait while the quiet
     /// window the first other one that prompts opened, or a wake, runs.
     fn due(
@@ -114,9 +111,9 @@ impl Prompting {
         let company = self.hearing.look();
         let heard: Vec<Sent> = unread
             .into_iter()
-            .filter(|sent| company.heard(sent))
+            .filter(|sent| company.heard(member, sent))
             .collect();
-        if heard.is_empty() || company.stopped(member) {
+        if heard.is_empty() || company.asleep(member) || company.stopped(member) {
             return Err(Delivery::Nothing);
         }
         let held = self.deliveries.of(&asking.session);
@@ -212,8 +209,6 @@ impl Prompting {
         parts.lap("delivered");
         let (locked, unread, mut posted) = self.room.read(|mailroom| {
             let locked = Instant::now();
-            self.begun
-                .mark(mailroom.inbox(member.as_str()), member, &ask.requests);
             let unread: Vec<Sent> = mailroom
                 .inbox(member.as_str())
                 .unread()
@@ -224,10 +219,12 @@ impl Prompting {
                 .collect();
             let posted = Posted {
                 shown: Shown::default(),
-                pending: !held.marks.is_empty(),
+                // Until it is known who runs what, mail at an action may be this member's.
+                pending: !held.marks.is_empty() || mailroom.runs_as_of().is_none(),
                 log: mailroom.file().to_owned(),
                 end: mailroom.end(),
                 decisions,
+                staff: mailroom.runs_as_of().cloned(),
             };
             (locked, unread, posted)
         });
@@ -242,12 +239,12 @@ impl Prompting {
         parts.lap("look");
         let woken = company.in_wake(member);
         parts.lap("wake");
-        let kept_back = woken || company.stopped(member);
+        let kept_back = woken || company.asleep(member) || company.stopped(member);
         parts.lap("stop");
         let (fresh, waiting): (Vec<Sent>, Vec<Sent>) = unread
             .into_iter()
-            .partition(|sent| !kept_back && company.heard(sent));
-        // The end of a stop, a wake or a hold is no record of the log, so only the next ask finds these.
+            .partition(|sent| !kept_back && company.heard(member, sent));
+        // The end of a rest, a stop, a wake or a hold is no record of the log, so only the next ask finds these.
         posted.pending |= !waiting.is_empty();
         parts.lap("heard");
         if fresh.is_empty() {

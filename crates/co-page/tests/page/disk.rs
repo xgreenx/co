@@ -1,6 +1,7 @@
 //! `disk.look`: what the page reads of the machine's disk, what a new look reads, and what a press deletes.
 
 use std::{
+    collections::BTreeMap,
     fs::{
         self,
         File,
@@ -39,9 +40,13 @@ use co_core::{
 use co_disk::{
     CameTo,
     Closes,
+    EndsFolders as _,
     FreesItself as _,
+    GIVEN_UP,
     IsClosed,
     KindName,
+    Round,
+    Work,
 };
 use co_docker::{
     Because,
@@ -54,7 +59,10 @@ use co_docker::{
     Stands,
     Wish,
 };
-use co_fixtures::github::Repo as _;
+use co_fixtures::github::{
+    FakeGitHub,
+    Repo as _,
+};
 use co_messages::{
     button::Mark,
     messages::{
@@ -801,4 +809,44 @@ fn a_missing_keep_path_does_not_stop_the_run() {
     };
     assert_eq!(ran.lost, [PathBuf::from("old")]);
     assert!(!page.has_package());
+}
+
+/// The settings by which the folders of `work/ada` go once their work is done.
+const FINISHED: &str = r#"
+repos = []
+clones = ["work/ada"]
+[finished]
+only_names = false
+rests = "1h"
+trial = "24h"
+rebuilt = []
+"#;
+
+/// Breaks: delete under the owner's stop, or where the settings ask for nothing; or keep nothing of a round, so that no
+/// command can print it.
+#[test]
+fn a_round_over_the_members_folders_is_kept() {
+    let round = |page: &Page| {
+        let folder = page.home.path().join("work/ada/old");
+        fs::create_dir_all(&folder).expect("a folder");
+        fs::write(folder.join(GIVEN_UP), "").expect("the owner's word");
+        let ended =
+            page.looks
+                .round(&Work::default(), &BTreeMap::new(), &FakeGitHub::default());
+        (ended.expect("an answer"), folder.exists())
+    };
+    assert_eq!(round(&Page::itself(BY_ITSELF, LATER)), (None, true));
+    let stopped = Page::itself(FINISHED, LATER);
+    stopped.stops("2026-12-18T09:00:00+00:00");
+    assert_eq!(round(&stopped), (None, true));
+
+    let page = Page::itself(FINISHED, LATER);
+    page.go.send(()).expect("a machine");
+    let (ended, is_there) = round(&page);
+    let ended = ended.expect("a round");
+    assert!(!is_there, "{ended:?}");
+    assert_eq!(ended.ends[0].name, "work/ada/old");
+    let kept = fs::read(page.home.path().join(Round::FILE)).expect("its file");
+    let kept: Round = serde_json::from_slice(&kept).expect("a round");
+    assert_eq!(kept, ended);
 }

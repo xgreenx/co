@@ -30,7 +30,10 @@ use co_review::{
     },
     handed::Others,
 };
-use co_store::task::Task;
+use co_store::task::{
+    Task,
+    Voice,
+};
 
 use super::{
     Clone,
@@ -161,7 +164,7 @@ fn the_files_that_the_row_does_not_own_are_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the row, how to see it live, the aim or the decisions of one level; print a decision for another row or another repository of the
+/// Breaks: leave out the row, how to see it live, the aim or the decisions of the row; leave those of a wider level uncounted, or list them, and they drown the rest; print a decision for another row or another repository of the
 /// task; or count the header
 /// of a file among its lines.
 #[test]
@@ -174,8 +177,8 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
         "row Lock: the lock holds one key. Two keys never fit Files: company: a.txt, b1.txt, shop/door, shop/*.md.",
         "how to see Lock live, in its builder's words: `shop lock --show`, which has to show: one key\n",
         "the lock is brass",
-        "no key leaves the shop",
-        "a tag before each release",
+        "1 for all of T-0001 (`co decision list T-0001`)",
+        &format!("1 for {REPO} (`co decision list --for {REPO}`)"),
         "1 for the company (`co decision list --for company`)",
         "co decision show <id>",
     ] {
@@ -183,31 +186,12 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
     }
     for other in [
         "the door is",
+        "no key leaves the shop",
+        "a tag before each release",
         "nobody works on Sunday",
         "the infra is rented",
     ] {
         assert!(!before.contains(other), "{other}: {before}");
-    }
-    Ok(())
-}
-
-/// Break: list every decision of a level, and those of a repository with a long history drown the rest.
-#[test]
-fn a_level_with_many_decisions_is_counted() -> Outcome {
-    let clone = Clone::open(100)?;
-    let folder = &clone.bench.folder;
-    for (many, counted) in [(20, false), (21, true)] {
-        let ids: Vec<String> = (1..=many).map(|n| format!("P-{n:04}")).collect();
-        let reach = Reach::of(Level::Repository(REPO.parse()?), Ends::Replaced)?;
-        let decisions: Vec<_> = ids
-            .iter()
-            .map(|id| (id.as_str(), "a tag first", Some(reach.clone())))
-            .collect();
-        folder.root().decide(&clone.bench.task, &decisions)?;
-        let handed = clone.handed("peer")?.ok_or("nothing handed")?;
-        let count = format!("- {many} for {REPO} (`co decision list --for {REPO}`)\n");
-        assert_eq!(handed.contains(&count), counted, "{handed}");
-        assert_eq!(handed.contains("P-0001: a tag first"), !counted, "{handed}");
     }
     Ok(())
 }
@@ -234,13 +218,18 @@ fn whoever_gave_a_verdict_reads_what_others_still_ask_to_change() -> Outcome {
     let task =
         clone.typed("peer", &clone.heads[4], changes("drops the row", &[FIXED]))?;
     let read_by = |task: &Task, key: &str, role: &str| {
-        Others::on(task, &pr(), &format!("local_{key}"), &role.into()).to_string()
+        let member = format!("local_{key}");
+        let voice = match key {
+            "developer" => Voice::work(&member),
+            _ => Voice::review(&member),
+        };
+        Others::on(task, &pr(), voice, &role.into()).to_string()
     };
     assert_eq!(read_by(&task, "peer", "developer"), "");
     assert_eq!(read_by(&task, "developer", "developer"), "");
     let read = read_by(&task, "team-lead", "team-lead");
     let asks = format!(
-        "developer at {}:\n1. a.txt:3: drops the row\n",
+        "developer at {}:\n1. medium, a.txt:3: drops the row\n",
         &clone.heads[4][..7]
     );
     assert!(

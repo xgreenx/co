@@ -27,7 +27,6 @@ use co_core::{
     At,
     Build,
     Env,
-    ForWhom,
     Home,
     SessionRecord,
     StaffLimits,
@@ -58,6 +57,7 @@ use co_messages::{
         Told,
     },
     members::KeptStaff,
+    msg::asleep::HandsRoute,
     queue::{
         Item,
         OpenRoute,
@@ -69,7 +69,6 @@ use co_messages::{
         Word,
     },
 };
-use co_review::holds::Untold;
 use co_staff::card::{
     Card,
     Hears,
@@ -78,11 +77,16 @@ use co_staff::card::{
 use co_store::{
     log::LogRow as _,
     roster::{
+        Began,
         Change,
         Directory,
         FOLDER,
+        InHand,
+        Laid,
+        Lent,
         Roster,
     },
+    settings::Settings,
     store::{
         Store,
         StoreError,
@@ -102,6 +106,7 @@ use crate::{
         Ran,
         short_home,
     },
+    ring::unstored,
     stand_in::{
         Answer,
         StandIn,
@@ -157,6 +162,7 @@ impl Case {
                         None => Answer::refused(&NotSaid::NoWord(id).to_string()),
                     }
                 }
+                HandsRoute::NAME => Answer::of(&BTreeMap::<String, InHand>::new()),
                 _ => Answer::of(&told),
             };
             asked.lock().expect("the routes").push(request.route);
@@ -207,10 +213,15 @@ impl Case {
 
     /// `local_developer` hired onto the staff as `dev-9`.
     fn hire(&self) {
+        self.hire_as("local_developer", "dev-9");
+    }
+
+    /// The developer `name` hired onto the staff with `session`.
+    fn hire_as(&self, session: &str, name: &str) {
         let hired = Change::Hired {
             at: "2026-12-17T10:00:00+00:00".parse::<At>().expect("a moment"),
-            session: "local_developer".to_owned(),
-            name: "dev-9".to_owned(),
+            session: session.to_owned(),
+            name: name.to_owned(),
             role: "developer".to_owned(),
             harness: "claude".to_owned(),
         };
@@ -253,6 +264,15 @@ impl Case {
         )
     }
 
+    /// Writes `change` to the staff log.
+    fn writes(&self, change: Change) {
+        let line = change.line().expect("a roster line");
+        self.folder
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
+            .expect("the line");
+    }
+
     fn roster(&self) -> Roster {
         Roster::of(self.folder.store()).expect("the roster")
     }
@@ -263,12 +283,8 @@ impl Case {
         Company {
             store: Arc::clone(store.reading()),
             kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
-            limits: StaffLimits::default(),
-            fresh_start: ForWhom::default(),
-            fresh_reviews: None,
-            allowance: 5,
-            questions: Box::new(Untold),
-            stages: Box::new(Untold),
+            settings: Settings::of(&Build::compiled()).expect("the settings"),
+            conversations: unstored(),
         }
         .read()
         .held()
@@ -419,6 +435,7 @@ fn a_lift_clears_the_hold() {
     let told = Told {
         address: "every live member".to_owned(),
         sent: SentTo {
+            action: None,
             id: "M-0007".parse::<MessageId>().expect("an id"),
             to: [
                 ("local_developer", "dry-developer", true),
@@ -846,6 +863,44 @@ fn a_member_rests_from_the_command_until_its_end_or_its_next_hire() {
     assert_eq!(case.roster().rest_of("dev-9"), None);
 }
 
+/// The sample's `small` has a place for one developer. Breaks: write at a dry run; or print and write nothing.
+#[test]
+fn a_size_puts_the_members_beyond_it_to_rest_and_a_larger_one_brings_them_back() {
+    let case = Case::new();
+    case.daemon(None);
+    case.hire();
+    case.hire_as("local_other", "dev-8");
+    let size = |args: &[&str]| {
+        let args = [&["staff", "size"], args].concat();
+        case.co("manager", &args, "")
+    };
+    let resting = || {
+        let roster = case.roster();
+        ["dev-8", "dev-9"].map(|name| roster.rest_of(name).is_some())
+    };
+    let listed = size(&[]);
+    assert_eq!((listed.code, listed.err.as_str()), (Some(0), ""));
+    assert!(
+        listed.out.contains("full: each other role all\n"),
+        "{}",
+        listed.out
+    );
+    let dry = size(&["small", "--keep", "dev-9", "--dry-run"]);
+    assert_eq!((dry.code, dry.err.as_str()), (Some(0), ""));
+    assert!(dry.out.contains("rest now: dev-8\n"), "{}", dry.out);
+    assert_eq!(resting(), [false, false]);
+    let small = size(&["small", "--keep", "dev-9"]);
+    assert_eq!((small.code, small.out), (Some(0), dry.out));
+    assert_eq!(resting(), [true, false]);
+    let again = size(&["small", "--keep", "dev-9"]);
+    assert_eq!((again.code, again.err.as_str()), (Some(0), ""));
+    assert_eq!(size(&["full"]).code, Some(0));
+    assert_eq!(resting(), [false, false]);
+    let refused = case.co("developer", &["staff", "size", "small"], "");
+    let why = "co: the company's size belongs to the manager or the team-lead\n";
+    assert_eq!((refused.code, refused.err.as_str()), (Some(1), why));
+}
+
 /// Break: drop one of the checks, and the staff log gets a line.
 #[test]
 fn a_rest_that_may_not_stand_is_refused() {
@@ -1213,5 +1268,98 @@ fn pinned() -> Pinned {
     Pinned {
         pin: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         file: None,
+    }
+}
+
+/// Breaks: hold a chat by a stop that was given to another one in the conversation which it goes on in now; or let a stop go
+/// that a person gave since.
+#[test]
+fn a_stop_from_before_the_conversation_came_to_the_chat_holds_it_no_more() {
+    let case = Case::new();
+    case.hire();
+    let ago = |seconds| SignedDuration::from_secs(seconds);
+    let laid = |since: SignedDuration| {
+        case.writes(Change::Laid(Laid {
+            at: (Timestamp::now() - since).into(),
+            session: "local_developer".to_owned(),
+            folder: None,
+            anew: false,
+        }));
+    };
+    let developer = "local_developer".parse().expect("a session");
+    case.stop(ago(120));
+    laid(ago(180));
+    assert!(case.hearing().stop_line(&developer).is_some());
+    laid(ago(60));
+    assert_eq!(case.hearing().stop_line(&developer), None);
+}
+
+/// Breaks: hold the chat that has a lent conversation by a stop that was given to who ran that before.
+#[test]
+fn a_stop_in_a_lent_conversation_holds_no_chat_that_has_it() {
+    let case = Case::new();
+    case.hire();
+    let developer = "local_developer".parse().expect("a session");
+    case.stop(SignedDuration::from_secs(120));
+    case.writes(Change::Lent(Lent {
+        at: (Timestamp::now() - SignedDuration::from_secs(60)).into(),
+        session: "local_developer".to_owned(),
+        folder: "/dev".to_owned(),
+        actions: vec!["developer/work/T-0001/Menu".parse().expect("a row")],
+    }));
+    assert_eq!(case.hearing().stop_line(&developer), None);
+}
+
+/// The word that a loan is over is written once more where the message about it did not go out. Break: let that end a stop that a
+/// person gave to the chat since it has its own conversation back.
+#[test]
+fn a_second_word_that_a_loan_is_over_ends_no_stop() {
+    let case = Case::new();
+    case.hire();
+    let lent = |ago, actions: &[&str]| {
+        case.writes(Change::Lent(Lent {
+            at: (Timestamp::now() - SignedDuration::from_secs(ago)).into(),
+            session: "local_developer".to_owned(),
+            folder: "/dev".to_owned(),
+            actions: actions
+                .iter()
+                .map(|one| one.parse().expect("a row"))
+                .collect(),
+        }));
+    };
+    let developer = "local_developer".parse().expect("a session");
+    lent(180, &["developer/work/T-0001/Menu"]);
+    lent(120, &[]);
+    case.stop(SignedDuration::from_secs(60));
+    assert!(case.hearing().stop_line(&developer).is_some(), "it stands");
+    lent(0, &[]);
+    assert!(
+        case.hearing().stop_line(&developer).is_some(),
+        "it stands still"
+    );
+}
+
+/// Breaks: end a person's stop by a line that a member writes of its conversation, whatever moment that names; or by the first
+/// line of a conversation that ran before.
+#[test]
+fn a_line_of_a_member_on_its_conversation_ends_no_stop() {
+    for (began, empty) in [
+        (SignedDuration::from_hours(24), true),
+        (SignedDuration::from_secs(-60), false),
+    ] {
+        let case = Case::new();
+        case.hire();
+        let developer = "local_developer".parse().expect("a session");
+        case.stop(SignedDuration::from_secs(120));
+        case.writes(Change::Began(Began {
+            at: (Timestamp::now() + began).into(),
+            session: "local_developer".to_owned(),
+            conversation: DEV_CLAUDE.to_owned(),
+            empty,
+        }));
+        assert!(case.hearing().stop_line(&developer).is_some(), "{began}");
+        // Stopped again, after the line was written.
+        case.stop(SignedDuration::from_secs(30));
+        assert!(case.hearing().stop_line(&developer).is_some(), "{began}");
     }
 }

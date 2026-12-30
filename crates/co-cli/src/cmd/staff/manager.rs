@@ -178,12 +178,13 @@ impl<'c> ManagerCard<'c> {
 }
 
 impl Section {
-    /// The heading and the first lines that fit `room`, each on one line; nothing for a section with no line.
+    /// The heading and the first lines that fit `room`, each on one line; nothing where not even one fits below it.
     pub(crate) fn fitted(&self, mut room: HookRoom) -> Fitted {
         let mut text = format!("{}\n", self.heading);
-        room.take(&text);
         let mut fit = 0;
-        for line in &self.lines {
+        // Without room for the heading none of its lines has any.
+        let lines = room.take(&text).then_some(&self.lines);
+        for line in lines.into_iter().flatten() {
             let line = format!("  {}\n", line.one_line());
             if !room.take(&line) {
                 break;

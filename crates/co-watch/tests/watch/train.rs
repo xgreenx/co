@@ -114,8 +114,9 @@ impl Line {
     }
 }
 
-/// The merge of the next version waits for that look. Breaks: start again after each end; wait for news as the daemon
-/// starts; say nothing of a look that failed.
+/// The merge of the next version waits for that look, and for its checks, whose end has the program find the request open.
+/// Breaks: start again after each end; wait for news as the daemon starts; say nothing of a look that failed, or of a request
+/// that waits.
 #[test]
 fn a_daemon_that_starts_and_a_version_that_is_live_begin_the_next() {
     let mut line = Line::open();
@@ -126,9 +127,8 @@ fn a_daemon_that_starts_and_a_version_that_is_live_begin_the_next() {
         line.after(End::Stopped("a new fault".to_owned())).0,
         ["looked"]
     );
-    for end in [End::Newest, End::Waits] {
-        assert_eq!(line.after(end.clone()).0, [""; 0], "{end:?}");
-    }
+    assert_eq!(line.after(End::Newest).0, [""; 0]);
+    assert_eq!(line.after(End::Waits).0, ["looked"]);
     assert_eq!(line.after(End::Answered).0, ["start"]);
     // What rang, or the hour.
     assert_eq!(line.pass().0, ["start"]);
@@ -192,6 +192,33 @@ fn the_file_that_the_duty_follows_is_there_before_the_first_call() {
     let (_, bell) = TrainNews::of(repo("acme/co"), FILES, repo("acme/company"));
     Train::of(line.did.clone(), (line.file.clone(), built), bell).expect("the duty anew");
     assert_eq!(fs::read(&line.file).expect("the last call"), last);
+}
+
+/// Break: name the reviews alone to whoever merges it.
+#[test]
+fn a_request_merges_after_its_reviews_and_the_checks_of_its_commit() {
+    let of = |laid: &[&str]| Opened {
+        pr: "https://github.com/acme/company/pull/7"
+            .parse()
+            .expect("a request"),
+        head: "a".repeat(40).parse().expect("a commit"),
+        passed: Vec::new(),
+        laid: laid.iter().map(|file| (*file).to_owned()).collect(),
+    };
+    let once = "once every review is in and the checks of its commit passed";
+
+    let alone = of(&[]).merges();
+    let texts = of(&["a.md", "b.md"]).merges();
+
+    assert!(
+        alone.starts_with(&format!("It merges by itself {once}")),
+        "{alone}"
+    );
+    assert!(
+        texts.starts_with(&format!("A manager merges it {once}"))
+            && texts.contains("a.md, b.md"),
+        "{texts}"
+    );
 }
 
 /// Break: offer a request at each pass.

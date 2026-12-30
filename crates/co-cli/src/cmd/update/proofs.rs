@@ -20,6 +20,7 @@ use co_core::{
 use co_github::{
     Commit,
     GitHub,
+    Standing,
 };
 use co_watch::train::{
     End,
@@ -39,6 +40,10 @@ use super::{
     },
     here::Built,
     next::LAST_CALL,
+    notes::{
+        Behind,
+        Kept,
+    },
     pin::{
         LOCKED,
         PIN,
@@ -68,6 +73,9 @@ const PROGRAM: &str = "program";
 pub(crate) struct Versions(PathBuf);
 
 impl Versions {
+    /// How many of the newest keep their folders, the one that serves among them.
+    pub(crate) const STAY: usize = 10;
+
     /// Those in the update's folder `builds`.
     pub(crate) fn of(builds: &Path) -> Versions {
         Versions(builds.join("versions"))
@@ -101,11 +109,17 @@ impl Versions {
         Ok(None)
     }
 
-    /// The commits of the versions whose program, built by this machine, is kept.
-    pub(crate) fn built(&self) -> Result<Vec<Sha>, Refusal> {
-        let mut commits = self.commits()?;
-        commits.retain(|rev| self.program(rev).symlink_metadata().is_ok());
-        Ok(commits)
+    /// Whether a program of `rev`, built by this machine, is kept.
+    pub(crate) fn has_built(&self, rev: &Sha) -> bool {
+        self.program(rev).symlink_metadata().is_ok()
+    }
+
+    /// Removes the folder of the version of `rev`, with the checkout of its trial where a stop left one.
+    pub(crate) fn forget(&self, rev: &Sha) -> Result<(), Refusal> {
+        let own = self.folder(rev);
+        let gone = fs::remove_dir_all(&own).if_there();
+        gone.map(drop)
+            .map_err(|e| Refusal::new(format!("{}: {e}", own.display())))
     }
 
     /// Keeps `built`, the program that this machine built of `rev`, and its record last: a program without one was never
@@ -175,6 +189,8 @@ pub struct Proofs<'a> {
     github: &'a dyn GitHub,
     /// The folder of the trials, one for each commit.
     versions: Versions,
+    /// The history of co's repository, beside them.
+    kept: Kept<'a>,
 }
 
 impl<'a> Proofs<'a> {
@@ -189,21 +205,21 @@ impl<'a> Proofs<'a> {
             main: GitIn::of(main, env),
             github,
             versions: Versions::of(builds),
+            kept: Kept::of(main, env, builds),
         }
     }
 }
 
 impl Proofs<'_> {
     /// Refused unless `head`, the request of a version, is still right just before it merges: it is the commit that the
-    /// version's trial on this machine passed, it changes the pin alone, what it pins is sound, and the version before it
-    /// passed its look.
+    /// version's trial on this machine passed, it changes the pin alone, what it pins is sound and does not lie behind
+    /// what main names, and the version before it passed its look.
     pub fn merges(&self, head: &Sha) -> Result<(), Refusal> {
         let commit = self.pin(head)?.source();
-        if self.tried(&commit)?.is_none_or(|tried| tried.head != *head) {
-            return Err(Refusal::new(format!(
-                "no trial of this machine passed {head}"
-            )));
-        }
+        let tried = self.tried(&commit)?.filter(|tried| tried.head == *head);
+        let tried = tried.ok_or_else(|| {
+            Refusal::new(format!("no trial of this machine passed {head}"))
+        })?;
         let changed = self.main.git(&[
             "diff",
             "--name-only",
@@ -222,6 +238,14 @@ impl Proofs<'_> {
             return Err(Refusal::new(format!(
                 "{head} was tried over another version than main names now"
             )));
+        }
+        let named = self.pin(&ORIGIN_MAIN)?.source();
+        if !tried.back && self.kept.is_behind(&commit, &named)? {
+            return Err(Behind {
+                version: commit,
+                named,
+            }
+            .into());
         }
         if let Some(before) = self.unwatched(head)? {
             return Err(Refusal::new(format!(
@@ -252,6 +276,18 @@ impl Proofs<'_> {
         }
         let named = pin.source();
         Ok((!self.looked(&named)?).then_some(named))
+    }
+
+    /// Whether the version that `head` requests waits for its checks on main: they have not passed. A way back brings what has
+    /// served.
+    pub fn unchecked(&self, head: &Sha) -> Result<bool, Refusal> {
+        let commit = self.pin(head)?.source();
+        if self.tried(&commit)?.is_some_and(|tried| tried.back) {
+            return Ok(false);
+        }
+        let checked = Commit::checked_on_main(&commit.repo, self.github);
+        let checked = checked.map_err(Refusal::of)?;
+        Ok(checked.standing(&commit, self.github)? != Standing::Passed)
     }
 
     /// Whether `version` passed its look.
@@ -342,6 +378,14 @@ impl Proofs<'_> {
             .map_err(|e| unread(e.to_string()))?;
         text.map(|text| serde_json::from_slice(&text).map_err(|e| unread(e.to_string())))
             .transpose()
+    }
+
+    /// Forgets what `file` keeps of `version`.
+    pub(crate) fn forget(&self, version: &Commit, file: &str) -> Result<(), Refusal> {
+        let file = self.own(version).join(file);
+        let gone = fs::remove_file(&file).if_there();
+        gone.map(drop)
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
     }
 
     /// Keeps `what` of `version` in `file`.

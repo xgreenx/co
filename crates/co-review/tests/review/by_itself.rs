@@ -20,6 +20,7 @@ use co_core::{
     Refusal,
     Verdict,
     Whole as _,
+    company::PROGRAM_REPOSITORY,
 };
 use co_fixtures::{
     cost::{
@@ -821,7 +822,8 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
         }),
         ("(build/approvals.toml): ", Mover::Owner, |request| {
             request.changes(".github/workflows/ci.yaml");
-            Ok(())
+            let audit = approve(URL, "security-auditor", &["security-auditor"]);
+            request.desk.write_as("security-auditor", audit)
         }),
         (RUN, Mover::Author(Does::HandIn), |request| {
             request.changes("build/checks.toml");
@@ -1423,6 +1425,60 @@ fn a_line_on_which_a_person_asked_for_changes_names_who_clears_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a note of another repository, or one that is removed, for one that asks; leave out a moved one; leave it to a
+/// manager.
+#[test]
+fn a_note_that_asks_something_leaves_a_request_of_cos_repository_to_whoever_merges()
+-> Outcome {
+    let of_co = format!("https://github.com/{}/pull/9", &*PROGRAM_REPOSITORY);
+    let kept_by = |url: &str, path: &str, how: &str| -> Outcome<Found> {
+        let mut request = Complete::open()?;
+        request.changes(path);
+        match how {
+            "removed" => drop(request.github.removed.insert(path.to_owned())),
+            "renamed" => {
+                let old = "changes/a-door.may.md".to_owned();
+                request.github.renamed.insert(path.to_owned(), old);
+            }
+            _ => {}
+        }
+        if url != URL {
+            request.desk.write_as("developer", linked(url))?;
+            request
+                .lines
+                .0
+                .insert(url.to_owned(), vec![line(url, &[])?]);
+            request.github.stands_as(URL, url);
+        }
+        let mut co = request.desk.co("manager");
+        Ok(co.by_itself(&request.github, &request.judging(), &pull(url))?)
+    };
+    let note = "changes/a-key.do.md";
+    let asks = |found: &Found| {
+        let asks = |why: &&Leaves| **why == Leaves::Asks(note.to_owned());
+        found.leaves.iter().filter(asks).count()
+    };
+    for how in ["modified", "renamed"] {
+        let found = kept_by(&of_co, note, how)?;
+        assert_eq!(asks(&found), 1, "{how}: {:?}", found.leaves);
+        let lack = found.lacks.iter().find(|lack| lack.why.starts_with(note));
+        let lack = lack.ok_or("the note is no lack")?;
+        assert_eq!(lack.mover, Mover::Merger, "{how}");
+        assert!(lack.why.contains("--done"), "{}", lack.why);
+    }
+    for (url, path, how) in [
+        (of_co.as_str(), note, "removed"),
+        (&of_co, "changes/a-key.may.md", "modified"),
+        (&of_co, "docs/a-key.do.md", "modified"),
+        (URL, note, "modified"),
+    ] {
+        let found = kept_by(url, path, how)?;
+        let any = |why: &Leaves| matches!(why, Leaves::Asks(_));
+        assert!(!found.leaves.iter().any(any), "{url} {path} {how}");
+    }
+    Ok(())
+}
+
 /// Breaks: keep the daemon's request for its repository or a path of it; leave out the check of its files; let it past anything else, such as a `changes`.
 #[test]
 fn the_settings_do_not_keep_a_request_of_the_daemon_and_all_else_does() -> Outcome {
@@ -1723,7 +1779,7 @@ fn a_read_that_fails_merges_nothing_by_itself() -> Outcome {
 #[test]
 fn a_request_waits_for_each_reviewer_its_files_and_its_decision_ask_for() -> Outcome {
     let mut read = Complete::open()?;
-    read.desk = Complete::on(Desk::open()?.audited("src/**")?)?;
+    read.desk = Complete::on(Desk::open()?)?.audited("src/**")?;
     read.changes("src/oven.rs");
     let needs = ["developer", "team-lead", "security-auditor"];
     for key in ["developer", "peer"] {

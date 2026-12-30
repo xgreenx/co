@@ -1194,7 +1194,7 @@ fn a_missing_review_names_the_owners_yes_where_one_member_works() -> Outcome {
 /// Break: push no stop of the kind `Review`, and whoever asks for the stops hears of no missing auditor.
 #[test]
 fn a_review_the_change_needs_is_a_stop_until_it_approves() -> Outcome {
-    let desk = Desk::open()?;
+    let desk = Desk::open()?.audited("docs/**")?;
     let needs = ["developer", "team-lead", "security-auditor"];
     let none = format!("{URL} has no approval of its newest version.");
     assert_eq!(desk.stops(None, &["docs/flow.md"])?, [none]);
@@ -1207,6 +1207,49 @@ fn a_review_the_change_needs_is_a_stop_until_it_approves() -> Outcome {
     }
     desk.write_as("security-auditor", approve(URL, "security-auditor", &needs))?;
     assert_eq!(desk.stops(None, &["docs/flow.md"])?, [""; 0]);
+    Ok(())
+}
+
+/// Break: go by what the verdicts wrote down where GitHub does not tell the files, and a review that the settings ask for
+/// since is passed over.
+#[test]
+fn a_merge_whose_files_were_not_read_is_refused() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let mut github = github();
+    let files = mem::take(&mut github.files);
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        unnamed: None,
+        read: Some(LATER.parse()?),
+        decision: None,
+        reverts: None,
+    };
+    let mut co = desk.co("manager");
+    let state = co.state(&github, &request.pr)?;
+    // It answers again before the merge looks.
+    github.files = files;
+    let refused = co
+        .stops(&github, &request, &state)
+        .err()
+        .ok_or("no refusal")?;
+    let why = refused.to_string();
+    assert!(why.contains("its files were not read"), "{why}");
+    Ok(())
+}
+
+/// The caller of the reviewers goes by the settings of now too. Breaks: go by what the verdicts wrote down, and a request
+/// merges without a review that the settings ask for since, or waits for one that nobody is called to any more.
+#[test]
+fn a_merge_waits_for_the_reviews_that_the_settings_ask_for_now() -> Outcome {
+    let stops = |desk: &Desk| desk.stops(None, &["docs/flow.md"]);
+    let desk = Desk::open()?.approved(URL)?;
+    let more = ["developer", "team-lead", "architect"];
+    desk.write_as("peer", approve(URL, "developer", &more))?;
+    assert_eq!(stops(&desk)?, [""; 0], "nobody is called to it any more");
+
+    let desk = Desk::open()?.approved(URL)?.also_reviewed_by("architect");
+    assert_eq!(stops(&desk)?, lacks("architect"));
     Ok(())
 }
 
@@ -1307,7 +1350,7 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
         desk = desk.with_workflows_of(roles);
         assert_eq!(
             desk.stops(None, &workflow)?,
-            lacks("team-lead, security-auditor"),
+            lacks("security-auditor, team-lead"),
             "{roles:?}"
         );
     }
@@ -1321,6 +1364,32 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
     };
     desk.write_as("team-lead", tagged)?;
     assert_eq!(desk.stops(None, &docs)?, lacks("team-lead"));
+    Ok(())
+}
+
+/// Breaks: take the approve that a member gave as a peer for its author's word once the request is theirs; or name them
+/// among those who approve.
+#[test]
+fn an_approve_from_before_the_request_was_theirs_stands_for_no_review() -> Outcome {
+    let task = Desk::open()?.task;
+    let desk = Desk::open()?.on_own_checks(vec![&task])?;
+    let docs = ["docs/flow.md"];
+    let needs = ["developer", "team-lead"];
+    let link = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    desk.write_as("peer", approve(URL, "developer", &needs))?;
+    desk.write_as("peer", link)?;
+    let approvers = || -> Outcome<usize> {
+        let state = desk.co("manager").state(&github(), &pull(URL))?;
+        Ok(state.approved.by.len())
+    };
+    assert_eq!(desk.stops(None, &docs)?, lacks("developer, team-lead"));
+    assert_eq!(approvers()?, 0);
+    desk.write_as("peer", approve(URL, "developer", &needs))?;
+    assert_eq!(desk.stops(None, &docs)?, [""; 0]);
+    assert_eq!(approvers()?, 1);
     Ok(())
 }
 
@@ -1552,8 +1621,8 @@ fn a_merge_is_started_once_and_then_read_until_github_tells() -> Outcome {
     Ok(())
 }
 
-/// What a merge asks of the company is answered before it starts, and the answer kept once it is done. Breaks: start it
-/// without an answer; keep the answer to a merge that did not go through; or tell nothing of what became of it.
+/// What a merge asks of the company is answered before it starts, and the answer is kept however it ends. Breaks: start it
+/// without an answer; or keep the answer once the merge is done.
 #[test]
 fn a_merge_that_asks_something_starts_once_that_is_answered() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
@@ -1569,12 +1638,13 @@ fn a_merge_that_asks_something_starts_once_that_is_answered() -> Outcome {
         link: None,
         by: None,
     };
-    let not = || Seen::NotDone {
-        why: "it moved".to_owned(),
+    let unknown = || Seen::Unknown {
+        why: "GitHub does not answer".to_owned(),
+        until: None,
     };
     for (said, seen, starts, kept) in [
         (None, done(), 0, 0),
-        (Some("named it"), not(), 1, 0),
+        (Some("named it"), unknown(), 1, 1),
         (Some("named it"), done(), 1, 1),
     ] {
         let asks = Answered::by(said);
@@ -1588,9 +1658,39 @@ fn a_merge_that_asks_something_starts_once_that_is_answered() -> Outcome {
         let merged = attempt.ok_or("the attempt")?.merged;
         assert_eq!(github.starts.get(), starts, "{said:?}: {merged:?}");
         assert_eq!(asks.kept.borrow().len(), kept, "{said:?}: {merged:?}");
-        let told = merged.ok().and_then(|merged| merged.answered);
-        assert_eq!(told.is_some(), kept == 1, "{said:?}: {told:?}");
     }
+    Ok(())
+}
+
+/// Break: start the merge all the same, or don't say that nothing merged.
+#[test]
+fn a_merge_whose_answer_is_not_kept_does_not_start() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        unnamed: None,
+        read: None,
+        decision: None,
+        reverts: None,
+    };
+    let asks = Answered {
+        full: true,
+        ..Answered::by(Some("named it"))
+    };
+    let github = Answers::of([]);
+    let by = Merging {
+        asks: Some(&asks),
+        ..github.merging()
+    };
+    let mut co = desk.co("manager");
+    let attempt = co.merge(by, slice::from_ref(&request), |_, _| ()).next();
+    let why = attempt.ok_or("the attempt")?.merged.expect_err("no answer");
+    assert_eq!(
+        why.to_string(),
+        format!("{URL} is not merged: its answer is not kept: the disk is full")
+    );
+    assert_eq!(github.starts.get(), 0);
     Ok(())
 }
 

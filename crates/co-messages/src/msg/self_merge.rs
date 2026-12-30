@@ -307,8 +307,10 @@ impl Sending {
                 .map(|line| &line.by)
                 .filter(|by| !heard.contains(by))
                 .zip(refused);
-            let sender = sender
-                .map(|(by, text)| WatcherNotice::to_member(by, text, at, Wake::Now));
+            let sender = sender.map(|(by, text)| {
+                let notice = WatcherNotice::to_member(by, text, at, Wake::Now);
+                mailroom.of_request(notice, by, pr)
+            });
             let told = mailroom.next_ids().zip(told.into_iter().chain(sender));
             let told = told.map(|(id, notice)| Record::Sent(notice.sent(id)));
             Ok::<_, Refusal>((iter::once(ended).chain(off).chain(told).collect(), ()))

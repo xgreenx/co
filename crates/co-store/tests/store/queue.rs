@@ -252,6 +252,7 @@ impl Case {
             judged: Vec::new(),
             answered: Vec::new(),
             back: Vec::new(),
+            act: None,
             taken: None,
         };
         self.by(who, verdict)

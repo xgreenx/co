@@ -1,6 +1,7 @@
 //! The team behind its one door, as the application sees it: words go in as a task, and news of that task comes back.
 
 use crate::{
+    context::ChatContext,
     place::SlackPlace,
     settings::{
         SlackGrant,
@@ -60,7 +61,6 @@ impl ChatAsker {
 
 /// Somebody's words for the team.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ChatTask {
     /// The message, which names the task: handed in twice, it is one.
     pub message: ChatMessage,
@@ -70,6 +70,9 @@ pub struct ChatTask {
     pub by: ChatAsker,
     /// The words.
     pub words: ChatWords,
+    /// What was said before them.
+    #[serde(flatten)]
+    pub context: ChatContext,
     /// The files beside them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<GivenFile>,
@@ -77,7 +80,6 @@ pub struct ChatTask {
 
 /// Somebody's question that no source answers for sure, for whoever answers in the team's place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TeamQuestion {
     /// The message, which names the question: asked twice, it is one.
     pub message: ChatMessage,
@@ -87,34 +89,12 @@ pub struct TeamQuestion {
     pub by: ChatAsker,
     /// The question.
     pub words: ChatWords,
-    /// What the asker and the application said before it in its thread, the oldest first. Nobody else's words are there.
-    pub before: Vec<SaidBefore>,
-    /// Each message that stood before it in its thread, whoever wrote it. Once one of them is forgotten, `before` is too:
-    /// what the application said there may repeat it.
-    pub after: Vec<ChatMessage>,
-    /// The asker's files: those beside the question, and those of the thread before it, which go with `before`.
+    /// What was said before it.
+    #[serde(flatten)]
+    pub context: ChatContext,
+    /// The asker's files: those beside the question, and those of the thread before it, which go with its context.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<GivenFile>,
-}
-
-/// Something said before a question.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SaidBefore {
-    /// Who said it.
-    pub by: Before,
-    /// The words.
-    pub words: ChatWords,
-}
-
-/// Who said something before a question.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Before {
-    /// Whoever asks.
-    Asker,
-    /// The application.
-    Application,
 }
 
 /// What the team did with a question.
@@ -311,10 +291,12 @@ pub trait Team: Send + Sync {
     fn shelf(&self) -> Result<Arc<Shelf>, TeamShut>;
     /// What an answer keeps to now, in the team's words.
     fn rules(&self) -> Result<Arc<str>, TeamShut>;
-    /// Hands somebody's words in.
-    fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut>;
-    /// Asks the team what no source answers.
-    fn ask(&self, question: &TeamQuestion) -> Result<Asked, TeamShut>;
+    /// Whether one of `messages` is forgotten, though the news of it may still be on its way.
+    fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut>;
+    /// Hands somebody's words in; none where their message was forgotten, and nothing of them is kept.
+    fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut>;
+    /// Asks the team what no source answers; none where the message was forgotten, and nothing of it is kept.
+    fn ask(&self, question: &TeamQuestion) -> Result<Option<Asked>, TeamShut>;
     /// Cancels the task that `task` gave, as `by` wants.
     fn cancel(&self, task: &ChatMessage, by: &ChatAsker) -> Result<Cancelled, TeamShut>;
     /// The news after `after`, all that is kept without one, the oldest first. It returns once there is any.

@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeSet,
     fmt,
+    ptr,
     sync::Arc,
 };
 
@@ -15,6 +16,7 @@ use co_core::{
     Tags,
     TaskId,
     Trigger,
+    Verdict,
 };
 use co_store::{
     roster::Directory,
@@ -118,17 +120,20 @@ impl Missed for Task {
             let Some(pr) = no.body.subject.of(self).link() else {
                 continue;
             };
-            if at < since
-                || at > until
-                || no.body.decision != Decision::Changes
-                || self.self_reviewer(pr) == Some(own)
-            {
+            if at < since || at > until || no.body.decision != Decision::Changes {
                 continue;
             }
+            // An author's word on its own work is no review; what it said before the change was its own is one.
+            let thread = self.thread(&pr.into());
+            let is_own = |mine: &Verdict| {
+                let mut own = thread.iter().filter(|entry| entry.is_own());
+                own.any(|entry| entry.verdict().is_some_and(|given| ptr::eq(given, mine)))
+            };
             let before = given[..place].iter().rev().find(|mine| {
                 self.member_id(mine.session) == own
                     && mine.body.subject.of(self).link() == Some(pr)
                     && mine.body.role == no.body.role
+                    && !is_own(mine.body)
             });
             if before.is_none_or(|mine| {
                 mine.body.decision != Decision::Approve || mine.body.sha != no.body.sha

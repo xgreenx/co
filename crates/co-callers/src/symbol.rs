@@ -126,6 +126,11 @@ impl<'s> Symbol<'s> {
             .is_some_and(|part| part.kind == PartKind::Method)
     }
 
+    /// Whether it is a constant or a field.
+    pub(crate) fn is_value(&self) -> bool {
+        self.last().is_some_and(|part| part.kind == PartKind::Term)
+    }
+
     /// Whether it is a type, a trait or a variant.
     pub(crate) fn is_type(&self) -> bool {
         self.last().is_some_and(|part| part.kind == PartKind::Type)

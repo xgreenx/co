@@ -9,6 +9,7 @@ use std::{
 use co_core::{
     Published,
     QuestionId,
+    StaffLimits,
     TaskId,
 };
 use co_fixtures::{
@@ -50,7 +51,7 @@ impl Desk {
             .by_session(&format!("local_{name}"))
             .ok_or("no member")?;
         let moves = Moves {
-            work: moved.iter().map(|task| (task.clone(), None)).collect(),
+            runs: moved.iter().map(|task| (task.clone(), None)).collect(),
             ..Moves::default()
         };
         Ok(self.co(name).standing_still(member, &roster, &moves)?)
@@ -83,6 +84,7 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     assert_eq!(still(&none)?, ["A"]);
     let rest = AtRest {
         rows: desk.standing("dev-row", &none)?,
+        ..AtRest::default()
     };
     assert_eq!(
         rest.to_string(),
@@ -131,7 +133,27 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     Ok(())
 }
 
-/// Breaks: leave out a member whose only row has an open request, or count one without a row.
+/// Break: name the row to a member put to rest, whose turn then goes on with it.
+#[test]
+fn a_row_of_a_member_at_rest_is_named_once_the_rest_ends() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-row", "developer", "claude")?;
+    desk.plan(&[("A", "dev-row", "any", "open")])?;
+    desk.co("dev-row").take(&desk.task.parse()?, "A")?;
+    let standing =
+        || -> Outcome<usize> { Ok(desk.standing("dev-row", &BTreeSet::new())?.len()) };
+    let now = desk.store().now();
+    let limits = StaffLimits::default();
+    let roster = Roster::of(desk.store())?;
+    desk.staff(roster.put_to_rest("dev-row", "local_lead", "a test", (now, &limits))?)?;
+    assert_eq!(standing()?, 0);
+    desk.staff(Roster::of(desk.store())?.call("dev-row", "local_lead", now)?)?;
+    assert_eq!(standing()?, 1);
+    Ok(())
+}
+
+/// Breaks: leave out a member whose only row has an open request, or count one without a row; or count a row that nobody
+/// took as one in work.
 #[test]
 fn a_member_with_an_open_request_has_work_as_one_with_a_row_to_write() -> Outcome {
     let desk = Desk::open()?;
@@ -148,9 +170,17 @@ fn a_member_with_an_open_request_has_work_as_one_with_a_row_to_write() -> Outcom
         Ok(sessions.into_iter().collect())
     };
     assert_eq!(with_rows()?, ["local_dev-row", "local_dev-two"]);
+    let in_work = || -> Outcome<Vec<String>> {
+        let roster = Roster::of(desk.store())?;
+        let hands = desk.co("dev-row").in_hand(&roster)?.into_iter();
+        let busy = hands.filter(|(_, hand)| !hand.is_empty());
+        Ok(busy.map(|(session, _)| session).collect())
+    };
+    assert_eq!(in_work()?, Vec::<String>::new(), "nobody took a row");
     let task: TaskId = desk.task.parse()?;
     let mut co = desk.co("dev-row");
     co.take(&task, "A")?;
+    assert_eq!(in_work()?, ["local_dev-row"], "it writes its row");
     desk.linked_to(&desk.task, pr!(21))?;
     let begun = co.open_row(&task, "A")?;
     co.row_of(&task, &pull(pr!(21)), Some(begun))?;
@@ -160,6 +190,7 @@ fn a_member_with_an_open_request_has_work_as_one_with_a_row_to_write() -> Outcom
         "its request is open"
     );
     assert_eq!(with_rows()?, ["local_dev-row", "local_dev-two"]);
+    assert_eq!(in_work()?, ["local_dev-row"], "its request is open");
     Ok(())
 }
 
@@ -236,6 +267,7 @@ fn what_a_member_left_is_said_until_it_reached_the_member() -> Outcome {
     let member = roster.by_session("local_dev-row").ok_or("no member")?;
     let rest = AtRest {
         rows: desk.standing("dev-row", &BTreeSet::new())?,
+        ..AtRest::default()
     };
     let (mut heard, now) = (Heard::default(), desk.store().now());
 

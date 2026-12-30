@@ -20,7 +20,6 @@ use co_messages::{
     messages::room::Room,
 };
 use co_review::at_rest::{
-    AtRest,
     GivenRest,
     Heard,
     RestRoute,
@@ -70,7 +69,7 @@ impl Rests {
             tracing::warn!(%error, member = member.name, "what a member's rows wait for was not read");
             Vec::new()
         });
-        let rest = AtRest { rows };
+        let rest = self.looks.company(&set).left_by(member, &roster, rows)?;
         let new = self
             .said
             .lock()

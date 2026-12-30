@@ -13,9 +13,13 @@
     clippy::unwrap_used
 )]
 
+pub mod action;
+pub mod assignments;
 pub mod board;
 pub mod by_id;
 pub mod called;
+pub mod exchanges;
+pub mod fresh_reviews;
 pub mod goal;
 pub mod hooks;
 pub mod index;
@@ -41,6 +45,7 @@ pub use plan::{
     Comes,
     DROPPED,
     Does,
+    Judged,
     Label,
     Lack,
     LastMover,
@@ -77,6 +82,7 @@ pub use plan::{
     Stood,
     TableLine,
     Typed,
+    Unjudged,
     Untyped,
     Wait,
     Waits,

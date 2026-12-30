@@ -24,11 +24,7 @@ use co_core::{
     Repo,
     Sha,
 };
-use serde::{
-    Deserialize,
-    Deserializer,
-    de::IgnoredAny,
-};
+use serde::Deserialize;
 
 use crate::{
     each::Each,
@@ -45,17 +41,23 @@ mod door;
 mod files;
 mod git;
 mod hosted;
+mod install;
 mod machine;
 mod macos;
 mod nextest;
 mod offers;
+mod pack;
+mod reading;
+mod run_folder;
 mod seen;
 mod sends;
+mod words;
 
 pub use door::{
-    JOB,
+    AtDoor,
     Relayed,
 };
+pub use files::Carries;
 use git::Change;
 pub(crate) use git::Git;
 use hosted::RunBranch;
@@ -66,6 +68,7 @@ pub use hosted::{
     Tests,
     Whole,
 };
+pub use install::Install;
 pub use machine::{
     Ended,
     Machine,
@@ -76,15 +79,43 @@ use macos::MacCode;
 use nextest::Nextest;
 pub(crate) use offers::FILE;
 pub use offers::Offers;
-pub use seen::Look;
+pub use pack::Pack;
+pub use reading::{
+    Calls,
+    Held,
+    Reads,
+    Wanted,
+};
+pub use run_folder::{
+    RunFolder,
+    RunFolderError,
+};
 use seen::{
     GitHub,
     Shown,
+};
+pub use seen::{
+    Heads,
+    Look,
 };
 pub use sends::Sends;
 pub(crate) use sends::{
     Came,
     Sent,
+};
+pub(crate) use words::{
+    Asks,
+    BEGINS,
+    Fate,
+    HOLDS,
+    LACKS,
+    NOT_THERE,
+    NOTHING,
+    Order,
+    REFUSES,
+    Reading,
+    TOOK,
+    WAITS_ONE,
 };
 
 /// Where GitHub shows its repositories.
@@ -98,16 +129,6 @@ const SUBMODULE: &str = "160000";
 const TEXT: [&str; 2] = ["100644", "100755"];
 const NO_FILE: &str = "000000";
 
-/// A key that an earlier version read and this one passes over.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Gone;
-
-impl<'de> Deserialize<'de> for Gone {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Gone, D::Error> {
-        IgnoredAny::deserialize(from).map(|IgnoredAny| Gone)
-    }
-}
-
 /// `[leaves]` of `lanes.toml`: what may run on another machine, and what never leaves this one.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -117,14 +138,6 @@ pub struct Leaves {
     /// The repositories whose runs stay on this machine: every other one goes, a private one too. Without this list a private
     /// one stays.
     here: Option<BTreeSet<Repo>>,
-    #[serde(default, rename = "programs")]
-    _programs: Gone,
-    #[serde(default, rename = "repositories")]
-    _repositories: Gone,
-    #[serde(default, rename = "unpushed")]
-    _unpushed: Gone,
-    #[serde(default, rename = "guarded")]
-    _guarded: Gone,
     /// How a part of a branch's name begins whose work nobody outside may see before it is merged.
     unseen: Vec<String>,
     /// The reasons to go ahead whose runs any machine answers; every other needs this one.
@@ -132,8 +145,6 @@ pub struct Leaves {
     front: BTreeSet<String>,
     /// The threads of one place there: browser tests that ask for more workers lose the machine before their end.
     threads: NonZeroUsize,
-    #[serde(default, rename = "pins")]
-    _pins: Gone,
     /// How the tests of each repository that start a sandbox are known.
     #[serde(default)]
     hosted: BTreeMap<Repo, Hosted>,
@@ -270,6 +281,14 @@ impl Stays {
         }
     }
 
+    /// The last `lines` of `log` that hold a word, in no more than `signs`, as the reason of a failure.
+    fn last_of(log: &str, (lines, signs): (usize, usize)) -> String {
+        let words = log.lines().rev().filter(|line| !line.trim().is_empty());
+        let mut last: Vec<&str> = words.take(lines).collect();
+        last.reverse();
+        last.join(" / ").chars().take(signs).collect()
+    }
+
     /// That git did not read a commit, for `error`.
     fn unread(error: impl fmt::Display) -> Stays {
         Stays::Here(format!("git does not read the commit: {error}"))
@@ -335,25 +354,6 @@ impl Job {
         })
     }
 
-    /// What the other machine is asked: how many words follow and each of them, then how long the tar behind it is.
-    fn order(&self, files: usize) -> io::Result<Vec<u8>> {
-        let names = [self.repo.as_str(), &self.branch];
-        let words = names
-            .into_iter()
-            .chain(self.command.iter().map(String::as_str));
-        let words: Vec<&str> = words.collect();
-        if words.iter().any(|word| word.contains('\0')) {
-            return Err(io::Error::other("a word holds a zero byte"));
-        }
-        let mut order = format!("{}\n", words.len());
-        for word in words {
-            order.push_str(word);
-            order.push('\0');
-        }
-        order.push_str(&format!("{files}\n"));
-        Ok(order.into_bytes())
-    }
-
     /// The tests and their modules that a member's `command` picks and macOS alone runs: the other machine leaves them out.
     pub fn left_out(
         &self,
@@ -415,6 +415,7 @@ struct Files<'a> {
 }
 
 /// The choice whether a run may leave.
+#[derive(Clone)]
 pub struct Away<'a> {
     /// The settings.
     pub leaves: &'a Leaves,
@@ -573,6 +574,11 @@ impl Away<'_> {
         self.searched(git, base, &git.commit(base, tree)?, Readers::Within)
     }
 
+    /// The folder that keeps the trees with the files of submodules in them.
+    pub(crate) fn joined(&self) -> PathBuf {
+        self.searched.join("joined")
+    }
+
     /// Passes `commit` on `base`, which stand for all of `whole`: once found clean it is not searched again.
     fn searched_once(
         &self,
@@ -685,9 +691,9 @@ impl Away<'_> {
                     .map(str::trim)
                     .filter(|line| !line.is_empty())
                     .collect();
-                let found: String = found.join("; ").chars().take(300).collect();
                 Err(Stays::Here(format!(
-                    "the search before a push stops its changes: {found}"
+                    "the search before a push stops its changes: {}",
+                    found.join("; ")
                 )))
             }
             Err(why) => Err(Stays::Shut(format!(
@@ -849,7 +855,19 @@ impl Away<'_> {
             })
             .collect();
         let tree = git.without(tree, &left)?;
-        let mut changed = git.changed(base, &tree)?;
+        self.passes(git, base, &tree, readers)
+    }
+
+    /// A commit of `tree` on `base` that no branch holds, once each file it changes is known as text and the search passed
+    /// over it.
+    fn passes(
+        &self,
+        git: &Git<'_>,
+        base: &Sha,
+        tree: &Sha,
+        readers: Readers,
+    ) -> Result<Sha, Stays> {
+        let mut changed = git.changed(base, tree)?;
         // The files of a submodule were passed by themselves.
         changed.retain(|change| ![NO_FILE, SUBMODULE].contains(&change.mode.as_str()));
         let unread = |change: &Change| {
@@ -872,7 +890,7 @@ impl Away<'_> {
         {
             return Err(unread(change));
         }
-        let made = git.commit(base, &tree)?;
+        let made = git.commit(base, tree)?;
         self.searched(git, base, &made, readers)?;
         Ok(made)
     }

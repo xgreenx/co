@@ -1,0 +1,272 @@
+//! What a conversation reads of a long output. The settings may show more of one than [`Printed::LEAST`], for the review that
+//! `co pr take` prints and the code of `co code`: of any other output past that, its ends stand there and the path of a file that holds all. A failed
+//! command's output Claude Code cuts itself: `hook failed`.
+
+use std::{
+    collections::BTreeMap,
+    fmt,
+    fs,
+    ops::Range,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
+
+use co_core::ToolUseId;
+use co_review::{
+    kept::mark,
+    reading::Printed,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
+
+use crate::cmd::hook::{
+    call::ToolInput,
+    post::{
+        Event,
+        Kept,
+    },
+    seen::SeenPart,
+};
+
+/// The characters that stay at each end of what is cut.
+const END: usize = 2_000;
+/// What stands in the line before a [`Whole`], around the number of its characters.
+const LINE: (&str, &str) = ("co prints the next ", " characters whole");
+
+/// A review as `co pr take` prints it, or code as `co code` does. A line before it tells the hook how long it is, so that it stays whole whatever the same
+/// call prints beside it.
+pub struct Whole(pub String);
+
+impl fmt::Display for Whole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Claude Code takes the blanks at the end of an output away.
+        let long = self.0.trim_end().chars().count();
+        write!(f, "{}{long}{}\n{}", LINE.0, LINE.1, self.0)
+    }
+}
+
+impl Whole {
+    /// Where each stands in `output`, with its line. A length above what follows, or above what a session shows at all, is
+    /// none.
+    fn all(output: &str) -> Vec<Range<usize>> {
+        let mut all = Vec::new();
+        let mut start = 0;
+        while let Some(line) = output[start..].split_inclusive('\n').next() {
+            let text = start + line.len();
+            match Whole::length(line).and_then(|long| Whole::end(&output[text..], long)) {
+                Some(end) => {
+                    all.push(start..text + end);
+                    start = text + end;
+                }
+                None => start = text,
+            }
+        }
+        all
+    }
+
+    /// The number of characters that `line` tells.
+    fn length(line: &str) -> Option<usize> {
+        let long = line.trim_end().strip_prefix(LINE.0)?;
+        let long = long.strip_suffix(LINE.1)?.parse().ok()?;
+        (long <= Printed::MOST).then_some(long)
+    }
+
+    /// Where the first `long` characters of `text` end; none where it has fewer.
+    fn end(text: &str, long: usize) -> Option<usize> {
+        let ends = text.char_indices().map(|(at, _)| at);
+        ends.chain([text.len()]).nth(long)
+    }
+}
+
+/// What a command answered, each field as it came. Whoever replaces it gives each one back, also one that a later Claude Code
+/// adds: it takes no answer of another shape.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Answered(BTreeMap<String, Box<RawValue>>);
+
+impl Answered {
+    /// The field with what the command printed.
+    const PRINTED: &str = "stdout";
+    /// The field that is there where Claude Code wrote the output to a file itself.
+    const FILE: &str = "persistedOutputPath";
+    /// The field that says whether the output is a picture.
+    const PICTURE: &str = "isImage";
+
+    /// Whether what the command printed is the data of a picture, which the conversation shows as one.
+    fn is_picture(&self) -> bool {
+        let is = self.0.get(Answered::PICTURE);
+        is.is_some_and(|is| is.get() == "true")
+    }
+
+    /// What the command printed.
+    fn printed(&self) -> Option<String> {
+        serde_json::from_str(self.0.get(Answered::PRINTED)?.get()).ok()
+    }
+
+    /// The same answer, with `text` as what the command printed.
+    fn with(mut self, text: &str) -> Option<Answered> {
+        let text = to_raw_value(text).ok()?;
+        self.0.insert(Answered::PRINTED.to_owned(), text);
+        Some(self)
+    }
+}
+
+/// Claude Code's PostToolUse input, the fields that a long output needs.
+#[derive(Deserialize)]
+struct LongInput {
+    #[serde(default)]
+    hook_event_name: Event,
+    tool_name: String,
+    #[serde(default)]
+    tool_input: ToolInput,
+    tool_use_id: ToolUseId,
+    tool_response: Answered,
+    transcript_path: PathBuf,
+}
+
+impl LongInput {
+    /// The file for the whole output, beside those that Claude Code writes itself, which go with the transcript; none for
+    /// an id that names no file.
+    fn file(&self) -> Option<PathBuf> {
+        let ToolUseId(id) = &self.tool_use_id;
+        let names = !id.is_empty()
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte));
+        let folder = self.transcript_path.with_extension("").join("tool-results");
+        names.then(|| folder.join(format!("{id}.txt")))
+    }
+
+    /// Whether the command line holds a call of `co pr take`, by whatever name it calls the program, or of `co code`.
+    fn prints_whole(&self) -> bool {
+        let line = self.tool_input.command.as_deref().unwrap_or_default();
+        let words = ToolInput::split(line).filter(|word| !word.is_empty());
+        let words: Vec<&str> = words.collect();
+        let is_co = |word: &str| word.rsplit('/').next() == Some("co") || word == "$CO";
+        words
+            .windows(2)
+            .any(|two| two == ["pr", "take"] || (is_co(two[0]) && two[1] == "code"))
+    }
+}
+
+impl SeenPart {
+    /// The parts of reviews that stand whole in the answer that the hook's input `text` tells of; none where Claude Code
+    /// wrote the output to a file, or where the transcript has no length.
+    pub(crate) fn all(text: &str) -> Vec<SeenPart> {
+        if !text.contains(LINE.0) {
+            return Vec::new();
+        }
+        let Ok(input) = serde_json::from_str::<LongInput>(text) else {
+            return Vec::new();
+        };
+        if input.tool_name != "Bash"
+            || input.hook_event_name != Event::PostToolUse
+            || input.tool_response.0.contains_key(Answered::FILE)
+            || !input.prints_whole()
+        {
+            return Vec::new();
+        }
+        let output = input.tool_response.printed().unwrap_or_default();
+        // Without it the next take would have to read a transcript of any length from its start.
+        let Ok(length) = fs::metadata(&input.transcript_path).map(|of| of.len()) else {
+            return Vec::new();
+        };
+        let marks = SeenPart::marks(&output).into_iter();
+        marks.map(|mark| SeenPart { mark, length }).collect()
+    }
+
+    /// The marks of the parts of reviews that stand whole in `output`.
+    pub(crate) fn marks(output: &str) -> Vec<String> {
+        let parts = Whole::all(output).into_iter().filter_map(|part| {
+            let (_, review) = output.get(part)?.split_once('\n')?;
+            Some(mark(review))
+        });
+        parts.collect()
+    }
+}
+
+/// A long output that was cut.
+#[derive(Debug)]
+pub(crate) struct Long {
+    /// The answer that the conversation reads.
+    pub(crate) answered: Answered,
+    /// The file that holds the whole output.
+    pub(crate) file: PathBuf,
+}
+
+impl Long {
+    /// The long output of the command that the hook's input `text` tells of, once its file holds it; none for a short one,
+    /// for a review alone or a picture, for one that Claude Code wrote to a file, and where nothing is written.
+    pub(crate) fn of(text: &str) -> Option<Long> {
+        if text.len() <= Printed::LEAST {
+            return None;
+        }
+        let input: LongInput = serde_json::from_str(text).ok()?;
+        if input.tool_name != "Bash"
+            || input.hook_event_name != Event::PostToolUse
+            || input.tool_response.0.contains_key(Answered::FILE)
+            || input.tool_response.is_picture()
+        {
+            return None;
+        }
+        let file = input.file()?;
+        let output = input.tool_response.printed()?;
+        let whole = match input.prints_whole() {
+            true => Whole::all(&output),
+            false => Vec::new(),
+        };
+        let cut = Long::cut(&output, &whole, &file)?;
+        let answered = input.tool_response.with(&cut)?;
+        let written = Kept(&file).replace(output.as_bytes());
+        written
+            .inspect_err(|error| {
+                tracing::warn!(file = %file.display(), %error, "co hook post: a long output has no file, so it stands whole");
+            })
+            .ok()?;
+        Some(Long { answered, file })
+    }
+
+    /// `output` with the parts `whole` as they are, and of a long text before, between or behind them its two ends around the
+    /// path of the `file` that holds all; none where all beside them is short.
+    fn cut(output: &str, whole: &[Range<usize>], file: &Path) -> Option<String> {
+        let mut beside = Vec::new();
+        let mut start = 0;
+        for part in whole {
+            beside.push((&output[start..part.start], &output[part.clone()]));
+            start = part.end;
+        }
+        beside.push((&output[start..], ""));
+        let characters = beside.iter().map(|(text, _)| text.chars().count());
+        if characters.sum::<usize>() <= Printed::LEAST {
+            return None;
+        }
+        let parts = beside
+            .iter()
+            .map(|(text, whole)| Long::ends(text, file) + whole);
+        Some(parts.collect())
+    }
+
+    /// The two ends of `text` around the path of its `file`; all of a text that is no longer than they are.
+    fn ends(text: &str, file: &Path) -> String {
+        let characters = text.chars().count();
+        let left_out = characters.saturating_sub(2 * END);
+        let place = |nth| text.char_indices().nth(nth).map(|(at, _)| at);
+        match (place(END), place(END + left_out)) {
+            (Some(begins), Some(ends)) if left_out > 0 => format!(
+                "{}\n[… {left_out} more characters; all of the output: {}]\n{}",
+                &text[..begins],
+                file.display(),
+                &text[ends..]
+            ),
+            _ => text.to_owned(),
+        }
+    }
+}

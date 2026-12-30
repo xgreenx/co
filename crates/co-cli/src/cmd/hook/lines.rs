@@ -1,7 +1,7 @@
 //! The lines a conversation reads when it needs them: each rule of `build/triggers.toml` that says a line and
 //! is live adds it to the tool result or company message that fires it, once per conversation, again after a
-//! compaction; one result brings one line, the first in the table that was not said yet. A rule that names a file says
-//! that file's text after its line, whole. A turn whose last
+//! compaction; one result brings one line, the first in the table that was not said yet. A rule that names files says
+//! their texts after its line, whole. A turn whose last
 //! words, in a conversation the owner reads, name a pull request without its link is told at the next prompt or tool
 //! result, each time.
 
@@ -36,8 +36,10 @@ use co_messages::{
     envelope::MessageId,
     msg::shown::Shown,
 };
+use co_session::shown::ShownCall;
 use co_sys::OwnFolder as _;
 use co_watch::power::PowerTold;
+use jiff::Timestamp;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -85,8 +87,14 @@ const HEADED: &str = "messages.headed";
 const READ_MAIL: &str = "messages.read";
 /// The mark that a call of the conversation started a workflow by our gh, until the hook of a call takes it.
 const STARTS: &str = "workflow.started";
+/// The file that holds when the turn's last act went through, until the hook of its call takes it.
+const LAST: &str = "last.act";
+/// The file that holds when a command failed or left more to do, so that no last act behind it in its call ends the turn.
+const GOES_ON: &str = "goes.on";
+/// The file that holds when a turn ended with its last act.
+const ENDED: &str = "turn.ended";
 /// The folder in the home's cache where the lines added to each conversation are marked: a folder per conversation.
-const TOLD: &str = "co/lines";
+pub(crate) const TOLD: &str = "co/lines";
 
 /// What each conversation was told: a folder per conversation, an empty file per rule.
 pub struct Lines {
@@ -96,6 +104,14 @@ pub struct Lines {
     home: PathBuf,
     /// What is left of the hook's output for them.
     room: HookRoom,
+}
+
+/// The files of a rule, as a command of the conversation prints them.
+pub struct Reads {
+    /// The rule.
+    pub rule: String,
+    /// The command, with what it prints.
+    pub call: ShownCall,
 }
 
 /// Why a mark did not read or write.
@@ -162,6 +178,64 @@ impl Lines {
             self.hold_on(&conversation, &held)?;
         }
         Ok(())
+    }
+
+    /// Takes the conversation `claude` up where it stood: it holds what it was told, so nothing of that comes again. `role`
+    /// is its member's now.
+    pub fn resume(&self, claude: &str, role: Option<&str>) -> Result<(), LinesError> {
+        let conversation: Conversation = claude
+            .parse()
+            .map_err(|_| LinesError::Named(claude.to_owned()))?;
+        self.clear(&conversation, ROLE)?;
+        if let Some(role) = role {
+            self.write(&conversation, ROLE, role)?;
+        }
+        Ok(())
+    }
+
+    /// The files of each rule of `table` that one of `calls` fires and `conversation` was not told yet, once a rule. Files
+    /// that do not read are left to the hook of a later call, logged.
+    pub fn reads(
+        &self,
+        table: &Table,
+        conversation: &Conversation,
+        calls: &[ToolCall],
+    ) -> Vec<Reads> {
+        let mut reads: Vec<Reads> = Vec::new();
+        for said in calls
+            .iter()
+            .flat_map(|call| table.said_on(call, &self.home))
+        {
+            if said.files.is_empty()
+                || reads.iter().any(|read| read.rule == said.rule)
+                || self.is_marked(conversation, said.rule)
+            {
+                continue;
+            }
+            let printed = said.files.iter().map(|file| {
+                let file = self.home.join(file);
+                fs::read_to_string(&file).map_err(LinesError::at(&file))
+            });
+            let printed = match printed.collect::<Result<String, _>>() {
+                Ok(printed) => printed,
+                Err(error) => {
+                    tracing::warn!(%error, "a rule's file did not read");
+                    continue;
+                }
+            };
+            let named = said
+                .files
+                .iter()
+                .map(|file| format!(" ~/{}", file.display()));
+            reads.push(Reads {
+                rule: said.rule.to_owned(),
+                call: ShownCall {
+                    command: format!("cat{}", named.collect::<String>()),
+                    printed,
+                },
+            });
+        }
+        reads
     }
 
     /// What to add for `calls`: the line the last reply owes `conversation`, the one `mac`'s power does, then
@@ -268,9 +342,9 @@ impl Lines {
             .map(|table| table.for_role(role.as_deref()))
     }
 
-    /// Counts each rule of `table` whose file `call` read itself as told, so `conversation` holds one copy.
+    /// Counts each rule of `table` whose files `call` read itself as told, so `conversation` holds one copy.
     pub fn read(&self, table: &Table, conversation: &Conversation, call: &ToolCall) {
-        let read = |said: &Said<'_>| said.file.is_some_and(|file| call.reads_skill(file));
+        let read = |said: &Said<'_>| said.files.iter().all(|file| call.reads_skill(file));
         if call.error.is_some() {
             return;
         }
@@ -333,23 +407,32 @@ impl Lines {
         None
     }
 
-    /// The line of `said` with its file's text. A file that does not read, or that no hook's output holds, is named
-    /// instead.
+    /// The line of `said` with the texts of its files. One that does not read is named instead, and so are all where no
+    /// hook's output holds them.
     fn text(&self, said: &Said<'_>) -> String {
         let line = said.line;
-        let Some(file) = said.file.map(|file| self.home.join(file)) else {
+        if said.files.is_empty() {
             return line.to_owned();
-        };
-        let whole = match fs::read_to_string(&file) {
-            Ok(text) => format!("{line}\n\n{}", text.past_head()),
-            Err(error) => {
-                tracing::warn!(file = %file.display(), %error, "co hook: a rule's file did not read");
-                return format!("{line} The file {} did not read.", file.display());
+        }
+        let mut whole = format!("{line}\n");
+        let mut named = String::new();
+        for file in said.files.iter().map(|file| self.home.join(file)) {
+            match fs::read_to_string(&file) {
+                Ok(text) => {
+                    whole.push('\n');
+                    whole.push_str(text.past_head());
+                }
+                Err(error) => {
+                    tracing::warn!(file = %file.display(), %error, "co hook: a rule's file did not read");
+                    return format!("{line} The file {} did not read.", file.display());
+                }
             }
-        };
+            named.push(' ');
+            named.push_str(&file.to_string_lossy());
+        }
         match HookRoom::hook().take(&format!("{whole}{GAP}")) {
             true => whole,
-            false => format!("{line} Read it whole: {}", file.display()),
+            false => format!("{line} Read it whole:{named}"),
         }
     }
 
@@ -470,6 +553,82 @@ impl Lines {
         }
     }
 
+    /// Notes that the last act of `conversation`'s turn went through at `now`, for the hook that hears of the call's end.
+    pub fn note_last(
+        &self,
+        conversation: &Conversation,
+        now: Timestamp,
+    ) -> Result<(), LinesError> {
+        self.stamp(conversation, LAST, now)
+    }
+
+    /// Notes that a command of `conversation` failed at `now`, or left its caller more to do, for the hook that hears of the
+    /// call's end.
+    pub fn note_goes_on(
+        &self,
+        conversation: &Conversation,
+        now: Timestamp,
+    ) -> Result<(), LinesError> {
+        self.stamp(conversation, GOES_ON, now)
+    }
+
+    /// Whether the last act of `conversation`'s turn went through since `began`, and no command beside it asks for more, taken
+    /// once. The note of an earlier call, whose hook did not take it, goes too and tells nothing.
+    pub fn take_last(
+        &self,
+        conversation: &Conversation,
+        began: Timestamp,
+    ) -> Result<bool, LinesError> {
+        let is_since = |at: Option<String>| {
+            at.is_some_and(|at| at.parse().is_ok_and(|at: Timestamp| at >= began))
+        };
+        let goes_on = is_since(self.taken(conversation, GOES_ON)?);
+        let went_through = is_since(self.taken(conversation, LAST)?);
+        Ok(went_through && !goes_on)
+    }
+
+    /// Notes that `conversation`'s turn ends with its last act at `now`.
+    pub(crate) fn note_end(
+        &self,
+        conversation: &Conversation,
+        now: Timestamp,
+    ) -> Result<(), LinesError> {
+        self.stamp(conversation, ENDED, now)
+    }
+
+    /// Notes that the turn goes on after all.
+    pub(crate) fn end_no_turn(
+        &self,
+        conversation: &Conversation,
+    ) -> Result<(), LinesError> {
+        self.clear(conversation, ENDED).map(drop)
+    }
+
+    /// Whether `conversation`'s turn ended with its last act since `began`: the model reads nothing more of a call that began
+    /// before that end.
+    pub(crate) fn ended_since(
+        &self,
+        conversation: &Conversation,
+        began: Timestamp,
+    ) -> Result<bool, LinesError> {
+        let path = self.folder(conversation).join(ENDED);
+        let at = fs::read_to_string(&path)
+            .if_there()
+            .map_err(LinesError::at(&path))?;
+        Ok(at.is_some_and(|at| at.parse().is_ok_and(|at: Timestamp| at >= began)))
+    }
+
+    /// Writes `now` as `conversation`'s file `name`, in place of an earlier one.
+    fn stamp(
+        &self,
+        conversation: &Conversation,
+        name: &str,
+        now: Timestamp,
+    ) -> Result<(), LinesError> {
+        self.clear(conversation, name)?;
+        self.write(conversation, name, &now.to_string()).map(drop)
+    }
+
     /// Notes that a call of `conversation` marked `ids` read, for the hook that hears of the call's end.
     pub fn note_read(
         &self,
@@ -564,6 +723,11 @@ impl Lines {
         what: &str,
     ) -> Result<bool, LinesError> {
         self.write(conversation, what, "")
+    }
+
+    /// Whether `conversation` has the mark `what`.
+    pub(crate) fn is_marked(&self, conversation: &Conversation, what: &str) -> bool {
+        self.folder(conversation).join(what).exists()
     }
 
     /// Writes `text` as `conversation`'s new file `name`, a `0600` file in its `0700` folder: false when it is there.

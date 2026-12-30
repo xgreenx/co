@@ -9,9 +9,14 @@ use std::{
 use clap::Args;
 use co_core::{
     AnsweredPoint,
+    Beginning as _,
+    ChangeName,
+    CompanyRoles,
     Left,
     MANAGER,
+    NamesChange as _,
     PointId,
+    PullRequestRef,
     PushRef,
     QuestionId,
     Refusal,
@@ -39,10 +44,19 @@ use co_review::{
     decided::WholeTask,
     design::Behind,
     free::FreeRoute,
+    state::{
+        OpenRequest,
+        OpenRequestsRoute,
+    },
+    summary::SummaryOf,
     wanted::Wanted,
 };
 use co_store::{
     Row,
+    action::{
+        Action,
+        NamedAction,
+    },
     called::{
         self,
         called,
@@ -57,6 +71,7 @@ use co_store::{
     task::{
         Of,
         Task,
+        Tasks as _,
     },
 };
 use co_watch::alsochanged::{
@@ -71,6 +86,7 @@ use crate::{
     Context,
     about::About,
     cmd::{
+        hook::longrun::KeepsChat,
         msg::{
             ANSWER,
             Print,
@@ -78,6 +94,9 @@ use crate::{
         plan_row::StepsTold,
     },
 };
+
+/// How many characters of the plan's line of a row before it a take prints.
+const BEFORE: usize = 900;
 
 /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
 /// you can take now. With one that you have, print again what its take said.
@@ -103,8 +122,8 @@ pub struct TakeArgs {
     /// What of your own broke live: its mend goes before the piece you have in work.
     #[arg(long, value_name = "what", requires = "row")]
     mend: Option<String>,
-    /// The open row of yours whose request these go into. Without it they are your next piece of work, which begins in an
-    /// empty conversation where this one held another.
+    /// The open row of yours whose request these go into. Without it they are your next piece of work, which goes
+    /// on in its own conversation where the chat is exchanged and this one holds another.
     #[arg(long, value_name = "row", requires = "row")]
     joins: Option<String>,
     /// How you build a point of the owner that a row names, once for each: `P-0001.2=as asked`,
@@ -196,6 +215,25 @@ impl Command for TakeArgs {
             out.print(format_args!("Left out: {}\n", gone.reason()))?;
         }
         let Took { task, row, .. } = &took;
+        // Rows that go on in another conversation are taken again in it.
+        if !took.anew {
+            let rows = [row].into_iter().chain(&took.joined).map(Row::id);
+            // The conversation of a row that is taken again is that of all it was taken with.
+            let own = task.row_takes.get(row.id()).map(|take| &take.name);
+            let piece = task.piece_of(row.id()).into_iter().filter(|one| {
+                again && task.row_takes.get(*one).map(|take| &take.name) == own
+            });
+            let rows = rows.chain(piece).map(|row| Subtask {
+                task: id.clone(),
+                row: row.to_owned(),
+            });
+            // The key of a row is that of the role which works on it.
+            let member = roster.by_session(&co.session.id);
+            let role = member.map(|member| CompanyRoles::position_of(&member.role));
+            let work = |role: &str| rows.map(|row| Action::work(role, row)).collect();
+            let work: Vec<Action> = role.map(work).unwrap_or_default();
+            place.given(store, work);
+        }
         for row in [row].into_iter().chain(&took.joined) {
             let mut post = Post {
                 place,
@@ -210,14 +248,37 @@ impl Command for TakeArgs {
                 [row].into_iter().chain(&took.joined).map(Row::id).collect();
             out.print(format_args!("{id}: {} is yours.\n", rows.join(", ")))?;
             let session = &co.session.id;
-            if let Some(due) = co.due_fresh(&roster, Some(session))?.remove(session) {
-                out.print(format_args!("{}\n", due.asks_summary()))?;
+            if let Some(ahead) = co.next_row(&roster, session)? {
+                out.print(format_args!("{}\n", ahead.ends_turn()))?;
             }
-            Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+            let keeps = KeepsChat::told_by(place.daemon()?, ANSWER);
+            if let Some(keeps) = &keeps {
+                out.print(format_args!("{keeps}\n"))?;
+            }
+            if !again {
+                Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+            }
+            if keeps.is_none() {
+                place.note_last_act();
+            }
             return Ok(ExitCode::SUCCESS);
         }
         let questions = Question::open(store, &[task])?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
+        let requests: Vec<PullRequestRef> = task
+            .open_requests_of(row.id(), Of::Work)
+            .filter_map(|change| change.pull_request().cloned())
+            .collect();
+        let mut open = Vec::new();
+        if !requests.is_empty() {
+            match ask::<OpenRequestsRoute>(place.daemon()?, &requests, ANSWER) {
+                Ok(known) => open = known,
+                // The row is taken, and the links of its requests stand below.
+                Err(why) => out.print(format_args!(
+                    "How far its open requests are is not known: {why}\n"
+                ))?,
+            }
+        }
         out.print(BeforeCode {
             taker,
             task,
@@ -226,13 +287,37 @@ impl Command for TakeArgs {
             routing: &co.config.routing,
             questions: &questions,
             asked: asked.as_ref(),
+            open: &open,
             decided: &co.decided_for_all(task),
         })?;
         for row in [row].into_iter().chain(&took.joined) {
+            for before in row.rows_before(&id) {
+                // The row is taken, whatever the plan of the one before is.
+                let line = match store.plan(before.task.as_str()) {
+                    Ok(plan) => plan
+                        .every()
+                        .iter()
+                        .find(|row| row.id() == before.row)
+                        .map_or_else(
+                            || "its plan has no such row".to_owned(),
+                            |before| called::row(&before.line).beginning(BEFORE),
+                        ),
+                    Err(why) => format!("its plan was not read: {why}"),
+                };
+                out.print(format_args!(
+                    "{id}/{} was to wait for {before}: {line}\n",
+                    row.id()
+                ))?;
+            }
             let row = Subtask {
                 task: id.clone(),
                 row: row.id().to_owned(),
             };
+            if let Some(summary) = SummaryOf::of(task, &row) {
+                out.print(format_args!("Its summary, {summary}\n"))?;
+            }
+            // Those that nobody read come with the next hook.
+            out.print(place.owed_at(&NamedAction::Row(row.clone()))?)?;
             for agreed in co.agreed(task, &row.row)? {
                 if !now.contains(&agreed.said.answered.point) {
                     out.print(format_args!("- {agreed}\n"))?;
@@ -309,6 +394,49 @@ impl Command for TakeArgs {
     }
 }
 
+/// What the reviews of a row's open request still ask of whoever goes on with it, of whatever round; nothing for a request
+/// that nobody but its author reviewed.
+struct StillAsked<'a> {
+    task: &'a Task,
+    change: &'a ChangeName,
+}
+
+impl fmt::Display for StillAsked<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let StillAsked { task, change } = self;
+        let open = task.kept_findings(*change);
+        let in_words = task.asking_in_words(*change);
+        for one in &open {
+            let by = task.reviewer(&one.raised.by, one.verdict);
+            writeln!(f, "Open finding of {by}, given {}:", one.raised.at)?;
+            writeln!(f, "{}", one.tags.listed(one.raised.finding))?;
+            if let Some(answer) = task.answer_to(*change, one) {
+                writeln!(f, "   its author says: {answer}")?;
+            }
+        }
+        for one in &in_words {
+            let by = task.reviewer(one.member, one.verdict);
+            writeln!(
+                f,
+                "{by} asks for changes in words, given {}: they stand in the request's thread.",
+                one.at
+            )?;
+        }
+        let is_reviewed = || {
+            let author = task.self_reviewer(*change);
+            let thread = task.thread(&change.subject());
+            thread.iter().any(|entry| {
+                let by = task.member_id(&entry.event.session);
+                entry.verdict().is_some() && author != Some(by)
+            })
+        };
+        if open.is_empty() && in_words.is_empty() && is_reviewed() {
+            writeln!(f, "Its reviews leave no finding open.")?;
+        }
+        Ok(())
+    }
+}
+
 /// What a member that took a row reads before code: the row and its repos, who agrees the task's route and who
 /// reviews the files the row names in those repos, by role with the members holding it, and the task's questions to
 /// the owner still open.
@@ -323,6 +451,8 @@ struct BeforeCode<'a> {
     questions: &'a [Question],
     /// The task's questions as the mailroom tells them, with their answers; none where it did not answer.
     asked: Option<&'a TaskQuestions>,
+    /// How far the row's open requests are, as far as the daemon knows them.
+    open: &'a [OpenRequest],
     /// What the owner decided for the whole task.
     decided: &'a WholeTask,
 }
@@ -345,8 +475,11 @@ impl BeforeCode<'_> {
             (None, Some(back)) => writeln!(f, "{} gave it back: {back}", left.name)?,
             (None, None) => writeln!(f, "{} let it go:", left.name)?,
         }
-        for (what, said) in left.parts() {
-            writeln!(f, "  {what}: {said}")?;
+        // The row's summary stands below.
+        if !self.task.sums_left(self.row.id()) {
+            for (what, said) in left.parts() {
+                writeln!(f, "  {what}: {said}")?;
+            }
         }
         if let Some(PushRef { repo, branch }) = &left.branch {
             writeln!(f, "  Branch: {branch} of {repo}")?;
@@ -445,7 +578,19 @@ impl fmt::Display for BeforeCode<'_> {
             self.left(f, left)?;
         }
         for request in task.open_requests_of(self.row.id(), Of::Work) {
-            writeln!(f, "Open request: {request}")?;
+            let known = self
+                .open
+                .iter()
+                .find(|one| request.pull_request() == Some(&one.request));
+            match known {
+                Some(open) => writeln!(f, "Open request: {open}")?,
+                None => writeln!(f, "Open request: {request}")?,
+            }
+            let asked = StillAsked {
+                task,
+                change: request,
+            };
+            write!(f, "{asked}")?;
         }
         for question in self.questions {
             writeln!(f, "Open question: {}", question.what)?;

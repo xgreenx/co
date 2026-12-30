@@ -386,6 +386,15 @@ impl FileDiff {
         std::iter::once(self.filename.as_str()).chain(self.previous_filename.as_deref())
     }
 
+    /// Every path of `files`, with the old one of each that was renamed.
+    pub fn all_paths(files: &[FileDiff]) -> Vec<String> {
+        files
+            .iter()
+            .flat_map(FileDiff::paths)
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Each line it adds or removes, without its sign; none where its patch does not hold all it changes.
     pub(crate) fn lines(&self) -> Option<Vec<&str>> {
         let patch = self.patch.as_deref()?;

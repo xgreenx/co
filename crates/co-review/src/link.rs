@@ -56,6 +56,7 @@ use crate::{
     },
     opened::Opener,
     step::Seen,
+    take::Takes as _,
 };
 
 /// A PR as `co pr link` reads it: GitHub's answer for it, the paths it changes at its head, its repo's default
@@ -424,7 +425,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
     ) -> Result<Linking, CompanyError> {
         self.links_changes(task)?;
-        self.unlinked(tasks, task, pr)
+        let linking = self.unlinked(tasks, task, pr)?;
+        if !task.is_let_go(pr) {
+            return Ok(linking);
+        }
+        let plan = tasks.plan(&task.id)?;
+        let mut open = task.rows_of(pr, Of::Any).to_vec();
+        open.retain(|id| plan.open_row(id).is_some());
+        // A link gives its member one row.
+        match open.as_slice() {
+            [first, beside @ ..] if !beside.is_empty() => {
+                Err(task.goes_whole(first, beside, &pr.name()).into())
+            }
+            _ => Ok(linking),
+        }
     }
 
     /// Refused where this session's position in `task` brings no change in: links no PR and opens no branch. The only member

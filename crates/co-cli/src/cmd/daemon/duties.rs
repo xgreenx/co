@@ -5,6 +5,7 @@ mod alerts;
 mod app_approvals;
 mod approved;
 mod authorless;
+mod cache_ends;
 mod callers_index;
 mod calls;
 mod checks;
@@ -19,7 +20,10 @@ mod design_asks;
 mod design_drafts;
 mod disk_clean;
 mod disk_space;
+mod draft_reviews;
+mod exchange;
 mod fence_tests;
+mod finished_folders;
 mod first_looks;
 mod follow_main;
 mod github_calls;
@@ -27,6 +31,7 @@ mod gripes;
 mod guard_runs;
 mod idle_lints;
 mod last_merge;
+mod launchers;
 mod lead_last;
 mod leadless;
 mod left_approvals;
@@ -40,6 +45,7 @@ mod locked;
 mod look_tells;
 mod lost_entries;
 mod note_sources;
+mod off_role;
 mod offers;
 mod old_rehearsals;
 mod old_settings;
@@ -48,6 +54,7 @@ mod overtime;
 mod own_login;
 mod pace;
 mod passed_keys;
+mod piece_asks;
 mod power;
 mod recordings;
 mod releases;
@@ -67,7 +74,6 @@ mod stuck;
 mod toolless;
 mod train;
 mod trials;
-mod unbegun;
 mod unbuilt;
 mod unjudged;
 mod weekly;
@@ -125,6 +131,10 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.crowded(),
     },
     Timed {
+        names: &["cache-ends"],
+        start: |starting| starting.cache_ends(),
+    },
+    Timed {
         names: &["callers-index"],
         start: |starting| starting.callers_index(),
     },
@@ -169,8 +179,20 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.disk_space(),
     },
     Timed {
+        names: &["draft-reviews"],
+        start: |starting| starting.draft_reviews(),
+    },
+    Timed {
+        names: &["exchange"],
+        start: |starting| starting.exchange(),
+    },
+    Timed {
         names: &["fence-tests"],
         start: |starting| starting.fence_tests(),
+    },
+    Timed {
+        names: &["finished-folders"],
+        start: |starting| starting.finished_folders(),
     },
     Timed {
         names: &["first-looks"],
@@ -199,6 +221,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["last-merge"],
         start: |starting| starting.last_merge(),
+    },
+    Timed {
+        names: &["launchers"],
+        start: |starting| starting.launchers(),
     },
     Timed {
         names: &["lead-last"],
@@ -269,6 +295,10 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.note_sources(),
     },
     Timed {
+        names: &["off-role"],
+        start: |starting| starting.off_role(),
+    },
+    Timed {
         names: &["offers"],
         start: |starting| starting.offers(),
     },
@@ -319,6 +349,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["rowfree"],
         start: |starting| starting.row_free(),
+    },
+    Timed {
+        names: &["piece-asks"],
+        start: |starting| starting.piece_asks(),
     },
     Timed {
         names: &["rounds"],
@@ -381,10 +415,6 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["trials"],
         start: |starting| starting.trials(),
-    },
-    Timed {
-        names: &["unbegun"],
-        start: |starting| starting.unbegun(),
     },
     Timed {
         names: &["unjudged-notes"],

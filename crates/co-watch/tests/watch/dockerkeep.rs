@@ -204,6 +204,9 @@ impl CommandRunner for Mac {
     }
 }
 
+/// The member that holds the machine, whose chat may work on anything by the time a hold ends.
+const HOLDER: &str = "local_developer";
+
 /// A staffed task, the machine, and a keeper over both.
 struct Bench {
     desk: Desk,
@@ -260,7 +263,7 @@ impl Bench {
             home: Home::at(home.path()),
             file: mac.file.clone(),
             store: Arc::clone(desk.store.reading()),
-            sends: desk.duties.sends.clone(),
+            sends: desk.exchanging(&[HOLDER]).sends,
             secrets: Arc::new(Planted),
             clock: Arc::clone(&desk.duties.clock),
         })
@@ -787,7 +790,8 @@ fn a_hold_taken_while_it_goes_off_keeps_it_on() {
     );
 }
 
-/// Breaks: remind at every look; or leave out a line to type; or name a container that ran before the hold.
+/// Breaks: remind at every look; remind a lead, who can't extend it, or nobody while it is not known who works on what; leave out
+/// a line to type; or name a container that ran before the hold.
 #[test]
 fn the_holder_is_reminded_once_with_what_it_can_do() {
     let bench = Bench::new();
@@ -800,7 +804,7 @@ fn the_holder_is_reminded_once_with_what_it_can_do() {
     assert_eq!(
         told,
         [format!(
-            "Your hold of Docker's machine for {TASK} ends at 10:30 UTC.\n\
+            "The hold of dry-developer of Docker's machine for {TASK} ends at 10:30 UTC.\n\
              - Still working: `co docker extend {TASK}`.\n\
              - Finished: stop your containers, copy out their results and remove the ones you made, each by its name, \
              never a volume; then `co docker done {TASK}`.\n\

@@ -29,12 +29,15 @@ use co_github::{
         JoinLimits,
     },
 };
-use co_messages::messages::{
-    record::Wake,
-    room::{
-        Part,
-        Room,
+use co_messages::{
+    messages::{
+        record::Wake,
+        room::{
+            Part,
+            Room,
+        },
     },
+    msg::acted::Named,
 };
 use co_store::{
     order::Subtask,
@@ -58,6 +61,7 @@ use crate::{
     duty::{
         News,
         Tell,
+        To,
         news::{
             Bell,
             BellNews,
@@ -445,14 +449,15 @@ impl Finished {
             one.warned = true;
             let (what, how) = one.goes_in_by();
             let text = format!(
-                "**Your place in {repo} for {what} runs out within {} minutes:** {how} until then. A push to its draft, a \
+                "**The place in {repo} for {what} runs out within {} minutes:** {how} until then. A push to its draft, a \
                  join or a run at its last commit keeps it for {} minutes more, up to {} hours in all. After that the next \
-                 in line hears of it, and yours stands first again once you ask with `gh pr ready`.",
+                 in line hears of it, and this one stands first again once its author asks with `gh pr ready`.",
                 WARNED.as_mins(),
                 KEPT.as_mins(),
                 MOST_KEPT.as_hours()
             );
-            Tell::notice(one.member.clone(), text, Wake::Now)
+            // The place is lost without them.
+            Tell::notice(one.its_reader(), text, Wake::Now)
         });
         warned.collect()
     }
@@ -601,10 +606,26 @@ impl Finished {
         match &self.own {
             Some(own) => (own.to_string(), format!("`gh pr ready {own}`")),
             None => (
-                format!("your branch `{}`", self.tip.branch),
+                format!("the branch `{}` of {}", self.tip.branch, self.name),
                 "open its request, from the folder of the branch,".to_owned(),
             ),
         }
+    }
+
+    /// What names its piece of work: its request, else the first of its rows, which it goes under.
+    fn named(&self) -> Option<Named> {
+        let request = self.own.clone().map(Named::from);
+        request.or_else(|| self.rows.first().map(|row| row.row.clone().into()))
+    }
+
+    /// Whoever goes on with its work.
+    fn its_worker(&self) -> To {
+        To::piece(self.member.clone(), self.named())
+    }
+
+    /// Whoever goes on with its work, or its lead while nobody does: what it hears ends by itself soon.
+    fn its_reader(&self) -> To {
+        To::soon(self.member.clone(), self.named())
     }
 
     /// What its author hears once its draft was marked ready for them.
@@ -614,7 +635,7 @@ impl Finished {
             "**{what} is ready for its reviewers:** its last commit is built and a place was free, so `co` marked it. You \
              have nothing to do."
         );
-        Tell::notice(self.member.clone(), text, Wake::Ride)
+        Tell::notice(self.its_worker(), text, Wake::Ride)
     }
 
     /// What its author hears once something besides a place keeps its request a draft: `why`.
@@ -623,7 +644,7 @@ impl Finished {
         let text = format!(
             "**{what} stays a draft:** {why}\n\nIt keeps its place in line. Mend that, then ask once more: {how}."
         );
-        Tell::act(self.member.clone(), text, Wake::Now)
+        Tell::act(self.its_worker(), text, Wake::Now)
     }
 
     /// What its author hears where `why` kept the daemon from reading how it stands.
@@ -633,7 +654,7 @@ impl Finished {
             "**{what} waits still:** whether it may be ready could not be read: {why}\n\nIt keeps its place in line and is \
              looked at again each minute. Where that goes on, ask once more: {how}."
         );
-        Tell::notice(self.member.clone(), text, Wake::Now)
+        Tell::notice(self.its_worker(), text, Wake::Ride)
     }
 
     /// What its author hears once one of the `most` places of its repository is free.
@@ -646,7 +667,8 @@ impl Finished {
             KEPT.as_mins(),
             KEPT.as_mins()
         );
-        Tell::act(self.member.clone(), text, Wake::Now)
+        // The place goes to the next in line without them.
+        Tell::act(self.its_reader(), text, Wake::Now)
     }
 }
 

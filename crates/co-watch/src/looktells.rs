@@ -135,6 +135,8 @@ impl Duty for LookTells {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "look-tells";
     const EVERY: Duration = DAY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = LookTold;
     type Error = PassError;
 
@@ -178,7 +180,7 @@ impl Duty for LookTells {
                 let word = format!(
                     "**Members found done rows that do not work.** Their lead is asked how each goes on.{rows}"
                 );
-                tells.push(Tell::notice(MANAGER, word, Wake::Now));
+                tells.push(Tell::notice(MANAGER, word, Wake::Ride));
             }
         }
         told.failed = stand;

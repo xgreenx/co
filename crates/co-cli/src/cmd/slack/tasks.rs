@@ -9,6 +9,7 @@ use std::{
 use co_core::{
     Approvals,
     At,
+    ChatMessage,
     ChatPerson,
     ChatTaskId,
     Clock,
@@ -41,12 +42,12 @@ use co_messages::{
 use co_slack::{
     AskRoute,
     Asked,
-    Before,
     CancelRoute,
     Cancelled,
     Cancels,
     ChatTask,
     ChatWords,
+    ForgottenRoute,
     HandRoute,
     Handover,
     NEWS_WAIT,
@@ -63,6 +64,10 @@ use co_store::{
 };
 
 use super::{
+    context::{
+        Reads,
+        Shown,
+    },
     handed::{
         Cancel,
         Given,
@@ -73,7 +78,10 @@ use super::{
         Terms,
     },
     merged::Merged,
-    news::Happened,
+    news::{
+        Happened,
+        Work,
+    },
     posted::{
         Keeps,
         Listing,
@@ -122,8 +130,8 @@ impl Letter {
 }
 
 impl ChatTasks {
-    /// Takes `task` in, or says why not. The same message has the same answer each time.
-    pub fn hand(&self, task: &ChatTask) -> Result<Handover, Refusal> {
+    /// Takes `task` in, or says why not. The same message has the same answer each time, and none once it is forgotten.
+    pub fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, Refusal> {
         let settings = self.settings.now()?.value;
         let opened = Self::opened(&self.now.staff)?;
         let now = self.clock.now().into();
@@ -137,8 +145,9 @@ impl ChatTasks {
         Ok(answer)
     }
 
-    /// Takes the question `ask` in, or says why not. The same message has the same answer each time.
-    pub fn ask(&self, ask: &TeamQuestion) -> Result<Asked, Refusal> {
+    /// Takes the question `ask` in, or says why not. The same message has the same answer each time, and none once
+    /// it is forgotten.
+    pub fn ask(&self, ask: &TeamQuestion) -> Result<Option<Asked>, Refusal> {
         let settings = self.settings.now()?.value;
         let now = self.clock.now().into();
         let set = self.tables.now();
@@ -151,8 +160,8 @@ impl ChatTasks {
         Ok(answer)
     }
 
-    /// Ends a task as `cancels` wants. One that is not open yet ends at once; of an open one the team hears, and closes
-    /// it.
+    /// Ends a task as `cancels` wants. One that is not open yet ends at once; of an open one the team hears, and ends
+    /// the work of its message.
     pub fn cancel(&self, cancels: &Cancels) -> Result<Cancelled, Refusal> {
         let settings = self.settings.now()?.value;
         let opened = Self::opened(&self.now.staff)?;
@@ -224,15 +233,19 @@ impl ChatTasks {
         })
     }
 
-    /// The tasks of the store that came from a chat.
+    /// The tasks of the store that took a message of a chat, one for each message.
     pub fn opened(staff: &KeptStaff) -> Result<Vec<Opened>, Refusal> {
         staff.read(|index, _| {
-            let opened = index.tasks().filter_map(|task| {
-                Some(Opened {
-                    id: task.id.parse().ok()?,
-                    open: task.open(),
-                    chatted: task.chatted.clone()?,
-                    kept_back: task.telling == Some(Telling::KeptBack),
+            let opened = index.tasks().flat_map(|task| {
+                task.chatted.iter().filter_map(|chatted| {
+                    Some(Opened {
+                        id: task.id.parse().ok()?,
+                        open: task.open(),
+                        work: Work::of(task, chatted)?,
+                        reopened: Work::reopened(task, chatted),
+                        chatted: chatted.clone(),
+                        kept_back: task.telling == Some(Telling::KeptBack),
+                    })
                 })
             });
             opened.collect()
@@ -264,11 +277,11 @@ impl ChatTasks {
             .into_iter()
             .partition(|task| handed.waits(task, &opened));
         for task in waiting.iter().filter(|task| !owed.contains(&task.id)) {
-            let letters = self.of_given(task, &handed);
+            let letters = self.of_given(task, &handed, &opened);
             self.try_send(task.id, letters, Mailroom::owes_chat);
         }
         for given in others.into_iter().filter(|given| unsent(given.id)) {
-            let letters = self.of_given(given, &handed);
+            let letters = self.of_given(given, &handed, &opened);
             self.try_send(given.id, letters, Mailroom::sent_chat);
         }
         for cancel in handed.cancelled().iter().filter(|cancel| unsent(cancel.id)) {
@@ -336,15 +349,15 @@ impl ChatTasks {
             SlackPlace::Channel(channel) => format!("the channel {channel}"),
             SlackPlace::Direct => "a direct message".to_owned(),
         };
-        let before = said.before.iter().map(|remark| {
-            let by = match remark.by {
-                Before::Asker => &from,
-                Before::Application => "the application",
-            };
-            format!("\nBefore it, {by}:\n{}", remark.words)
-        });
-        let before: String = before.collect();
         let id = question.id;
+        let before = Shown {
+            id,
+            from: &from,
+            context: &said.context,
+            settings: &settings,
+            reads: Reads::Allowed,
+            most: Some(settings.limits.task_characters.get()),
+        };
         // How it is answered, and what no program reads the answer for.
         let frame = format!(
             "This is a question, no task. All it may lead to is `co slack say {id} --body-file -`, which answers it, or `co \
@@ -353,7 +366,7 @@ impl ChatTasks {
              live yet, nothing of keys or money, nothing that somebody else asked, and none of the owner's words."
         );
         let text = format!(
-            "{from}, {right}, asks a question in {place}, {id}:\n{}{before}{}\n{frame}",
+            "{from}, {right}, asks a question in {place}, {id}:\n{}{}{before}\n{frame}",
             said.words,
             self.listing(&said.files, &from)
         );
@@ -377,7 +390,12 @@ impl ChatTasks {
     }
 
     /// The messages of `given`; none where it was refused, but for the first of a day that was one task too many.
-    fn of_given(&self, given: &Given, handed: &Handed) -> Result<Vec<Letter>, Refusal> {
+    fn of_given(
+        &self,
+        given: &Given,
+        handed: &Handed,
+        opened: &[Opened],
+    ) -> Result<Vec<Letter>, Refusal> {
         if given.answer == Handover::Taken {
             return Ok(vec![self.of_task(given, handed)?]);
         }
@@ -391,11 +409,17 @@ impl ChatTasks {
             .as_ref()
             .map(ChatWords::to_string)
             .unwrap_or_default();
-        let files = self.listing(&given.files, &from);
+        let settings = self.settings.now()?.value;
+        let before = Self::before(given, &from, &settings);
+        let files = format!("{}{before}", self.listing(&given.files, &from));
         let letters = match &given.answer {
             Handover::Added { id: Some(task) } => {
+                let there = opened
+                    .iter()
+                    .find(|there| there.chatted.thread == given.thread);
+                let work = there.map_or_else(|| task.to_string(), Opened::named);
                 let text = format!(
-                    "{from} adds to {task}, a task from Slack:\n{words}{files}\n{NO_RIGHT}"
+                    "{from} adds to {work}, a task from Slack:\n{words}{files}\n{NO_RIGHT}"
                 );
                 match self.to_lead(task, &text)? {
                     Some(letter) => vec![letter],
@@ -429,6 +453,56 @@ impl ChatTasks {
         Ok(letters.map(|letter| letter.with(&given.files)).collect())
     }
 
+    /// What was said before `given`, which `from` wrote, as its message quotes it.
+    fn before<'s>(
+        given: &'s Given,
+        from: &'s str,
+        settings: &'s SlackSettings,
+    ) -> Shown<'s> {
+        Shown {
+            id: given.id,
+            from,
+            context: &given.context,
+            settings,
+            reads: Reads::Allowed,
+            most: Some(settings.limits.task_characters.get()),
+        }
+    }
+
+    /// What was said before the message `id`, all that is kept of it, for somebody who `reads` so.
+    pub fn thread(&self, id: ChatTaskId, reads: Reads) -> Result<String, Refusal> {
+        let handed = self.file.read()?;
+        let given = handed.given().iter().find(|given| given.id == id);
+        let asked = handed.asked().iter().find(|question| question.id == id);
+        let (person, context) = match (given, asked) {
+            (Some(given), _) => (&given.from, Some(&given.context)),
+            (None, Some(question)) => {
+                let said = question.said.as_ref();
+                (&question.by.person, said.map(|said| &said.context))
+            }
+            (None, None) => {
+                return Err(Refusal::new(format!("nobody wrote {id} in a chat.")))
+            }
+        };
+        let from = self.name(person)?;
+        let settings = self.settings.now()?.value;
+        let shown = context.map(|context| Shown {
+            id,
+            from: &from,
+            context,
+            settings: &settings,
+            reads,
+            most: None,
+        });
+        let text = shown.map_or_else(String::new, |shown| shown.to_string());
+        match text.trim_start() {
+            "" => Err(Refusal::new(format!(
+                "nothing is kept of what was said before {id}."
+            ))),
+            text => Ok(format!("{text}\n")),
+        }
+    }
+
     /// The message that brings the task `given` to the manager, with what was added to it so far and how it ends.
     fn of_task(&self, given: &Given, handed: &Handed) -> Result<Letter, Refusal> {
         let from = self.name(&given.from)?;
@@ -437,17 +511,23 @@ impl ChatTasks {
             || "(its words were forgotten)".to_owned(),
             ChatWords::to_string,
         );
-        let mut added = self.listing(&given.files, &from).to_string();
+        let settings = self.settings.now()?.value;
+        let mut added = format!(
+            "{}{}",
+            self.listing(&given.files, &from),
+            Self::before(given, &from, &settings)
+        );
         for more in handed.added_to(given) {
             if let Some(words) = &more.words {
                 let from = self.name(&more.from)?;
                 let files = self.listing(&more.files, &from);
-                added += &format!("\n{from} adds:\n{words}{files}");
+                let before = Self::before(more, &from, &settings);
+                added += &format!("\n{from} adds:\n{words}{files}{before}");
             }
         }
         let text = format!(
             "{from} gives a task, {id}:\n{words}{added}\n{NO_RIGHT} Open it with `co task new \"<title>\" --repo <owner/name> \
-             --goal \"<what it is for>\" --slack {id}`, with `--into <T-…>` beside it where it belongs to an open task, or \
+             --goal \"<what it is for>\" --slack {id}`, with `--into <T-…> --row <row>` beside it where a row of an open task does it, or \
              end it: `co slack done {id}` where it is done already, `co slack drop {id}` where nobody takes it on. `co msg \
              taken` does not end it: it comes again."
         );
@@ -456,7 +536,8 @@ impl ChatTasks {
         Ok(self.to_managers(text, true)?.with(files))
     }
 
-    /// The messages of `cancel`: whoever leads the open task closes it, and one that is not open yet has ended.
+    /// The messages of `cancel`: whoever leads the open task ends what the message gave, and one that is not open yet has
+    /// ended.
     fn of_cancel(
         &self,
         cancel: &Cancel,
@@ -482,13 +563,60 @@ impl ChatTasks {
             )?]);
         };
         let id = &there.id;
-        let text = format!(
-            "{by} cancels {id} over Slack. Please close it with a note that begins with `stopped:`."
-        );
-        Ok(match self.to_lead(id, &text)? {
-            Some(letter) => vec![letter, self.to_managers(text, false)?],
-            None => vec![self.to_managers(text, true)?],
-        })
+        let others: Vec<String> = opened
+            .iter()
+            .filter(|other| other.id == *id && other.chatted.message != cancel.task)
+            .flat_map(|other| match &other.work {
+                Work::Rows(rows) => &rows[..],
+                Work::Task | Work::Unnamed => &[],
+            })
+            .map(|row| format!("{id}/{row}"))
+            .collect();
+        let text = match &there.work {
+            Work::Task if !others.is_empty() => format!(
+                "{by} cancels over Slack what {id} was opened for. {id} does the work of other messages too and stays open: \
+                 please give up each of its rows but {}.",
+                others.join(", ")
+            ),
+            Work::Task => format!(
+                "{by} cancels {id} over Slack. Please close it with a note that begins with `stopped:`."
+            ),
+            Work::Rows(rows) if rows.is_empty() => {
+                let text = format!(
+                    "{by} cancels over Slack what a message gave to {id}. Its rows have ended: nothing is left to give up."
+                );
+                return Ok(vec![self.to_managers(text, false)?]);
+            }
+            Work::Rows(rows) => {
+                let drops: Vec<String> = rows
+                    .iter()
+                    .map(|row| {
+                        format!("`co finish {id} {row} --drop --because \"<why>\"`")
+                    })
+                    .collect();
+                format!(
+                    "{by} cancels {} over Slack. Please give that up alone, with {}: {id} does other work too and stays open.",
+                    there.named(),
+                    drops.join(" and ")
+                )
+            }
+            Work::Unnamed => format!(
+                "{by} cancels over Slack what a message gave to {id}. {id} was there before the message and stays open. \
+                 Where a row does that work alone, please give it up with `co finish {id} <row> --drop --because \"<why>\"`."
+            ),
+        };
+        let names = match &there.work {
+            Work::Task if !others.is_empty() => Some(format!(
+                " Please name the row that did the message's work, `co task thread {id}/<row>`: its thread then hears of that \
+                 row's end, and not of the others' work."
+            )),
+            _ => None,
+        };
+        let to_managers = format!("{text}{}", names.as_deref().unwrap_or_default());
+        let letter = self.to_lead(id, &text)?;
+        let asks = letter.is_none() || names.is_some();
+        let managers = self.to_managers(to_managers, asks)?;
+        Ok(letter.into_iter().chain([managers]).collect())
     }
 
     fn to_managers(&self, text: String, asks: bool) -> Result<Letter, Refusal> {
@@ -579,6 +707,19 @@ impl ChatTasks {
     }
 }
 
+/// Tells the application whether one of some messages is forgotten.
+pub struct TellsForgotten(pub Arc<ChatTasks>);
+
+impl Serves for TellsForgotten {
+    type Route = ForgottenRoute;
+    type Error = HandedError;
+
+    fn serve(&self, messages: Vec<ChatMessage>) -> Result<bool, HandedError> {
+        let handed = self.0.file.read()?;
+        Ok(messages.iter().any(|message| handed.is_forgotten(message)))
+    }
+}
+
 /// Takes what the application hands in.
 pub struct TakesTasks(pub Arc<ChatTasks>);
 
@@ -586,7 +727,7 @@ impl Serves for TakesTasks {
     type Route = HandRoute;
     type Error = Refusal;
 
-    fn serve(&self, task: ChatTask) -> Result<Handover, Refusal> {
+    fn serve(&self, task: ChatTask) -> Result<Option<Handover>, Refusal> {
         self.0.hand(&task)
     }
 }
@@ -598,7 +739,7 @@ impl Serves for TakesQuestions {
     type Route = AskRoute;
     type Error = Refusal;
 
-    fn serve(&self, ask: TeamQuestion) -> Result<Asked, Refusal> {
+    fn serve(&self, ask: TeamQuestion) -> Result<Option<Asked>, Refusal> {
         self.0.ask(&ask)
     }
 }

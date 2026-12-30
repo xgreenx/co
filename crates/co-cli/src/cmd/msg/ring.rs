@@ -1,9 +1,6 @@
-//! `co msg ring`: the rings and wakes of the co daemon's messages. It waits on events: the daemon's answer once its
-//! mailroom appends, a change of the staff log, a wake's end.
-//! It rings each live member's socket or launcher and wakes each down member headless on a thread of its own.
+//! What the ringer reads of the company and of this machine, and `co msg ring`, which rang the members before the daemon did.
 
 use std::{
-    cell::OnceCell,
     collections::{
         BTreeSet,
         HashMap,
@@ -15,8 +12,6 @@ use std::{
     },
     io::{
         self,
-        BufRead,
-        BufReader,
         Read as _,
         Seek,
         SeekFrom,
@@ -27,6 +22,7 @@ use std::{
     },
     process::ExitCode,
     sync::Arc,
+    thread,
     time::SystemTime,
 };
 
@@ -35,8 +31,6 @@ use co_core::{
     Build,
     Clock,
     CompanySession,
-    Config,
-    ForWhom,
     Home,
     IfThere as _,
     Pid,
@@ -46,80 +40,36 @@ use co_core::{
     SessionRecords,
     Sessions,
     SessionsError,
-    StaffLimits,
-    System,
-    SystemClock,
-    TaskId,
     Wakes,
-    company::WAKE_MODEL,
-    daemon::{
-        Socket,
-        StoreId,
-        StoreKind,
-        ask,
-    },
 };
-use co_ledger::stages::{
-    self,
-    Stages,
-    StagesRoute,
-};
-use co_messages::{
-    members::{
-        KeptStaff,
-        Members,
-    },
-    question::RaisedRoute,
-};
-use co_review::{
-    fresh::{
-        FreshStart,
-        Tells,
-    },
-    fresh_reviews::FreshReviews,
-    holds::TellsStages,
+use co_messages::members::{
+    KeptStaff,
+    Members,
 };
 use co_session::{
     conversation::Reads,
     cuts,
     session::SessionId,
-    summon::WAKE_LIMIT,
     transcript::Transcript,
 };
-use co_staff::{
-    doorbell::Doorbell,
-    servers::WakeServers,
-    wake::Resume,
-};
 use co_store::{
-    raised::{
-        TaskQuestions,
-        TellsQuestions,
-    },
     roster::{
-        self,
         Directory,
         Roster,
     },
-    store::{
-        CURRENT,
-        ReadStore,
-        Store,
-    },
+    settings::Settings,
+    store::ReadStore,
 };
-use co_sys::FileLock;
 use co_watch::{
     calls::KnowsSizes,
+    conversations::Conversations,
     ring::{
         Cuts,
-        Ports,
         Processes,
         RingState,
-        Ringer,
         Staff,
         Staffed,
     },
-    ringing::Ringing,
 };
 use rustix::process::{
     Pid as RawPid,
@@ -128,125 +78,24 @@ use rustix::process::{
 };
 use serde::Deserialize;
 
-use crate::{
-    cmd::{
-        counted::Counted,
-        hook::settings::SETTINGS,
-        msg::ANSWER,
-        update::Job,
-    },
-    wake::Resumer,
+use crate::cmd::{
+    counted::Counted,
+    update::Job,
 };
 
-/// The file whose lock one ringer holds while it runs: a second ringer would take the first one's wakes for an
-/// earlier ringer's.
-const LOCK: &str = "ring.lock";
-
-/// `co msg ring`: rings and wakes members for the co daemon's messages until stopped; launchd keeps it running.
+/// `co msg ring`: rings nobody, for the daemon does. It stays until it is stopped, since launchd starts its job again at each
+/// end.
 #[derive(Debug, Args)]
-pub struct Ring {
-    /// The store whose staff it reads, such as a copy for a test; the company's `.tasks` by default.
-    #[arg(long)]
-    tasks: Option<PathBuf>,
-}
+pub struct Ring;
 
 impl Ring {
-    /// Runs the ringer until the process is stopped; it returns only when it cannot start.
-    pub fn run(self, build: &Build) -> Result<ExitCode, Refusal> {
-        let refused = |e: &dyn Display| Refusal::new(format!("co msg ring: {e}"));
-        if self.tasks.is_none() {
-            Job::Ring.begin(build);
+    /// Does nothing until the process is stopped.
+    pub fn run(self, build: &Build) -> ExitCode {
+        Job::Ring.begin(build);
+        tracing::info!("co msg ring: the daemon rings the members, and this job nobody");
+        loop {
+            thread::park();
         }
-        let home = Home::of_env().map_err(|e| refused(&e))?;
-        let main = crate::Company::main_checkout_of(build);
-        let settings = main.as_ref().ok().map(|main| main.join(SETTINGS));
-        let store = Arc::new(self.store(build, main)?);
-        let id = StoreId::of(store.root()).map_err(|e| refused(&e))?;
-        let kind = match self.tasks {
-            Some(_) => StoreKind::Copy(&home),
-            None => StoreKind::Company,
-        };
-        let daemon = Arc::new(Socket::of(&id, kind).map_err(|e| refused(&e))?);
-        // One ringer runs per home: the lock is held until the process ends.
-        let lock = Ring::lock(&home)?;
-        let clock = Arc::new(SystemClock);
-        let servers = WakeServers::of(build).map_err(|e| refused(&e))?;
-        let resume = Resume {
-            co: home.co().display().to_string(),
-            model: WAKE_MODEL.to_string(),
-            folder: Wakes::of(&home).0,
-            home: home.clone(),
-            build: build.clone(),
-            settings,
-            servers,
-            env: std::env::vars_os().collect(),
-            deadline: WAKE_LIMIT.unsigned_abs(),
-        };
-        let given = resume.settings.as_ref();
-        let given = given.map(|settings| settings.display().to_string());
-        // One kept read of the store's tasks and roster serves the staff's questions and the cuts', each pass
-        // reading again only the logs that changed.
-        let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
-        let limits = build.limits().map_err(|e| refused(&e))?;
-        let routing = Config::load(build).map_err(|e| refused(&e))?.routing;
-        let company = Company {
-            store: Arc::clone(store.reading()),
-            kept: kept.clone(),
-            limits,
-            fresh_start: routing.fresh_start,
-            fresh_reviews: FreshReviews::of(build).map_err(|e| refused(&e))?,
-            allowance: routing.allowance,
-            questions: Box::new(Asked(daemon.clone())),
-            stages: Box::new(Asked(daemon.clone())),
-        };
-        // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
-        // itself.
-        let follow = [company.log()];
-        let ports = Ports {
-            staff: Arc::new(company),
-            processes: Arc::new(Machine::of(home.clone(), kept, clock.clone())),
-            waker: Arc::new(Resumer::new(resume, Arc::clone(store.reading()))),
-            doorbell: Arc::new(Doorbell::of(&home)),
-            clock: clock.clone(),
-            daemon: daemon.clone(),
-        };
-        let ringer = Ringer::open(&home, ports).map_err(|e| refused(&e))?;
-        let mut ringing = Ringing::start(Arc::new(ringer), daemon, clock, &follow)
-            .map_err(|e| refused(&e))?;
-        tracing::info!(
-            store = %store.root().display(),
-            settings = given,
-            "co msg ring: ringing for the store's daemon"
-        );
-        // The ringing turns until the process ends, so the lock is never let go: it ends with the process.
-        std::mem::forget(lock);
-        ringing.run()
-    }
-
-    /// The store in `--tasks`, else the company's, from `main`, the main checkout `build` lies in.
-    fn store(
-        &self,
-        build: &Build,
-        main: Result<PathBuf, Refusal>,
-    ) -> Result<Store, Refusal> {
-        if let Some(tasks) = &self.tasks {
-            return Ok(Store::folder(tasks.clone()));
-        }
-        crate::Company::serves_one()?;
-        let config =
-            Config::load(build).map_err(|e| Refusal::new(format!("co msg ring: {e}")))?;
-        Ok(Store::company(&main?, &config.approvals, System::default()))
-    }
-
-    /// `home`'s ring lock, held until the returned lock goes.
-    fn lock(home: &Home) -> Result<FileLock, Refusal> {
-        let path = home.watcher().join(LOCK);
-        let refused = |e: &dyn Display| {
-            Refusal::new(format!("co msg ring: {}: {e}", path.display()))
-        };
-        fs::create_dir_all(home.watcher()).map_err(|e| refused(&e))?;
-        let lock = FileLock::try_open(&path).map_err(|e| refused(&e))?;
-        lock.ok_or_else(|| refused(&"another `co msg ring` holds it"))
     }
 }
 
@@ -256,46 +105,10 @@ pub struct Company {
     pub store: Arc<ReadStore>,
     /// Its tasks and roster as last read.
     pub kept: Arc<KeptStaff>,
-    /// What each member never takes.
-    pub limits: StaffLimits,
-    /// Whose sessions begin an empty conversation once a row of their own has ended.
-    pub fresh_start: ForWhom,
-    /// For whom reviews end one too, and how many.
-    pub fresh_reviews: Option<FreshReviews>,
-    /// The points a member may hold.
-    pub allowance: u8,
-    /// The questions that rows wait for.
-    pub questions: Box<dyn TellsQuestions + Send + Sync>,
-    /// How far the open rows are.
-    pub stages: Box<dyn TellsStages + Send + Sync>,
-}
-
-/// The questions and the stages as the daemon at the socket tells them.
-struct Asked(Arc<Socket>);
-
-impl TellsQuestions for Asked {
-    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
-        let asked = ask::<RaisedRoute>(&*self.0, &tasks.to_vec(), ANSWER);
-        asked.map_err(|error| {
-            Refusal::new(format!("the open questions did not read: {error}"))
-        })
-    }
-}
-
-impl TellsStages for Asked {
-    fn stages(&self) -> Option<Stages> {
-        let asked = ask::<StagesRoute>(&*self.0, &stages::Ask { task: None }, ANSWER);
-        asked
-            .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: how far the rows are did not read"))
-            .ok()
-    }
-}
-
-impl Company {
-    /// The staff log: the file the roster reads, where `co hold` appends the owner's hold.
-    pub fn log(&self) -> PathBuf {
-        self.store.root().join(roster::FOLDER).join(CURRENT)
-    }
+    /// The company's settings, which tell what each member never takes.
+    pub settings: Settings,
+    /// Where the conversations of the members lie.
+    pub conversations: Conversations,
 }
 
 impl Staff for Company {
@@ -316,7 +129,6 @@ impl Staff for Company {
             directory,
             roster,
             company: self,
-            awaiting: OnceCell::new(),
         })
     }
 }
@@ -326,42 +138,6 @@ struct Read<'c> {
     directory: Option<Arc<Directory>>,
     roster: Option<Arc<Roster>>,
     company: &'c Company,
-    /// The sessions that begin an empty conversation, read when the first is asked about.
-    awaiting: OnceCell<BTreeSet<String>>,
-}
-
-impl Read<'_> {
-    /// The sessions that begin an empty conversation before anything new; none where the roster or the tasks do not
-    /// read.
-    fn awaiting(&self) -> BTreeSet<String> {
-        let Some(roster) = &self.roster else {
-            return BTreeSet::new();
-        };
-        let Company {
-            store,
-            questions,
-            stages,
-            allowance,
-            fresh_start: served,
-            fresh_reviews: reviews,
-            ..
-        } = &self.company;
-        let fresh = FreshStart {
-            served,
-            roster,
-            reviews: reviews.as_ref(),
-        };
-        let tells = Tells {
-            questions: &**questions,
-            stages: &**stages,
-        };
-        let due = fresh.due(store, tells, *allowance, None);
-        due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(session, due)| due.is_summed().then_some(session))
-            .collect()
-    }
 }
 
 impl Staffed for Read<'_> {
@@ -383,7 +159,14 @@ impl Staffed for Read<'_> {
         self.roster
             .as_ref()
             .and_then(|roster| roster.by_session(session.as_str()))
-            .is_some_and(|member| self.company.limits.off(&member.name).is_some())
+            .is_some_and(|member| {
+                self.company
+                    .settings
+                    .now()
+                    .limits
+                    .off(&member.name)
+                    .is_some()
+            })
     }
 
     fn current(
@@ -402,6 +185,11 @@ impl Staffed for Read<'_> {
         running.after(last.as_deref()).parse().ok()
     }
 
+    fn folder(&self, session: &CompanySession) -> Option<PathBuf> {
+        let folder = self.roster.as_ref()?.folders.get(session.as_str());
+        folder.map(PathBuf::from).filter(|folder| folder.is_dir())
+    }
+
     fn takes_work(&self, session: &CompanySession) -> bool {
         self.roster.as_ref().is_some_and(|roster| {
             let member = roster.by_session(session.as_str());
@@ -409,10 +197,15 @@ impl Staffed for Read<'_> {
         })
     }
 
-    fn begins_empty(&self, session: &CompanySession) -> bool {
-        self.awaiting
-            .get_or_init(|| self.awaiting())
-            .contains(session.as_str())
+    fn is_exchanging(&self, session: &CompanySession) -> bool {
+        self.roster.as_ref().is_some_and(|roster| {
+            let conversations = &self.company.conversations;
+            let under_way = conversations.is_under_way(roster, session.as_str());
+            under_way.unwrap_or_else(|error| {
+                tracing::warn!(%error, "co_cli::cmd::msg::ring: whose chat is exchanged did not read; its member is woken");
+                false
+            })
+        })
     }
 
     fn held(&self) -> Option<bool> {
@@ -429,12 +222,6 @@ pub struct Machine {
     reads: Reads,
     /// The clock a cut is judged at.
     clock: Arc<dyn Clock + Send + Sync>,
-}
-
-/// A transcript line's working folder.
-#[derive(Deserialize)]
-struct Cwd {
-    cwd: Option<String>,
 }
 
 /// How much of a transcript's end is read for its last turn's ending: the entries after the last answer are a few
@@ -535,26 +322,11 @@ impl Machine {
         sizes.max()
     }
 
-    /// The first `cwd` the transcript at `path` records.
-    fn first_cwd(path: &Path) -> io::Result<Option<String>> {
-        for line in BufReader::new(File::open(path)?).lines() {
-            let line = line?;
-            if !line.contains("\"cwd\":") {
-                continue;
-            }
-            if let Ok(Cwd { cwd: Some(cwd) }) = serde_json::from_str(&line) {
-                return Ok(Some(cwd));
-            }
-        }
-        Ok(None)
-    }
-
     /// The cuts as they stand: over the standing members and the managers, as the ringer's kept staff last read them,
     /// each judged in its current conversation.
     fn kept_staff(&self) -> Result<cuts::Staff, Refusal> {
-        let unread = |e: &dyn Display| {
-            Refusal::new(format!("co msg ring: the cuts did not read: {e}"))
-        };
+        let unread =
+            |e: &dyn Display| Refusal::new(format!("the cuts did not read: {e}"));
         let Members { directory, roster } =
             self.kept.members().map_err(|e| unread(&e))?;
         Self::staff(&self.home, &directory, &roster).map_err(|e| unread(&e))
@@ -647,7 +419,8 @@ impl Processes for Machine {
         self.transcripts(conversation)
             .into_iter()
             .filter_map(|path| {
-                Self::first_cwd(&path)
+                Transcript::at(path.clone())
+                    .folder()
                     .inspect_err(|error| {
                         tracing::warn!(path = %path.display(), %error, "co_cli::cmd::msg::ring: the transcript did not read");
                     })

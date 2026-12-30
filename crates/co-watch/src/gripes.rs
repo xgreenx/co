@@ -61,6 +61,8 @@ pub struct GripesTold {
 impl Duty for TopGripes {
     const NAME: &'static str = "gripes";
     const EVERY: Duration = DAY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = GripesTold;
     type Error = Refusal;
 

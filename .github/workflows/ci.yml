@@ -182,7 +182,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml') }}
+          key: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '.github/workflows/ci.yml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          # After a change of a dependency the newest build before it, of which cargo takes what still fits. What fits no
+          # more stays in there until the toolchain or this file changes.
+          restore-keys: ${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', '.github/workflows/ci.yml') }}-
 
       - name: Restore our clippy
         # It is built once for each change of it, by main, and a request takes main's.
@@ -323,9 +326,9 @@ jobs:
           JOB: ${{ matrix.id }}${{ matrix.part }}
         run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
 
-  # Each builds the tests by itself and runs a third of them: a third takes as long as the build.
+  # Each builds the tests by itself and runs a fifth of them, which takes about half as long as the build.
   tests:
-    name: ${{ matrix.name }}, ${{ matrix.part }} of 3
+    name: ${{ matrix.name }}, ${{ matrix.part }} of 5
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -336,11 +339,13 @@ jobs:
       tests1: ${{ steps.passed.outputs.tests1 }}
       tests2: ${{ steps.passed.outputs.tests2 }}
       tests3: ${{ steps.passed.outputs.tests3 }}
+      tests4: ${{ steps.passed.outputs.tests4 }}
+      tests5: ${{ steps.passed.outputs.tests5 }}
     strategy:
       fail-fast: false
       matrix:
-        # The first also runs what is no such test, and saves the build for all three.
-        part: [1, 2, 3]
+        # The first also runs what is no such test, and saves the build for all five.
+        part: [1, 2, 3, 4, 5]
         include:
           - name: Tests on Linux
             id: tests
@@ -348,13 +353,11 @@ jobs:
             nextest: aarch64-unknown-linux-gnu
             sha256: 991bd6d0abb41769429936b95e3ae3f925e61a6098cc205d73aca3b1bffabe80
             run: |
-              cargo nextest run --locked --no-fail-fast --no-tests=pass --partition "slice:$PART/3" -E "$TESTS"
+              cargo nextest run --locked --no-fail-fast --no-tests=pass --partition "slice:$PART/5" -E "$TESTS"
               [ "$PART" = 1 ] || exit 0
               cargo test --locked --doc
               # Built with the tests. Fails where a sample is not what its route answers.
               target/debug/examples/samples --check
-              # What the scripts of the build server make of a run, with stand-ins for ssh and rsync.
-              bash server/test.sh
               # What a project's own trial.toml makes of its versions, with a stand-in for GitHub.
               python3 -I trial/trial_test.py
     steps: *steps
@@ -373,7 +376,7 @@ jobs:
         if: ${{ always() && !github.event.pull_request.draft && !startsWith(github.ref, 'refs/heads/linux/') }}
         env:
           LINTS: ${{ needs.lints.result }} ${{ needs.lints.outputs.lints }}
-          TESTS: ${{ needs.tests.result }} ${{ needs.tests.outputs.tests1 }} ${{ needs.tests.outputs.tests2 }} ${{ needs.tests.outputs.tests3 }}
+          TESTS: ${{ needs.tests.result }} ${{ needs.tests.outputs.tests1 }} ${{ needs.tests.outputs.tests2 }} ${{ needs.tests.outputs.tests3 }} ${{ needs.tests.outputs.tests4 }} ${{ needs.tests.outputs.tests5 }}
         run: |
           echo "Lints: $LINTS; tests: $TESTS"
-          [ "$LINTS; $TESTS" = "success yes; success yes yes yes" ]
+          [ "$LINTS; $TESTS" = "success yes; success yes yes yes yes yes" ]

@@ -100,6 +100,8 @@ pub(crate) struct Nearest<'l> {
     pub(crate) shared: Shared<'l>,
     /// Who goes on with it, by name.
     pub(crate) author: Option<&'l str>,
+    /// The row it is for, where its author reads a message.
+    pub(crate) piece: Option<String>,
 }
 
 impl Nearest<'_> {
@@ -114,9 +116,10 @@ impl Nearest<'_> {
             );
         }
         let other = self.author.filter(|author| *author != asker);
-        let ask = other.map_or_else(String::new, |author| {
+        let ask = other.zip(self.piece.as_ref());
+        let ask = ask.map_or_else(String::new, |(author, piece)| {
             format!(
-                "ask {author} first, by `co msg send {author} --ask --body-file -`: a yes, or why not, comes within minutes. Then "
+                "ask {author} first, by `co msg send {piece} --ask --body-file -`: a yes, or why not, comes within minutes. Then "
             )
         });
         format!(

@@ -84,6 +84,11 @@ impl fmt::Display for FilePath<'_> {
 }
 
 impl SlackFile {
+    /// Its name, as a line shows it.
+    pub(crate) fn name(&self) -> FileName {
+        FileName::from(self.name.clone().unwrap_or_default())
+    }
+
     /// What Slack takes it for.
     pub(crate) fn seems(&self) -> FileKind {
         let kinds = [
@@ -120,6 +125,13 @@ impl SlackFile {
 pub(crate) struct Files(Vec<(bool, GivenFile)>);
 
 impl Files {
+    /// They once `leaves_out` went through all of them.
+    pub(crate) fn without(self, leaves_out: impl FnOnce(&mut [GivenFile])) -> Files {
+        let (theirs, mut given): (Vec<bool>, Vec<GivenFile>) = self.0.into_iter().unzip();
+        leaves_out(&mut given);
+        Files(theirs.into_iter().zip(given).collect())
+    }
+
     /// All of them.
     pub(crate) fn all(&self) -> Vec<GivenFile> {
         self.0.iter().map(|(_, file)| file.clone()).collect()
@@ -150,15 +162,14 @@ impl Slack {
         let mut left = Allowance::default();
         let given = own.chain(before).take(NAMED).zip(1..);
         let given = given.map(|((is_theirs, earlier, file), number)| {
-            let name = file.name.clone().unwrap_or_default();
             let content = self
                 .load(file, &mut left, number)
                 .map_or_else(FileContent::Left, |bytes| {
-                    FileContent::of(bytes.into(), approvals)
+                    FileContent::of(bytes.into(), &mut left, approvals)
                 });
             let given = GivenFile {
                 number,
-                name: FileName::from(name),
+                name: file.name(),
                 earlier,
                 content,
             };

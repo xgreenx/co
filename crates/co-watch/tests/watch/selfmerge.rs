@@ -21,6 +21,7 @@ use co_core::{
     Doer,
     LintsPassed,
     PrLinked,
+    PrSettled,
     PrState,
     PullRequestRef,
     Refusal,
@@ -66,7 +67,10 @@ use co_messages::{
     },
     members::KeptStaff,
     messages::{
-        mailroom::Mailroom,
+        mailroom::{
+            Mailroom,
+            Runners,
+        },
         record::{
             ByItself,
             MergeLine,
@@ -81,9 +85,14 @@ use co_messages::{
         },
         room::Room,
     },
-    msg::self_merge::{
-        Complete,
-        Standing,
+    msg::{
+        acted::AskedAct,
+        decisions::LogEnd,
+        notices::WatcherSends,
+        self_merge::{
+            Complete,
+            Standing,
+        },
     },
     send::Sending,
 };
@@ -94,7 +103,10 @@ use co_watch::{
         UnderReview,
     },
     duty::{
+        Duties,
         Duty as _,
+        Passed,
+        Records,
         Tell,
     },
     event::GitHubEvent,
@@ -116,7 +128,10 @@ use jiff::{
     Timestamp,
 };
 
-use crate::moves::room;
+use crate::{
+    duties::Exchanging,
+    moves::room,
+};
 
 const NOW: &str = "2026-12-20T10:00:00+00:00";
 const LATER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -305,7 +320,7 @@ fn left(why: &str) -> Result<Standing, Refusal> {
 
 /// The staffed task with request 9 open, its author's complete line for it, the switch on, and the duty.
 pub(crate) struct Desk {
-    tasks: TaskFolder,
+    tasks: Arc<TaskFolder>,
     room: Arc<Room>,
     judge: Judge,
     merges: Merges,
@@ -364,7 +379,7 @@ impl Desk {
             judged: Judged::default(),
         };
         let desk = Desk {
-            tasks,
+            tasks: Arc::new(tasks),
             room,
             judge,
             merges,
@@ -442,17 +457,21 @@ impl Desk {
         self.tells(minutes, AUTHOR)
     }
 
-    /// One pass `minutes` after the last: what it tells `sender`, line by line, and nobody else.
+    /// One pass `minutes` after the last: what it tells `sender`, line by line, and nobody else. Each request has a
+    /// message of its own.
     fn tells(&mut self, minutes: u64, sender: &str) -> Vec<String> {
         self.now += Duration::from_secs(60 * minutes);
         let tells = self.duty.pass(&mut self.told, self.now).expect("a pass");
-        assert!(tells.len() <= 1, "one notice a pass: {tells:?}");
         let lines = |tell: &Tell| {
             assert_eq!(tell.address, sender);
             assert!(tell.notice);
             assert_eq!(tell.wake, Wake::Now);
             let said = tell.text.lines().filter(|line| line.starts_with("- "));
-            said.map(str::to_owned).collect::<Vec<_>>()
+            let said = said.map(str::to_owned).collect::<Vec<_>>();
+            let of: BTreeSet<_> =
+                said.iter().map(|line| line.split(' ').nth(1)).collect();
+            assert_eq!(of.len(), 1, "one request a message: {tell:?}");
+            said
         };
         tells.iter().flat_map(lines).collect()
     }
@@ -628,6 +647,7 @@ fn a_complete_line_waits_the_time_its_company_gives_a_hold() {
                 offer: false,
                 wake: None,
                 about: None,
+                from: None,
                 teller: None,
             }));
         }
@@ -758,6 +778,42 @@ fn a_request_that_merged_while_its_line_was_judged_is_told_to_nobody() {
         room.add(vec![merged]).expect("a record");
     });
     assert_eq!(desk.passes(0), Vec::<String>::new());
+}
+
+/// The merge answers its author's line at once, and the daemon's own stands until the log tells of the merge. Break: tell a lead of
+/// what a task has as merged, before its line is judged or once it was.
+#[test]
+fn a_request_that_its_task_has_as_merged_is_told_to_nobody() {
+    let own = || MergeLine {
+        by: WATCHER.to_owned(),
+        ..line("M-900002", SECOND, HEAD, true)
+    };
+    let settles = |tasks: &TaskFolder| {
+        let settled = PrSettled {
+            url: pull(SECOND).into(),
+            state: PrState::Merged,
+        };
+        tasks
+            .append("T-0001", &session(WATCHER), settled.into(), None)
+            .expect("its end");
+    };
+    let desk = || {
+        let desk = Desk::open();
+        desk.says(URL, Ok(Standing::Waits));
+        desk.add(Record::MergeLine(own()));
+        desk.says(SECOND, left("its author has no merge line open on it"));
+        desk
+    };
+    let mut before = desk();
+    settles(&before.tasks);
+    assert_eq!(before.passes(0), Vec::<String>::new());
+    assert_eq!(before.judge.rules().asked, [URL]);
+
+    let mut during = desk();
+    let tasks = Arc::clone(&during.tasks);
+    during.meanwhile(2, move |_| settles(&tasks));
+    assert_eq!(during.passes(0), Vec::<String>::new());
+    assert_eq!(during.judge.rules().asked, [URL, SECOND]);
 }
 
 /// Breaks: leave the last look out; or take what it finds for a judgement that failed for good.
@@ -979,6 +1035,59 @@ fn each_cause_is_told_once_while_it_stands() {
     assert_eq!(desk.started(), Vec::<String>::new());
 }
 
+/// Break: keep a judgement whose word did not go out, and the sender of the line hears hours later what keeps it.
+#[test]
+fn a_cause_that_did_not_go_out_is_told_by_the_next_pass() {
+    let mut desk = Desk::beside("M-900002");
+    desk.says(SECOND, left("its checks failed"));
+    let mut lost = desk.told.clone();
+    let tells = desk.duty.pass(&mut lost, desk.now).expect("a pass");
+    assert_eq!(tells.len(), 1);
+    let told = [format!("- {SECOND} at {HEAD}: its checks failed")];
+    assert_eq!(desk.tells(1, "local_peer"), told);
+    assert_eq!(desk.tells(1, "local_peer"), [""; 0]);
+}
+
+/// Breaks: judge a line while no word for a worker can go out, and its sender hears hours later what keeps it; or call it the
+/// reader's own, who may lead the sender's task.
+#[test]
+fn a_line_is_judged_once_its_sender_can_hear() {
+    let mut desk = Desk::beside("M-900002");
+    desk.says(SECOND, left("its checks failed"));
+    let state = tempfile::tempdir().expect("a folder");
+    let sending = &desk.duty.sending;
+    let duties = Duties {
+        store: Arc::clone(desk.tasks.shared().reading()),
+        sends: WatcherSends {
+            room: Arc::clone(&desk.room),
+            staff: Arc::new(Exchanging {
+                staff: Arc::clone(&desk.duty.staff),
+                members: vec!["local_peer"],
+            }),
+            clock: Arc::clone(&sending.clock),
+            settings: sending.settings.clone(),
+        },
+        records: Records {
+            folder: state.path().to_owned(),
+        },
+        clock: Arc::clone(&sending.clock),
+    };
+    assert_eq!(duties.turn(&mut desk.duty), Passed::Unheard);
+    assert_eq!(desk.judged(), 0);
+    let file = desk.tasks.root().join("staff/events.jsonl");
+    let end = LogEnd { file, end: 0 };
+    desk.room.run(Runners::default(), Some(end));
+    let Passed::Told(ids) = duties.turn(&mut desk.duty) else {
+        panic!("the turn did not run")
+    };
+    let texts: Vec<String> = ids
+        .into_iter()
+        .map(|id| desk.room.logged(id).text)
+        .collect();
+    let said = "dry-peer's merge line does not merge by itself";
+    assert!(texts.iter().any(|text| text.starts_with(said)), "{texts:?}");
+}
+
 /// Break: keep what was told past a start.
 #[test]
 fn a_cause_that_is_back_after_a_start_is_told_again() {
@@ -1122,6 +1231,10 @@ fn the_reviewer_that_has_to_compare_again_hears_it_too() {
     assert_eq!(author.address, "local_developer");
     assert!(!author.text.contains(its) && author.text.contains(theirs));
     assert_eq!(reviewer.address, "local_peer");
+    let acts = [AskedAct::Verdict(
+        URL.parse::<PullRequestRef>().unwrap().into(),
+    )];
+    assert_eq!(reviewer.acts, acts, "it is for a reader of the request");
     assert!(!reviewer.text.contains(its), "{}", reviewer.text);
     assert!(
         reviewer

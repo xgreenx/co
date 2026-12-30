@@ -20,6 +20,7 @@ use std::{
 
 use co_command::git::{
     GitCall,
+    GitShim,
     PushWords,
 };
 use co_core::{
@@ -48,15 +49,30 @@ use crate::{
 /// A push as git's words say it: the folder it runs in, the remote it names, and the branches it sends, each by its
 /// name, or none for the folder's own branch.
 #[derive(Debug, PartialEq, Eq)]
-struct Push {
+pub(crate) struct Push {
     folder: PathBuf,
-    remote: Option<String>,
+    pub(crate) remote: Option<String>,
     branches: Vec<Option<String>>,
+    /// Why it sends more than these; none where it does not.
+    beside: Option<&'static str>,
 }
 
-/// What git's words are, for the stop.
+impl Push {
+    /// The names of the branches it sends; an empty one for a folder on no branch.
+    pub(crate) fn names(&self, company: &Company<'_>) -> Result<Vec<String>, Refusal> {
+        let own = match self.branches.contains(&None) {
+            true => company.git()?.current_branch(&self.folder)?,
+            false => String::new(),
+        };
+        let names = self.branches.iter();
+        let names = names.map(|branch| branch.clone().unwrap_or_else(|| own.clone()));
+        Ok(names.collect())
+    }
+}
+
+/// What git's words are, as a push.
 #[derive(Debug, PartialEq, Eq)]
-enum Words {
+pub(crate) enum Words {
     /// No push, or one that deletes or sends tags alone.
     Other,
     /// A push of named branches.
@@ -67,7 +83,7 @@ enum Words {
 
 impl Words {
     /// What `call` is, run in `cwd`.
-    fn of(call: &GitCall, cwd: &Path) -> Words {
+    pub(crate) fn of(call: &GitCall, cwd: &Path) -> Words {
         let Some(words) = PushWords::of(call) else {
             return Words::Other;
         };
@@ -79,24 +95,30 @@ impl Words {
         }
         let text = |word: &OsString| word.to_string_lossy().into_owned();
         let refspecs: Vec<String> = words.refspecs.iter().map(text).collect();
-        let branches = match refspecs.is_empty() {
+        let beside = refspecs
+            .iter()
+            .any(|refspec| [":", "+:"].contains(&refspec.as_str()))
+            .then_some("it sends each branch that both sides have");
+        let branches: Vec<_> = match refspecs.is_empty() {
             true => vec![None],
             false => refspecs
                 .iter()
                 .filter_map(|refspec| Words::branch(refspec))
                 .collect(),
         };
-        match branches.is_empty() {
-            true => Words::Other,
-            false => Words::Push(Push {
+        match (branches.is_empty(), beside) {
+            (true, None) => Words::Other,
+            (true, Some(why)) => Words::Unplaced(why),
+            (false, beside) => Words::Push(Push {
                 folder: call.folder(cwd),
                 remote: words.remote.as_ref().map(text),
                 branches,
+                beside,
             }),
         }
     }
 
-    /// The branch `refspec` sends to: the folder's own for `HEAD`; nothing for a tag or a deletion.
+    /// The branch `refspec` sends to: the folder's own for `HEAD` or `@`; nothing for a tag or a deletion.
     fn branch(refspec: &str) -> Option<Option<String>> {
         let refspec = refspec.trim_start_matches('+');
         let to = refspec.rsplit_once(':').map_or(refspec, |(from, to)| {
@@ -108,8 +130,9 @@ impl Words {
         if to.is_empty() || to.starts_with("refs/tags/") {
             return None;
         }
-        let to = to.strip_prefix("refs/heads/").unwrap_or(to);
-        Some((to != "HEAD").then(|| to.to_owned()))
+        let whole = to.strip_prefix("refs/heads/");
+        let to = whole.or_else(|| to.strip_prefix("heads/")).unwrap_or(to);
+        Some((!["HEAD", "@"].contains(&to)).then(|| to.to_owned()))
     }
 }
 
@@ -222,6 +245,7 @@ impl Held {
     /// and standard error says so. It is a push of `owner`'s, whose run makes it, else of the session that runs the command.
     pub(crate) fn by_the_stop(
         company: &Company<'_>,
+        git: GitShim<'_>,
         (call, cwd): (&GitCall, &Path),
         owner: Option<&str>,
     ) -> Result<Option<Refusal>, Refusal> {
@@ -229,10 +253,12 @@ impl Held {
             Words::Other => None,
             Words::Unplaced(why) => Some(Held::Unplaced(why.to_owned())),
             Words::Push(push) => {
-                Held::of(company, &push, owner).unwrap_or_else(|error| {
+                let held = Held::of(company, git, (call, &push), owner);
+                let held = held.unwrap_or_else(|error| {
                     tracing::warn!(%error, "the stop is not asked, so the push goes");
                     None
-                })
+                });
+                held.or(push.beside.map(|why| Held::Unplaced(why.to_owned())))
             }
         };
         Ok(match held {
@@ -259,7 +285,8 @@ impl Held {
     /// How the stop stands to `push`: none where it goes on.
     fn of(
         company: &Company<'_>,
-        push: &Push,
+        git: GitShim<'_>,
+        (call, push): (&GitCall, &Push),
         owner: Option<&str>,
     ) -> Result<Option<Held>, Refusal> {
         let store = company.reader()?;
@@ -267,14 +294,7 @@ impl Held {
         let Some(stopped) = Stopped::standing(store, &pusher.name)? else {
             return Ok(None);
         };
-        let addresses = company
-            .git()?
-            .push_addresses(&push.folder, push.remote.as_deref())?;
-        let repos: Vec<Repo> = addresses
-            .iter()
-            .filter_map(|address| Repo::of_remote(address))
-            .collect();
-        let known = repos.len() == addresses.len();
+        let (repos, known) = git.push_repos(call, push.remote.as_deref())?;
         let unknown =
             || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
         let (mut told, mut failed) = ((!known).then(unknown), None);
@@ -325,11 +345,7 @@ impl Held {
         let github = company.github()?;
         let listing = store.tasks().map_err(Refusal::from)?;
         let mut unplaced = None;
-        for branch in &push.branches {
-            let branch = match branch {
-                Some(branch) => branch.clone(),
-                None => company.git()?.current_branch(&push.folder)?,
-            };
+        for branch in push.names(company)? {
             if branch.is_empty() {
                 unplaced = Some(Held::Unplaced("the folder is on no branch".to_owned()));
                 continue;

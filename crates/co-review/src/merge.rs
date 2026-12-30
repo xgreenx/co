@@ -666,7 +666,6 @@ impl Mergeable<'_> {
                 approved: false,
                 trunk: None,
                 files: None,
-                answered: None,
             }),
             Seen::NotDone { why } | Seen::Waits { why, .. } => {
                 Err(Refusal::new(format!("{pr} is not merged as asked: {why}.")))
@@ -705,8 +704,6 @@ pub struct Merged {
     pub trunk: Option<String>,
     /// What [`HeadFiles`] tells of the files it made, where that did not stop it.
     pub files: Option<String>,
-    /// What became of the answer to what it asked of the company; none where it asked nothing.
-    pub answered: Option<String>,
 }
 
 /// What became of one request.
@@ -909,8 +906,8 @@ impl Company<'_, Store> {
     }
 
     /// Merges what `mergeable` holds once the files its merge makes pass, or their faults have the owner's yes, and what it
-    /// asks of the company is answered: `before` hears how as it is about to start, then the store is read last for a stop,
-    /// and a pinned line that moves on its facts has them written into its thread. The answer is kept after the merge.
+    /// asks of the company is answered: `before` hears how as it is about to start, the answer is kept, then the store is read
+    /// last for a stop, and a pinned line that moves on its facts has them written into its thread.
     fn land<G: GitHub, A: Acting>(
         &mut self,
         by: &Merging<'_, G, A>,
@@ -924,6 +921,14 @@ impl Company<'_, Store> {
         let merged = mergeable.merge(by, |method, yes| {
             // It may take seconds, in which a stop can come.
             before(request, method);
+            if let Some((asks, asked)) = by.asks.zip(asked) {
+                asks.keeps(&asked).map_err(|why| {
+                    let pr = &request.pr;
+                    Refusal::new(format!(
+                        "{pr} is not merged: its answer is not kept: {why}"
+                    ))
+                })?;
+            }
             let yes = self.unstopped(by.github, request, yes)?;
             if let Some((task_id, proven)) = pinned {
                 self.proven(request, &task_id, &proven)?;
@@ -931,12 +936,9 @@ impl Company<'_, Store> {
             Ok(yes)
         })?;
         let yes = merged.yes.or(over);
-        let kept = by.asks.zip(asked);
-        let answered = kept.map(|(asks, asked)| asks.keeps(request, &asked));
         Ok(Merged {
             files,
             yes,
-            answered,
             ..merged
         })
     }
@@ -1297,7 +1299,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
-    /// reviews. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
+    /// reviews; refused where GitHub did not tell its files, by which it needs them. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
     /// stacked, held by a member or joins a request that is, or goes into a branch that is not the repo's default;
     /// GitHub blocks it; a person's changes request or the manager's changes at its head stand; a review group its
     /// change needs has not approved it, but for a pinned line that asks none, on facts GitHub tells now; no merge line
@@ -1314,6 +1316,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Standing { ci, merge, .. } = &state.standing;
         if let Some(why) = state.left(pr, sha) {
             return Ok(vec![Stop::new(StopKind::ForGood, why)]);
+        }
+        if let Some(why) = state.unlisted.get() {
+            let why = format!(
+                "which reviews {pr} needs is not known, its files were not read: {why}"
+            );
+            return Err(Refusal::new(why).into());
         }
         let mut stops = Vec::new();
         if ci.draft {
@@ -1694,11 +1702,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         }
+        Ok(self.member_in(task, &staff, &self.merge_owners())?)
+    }
+
+    /// The roles that merge, by the settings.
+    pub fn merge_owners(&self) -> Vec<&str> {
         let gate = self.config.approvals.gate(GateName::Merge);
-        let owners: Vec<&str> = gate
-            .iter()
+        gate.iter()
             .flat_map(|gate| gate.owners.iter().map(String::as_str))
-            .collect();
-        Ok(self.member_in(task, &staff, &owners)?)
+            .collect()
     }
 }

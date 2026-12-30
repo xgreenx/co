@@ -77,6 +77,7 @@ use co_watch::{
     duty::{
         Duty as _,
         Tell,
+        To,
     },
     event::GitHubEvent,
     hook::Kind,
@@ -85,7 +86,10 @@ use co_watch::{
 };
 use jiff::Timestamp;
 
-use crate::moves::room;
+use crate::{
+    letgo::LetGo,
+    moves::room,
+};
 
 mod ahead;
 
@@ -322,7 +326,12 @@ fn conflict(since: &str) -> Tell {
     let text = format!(
         "T-0001: {URL} conflicts with `main` since {since}. Take `main` in and solve:\n- {FILE}"
     );
-    Tell::act(AUTHOR, text, Wake::Now)
+    Tell::act(at_its_work(), text, Wake::Now)
+}
+
+/// Whoever works on the request.
+fn at_its_work() -> To {
+    To::piece(AUTHOR, [URL.parse::<PullRequestRef>().expect("a request")])
 }
 
 /// Break: tell at each push to the base, name the newest commit, or keep the mark once the two merge again.
@@ -515,6 +524,27 @@ fn a_conflict_of_a_blocked_request_is_told_once_the_block_has_ended() {
     desk.pushes();
     writes(&desk, resolved("B3").into());
     assert_eq!(desk.look(), [], "it is mended");
+}
+
+/// Breaks: tell the author who was just told that somebody else goes on; or tell nobody once the request is taken.
+#[test]
+fn a_conflict_of_a_request_that_was_let_go_is_told_to_who_takes_it() {
+    let mut desk = Desk::open();
+    let writes = |desk: &Desk, body: Body| {
+        let written = desk.tasks.append("T-0001", &session(AUTHOR), body, None);
+        written.expect("a write");
+    };
+    let LetGo { taken, row, left } = LetGo::new();
+    for body in [taken.clone().into(), row.into(), left.into()] {
+        writes(&desk, body);
+    }
+    desk.put(FILE, "the base\ntwo\n");
+    desk.lands("The first line (#11)");
+    assert_eq!(desk.look(), []);
+    assert_eq!(desk.files(), Some(&[FILE.to_owned()][..]));
+    writes(&desk, taken.into());
+    let by = URL.replace("/9", "/11");
+    assert_eq!(desk.look(), [conflict(&format!("{by} merged"))]);
 }
 
 /// Break: take a failure of git for a conflict, or forget what was not looked at.
