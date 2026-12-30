@@ -235,7 +235,7 @@ impl Hearing for Ear {
 }
 
 impl Heard for &Ear {
-    fn heard(&self, _: &Sent) -> bool {
+    fn heard(&self, _: &CompanySession, _: &Sent) -> bool {
         !self.keeps().held
     }
 

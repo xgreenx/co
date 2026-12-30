@@ -236,6 +236,12 @@ impl Company {
         }
     }
 
+    /// Whether `sent` reaches the developer now.
+    fn hears(hearing: &StoreHearing, sent: &Sent) -> bool {
+        let member = DEV.parse().expect("a session");
+        hearing.look().heard(&member, sent)
+    }
+
     fn path(&self, under: &str) -> PathBuf {
         self.home.path().join(under)
     }
@@ -439,19 +445,23 @@ fn under_a_hold_only_the_owner_the_managers_and_the_watchers_word_of_it_are_hear
     let company = Company::new();
     company.roster(&[&HIRED[0], &HIRED[1], &HOLD]);
     let hearing = company.hearing();
-    assert!(
-        hearing
-            .look()
-            .heard(&Company::sent("W-0001", "is the oven off?"))
-    );
-    assert!(hearing.look().heard(&Company::sent(MANAGER, "merge it")));
-    assert!(hearing.look().heard(&Company::sent(WATCHER, &HELD)));
-    assert!(!hearing.look().heard(&Company::sent(WATCHER, "a PR moved")));
-    assert!(
-        !hearing
-            .look()
-            .heard(&Company::sent(DEV, "a review, please"))
-    );
+    assert!(Company::hears(
+        &hearing,
+        &Company::sent("W-0001", "is the oven off?")
+    ));
+    assert!(Company::hears(
+        &hearing,
+        &Company::sent(MANAGER, "merge it")
+    ));
+    assert!(Company::hears(&hearing, &Company::sent(WATCHER, &HELD)));
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(WATCHER, "a PR moved")
+    ));
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(DEV, "a review, please")
+    ));
 }
 
 /// The owner's hold reaches a hearing at its next look, with no earlier read of the roster left to age out. Break: the
@@ -460,17 +470,15 @@ fn under_a_hold_only_the_owner_the_managers_and_the_watchers_word_of_it_are_hear
 fn a_hold_appended_since_the_last_look_is_heard_at_once() {
     let company = Company::new();
     let hearing = company.hearing();
-    assert!(
-        hearing
-            .look()
-            .heard(&Company::sent(DEV, "a review, please"))
-    );
+    assert!(Company::hears(
+        &hearing,
+        &Company::sent(DEV, "a review, please")
+    ));
     company.roster(&[&HIRED[0], &HIRED[1], &HOLD]);
-    assert!(
-        !hearing
-            .look()
-            .heard(&Company::sent(DEV, "a review, please"))
-    );
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(DEV, "a review, please")
+    ));
 }
 
 #[test]
@@ -659,7 +667,10 @@ fn a_store_that_does_not_read_hears_nothing_and_keeps_the_member() {
     let company = Company::new();
     company.roster(&["{\"v\": 1, \"kind\": \"hired\", \"at\": \"no time\"}"]);
     let hearing = company.hearing();
-    assert!(!hearing.look().heard(&Company::sent(MANAGER, "merge it")));
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(MANAGER, "merge it")
+    ));
     assert!(hearing.look().kept(&company_session(DEV)));
     assert!(
         hearing.look().stopped(&company_session(DEV)),

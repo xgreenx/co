@@ -77,6 +77,10 @@ use co_review::{
         PieceRoute,
     },
 };
+use co_store::roster::{
+    Roster,
+    Session,
+};
 use co_watch::calls::HearRoute;
 use serde::{
     Deserialize,
@@ -446,9 +450,20 @@ impl StopHook {
         {
             return Ok(None);
         }
+        // Such a chat writes the summary that it is asked for: what its member goes on with waits for its own conversation.
+        let is_lent = self.is_lent(ctx);
+        if is_lent && input.stop_hook_active {
+            return Ok(None);
+        }
+        let unlisted = unlisted.filter(|_| !is_lent);
         let due = match by {
+            _ if is_lent => None,
             EndsBy::Words => input.due(&daemon, by.deadline()),
             EndsBy::Act(behind) => behind.due.cloned(),
+        };
+        let goes_on = || match is_lent {
+            true => Vec::new(),
+            false => input.goes_on(ctx, &daemon, due.as_ref(), by),
         };
         let moves = due.as_ref().is_some_and(Due::moves);
         if moves && input.stop_hook_active {
@@ -471,10 +486,7 @@ impl StopHook {
         }
         // A notice or an offer alone waits for the next wake; once another item blocks, the block carries it too.
         if !open.iter().any(Item::holds_a_turn) {
-            let parts: Vec<String> = asked
-                .into_iter()
-                .chain(input.goes_on(ctx, &daemon, due.as_ref(), by))
-                .collect();
+            let parts: Vec<String> = asked.into_iter().chain(goes_on()).collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
         let mut room = HookRoom::hook();
@@ -517,7 +529,7 @@ impl StopHook {
             .into_iter()
             .chain(list)
             .chain(asked)
-            .chain(input.goes_on(ctx, &daemon, due.as_ref(), by))
+            .chain(goes_on())
             .collect();
         Ok(Some(parts.join(GAP)))
     }
@@ -563,6 +575,20 @@ impl StopHook {
         }
         ask::<EndedRoute>(&daemon, &(), by.deadline()).map_err(Allowed::Unanswered)?;
         Ok(After::Ends)
+    }
+
+    /// Whether the caller's chat holds a conversation that is lent to it for a summary; not where that does not read.
+    fn is_lent(&self, ctx: &Context<'_>) -> bool {
+        let lent = || -> Result<bool, Refusal> {
+            let session =
+                Session::from_env(ctx.company.env(), None).map_err(Refusal::of)?;
+            let roster = Roster::of(&**ctx.company.reader()?)?;
+            Ok(roster.lent.contains_key(&session.id))
+        };
+        lent().unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook stop: whether the chat holds a lent conversation was not read");
+            false
+        })
     }
 
     /// The turn's last words, where they may hold it; none where nobody holds the caller's role or that did not read.

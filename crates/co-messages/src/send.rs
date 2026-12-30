@@ -486,9 +486,9 @@ impl Sending {
         };
         // When `member`'s parked wait has the message due; none where something but a quiet window keeps it back.
         let opens = |member: &CompanySession| {
-            let company = company
-                .as_ref()
-                .filter(|company| company.heard(&sent) && !company.kept(member))?;
+            let company = company.as_ref().filter(|company| {
+                company.heard(member, &sent) && !company.kept(member)
+            })?;
             let window = Window {
                 quiet: company.quiet(member),
                 rushes: |sent: &Sent| company.rushes(sent),

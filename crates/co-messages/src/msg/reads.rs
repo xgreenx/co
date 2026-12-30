@@ -49,6 +49,7 @@ use crate::{
     },
     messages::{
         record::{
+            EXCHANGE,
             MergeLine,
             Sent,
         },
@@ -314,12 +315,33 @@ impl Answer<OpenRoute> for Reading {
     /// The caller's open items, each message once: those to it that it has not read, oldest first, a delivery its
     /// conversation holds by now being read; then, while the ask gate stands, each ask logged after the gate
     /// that it read and has not answered, handed on or parked, or whose park's event came; then each closed
-    /// task whose close left it owing its answer on what it learned, which `co memory learned` clears.
+    /// task whose close left it owing its answer on what it learned, which `co memory learned` clears. While its chat holds a
+    /// lent conversation, only what that is asked and has not read: the member's own items wait for its own one.
     fn answer(&self, asking: &Asking, (): ()) -> Result<Vec<Item>, Refusal> {
         let now = self.now();
         let looked = self
             .deliveries
             .settle(asking, Seen::In(None), &self.room, now);
+        let as_open = |sent: &Sent| {
+            Some(Item::Unread {
+                id: sent.id,
+                from: sent.member()?,
+                at: sent.at,
+                wake: sent.wakes(),
+                quiet: sent.quiet(),
+                landed: looked
+                    .transcript
+                    .clone()
+                    .filter(|_| looked.landed.contains(&sent.id)),
+            })
+        };
+        if let Some(since) = self.staff.lent(&asking.member)? {
+            return Ok(self.room.read(|mailroom| {
+                let inbox = mailroom.inbox(asking.member.as_str());
+                let asked = inbox.unread().filter(|sent| sent.is_told(EXCHANGE, since));
+                asked.filter_map(as_open).collect()
+            }));
+        }
         let (unread, mut asks, parts) = self.room.read(|mailroom| {
             let inbox = mailroom.inbox(asking.member.as_str());
             let unread: Vec<Sent> = inbox.unread().cloned().collect();
@@ -353,19 +375,7 @@ impl Answer<OpenRoute> for Reading {
                 }
             }
         }
-        let unread = unread.iter().filter_map(|sent| {
-            Some(Item::Unread {
-                id: sent.id,
-                from: sent.member()?,
-                at: sent.at,
-                wake: sent.wakes(),
-                quiet: sent.quiet(),
-                landed: looked
-                    .transcript
-                    .clone()
-                    .filter(|_| looked.landed.contains(&sent.id)),
-            })
-        });
+        let unread = unread.iter().filter_map(as_open);
         let learned = self.owing.learned(asking.member.as_str())?;
         let learned = learned.into_iter().map(|task| Item::Learned { task });
         Ok(unread.chain(asks).chain(learned).collect())

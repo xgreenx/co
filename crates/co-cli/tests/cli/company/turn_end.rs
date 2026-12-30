@@ -8,7 +8,10 @@ use co_review::fresh::{
     TookRow,
     TookSeat,
 };
-use co_store::order::Subtask;
+use co_store::{
+    order::Subtask,
+    roster::Lent,
+};
 
 use super::*;
 
@@ -307,4 +310,64 @@ fn a_manager_whom_only_a_task_names_keeps_its_longer_conversation() {
     let ran = case.co("manager", &["hook", "compact"], &input);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     assert!(ran.out.contains("is compacted at 600000"), "{}", ran.out);
+}
+
+/// Breaks: hold the turn of a chat with a lent conversation over what its member left, over its next piece, a review or the news;
+/// ask it for the summaries of its member; let it end while it has not read what the lent one is asked; or keep it so once the
+/// member's own conversation is back.
+#[test]
+fn a_chat_with_a_lent_conversation_is_held_for_nothing_of_its_member_s() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    let lent = |at: &str, actions: &[&str]| {
+        case.staff(Change::Lent(Lent {
+            at: at.parse().expect("a moment"),
+            session: "local_dev-9".to_owned(),
+            folder: "/dev".to_owned(),
+            actions: actions
+                .iter()
+                .map(|one| one.parse().expect("an action"))
+                .collect(),
+        }));
+    };
+    let asked = Item::Unread {
+        id: "M-0012".parse::<MessageId>().expect("an id"),
+        from: member_name("co-watch"),
+        at: "2026-12-17T11:00:00+00:00".parse::<At>().expect("a moment"),
+        wake: Wake::Now,
+        quiet: false,
+        landed: None,
+    };
+    {
+        let mut queue = post.1.lock().expect("the queue");
+        queue.rest = Some(GivenRest {
+            member: "local_dev-9".to_owned(),
+            rows: BTreeSet::new(),
+            line: "What you left".to_owned(),
+        });
+        queue.news = Some(GivenNews {
+            member: "local_dev-9".to_owned(),
+            tasks: vec![case.task.clone()],
+            line: "News of the tasks you run".to_owned(),
+        });
+        queue.review = Some("A request waits for a review".to_owned());
+    }
+    let ends = |open: &[Item], kept_going: bool| {
+        post.1.lock().expect("the queue").open = open.to_vec();
+        let input = format!(
+            r#"{{"hook_event_name": "Stop", "session_id": "claude-dev-9", "stop_hook_active": {kept_going}}}"#
+        );
+        let ran = case.co("dev-9", &["hook", "stop"], &input);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    };
+    lent("2026-12-17T10:59:00+00:00", &["developer/work/T-0001/Menu"]);
+    assert_eq!((ends(&[], false), ends(&[], true)), Default::default());
+    let held = ends(slice::from_ref(&asked), false);
+    assert!(held.contains("M-0012"), "{held}");
+    assert!(!held.contains("What you left"), "{held}");
+    lent("2026-12-17T11:01:00+00:00", &[]);
+    let own = ends(&[], false);
+    assert!(own.contains("What you left"), "{own}");
 }

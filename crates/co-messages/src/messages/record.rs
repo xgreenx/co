@@ -243,6 +243,9 @@ pub struct Sent {
     pub teller: Option<Teller>,
 }
 
+/// The duty that lays the conversations into the chats, and that asks a lent one for its summary.
+pub const EXCHANGE: &str = "exchange";
+
 /// The duty that a message of the watcher's comes from, and the one thing that it is of.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Teller {
