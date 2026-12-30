@@ -19,6 +19,7 @@ use co_fixtures::tasks::{
     REPO,
     URL,
     pull,
+    takes,
 };
 use co_review::summary::SummaryOf;
 use co_store::{
@@ -28,6 +29,7 @@ use co_store::{
         Began,
         Change,
         Holds,
+        Lent,
         Roster,
     },
 };
@@ -278,6 +280,63 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
             let taken = case.adds("dev-two", "staff/events.jsonl", &line.line()?)?;
             assert_eq!(taken.is_ok(), may, "{line:?}: {taken:?}");
         }
+    }
+    Ok(())
+}
+
+/// Breaks: refuse the summary to the chat that the daemon lent the conversation of a row or a review, by the command or by the
+/// hand-in; let it speak of any other piece, or do more than that; or let it go on once the conversation went back.
+#[test]
+fn who_has_a_lent_conversation_sums_up_what_it_was_lent_for() -> Outcome {
+    let desk = Desk::open()?;
+    for key in ["dev-one", "dev-two"] {
+        desk.hire(key, "developer", "claude")?;
+    }
+    desk.plan(&[
+        ("A", "free (developer)", "any", "open"),
+        ("B", "free (developer)", "any", "open"),
+    ])?;
+    desk.write_as("developer", linked())?;
+    desk.write_as("dev-one", takes("A"))?;
+    desk.write_as("dev-one", takes("B"))?;
+    let row: Action = format!("developer/work/{}/A", desk.id()).parse()?;
+    let review = Action::review("developer", pull(URL).into());
+    desk.co("dev-one")
+        .given_to("c-1", [row.clone(), review.clone()])?;
+    let case = Case::of(desk)?;
+    for (actions, may) in [(vec![row, review.clone()], true), (Vec::new(), false)] {
+        case.desk.staff(Change::Lent(Lent {
+            at: AT.parse()?,
+            session: "local_dev-two".to_owned(),
+            folder: "/dev".to_owned(),
+            actions,
+        }))?;
+        for (row, may) in [("A", may), ("B", false)] {
+            let said = case.desk.co("dev-two").sum_up(case.desk.id(), row, "Half.");
+            assert_eq!(said.is_ok(), may, "{row}: {said:?}");
+            let summed = Summed {
+                row: row.to_owned(),
+                text: "Half.".to_owned(),
+            };
+            let line = case.event("dev-two", summed)?;
+            let handed = case.adds("dev-two", &case.log(), &line)?;
+            assert_eq!(handed.is_ok(), may, "{row}: {handed:?}");
+        }
+        let said = case.desk.co("dev-two").sum_up_action(&review, "Half.");
+        assert_eq!(said.is_ok(), may, "{said:?}");
+        let summed = ActionSummed {
+            action: review.to_string(),
+            text: "Half.".to_owned(),
+        };
+        let line = case.event("dev-two", summed)?;
+        let handed = case.adds("dev-two", &case.log(), &line)?;
+        assert_eq!(handed.is_ok(), may, "{handed:?}");
+        let back = WentBack {
+            row: "A".to_owned(),
+            leaves: "c-3".to_owned(),
+        };
+        let line = case.event("dev-two", back)?;
+        assert!(case.adds("dev-two", &case.log(), &line)?.is_err());
     }
     Ok(())
 }

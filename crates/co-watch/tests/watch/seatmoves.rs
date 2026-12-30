@@ -1,6 +1,7 @@
 //! A review that is taken goes on in its own conversation, over the seats, the staff log and the files of the chats.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     path::PathBuf,
@@ -21,7 +22,10 @@ use co_fixtures::tasks::{
     URL,
     pull,
 };
-use co_messages::members::KeptStaff;
+use co_messages::{
+    members::KeptStaff,
+    messages::record::MessageId,
+};
 use co_store::{
     action::Action,
     roster::{
@@ -120,6 +124,14 @@ impl Chats for AtRest {
         Ok(false)
     }
 
+    fn free(&self, _: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
+    }
+
+    fn read_since(&self, _: &str, _: At) -> Result<Vec<MessageId>, Refusal> {
+        Ok(Vec::new())
+    }
+
     fn runs(&self, _: &str) -> Result<bool, Refusal> {
         Ok(false)
     }
@@ -167,6 +179,7 @@ impl Case {
             noted: Vec::new(),
             rung: Bell::hung().1,
             waits: false,
+            ends: None,
         };
         let case = Case {
             seats,

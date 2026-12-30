@@ -162,6 +162,13 @@ impl<'s> Endings<'s> {
         };
         let position = CompanyRoles::position_of(&member.role);
         let action = self.positioned(action)?;
+        if let Some(lent) = roster.lent.get(session) {
+            for one in &lent.actions {
+                if self.positioned(one)? == action {
+                    return Ok(true);
+                }
+            }
+        }
         let mut last: Option<Holding<'_>> = None;
         for name in roster.given() {
             if self.shown(name)? == action

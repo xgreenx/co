@@ -51,6 +51,7 @@ impl Starting<'_> {
             noted: vec![seen::SEEN, lines::TOLD],
             rung: next_heard.clone(),
             waits: false,
+            ends: None,
         })
     }
 }

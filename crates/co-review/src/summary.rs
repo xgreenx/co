@@ -116,7 +116,10 @@ impl Company<'_> {
                 task: task_id.clone(),
                 row: row.id().to_owned(),
             };
-            self.its_builder(&task, &row)?;
+            let session = self.caller().0;
+            if !self.staff()?.has_lent(session, &task.id, row.id()) {
+                self.its_builder(&task, &row)?;
+            }
             let summed = Summed {
                 row: of.row.clone(),
                 text: text.to_owned(),

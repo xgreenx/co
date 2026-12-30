@@ -57,6 +57,7 @@ use serde::{
 use crate::pace::Budget;
 
 pub mod exchange;
+mod lending;
 
 /// `action.held`: what is known of actions.
 pub struct ActionRoute;

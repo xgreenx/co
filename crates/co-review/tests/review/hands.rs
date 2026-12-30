@@ -1006,7 +1006,7 @@ fn an_author_hands_in_from_a_session_that_joined_as_it() -> Outcome {
 }
 
 /// Breaks: take a member's word that its conversation begins later than now, or that the daemon laid one in its chat, which ends a
-/// person's stop.
+/// person's stop, or lent it one, by which it speaks of the pieces of others.
 #[test]
 fn a_member_hands_in_no_moment_to_come_and_no_word_of_the_daemon() -> Outcome {
     let case = Case::open()?;
@@ -1015,8 +1015,11 @@ fn a_member_hands_in_no_moment_to_come_and_no_word_of_the_daemon() -> Outcome {
     assert!(taken.is_err(), "{taken:?}");
     let laid =
         r#"{"at":"2026-12-17T10:00:00+00:00","kind":"laid","session":"local_developer"}"#;
-    let taken = case.adds("developer", "staff/events.jsonl", laid)?;
-    assert!(taken.is_err(), "{taken:?}");
+    let lent = r#"{"at":"2026-12-17T10:00:00+00:00","kind":"lent","session":"local_developer","folder":"/dev","actions":["developer/work/T-0001/A"]}"#;
+    for line in [laid, lent] {
+        let taken = case.adds("developer", "staff/events.jsonl", line)?;
+        assert!(taken.is_err(), "{taken:?}");
+    }
     Ok(())
 }
 

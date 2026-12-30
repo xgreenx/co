@@ -1,0 +1,282 @@
+//! A stored conversation is summed up in a chat with nothing to do before its cache ends, and that chat gets its own one back.
+
+use std::{
+    fs::OpenOptions,
+    io::Write as _,
+};
+
+use co_core::{
+    PrLinked,
+    Summed,
+};
+use co_fixtures::{
+    tasks::pull,
+    two_chats::REQUEST,
+};
+use co_store::{
+    action::Endings,
+    roster::TellsConversation,
+};
+
+use super::*;
+
+/// The cache of the worker's conversation ends an hour after its last call, at 13:00.
+const RULE: &str = "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 1000\ncached = \"1h\"\nsummed_before = \"10m\"\n";
+/// Within the last ten minutes of it.
+const LATE: &str = "2026-12-17T12:51:00Z";
+
+impl Case {
+    /// The worker went from its row to the next one, so that the first one's conversation lies in the store with no summary; the
+    /// reader has nothing to do.
+    fn left() -> Outcome<Case> {
+        let mut case = Case::open()?;
+        fs::write(case.build.path().join("fresh.toml"), RULE)?;
+        case.folder.create("Shop", &session("local_manager"));
+        let plan = "| task | owner | state |\n|---|---|---|\n| Menu: the soup | dev-1 | open |\n| Bell: the ring | dev-1 | open |\n";
+        fs::write(case.folder.root().join("T-0001/plan.md"), plan)?;
+        case.takes(&WORKER, "Menu")?;
+        case.takes(&WORKER, "Bell")?;
+        case.next(BELL)?;
+        assert_eq!(case.pass(NOW)?.len(), 1);
+        assert_eq!(case.pass("2026-12-17T12:11:00Z")?, []);
+        case.set(|state| (state.up, state.free) = (true, vec![READER.session]));
+        Ok(case)
+    }
+
+    /// Where the reader's chat reads its conversation.
+    fn reads(&self) -> PathBuf {
+        READER.transcript(&Home::at(self.home.path()))
+    }
+
+    /// The chat of the reader starts, and a turn with a prompt at `time` runs there and ends.
+    fn turn(&self, time: &str) -> Outcome {
+        let mut file = OpenOptions::new().append(true).open(self.reads())?;
+        writeln!(
+            file,
+            r#"{{"type":"user","uuid":"p-{time}","timestamp":"2026-12-17T{time}Z","origin":{{"kind":"plugin"}},"message":{{"content":"Go on."}}}}"#
+        )?;
+        writeln!(
+            file,
+            r#"{{"type":"assistant","uuid":"a-{time}","timestamp":"2026-12-17T{time}Z","message":{{"content":[{{"type":"text","text":"Done."}}],"usage":{{"input_tokens":70000}}}}}}"#
+        )?;
+        self.set(|state| state.up = true);
+        Ok(())
+    }
+
+    /// Whether the reader may write how far the worker's first row is.
+    fn lets(&self) -> Outcome<bool> {
+        let store = self.folder.store().reading();
+        let roster = store.roster()?;
+        let action = WORKER.action();
+        let task = action.task(store)?.ok_or("its task")?;
+        let runs = READER.conversation.to_owned();
+        let by = (&*roster, (READER.session, &runs as &dyn TellsConversation));
+        Ok(Endings::of(store).lets_sum_up(by, &task, &action)?)
+    }
+
+    fn ended(&self) -> usize {
+        self.chats.0.lock().expect("no panic").ended
+    }
+}
+
+/// Breaks: leave the stored conversation unasked; ask long before its cache ends; copy it; let the reader say how far the row is
+/// before it has the conversation, or once that went back; take the start of its chat for the end of the turn; keep the lent
+/// one there; lose what the turn added, or the reader's own; let the messages that came meanwhile go with it; or ask again
+/// where there was no work since.
+#[test]
+fn a_free_chat_sums_up_a_stored_conversation_and_gets_its_own_back() -> Outcome {
+    let mut case = Case::left()?;
+    let stored = case.stored(WORKER.action)?;
+    let (talk, review) = (found(&stored)?, found(&case.reads())?);
+    let seen = case.duty.home.cache("co/seen").join(READER.conversation);
+    let read = fs::read_to_string(&seen)?;
+    assert_eq!(case.pass("2026-12-17T12:49:00Z")?, []);
+    assert_eq!(
+        case.duty.next("2026-12-17T12:49:00Z".parse()?),
+        Some("2026-12-17T12:50:00Z".parse()?)
+    );
+    assert!(!case.lets()?);
+
+    let tells = case.pass(LATE)?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert_eq!(tell.address, READER.session);
+    let command = format!("\n- `co summary {} --body-file -`", WORKER.action);
+    assert!(
+        tell.text.contains(&command) && tell.text.contains("2026-12-17T13:00:00"),
+        "{}",
+        tell.text
+    );
+    assert_eq!(found(&case.reads())?, talk);
+    assert!(!stored.exists() && !seen.exists());
+    assert!(case.lets()?);
+
+    assert_eq!(
+        case.pass("2026-12-17T12:52:00Z")?,
+        [],
+        "its turn is to come"
+    );
+    assert_eq!(found(&case.reads())?, talk);
+    case.turn("12:52:10")?;
+    case.set(|state| {
+        state.keeps = Some("a turn runs in it".to_owned());
+        state.read = MESSAGE.parse().into_iter().collect();
+    });
+    assert_eq!(case.pass("2026-12-17T12:52:30Z")?, []);
+    assert!(case.duty.waits && !stored.exists());
+
+    case.set(|state| state.keeps = None);
+    let tells = case.pass("2026-12-17T12:53:00Z")?;
+    assert_eq!(tells.len(), 1, "{tells:?}");
+    assert!(tells[0].address == READER.session && tells[0].text.contains(MESSAGE));
+    let (text, inode) = found(&stored)?;
+    assert!(text.starts_with(&talk.0) && text.contains("12:52:10") && inode == talk.1);
+    assert_eq!(found(&case.reads())?, review);
+    assert_eq!(fs::read_to_string(&seen)?, read);
+    assert!(!case.lets()?);
+    assert_eq!(case.pass("2026-12-17T13:45:00Z")?, [], "it was asked");
+    assert_eq!(found(&stored)?, (text, inode));
+    Ok(())
+}
+
+/// Breaks: take a chat that has work, that something keeps, that is not exchanged or whose member has a piece to go to; begin a
+/// new conversation in the place of one that is past; or ask for what stands written.
+#[test]
+fn without_a_free_chat_or_a_need_nothing_moves() -> Outcome {
+    let stays = |case: &mut Case, now: &str, why: &str| -> Outcome {
+        let talks = (found(&case.stored(WORKER.action)?)?, found(&case.reads())?);
+        let ended = case.ended();
+        assert_eq!(case.pass(now)?, [], "{why}");
+        let after = (found(&case.stored(WORKER.action)?)?, found(&case.reads())?);
+        assert_eq!((after, case.ended()), (talks, ended), "{why}");
+        Ok(())
+    };
+    let mut case = Case::left()?;
+    case.set(|state| state.free.clear());
+    stays(&mut case, LATE, "nobody is free")?;
+    assert!(case.duty.waits, "somebody may be in a minute");
+    case.set(|state| {
+        state.free = vec![READER.session];
+        state.keeps = Some("a person typed in it a moment ago".to_owned());
+    });
+    stays(&mut case, "2026-12-17T12:52:00Z", "a person has it")?;
+    case.set(|state| state.keeps = None);
+    stays(&mut case, "2026-12-17T13:00:00Z", "the cache ended")?;
+
+    let mut summed = Case::left()?;
+    summed.folder.clock().set("2026-12-17T12:01:00Z".parse()?);
+    let body = Summed {
+        row: "Menu".to_owned(),
+        text: "The soup is printed.".to_owned(),
+    };
+    let worker = session(WORKER.session);
+    summed.folder.append("T-0001", &worker, body.into(), None)?;
+    stays(&mut summed, LATE, "it is summed up")?;
+
+    let mut others = Case::left()?;
+    let set = "for = [\"dev-1\"]\nbegins = \"begins.jsonl\"\n";
+    fs::write(others.build.path().join("exchange.toml"), set)?;
+    stays(&mut others, LATE, "the reader's chat is not exchanged")?;
+    Ok(())
+}
+
+/// Breaks: have the author of a change sum up its review; or another role.
+#[test]
+fn who_wrote_a_change_gets_no_conversation_of_its_review() -> Outcome {
+    for (author, asks) in [(WORKER, false), (READER, true)] {
+        let mut case = Case::open()?;
+        fs::write(case.build.path().join("fresh.toml"), RULE)?;
+        case.folder.create("Shop", &session("local_manager"));
+        let linked = PrLinked {
+            url: pull(REQUEST).into(),
+            author: String::new(),
+        };
+        let author = session(author.session);
+        case.folder.append("T-0001", &author, linked.into(), None)?;
+        // The review goes to the store as its reader goes on with a row.
+        case.next_of(&READER, BELL)?;
+        assert_eq!(case.pass(NOW)?.len(), 1);
+        case.pass("2026-12-17T12:11:00Z")?;
+        case.set(|state| (state.up, state.free) = (true, vec![WORKER.session]));
+        let tells = case.pass(LATE)?;
+        assert_eq!(!tells.is_empty(), asks, "{tells:?}");
+        assert_eq!(case.stored(READER.action)?.exists(), !asks);
+    }
+    Ok(())
+}
+
+/// The daemon stops behind each step. Breaks: lose a conversation; begin from the first step again; ask twice once the message
+/// is known to be out; or leave the chat without a conversation.
+#[test]
+fn a_stop_between_two_steps_of_a_loan_loses_nothing() -> Outcome {
+    let mut case = Case::left()?;
+    let stored = case.stored(WORKER.action)?;
+    let (talk, review) = (found(&stored)?, found(&case.reads())?);
+    case.set(|state| state.stays = Some("it runs still".to_owned()));
+    let tells = case.pass(LATE)?;
+    assert!(tells[0].address == TEAM_LEAD && tells[0].text.contains("it runs still"));
+    assert_eq!(
+        (found(&stored)?, found(&case.reads())?),
+        (talk.clone(), review.clone())
+    );
+
+    // Behind the first move: no conversation lies in the chat.
+    let own = stored
+        .ancestors()
+        .find(|folder| folder.join(".loans").is_dir());
+    let own = own.ok_or("the loans")?.join(".loans");
+    let own = own.join(format!("{}.jsonl", READER.session));
+    fs::rename(case.reads(), &own)?;
+    case.set(|state| (state.stays, state.up) = (None, false));
+    let asks = case.pass("2026-12-17T12:52:00Z")?;
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(
+        (found(&case.reads())?, found(&own)?),
+        (talk.clone(), review.clone())
+    );
+
+    // The message is not known to be out.
+    case.told = Told::default();
+    assert_eq!(case.pass("2026-12-17T12:53:00Z")?, asks);
+    assert_eq!(case.pass("2026-12-17T12:54:00Z")?, []);
+
+    // On the way back: the lent one lies in the store again, or the other one in the chat too.
+    case.turn("12:54:10")?;
+    case.set(|state| state.stays = Some("another one came up".to_owned()));
+    let tells = case.pass("2026-12-17T12:55:00Z")?;
+    assert_eq!(tells[0].address, TEAM_LEAD, "{tells:?}");
+    let summed = found(&case.reads())?;
+    fs::rename(case.reads(), &stored)?;
+    case.set(|state| (state.stays, state.up) = (None, false));
+    assert_eq!(case.pass("2026-12-17T12:56:00Z")?, []);
+    assert_eq!((found(&stored)?, found(&case.reads())?), (summed, review));
+    assert!(!own.exists() && !case.lets()?);
+    let roster = case.folder.store().reading().roster()?;
+    let known = roster.known_to(READER.session, READER.conversation);
+    assert_eq!(known, [READER.action()], "its own one never left it");
+    Ok(())
+}
+
+/// Breaks: begin an empty conversation for whoever takes the row while the chat of another member has the one that knows it; or
+/// move the chat that has it to its next piece before its own conversation is back.
+#[test]
+fn who_takes_the_row_meanwhile_waits_for_its_conversation() -> Outcome {
+    for taker in [WORKER, READER] {
+        let mut case = Case::left()?;
+        let review = found(&case.reads())?;
+        assert_eq!(case.pass(LATE)?.len(), 1);
+        case.turn("12:51:10")?;
+        case.next_of(&taker, WORKER.action)?;
+        case.set(|state| state.keeps = Some("a turn runs in it".to_owned()));
+        assert_eq!(case.pass("2026-12-17T12:52:00Z")?, [], "{}", taker.name);
+        case.set(|state| state.keeps = None);
+        assert_eq!(case.pass("2026-12-17T12:53:00Z")?, [], "{}", taker.name);
+        assert_eq!(found(&case.reads())?, review);
+        let tells = case.pass("2026-12-17T12:54:00Z")?;
+        assert_eq!(tells[0].address, taker.session, "{tells:?}");
+        let goes_on = taker.transcript(&Home::at(case.home.path()));
+        assert!(fs::read_to_string(goes_on)?.contains("12:51:10"));
+    }
+    Ok(())
+}
