@@ -195,14 +195,17 @@ impl Chats for Stops {
         let ran = chats.runs(session)?;
         chats.end(session)?;
         let mut stop = self.stop();
-        if stop.left.is_none() || !ran {
+        if stop.left.is_none() {
             return Ok(());
         }
-        // Behind the end of the process, and behind the move that follows it.
-        stop.stopped = true;
-        if let Some((file, stored)) = stop.away.take() {
+        // Behind the end of the process first; the next time, behind the move that follows it.
+        if !ran {
+            let Some((file, stored)) = stop.away.take() else {
+                return Ok(());
+            };
             fs::rename(file, stored).map_err(Refusal::of)?;
         }
+        stop.stopped = true;
         Err(Refusal::new("the daemon stopped"))
     }
 }
