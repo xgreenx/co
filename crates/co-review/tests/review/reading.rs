@@ -471,7 +471,8 @@ fn reached() -> Outcome<Reaches> {
             changed("alone", 5..6, Vec::new()),
         ],
         named: vec![
-            named("Kind", 21, false, true),
+            named("Kind", 21, true, true),
+            named("Other", 25, false, true),
             named("used", 31, true, false),
             named("guard", 41, false, false),
         ],
@@ -525,7 +526,10 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     // The line of a file is one more than the number that stands in it.
     assert_eq!(steps(&beside.called), [30, 31, 32]);
     assert_eq!(steps(&beside.callers), [10, 11, 12, 15, 16]);
-    assert_eq!(steps(&beside.types), [20, 21, 22, 50, 51, 52, 60, 61, 62]);
+    assert_eq!(
+        steps(&beside.types),
+        [20, 21, 22, 24, 25, 26, 50, 51, 52, 60, 61, 62]
+    );
     assert_eq!(steps(&beside.above), [70, 71, 72, 80, 81, 82]);
     assert_eq!(steps(&beside.lines), Vec::<usize>::new());
     let callers = beside.callers.concat();
@@ -539,7 +543,7 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
         assert!(callers.contains(told), "{told}: {callers}");
     }
     let above = beside.above.concat();
-    assert!(above.contains("### Step 2 up: 2\n"), "{above}");
+    assert!(above.contains("### Callers, step 2 up: 1\n"), "{above}");
     assert!(
         above.contains("`far` a.rs:72 uses `near`, `by_trait`\n"),
         "{above}"
@@ -558,8 +562,9 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     Ok(())
 }
 
-/// Breaks: go past the length of a review; leave out the near code before the far; cut a step in its middle; hide that code
-/// is missing, or from where on; or cut the change itself.
+/// Breaks: go past the length of a review; leave out the near code before the far, or a caller before the types that
+/// unchanged lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
+/// missing, or from where on; or cut the change itself.
 #[test]
 fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     let suite = Suite::open()?;
@@ -590,31 +595,41 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
         Ok((lists.map(|texts| steps(texts).len()), beside))
     };
     let cases = [
-        (60_000, [9, 6, 3, 6]),
-        (40_000, [9, 6, 3, 0]),
+        (70_000, [12, 6, 3, 6]),
+        (50_000, [12, 6, 3, 3]),
+        (32_000, [3, 6, 3, 3]),
+        // The types of the far step would fit, but its callers do not.
         (28_000, [3, 6, 3, 0]),
-        (22_000, [3, 6, 0, 0]),
-        (10_000, [3, 0, 0, 0]),
+        (22_000, [0, 6, 3, 0]),
+        (15_000, [0, 6, 0, 0]),
+        // No room for the callers, but for what the change calls.
+        (10_000, [0, 0, 3, 0]),
         (0, [0, 0, 0, 0]),
     ];
     for (left, expected) in cases {
         let (lengths, beside) = shown(left)?;
         assert_eq!(lengths, expected, "{left} bytes left");
         let told = beside.lines.concat();
-        let is_cut = expected != [9, 6, 3, 6];
+        let is_cut = expected != [12, 6, 3, 6];
         assert_eq!(told.contains("longer than 150000 tokens"), is_cut, "{told}");
         assert_eq!(beside.too_long, "");
         let texts = [beside.types, beside.callers, beside.called, beside.above];
         let size = texts.concat().concat().len() + told.len();
         assert!(size <= left || left == 0, "{size} of {left}");
     }
-    let (_, beside) = shown(40_000)?;
+    let (_, beside) = shown(22_000)?;
     let told = beside.lines.concat();
-    assert!(told.contains("from here on, \"Step 2 up\""), "{told}");
+    assert!(
+        told.contains("there is room, callers from step 2 up on"),
+        "{told}"
+    );
     assert!(told.contains("- `far` a.rs:72 uses"), "{told}");
     let (_, beside) = shown(0)?;
     let told = beside.lines.concat();
-    assert!(told.contains("more: `co callers of https://"), "{told}");
+    assert!(
+        told.contains("- 1 more\n") && told.contains("`co callers of https://"),
+        "{told}"
+    );
     // The change alone is longer.
     let diff = patch("b.rs", most);
     let beside = at.beside(&diff, Some(&answer), room(0))?;

@@ -63,7 +63,7 @@ const SMALL: usize = 20_000;
 /// How many names a line tells of those that its function uses.
 const USES: usize = 4;
 /// The part of the room that lines take at most in the place of code, one of so many.
-const LINES: usize = 4;
+const LINES: usize = 8;
 
 /// How much one command prints into a conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -584,8 +584,7 @@ pub struct Head<'a> {
 
 impl Head<'_> {
     /// What stands there beside `diff`, by what `answer` says of its code. Where that lacks something the text says so: a name
-    /// without callers may have some.
-    /// The code beside it stands whole as far as `room` goes, what is nearest to the change first.
+    /// without callers may have some. The code beside it stands whole as far as `room` goes, what is nearest to the change first.
     pub fn beside(
         &self,
         diff: &str,
@@ -647,17 +646,14 @@ impl Head<'_> {
         let always: usize = users.iter().map(Group::size_of_lines).sum();
         let files = NAMED - small;
         let left = most.saturating_sub(own + files + always);
-        let whole = shown.whole(&groups, &texts, left);
-        let (whole, short) = groups.split_at(whole);
+        let (whole, short) = shown.whole(groups, &texts, left);
 
         // Each takes from the lines what those before it show, in the order of the text.
-        let mut of = |section: Section| -> Vec<String> {
+        let of = |section: Section, shown: &mut Shown| -> Vec<String> {
             let groups = whole.iter().filter(|group| group.section == section);
-            groups
-                .flat_map(|group| group.told(&texts, &mut shown))
-                .collect()
+            groups.flat_map(|group| group.told(&texts, shown)).collect()
         };
-        let called = of(Section::Called);
+        let called = of(Section::Called, &mut shown);
         let mut callers = match (answer, reaches) {
             (_, Some(reaches)) => Head::unknown(reaches),
             (Some(Answer::NoIndex { why: Some(why), .. }), None) => {
@@ -668,29 +664,35 @@ impl Head<'_> {
             }
             (None, None) => vec![self.untold(&"nobody follows this repository's code")],
         };
-        callers.extend(of(Section::Callers));
-        let types = of(Section::Types);
-        let above = of(Section::Above);
+        callers.extend(of(Section::Callers, &mut shown));
+        let types = of(Section::Types, &mut shown);
         let named = named.into_iter().filter_map(|path| {
             let text = texts.get(path)?;
             let code = shown.adds(path, text, 1..text.lines().count() + 1)?;
             Some((path.to_owned(), code))
         });
         let named = named.collect();
+        let above = of(Section::Above, &mut shown);
         let mut lines: Vec<String> = users
             .iter()
-            .flat_map(|group| group.in_lines(usize::MAX, self.pr))
+            .flat_map(|group| group.in_lines(usize::MAX))
             .collect();
-        if let Some(first) = short.first() {
+        if !short.is_empty() {
+            let from = short.iter().find_map(|group| match group.step {
+                Some(OfStep::Callers(step)) => Some(step),
+                Some(OfStep::Types(_)) | None => None,
+            });
+            let from = from.map(|step| format!(", callers from step {step} up on"));
             lines.push(format!(
-                "\nWith the code of what follows the review would be longer than {} tokens, so from here on, \"{}\", a line \
-                 stands for each.\n",
+                "\nWith the code of what follows the review would be longer than {} tokens, so a line stands for each as far as \
+                 there is room{}. `co callers of {}` prints the ways up.\n",
                 room.length.tokens_in(most),
-                first.title
+                from.unwrap_or_default(),
+                self.pr
             ));
             let mut left = left / LINES;
-            for group in short {
-                let told = group.in_lines(left, self.pr);
+            for group in &short {
+                let told = group.in_lines(left);
                 left = left.saturating_sub(told.iter().map(String::len).sum());
                 lines.extend(told);
             }
@@ -788,21 +790,29 @@ impl Shown {
 }
 
 impl Shown {
-    /// How many of `groups`, from the first on, stand whole within `left` bytes, with a line for each piece of the others.
-    fn whole(
+    /// Those of `groups` that stand whole within `left` bytes, and the others, for each piece of which there is a line. What
+    /// has no room leaves it to those behind it, but nothing of a step up stands whole above one that does not.
+    fn whole<'g>(
         &self,
-        groups: &[Group<'_>],
+        groups: Vec<Group<'g>>,
         texts: &BTreeMap<String, String>,
         left: usize,
-    ) -> usize {
+    ) -> (Vec<Group<'g>>, Vec<Group<'g>>) {
         let mut lines: usize = groups.iter().map(Group::size_of_lines).sum();
         let mut taken = 0;
-        let fits = groups.iter().take_while(|group| {
-            lines -= group.size_of_lines();
-            taken += self.size(group, texts);
-            taken + lines.min(left / LINES) <= left
-        });
-        fits.count()
+        let mut is_cut = false;
+        groups.into_iter().partition(|group| {
+            let others = lines - group.size_of_lines();
+            let with = taken + self.size(group, texts);
+            let fits = with + others.min(left / LINES) <= left;
+            let whole = fits && !(is_cut && group.step.is_some());
+            if whole {
+                (lines, taken) = (others, with);
+            } else {
+                is_cut |= group.step.is_some();
+            }
+            whole
+        })
     }
 
     /// The bytes that the code of `group` takes behind the change, with its heads.
@@ -843,8 +853,7 @@ impl<'a> Piece<'a> {
         }
     }
 
-    /// `one`, which `does` what it does with the names it uses, such as calls them.
-    fn namer(one: &'a Namer, does: &str) -> Piece<'a> {
+    fn namer(one: &'a Namer) -> Piece<'a> {
         let names: Vec<String> = one
             .uses
             .iter()
@@ -863,7 +872,7 @@ impl<'a> Piece<'a> {
             name: &one.step.name,
             at: &one.step.at,
             body: &one.step.body,
-            uses: format!(" {does} {}{more}{unsure}", names.join(", ")),
+            uses: format!(" uses {}{more}{unsure}", names.join(", ")),
         }
     }
 
@@ -880,12 +889,21 @@ impl fmt::Display for Piece<'_> {
     }
 }
 
+/// What a group holds of the step that stands so many calls above a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OfStep {
+    Callers(usize),
+    Types(usize),
+}
+
 /// What stands beside a change for one reason: all of it with its code, or each by a line.
 #[derive(Clone, Debug)]
 struct Group<'a> {
     /// Where its code stands.
     section: Section,
     title: String,
+    /// What of a step up the call stack it holds; none where it stands at no step.
+    step: Option<OfStep>,
     pieces: Vec<Piece<'a>>,
 }
 
@@ -898,49 +916,60 @@ impl<'a> Group<'a> {
         Group {
             section,
             title: title.to_owned(),
+            step: None,
             pieces: named.into_iter().map(Piece::named).collect(),
         }
     }
 
-    /// Those whose code stands beside the change, the one that is kept the longest first; none of them is empty.
+    /// Those whose code stands beside the change, the one that is kept the longest first; none of them is empty. Of what is
+    /// further away the callers go before the types: there are few of them, and types without end.
     fn all(reaches: &'a Reaches) -> Vec<Group<'a>> {
-        let types = reaches.named.iter().filter(|one| one.is_type);
-        let called = reaches.named.iter().filter(|one| !one.is_type && one.added);
-        let near = reaches.steps.first();
-        let near_types = near.iter().flat_map(|step| &step.types);
-        let callers = |step: &'a Upward| {
-            let callers = step.callers.iter();
-            callers.map(|one| Piece::namer(one, "uses"))
+        let types = |added: bool| {
+            let named = reaches.named.iter();
+            named.filter(move |one| one.is_type && one.added == added)
         };
-        let mut groups = vec![
+        let called = reaches.named.iter().filter(|one| !one.is_type && one.added);
+        let near_types = reaches.steps.first().into_iter();
+        let near_types = near_types.flat_map(|step| &step.types);
+        let mut steps = (1..).zip(&reaches.steps).map(|(number, step)| Group {
+            section: match number {
+                1 => Section::Callers,
+                _ => Section::Above,
+            },
+            title: format!("Callers, step {number} up"),
+            step: Some(OfStep::Callers(number)),
+            pieces: step.callers.iter().map(Piece::namer).collect(),
+        });
+        let mut groups: Vec<Group<'_>> = steps.next().into_iter().collect();
+        groups.extend([
+            Group::named(Section::Called, "What the added lines call", called),
             Group::named(
                 Section::Types,
-                "Types that the changed functions name",
-                types,
+                "Types that the added lines name",
+                types(true),
             ),
-            Group {
-                section: Section::Callers,
-                title: "Step 1 up: the callers".to_owned(),
-                pieces: near.into_iter().flat_map(callers).collect(),
-            },
-            Group::named(Section::Called, "What the added lines call", called),
+        ]);
+        groups.extend(steps);
+        groups.extend([
+            Group::named(
+                Section::Types,
+                "Types that the other lines of the changed functions name",
+                types(false),
+            ),
             Group::named(
                 Section::Types,
                 "Types that the called functions and the callers name",
                 reaches.types.iter().chain(near_types),
             ),
-        ];
-        groups.extend(
-            (2..)
-                .zip(reaches.steps.iter().skip(1))
-                .map(|(number, step)| Group {
-                    section: Section::Above,
-                    title: format!("Step {number} up"),
-                    pieces: callers(step)
-                        .chain(step.types.iter().map(Piece::named))
-                        .collect(),
-                }),
-        );
+        ]);
+        let far = (2..).zip(reaches.steps.iter().skip(1));
+        groups.extend(far.map(|(number, step)| {
+            let title = format!("Types that step {number} up names");
+            Group {
+                step: Some(OfStep::Types(number)),
+                ..Group::named(Section::Above, &title, &step.types)
+            }
+        }));
         groups.retain(|group| !group.pieces.is_empty());
         groups
     }
@@ -949,11 +978,12 @@ impl<'a> Group<'a> {
     fn lines(reaches: &'a Reaches) -> Vec<Group<'a>> {
         let others = reaches.named.iter();
         let others = others.filter(|one| !one.is_type && !one.added);
-        let users = reaches.users.iter().map(|one| Piece::namer(one, "uses"));
+        let users = reaches.users.iter().map(Piece::namer);
         let mut groups = vec![
             Group {
                 section: Section::Lines,
                 title: "What uses a changed type or constant".to_owned(),
+                step: None,
                 pieces: users.collect(),
             },
             Group::named(
@@ -994,9 +1024,8 @@ impl<'a> Group<'a> {
         told
     }
 
-    /// A line for each piece, and how many further ones there are where they would take more than `left` bytes. `pr` is the
-    /// change's request.
-    fn in_lines(&self, mut left: usize, pr: &PullRequestRef) -> Vec<String> {
+    /// A line for each piece, and how many further ones there are where they would take more than `left` bytes.
+    fn in_lines(&self, mut left: usize) -> Vec<String> {
         let mut told = vec![self.head()];
         let lines = self.pieces.iter().map(|piece| format!("- {piece}\n"));
         told.extend(lines.map_while(|line| {
@@ -1005,9 +1034,7 @@ impl<'a> Group<'a> {
         }));
         let more = self.pieces.len() + 1 - told.len();
         if more > 0 {
-            told.push(format!(
-                "- {more} more: `co callers of {pr}` tells the ways up\n"
-            ));
+            told.push(format!("- {more} more\n"));
         }
         told
     }

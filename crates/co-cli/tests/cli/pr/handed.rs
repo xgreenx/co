@@ -454,7 +454,7 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     assert!(!told.contains("of-the-change"), "{told}");
     let size = format!("The review of {NEW}: ");
     assert!(
-        told.starts_with(&size) && told.contains("all of them here.\n"),
+        told.starts_with(&size) && told.contains(" tokens, all of them here.\n"),
         "{told}"
     );
     let part = |number: &str| {
