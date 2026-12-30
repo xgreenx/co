@@ -1296,12 +1296,13 @@ impl<C: Chats> Duty for Exchange<C> {
         let moved = moved.flat_map(|one| one.kept_by.iter().chain([&one.action]));
         let busy = moved.chain(loans.values().map(|one| &one.keeper));
         let busy: BTreeSet<Action> = busy.cloned().collect();
-        self.waits |= self
+        let is_misfiled = self
             .puts_right(&conversations, &roster, &busy, now)
             .unwrap_or_else(|why| {
                 tracing::warn!(%why, "a stored conversation keeps the name of another action");
                 true
             });
+        self.waits |= is_misfiled;
         let mut waiting = BTreeMap::new();
         moves.retain(|session, one| {
             let stays = one.is_written(session, &roster) || !one.lies();
@@ -1387,8 +1388,9 @@ impl<C: Chats> Duty for Exchange<C> {
             }
         }
         tells.extend(self.go_on_all(&conversations, (&roster, told), &mut loans, now));
-        // What an exchange has moved is not all in the staff log yet.
-        if moves.is_empty()
+        // What an exchange has moved is not all in the staff log yet, and what stepped aside for a misfiled one may be a row's own.
+        if !is_misfiled
+            && moves.is_empty()
             && let Err(why) = self.deletes_old(&conversations, (&roster, told), now)
         {
             tracing::warn!(%why, "old stored conversations are not looked for");
