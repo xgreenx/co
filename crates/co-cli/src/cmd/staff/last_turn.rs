@@ -37,11 +37,13 @@ pub(crate) struct LastTurn {
     name: String,
     /// Where its chat reads the ask.
     at: Option<Action>,
-    commands: Vec<InBackground>,
+    /// None where they do not read.
+    commands: Option<Vec<InBackground>>,
 }
 
 impl LastTurn {
-    /// Those whom `lines` puts to rest, as `roster` stands before them; none whose chat runs no command. One that rests already
+    /// Those whom `lines` puts to rest, as `roster` stands before them; none whose chat runs no command. One whose commands do not
+    /// read is among them, and rests all the same. One that rests already
     /// would read an ask at the end of its rest: the end of its next turn names its commands.
     pub(crate) fn before(
         lines: &[Change],
@@ -69,17 +71,28 @@ impl LastTurn {
             let left = left
                 .map(|running| running.ended.clone())
                 .unwrap_or_default();
-            // A chat whose process does not say what it runs names nothing to end.
-            let commands =
-                LongRuns::of_chat(&home, (session, &live), &left)?.unwrap_or_default();
-            if !commands.is_empty() {
+            let commands = match LongRuns::of_chat(&home, (session, &live), &left) {
+                // A chat whose process does not say what it runs names nothing to end.
+                Ok(commands) => Some(commands.unwrap_or_default()),
+                Err(error) => {
+                    tracing::warn!(%error, member = member.name, "what runs in the background of a chat was not read");
+                    None
+                }
+            };
+            if commands
+                .as_ref()
+                .is_none_or(|commands| !commands.is_empty())
+            {
+                let loggable = |commands: Vec<InBackground>| {
+                    let commands = commands.into_iter();
+                    commands
+                        .map(|one| LastTurn::loggable(one, company))
+                        .collect()
+                };
                 last_turns.push(LastTurn {
                     name: member.name.clone(),
                     at: LastTurn::reads(session, roster, company)?,
-                    commands: commands
-                        .into_iter()
-                        .map(|one| LastTurn::loggable(one, company))
-                        .collect(),
+                    commands: commands.map(loggable),
                 });
             }
         }
@@ -117,12 +130,15 @@ impl LastTurn {
         }
     }
 
-    /// Asks the member to end them. Sent before its rest is written, the ask is of what the member still ends.
+    /// Asks the member to end them; nothing where they are not known. Sent before its rest is written, the ask is of what the member still ends.
     pub(crate) fn ask(&self, company: &Company<'_>) -> Result<(), Refusal> {
+        let Some(commands) = &self.commands else {
+            return Ok(());
+        };
         let text = format!(
             "**You are put to rest.** Your rows wait until it ends. What your chat runs in its background would wake you: end \
              each of these now that no open request or owed answer of yours needs, and start no other:\n{}\nIf somebody needs what one waits for, say so in your answer.",
-            self.list()
+            LastTurn::list(commands)
         );
         match &self.at {
             Some(at) => company
@@ -133,15 +149,21 @@ impl LastTurn {
     }
 
     /// The commands, a line each.
-    fn list(&self) -> String {
-        let lines: Vec<String> =
-            self.commands.iter().map(InBackground::to_string).collect();
+    fn list(commands: &[InBackground]) -> String {
+        let lines: Vec<String> = commands.iter().map(InBackground::to_string).collect();
         lines.join("\n")
     }
 }
 
 impl fmt::Display for LastTurn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(commands) = &self.commands else {
+            return writeln!(
+                f,
+                "what the chat of {} runs in its background is not known, as it does not read: the end of a command there wakes it",
+                self.name
+            );
+        };
         let asked = match &self.at {
             Some(_) => "it is asked to end them first",
             None => "what it works on is not known, so nobody asked it to end them",
@@ -150,7 +172,7 @@ impl fmt::Display for LastTurn {
             f,
             "the chat of {} runs commands in its background, and the end of each wakes it; {asked}:\n{}",
             self.name,
-            self.list()
+            LastTurn::list(commands)
         )
     }
 }

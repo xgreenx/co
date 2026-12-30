@@ -2,6 +2,7 @@
 //! itself, the conversation's next hook asks what took so long. A command that waits, or may, is asked about nothing.
 
 use std::{
+    cmp::Reverse,
     collections::{
         BTreeSet,
         HashSet,
@@ -148,7 +149,7 @@ struct Queued {
 }
 
 /// A command in the background.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Behind {
     command: String,
     /// The folder that the session stood in.
@@ -185,6 +186,33 @@ impl fmt::Display for InBackground {
     }
 }
 
+/// A task that a chat has in flight as its turn ends, as Claude Code tells its Stop hook.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct InFlight {
+    /// The id that Claude Code stops it by.
+    pub id: String,
+    /// What it is, such as `subagent` or `monitor`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// What it was started for.
+    #[serde(default)]
+    pub description: String,
+    /// The line of one that runs a command.
+    #[serde(default)]
+    pub command: Option<String>,
+}
+
+impl fmt::Display for InFlight {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (kind, id) = (&self.kind, &self.id);
+        let named = Behind::named(&self.description);
+        write!(
+            f,
+            "- {kind} `{named}`: TaskStop with task_id `{id}` stops it"
+        )
+    }
+}
+
 /// `chat.behind`: what runs in the background of the caller's chat and keeps it from the conversation of its next piece, or
 /// wakes the caller at rest; none for any other caller whose conversation is not exchanged.
 pub struct BehindRoute;
@@ -208,13 +236,26 @@ pub struct KeepsChat {
 impl KeepsChat {
     /// What the caller reads of its own; none where nothing runs, or the daemon did not say.
     pub(crate) fn told_by(daemon: &dyn Daemon, within: Duration) -> Option<String> {
-        KeepsChat::asked(daemon, within)?.told()
+        KeepsChat::told_beside(daemon, within, &[])
+    }
+
+    /// The same at the end of a turn that leaves `tasks` in flight.
+    pub(crate) fn told_beside(
+        daemon: &dyn Daemon,
+        within: Duration,
+        tasks: &[InFlight],
+    ) -> Option<String> {
+        KeepsChat::asked(daemon, within)?.told(tasks)
     }
 
     /// The same for a caller at rest; none for any other.
-    pub(crate) fn told_at_rest(daemon: &dyn Daemon, within: Duration) -> Option<String> {
+    pub(crate) fn told_at_rest(
+        daemon: &dyn Daemon,
+        within: Duration,
+        tasks: &[InFlight],
+    ) -> Option<String> {
         let keeps = KeepsChat::asked(daemon, within)?;
-        keeps.rests.then(|| keeps.told())?
+        keeps.rests.then(|| keeps.told(tasks))?
     }
 
     fn asked(daemon: &dyn Daemon, within: Duration) -> Option<KeepsChat> {
@@ -223,10 +264,15 @@ impl KeepsChat {
             .ok()
     }
 
-    /// What the member reads of them; none where nothing runs.
-    pub fn told(&self) -> Option<String> {
-        let commands: Vec<String> =
-            self.commands.iter().map(InBackground::to_string).collect();
+    /// What the member reads of them and of those of `tasks` that run no command, which no process tells; none where nothing runs.
+    pub fn told(&self, tasks: &[InFlight]) -> Option<String> {
+        let others = tasks.iter().filter(|task| task.command.is_none());
+        let commands: Vec<String> = self
+            .commands
+            .iter()
+            .map(InBackground::to_string)
+            .chain(others.map(InFlight::to_string))
+            .collect();
         (!commands.is_empty()).then(|| {
             if self.rests {
                 return format!(
@@ -246,10 +292,40 @@ impl KeepsChat {
 }
 
 impl Behind {
-    /// Whether `process`, one right below the chat's, runs it: they began together, as far as the record tells.
-    fn is_run_by(&self, process: &Proc) -> bool {
+    /// How many seconds lie between its start and that of `process`, one right below the chat's; none where they lie too far
+    /// apart for it to run there.
+    fn apart(&self, process: &Proc) -> Option<u64> {
         let start = self.start.as_second();
-        (start - EARLIER..=start + LATER).contains(&process.since)
+        (start - EARLIER..=start + LATER)
+            .contains(&process.since)
+            .then(|| start.abs_diff(process.since))
+    }
+
+    /// Those of `kept` that one of `processes` runs, by their start: as many as can have a process of their own, and of the ways to
+    /// give them out the one that puts them nearest to each other. To name one that was stopped costs a word; to leave out one
+    /// that runs costs its work.
+    fn run_by(mut kept: Vec<Behind>, mut processes: Vec<Proc>) -> Vec<Behind> {
+        kept.sort_by_key(|behind| behind.start);
+        processes.sort_by_key(|process| process.since);
+        // For the first so many processes the best way so far: how many commands have one, how far apart they are, and which.
+        // Each window has one length, so that no two pairs need to cross.
+        let mut best = vec![(Reverse(0), 0, Vec::new()); processes.len() + 1];
+        for (at, behind) in kept.iter().enumerate() {
+            let before = best.clone();
+            for (own, process) in processes.iter().enumerate() {
+                let mut ways = vec![before[own + 1].clone(), best[own].clone()];
+                if let Some(apart) = behind.apart(process) {
+                    let (Reverse(count), far, mut run) = before[own].clone();
+                    run.push(at);
+                    ways.push((Reverse(count + 1), far + apart, run));
+                }
+                best[own + 1] = ways.into_iter().min().unwrap_or_default();
+            }
+        }
+        let (_, _, run) = best.pop().unwrap_or_default();
+        let kept = kept.into_iter().enumerate();
+        kept.filter_map(|(at, behind)| run.contains(&at).then_some(behind))
+            .collect()
     }
 
     /// The line `command` as a member reads it: without the step into a folder, by its beginning.
@@ -375,25 +451,31 @@ impl LongRuns {
         wait: &Own,
     ) -> Result<Vec<InBackground>, Refusal> {
         let mut kept = Vec::new();
-        let mut waits = Vec::new();
         for conversation in conversations {
             let folder = home.cache(BEHIND).join(conversation.to_string());
             let entries = fs::read_dir(folder).if_there().map_err(Refusal::of)?;
             for entry in entries.into_iter().flatten() {
                 let entry = entry.map_err(Refusal::of)?;
-                let text = fs::read(entry.path()).if_there().map_err(Refusal::of)?;
+                // One that a hook began to write and never put in its place.
+                if entry.file_name().as_encoded_bytes().starts_with(b".") {
+                    continue;
+                }
+                let path = entry.path();
+                let unread = |why: &dyn fmt::Display| {
+                    Refusal::new(format!("{} does not read: {why}", path.display()))
+                };
+                let text = fs::read(&path).if_there().map_err(|why| unread(&why))?;
                 let Some(text) = text else {
                     continue;
                 };
                 let behind: Behind =
-                    serde_json::from_slice(&text).map_err(Refusal::of)?;
-                match behind.is_message_wait() {
-                    true => waits.push(behind),
-                    false => kept.push(behind),
-                }
+                    serde_json::from_slice(&text).map_err(|why| unread(&why))?;
+                kept.push(behind);
             }
         }
-        if kept.is_empty() {
+        let (waits, others): (Vec<_>, Vec<_>) =
+            kept.into_iter().partition(Behind::is_message_wait);
+        if others.is_empty() {
             return Ok(Vec::new());
         }
         let wait = wait.running().map_err(Refusal::of)?;
@@ -401,14 +483,13 @@ impl LongRuns {
         // The recorded wait may be a part of a command that does more, whose process counts.
         let is_wait = |process: &Proc| {
             above.iter().any(|one| one.pid == process.pid)
-                && waits.iter().any(|wait| wait.is_run_by(process))
+                && waits.iter().any(|wait| wait.apart(process).is_some())
         };
         let every = Proc::every().into_iter();
-        let below: Vec<Proc> = every
+        let below = every
             .filter(|process| process.ppid == claude && !is_wait(process))
             .collect();
-        kept.retain(|behind| below.iter().any(|process| behind.is_run_by(process)));
-        kept.sort_by_key(|behind| behind.start);
+        let kept = Behind::run_by(others, below);
         let running = kept.into_iter().map(|behind| InBackground {
             command: behind.command,
             start: behind.start,
@@ -418,7 +499,8 @@ impl LongRuns {
     }
 
     /// Keeps the command of `call`, made as `id` from `folder`, when it went to the background or is a Monitor's: it began
-    /// `before` ago. A file that does not write is logged, and its command is asked about nothing.
+    /// `before` ago. A Monitor on a WebSocket has no command, and no process below the chat that would tell its end: it is not
+    /// kept. A file that does not write is logged, and its command is asked about nothing.
     pub(crate) fn keep(
         &self,
         id: &ToolUseId,

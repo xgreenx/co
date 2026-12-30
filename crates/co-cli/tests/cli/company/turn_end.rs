@@ -235,7 +235,7 @@ fn the_ask_of_a_review_holds_no_chat_that_goes_on_with_it() {
 }
 
 /// Breaks: end the turn without a word of the command that keeps the chat from its next piece; tell a member of it that goes on
-/// with nothing; or tell it again at the end that follows, and the turn never ends.
+/// with nothing; tell it again at the end that follows, and the turn never ends; or leave out a subagent, or name a command twice.
 #[test]
 fn a_turn_s_end_names_once_what_keeps_the_chat_from_its_next_piece() {
     let case = Case::new();
@@ -243,11 +243,16 @@ fn a_turn_s_end_names_once_what_keeps_the_chat_from_its_next_piece() {
     case.hire("dev-9", "developer");
     let ends = |kept_going: bool| {
         let input = format!(
-            r#"{{"hook_event_name": "Stop", "session_id": "claude-dev-9", "stop_hook_active": {kept_going}}}"#
+            r#"{{"hook_event_name": "Stop", "session_id": "claude-dev-9", "stop_hook_active": {kept_going}, "background_tasks": [{{"id": "a1", "type": "subagent", "status": "running", "description": "Read the brakes", "agent_type": "Explore"}}, {{"id": "b1", "type": "shell", "status": "running", "description": "make", "command": "make all"}}]}}"#
         );
         let ran = case.co("dev-9", &["hook", "stop"], &input);
         assert_eq!(ran.code, Some(0), "{}", ran.err);
-        ran.out.contains("task_id `b1`")
+        let names = ran.out.matches("task_id `b1`").count();
+        let subagent =
+            "- subagent `Read the brakes`: TaskStop with task_id `a1` stops it";
+        assert_eq!(names, ran.out.matches(subagent).count(), "{}", ran.out);
+        assert!(names < 2, "{}", ran.out);
+        names == 1
     };
     post.1.lock().expect("the queue").behind = KeepsChat {
         commands: vec![in_background()],

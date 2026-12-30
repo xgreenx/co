@@ -3571,7 +3571,7 @@ fn one_paused(state: RollupState) -> FakeGitHub {
 }
 
 /// One account's used-up limit leaves the other's requests told. Breaks: fail the whole look, and the other's red checks
-/// stay unknown; take the request not read for one that is gone; or call it as fresh as the look.
+/// stay unknown; take the request not read for one that is gone; call it as fresh as the look; or give no time of its last read.
 #[test]
 fn a_used_up_limit_stops_the_requests_of_its_own_account_alone() {
     let mut desk = Desk::open();
@@ -3602,6 +3602,10 @@ fn a_used_up_limit_stops_the_requests_of_its_own_account_alone() {
     assert!(
         part.fresh(&pull(URL), desk.now).is_none(),
         "it was told five minutes ago"
+    );
+    assert_eq!(
+        part.old_reads(&pull(URL), desk.now),
+        (Some(start), Some(start))
     );
     assert_eq!(
         part.rest(),

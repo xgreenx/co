@@ -731,6 +731,27 @@ fn a_caller_that_no_message_reaches_is_told_to_ask_for_the_end() {
     assert!(end.starts_with("**Run 2 passed"), "{end}");
 }
 
+/// Breaks: refuse to list or show an open run whose owner the staff does not tell, or say whom a message reaches.
+#[test]
+fn an_open_run_is_told_though_the_staff_does_not_read() {
+    let case = Case::new();
+    let hold = ["hold", "--front", "measurement", "--because", "quiet"];
+    case.passes("lead", &hold);
+    let add = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &add);
+    let staff = case.folder.root().join("staff/events.jsonl");
+    let held = fs::read(&staff).expect("the staff");
+    fs::write(&staff, "{\n").expect("a staff that does not read");
+    let told = ["list", "show"].map(|verb| case.passes("ada", &[verb, "2"]));
+    fs::write(&staff, held).expect("the staff");
+    case.passes("lead", &["out", "1", "--because", "over"]);
+    case.ended(2);
+    for told in told {
+        assert!(told.contains("a_name"), "{told}");
+        assert!(!told.contains("message tells"), "{told}");
+    }
+}
+
 /// Breaks: list the end of a run alone; take a number that is not known for none; ask for one where no test program
 /// started, or of a run that never began.
 #[test]

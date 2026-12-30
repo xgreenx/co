@@ -438,7 +438,12 @@ impl Brief {
 
     /// It on one line, cut where that is too long.
     pub fn line(&self) -> String {
-        self.to_string().one_line().first_words(Self::LINE)
+        Brief::cut(&self.to_string())
+    }
+
+    /// What is said of a request that has no such line, `said`, as a line of the same length at most.
+    pub fn cut(said: &str) -> String {
+        said.one_line().first_words(Self::LINE)
     }
 
     /// What precedes the lines of `requests`, such as `Your open requests`.

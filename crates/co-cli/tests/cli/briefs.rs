@@ -11,6 +11,7 @@ use std::{
 };
 
 use co_core::{
+    HookRoom,
     PullRequestRef,
     daemon::{
         Request,
@@ -173,5 +174,25 @@ fn of_more_requests_than_fit_the_first_are_told() -> Result<(), Box<dyn Error>> 
     for (line, link) in told.iter().zip(&links) {
         assert!(line.contains(link.as_str()), "{line}");
     }
+    Ok(())
+}
+
+/// Break: take a line that is shorter than its heading where the heading does not fit, and the session reads a file's name in place
+/// of the message.
+#[test]
+fn a_line_whose_heading_does_not_fit_is_left_out() -> Result<(), Box<dyn Error>> {
+    let mut told = Vec::new();
+    // Each message fits by itself. The first leaves room for the heading and its line, the last for the line alone.
+    for length in (9_080..9_340).step_by(40) {
+        let added = added(&"w".repeat(length), &link(1), |_| "open".to_owned())?;
+        let whole = added.encode_utf16().count();
+        assert!(whole <= HookRoom::KEPT, "{whole} beside {length}");
+        told.push(lines(&added).len());
+    }
+    assert_eq!(
+        (told.first(), told.last()),
+        (Some(&1), Some(&0)),
+        "{told:?}"
+    );
     Ok(())
 }

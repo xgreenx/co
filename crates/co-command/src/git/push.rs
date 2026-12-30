@@ -3,7 +3,6 @@
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    iter,
     path::Path,
     time::Duration,
 };
@@ -490,7 +489,7 @@ impl GitShim<'_> {
     }
 
     /// The addresses of `remote` for a push as the settings of `call` and of the clone hold them, before git rewrites them;
-    /// `remote` itself where they give it none.
+    /// `remote` itself where they give it none. An empty address takes back those before it.
     fn written_addresses(
         &self,
         call: &GitCall,
@@ -499,9 +498,18 @@ impl GitShim<'_> {
         for key in ["pushurl", "url"] {
             let key = format!("remote.{remote}.{key}");
             let told = self.ask(call, &["config", "--get-all", &key])?;
-            if told.succeeded() {
-                let told = String::from_utf8_lossy(&told.stdout);
-                return Ok(told.lines().map(str::to_owned).collect());
+            if !told.succeeded() {
+                continue;
+            }
+            let mut addresses = Vec::new();
+            for address in String::from_utf8_lossy(&told.stdout).lines() {
+                match address {
+                    "" => addresses.clear(),
+                    address => addresses.push(address.to_owned()),
+                }
+            }
+            if !addresses.is_empty() {
+                return Ok(addresses);
             }
         }
         Ok(vec![remote.to_owned()])
@@ -509,7 +517,8 @@ impl GitShim<'_> {
 
     /// The repositories of GitHub that the push `call` goes to where it names `remote`, or git's own choice for none, and
     /// whether each of its addresses is one. An address that git rewrites to none, such as a host of the user's ssh settings,
-    /// is not, and the repository that it named before stands among them all the same.
+    /// is not, and then each repository that the settings name before the rewrite stands among them too: git may push to a part
+    /// of the settings' addresses alone, so none of them tells which one it was.
     pub fn push_repos(
         &self,
         call: &GitCall,
@@ -519,20 +528,19 @@ impl GitShim<'_> {
             Some(remote) => remote.to_owned(),
             None => self.default_remote(call)?,
         };
-        let of = |addresses: Vec<String>| -> Vec<Option<Repo>> {
-            let repos = addresses.iter().map(|address| Repo::of_remote(address));
-            repos.collect()
-        };
-        let goes = of(self.push_addresses(call, &remote)?);
-        if goes.iter().all(Option::is_some) {
-            return Ok((goes.into_iter().flatten().collect(), true));
+        let of = |address: &String| Repo::of_remote(address);
+        let goes = self.push_addresses(call, &remote)?;
+        let mut repos: Vec<Repo> = goes.iter().filter_map(of).collect();
+        if repos.len() == goes.len() {
+            return Ok((repos, true));
         }
-        // Both hold the remote's addresses in the order of its settings.
-        let written = of(self.written_addresses(call, &remote)?);
-        let written = written.into_iter().chain(iter::repeat(None));
-        let repos = goes.into_iter().zip(written);
-        let repos = repos.filter_map(|(goes, written)| goes.or(written));
-        Ok((repos.collect(), false))
+        let written = self.written_addresses(call, &remote)?;
+        for repo in written.iter().filter_map(of) {
+            if !repos.contains(&repo) {
+                repos.push(repo);
+            }
+        }
+        Ok((repos, false))
     }
 
     /// What each ref of `names` holds now where a push to `remote` goes, a commit or a tag, all by one question.
