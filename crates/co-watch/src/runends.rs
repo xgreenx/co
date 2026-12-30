@@ -430,15 +430,7 @@ impl Duty for RunEnds {
         let slow = self.slow(&open, &unread, told, now);
         let anew = RunEnds::compiled_anew(ended.iter().copied());
         let server = RunEnds::slow_server(open.iter().chain(&over), told);
-        // A session that a task names and the staff never hired, such as the first one of a new company, hears at its
-        // session, which no name of the staff stands for.
         let directory = self.staff.members()?.directory;
-        let session = |owner: &str| {
-            let mut named = directory.names.iter();
-            named
-                .find(|(session, name)| *session == owner || *name == owner)
-                .map(|(session, _)| session.clone())
-        };
         let mut tells: Vec<Tell> = self.staff.read(|_, roster| {
             let began = begun.iter().filter(|(id, _)| !told.begun.contains(id)).map(
                 |(_, (entry, started))| {
@@ -469,7 +461,7 @@ impl Duty for RunEnds {
                     let owner = &what.owner;
                     let address = match roster.member(owner) {
                         Some(_) => owner.clone(),
-                        None => session(owner)?,
+                        None => directory.hears(owner)?.to_owned(),
                     };
                     Some(((address, RunEnds::row(what)), text, wake))
                 },

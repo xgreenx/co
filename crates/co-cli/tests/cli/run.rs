@@ -702,6 +702,33 @@ fn a_run_shows_its_end_with_each_place_that_failed() {
     assert!(said.contains("the queue has no run 9"), "{said}");
 }
 
+/// Breaks: promise a message to whoever is not on the staff, or keep it from a member; or turn such a caller away from
+/// `co run show` while its run waits.
+#[test]
+fn a_caller_that_no_message_reaches_is_told_to_ask_for_the_end() {
+    let case = Case::new();
+    let hold = ["hold", "--front", "measurement", "--because", "quiet"];
+    case.passes("lead", &hold);
+    let add = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    let strange = case.passes("nobody", &add);
+    let own = case.passes("ada", &add);
+    let shown = case.passes("nobody", &["show", "2"]);
+    let both = case.passes("ada", &["show", "2", "3"]);
+    case.passes("lead", &["out", "1", "--because", "over"]);
+    case.ended(2);
+    case.ended(3);
+    let asks = "No message tells the end of run 2, whose owner is not on the staff: `co run show 2` prints it once the run \
+                is over.\n";
+    let hears = "A message tells the owner of a run its end";
+    assert!(strange.ends_with(asks), "{strange}");
+    assert!(!strange.contains("as a message"), "{strange}");
+    assert!(own.contains("Its end comes to you as a message"), "{own}");
+    assert!(shown.ends_with(asks) && !shown.contains(hears), "{shown}");
+    assert!(both.contains(asks) && both.contains(hears), "{both}");
+    let end = case.passes("nobody", &["show", "2"]);
+    assert!(end.starts_with("**Run 2 passed"), "{end}");
+}
+
 /// Breaks: list the end of a run alone; take a number that is not known for none; ask for one where no test program
 /// started, or of a run that never began.
 #[test]
