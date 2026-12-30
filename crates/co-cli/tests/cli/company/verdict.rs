@@ -5,10 +5,7 @@ use std::{
     ffi::OsStr,
 };
 
-use co_core::{
-    MANAGER,
-    PrDecided,
-};
+use co_core::PrDecided;
 use co_fixtures::{
     github::TRUNK,
     staff::{
@@ -832,7 +829,7 @@ fn why_a_request_is_critical_goes_to_the_managers_while_its_leads_rest()
 
     let sent = desk.sent.0.lock().expect("the messages");
     let to: Vec<_> = sent.iter().map(|told| told.address.as_str()).collect();
-    assert_eq!(to, [MANAGER]);
+    assert_eq!(to, ["local_manager"]);
     Ok(())
 }
 
