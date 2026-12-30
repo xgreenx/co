@@ -47,7 +47,6 @@ use co_store::{
     Plan,
     action::Action,
     log::LogRow as _,
-    roster::Roster,
     settings::Settings,
     stamp::UtcDay as _,
     store::{
@@ -161,14 +160,13 @@ struct Look {
     log: Option<LogEnd>,
     /// The line of the last time; none for a member nothing was ever shown to.
     last: Option<DecisionsShown>,
-    /// How far the conversation that its chat runs holds those wider than for one task: the least that a line tells of what runs
-    /// there ([`StoreDecisions::least_mark`]). Where none does, or the chat keeps one conversation for all, as far as the member was shown them anywhere. None
-    /// where it never was.
+    /// How far the conversation that its chat runs holds those wider than for one task: none of them where no line tells it. A
+    /// chat that keeps one conversation for all has them as far as the member was shown them, and none where it never was.
     wide: Option<u64>,
-    /// Whether a line tells it of all that runs there.
+    /// Whether a line tells it of that conversation.
     is_marked: bool,
     shown: DecisionsShown,
-    /// All that its chat runs, each of which the line is recorded for.
+    /// All that its chat runs.
     runs: Vec<Action>,
     /// Its open rows that a stop of the owner's holds, whose decisions wait.
     stopped: OwnRows,
@@ -257,19 +255,21 @@ impl StoreDecisions {
         let (ledger, log) = self.ledger()?;
         let exchanged = self.is_exchanged(member)?;
         let roster = self.store.roster()?;
-        let (last, runs, (least, is_marked)) = self.room.read(|mailroom| {
-            let last = mailroom.decisions_shown(member.as_str()).cloned();
-            let runs: Vec<Action> = mailroom.run_by(member.as_str()).cloned().collect();
-            let marked = match exchanged && !runs.is_empty() {
-                true => StoreDecisions::least_mark(mailroom, &roster, (member, &runs)),
-                false => {
-                    let wide = last.as_ref().and_then(|last| last.wide);
-                    (wide, wide.is_some())
-                }
+        let session = member.as_str();
+        let running = roster.running.get(session).filter(|_| exchanged);
+        let known = running.map(|one| roster.known_to(session, &one.conversation));
+        let keeper = known.and_then(Action::keeper);
+        let began = keeper.and_then(|keeper| roster.began(keeper));
+        let (last, runs, mark) = self.room.read(|mailroom| {
+            let last = mailroom.decisions_shown(session).cloned();
+            let runs: Vec<Action> = mailroom.run_by(session).cloned().collect();
+            let mark = match keeper {
+                Some(keeper) => mailroom.wide_shown_in(session, (keeper, began)),
+                None => last.as_ref().and_then(|last| last.wide),
             };
-            (last, runs, marked)
+            (last, runs, mark)
         });
-        let wide = least.or_else(|| last.as_ref()?.wide);
+        let wide = mark.or(keeper.map(|_| 0));
         let (mut rows, plans) = self.rows(member)?;
         let stopped = match &roster.hold {
             Some(hold) => {
@@ -282,7 +282,8 @@ impl StoreDecisions {
             up_to: ledger.lines(),
             rows,
             wide: Some(ledger.lines()),
-            action: None,
+            kept_by: keeper.cloned(),
+            began,
             at: At::exact(now),
         };
         Ok(Look {
@@ -290,36 +291,12 @@ impl StoreDecisions {
             log,
             last,
             wide,
-            is_marked,
+            is_marked: mark.is_some(),
             shown,
             runs,
             stopped,
             plans,
         })
-    }
-
-    /// How far the conversation in which the chat of `member` runs `runs` holds the decisions wider than for one task, and
-    /// whether a line tells it of each of them. The least of these counts: one may have been told in another conversation. Where
-    /// one has no line, the newest of what ended in this conversation counts too.
-    fn least_mark(
-        mailroom: &Mailroom,
-        roster: &Roster,
-        (member, runs): (&CompanySession, &[Action]),
-    ) -> (Option<u64>, bool) {
-        let session = member.as_str();
-        let running = roster.running.get(session);
-        let known = running.map(|one| roster.known_to(session, &one.conversation));
-        let known = known.unwrap_or_default();
-        let mark = |action: &Action| mailroom.wide_shown_at(session, action);
-        let marks: Vec<_> = runs.iter().map(mark).collect();
-        let is_marked = marks.iter().all(Option::is_some);
-        let ended = known
-            .iter()
-            .filter(|action| !is_marked && !runs.contains(action))
-            .filter_map(mark)
-            .max_by_key(|mark| mark.line);
-        let all = marks.into_iter().flatten().chain(ended);
-        (all.map(|mark| mark.up_to).min(), is_marked)
     }
 
     /// Whether the chat of `member`, which goes from piece to piece, runs none now. Any other one would wait for good.
@@ -386,9 +363,9 @@ impl StoreDecisions {
         Ok(look.ledger.unheard(&work, heard, &self.moment(look, now)))
     }
 
-    /// Logs `shown` for each of `runs`, which its chat runs, and with it a notice of each of `texts`, unless another look recorded
-    /// one since `last` or the member's chat went on to something else since; whether it did. The notice lies at the first of
-    /// `runs`, so that conversation holds it, and with the member while it runs nothing.
+    /// Logs `shown`, and with it a notice of each of `texts`, unless another look recorded one since `last` or the member's chat
+    /// went on to something else than `runs` since; whether it did. The notice lies at the first of `runs`, so that conversation
+    /// holds it, and with the member while it runs nothing.
     fn record(
         &self,
         shown: DecisionsShown,
@@ -418,15 +395,7 @@ impl StoreDecisions {
                     };
                     let mut records: Vec<Record> =
                         mailroom.numbered(texts.into_iter().map(notice));
-                    let of_run = |action: &Action| DecisionsShown {
-                        action: Some(action.clone()),
-                        ..shown.clone()
-                    };
-                    let lines: Vec<DecisionsShown> = match runs {
-                        [] => vec![shown],
-                        runs => runs.iter().map(of_run).collect(),
-                    };
-                    records.extend(lines.into_iter().map(Record::DecisionsShown));
+                    records.push(Record::DecisionsShown(shown));
                     Ok((records, true))
                 },
                 |_, recorded| recorded,
@@ -579,7 +548,7 @@ impl List<'_> {
         let whom = match self.which {
             Which::New => "your open rows, not shown to you before",
             Which::Wide => {
-                "the company, or a project or a repository of yours, new since you last heard"
+                "the company, or a project or a repository of yours, not told in this conversation before"
             }
             Which::InForce => "your open rows",
         };

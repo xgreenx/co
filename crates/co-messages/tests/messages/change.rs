@@ -4,6 +4,7 @@ use std::{
     collections::BTreeSet,
     fs,
     num::NonZeroUsize,
+    path::PathBuf,
     sync::{
         Arc,
         Mutex,
@@ -55,6 +56,7 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
         record::{
             Awaited,
@@ -64,6 +66,7 @@ use co_messages::{
         },
         room::Room,
     },
+    msg::decisions::LogEnd,
     word::{
         Applied,
         Changes,
@@ -239,7 +242,22 @@ impl Desk {
         changes.apply(said)
     }
 
-    /// Tells those at work what `said` did: the notice's text and who got it, none for no notice.
+    /// Has the chats of `runs` run the rows beside them, and no other one run any: each a row and its member's key. All
+    /// but the lead are workers.
+    fn runs(&self, runs: &[(&str, &str)]) {
+        let mut runners = Runners::default();
+        for key in ["developer", "peer"] {
+            runners.is_worker(format!("local_{key}"));
+        }
+        for (row, key) in runs {
+            let work = format!("developer/work/{}/{row}", self.task);
+            runners.runs(work.parse().expect("an action"), format!("local_{key}"));
+        }
+        let file = PathBuf::from("staff/events.jsonl");
+        self.room.run(runners, Some(LogEnd { file, end: 0 }));
+    }
+
+    /// Tells those at work what `said` did: the text, and each row that it lies at and member that got it; none for no notice.
     fn tell(&self, said: &Said) -> Option<(String, Vec<String>)> {
         let notices = WorkNotices {
             room: Arc::clone(&self.room),
@@ -257,9 +275,13 @@ impl Desk {
                 .expect("a line");
             line.message().expect("a message").text
         };
-        let to =
-            |sent: &SentTo| sent.to.iter().map(|to| to.session.to_string()).collect();
-        sent.map(|sent| (logged(&sent), to(&sent)))
+        let to = sent.iter().flat_map(|sent| {
+            let members = sent.to.iter().map(|to| to.session.to_string());
+            sent.action.iter().map(ToString::to_string).chain(members)
+        });
+        let text = logged(sent.first()?);
+        assert!(sent.iter().all(|sent| logged(sent) == text), "{sent:?}");
+        Some((text, to.collect()))
     }
 
     /// A lead of the task moves it, by a command.
@@ -813,41 +835,42 @@ fn a_closed_task_changes_no_more() {
     assert_eq!(log(&desk).expect("the log"), before);
 }
 
-/// Break: ask the log for nobody, and each try tells everybody again.
+const MENU: &str = "developer/work/T-0001/Menu";
+const LEAD: &str = "local_team-lead";
+
+/// Breaks: ask the log for nobody, and each try tells everybody again; tell the members by name; or lay it at a row whose
+/// chat works on something else.
 #[test]
-fn a_pause_and_its_end_are_told_once() {
+fn a_pause_and_its_end_are_told_once_at_each_row_that_a_chat_runs() {
     let desk = Desk::open();
-    let members = [
-        "local_architect",
-        "local_developer",
-        "local_manager",
-        "local_peer",
-        "local_security-auditor",
-        "local_team-lead",
-    ]
-    .map(String::from);
+    desk.runs(&[("Menu", "developer"), ("Till", "peer")]);
+    let till = "developer/work/T-0001/Till";
     let say = |form, word| {
-        desk.words
-            .press("this Mac, Safari", form, word)
-            .expect("a word")
+        let said = desk.words.press("this Mac, Safari", form, word);
+        let said = said.expect("a word");
+        desk.apply(&said).expect("the change");
+        said
     };
 
     let paused = say(1, desk.pause(true));
-    desk.apply(&paused).expect("the pause");
     let (text, to) = desk.tell(&paused).expect("a notice");
     assert!(text.contains("T-0001 (W-0001)"), "{text}");
-    assert_eq!(to, members);
+    assert_eq!(to, [MENU, till, LEAD]);
     assert_eq!(desk.tell(&paused), None);
 
+    desk.runs(&[("Menu", "developer")]);
     let ended = say(2, desk.pause(false));
-    desk.apply(&ended).expect("the end of the pause");
     let (text, to) = desk.tell(&ended).expect("a notice");
     assert!(text.contains("go on (W-0002)"), "{text}");
-    assert_eq!(to, members);
+    assert_eq!(to, [MENU, LEAD]);
     assert_eq!(desk.tell(&ended), None);
 
-    let moved = say(3, desk.orbit(Orbit::Next));
-    desk.apply(&moved).expect("the move");
+    desk.runs(&[]);
+    let again = say(3, desk.pause(true));
+    let (_, to) = desk.tell(&again).expect("a notice");
+    assert_eq!(to, [LEAD], "no chat has to know");
+
+    let moved = say(4, desk.orbit(Orbit::Next));
     assert_eq!(desk.tell(&moved), None);
 }
 
@@ -1284,13 +1307,21 @@ fn a_plan_edited_by_hand_takes_the_member_once_the_edit_is_gone() {
     );
 }
 
-/// Breaks: leave out who had the row; or tell again with the word's second try.
+/// Breaks: lay it at the row alone, where the chat that is still on it reads it and the new member never does; write to who had
+/// the row though their chat runs something else; or tell again with the word's second try.
 #[test]
-fn who_is_put_on_a_row_and_who_had_it_hear_of_it_once() {
+fn who_is_put_on_a_row_and_who_had_it_read_of_it_at_the_row_once() {
+    put_on_menu(&[("Menu", "peer")], &["local_peer", MENU, LEAD]);
+    put_on_menu(&[("Till", "peer")], &[MENU, LEAD]);
+}
+
+/// Puts the developer on the row `Menu`, which the peer took, while the chats run `runs`: the word reaches `reads`, once.
+fn put_on_menu(runs: &[(&str, &str)], reads: &[&str]) {
     let desk = Desk::open();
     desk.hire("developer", "developer");
     desk.plans(&["Menu. draw | dry-peer (took; was free (developer)) | open"]);
     desk.write("local_peer", takes("peer", "Menu"));
+    desk.runs(runs);
     let word = desk.assign("dry-developer", "Menu");
     let said = desk
         .words
@@ -1305,17 +1336,18 @@ fn who_is_put_on_a_row_and_who_had_it_hear_of_it_once() {
         "{text}"
     );
     assert!(text.contains("dry-peer had it"), "{text}");
-    assert_eq!(to, ["local_developer", "local_peer", "local_team-lead"]);
+    assert_eq!(to, reads);
     assert_eq!(desk.tell(&said), None);
 }
 
-/// Breaks: tell of a row that nobody has begun; tell the holder alone; or tell again with the word's second try.
+/// Breaks: tell of a row that nobody has begun; tell the holder by name; tell nothing while its chat runs something else; or tell again with the word's second try.
 #[test]
-fn the_move_of_a_begun_row_is_told_to_its_member_and_the_lead_once() {
+fn the_move_of_a_begun_row_is_told_at_the_row_and_to_the_lead_once() {
     let desk = Desk::open();
     let took = "Menu. draw | dry-developer (took; was free (developer)) | open";
     desk.plans(&[took, "Till. count | free (developer) | open"]);
     desk.write("local_developer", takes("developer", "Menu"));
+    desk.runs(&[("Menu", "developer")]);
     let say = |form, word| {
         desk.words
             .press("this Mac, Safari", form, word)
@@ -1334,13 +1366,15 @@ fn the_move_of_a_begun_row_is_told_to_its_member_and_the_lead_once() {
         "{text}"
     );
     assert!(text.contains("It stays with dry-developer"), "{text}");
-    assert_eq!(to, ["local_developer", "local_team-lead"]);
+    assert_eq!(to, [MENU, LEAD]);
     assert_eq!(desk.tell(&begun), None);
 
     let back = say(3, undo("W-0002"));
     desk.apply(&back).expect("the undo");
-    let (text, _) = desk.tell(&back).expect("a notice");
+    desk.runs(&[]);
+    let (text, to) = desk.tell(&back).expect("a notice");
     assert!(text.contains("took back the move of row Menu"), "{text}");
+    assert_eq!(to, [MENU, LEAD], "whoever goes on with it reads it there");
 }
 
 impl Desk {
@@ -1451,10 +1485,18 @@ fn a_cancel_that_the_plan_or_an_open_request_forbids_writes_nothing() {
     assert_eq!(states(), ["done", "done", "open"]);
 }
 
-/// Breaks: tell the member that took the row nothing, so it works on; or leave out a row that waits for it.
+/// Breaks: tell the chat on the row nothing, so it works on; write to its member by name; lay it at a row where nobody reads
+/// any more; or leave out a row that waits for it.
 #[test]
-fn a_cancel_is_told_to_the_rows_member_and_the_lead_once() {
+fn a_cancel_is_told_to_the_lead_and_at_the_row_while_a_chat_runs_it() {
+    cancels_menu(&[("Menu", "developer")], &[MENU, LEAD]);
+    cancels_menu(&[("Till", "developer")], &[LEAD]);
+}
+
+/// Cancels the row `Menu`, which the developer took, while the chats run `runs`: the word reaches `reads`, once.
+fn cancels_menu(runs: &[(&str, &str)], reads: &[&str]) {
     let desk = Desk::open();
+    desk.runs(runs);
     let rows = "| Menu. draw | dry-developer (took; was free (developer)) |  | open |\n| Till. count | free (developer) | Menu | open |\n\
                 | Lamp. hang | free (developer) | any | open |\n";
     let plan = desk
@@ -1479,6 +1521,6 @@ fn a_cancel_is_told_to_the_rows_member_and_the_lead_once() {
         "{text}"
     );
     assert!(text.ends_with("names it no more: T-0001/Till."), "{text}");
-    assert_eq!(to, ["local_developer", "local_team-lead"]);
+    assert_eq!(to, reads);
     assert_eq!(desk.tell(&said), None);
 }

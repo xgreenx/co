@@ -223,8 +223,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<GoesOn<Piece>, CompanyError> {
         let exchanges = Exchanges::of(self.build)?;
         let fresh = FreshStart {
+            roster,
             exchanges: exchanges.as_ref(),
-            ..self.fresh_start(roster)
         };
         let Some(given) = fresh.given(member).filter(|given| !given.is_empty()) else {
             return Ok(GoesOn::Unknown);

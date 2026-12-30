@@ -163,6 +163,7 @@ pub use board::{
 };
 
 use crate::{
+    attendance::Attendance,
     designdrafts::{
         DraftBox,
         DraftText,
@@ -181,7 +182,6 @@ use crate::{
         Pushes,
         Reader as PushReader,
     },
-    unbegun::Attendance,
     unsaid::KnowsYes,
 };
 

@@ -284,10 +284,12 @@ fn who_a_taken_row_named_hears_who_took_it() {
     let routing = desk.build.join("routing.toml");
     let shipped = fs::read_to_string(&routing).expect("the shipped table");
     fs::remove_file(&routing).expect("the link to it");
-    let anew = shipped.replacen("fresh_start = [\"dev-2\"]", "fresh_start = \"all\"", 1);
-    let opened = format!("named_rows_free = \"2026-01-01T00:00:00+00:00\"\n{anew}");
+    let opened = format!("named_rows_free = \"2026-01-01T00:00:00+00:00\"\n{shipped}");
     fs::write(&routing, opened).expect("a table that opens such rows");
-    // Its conversation knows another row, so this one begins in an empty one.
+    let exchange = desk.build.join("exchange.toml");
+    fs::remove_file(&exchange).expect("the link to it");
+    fs::write(&exchange, "for = \"all\"\nbegins = \"begins.jsonl\"\n").expect("a rule");
+    // Its conversation knows another row, so this one begins in its own.
     let (at, session) = (At::from(Timestamp::UNIX_EPOCH), "local_dev-9");
     let other = format!("developer/work/{}/B", desk.case.task);
     desk.case.staff(Change::Began(Began {

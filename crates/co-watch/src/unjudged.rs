@@ -27,13 +27,13 @@ use serde::{
 };
 
 use crate::{
+    attendance::Attendance,
     day::DAY,
     duty::{
         Duty,
         PassError,
         Tell,
     },
-    unbegun::Attendance,
 };
 
 /// How often a pass looks whether the notes it handed out are read.

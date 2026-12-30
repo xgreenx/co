@@ -947,7 +947,6 @@ impl Asker {
                 let asked = PostAsk {
                     conversation: Some(conversation.unwrap_or_else(|e| panic!("{e}"))),
                     room: HookRoom::hook(),
-                    requests: BTreeSet::new(),
                     runs: BTreeSet::new(),
                     settings: None,
                 };
@@ -2911,11 +2910,9 @@ struct Logged {
     said: Said,
 }
 
-/// The line `co msg prompt --clears` prints.
+/// What the line that `co msg prompt --clears` prints says of the conversation's end.
 #[derive(Debug, Deserialize)]
 struct Prompted {
-    ids: Vec<MessageId>,
-    wait_s: u64,
     clear: Option<String>,
 }
 
@@ -3216,13 +3213,14 @@ fn a_long_conversation_at_rest_is_kept_past_its_cache() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// Breaks: clear the conversation of a chat that is exchanged, which would then lie under another name; or keep that of any
-/// other member at its next piece.
+/// Breaks: clear the conversation of a chat that is exchanged, which would then lie under another name.
 #[test]
 fn a_chat_that_is_exchanged_is_not_cleared_at_its_next_piece()
 -> Result<(), Box<dyn Error>> {
     let lab = Lab::installed_with(|_| Ok(()))?;
     let build = lab.home.path().join("main/build");
+    let set = "for = [\"developer\"]\nbegins = \"exchange-begins.jsonl\"\n";
+    fs::write(build.join("exchange.toml"), set)?;
     let serving = lab.serving_build(OWN_BUILD, &build);
     lab.staff(Change::Began(Began {
         at: "2026-12-18T09:00:00+00:00".parse()?,
@@ -3230,140 +3228,14 @@ fn a_chat_that_is_exchanged_is_not_cleared_at_its_next_piece()
         conversation: LAST.to_owned(),
         empty: false,
     }))?;
-    let task = lab.takes_its_next_row()?;
-    let written = lab.run_fed(
-        "The cart is built.\n",
-        &["summary", &task, "Cart", "--body-file", "-"],
-    );
-    assert_eq!(written.code, Some(0), "{}", written.err);
-    let first = lab.prompted(LAST).clear.ok_or("it clears")?;
-    assert!(
-        first.contains(&format!("Begin with row `Sign` of {task}")),
-        "{first}"
-    );
-    let set = "for = [\"developer\"]\nbegins = \"exchange-begins.jsonl\"\n";
-    fs::write(build.join("exchange.toml"), set)?;
+    lab.takes_its_next_row()?;
     assert_eq!(lab.prompted(LAST).clear, None);
     serving.crash();
     Ok(())
 }
 
-/// A member takes its next row: its turn's end asks once for the summary of the one before, and once that stands the mod clears the conversation. A
-/// message sent in that moment is no turn's of the old conversation: the empty one gets it, and hears of the one that was
-/// read there after it. Under a stop nothing is cleared,
-/// and neither is a conversation whose start nobody wrote down.
-/// Break: hand the message to the old conversation; or clear before the summary stands, under a stop, or a conversation
-/// unknown to `co`.
-#[test]
-fn a_member_that_took_its_next_row_begins_an_empty_conversation_and_loses_no_message()
--> Result<(), Box<dyn Error>> {
-    let lab = Lab::installed()?;
-    lab.opens("The tray", "")?;
-    let serving = lab.serving_by_home();
-    let hook = |input: String, args: &[&str]| {
-        let ran = lab.run_fed(&input, args);
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-        ran.out
-    };
-    let stop = |again: bool| {
-        let input = format!(
-            r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": {again}}}"#
-        );
-        hook(input, &["hook", "stop"])
-    };
-    lab.staff(Change::Began(Began {
-        at: "2026-12-18T09:00:00+00:00".parse()?,
-        session: "local_peer".to_owned(),
-        conversation: LAST.to_owned(),
-        empty: false,
-    }))?;
-    assert_eq!(stop(false), "", "it took no row");
-    let task = lab.takes_its_next_row()?;
-    let block: Block = serde_json::from_str(&stop(false))?;
-    let asks = format!("You took row `Sign` of {task}");
-    let command = format!("co summary {task} Cart --body-file -");
-    assert!(
-        block.reason.contains(&asks) && block.reason.contains(&command),
-        "{}",
-        block.reason
-    );
-    for told in [
-        "every limit that holds for the row, by whom and until when",
-        "the message's id, never the finding",
-    ] {
-        assert!(block.reason.contains(told), "{}", block.reason);
-    }
-    assert_eq!(stop(true), "", "it is asked once a turn");
-    assert_eq!(lab.prompted(LAST).clear, None, "its summary is missing");
-
-    let written = lab.run_fed(
-        "The cart is built.\n",
-        &["summary", &task, "Cart", "--body-file", "-"],
-    );
-    assert_eq!(written.code, Some(0), "{}", written.err);
-    let file = lab.home.path().join("notice.md");
-    fs::write(&file, "main moved\n")?;
-    let file = file.to_str().ok_or("a path in UTF-8")?;
-    let known = lab
-        .run_as(
-            "local_dev",
-            &["msg", "send", "dev-2", "--notice", "--body-file", file],
-        )
-        .sent();
-    assert_eq!(lab.run(&["msg", "read", &known]).code, Some(0));
-    lab.send("Review PR 9?");
-    assert_eq!(
-        stop(false),
-        "",
-        "the message is no turn's of the old conversation"
-    );
-    lab.staff(Change::Held {
-        at: "2026-12-18T10:00:00+00:00".parse()?,
-        entry: "W-0001".to_owned(),
-        words: "stop all work".to_owned(),
-        except: Default::default(),
-    })?;
-    assert_eq!(
-        lab.prompted(LAST).clear,
-        None,
-        "a stop leaves the conversation as it is"
-    );
-    lab.staff(Change::Lifted {
-        at: "2026-12-18T10:01:00+00:00".parse()?,
-        entry: "W-0002".to_owned(),
-        words: "go on".to_owned(),
-        stops: None,
-    })?;
-    let clears = lab.prompted(LAST);
-    assert_eq!((clears.ids.as_slice(), clears.wait_s), (&[][..], 0));
-    let first = clears.clear.ok_or("it clears")?;
-    assert!(
-        first.contains(&format!("took row `Sign` of {task}")) && first.contains(&known),
-        "{first}"
-    );
-
-    assert_eq!(
-        lab.prompted(NEXT).clear,
-        None,
-        "nobody wrote down that it began"
-    );
-    let start = format!(
-        r#"{{"session_id": "{NEXT}", "hook_event_name": "SessionStart", "source": "clear"}}"#
-    );
-    let card = hook(start, &["staff", "card", "--hook"]);
-    assert!(card.contains("summary <task> <row>"), "{card}");
-    let begun = lab.prompted(NEXT);
-    assert_eq!(begun.clear, None, "it is empty");
-    assert!(
-        !begun.ids.is_empty() || begun.wait_s > 0,
-        "the message waits for it: {begun:?}"
-    );
-    serving.crash();
-    Ok(())
-}
-
 /// A team lead's long conversation ends between two pieces of work, with no note, whatever the cache holds.
-/// Breaks: clear while it owes an answer; or ask it for a note.
+/// Breaks: clear while it owes an answer, or while the owner stops all work; or ask it for a note.
 #[test]
 fn a_team_leads_long_conversation_ends_between_two_pieces_of_work()
 -> Result<(), Box<dyn Error>> {
@@ -3389,6 +3261,19 @@ fn a_team_leads_long_conversation_ends_between_two_pieces_of_work()
     lab.called(200_001, 0)?;
     lab.answers_an_ask()?;
     assert_eq!(lab.stops(), "", "it writes no note");
+    lab.staff(Change::Held {
+        at: "2026-12-18T10:00:00+00:00".parse()?,
+        entry: "W-0001".to_owned(),
+        words: "stop all work".to_owned(),
+        except: Default::default(),
+    })?;
+    assert_eq!(lab.prompted(LAST).clear, None, "work is stopped");
+    lab.staff(Change::Lifted {
+        at: "2026-12-18T10:01:00+00:00".parse()?,
+        entry: "W-0002".to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    })?;
     let first = lab.prompted(LAST).clear.ok_or("it clears")?;
     assert!(
         first.contains("you read 200001 tokens at each call"),

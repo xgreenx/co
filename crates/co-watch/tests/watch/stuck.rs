@@ -20,6 +20,7 @@ use co_core::{
 use co_messages::messages::room::Part;
 use co_session::transcript::Transcript;
 use co_watch::{
+    attendance::Attendance,
     duty::{
         Duty as _,
         Passed,
@@ -29,7 +30,6 @@ use co_watch::{
         Staffed,
     },
     stuck::Stuck,
-    unbegun::Attendance,
 };
 use tempfile::TempDir;
 

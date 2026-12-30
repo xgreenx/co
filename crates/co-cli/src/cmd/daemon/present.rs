@@ -15,9 +15,9 @@ use co_core::{
 use co_page::members::AtLimit;
 use co_staff::staff::Standings;
 use co_watch::{
+    attendance::Attendance,
     ring::Processes as _,
     rowfree::Limits,
-    unbegun::Attendance,
 };
 use jiff::Timestamp;
 

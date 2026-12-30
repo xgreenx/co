@@ -11,7 +11,10 @@ use indexmap::{
     IndexSet,
 };
 use jiff::Timestamp;
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
 use crate::{
     at::At,
@@ -162,8 +165,6 @@ pub struct Routing {
     pub next_piece: ForWhom,
     /// Whom `co` names, as a turn ends, each task it runs with news the owner has not been told.
     pub news: ForWhom,
-    /// Whose next piece begins in an empty conversation, once the present one knows another.
-    pub fresh_start: ForWhom,
     /// From when a row that names a member is open to the others of its role; never where nothing says it.
     pub named_rows_free: Option<At>,
     /// `co` calls the reviewers of each pull request linked from then on; of none where nothing says it.
@@ -268,7 +269,6 @@ impl Switches for Routing {
             asks_steps,
             next_piece,
             news,
-            fresh_start,
             named_rows_free,
             reviewers_called,
             questions: _,
@@ -288,7 +288,6 @@ impl Switches for Routing {
             ("asks_steps", *asks_steps),
             ("next_piece", next_piece.is_anybody()),
             ("news", news.is_anybody()),
-            ("fresh_start", fresh_start.is_anybody()),
             ("named_rows_free", named_rows_free.is_some()),
             ("reviewers_called", reviewers_called.is_some()),
         ]
@@ -449,9 +448,9 @@ pub(crate) struct RoutingFile {
     /// For nobody where the file does not hold it.
     #[serde(default)]
     news: ForWhom,
-    /// For nobody where the file does not hold it.
-    #[serde(default)]
-    fresh_start: ForWhom,
+    /// Read by the version before this one alone, which nobody's chat is exchanged by without it.
+    #[serde(default, rename = "fresh_start")]
+    _fresh_start: IgnoredAny,
     named_rows_free: Option<At>,
     reviewers_called: Option<At>,
     /// One where the file does not hold it.
@@ -568,7 +567,6 @@ impl TryFrom<RoutingFile> for Routing {
             asks_steps: raw.asks_steps,
             next_piece: raw.next_piece,
             news: raw.news,
-            fresh_start: raw.fresh_start,
             named_rows_free: raw.named_rows_free,
             reviewers_called: raw.reviewers_called,
             calls_at_once: raw.calls_at_once,

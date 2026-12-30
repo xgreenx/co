@@ -58,6 +58,7 @@ use serde::{
 };
 
 use crate::{
+    attendance::Attendance,
     duty::{
         Duty,
         News,
@@ -68,7 +69,6 @@ use crate::{
             CountNews,
         },
     },
-    unbegun::Attendance,
 };
 
 /// How long the duty sleeps while nothing waits at such an action.
@@ -101,7 +101,7 @@ pub struct PieceAsksTold {
     told: BTreeSet<MessageId>,
     /// Those that the member who has their row heard of.
     rung: BTreeSet<MessageId>,
-    /// Whether the open asks that lay with members went to their pieces, once.
+    /// Written as true: the version before this one looks here whether it moved the asks of members to their pieces.
     moved: bool,
 }
 
@@ -225,10 +225,7 @@ impl<A: Attendance> Duty for PieceAsks<A> {
     ) -> Result<Vec<Tell>, NoticeError> {
         // An ask whose act was done is no unanswered one, though that act ended the action too.
         self.sends.take_acted(&*self.tasks)?;
-        if !*moved && self.sends.room.read(Mailroom::knows_runners) {
-            self.sends.move_to_pieces()?;
-            *moved = true;
-        }
+        *moved = true;
         let unrun = |mailroom: &Mailroom| -> Vec<(Action, Sent)> {
             let unrun = mailroom.unrun().into_iter();
             unrun.map(|(action, sent)| (action, sent.clone())).collect()

@@ -104,14 +104,9 @@ pub struct DiffArgs {
     /// follow.
     #[arg(long = "for")]
     on_behalf: Option<String>,
-    /// Write it to files in this folder, in place of the texts of a change that lie there, and print their names: each
-    /// changed function whole, who calls it, and what stands around the change. Each is of a size that one command prints whole.
-    #[arg(long, value_name = "folder")]
-    into: Option<PathBuf>,
-    /// With --into: up to which step up the call stack callers stand whole, in place of the level of the settings: 0 for their
-    /// places alone, 1 for the direct callers, 2 and so on, or all.
-    #[arg(long, value_name = "level", requires = "into")]
-    callers: Option<WholeSteps>,
+    /// Whether each changed function stands whole, as a take prints it.
+    #[arg(skip)]
+    by_function: bool,
 }
 
 /// Who reads a change.
@@ -155,12 +150,6 @@ impl Command for DiffArgs {
         let co = place.showing()?;
         let runs = Runs::home(place.home()?)?;
         let pr = match self.found(&co)? {
-            Found::Branch(_) if self.into.is_some() => {
-                return Err(Refusal::new(format!(
-                    "{} has no pull request yet: `co pr diff` without --into prints it.",
-                    self.change
-                )));
-            }
             Found::Branch(change) => {
                 let clone = Checkout::at(cwd.join(&self.clone));
                 let commits = [&change.base, &change.head];
@@ -171,18 +160,6 @@ impl Command for DiffArgs {
             }
             Found::Request(pr) => pr,
         };
-        if let Some(folder) = &self.into {
-            let printed = Printed::of(place.env());
-            let reader = Reader::of(None, self.callers);
-            let github = place.github()?.with_reserve();
-            let pull = github.pull_request(Some(&pr.to_string()), None, &cwd)?;
-            let ToRead { reading, .. } =
-                self.reading(place, pull, ("", None), ((printed, 0), reader))?;
-            for file in reading.write(&cwd.join(folder)).map_err(Refusal::of)? {
-                ctx.out.print(format_args!("{}\n", file.display()))?;
-            }
-            return Ok(ExitCode::SUCCESS);
-        }
         let github = place.github()?.with_reserve();
         let acting = || place.judging(place.store(&checked)?);
         let source = Source::github(place.build().fetches_as());
@@ -343,8 +320,7 @@ impl DiffArgs {
             clone: place.folder().to_owned(),
             since: look.is_none() && wanted == Scope::Since,
             on_behalf: None,
-            into: Some(PathBuf::new()),
-            callers: reader.callers,
+            by_function: true,
         };
         asked.reading(place, pull, (said, look), (behind, reader))
     }
@@ -472,9 +448,9 @@ impl DiffArgs {
                 ))
             })?
             .marked_for(github, &pr.repo, (&pull.base, pull.base_sha.as_ref()));
-        let clone = match self.into {
-            Some(_) => clone.by_function(),
-            None => clone,
+        let clone = match self.by_function {
+            true => clone.by_function(),
+            false => clone,
         };
         let mut told =
             self.read(co, &Change::try_from(&pull)?, clone.checkout(), runs)?;

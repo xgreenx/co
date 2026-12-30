@@ -41,8 +41,8 @@ use super::{
     Round,
 };
 use crate::{
+    attendance::Attendance,
     duty::Tell,
-    unbegun::Attendance,
 };
 
 /// A seat that stands open at one commit.

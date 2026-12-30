@@ -45,6 +45,7 @@ mod locked;
 mod look_tells;
 mod lost_entries;
 mod note_sources;
+mod off_role;
 mod offers;
 mod old_rehearsals;
 mod old_settings;
@@ -73,7 +74,6 @@ mod stuck;
 mod toolless;
 mod train;
 mod trials;
-mod unbegun;
 mod unbuilt;
 mod unjudged;
 mod weekly;
@@ -295,6 +295,10 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.note_sources(),
     },
     Timed {
+        names: &["off-role"],
+        start: |starting| starting.off_role(),
+    },
+    Timed {
         names: &["offers"],
         start: |starting| starting.offers(),
     },
@@ -411,10 +415,6 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["trials"],
         start: |starting| starting.trials(),
-    },
-    Timed {
-        names: &["unbegun"],
-        start: |starting| starting.unbegun(),
     },
     Timed {
         names: &["unjudged-notes"],

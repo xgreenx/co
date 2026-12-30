@@ -27,7 +27,6 @@ use co_review::{
         FreshAsk,
         FreshRoute,
         Over,
-        TookSeat,
     },
     own_piece::{
         ActOn,
@@ -48,10 +47,7 @@ use co_store::{
     store::Store,
 };
 use co_watch::{
-    calls::{
-        CallBoard,
-        SeatMove,
-    },
+    calls::CallBoard,
     conversations::{
         ActionRoute,
         Conversations,
@@ -65,7 +61,10 @@ use serde_json::value::RawValue;
 
 use super::{
     exchanging::ChatProcesses,
-    pressing::LiveLooks,
+    pressing::{
+        GoesOnWith,
+        LiveLooks,
+    },
 };
 use crate::cmd::hook::longrun::{
     BehindRoute,
@@ -97,19 +96,15 @@ pub struct Freshness {
 }
 
 impl Freshness {
-    /// What leaves the conversation of the member that `caller` asks for to nobody. The first ask of a
-    /// program that clears writes down which conversation the session runs: what the member ends from then on counts.
+    /// What leaves the conversation of the member that `caller` asks for to nobody. The first ask of a program that clears writes
+    /// down which conversation the session runs: whoever is written down so has it exchanged, or ended where it leads.
     fn due(&self, caller: &Caller, asked: FreshAsk) -> Result<Option<Due>, Refusal> {
         let session = self.identify.asking(caller)?.member;
         let session = session.as_str();
         let set = self.looks.settings();
         let company = self.looks.company(&set);
         let roster = self.store.reading().roster()?;
-        let served = &company.config.routing.fresh_start;
-        let Some(member) = roster
-            .by_session(session)
-            .filter(|member| served.serves(&member.name, &member.role))
-        else {
+        let Some(member) = roster.by_session(session) else {
             return Ok(None);
         };
         let FreshAsk {
@@ -138,55 +133,29 @@ impl Freshness {
             }
             return Ok(None);
         }
-        let ended = company.due_fresh(&roster, Some(session))?.remove(session);
-        // A row that it took goes before any review: once another conversation began, nothing tells that the row was to have
-        // its own. With a review the chat keeps the name of its conversation, so nothing is cleared.
-        if ended.is_none()
-            && let Some(took) = self.board.moving(&set, &roster)?.remove(session)
-        {
-            if clears {
-                self.next.ring();
+        let ahead = self.looks.ahead(&self.board, &roster, Some(session))?;
+        let left_open = || self.room.read(|mailroom| mailroom.left_open(session));
+        if let Some(ahead) = ahead.into_values().next() {
+            // One at rest goes on with its next row once its rest ended.
+            let is_row = matches!(ahead, GoesOnWith::Row(_));
+            if is_row && roster.rest_of(&member.name).is_some() {
                 return Ok(None);
             }
-            let SeatMove { change, at, .. } = took;
-            return Ok(Some(TookSeat { change, at }.into()));
-        }
-        let left_open = self.room.read(|mailroom| mailroom.left_open(session));
-        let due = match ended {
-            Some(due) => Some(due),
-            None if member.role == TEAM_LEAD => {
-                let leads = FreshReviews::of(company.build)?.and_then(|rule| rule.leads);
-                let done = || self.room.read(|mailroom| mailroom.has_done(session));
-                let conversations = self.conversations(company.build)?;
-                leads.filter(|_| done()).and_then(|rule| {
-                    let last = conversations.last_call(&conversation)?;
-                    Due::of_lead(rule, member, running.since, last)
-                })
-            }
-            None => None,
-        };
-        let Some(mut due) = due.and_then(|due| due.leaving(left_open)) else {
-            return Ok(None);
-        };
-        // One at rest goes on with its next piece, and is asked how far its rows are, once its rest ended.
-        if (due.moves() || !due.is_summed()) && roster.rest_of(&member.name).is_some() {
-            return Ok(None);
-        }
-        if clears && due.is_summed() && matches!(due.over, Over::Took(_)) {
-            let exchanges = Exchanges::of(company.build)?;
-            if exchanges.is_some_and(|set| set.serves(member)) {
+            if clears {
                 // The chat keeps the name of its conversation: a clear would give it another.
                 self.next.ring();
                 return Ok(None);
             }
+            return Ok(Due::from(Over::from(ahead)).leaving(left_open()));
         }
-        if !matches!(due.over, Over::Long(_)) {
-            let since = due.unsaid_since();
-            due.read = self
-                .room
-                .read(|mailroom| mailroom.inbox(session).read_since(since));
-        }
-        Ok(Some(due))
+        let leads = FreshReviews::of(company.build)?.and_then(|rule| rule.leads);
+        let done = || self.room.read(|mailroom| mailroom.has_done(session));
+        let Some(rule) = leads.filter(|_| member.role == TEAM_LEAD && done()) else {
+            return Ok(None);
+        };
+        let last = self.conversations(company.build)?.last_call(&conversation);
+        let due = last.and_then(|last| Due::of_lead(rule, member, running.since, last));
+        Ok(due.and_then(|due| due.leaving(left_open())))
     }
 }
 
@@ -245,14 +214,11 @@ impl Freshness {
         };
         let Some(running) = roster.running.get(session) else {
             // The staff log may yet tell its conversation, and with it whether the chat is exchanged.
-            let fresh = &set.config.routing.fresh_start;
             let rule = Exchanges::of(&set.build)?;
-            return Ok(
-                match rule.is_some_and(|rule| rule.may_keep(member, fresh)) {
-                    true => GoesOn::Unknown,
-                    false => GoesOn::Here,
-                },
-            );
+            return Ok(match rule.is_some_and(|rule| rule.may_keep(member)) {
+                true => GoesOn::Unknown,
+                false => GoesOn::Here,
+            });
         };
         // A chat that nobody exchanges does all that its member has.
         if !Exchanges::chats(&set, &roster)?.contains(session) {
@@ -285,7 +251,7 @@ impl Freshness {
             Some("a member at rest keeps its chat")
         } else if self
             .conversations(company.build)?
-            .is_stuck(&roster, session)?
+            .is_under_way(&roster, session)?
         {
             Some("the exchange of this chat began and does not end")
         } else if self.processes.behind(session)?.is_none() {

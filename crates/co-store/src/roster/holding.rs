@@ -110,11 +110,10 @@ pub(crate) struct Holdings {
     /// All that each content knows, by the one of its actions that it is kept by. Of two that are kept by the same one the
     /// newer counts.
     contents: BTreeMap<Action, Vec<Action>>,
-    /// The first row of each content that was begun for something else, with what that was; none whose row has a newer one of its
-    /// own under it.
-    rows: BTreeMap<Action, Action>,
     /// Those of them that the daemon began, as their newest lines say.
     begun: BTreeSet<Action>,
+    /// When the content that each action keeps began empty; none for one from before the log told it.
+    began: BTreeMap<Action, At>,
     /// How many lines were read.
     lines: usize,
 }
@@ -122,6 +121,8 @@ pub(crate) struct Holdings {
 impl Holdings {
     pub(crate) fn add(&mut self, mut holds: Holds) {
         self.lines += 1;
+        // One that no line named before knows nothing yet.
+        let is_new = !self.known.contains_key(&holds.conversation);
         let before = self.known.remove(&holds.conversation);
         let before = before.filter(|one| one.holds.session == holds.session);
         // A take of the same again puts nothing into it.
@@ -133,11 +134,8 @@ impl Holdings {
         // That says nothing of another content which the same action keeps, and which may lie in the store meanwhile.
         if !is_same && let Some(keeper) = Action::keeper(&holds.actions) {
             self.contents.insert(keeper.clone(), holds.actions.clone());
-            let mut rows = holds.actions.iter();
-            match rows.find(|one| matches!(one.act, Act::Work(_))) {
-                Some(row) if row == keeper => _ = self.rows.remove(row),
-                Some(row) => _ = self.rows.insert(row.clone(), keeper.clone()),
-                None => {}
+            if is_new {
+                self.began.insert(keeper.clone(), holds.at);
             }
             match holds.begun {
                 true => self.begun.insert(keeper.clone()),
@@ -158,6 +156,14 @@ impl Holdings {
             holds,
         };
         self.known.insert(known.holds.conversation.clone(), known);
+    }
+
+    /// What `conversation` holds began empty at `at`.
+    pub(crate) fn begins(&mut self, conversation: &str, at: At) {
+        let known = self.known.get(conversation);
+        if let Some(keeper) = known.and_then(|one| Action::keeper(&one.holds.actions)) {
+            self.began.insert(keeper.clone(), at);
+        }
     }
 
     /// The chat of `session` runs `conversation` since `at`, if another one did.
@@ -262,17 +268,16 @@ impl Roster {
         know.map(|(keeper, _)| keeper)
     }
 
-    /// The contents that versions before this one kept by a row though they were begun for something else: the row, with what each
-    /// is kept by now.
-    pub fn kept_by_rows(&self) -> impl Iterator<Item = (&Action, &Action)> {
-        self.holdings.rows.iter()
-    }
-
     /// All that the content knows which `keeper` keeps, and whether the daemon began it.
     pub fn content(&self, keeper: &Action) -> (&[Action], bool) {
         let known = self.holdings.contents.get(keeper);
         let known = known.map(Vec::as_slice).unwrap_or_default();
         (known, self.holdings.begun.contains(keeper))
+    }
+
+    /// When the content that `keeper` keeps began empty; none where the log does not tell it.
+    pub fn began(&self, keeper: &Action) -> Option<At> {
+        self.holdings.began.get(keeper).copied()
     }
 
     /// The actions of the conversation that the chat of each member runs, by the member's session: the one that it was given
@@ -286,6 +291,13 @@ impl Roster {
             actions.sort_by_key(|action| Reverse(known.since.get(*action)));
             Some((session, actions))
         })
+    }
+
+    /// When the conversation that the chat of `session` runs was given the last of its actions.
+    pub fn given_last(&self, session: &str) -> Option<At> {
+        let known = self.holdings.known.get(self.runs(session)?)?;
+        let known = Some(known).filter(|one| one.holds.session == session)?;
+        known.last().map(|(at, _)| at)
     }
 
     /// What `conversation` knows in the chat of `session`.

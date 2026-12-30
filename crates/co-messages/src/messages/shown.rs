@@ -26,10 +26,13 @@ pub struct DecisionsShown {
     /// ever did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wide: Option<u64>,
-    /// The action that its chat ran, whose conversation holds what it was shown; none while it ran none. Of several there is a
-    /// line each.
+    /// What keeps the conversation that it was shown them in ([`Action::keeper`]); none for a chat that keeps one conversation for
+    /// all it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub action: Option<Action>,
+    pub kept_by: Option<Action>,
+    /// When that conversation began empty; none where the staff log does not tell it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began: Option<At>,
     /// When.
     pub at: At,
 }
@@ -47,68 +50,40 @@ impl DecisionsShown {
 /// How far each member was shown them, by its lines.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ShownTo {
-    /// By the member's session.
-    members: HashMap<String, Marks>,
-    /// How many lines were read.
-    lines: usize,
-}
-
-/// How far one member was shown them.
-#[derive(Clone, Debug)]
-struct Marks {
-    /// Its last line.
-    last: DecisionsShown,
-    /// How far the conversation of each action holds those wider than for one task, by the action's place.
-    wide: HashMap<String, WideMark>,
-}
-
-/// How far a conversation holds those wider than for one task.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct WideMark {
-    /// Which line of the log says it.
-    pub(crate) line: usize,
-    /// How many lines the decisions log had.
-    pub(crate) up_to: u64,
+    /// The last line of each member, by its session.
+    members: HashMap<String, DecisionsShown>,
+    /// The last line of each conversation, by the place of what keeps it.
+    conversations: HashMap<String, DecisionsShown>,
 }
 
 impl ShownTo {
     /// Takes a line of the log.
     pub(crate) fn take(&mut self, shown: &DecisionsShown) {
-        self.lines += 1;
-        let marks = self
-            .members
-            .entry(shown.member.clone())
-            .or_insert_with(|| Marks {
-                last: shown.clone(),
-                wide: HashMap::new(),
-            });
-        marks.last = shown.clone();
-        if let (Some(action), Some(up_to)) = (&shown.action, shown.wide) {
-            let line = self.lines;
-            marks.wide.insert(action.place(), WideMark { line, up_to });
+        if let Some(keeper) = &shown.kept_by {
+            self.conversations.insert(keeper.place(), shown.clone());
         }
+        self.members.insert(shown.member.clone(), shown.clone());
     }
 
     /// The last line of `member`.
     pub(crate) fn last(&self, member: &str) -> Option<&DecisionsShown> {
-        self.members.get(member).map(|marks| &marks.last)
+        self.members.get(member)
     }
 
-    /// How far the conversation of `action` holds those wider than for one task, for `member` who goes on in it: as they were
-    /// shown them there, else as another member was, but no further than `member` heard anywhere, for it may be another
-    /// conversation. None where no line tells it.
-    pub(crate) fn wide_at(&self, member: &str, action: &Action) -> Option<WideMark> {
-        let place = action.place();
-        let at = |marks: &Marks| marks.wide.get(&place).copied();
-        let own = self.members.get(member);
-        own.and_then(at).or_else(|| {
-            let others = self.members.values().filter_map(at);
-            let newest = others.max_by_key(|mark| mark.line)?;
-            let heard = own.and_then(|marks| marks.last.wide);
-            Some(WideMark {
-                up_to: heard.map_or(newest.up_to, |heard| heard.min(newest.up_to)),
-                ..newest
-            })
-        })
+    /// How far the conversation that `keeper` keeps and that `began` then holds those wider than for one task, for `member` who
+    /// goes on in it. What
+    /// another member was shown there counts no further than `member` heard anywhere, for it may be another conversation. None
+    /// where no line tells it.
+    pub(crate) fn wide_in(
+        &self,
+        member: &str,
+        (keeper, began): (&Action, Option<At>),
+    ) -> Option<u64> {
+        let told = self.conversations.get(&keeper.place());
+        let told = told.filter(|told| told.began == began)?;
+        match told.member == member {
+            true => told.wide,
+            false => told.wide.min(self.last(member)?.wide),
+        }
     }
 }

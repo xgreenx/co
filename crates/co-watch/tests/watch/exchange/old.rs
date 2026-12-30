@@ -15,7 +15,7 @@ impl Case {
         let noted = path.with_extension("co-seen");
         fs::create_dir_all(&noted)?;
         fs::write(noted.join("read.jsonl"), "what it read")?;
-        let written: jiff::Timestamp = written.parse()?;
+        let written: Timestamp = written.parse()?;
         File::options()
             .append(true)
             .open(path)?
@@ -26,7 +26,7 @@ impl Case {
 
 /// Breaks: keep for good what nobody goes on with; delete the conversation of a row that is still open, which its next member
 /// needs, or one that was written in within thirty days; leave what the hooks know of a deleted one behind; or take that, or the
-/// own conversation of a chat that has a lent one, for a conversation of the store; or delete any before each has its own name.
+/// own conversation of a chat that has a lent one, for a conversation of the store.
 #[test]
 fn a_stored_conversation_goes_thirty_days_after_its_work() -> Outcome {
     let mut case = Case::open()?;
@@ -73,15 +73,8 @@ fn a_stored_conversation_goes_thirty_days_after_its_work() -> Outcome {
     File::options()
         .append(true)
         .open(&young)?
-        .set_modified("2026-12-18T12:00:00Z".parse::<jiff::Timestamp>()?.into())?;
-    // What stepped aside may be a row's own one as long as the renames of misfiled ones are not done.
-    let renames = store.join(".renames.json");
-    fs::write(&renames, "no list")?;
+        .set_modified("2026-12-18T12:00:00Z".parse::<Timestamp>()?.into())?;
     case.pass("2027-01-17T11:59:59Z")?;
-    assert_eq!(lie(&[&over, &aside, &unnamed]), [true; 3]);
-    fs::write(&renames, "[]")?;
-    case.pass("2027-01-17T11:59:59Z")?;
-    assert!(renames.exists(), "the renames would be looked for again");
     for path in [&over, &aside, &unnamed] {
         assert!(!path.exists(), "{}", path.display());
         assert!(

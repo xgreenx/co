@@ -47,7 +47,6 @@ use co_core::{
     HookRoom,
     PrRow,
     Refusal,
-    Summed,
     Taken,
     Verdict,
     VerdictAct,
@@ -686,9 +685,9 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
     Ok(())
 }
 
-/// The author sums its row up, reads one more message, and takes the next row, at which one waits. Breaks: have the
-/// conversation that it leaves read what waits at the next row; bring that twice, or never; or name what it read after its summary by
-/// the number alone.
+/// The author takes the next row, at which a message waits, and reads one more in the conversation that it leaves. Breaks: have
+/// that conversation read what waits at the next row; bring that twice, or never; or name what it read after its take by the
+/// number alone.
 #[test]
 fn what_waits_at_a_row_is_read_in_the_conversation_of_that_row() -> Outcome {
     let mut way = Way::open(false)?;
@@ -700,13 +699,6 @@ fn what_waits_at_a_row_is_read_in_the_conversation_of_that_row() -> Outcome {
     );
     fs::write(way.case.folder.root().join(&task).join("plan.md"), plan)?;
     way.writes("08:00", takes(ROW))?;
-    let summed = Summed {
-        row: ROW.to_owned(),
-        text: "It is done but for the title.".to_owned(),
-    };
-    way.writes("09:10", summed)?;
-    way.message("09:11")?;
-    way.hears()?;
     way.message_at("09:12", &next, "before the take")?;
     assert_eq!(way.unread()?, [""; 0]);
     let Body::Taken(took) = takes("Wire") else {
@@ -718,10 +710,12 @@ fn what_waits_at_a_row_is_read_in_the_conversation_of_that_row() -> Outcome {
     };
     way.writes("09:20", took)?;
     assert_eq!(way.unread()?, [""; 0], "its chat is not there yet");
-    way.message_at("09:21", &next, "after the take")?;
+    way.message("09:21")?;
+    way.hears()?;
+    way.message_at("09:22", &next, "after the take")?;
     assert_eq!(way.unread()?, [""; 0]);
 
-    let tells = way.goes("09:22", None)?;
+    let tells = way.goes("09:23", None)?;
     let [tell] = &tells[..] else {
         return Err(format!("{tells:?}").into());
     };

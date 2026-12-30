@@ -145,7 +145,6 @@ use super::{
     shown::{
         DecisionsShown,
         ShownTo,
-        WideMark,
     },
     stops::Stops,
     taken::{
@@ -764,14 +763,14 @@ impl Mailroom {
         self.index.decisions_shown.last(member)
     }
 
-    /// How far the conversation of `action` holds the owner's decisions wider than for one task, for `member` who goes on in it;
-    /// none where nothing was shown there.
-    pub(crate) fn wide_shown_at(
+    /// How far the conversation that one action keeps and that began then holds the owner's decisions wider than for one task, for
+    /// `member` who goes on in it; none where no line tells it.
+    pub(crate) fn wide_shown_in(
         &self,
         member: &str,
-        action: &Action,
-    ) -> Option<WideMark> {
-        self.index.decisions_shown.wide_at(member, action)
+        kept: (&Action, Option<At>),
+    ) -> Option<u64> {
+        self.index.decisions_shown.wide_in(member, kept)
     }
 
     /// Each need an ask is parked until, once each: one that a plan's row can name too.
@@ -1337,28 +1336,13 @@ impl Mailroom {
 
     /// The member of a role a new message goes to: a free one (nothing unread that prompts, nothing read in
     /// its queue) first, else the least loaded, ties to the one whose last message was logged first, by its place in
-    /// the log. Ids cannot order them: a Python message imported after a daemon one holds the lower id. A free `spare`
-    /// member stands in when none of `members` is free. None with no members.
-    pub fn dispatch<'a>(
-        &self,
-        members: &[&'a str],
-        spare: &[&'a str],
-    ) -> Option<&'a str> {
-        let load = |member: &'a str| {
+    /// the log. Ids cannot order them: a Python message imported after a daemon one holds the lower id. None with no members.
+    pub fn dispatch<'a>(&self, members: &[&'a str]) -> Option<&'a str> {
+        let load = |member: &&str| {
             let inbox = self.inbox(member);
-            (member, (inbox.load(), inbox.place()))
+            (inbox.load(), inbox.place())
         };
-        let free = |(_, (work, _)): &(&str, (usize, Option<u64>))| *work == 0;
-        let mut pool: Vec<_> = members.iter().map(|m| load(m)).collect();
-        if !pool.iter().any(free) {
-            let spares: Vec<_> = spare.iter().map(|m| load(m)).filter(free).collect();
-            if !spares.is_empty() {
-                pool = spares;
-            }
-        }
-        pool.into_iter()
-            .min_by_key(|(_, load)| *load)
-            .map(|(m, _)| m)
+        members.iter().copied().min_by_key(load)
     }
 }
 

@@ -400,7 +400,7 @@ pub struct TakeSaid {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mend: Option<String>,
     /// The row of its own whose request these go into, itself where the request stands already; none for another piece of
-    /// work, which its member begins in an empty conversation.
+    /// work, which goes on in a conversation of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joins: Option<String>,
 }

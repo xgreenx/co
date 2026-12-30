@@ -204,7 +204,7 @@ pub struct Took {
     pub joined: Vec<Row>,
     /// Why it gave none of these, which the member named too.
     pub gone: Vec<Refusal>,
-    /// Whether an empty conversation begins for them, in place of the one that its member runs.
+    /// Whether they go on in another conversation than its member runs.
     pub anew: bool,
 }
 
@@ -1111,9 +1111,7 @@ impl Company<'_> {
             let open = Open::of(write)?;
             let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
             let listing = write.tasks()?;
-            let served = co.config.routing.fresh_start.clone();
             let fresh = FreshStart {
-                served: &served,
                 roster: &roster,
                 exchanges: exchanges.as_ref(),
             };
@@ -1129,7 +1127,7 @@ impl Company<'_> {
             let board = co.board_of(write, open, &roster, known)?;
             if let Some(took) = &worked.next {
                 return Err(Refusal::new(format!(
-                    "you took {took} and begin it in an empty conversation: take the next row there."
+                    "you took {took} and begin it in another conversation: take the next row there."
                 ))
                 .into());
             }
@@ -1407,13 +1405,12 @@ impl Company<'_> {
             }
         }
         let begins = match (fresh, board) {
-            (Some((fresh, worked)), Some(board)) if joins.is_none() => {
+            (Some((fresh, worked)), Some(_)) if joins.is_none() => {
                 let first = Subtask {
                     task: task_id.clone(),
                     row: rows[0].id().to_owned(),
                 };
-                let writes = board.keeps(member, &wanted.moves);
-                fresh.begins((member, &worked.rows), &first, writes)
+                fresh.begins((member, &worked.rows), &first)
             }
             _ => Begins::First,
         };
@@ -1505,8 +1502,7 @@ impl Company<'_> {
             row: row.id().to_owned(),
         };
         let mut anew =
-            self.fresh_start(&roster)
-                .leaves_for((&task, &plan), &session, row.id());
+            FreshStart::leaves_for(&roster, (&task, &plan), &session, row.id());
         if let Some(member) = roster.by_session(&session).filter(|_| !anew) {
             let left = self.elsewhere((member, &roster), [of.clone()])?.remove(&of);
             if let Some(leaves) = left {

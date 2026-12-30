@@ -151,6 +151,7 @@ use co_store::{
 };
 use jiff::Timestamp;
 use serde::Serialize;
+use tempfile::TempDir;
 
 /// The repo a two-repo task adds to the company's: the owner merges there and moves its bases.
 pub(crate) const SECOND_REPO: &str = "acme/infra";
@@ -404,6 +405,8 @@ pub(crate) struct Desk {
     pub(crate) moves: MovesOf,
     /// Its store once [`Desk::later`].
     later: Option<Store>,
+    /// The folder of its settings where a test changed them.
+    settings: Option<TempDir>,
     /// The task's id.
     pub(crate) task: String,
     /// The same id once a test asked for it by [`Desk::id`]; a desk without a task has none.
@@ -475,6 +478,7 @@ impl Desk {
             stages: StagesOf::default(),
             moves: MovesOf::default(),
             later: None,
+            settings: None,
             task,
             id: OnceCell::new(),
         })
@@ -682,10 +686,17 @@ impl Desk {
         self
     }
 
-    /// The same desk where `served` begin an empty conversation for a row that theirs does not know.
-    pub(crate) fn starting_fresh(mut self, served: ForWhom) -> Desk {
-        self.config.routing.fresh_start = served;
-        self
+    /// The same desk where the chats of `members` go on with a row in the conversation of that row.
+    pub(crate) fn exchanging(self, members: &ForWhom) -> Outcome<Desk> {
+        let members = match members {
+            ForWhom::Members(names) => format!("{names:?}"),
+            ForWhom::Every(_) => "\"all\"".to_owned(),
+        };
+        let set = format!("for = {members}\nbegins = \"exchange-begins.jsonl\"\n");
+        let folder = TempDir::new()?;
+        let mut desk = self.with_settings(folder.path(), "exchange.toml", &set)?;
+        desk.settings = Some(folder);
+        Ok(desk)
     }
 
     /// The same desk where a write that splits a plan anew says why no other split is faster.

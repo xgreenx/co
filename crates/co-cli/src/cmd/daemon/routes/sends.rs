@@ -14,7 +14,6 @@ use co_messages::{
             NoteFilesRoute,
         },
         awaited::OpenBlockers,
-        moved::MoveRoute,
         notices::WatcherSends,
         press::judged::Judges,
         resolve::Resolving,
@@ -35,7 +34,6 @@ use co_watch::{
         ServedTakes,
     },
     designdrafts::HandInRoute,
-    unbegun::MovesByHand,
 };
 
 use super::Handlers;
@@ -43,7 +41,6 @@ use crate::cmd::daemon::{
     Daemon,
     common::Common,
     managers::Managers,
-    present::Present,
     taking::Taking,
 };
 
@@ -97,12 +94,6 @@ impl Common<'_> {
             board: self.board.clone(),
         };
         let takes = self.seat_takes();
-        let by_hand = MovesByHand {
-            sends: takes.sends.clone(),
-            begun: self.begun.clone(),
-            staff: self.staff.clone(),
-            attendance: Present(self.daemon.standings(&self.room)),
-        };
         vec![
             Arc::new(Taking {
                 build: self.daemon.build.clone(),
@@ -133,7 +124,6 @@ impl Common<'_> {
                 sending.clone(),
                 identify.clone(),
             )),
-            Arc::new(Served::<MoveRoute, _>::of(by_hand, identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(
                 sending.clone(),
                 identify.clone(),

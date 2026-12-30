@@ -19,6 +19,7 @@ use co_core::{
     Build,
     Clock,
     CompanySession,
+    ConfigError,
     DecisionId,
     DoingRoute,
     Home,
@@ -76,9 +77,16 @@ use co_messages::{
         ShowRoute,
     },
 };
-use co_review::fresh::FreshStart;
 use co_roles::roles::TaskPin;
-use co_session::prompt::Prompted;
+use co_session::{
+    course::Assigned,
+    prompt::Prompted,
+    session::{
+        SessionId,
+        SessionIdError,
+    },
+    transcript::Transcript,
+};
 use co_staff::{
     card::{
         Card,
@@ -155,7 +163,10 @@ use crate::{
     Company,
     Context,
     cmd::{
-        daemon::hearing::StoreHearing,
+        daemon::{
+            hearing::StoreHearing,
+            staffed::ByRole,
+        },
         env_file::{
             EnvFile,
             StartLine,
@@ -293,7 +304,7 @@ pub enum StaffCommand {
 #[derive(Debug, Args)]
 pub struct ListArgs {
     /// each member's session, name, role, hire time, state, unread count, and the action of its chat with what that waits
-    /// for, as JSON
+    /// for, as JSON; in the caller's own row also what its chat is to run on, and whether its last call ran on something else
     #[arg(long)]
     pub json: bool,
 }
@@ -316,14 +327,50 @@ struct WithChat {
     /// What that waits for; left out where the move is the member's.
     #[serde(skip_serializing_if = "Option::is_none")]
     waits: Option<String>,
+    /// In the caller's own row: what its chat is to run on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runs_on: Option<RunsOn>,
+}
+
+/// What a chat is to run on.
+#[derive(Serialize)]
+struct RunsOn {
+    #[serde(flatten)]
+    assigned: Assigned,
+    /// Whether its last call ran on something else.
+    astray: bool,
+}
+
+/// Why nobody knows what the caller's chat is to run on.
+#[derive(Debug, thiserror::Error)]
+enum Unknown {
+    /// The company's settings of the roles do not read.
+    #[error(transparent)]
+    Roles(#[from] ConfigError),
+    /// The caller's conversation, or the store that knows it, does not read.
+    #[error(transparent)]
+    Caller(#[from] Refusal),
+    /// The conversation's id names no transcript.
+    #[error(transparent)]
+    Id(#[from] SessionIdError),
+    /// The transcript does not read.
+    #[error(transparent)]
+    Transcript(#[from] io::Error),
 }
 
 impl WithChats {
-    /// `list` with what `chats` tells, by session.
-    fn of(list: StaffList, chats: &BTreeMap<String, InChat>) -> WithChats {
+    /// `list` with what `chats` tells, by session, and what the chat of the caller's session `runs_on`.
+    fn of(
+        list: StaffList,
+        chats: &BTreeMap<String, InChat>,
+        mut runs_on: Option<(String, RunsOn)>,
+    ) -> WithChats {
         let staff = list.staff.into_iter().map(|member| {
             let chat = chats.get(&member.session);
             WithChat {
+                runs_on: runs_on
+                    .take_if(|(session, _)| *session == member.session)
+                    .map(|(_, runs_on)| runs_on),
                 action: chat.map(|chat| chat.action.act.short()),
                 waits: chat.and_then(|chat| chat.waits.clone()),
                 member,
@@ -337,6 +384,37 @@ impl WithChats {
 
     fn to_json(&self) -> Result<String, serde_json::Error> {
         StoreJson { ascii: false }.write(self)
+    }
+}
+
+impl Company<'_> {
+    /// The caller's session with what its chat is to run on; none for a caller outside a session, one that `list` does not
+    /// hold, and one that [`ByRole::assigned`] gives nothing. A conversation without a call yet strays from nothing.
+    fn runs_on(&self, list: &StaffList) -> Result<Option<(String, RunsOn)>, Unknown> {
+        let Ok(Session { id: session, .. }) = self.session() else {
+            return Ok(None);
+        };
+        let Some(member) = list.staff.iter().find(|row| row.session == *session) else {
+            return Ok(None);
+        };
+        let store = self.reader()?;
+        let roster = store.roster().map_err(Refusal::from)?;
+        let roles = ByRole::of(self.build())?;
+        let Some(assigned) = roles.assigned(&roster, session, &member.role) else {
+            return Ok(None);
+        };
+        let transcript = match self.conversation(store)? {
+            Some(conversation) => {
+                let id: SessionId = conversation.parse()?;
+                let projects = self.home()?.claude_projects();
+                Transcript::of_session(&projects, &id)?
+            }
+            None => None,
+        };
+        let last = transcript.map(|transcript| transcript.last_on());
+        let last = last.transpose()?.flatten();
+        let astray = last.is_some_and(|on| !assigned.is(&on));
+        Ok(Some((session.clone(), RunsOn { assigned, astray })))
     }
 }
 
@@ -387,7 +465,11 @@ impl CliCommand for StaffArgs {
                                 tracing::warn!(%error, "co staff list: what each chat holds did not read, so the list says nothing of it");
                                 BTreeMap::new()
                             });
-                    WithChats::of(staff, &chats)
+                    let runs_on = ctx.company.runs_on(&staff).unwrap_or_else(|error| {
+                        tracing::warn!(%error, "co staff list: what the caller's chat is to run on did not read, so the list says nothing of it");
+                        None
+                    });
+                    WithChats::of(staff, &chats, runs_on)
                         .to_json()
                         .map_err(|e| Refusal::new(format!("co staff list: {e}")))?
                         + "\n"
@@ -1519,17 +1601,13 @@ pub enum Start {
 }
 
 impl StartInput {
-    /// The conversation that `session` began at `at` with this input; none where nothing changed for it, where the
-    /// company does not name its member for a fresh start, and where the staff log names no conversation of it yet. The
-    /// session's plugin writes the first one with its question whether to begin anew: until then nothing shows that the
-    /// session can clear, and a member counted as one that will would wait for new rows for good.
-    pub fn began(&self, fresh: &FreshStart<'_>, session: &str, at: At) -> Option<Began> {
+    /// The conversation that `session` began at `at` with this input; none where nothing changed for it, for one that is no
+    /// member's, and where the staff log names no conversation of it yet: the session's plugin has the first one written.
+    pub fn began(&self, roster: &Roster, session: &str, at: At) -> Option<Began> {
         let (conversation, empty) = (self.session_id.as_ref()?, self.source.empty()?);
-        let member = fresh.roster.by_session(session)?;
-        let running = fresh.roster.running.get(session)?;
-        let another = running.conversation != *conversation
-            && fresh.served.serves(&member.name, &member.role);
-        another.then(|| Began {
+        roster.by_session(session)?;
+        let running = roster.running.get(session)?;
+        (running.conversation != *conversation).then(|| Began {
             at,
             session: session.to_owned(),
             conversation: conversation.clone(),
@@ -1553,13 +1631,7 @@ impl StartInput {
             return Ok(Start::Same);
         }
         let written = || -> Result<Option<Began>, Refusal> {
-            let served = &company.config()?.routing.fresh_start;
-            let fresh = FreshStart {
-                served,
-                roster: &roster,
-                exchanges: None,
-            };
-            let Some(began) = self.began(&fresh, session, company.now().into()) else {
+            let Some(began) = self.began(&roster, session, company.now().into()) else {
                 return Ok(None);
             };
             if company.nested()? {

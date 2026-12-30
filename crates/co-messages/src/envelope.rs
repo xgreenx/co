@@ -135,7 +135,7 @@ pub struct Envelope {
     /// The acts that answer it; none where words or its merge do, and of an ask that says none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acts: Vec<AskedAct>,
-    /// `--no-deadline`: a review for `reviewer` may go to a free performance engineer when no reviewer is free.
+    /// Whether a performance engineer might read it in a busy reviewer's place, as versions before this one let it.
     pub no_deadline: bool,
     /// The message it replies to.
     pub re: Option<MessageId>,
@@ -317,7 +317,7 @@ pub struct Outgoing {
     pub text: String,
     /// What it asks of its recipients.
     pub kind: Kind,
-    /// `--no-deadline`: a review for `reviewer` may go to a free performance engineer when no reviewer is free.
+    /// Says nothing: the version before this one takes no message without it.
     pub no_deadline: bool,
     /// The row of its sender's that waits for the answer to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -638,9 +638,6 @@ pub struct PostAsk {
     pub conversation: Option<SessionId>,
     /// The room left for them in the hook's text.
     pub room: HookRoom,
-    /// The numbers of the pull requests the tool call names, each of which begins the member's asks about it.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub requests: BTreeSet<u64>,
     /// The workflow runs the tool call started.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub runs: BTreeSet<RunRef>,
