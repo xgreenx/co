@@ -24,6 +24,7 @@
   "locked sessions": {"told": null, "posted": []},
   "lost-page-entries": {"told": {"lost": []}, "posted": []},
   "note-sources": {"told": {"lost": ["N-0001"]}, "posted": []},
+  "off-role": {"told": {}, "posted": []},
   "offers": {"told": null, "posted": []},
   "old-rehearsals": {"told": null, "posted": []},
   "overtime": {"told": {"asked": {"made up": "half"}, "asks": ["M-0001"]}, "posted": []},

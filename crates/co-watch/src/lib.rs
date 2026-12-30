@@ -15,6 +15,7 @@ pub mod alertwatch;
 pub mod alsochanged;
 pub mod appapprovals;
 pub mod approved;
+pub mod astray;
 pub mod attendance;
 pub mod authorless;
 pub mod authors;

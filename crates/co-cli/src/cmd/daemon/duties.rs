@@ -45,6 +45,7 @@ mod locked;
 mod look_tells;
 mod lost_entries;
 mod note_sources;
+mod off_role;
 mod offers;
 mod old_rehearsals;
 mod old_settings;
@@ -292,6 +293,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["note-sources"],
         start: |starting| starting.note_sources(),
+    },
+    Timed {
+        names: &["off-role"],
+        start: |starting| starting.off_role(),
     },
     Timed {
         names: &["offers"],

@@ -555,6 +555,7 @@ const UNMEASURED: &[(&str, &str)] = &[
         "note-sources",
         "it grows with the notes, which the tests' company has none of",
     ),
+    ("off-role", "it reads transcripts"),
     ("old-rehearsals", "it lists the folder of the rehearsals"),
     (
         "old-settings",

@@ -19,6 +19,7 @@ use co_core::{
     Build,
     Clock,
     CompanySession,
+    ConfigError,
     DecisionId,
     DoingRoute,
     Home,
@@ -77,7 +78,15 @@ use co_messages::{
     },
 };
 use co_roles::roles::TaskPin;
-use co_session::prompt::Prompted;
+use co_session::{
+    course::Assigned,
+    prompt::Prompted,
+    session::{
+        SessionId,
+        SessionIdError,
+    },
+    transcript::Transcript,
+};
 use co_staff::{
     card::{
         Card,
@@ -292,7 +301,7 @@ pub enum StaffCommand {
 #[derive(Debug, Args)]
 pub struct ListArgs {
     /// each member's session, name, role, hire time, state, unread count, and the action of its chat with what that waits
-    /// for, as JSON
+    /// for, as JSON; in the caller's own row also what its chat is to run on, and whether its last call ran on something else
     #[arg(long)]
     pub json: bool,
 }
@@ -315,14 +324,50 @@ struct WithChat {
     /// What that waits for; left out where the move is the member's.
     #[serde(skip_serializing_if = "Option::is_none")]
     waits: Option<String>,
+    /// In the caller's own row: what its chat is to run on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runs_on: Option<RunsOn>,
+}
+
+/// What a chat is to run on.
+#[derive(Serialize)]
+struct RunsOn {
+    #[serde(flatten)]
+    assigned: Assigned,
+    /// Whether its last call ran on something else.
+    astray: bool,
+}
+
+/// Why nobody knows what the caller's chat is to run on.
+#[derive(Debug, thiserror::Error)]
+enum Unknown {
+    /// The company's settings of the roles do not read.
+    #[error(transparent)]
+    Roles(#[from] ConfigError),
+    /// The caller's conversation, or the store that knows it, does not read.
+    #[error(transparent)]
+    Caller(#[from] Refusal),
+    /// The conversation's id names no transcript.
+    #[error(transparent)]
+    Id(#[from] SessionIdError),
+    /// The transcript does not read.
+    #[error(transparent)]
+    Transcript(#[from] io::Error),
 }
 
 impl WithChats {
-    /// `list` with what `chats` tells, by session.
-    fn of(list: StaffList, chats: &BTreeMap<String, InChat>) -> WithChats {
+    /// `list` with what `chats` tells, by session, and what the chat of the caller's session `runs_on`.
+    fn of(
+        list: StaffList,
+        chats: &BTreeMap<String, InChat>,
+        mut runs_on: Option<(String, RunsOn)>,
+    ) -> WithChats {
         let staff = list.staff.into_iter().map(|member| {
             let chat = chats.get(&member.session);
             WithChat {
+                runs_on: runs_on
+                    .take_if(|(session, _)| *session == member.session)
+                    .map(|(_, runs_on)| runs_on),
                 action: chat.map(|chat| chat.action.act.short()),
                 waits: chat.and_then(|chat| chat.waits.clone()),
                 member,
@@ -336,6 +381,36 @@ impl WithChats {
 
     fn to_json(&self) -> Result<String, serde_json::Error> {
         StoreJson { ascii: false }.write(self)
+    }
+}
+
+impl Company<'_> {
+    /// The caller's session with what its chat is to run on; none for a caller outside a session, or one that `list` does not hold. A conversation
+    /// without a call yet strays from nothing.
+    fn runs_on(&self, list: &StaffList) -> Result<Option<(String, RunsOn)>, Unknown> {
+        let Ok(Session { id: session, .. }) = self.session() else {
+            return Ok(None);
+        };
+        let Some(member) = list.staff.iter().find(|row| row.session == *session) else {
+            return Ok(None);
+        };
+        let settings = self.build().role_settings()?;
+        let Some(settings) = settings.get(&member.role) else {
+            return Ok(None);
+        };
+        let assigned = Assigned::of(settings);
+        let transcript = match self.conversation(self.reader()?)? {
+            Some(conversation) => {
+                let id: SessionId = conversation.parse()?;
+                let projects = self.home()?.claude_projects();
+                Transcript::of_session(&projects, &id)?
+            }
+            None => None,
+        };
+        let last = transcript.map(|transcript| transcript.last_on());
+        let last = last.transpose()?.flatten();
+        let astray = last.is_some_and(|on| !assigned.is(&on));
+        Ok(Some((session.clone(), RunsOn { assigned, astray })))
     }
 }
 
@@ -386,7 +461,11 @@ impl CliCommand for StaffArgs {
                                 tracing::warn!(%error, "co staff list: what each chat holds did not read, so the list says nothing of it");
                                 BTreeMap::new()
                             });
-                    WithChats::of(staff, &chats)
+                    let runs_on = ctx.company.runs_on(&staff).unwrap_or_else(|error| {
+                        tracing::warn!(%error, "co staff list: what the caller's chat is to run on did not read, so the list says nothing of it");
+                        None
+                    });
+                    WithChats::of(staff, &chats, runs_on)
                         .to_json()
                         .map_err(|e| Refusal::new(format!("co staff list: {e}")))?
                         + "\n"
