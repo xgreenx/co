@@ -50,10 +50,12 @@ pub use label::{
 pub use mover::{
     Comes,
     Does,
+    Judged,
     Lack,
     LastMover,
     Mover,
     Movers,
+    Unjudged,
 };
 pub use one_row::{
     NewCell,

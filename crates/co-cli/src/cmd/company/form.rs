@@ -14,6 +14,7 @@ use co_core::{
     Decision,
     PullRequestRef,
     Refusal,
+    Sha,
     Subject,
 };
 use co_github::{
@@ -75,6 +76,11 @@ pub struct Written {
 }
 
 impl Written {
+    /// The commit that the review is of.
+    pub fn head(&self) -> &Sha {
+        &self.form.head
+    }
+
     /// A line for each finding whose file a push changed since the form was written.
     pub fn look_again(&self) -> String {
         let look = |(number, place): &(usize, String)| {

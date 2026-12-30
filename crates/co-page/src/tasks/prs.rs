@@ -5,14 +5,13 @@ use co_core::{
     MemberName,
     Repo,
 };
+use co_github::AsTold;
 use co_store::{
+    Judged,
     Mover,
-    Movers,
     task::{
-        NoCarry,
         Of,
         Task,
-        Who,
     },
 };
 use serde::{
@@ -59,40 +58,33 @@ pub enum Next {
 }
 
 impl Next {
-    /// Whose move `judged` says it is, or `who`, the log, where nobody judged the pull request yet; none for one that is
-    /// merged or closed.
-    pub(crate) fn of(judged: Option<&Mover>, who: &Who) -> Option<Next> {
-        Some(match (who, judged) {
-            (Who::Settled(_), _) => return None,
-            (_, Some(Mover::Author(_))) | (Who::Author, None) => Next::Author,
-            (_, Some(Mover::Reviewers(_) | Mover::Lead)) | (Who::Reviewers, None) => {
-                Next::Reviewers
-            }
-            (
-                _,
-                Some(
-                    Mover::Holder
-                    | Mover::Merger
-                    | Mover::Manager
-                    | Mover::Owner
-                    | Mover::Nobody(_),
-                ),
+    /// That of `mover`; the merge, where none is known, as every review is in.
+    pub(crate) fn of(mover: Option<&Mover>) -> Next {
+        match mover {
+            Some(Mover::Author(_)) => Next::Author,
+            Some(Mover::Reviewers(_) | Mover::Lead) => Next::Reviewers,
+            Some(
+                Mover::Holder
+                | Mover::Merger
+                | Mover::Manager
+                | Mover::Owner
+                | Mover::Nobody(_),
             )
-            | (Who::Merge, None) => Next::Merge,
-        })
+            | None => Next::Merge,
+        }
     }
 }
 
 impl Reader {
-    /// The open pull requests of `task`, in the order linked, each with whose move it is by `movers`, which read the staff
-    /// themselves.
+    /// The open pull requests of `task`, in the order linked, each with whose move it is by `judged`, whose movers read the
+    /// staff themselves.
     pub(crate) fn prs(
         &self,
         task: &Task,
         repos: &[Repo],
-        movers: &dyn Movers,
+        judged: &Judged<'_>,
     ) -> Vec<OpenPr> {
-        let mut carry = NoCarry;
+        let mut carry = AsTold(judged.carried);
         let mut turns = task.turns(&mut carry);
         let mut open = Vec::new();
         for (name, session) in &task.prs {
@@ -101,10 +93,6 @@ impl Reader {
             };
             let Ok(turn) = turns.turn(pr);
             let Some(turn) = turn else {
-                continue;
-            };
-            let judged = movers.current(pr);
-            let Some(next) = Next::of(judged.as_ref(), &turn.who) else {
                 continue;
             };
             let registered_by = self.member(session);
@@ -128,7 +116,7 @@ impl Reader {
                 repo,
                 number,
                 registered_by,
-                next,
+                next: Next::of(judged.movers.of(pr, &turn, judged.now).as_ref()),
                 since: None,
                 rows: rows.cloned().collect(),
             });

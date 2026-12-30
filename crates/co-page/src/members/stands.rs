@@ -18,13 +18,14 @@ use co_core::{
     TaskId,
     company::OWNER_WORD,
 };
+use co_github::AsTold;
 use co_messages::traffic::{
     self,
     OpenAsk,
 };
 use co_shown::Line;
 use co_store::{
-    Movers,
+    Judged,
     OwnerCell,
     Plan,
     raised::{
@@ -32,10 +33,8 @@ use co_store::{
         TaskQuestions,
     },
     task::{
-        NoCarry,
         Of,
         Task,
-        Who,
     },
 };
 use serde::{
@@ -176,7 +175,7 @@ pub(crate) struct Told<'t> {
     /// Which checks go on or wait.
     pub(crate) tests: &'t TestRuns,
     /// Whose move each open request waits for.
-    pub(crate) movers: &'t dyn Movers,
+    pub(crate) judged: Judged<'t>,
 }
 
 impl Reasons {
@@ -249,9 +248,9 @@ impl Reasons {
         let Told {
             questions,
             tests,
-            movers,
+            judged,
         } = *told;
-        let mut carry = NoCarry;
+        let mut carry = AsTold(judged.carried);
         let mut turns = task.turns(&mut carry);
         for (pr, by) in task.unsettled_pr_links() {
             let Some(name) = reader.member(by) else {
@@ -273,14 +272,16 @@ impl Reasons {
             }
             let Ok(turn) = turns.turn(pr);
             let Some(turn) = turn else { continue };
-            let judged = movers.current(pr);
-            let wait = match Next::of(judged.as_ref(), &turn.who) {
-                Some(Next::Reviewers) => {
+            let mover = judged.movers.of(pr, &turn, judged.now);
+            let wait = match Next::of(mover.as_ref()) {
+                Next::Reviewers => {
                     // Where nobody is there to review, the turn names the author.
                     let whom = turn
                         .notify
                         .iter()
-                        .filter(|_| matches!(turn.who, Who::Reviewers))
+                        .filter(|_| {
+                            turn.mover(judged.now).is_some_and(|one| one.reviews())
+                        })
                         .filter_map(|session| reader.member(session));
                     shown(
                         WaitsFor::Review,
@@ -288,8 +289,8 @@ impl Reasons {
                         whom.filter(|whom| *whom != name).collect(),
                     )
                 }
-                Some(Next::Merge) => shown(WaitsFor::Merge, turn.since, Vec::new()),
-                Some(Next::Author) | None => continue,
+                Next::Merge => shown(WaitsFor::Merge, turn.since, Vec::new()),
+                Next::Author => continue,
             };
             self.others.entry(name).or_default().take(wait);
         }

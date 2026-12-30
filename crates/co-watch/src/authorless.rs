@@ -9,6 +9,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Decision,
     MANAGER,
     PrState,
@@ -31,6 +32,7 @@ use co_messages::{
     msg::notices::WatcherSends,
 };
 use co_store::{
+    Mover,
     index::Index,
     raised::TaskQuestions,
     roster::Roster,
@@ -38,7 +40,6 @@ use co_store::{
     task::{
         Of,
         Task,
-        Who,
     },
 };
 use jiff::Timestamp;
@@ -129,19 +130,23 @@ impl Orphan {
         orphans
     }
 
-    /// What it asks of its author, as GitHub tells its merge `state` and its checks.
+    /// What it asks of its author, as GitHub tells its merge `state` and its checks at `now`.
     fn asks(
         &self,
         state: &MergeState,
         ci: Option<&Ci>,
         carry: &mut Carry<'_>,
+        now: At,
     ) -> Result<Vec<&'static str>, CarryError> {
         if state.state != PrState::Open {
             return Ok(Vec::new());
         }
         let mut asks = Vec::new();
         let mut turns = self.task.turns(carry);
-        if let Some(turn) = turns.turn(&self.pr)?.filter(|turn| turn.who == Who::Author) {
+        let turn = turns.turn(&self.pr)?;
+        if let Some(turn) =
+            turn.filter(|turn| matches!(turn.mover(now), Some(Mover::Author(_))))
+        {
             let reviews = turns.reviews(&self.pr, turn.sha.as_ref())?;
             let changes = reviews
                 .values()
@@ -183,7 +188,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
     fn pass(
         &mut self,
         told: &mut AuthorlessTold,
-        _: Timestamp,
+        now: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
         self.unread = false;
         let ids = self.staff.read(|index, _| index.ids())?;
@@ -225,7 +230,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
                 tracing::warn!(pr = %orphan.pr, "authorless: GitHub did not tell the request");
                 continue;
             };
-            let asks = match orphan.asks(state, checks.get(&orphan.pr), &mut carry) {
+            let asks = match orphan.asks(
+                state,
+                checks.get(&orphan.pr),
+                &mut carry,
+                now.into(),
+            ) {
                 Ok(asks) => asks,
                 Err(error) => {
                     tracing::warn!(pr = %orphan.pr, %error, "authorless: whose turn the request is is not known");

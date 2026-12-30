@@ -1010,7 +1010,9 @@ fn the_status_links_the_thread_and_says_whose_turn() {
         "- **Thread**: [threads/{0}](threads/{0})",
         thread_name()
     )));
-    assert!(status.contains("- **Waiting on**: author since"));
+    assert!(
+        status.contains("- **Waiting on**: its author: review it yourself first, since")
+    );
 }
 
 /// A change with a number stands once in the status: its author, whose turn it is and its verdicts, whichever name each was
@@ -1031,7 +1033,7 @@ fn the_status_shows_a_numbered_change_with_its_turn_and_verdicts() {
     let unread = status();
     let (_, unread) = unread.split_once(title).expect("the change");
     assert!(
-        unread.contains("- **Waiting on**: author since"),
+        unread.contains("- **Waiting on**: its author: review it yourself first, since"),
         "{unread}"
     );
 
