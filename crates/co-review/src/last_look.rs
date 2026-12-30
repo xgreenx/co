@@ -71,7 +71,7 @@ pub enum Failed {
 
 impl Company<'_> {
     /// This session's member and its name, as `task` and `staff` know it.
-    fn looker(&self, task: &Task, staff: &Roster) -> (String, String) {
+    pub(crate) fn looker(&self, task: &Task, staff: &Roster) -> (String, String) {
         let own = self.member_of(task, staff).unwrap_or(&self.session.id);
         (own.to_owned(), task.name_of(own, staff).to_owned())
     }

@@ -149,8 +149,9 @@ impl<'s> Endings<'s> {
     }
 
     /// Whether the member with `session` may say how far `action` is, whose log is that of `task`: `roster` tells
-    /// that its chat was given that last, and it is an act of the member's position. Of a row only who took it last says it; of
-    /// a change nobody who wrote a part of that, but from the conversation, as `runs` tells, that was begun for its review.
+    /// that its chat was given that last, and it is an act of the member's position. Of a row only who took it last says it, also
+    /// once that member let it go until an answer; of a change nobody who wrote a part of that, but from the conversation, as
+    /// `runs` tells, that was begun for its review.
     pub fn lets_sum_up(
         &mut self,
         (roster, (session, runs)): (&Roster, (&str, &dyn TellsConversation)),
@@ -187,8 +188,10 @@ impl<'s> Endings<'s> {
             // A member writes down by itself what it was given, so the take tells whose the row is.
             Act::Work(row) => {
                 let own = task.name_of(task.member_id(session), roster);
+                let names = [own, &member.name];
                 let take = task.row_takes.get(&row.row);
-                take.is_some_and(|take| [own, &member.name].contains(&&*take.name))
+                take.is_some_and(|take| names.contains(&&*take.name))
+                    || names.iter().any(|name| task.is_let_go_by(&row.row, name))
             }
             Act::Review { change, .. } | Act::Cover(change) => {
                 let own = task.member_id(session);

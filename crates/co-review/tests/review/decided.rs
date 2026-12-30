@@ -154,11 +154,12 @@ fn a_brief_counts_the_wider_decisions() -> Outcome {
     let desk = Desk::with_decisions()?;
     let brief = desk
         .co("manager")
-        .brief(desk.id(), "local_developer", None)?;
+        .brief(desk.id(), "local_developer", None)?
+        .text;
     let shown = format!(
         "{ROW_A}\n{OWNER}'s decisions for your open rows come with your next turn. Beside them: 1 for {REPO} \
          (`co decision list --for {REPO}`), 1 for the company (`co decision list --for company`), 1 not sorted yet \
-         (`co recall` finds them).\nAnswer in a line"
+         (`co recall` finds them).\nYour take says"
     );
     assert!(brief.contains(&shown), "{brief}");
     Ok(())
@@ -250,9 +251,9 @@ fn a_log_that_does_not_read_stops_no_plan_write_and_no_brief() -> Outcome {
         (desk.file("plan.md").as_str(), desk.file(PAGE.name())),
         (PLAN, page)
     );
-    let brief = co.brief(desk.id(), "local_developer", None)?;
+    let brief = co.brief(desk.id(), "local_developer", None)?.text;
     let left_out = format!(
-        "{OWNER}'s decisions are not counted here: their log does not read now.\nAnswer in a line"
+        "{OWNER}'s decisions are not counted here: their log does not read now.\nYour take says"
     );
     assert!(brief.contains(&left_out), "{brief}");
     Ok(())

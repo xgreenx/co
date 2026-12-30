@@ -890,8 +890,8 @@ impl Case {
     fn brief(&self, role: &str, rows: &str) -> String {
         let folder = self.folder.root().join(&self.task);
         format!(
-            "{} Gate dry run: you are its {role}. Intake: {}.\nYour rows of {}:\n{rows}Answer in a line once you have \
-             started, or say what blocks it.",
+            "{} Gate dry run: you are its {role}. Intake: {}.\nYour rows of {}:\n{rows}Your take says that you \
+             have begun. Say only what blocks it.",
             self.task,
             folder.join("intake.md").display(),
             folder.join("plan.md").display()
