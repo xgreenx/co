@@ -92,6 +92,7 @@ impl Home {
         };
         let run = Run {
             disk: &disk,
+            asked_by: None,
             log: &log,
             users: &|| Ok(Users::default()),
             stopped,
@@ -309,6 +310,7 @@ fn a_kept_path_that_does_not_read_stops_the_run_with_the_reason() {
     };
     let run = Run {
         disk: &disk,
+        asked_by: None,
         log: &home.log(),
         users: &|| Ok(Users::default()),
         stopped: &|| false,
