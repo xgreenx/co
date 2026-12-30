@@ -97,6 +97,9 @@ const NAMED: usize = 30_000;
 const SMALL: usize = 20_000;
 /// How many names a line tells of those that its function uses.
 const USES: usize = 4;
+/// The title of what names the type of such a function: it may run that one.
+const BY_TYPE: &str =
+    "What names the type of a function that another repository's trait runs, as a `drop`";
 /// The part of the room that lines take at most in the place of code, one of so many.
 const LINES: usize = 8;
 
@@ -186,7 +189,7 @@ impl fmt::Display for Section {
                 "The change, each changed function whole, deleted files too"
             }
             Section::Plain => "The change by its changed lines, deleted files too",
-            Section::Called => "What its added lines call, whole",
+            Section::Called => "What the changed functions call, whole",
             Section::Callers => "Who calls what it changes, whole",
             Section::Types => {
                 "The types that the changed functions and their callers name"
@@ -712,7 +715,7 @@ pub struct Beside {
     /// Which changed names have all their callers here, and how many callers are left out for the length; empty where
     /// there is neither.
     pub callers_here: String,
-    /// The functions that its added lines call.
+    /// The functions that the changed ones call.
     pub called: Vec<String>,
     /// The functions that call what it touches, and what of that is not known.
     pub callers: Vec<String>,
@@ -852,11 +855,11 @@ impl Head<'_> {
             None => String::new(),
         };
         let mut shown = Shown::of(&changed);
-        let users = reaches.and_then(Group::users);
+        let users = reaches.map(Group::users).unwrap_or_default();
         let free = most.saturating_sub(own + NAMED - small);
         let mut unnamed: usize =
             users.iter().map(|group| group.unnamed(free / LINES)).sum();
-        let users = Group::all_in_lines(users.as_slice(), free / LINES);
+        let users = Group::all_in_lines(&users, free / LINES);
         // The index knows the callers in generated files too, which `diff` leaves out.
         let patched = Patched::of(&changed);
         let changed_callers = |shown: bool| {
@@ -1500,14 +1503,21 @@ impl<'a> Group<'a> {
         matches!(self.step, Some(OfStep::Callers(_)))
     }
 
-    /// What uses a changed type or constant, which lines alone tell; none where nothing does.
-    fn users(reaches: &'a Reaches) -> Option<Group<'a>> {
-        (!reaches.users.is_empty()).then(|| Group {
+    /// What uses a changed type or constant, and what may run a changed function by its type, which lines alone tell; none of
+    /// them is empty.
+    fn users(reaches: &'a Reaches) -> Vec<Group<'a>> {
+        let groups = [
+            ("What uses a changed type or constant", &reaches.users),
+            (BY_TYPE, &reaches.by_type),
+        ];
+        let groups = groups.map(|(title, namers)| Group {
             section: Section::Lines,
-            title: "What uses a changed type or constant".to_owned(),
+            title: title.to_owned(),
             step: None,
-            pieces: reaches.users.iter().map(Piece::namer).collect(),
-        })
+            pieces: namers.iter().map(Piece::namer).collect(),
+        });
+        let told = groups.into_iter().filter(|group| !group.pieces.is_empty());
+        told.collect()
     }
 
     /// The `callers` that changed too, under `title`; none where there are none.

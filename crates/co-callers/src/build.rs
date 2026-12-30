@@ -20,6 +20,7 @@ use crate::{
         How,
         Index,
         Item,
+        What,
     },
     known::Known,
     lines::is_public,
@@ -251,8 +252,7 @@ impl Index {
                 },
                 first: item.first,
                 last: item.last,
-                is_type: false,
-                is_value: false,
+                what: What::Function,
                 test,
                 entry: None,
                 off: true,
@@ -689,8 +689,10 @@ impl<'c, 's> Items<'c, 's> {
                 },
                 first: *defined.lines.start(),
                 last: *defined.lines.end(),
-                is_type: code.symbols.get(symbol).is_some_and(Symbol::is_type),
-                is_value: code.symbols.get(symbol).is_some_and(Symbol::is_value),
+                what: code
+                    .symbols
+                    .get(symbol)
+                    .map_or(What::Function, Symbol::what),
                 test: code.is_test(symbol),
                 entry: None,
                 off: false,
@@ -878,7 +880,9 @@ impl<'c, 's> Items<'c, 's> {
             let implements = symbol.implements();
             let of = match implements {
                 Some((of, _)) => Some((symbol.package, of)),
-                None => known.is_type.then(|| (symbol.package, symbol.name())),
+                None => {
+                    (known.what == What::Type).then(|| (symbol.package, symbol.name()))
+                }
             };
             if let Some(words) = of.and_then(|of| words_of(&of, &symbol.modules()))
                 && let Some(kind) = rules.command(words)

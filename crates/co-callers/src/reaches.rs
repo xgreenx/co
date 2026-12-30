@@ -75,6 +75,9 @@ pub struct Reaches {
     pub steps: Vec<Upward>,
     /// What names a changed type or reads a changed constant, and is not changed itself.
     pub users: Vec<Namer>,
+    /// What names the type of a changed function that another repository's trait runs, as a `drop`: it may run that one, and is
+    /// not changed itself.
+    pub by_type: Vec<Namer>,
     /// What is missing from the index for this change, a sentence each.
     pub gaps: Vec<String>,
 }

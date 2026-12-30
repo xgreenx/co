@@ -556,12 +556,12 @@ fn what_no_door_reaches_has_no_way() {
     );
 }
 
-/// Breaks: leave types out of the index; or take one for a door.
+/// Breaks: leave types out of the index; take one for a door; or take who names a changed one for unsure.
 #[test]
 fn a_type_leads_up_to_who_names_it() {
     let (name, ways) = way("src/Shop.sol", "address buyer;", "address payable buyer;");
     assert_eq!(name, "Shop::Order");
-    assert_eq!(ways, ["Route Shop::place, untested: Shop::place?"]);
+    assert_eq!(ways, ["Route Shop::place, untested: Shop::place"]);
 }
 
 /// Break: say nothing where a line only goes.

@@ -177,6 +177,7 @@ pub(crate) fn index(ways: Vec<Way>) -> Index {
         named: Vec::new(),
         steps: Vec::new(),
         users: Vec::new(),
+        by_type: Vec::new(),
         gaps: Vec::new(),
         changed: vec![Changed {
             name: "net::go".to_owned(),
@@ -457,6 +458,7 @@ pub(crate) fn reaches(changed: &[(&str, &[Way])]) -> Index {
         named: Vec::new(),
         steps: Vec::new(),
         users: Vec::new(),
+        by_type: Vec::new(),
         gaps: Vec::new(),
         changed: changed.collect(),
     }))

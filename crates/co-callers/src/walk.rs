@@ -21,6 +21,7 @@ use crate::{
     index::{
         How,
         Index,
+        What,
     },
     texts::MOST_TEXT,
     traces::Traces,
@@ -100,6 +101,7 @@ impl Index {
             named,
             steps: above.steps(&mut types),
             users: above.users(),
+            by_type: above.by_type(),
             gaps: graph.gaps(),
         }
     }
@@ -220,7 +222,7 @@ impl<'g, 'i> Above<'g, 'i> {
                 let mut through = Vec::new();
                 let mut at = item;
                 while let Some((_, Some((next, names)))) = reached.get(at as usize) {
-                    through.push(self.graph.step(names));
+                    through.push(self.graph.step(*next, names));
                     at = *next;
                 }
                 through.reverse();
@@ -251,20 +253,20 @@ impl<'g, 'i> Above<'g, 'i> {
             .callers(start)
             .iter()
             .map(|names| Caller {
-                step: self.graph.step(names),
-                way: self.way(names, nearest),
+                step: self.graph.step(start, names),
+                way: self.way(start, names, nearest),
             })
             .collect();
         callers.sort_by(|one, other| one.step.at.cmp(&other.step.at));
         callers
     }
 
-    /// The shortest way that begins with `names`.
-    fn way(&self, names: &Names, nearest: &Nearest) -> Option<Way> {
-        let mut through = vec![self.graph.step(names)];
+    /// The shortest way that begins with `names`, which names `start`.
+    fn way(&self, start: u32, names: &Names, nearest: &Nearest) -> Option<Way> {
+        let mut through = vec![self.graph.step(start, names)];
         let mut at = names.by;
         while let Some(names) = nearest.get(&at)? {
-            through.push(self.graph.step(names));
+            through.push(self.graph.step(at, names));
             at = names.by;
         }
         let (kind, name, tested) = self.graph.entry(at)?;
@@ -307,7 +309,7 @@ impl<'g, 'i> TypesTold<'g, 'i> {
 impl Above<'_, '_> {
     /// The functions above the changed ones, step by step, with the types that they name.
     fn steps(&self, types: &mut TypesTold<'_, '_>) -> Vec<Upward> {
-        let is_code = |item: &u32| !self.graph.is_value(*item);
+        let is_code = |item: &u32| self.graph.what(*item) != What::Value;
         let mut nearer: Vec<u32> = self.graph.starts().filter(is_code).collect();
         let mut met: HashSet<u32> = self.graph.starts().collect();
         let mut steps = Vec::new();
@@ -330,11 +332,9 @@ impl Above<'_, '_> {
 
     /// What names a changed type or reads a changed constant.
     fn users(&self) -> Vec<Namer> {
-        let starts: Vec<u32> = self.graph.starts().collect();
-        let (values, others): (Vec<u32>, Vec<u32>) =
-            starts.iter().partition(|item| self.graph.is_value(**item));
-        let mut users = self.over(&others, |names| names.how == How::Type);
-        for (by, more) in self.over(&values, |_| true) {
+        let mut users =
+            self.over(&self.changed(What::Type), |names| names.how == How::Type);
+        for (by, more) in self.over(&self.changed(What::Value), |_| true) {
             match users.entry(by) {
                 btree_map::Entry::Vacant(place) => {
                     place.insert(more);
@@ -348,6 +348,22 @@ impl Above<'_, '_> {
         Namer::sorted(users)
     }
 
+    /// What names the type of a changed function that another repository's trait runs.
+    fn by_type(&self) -> Vec<Namer> {
+        let functions = self.changed(What::Function);
+        let mut namers = self.over(&functions, |names| names.how == How::Type);
+        namers.retain(|by, _| !self.graph.is_start(*by));
+        Namer::sorted(namers)
+    }
+
+    /// The changed ones that are `what`.
+    fn changed(&self, what: What) -> Vec<u32> {
+        let starts = self.graph.starts();
+        starts
+            .filter(|item| self.graph.what(*item) == what)
+            .collect()
+    }
+
     /// Who names one of `items` in a way that `counts`, each once.
     fn over(
         &self,
@@ -358,12 +374,12 @@ impl Above<'_, '_> {
         for item in items {
             for names in self.callers(*item).iter().filter(|names| counts(names)) {
                 let one = over.entry(names.by).or_insert_with(|| Namer {
-                    step: self.graph.step(names),
+                    step: self.graph.step(*item, names),
                     uses: Vec::new(),
                 });
                 one.uses.push(self.graph.name(*item).to_owned());
                 if names.line < one.step.at.line {
-                    one.step = self.graph.step(names);
+                    one.step = self.graph.step(*item, names);
                 }
             }
         }
@@ -389,7 +405,8 @@ impl Graph<'_> {
         }
     }
 
-    pub(crate) fn step(&self, names: &Names) -> Step {
+    /// The caller that `names` the item `of`.
+    pub(crate) fn step(&self, of: u32, names: &Names) -> Step {
         Step {
             name: self.name(names.by).to_owned(),
             at: Place {
@@ -397,7 +414,7 @@ impl Graph<'_> {
                 line: names.line,
             },
             body: self.body(names.by),
-            unsure: names.how.unsure(),
+            unsure: names.how.unsure(self.what(of)),
         }
     }
 }

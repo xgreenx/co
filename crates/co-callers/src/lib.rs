@@ -83,7 +83,6 @@ pub use by_name::{
     Meant,
     NearTests,
     OnLines,
-    What,
 };
 pub use co_facts::Find;
 pub use compiled::{
@@ -104,6 +103,7 @@ pub use index::{
     Cut,
     Index,
     MAKER,
+    What,
 };
 pub use lints::{
     IN_LOOP,

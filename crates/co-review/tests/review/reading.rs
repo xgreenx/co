@@ -319,6 +319,7 @@ fn each_part_is_read_whole_and_nothing_is_lost() -> Outcome {
     let places: Vec<Option<usize>> = [
         "about it",
         "a/app/src/one.rs",
+        "## What the changed functions call, whole",
         "### `called`",
         "`run` calls it",
         "### `Kind`",
@@ -572,6 +573,7 @@ fn reached() -> Outcome<Reaches> {
             },
         ],
         users: vec![namer("reader", 91, &["Kept"])],
+        by_type: vec![namer("holder", 95, &["Lock::drop"])],
         gaps: vec!["the tests did not compile".to_owned()],
     })
 }
@@ -654,6 +656,10 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     );
     let told = beside.lines.concat();
     assert!(told.contains("- `reader` a.rs:92 uses `Kept`\n"), "{told}");
+    assert!(
+        told.contains("as a `drop`: 1\n\n- `holder` a.rs:96 uses `Lock::drop`\n"),
+        "{told}"
+    );
     let none = Answer::NoIndex {
         head: at.head.clone(),
         why: None,

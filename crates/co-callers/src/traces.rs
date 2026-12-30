@@ -165,6 +165,7 @@ impl Traces {
         kept.extend(&starts);
         let places: HashMap<u32, usize> = kept.iter().copied().zip(0..).collect();
         let links = kept.iter().zip(0..).flat_map(|(item, to)| {
+            let what = graph.what(*item);
             above.callers(*item).iter().filter_map({
                 let places = &places;
                 move |names| {
@@ -172,7 +173,7 @@ impl Traces {
                         to,
                         by: *places.get(&names.by)?,
                         line: names.line,
-                        unsure: names.how.unsure(),
+                        unsure: names.how.unsure(what),
                     })
                 }
             })

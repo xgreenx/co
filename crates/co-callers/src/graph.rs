@@ -15,6 +15,7 @@ use crate::{
         How,
         Index,
         Item,
+        What,
     },
     script,
 };
@@ -297,7 +298,7 @@ impl Graph<'_> {
             at: item.at.clone(),
             body: self.body(number),
             added,
-            is_type: item.is_type,
+            is_type: item.what == What::Type,
         }
     }
 
@@ -305,7 +306,7 @@ impl Graph<'_> {
     pub(crate) fn types_by(&self) -> HashMap<u32, BTreeSet<u32>> {
         let mut by: HashMap<u32, BTreeSet<u32>> = HashMap::new();
         for (number, item) in (0..).zip(&self.index.items) {
-            if item.is_type && !item.test && !self.starts.contains(&number) {
+            if item.what == What::Type && !item.test && !self.starts.contains(&number) {
                 for call in &item.callers {
                     by.entry(call.by).or_default().insert(number);
                 }
@@ -324,9 +325,9 @@ impl Graph<'_> {
         self.starts.contains(&number)
     }
 
-    /// Whether it is a constant or a variable.
-    pub(crate) fn is_value(&self, number: u32) -> bool {
-        self.item(number).is_some_and(|item| item.is_value)
+    /// What it is; a function where nobody knows it.
+    pub(crate) fn what(&self, number: u32) -> What {
+        self.item(number).map_or(What::Function, |item| item.what)
     }
 }
 
