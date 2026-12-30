@@ -495,10 +495,10 @@ impl PostHook {
         self.answer(ctx, &text)
     }
 
-    /// Prints what to add to the prompt or tool result for the hook's input `text`, and what stands in the place of a long
-    /// output: where the messages the call read
+    /// Prints what to add to the prompt or tool result for the hook's input `text`: where the messages the call read
     /// are when its output went to a file, the line of the trigger rule it fires, the messages with the line of the rule
-    /// they fire, then the note the step needs; or nothing. A part that fails adds nothing, with one line on standard
+    /// they fire, then the note the step needs; or nothing. With them goes what the conversation reads in place of a long
+    /// output. A part that fails adds nothing, with one line on standard
     /// error, so the hook never holds a prompt or a tool's result.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
         let mut added = Vec::new();

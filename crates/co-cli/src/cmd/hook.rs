@@ -145,8 +145,9 @@ pub enum Hook {
     /// messages and each other open item; else nothing.
     Stop(StopHook),
     /// Claude Code's PostToolUse hook: reads its input on standard input and prints, as text added to the tool result,
-    /// the caller's unread messages that this conversation holds no delivery of, each recorded as posted to it; else
-    /// nothing.
+    /// the caller's unread messages that this conversation holds no delivery of, each recorded as posted to it. In place of
+    /// a command's long output it gives its two ends and the path of a file with all of it, but for a review that `co pr
+    /// take` prints; else nothing.
     Post(PostHook),
     /// Claude Code's PostToolUseFailure hook: reads its input on standard input and, when a failed command's output
     /// lost its end to `BASH_MAX_OUTPUT_LENGTH`, says so beside it; else nothing.
