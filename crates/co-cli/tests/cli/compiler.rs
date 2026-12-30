@@ -11,6 +11,7 @@ use std::{
     },
     io::{
         self,
+        Read as _,
         Write as _,
     },
     num::ParseIntError,
@@ -54,6 +55,7 @@ use co_cli::cmd::{
     daemon::compiler::{
         Carried,
         OwnCompiler,
+        beside::Came,
     },
 };
 use co_core::{
@@ -89,6 +91,7 @@ use co_watch::{
 
 use flate2::{
     Compression,
+    read::GzDecoder,
     write::GzEncoder,
 };
 use jiff::Timestamp;
@@ -115,6 +118,16 @@ mod away;
 pub(crate) mod sandbox;
 
 type Outcome = Result<(), Box<dyn Error>>;
+
+/// The clippy that compiles in these tests: the one that they are built with, else what `cargo build --release` makes in its
+/// folder.
+pub(crate) const TESTED: &str = match option_env!("TESTED_CLIPPY") {
+    Some(named) => named,
+    None => concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../clippy/1.101.0/target/release/co-clippy"
+    ),
+};
 
 /// A script in the place of the program that compiles, which `never` has tell why the commit gives no index.
 fn script(does: &str) -> String {
@@ -1827,5 +1840,85 @@ fn a_build_is_told_its_features_and_its_limits() -> Outcome {
     let words = "--feature=more --feature=a/rest --part=1h 30m --facts-mb=512";
     let told = made.expect_err("no commit").to_string();
     assert_eq!(told, words);
+    Ok(())
+}
+
+/// Whoever starts a build names the fence that stands around it already, as a run on a machine without macOS does. Breaks: put
+/// a second one inside; pass over a folder that the build is to find; take a word for the compiler from the caller or the
+/// project; where the system has no fence, compile without that word; or answer another machine by the commit that this one
+/// knows, or where the build failed.
+#[test]
+fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let at = world.path().canonicalize()?;
+    let (clone, made) = (at.join("station"), at.join("made"));
+    let (programs, timetable) = (at.join("programs"), at.join("timetable"));
+    for folder in [&clone.join("src"), &made, &programs, &timetable] {
+        fs::create_dir_all(folder)?;
+    }
+    clone.init("main");
+    let package = "name = \"station\"\nversion = \"0.1.0\"\n";
+    let manifest = format!("[package]\n{package}edition = \"2024\"\n");
+    fs::write(clone.join("Cargo.toml"), manifest)?;
+    let lock = format!("version = 4\n\n[[package]]\n{package}");
+    fs::write(clone.join("Cargo.lock"), lock)?;
+    let script = "fn main() {\n    assert!(std::process::Command::new(\"whistle\").status().unwrap().success());\n    assert!(std::path::Path::new(&std::env::var_os(\"TIMETABLE\").unwrap()).is_dir());\n}\n";
+    fs::write(clone.join("build.rs"), script)?;
+    // A `-Dwarnings` of the caller's or of the project's would refuse the function that nobody calls.
+    fs::write(
+        clone.join("src/main.rs"),
+        "fn main() {}\n\nfn depart() {}\n",
+    )?;
+    fs::create_dir(clone.join(".cargo"))?;
+    let settings = "[build]\nrustflags = [\"-Dwarnings\"]\n";
+    fs::write(clone.join(".cargo/config.toml"), settings)?;
+    let commit = clone.commit_all("a train");
+    let whistle = programs.join("whistle");
+    fs::write(&whistle, "#!/bin/sh\n")?;
+    fs::set_permissions(&whistle, Permissions::from_mode(0o755))?;
+    let came = made.with_extension("came");
+    let make = |more: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["callers", "make"])
+            .arg(&made)
+            .arg(&commit)
+            .arg(&came)
+            .arg(format!("--starts={}", programs.display()))
+            .arg(format!("--reads=TIMETABLE={}", timetable.display()))
+            .args(more)
+            .env("CO_CLIPPY", TESTED)
+            .env("RUSTFLAGS", "-Dwarnings")
+            .current_dir(&clone)
+            .status()
+    };
+    let told = || -> Result<Came, Box<dyn Error>> {
+        Ok(serde_json::from_slice(&fs::read(&came)?)?)
+    };
+    let asked = "2222222222222222222222222222222222222222";
+    let answers = format!("--answers=a/station@{asked}");
+    if cfg!(not(target_os = "macos")) {
+        assert!(!make(&[&answers])?.success() && !came.exists());
+        make(&[])?;
+        let told = told()?;
+        assert!(
+            matches!(&told, Came::Failed(why) if why.contains("starts no sandbox here")),
+            "{told:?}"
+        );
+    }
+    make(&["--in-a-fence"])?;
+    let told = told()?;
+    assert!(matches!(told, Came::Index), "{told:?}");
+    let index = fs::read_to_string(made.with_extension("index"))?;
+    assert!(index.contains("depart"), "{index}");
+    assert!(!index.contains("was not read"), "{index}");
+    let made_it = make(&["--in-a-fence", &answers])?;
+    assert!(made_it.success(), "{made_it}");
+    let mut answer = String::new();
+    GzDecoder::new(File::open(&came)?).read_to_string(&mut answer)?;
+    assert!(
+        answer.contains(asked) && answer.contains("depart"),
+        "{answer}"
+    );
+    assert!(!answer.contains(&commit), "{answer}");
     Ok(())
 }

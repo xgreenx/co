@@ -11,7 +11,10 @@ use std::{
         Write as _,
     },
     fs,
-    io,
+    io::{
+        self,
+        Write as _,
+    },
     path::{
         Path,
         PathBuf,
@@ -102,12 +105,14 @@ use crate::{
     },
 };
 
+mod answers;
 mod followed;
 mod lints;
 mod tests;
 mod traces;
 mod uses;
 
+use answers::Answers;
 use followed::{
     Answered,
     Change,
@@ -192,6 +197,14 @@ pub struct MakeArgs {
     /// Other people wrote the commit: nothing that its build says is told in their words, and their names are cut.
     #[arg(long)]
     others: bool,
+    /// Whoever starts it put a fence around it already, so it puts none around the build: on Linux, which has none of its own
+    /// here, no code compiles without this word.
+    #[arg(long, conflicts_with = "others")]
+    in_a_fence: bool,
+    /// The repository and the commit that another machine knows these files by, as `<owner>/<name>@<commit>`: what came of
+    /// them is written as an answer to that machine, and nothing is written where another try may give more.
+    #[arg(long, value_name = "REPOSITORY@COMMIT", conflicts_with = "others")]
+    answers: Option<Answers>,
     /// A folder whose programs it starts, by its path without links, and its place in the home folder on a second line.
     #[arg(long)]
     starts: Vec<Started>,
@@ -605,16 +618,22 @@ fn part(text: &str) -> Result<Duration, jiff::Error> {
 impl MakeArgs {
     /// Writes what came of it: the index, or why there is none, which may pass where this machine lacks the network or the
     /// program that would read the code. A build that was stopped writes nothing.
-    fn make(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
-        self.made(ctx).inspect_err(|why| {
-            let came = Came::Failed(why.to_string());
-            if let Err(error) = came.write(&self.came, None) {
-                tracing::warn!(%error, "why a build failed is not written");
-            }
-        })
+    pub(crate) fn run(&self) -> ExitCode {
+        let Err(why) = self.made() else {
+            return ExitCode::SUCCESS;
+        };
+        // An answer is kept for its commit, so a failure is none.
+        if self.answers.is_none()
+            && let Err(error) = Came::Failed(why.to_string()).write(&self.came, None)
+        {
+            tracing::warn!(%error, "why a build failed is not written");
+        }
+        // Standard error may be closed; the exit code still says that it failed.
+        writeln!(io::stderr(), "co: {why}").ok();
+        ExitCode::FAILURE
     }
 
-    fn made(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+    fn made(&self) -> Result<(), Refusal> {
         let refused = |path: &Path| {
             let path = path.display().to_string();
             move |error| Refusal::new(format!("co callers: {path}: {error}"))
@@ -637,6 +656,8 @@ impl MakeArgs {
             limits,
             target: None,
         };
+        let no_home = || refused(Path::new("the home folder"));
+        let of_env = Home::of_env().map_err(no_home())?;
         let build = Compiling {
             read_by: &read_by,
             clone: Path::new("."),
@@ -645,19 +666,24 @@ impl MakeArgs {
             clippy: &clippy,
             compiler: Compiler::SERVES,
             toolchain: self.toolchain.as_deref(),
-            typescript: &ScriptPrograms::place(ctx.company.home()?.path()),
-            whose: match self.others {
-                true => Whose::Others(bounds),
-                false => Whose::Fenced(bounds),
+            typescript: &ScriptPrograms::place(of_env.path()),
+            whose: match (self.others, self.in_a_fence) {
+                (true, _) => Whose::Others(bounds),
+                (false, true) => Whose::Within(bounds),
+                (false, false) => Whose::Fenced(bounds),
             },
             opened: Opened {
                 starts: &self.starts,
                 reads: &self.reads,
             },
         };
-        let home = Home::of_user().map_err(refused(Path::new("the home folder")))?;
+        let home = Home::of_user().map_err(no_home())?;
         let readers = Readers::of(build, home.path());
-        let index = match readers.index(&self.commit, &System::default()) {
+        let index = readers.index(&self.commit, &System::default());
+        if let Some(answers) = &self.answers {
+            return answers.write(index, &read_by.features, &self.came);
+        }
+        let index = match index {
             Ok(index) => index,
             Err(why) => {
                 let came = match why {
@@ -667,8 +693,7 @@ impl MakeArgs {
                     }
                     why @ NoPart::ForNow(_) => return Err(why.into()),
                 };
-                came.write(&self.came, None).map_err(refused(&self.came))?;
-                return Ok(ExitCode::SUCCESS);
+                return came.write(&self.came, None).map_err(refused(&self.came));
             }
         };
         let index = index
@@ -677,7 +702,7 @@ impl MakeArgs {
         let came = Came::Index.write(&self.came, Some(&index));
         came.map_err(refused(&self.came))?;
         drop(laid);
-        Ok(ExitCode::SUCCESS)
+        Ok(())
     }
 
     fn limits(&self) -> Limits {
@@ -723,7 +748,7 @@ impl Command for CallersArgs {
             CallersArgs::Lints(lints) => lints.text(ctx)?,
             CallersArgs::Tests(tests) => tests.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
-            CallersArgs::Make(make) => return make.make(ctx),
+            CallersArgs::Make(make) => return Ok(make.run()),
         };
         ctx.out
             .write_all(text.as_bytes())

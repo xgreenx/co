@@ -153,6 +153,24 @@ fn an_answer_gives_the_index_that_was_made() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave the index or its tests the commit that the machine which made it knows; answer with a part of an index.
+#[test]
+fn an_answer_names_the_commit_that_was_asked_for() -> Outcome {
+    let asked = Asked::new()?;
+    let own = asked.question.commit.as_str();
+    let made = Index::read(asked.text().replace(own, WRITTEN_OF).as_bytes())?;
+    let mut packed = Vec::new();
+    let answered = Answered::of(made, &asked.question);
+    asked.question.answer(&answered, &mut packed)?;
+    let known = Index::read(asked.text().as_bytes())?;
+    assert_eq!(asked.read(&packed)?, Answered::Index(known));
+
+    let part = asked.text().replacen('{', "{\"later\":true,", 1);
+    let answered = Answered::of(Index::read(part.as_bytes())?, &asked.question);
+    assert!(matches!(answered, Answered::NotNow(_)), "{answered:?}");
+    Ok(())
+}
+
 /// Breaks: compare one of the fields no more.
 #[test]
 fn an_answer_to_another_question_is_not_read() -> Outcome {

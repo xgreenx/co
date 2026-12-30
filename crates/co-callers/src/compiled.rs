@@ -22,6 +22,7 @@ use crate::{
         Bounds,
         Fence,
         LeftIn,
+        Wall,
     },
     fenced::{
         Fenced,
@@ -1362,6 +1363,8 @@ pub enum Whose {
     Ours,
     /// That of a repository whose changes are reviewed, in a fence of the system, within these bounds.
     Fenced(Bounds),
+    /// The same where this program stands in a fence of its caller's, which is the only one around the build.
+    Within(Bounds),
     /// Other people's, in the same fence: what they wrote is told by our own words, and their names are cut.
     Others(Bounds),
 }
@@ -1372,7 +1375,17 @@ impl Whose {
         match self {
             #[cfg(feature = "test-helpers")]
             Whose::Ours => None,
-            Whose::Fenced(bounds) | Whose::Others(bounds) => Some(bounds),
+            Whose::Fenced(bounds) | Whose::Within(bounds) | Whose::Others(bounds) => {
+                Some(bounds)
+            }
+        }
+    }
+
+    /// Who keeps its programs from the rest of the machine.
+    pub(crate) fn wall(self) -> Wall {
+        match self {
+            Whose::Within(_) => Wall::Callers,
+            _ => Wall::Own,
         }
     }
 
@@ -1614,7 +1627,7 @@ impl Build<'_> {
         let fence = match self.whose.bounds() {
             None => None,
             Some(bounds) => {
-                let within = (bounds, began);
+                let within = (self.whose.wall(), bounds, began);
                 let fence = Fence::around(&folder, Vec::new(), within, files.runner);
                 Some(fence.map_err(FencedError::from)?)
             }
@@ -2122,6 +2135,7 @@ impl Build<'_> {
             others: self.whose.is_others(),
             in_a_copy: true,
             opened: self.opened,
+            wall: self.whose.wall(),
             bounds,
             began: so_far.began,
         };

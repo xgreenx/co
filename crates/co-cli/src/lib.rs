@@ -766,6 +766,12 @@ impl Cli {
             Cli::tell_used();
             return code;
         }
+        // It reads code by its own words alone, on a machine without a company too.
+        if let Area::Callers(CallersArgs::Make(args)) = &self.command {
+            let code = args.run();
+            Cli::tell_used();
+            return code;
+        }
         if let Err(e) = Settings::check() {
             let said = match (e, &self.command) {
                 (SettingsError::Missing(file), Area::Update(_)) => {
