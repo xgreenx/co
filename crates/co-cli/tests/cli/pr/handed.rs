@@ -1287,12 +1287,20 @@ struct Chats {
 }
 
 impl exchange::Chats for Chats {
-    fn next(&self, _: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal> {
+    fn next(
+        &self,
+        _: &BTreeMap<String, Action>,
+        _: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Next>, Refusal> {
         Ok(vec![self.next.clone()])
     }
 
     fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
         Ok(None)
+    }
+
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
     }
 
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {

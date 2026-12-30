@@ -19,6 +19,7 @@ use co_core::{
     pattern,
 };
 use co_messages::envelope::MessageId;
+use co_session::shown::ShownCall;
 use regex::Regex;
 use serde::{
     Deserialize,
@@ -154,6 +155,23 @@ const WRITES: [&str; 3] = ["Write", "Edit", "MultiEdit"];
 
 /// How a transcript's result of a Write opens when the file was not there before.
 const CREATED: &str = "File created successfully at";
+
+impl From<&ShownCall> for ToolCall {
+    fn from(shown: &ShownCall) -> ToolCall {
+        ToolCall {
+            tool_name: "Bash".to_owned(),
+            tool_input: ToolInput {
+                command: Some(shown.command.clone()),
+                ..ToolInput::default()
+            },
+            tool_response: Some(ToolResponse {
+                stdout: Some(shown.printed.clone()),
+                ..ToolResponse::default()
+            }),
+            error: None,
+        }
+    }
+}
 
 impl ToolCall {
     /// The numbers of the pull requests Bash's command line names: each in a link, a `pull/<n>` or `pr/<n>` path, and
@@ -305,6 +323,18 @@ impl ToolCall {
             || ran
             || given.kind.as_deref() == Some("rust")
             || self.diffs_rust()
+    }
+
+    /// A search in Rust, as a call that touches it and names no file.
+    pub(crate) fn seeks_rust() -> ToolCall {
+        ToolCall {
+            tool_name: "Grep".to_owned(),
+            tool_input: ToolInput {
+                kind: Some("rust".to_owned()),
+                ..ToolInput::default()
+            },
+            ..ToolCall::default()
+        }
     }
 
     /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` whose

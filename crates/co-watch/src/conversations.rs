@@ -61,6 +61,7 @@ mod lending;
 mod misfiled;
 mod old;
 pub mod research;
+pub mod stirs;
 
 /// `action.held`: what is known of actions.
 pub struct ActionRoute;

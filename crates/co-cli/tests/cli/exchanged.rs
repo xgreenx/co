@@ -40,6 +40,7 @@ use co_core::{
     PrRow,
     Refusal,
     SessionRecord,
+    SessionRecords,
     StaffLimits,
     SystemClock,
     Taken,
@@ -71,6 +72,7 @@ use co_messages::{
     members::KeptStaff,
     messages::{
         mailroom::{
+            AskedResearch,
             History,
             Mailroom,
             Runners,
@@ -89,6 +91,7 @@ use co_review::{
     },
     own_piece::{
         ActOn,
+        GoesOn,
         Piece,
         Strange,
         StrangeRoute,
@@ -112,7 +115,10 @@ use co_watch::{
         Followed,
         OpenSeat,
     },
-    conversations::exchange::Chats as _,
+    conversations::{
+        exchange::Chats as _,
+        stirs::Stirs,
+    },
     crowded::OpenPulls,
     duty::news::Bell,
 };
@@ -343,7 +349,9 @@ impl Case {
         let home = Home::at(self.home.path());
         let hearing =
             StoreHearing::of(&home, Arc::clone(&self.staff), Arc::new(SystemClock));
+        let records = SessionRecords(home.claude_sessions());
         LiveChats {
+            stirs: Stirs::of(records, Bell::hung().0).expect("a listener"),
             looks: self.looks(),
             board: self.board.clone(),
             processes: ChatProcesses {
@@ -409,7 +417,7 @@ fn a_next_row_goes_on_before_a_review_and_asks_for_no_summary() -> Outcome {
         assert_eq!(unsummed, expected);
         assert_eq!(due.is_summed(), is_exchanged);
         let moves = || -> Outcome<Vec<String>> {
-            let next = case.chats().next(&BTreeMap::new())?.into_iter();
+            let next = case.chats().next(&BTreeMap::new(), &|_| true)?.into_iter();
             Ok(next.map(|next| next.session).collect())
         };
         let moving: &[&str] = match is_exchanged {
@@ -502,7 +510,7 @@ impl Case {
     /// What the daemon answers an act on `row`.
     fn strange(&self, row: &str) -> Outcome<Option<Strange>> {
         let on = ActOn::work().rows(&self.task.parse()?, [&row.to_owned()]);
-        self.asks::<StrangeRoute>(&on)
+        Ok(self.asks::<StrangeRoute>(&on)?.elsewhere())
     }
 }
 
@@ -536,8 +544,9 @@ fn an_act_of_another_row_is_refused_only_where_its_take_moves_the_chat() -> Outc
     Ok(())
 }
 
-/// Breaks: leave the branch unread, and a push of another row goes out; take a fork's branch of the same name for the
-/// repository's own; or look for no seat, and a verdict is given over the memory of a row.
+/// Breaks: take a branch without a request for the chat's own; leave the branch unread, and a push of another row goes out;
+/// take a fork's branch of the same name for the repository's own; or look for no seat, and a verdict is given over the
+/// memory of a row.
 #[test]
 fn a_branch_and_a_verdict_are_of_the_piece_of_their_request() -> Outcome {
     let mut case = Case::open()?;
@@ -571,25 +580,25 @@ fn a_branch_and_a_verdict_are_of_the_piece_of_their_request() -> Outcome {
         files: Vec::new(),
         commits: Vec::new(),
     };
-    for (requests, is_strange) in [
-        (Vec::new(), false),
-        (vec![open(true)], false),
-        (vec![open(false)], true),
+    let wire = format!("{}/Wire", case.task).parse()?;
+    for (requests, whose) in [
+        (Vec::new(), GoesOn::Unknown),
+        (vec![open(true)], GoesOn::Unknown),
+        (vec![open(false)], GoesOn::Elsewhere(Piece::Row(wire))),
     ] {
         case.open = requests;
-        let strange = case.asks::<StrangeRoute>(&on)?;
-        let to = strange.map(|strange| strange.to);
-        let wire = format!("{}/Wire", case.task).parse()?;
-        assert_eq!(to, is_strange.then_some(Piece::Row(wire)));
+        let told = case.asks::<StrangeRoute>(&on)?;
+        assert_eq!(told.map(|strange| strange.to), whose);
     }
 
     // Its author would judge it from the work.
     let peer = session("local_peer");
     case.folder.append(&case.task, &peer, linked(URL), None)?;
     let judges = ActOn::judges(pull(URL).into());
-    assert_eq!(case.asks::<StrangeRoute>(&judges)?, None, "it has no seat");
+    let strange = case.asks::<StrangeRoute>(&judges)?.elsewhere();
+    assert_eq!(strange, None, "it has no seat");
     case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
-    let strange = case.asks::<StrangeRoute>(&judges)?;
+    let strange = case.asks::<StrangeRoute>(&judges)?.elsewhere();
     let to = strange.map(|strange| strange.to);
     assert_eq!(to, Some(Piece::Review(pull(URL).into())));
     Ok(())
@@ -618,7 +627,7 @@ fn a_question_goes_to_the_chat_that_is_free_for_it() -> Outcome {
         case.room.run(runners, Some(LogEnd { file, end: 0 }));
     };
     let next = || -> Outcome<Vec<(String, String)>> {
-        let next = case.chats().next(&BTreeMap::new())?.into_iter();
+        let next = case.chats().next(&BTreeMap::new(), &|_| true)?.into_iter();
         Ok(next
             .map(|next| (next.session, next.action.to_string()))
             .collect())
@@ -646,7 +655,12 @@ fn a_question_goes_to_the_chat_that_is_free_for_it() -> Outcome {
     runs(runners);
     asks("Wire")?;
     let wire: Action = research("Wire").parse()?;
-    assert_eq!(case.looks().unrun_research(), [wire]);
+    let askers = ["local_peer".to_owned()].into();
+    let asked = AskedResearch {
+        action: wire,
+        askers,
+    };
+    assert_eq!(case.looks().unrun_research(), [asked]);
     assert_eq!(next()?, [], "it has an open question");
     Ok(())
 }
@@ -660,7 +674,7 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
     for status in ["idle", "busy"] {
         case.records(process::id(), (DEV, RUNS), status)?;
         let chats = case.chats();
-        let next = chats.next(&BTreeMap::new())?;
+        let next = chats.next(&BTreeMap::new(), &|_| true)?;
         let named: Vec<&str> = next.iter().map(|next| &*next.session).collect();
         assert_eq!(named, [DEV], "{status}");
         let is_kept = chats.keeps(DEV)?.is_some();

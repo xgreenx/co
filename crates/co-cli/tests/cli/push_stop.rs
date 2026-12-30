@@ -42,6 +42,7 @@ use co_github::{
 };
 use co_review::own_piece::{
     ActOn,
+    GoesOn,
     Piece,
     Strange,
     StrangeRoute,
@@ -734,13 +735,14 @@ fn a_push_of_another_piece_is_refused() {
     stand_in.serve(|asked: Request<Option<ActOn>>| {
         let of_lights = |on: &ActOn| on.branches.iter().any(|(_, name)| name == "lights");
         match (asked.route.as_str(), asked.ask) {
-            (StrangeRoute::NAME, Some(on)) => {
-                Answer::of(&of_lights(&on).then(|| Strange {
+            (StrangeRoute::NAME, Some(on)) => Answer::of(&match of_lights(&on) {
+                true => GoesOn::Elsewhere(Strange {
                     to: Piece::Row("T-0001/Lights".parse().expect("a row")),
                     does: on.does,
                     stays: None,
-                }))
-            }
+                }),
+                false => GoesOn::Here,
+            }),
             _ => Answer::refused("not this one"),
         }
     });

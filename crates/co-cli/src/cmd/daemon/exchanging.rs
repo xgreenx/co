@@ -56,6 +56,7 @@ use co_watch::{
             Next,
         },
         research::Offers,
+        stirs::Stirs,
     },
     duty::Duty as _,
     kernel::Kernel,
@@ -80,6 +81,8 @@ pub struct LiveChats {
     pub board: CallBoard,
     /// Their processes.
     pub processes: ChatProcesses,
+    /// What tells the exchange that one of them rests or ended.
+    pub stirs: Stirs,
 }
 
 /// The processes that run the members' chats.
@@ -234,7 +237,11 @@ impl ChatProcesses {
 }
 
 impl Chats for LiveChats {
-    fn next(&self, going: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal> {
+    fn next(
+        &self,
+        going: &BTreeMap<String, Action>,
+        begins: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Next>, Refusal> {
         let set = self.looks.settings();
         let company = self.looks.company(&set);
         let roster = company.store.reading().roster()?;
@@ -282,16 +289,25 @@ impl Chats for LiveChats {
             let offers = Offers {
                 roster: &roster,
                 waiting,
+                able: &chats,
                 free,
                 going,
             };
-            next.extend(offers.next(|session| Ok(self.keeps(session)?.is_some()))?);
+            let keeps = |session: &str| Ok(self.keeps(session)?.is_some());
+            next.extend(offers.next(keeps, begins)?);
         }
         Ok(next)
     }
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.processes.keeps(session)
+    }
+
+    fn awaits(&self, session: &str) -> Result<(), Refusal> {
+        for record in self.processes.live(session)? {
+            self.stirs.awaits(record);
+        }
+        Ok(())
     }
 
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {

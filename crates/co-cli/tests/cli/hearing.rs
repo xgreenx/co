@@ -1025,12 +1025,20 @@ struct Exchanged {
 }
 
 impl Chats for Exchanged {
-    fn next(&self, _: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal> {
+    fn next(
+        &self,
+        _: &BTreeMap<String, Action>,
+        _: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Next>, Refusal> {
         Ok(self.next.clone())
     }
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.chat.keeps(session)
+    }
+
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
     }
 
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {

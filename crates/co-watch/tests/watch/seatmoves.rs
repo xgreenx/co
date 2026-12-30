@@ -112,7 +112,11 @@ struct AtRest {
 }
 
 impl Chats for AtRest {
-    fn next(&self, _: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal> {
+    fn next(
+        &self,
+        _: &BTreeMap<String, Action>,
+        _: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Next>, Refusal> {
         let moving = self
             .board
             .moving(&self.settings, &self.staff.members()?.roster)?;
@@ -123,6 +127,10 @@ impl Chats for AtRest {
             read: Vec::new(),
         });
         Ok(next.chain(self.row.clone()).collect())
+    }
+
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
     }
 
     fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
@@ -477,7 +485,7 @@ fn a_review_begins_in_a_conversation_that_knows_nothing_yet() -> Outcome {
         }
         case.seats.called();
         assert_eq!(case.takes(key)?.moves, moves, "{key}, stored: {stored}");
-        let ways = case.duty.chats.next(&BTreeMap::new())?.len();
+        let ways = case.duty.chats.next(&BTreeMap::new(), &|_| true)?.len();
         assert_eq!(ways, usize::from(moves), "{key}, stored: {stored}");
     }
     Ok(())

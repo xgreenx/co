@@ -78,7 +78,8 @@ pub enum Act {
     Agree(TaskId),
     /// The last look at what a row built, where it is live.
     Look(Subtask),
-    /// The answers of a role on what the row of that name, or a subject of the task that no row has, asks of it.
+    /// The answers of a role on what the row of that name, or a subject of the task that no row has, asks of it. Whoever asks
+    /// types the subject, so [`Act::names_research`] bounds it.
     Research(Subtask),
     /// An act that this version does not know, kept as it is written.
     Other {
@@ -123,6 +124,18 @@ impl fmt::Display for Short<'_> {
 }
 
 impl Act {
+    /// The most signs of the name of a research: a file is named by it, with an ending of its own.
+    pub const RESEARCH_NAME: usize = 64;
+
+    /// Whether `name` can be that of a research: letters, digits, `.`, `-` and `_` of ASCII, the first a letter or a digit. It
+    /// stands in commands to run and names a file.
+    pub fn names_research(name: &str) -> bool {
+        let is_sign = |sign: char| sign.is_ascii_alphanumeric() || ".-_".contains(sign);
+        name.len() <= Act::RESEARCH_NAME
+            && name.starts_with(|first: char| first.is_ascii_alphanumeric())
+            && name.chars().all(is_sign)
+    }
+
     /// The one of `kind` that is done `on` that.
     fn read(kind: &str, on: &str) -> Option<Act> {
         Some(match kind {
@@ -153,7 +166,11 @@ impl Act {
             }
             "agree" => Act::Agree(on.parse().ok()?),
             "look" => Act::Look(on.parse().ok()?),
-            "research" => Act::Research(on.parse().ok()?),
+            "research" => {
+                let subject: Subtask = on.parse().ok()?;
+                Act::names_research(&subject.row).then_some(())?;
+                Act::Research(subject)
+            }
             kind => Act::Other {
                 kind: kind.to_owned(),
                 on: on.to_owned(),
@@ -203,6 +220,11 @@ impl Action {
             role: role.into(),
             act: Act::Research(subject),
         }
+    }
+
+    /// Whether it is another one than `other`, and their texts differ only in case: a disk may take the files of both for one.
+    pub fn is_miswritten(&self, other: &Action) -> bool {
+        self != other && self.to_string().eq_ignore_ascii_case(&other.to_string())
     }
 
     /// The one of all that a conversation has `known` by which it is kept: the first, for which it was begun. That of a review is

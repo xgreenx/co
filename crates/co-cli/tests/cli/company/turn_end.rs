@@ -306,3 +306,21 @@ fn a_manager_whom_only_a_task_names_keeps_its_longer_conversation() {
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     assert!(ran.out.contains("is compacted at 600000"), "{}", ran.out);
 }
+
+/// Break: start the marks over at each start, and a chat that comes back to its conversation is told all of it again.
+#[test]
+fn a_conversation_that_is_resumed_keeps_its_marks_and_a_compacted_one_does_not() {
+    let case = Case::new();
+    let _post = case.daemon();
+    let mark = case.home.path().join(".cache/co/lines/claude-manager/rust");
+    for (source, stays) in [("resume", true), ("compact", false)] {
+        fs::create_dir_all(mark.parent().expect("a folder")).expect("the marks");
+        fs::write(&mark, "").expect("a mark");
+        let start = format!(
+            r#"{{"hook_event_name": "SessionStart", "source": "{source}", "session_id": "claude-manager"}}"#
+        );
+        let ran = case.co("manager", &["staff", "card", "--hook"], &start);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        assert_eq!(mark.exists(), stays, "{source}");
+    }
+}

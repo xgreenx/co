@@ -58,6 +58,7 @@ use co_messages::{
         OpenRoute,
     },
 };
+use co_review::own_piece::GoesOn;
 use co_sys::{
     OwnFolder as _,
     PlainFile as _,
@@ -200,7 +201,8 @@ impl HookAdditions<'_> {
     }
 
     /// Adds, once for each branch of a clone, that the file which `call` wrote is of another piece than the chat works on, within
-    /// the room left after `added`. What the daemon did not answer, or what found no room, is asked again at the next one.
+    /// the room left after `added`. What the daemon did not answer or could not tell yet, as of a branch
+    /// without an open request, or what found no room, is asked again at the next one.
     pub(crate) fn add_piece(&self, call: &ToolCall, added: &mut Vec<String>) {
         let clone = call.written().and_then(Path::parent).and_then(GitDir::of);
         let Some(clone) = clone else {
@@ -218,7 +220,8 @@ impl HookAdditions<'_> {
             return;
         }
         let line = match self.company.edits_strange((&clone, branch), DEADLINE) {
-            Ok(line) => line,
+            Ok(GoesOn::Unknown) => return,
+            Ok(whose) => whose.elsewhere(),
             Err(error) => {
                 tracing::debug!(%error, "whether an edit is of the piece that the chat works on is not known");
                 return;

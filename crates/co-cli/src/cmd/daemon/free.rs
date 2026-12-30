@@ -64,7 +64,11 @@ impl Answer<FreeRoute> for Free {
         let member = company.standing(&roster)?;
         let free = company.free_rows(member, &self.moving.of(member)?)?;
         let role = CompanyRoles::position_of(&member.role);
-        let waiting = self.looks.unrun_research().into_iter();
+        let waiting = self
+            .looks
+            .unrun_research()
+            .into_iter()
+            .map(|one| one.action);
         let waiting = waiting.filter(|action| action.role.as_str() == role);
         let waiting =
             waiting.fold(String::new(), |told, action| format!("{told}\n- {action}"));

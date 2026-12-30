@@ -12,6 +12,7 @@ use co_fixtures::tasks::{
 };
 use co_review::own_piece::{
     ActOn,
+    GoesOn,
     Piece,
 };
 
@@ -69,6 +70,11 @@ fn at_work(exchanged: &str) -> Outcome<(Desk, tempfile::TempDir)> {
 impl Desk {
     /// The piece that the act of dev-row `on` that is of, while it has a seat on `seat`; none where it goes on in its chat.
     fn strange(&self, on: &ActOn, seat: &str) -> Outcome<Option<Piece>> {
+        Ok(self.goes_on(on, seat)?.elsewhere())
+    }
+
+    /// Where the act of dev-row `on` that goes on, while it has a seat on `seat`.
+    fn goes_on(&self, on: &ActOn, seat: &str) -> Outcome<GoesOn<Piece>> {
         let roster = self.store().reading().roster()?;
         let member = roster.by_session("local_dev-row").ok_or("no member")?;
         let has_seat = |change: &co_core::ChangeName| *change == pull(seat).into();
@@ -115,6 +121,14 @@ fn work_goes_on_in_the_conversation_that_was_given_it() -> Outcome {
     let (desk, _build) = at_work("\"all\"")?;
     desk.gives("dev-row", &["C"])?;
     assert_eq!(desk.strange(&work(OWN), OTHERS)?, desk.of_row("A"));
+    // Nobody can tell of a change without a row, and one of a row that nobody took is no other piece of the member's.
+    for (act, whose) in [
+        (desk.act_on("C"), GoesOn::Here),
+        (desk.act_on("F"), GoesOn::Here),
+        (work(OTHERS), GoesOn::Unknown),
+    ] {
+        assert_eq!(desk.goes_on(&act, OTHERS)?, whose, "{act:?}");
+    }
     // One request may hold several pieces.
     let both = desk.act_on("C").change(pull(OWN).into());
     assert_eq!(desk.strange(&both, OTHERS)?, None);
