@@ -39,10 +39,6 @@ use co_ledger::notes::{
     Event,
     On,
 };
-use co_session::{
-    session::SessionId,
-    transcript::Transcript,
-};
 use co_store::{
     action::STORED,
     roster::Directory,
@@ -491,16 +487,10 @@ impl Transcripts {
         })
     }
 
-    /// The transcripts that may hold the step `entry` of `session`: its own, then each that no chat holds and that names the
-    /// step. The conversation of a chat goes there once the chat goes on with something else, under the same name.
-    pub(crate) fn of_step(
-        &self,
-        session: &SessionId,
-        entry: &str,
-    ) -> io::Result<Vec<PathBuf>> {
-        let own = Transcript::of_session(&self.projects, session)?;
-        let mut found: Vec<PathBuf> =
-            own.map(|own| own.path().to_owned()).into_iter().collect();
+    /// The transcripts that no chat holds and that name the step `entry`. The conversation of a chat goes there once the chat
+    /// goes on with something else, under the same name. It reads each of them.
+    pub(crate) fn of_step(&self, entry: &str) -> io::Result<Vec<PathBuf>> {
+        let mut found = Vec::new();
         let mut folders = vec![self.stored.clone()];
         while let Some(folder) = folders.pop() {
             for file in fs::read_dir(&folder).if_there()?.into_iter().flatten() {

@@ -18,7 +18,10 @@ use co_ledger::notes::{
     Shown,
 };
 use co_reader::Screen;
-use co_session::session::SessionId;
+use co_session::{
+    session::SessionId,
+    transcript::Transcript,
+};
 
 use super::answers::{
     Field,
@@ -189,7 +192,12 @@ impl Around {
         let Ok(id) = session.parse::<SessionId>() else {
             return Ok(None);
         };
-        for path in transcripts.of_step(&id, entry)? {
+        let own = Transcript::of_session(&transcripts.projects, &id)?;
+        let own = own.map(|own| Around::read(own.path(), entry)).transpose()?;
+        if let Some(around) = own.flatten() {
+            return Ok(Some(around));
+        }
+        for path in transcripts.of_step(entry)? {
             if let Some(around) = Around::read(&path, entry)? {
                 return Ok(Some(around));
             }
