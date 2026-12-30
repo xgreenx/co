@@ -69,6 +69,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     RunError,
+    Scope,
     Severity,
     Tags,
     Trigger,
@@ -408,6 +409,7 @@ impl Case {
                 return Answer::of(&Taken {
                     change: pull(NEW).into(),
                     said: TAKEN.to_owned(),
+                    reads: Scope::Whole,
                 });
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
@@ -1495,8 +1497,8 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(!ran.out.contains("[1]"), "{}", ran.out);
 }
 
-/// Breaks: print the change in place of the files; name a file that is not there; show three lines around a change; or leave
-/// out what `co pr diff` prints beside it.
+/// Breaks: print the change in place of the files; name a file that is not there; show three lines around a change; show a
+/// line twice; or leave out what `co pr diff` prints beside it.
 #[test]
 fn a_diff_is_written_to_files_as_a_reviewer_reads_it() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -1520,7 +1522,8 @@ fn a_diff_is_written_to_files_as_a_reviewer_reads_it() -> Result<(), Box<dyn Err
     assert!(first.contains("     step(0);"), "{first}");
     assert!(first.contains("-    one();\n+    two();"), "{first}");
     assert!(first.contains("not known here"), "{first}");
-    assert!(parts.concat().contains("### a.rs"), "{}", ran.out);
+    // The diff shows each line of the file, so none stands there again.
+    assert!(!parts.concat().contains("### a.rs"), "{}", ran.out);
     Ok(())
 }
 

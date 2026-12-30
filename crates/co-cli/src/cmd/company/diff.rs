@@ -16,6 +16,7 @@ use co_core::{
     NamesChange as _,
     PullRequestRef,
     Refusal,
+    Scope,
     Sha,
     Subject,
     SubjectError,
@@ -45,6 +46,7 @@ use co_review::{
     },
     reading::{
         Head,
+        Printed,
         Reading,
     },
 };
@@ -95,8 +97,7 @@ pub struct DiffArgs {
     #[arg(long = "for")]
     on_behalf: Option<String>,
     /// Write it to files in this folder, in place of the texts of a change that lie there, and print their names: each
-    /// changed function whole, who calls it, and what stands around the change. Each is of a size that one read takes whole, and
-    /// the first names what stands in each.
+    /// changed function whole, who calls it, and what stands around the change. Each is of a size that one command prints whole.
     #[arg(long, value_name = "folder")]
     into: Option<PathBuf>,
 }
@@ -135,8 +136,11 @@ impl Command for DiffArgs {
             Found::Request(pr) => pr,
         };
         if let Some(folder) = &self.into {
-            let files = self.files(place, &pr, &cwd.join(folder))?;
-            for file in files {
+            let printed = Printed::of(place.env());
+            let github = place.github()?.with_reserve();
+            let pull = github.pull_request(Some(&pr.to_string()), None, &cwd)?;
+            let (reading, _) = self.reading(place, pull, "", printed)?;
+            for file in reading.write(&cwd.join(folder)).map_err(Refusal::of)? {
                 ctx.out.print(format_args!("{}\n", file.display()))?;
             }
             return Ok(ExitCode::SUCCESS);
@@ -185,12 +189,13 @@ struct Asked {
 }
 
 impl Asked {
-    /// Writes it to files in `folder`, with who calls what it changes as `followed` knows, and gives them in the order they are read.
-    fn written(
+    /// Its text with `said` before it, and with who calls what it changes as `followed` knows.
+    fn reading(
         self,
+        said: &str,
         followed: Option<InClone>,
-        folder: &Path,
-    ) -> Result<Vec<PathBuf>, Refusal> {
+        printed: Printed,
+    ) -> Result<(Reading, Scope), Refusal> {
         let Asked { pull, clone, told } = self;
         let clone = clone.checkout();
         let (pr, head) = (&pull.reference, &pull.head_sha);
@@ -208,8 +213,15 @@ impl Asked {
             pr,
         };
         let beside = head.beside(&told.shown.diff, answer.as_ref())?;
-        let reading = Reading::of(&told.about(), &told.shown.diff, &beside);
-        reading.write(folder).map_err(Refusal::of)
+        let about = format!("{said}{}", told.about());
+        let scope = match told.shown.since {
+            Some(_) => Scope::Since,
+            None => Scope::Whole,
+        };
+        Ok((
+            Reading::of(&about, &told.shown.diff, &beside, printed),
+            scope,
+        ))
     }
 }
 
@@ -240,29 +252,32 @@ impl DiffArgs {
         )
     }
 
-    /// Writes `pr` for its reader to files in `folder`: what changed since their last verdict where they gave one, else all.
+    /// `pull` as its reader reads it behind `said`, and how much of it that is: all of it by `wanted`, else what changed since
+    /// their last verdict where that is enough.
     pub(crate) fn to_read(
         place: &crate::Company<'_>,
-        pr: &PullRequestRef,
-        folder: PathBuf,
-    ) -> Result<Vec<PathBuf>, Refusal> {
+        pull: PullRequest,
+        (said, wanted): (&str, Scope),
+        printed: Printed,
+    ) -> Result<(Reading, Scope), Refusal> {
         let asked = DiffArgs {
-            change: ChangeName::PullRequest(pr.clone()),
+            change: ChangeName::PullRequest(pull.reference.clone()),
             clone: PathBuf::from("."),
-            since: true,
+            since: wanted == Scope::Since,
             on_behalf: None,
-            into: Some(folder.clone()),
+            into: Some(PathBuf::new()),
         };
-        asked.files(place, pr, &folder)
+        asked.reading(place, pull, said, printed)
     }
 
-    /// Writes `pr` to files in `folder`, as [`Asked::written`] does.
-    fn files(
+    /// `pull` as [`Asked::reading`] gives it.
+    fn reading(
         &self,
         place: &crate::Company<'_>,
-        pr: &PullRequestRef,
-        folder: &Path,
-    ) -> Result<Vec<PathBuf>, Refusal> {
+        pull: PullRequest,
+        said: &str,
+        printed: Printed,
+    ) -> Result<(Reading, Scope), Refusal> {
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let state = place.state_dir()?;
@@ -274,13 +289,13 @@ impl DiffArgs {
         let github = place.github()?.with_reserve();
         let source = Source::github(place.build().fetches_as());
         let runs = Runs::home(place.home()?)?;
+        let followed = InClone::of(place, &pull.reference.repo, &cwd.join(&self.clone));
         let asked = self.asked(
-            (&place.showing()?, pr),
+            (&place.showing()?, pull),
             (&github, &source),
             (&cwd, &state, linted, &runs),
         )?;
-        let followed = InClone::of(place, &pr.repo, &cwd.join(&self.clone));
-        asked.written(followed, folder)
+        asked.reading(said, followed, printed)
     }
 
     /// What was named; a number whose change has a pull request stands for that one.
@@ -343,10 +358,10 @@ impl DiffArgs {
         }
     }
 
-    /// The change of `pr` with what stands beside it, as [`DiffArgs::diff`] takes the rest.
+    /// The change of `pull` with what stands beside it, as [`DiffArgs::diff`] takes the rest.
     fn asked(
         &self,
-        (co, pr): (&Company<'_, ReadStore>, &PullRequestRef),
+        (co, pull): (&Company<'_, ReadStore>, PullRequest),
         (github, source): (&impl GitHub, &Source),
         (cwd, state, linted, runs): (
             &Path,
@@ -355,7 +370,7 @@ impl DiffArgs {
             &Runs,
         ),
     ) -> Result<Asked, Refusal> {
-        let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
+        let pr = pull.reference.clone();
         let commits: Vec<&Sha> =
             [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
         let kept = StateCopies::of(state.to_owned()).read_by(&pr.repo);
@@ -404,8 +419,9 @@ impl DiffArgs {
             &Runs,
         ),
     ) -> Result<String, Refusal> {
+        let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
         let Asked { pull, clone, told } =
-            self.asked((co, pr), (github, source), (cwd, state, linted, runs))?;
+            self.asked((co, pull), (github, source), (cwd, state, linted, runs))?;
         let change = told.said();
         let followed = followed.map(|one| one.over(clone.checkout(), &pull));
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |one| one);

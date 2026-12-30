@@ -518,22 +518,24 @@ impl LineJudges for LiveLines {
             }
             let env = Env::current();
             let proofs = self.proofs(&env);
-            // The end of the look has it judged again.
-            Ok(match proofs.unwatched(complete.act.head())? {
-                None => standing,
-                Some(before) => Standing::Left {
-                    why: match proofs.stopped()? {
-                        true => vec![format!(
-                            "{before}, which serves, has not passed its look (a {}: \
-                             `co version back`, or `co version next --seen \"<why>\"`)",
-                            called(TEAM_LEAD)
-                        )],
-                        false => Vec::new(),
-                    },
-                    base: true,
-                    bond: false,
-                    readers: BTreeMap::new(),
-                },
+            let head = complete.act.head();
+            let why = match proofs.unwatched(head)? {
+                // Where they failed the way closes the request.
+                None if proofs.unchecked(head)? => Vec::new(),
+                None => return Ok(standing),
+                Some(before) if proofs.stopped()? => vec![format!(
+                    "{before}, which serves, has not passed its look (a {}: \
+                     `co version back`, or `co version next --seen \"<why>\"`)",
+                    called(TEAM_LEAD)
+                )],
+                Some(_) => Vec::new(),
+            };
+            // The end of the look, or of the checks, has it judged again.
+            Ok(Standing::Left {
+                why,
+                base: true,
+                bond: false,
+                readers: BTreeMap::new(),
             })
         })
     }

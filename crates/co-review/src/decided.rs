@@ -303,9 +303,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Wider(&holding).to_string())
     }
 
-    /// The owner's decisions that hold for `rows` of `task` in `repo`, a line each: the rows' own, the whole task's, and
-    /// those of the repository and its projects. Where more than [`WIDER_LISTED`] hold for one of these, and for the
-    /// company, they are counted, with the command that prints them. None where their log does not read.
+    /// The owner's decisions that hold for `rows` of `task` in `repo`: a line for each that names one of the rows, and one
+    /// that counts those of the whole task, of the repository, its projects and the company, with the commands that print
+    /// them. None where their log does not read.
     pub(crate) fn decided_in(
         &self,
         task: &Task,
@@ -322,27 +322,26 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let line = |held: &Held<'_>| {
             format!("- {}: {}\n", held.decision.id, held.decision.settles)
         };
-        let mut lines: String = holding.for_rows(rows).map(line).collect();
-        for (level, count) in holding.wider_counts() {
-            let here = match level {
-                Level::Repository(of) => of == repo,
-                Level::Project(name) => projects.of_repo(repo).any(|of| of == name),
-                Level::Company => true,
-                Level::Task { .. } => false,
-            };
-            match here {
-                false => {}
-                true if count > WIDER_LISTED || *level == Level::Company => {
-                    lines += &format!("- {}\n", Counted { level, count });
-                }
-                true => {
-                    let own = holding
-                        .wider
-                        .iter()
-                        .filter(|held| held.reach.level() == level);
-                    lines.extend(own.map(line));
-                }
-            }
+        let (whole, own): (Vec<&Held<'_>>, Vec<&Held<'_>>) =
+            holding.for_rows(rows).partition(
+                |held| matches!(held.reach.level(), Level::Task { rows, .. } if rows.is_empty()),
+            );
+        let mut lines: String = own.into_iter().map(line).collect();
+        let mut beside = Vec::new();
+        if !whole.is_empty() {
+            let (count, id) = (whole.len(), &task.id);
+            beside.push(format!("{count} for all of {id} (`co decision list {id}`)"));
+        }
+        let wider = holding.wider_counts().into_iter();
+        let here = wider.filter(|(level, _)| match level {
+            Level::Repository(of) => of == repo,
+            Level::Project(name) => projects.of_repo(repo).any(|of| of == name),
+            Level::Company => true,
+            Level::Task { .. } => false,
+        });
+        beside.extend(here.map(|(level, count)| Counted { level, count }.to_string()));
+        if !beside.is_empty() {
+            lines += &format!("- not only for this: {}\n", beside.join(", "));
         }
         Ok(Some(lines))
     }
@@ -781,9 +780,6 @@ impl fmt::Display for WholeTask {
         }
     }
 }
-
-/// How many decisions of a level wider than a task a reviewer's text lists.
-const WIDER_LISTED: usize = 20;
 
 /// How many decisions hold for a level, with the command that prints them.
 struct Counted<'l> {
