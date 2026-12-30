@@ -36,6 +36,7 @@ use co_review::{
         Printed,
         Reading,
     },
+    summary::SummaryOf,
 };
 use co_store::roster::Session;
 use co_watch::calls::{
@@ -153,6 +154,8 @@ struct Earlier {
     look: Option<Look>,
     /// That the whole is told though there was a look, and why; else empty.
     lost: String,
+    /// Whether this conversation has nothing of what its member read: another one did, or it was compacted since.
+    unknown: bool,
     /// Whether the reader asks for the whole all the same.
     aside: bool,
 }
@@ -168,6 +171,7 @@ impl Earlier {
             conversation,
             look: None,
             lost: String::new(),
+            unknown: false,
             aside: false,
         };
         let Some(Kept {
@@ -184,6 +188,8 @@ impl Earlier {
             .filter(|one| one.as_str() == of);
         let Some(conversation) = same else {
             earlier.lost = last.told_whole(&Lost::Elsewhere);
+            // Outside of a conversation nothing tells who read it.
+            earlier.unknown = earlier.conversation.is_some();
             return Ok(earlier);
         };
         let seen = Seen::of(place.home()?, conversation);
@@ -192,9 +198,13 @@ impl Earlier {
                 Ok(()) => {
                     earlier.look = Some(look);
                     earlier.lost.clear();
+                    earlier.unknown = false;
                     break;
                 }
-                Err(why) => earlier.lost = look.told_whole(&why),
+                Err(why) => {
+                    earlier.unknown |= matches!(why, Lost::Compacted);
+                    earlier.lost = look.told_whole(&why);
+                }
             }
         }
         Ok(earlier)
@@ -340,6 +350,17 @@ impl Command for SeatArgs {
             reads,
             action,
         } = ask::<TakeRoute>(place.daemon()?, &self.url, ANSWER)?;
+        // The seat is taken by now, and the review can go on without it.
+        let summary = action
+            .as_ref()
+            .and_then(|review| {
+                SummaryOf::of_action(store.reading(), review)
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, "how far a review was does not read");
+                    })
+                    .ok()
+            })
+            .flatten();
         place.given(store, action);
         let ChangeName::PullRequest(pr) = &change else {
             ctx.out.print(format_args!("{said}\n"))?;
@@ -368,23 +389,29 @@ impl Command for SeatArgs {
         };
         let folder = forms.text(pr);
         let first = Reading::part(&folder, NonZeroUsize::MIN).map_err(Refusal::of)?;
-        if form.again && first.is_some() && !self.whole {
+        let kept = forms.kept(pr);
+        let earlier = Earlier {
+            aside: self.whole,
+            ..Earlier::of(place, &kept)?
+        };
+        if form.again && first.is_some() && !self.whole && !earlier.unknown {
             let last = SeatArgs::form(&form, pr)?;
             ctx.out.print(format_args!(
                 "{said}\nThe change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
             ))?;
             return Ok(ExitCode::SUCCESS);
         }
-        let kept = forms.kept(pr);
-        let earlier = Earlier {
-            aside: self.whole,
-            ..Earlier::of(place, &kept)?
-        };
-        let reads = match self.whole {
+        // A conversation without an earlier look has nothing that a change since its member's verdict could rest on.
+        let anew = earlier.conversation.is_some() && earlier.look.is_none();
+        let reads = match self.whole || anew {
             true => Scope::Whole,
             false => reads,
         };
-        let said = format!("{}{said}\n\n", earlier.lost);
+        // Whoever has the look before knows more than it says.
+        let summary = summary.filter(|_| earlier.look.is_none());
+        let summary =
+            summary.map_or_else(String::new, |of| format!("How far it was, {of}\n\n"));
+        let said = format!("{}{said}\n\n{summary}", earlier.lost);
         let follows = SeatArgs::form(&form, pr)?.len();
         let text = DiffArgs::to_read(
             place,

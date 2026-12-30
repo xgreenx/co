@@ -19,8 +19,8 @@ use crate::company::{
 };
 
 impl Company<'_> {
-    /// Writes down that the caller's `conversation` was given `actions` beside what it knows; nothing where it knows them
-    /// all. A team lead and the manager keep one conversation for all they do, so nothing is written of them.
+    /// Writes down that the caller's `conversation` was given `actions` beside what it knows; nothing where it was
+    /// given them all last. A team lead and the manager keep one conversation for all they do, so nothing is written of them.
     pub fn given_to(
         &self,
         conversation: &str,
@@ -35,15 +35,26 @@ impl Company<'_> {
             if member.is_none_or(|member| keeps_one(&member.role)) {
                 return Ok(());
             }
-            let mut actions = roster.known_to(session, conversation).to_vec();
-            let before = actions.len();
+            let is_last = |action: &Action| {
+                let holding = roster.holding(action);
+                holding.first().is_some_and(|one| {
+                    one.session == session && one.conversation == conversation
+                })
+            };
+            let mut new: Vec<Action> = Vec::new();
             for action in &given {
+                if !is_last(action) && !new.contains(action) {
+                    new.push(action.clone());
+                }
+            }
+            if new.is_empty() {
+                return Ok(());
+            }
+            let mut actions = roster.known_to(session, conversation).to_vec();
+            for action in &new {
                 if !actions.contains(action) {
                     actions.push(action.clone());
                 }
-            }
-            if actions.len() == before {
-                return Ok(());
             }
             let holds = Change::Holds(Holds {
                 at: write.now().into(),
@@ -51,6 +62,7 @@ impl Company<'_> {
                 conversation: conversation.to_owned(),
                 actions,
                 begun: false,
+                given: new,
             });
             Ok::<_, CompanyError>(write.add_rows(&[holds], "holds")?)
         })

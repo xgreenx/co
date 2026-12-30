@@ -435,6 +435,7 @@ impl Reader {
             | Body::LookOpened(_)
             | Body::LookLater(_)
             | Body::Summed(_)
+            | Body::ActionSummed(_)
             | Body::LookTaken(_)
             | Body::LookGiven(_)
             | Body::LookWaits(_)

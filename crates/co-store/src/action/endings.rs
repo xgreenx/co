@@ -21,12 +21,20 @@ use super::{
 use crate::{
     Plan,
     Row,
-    roster::Roster,
+    roster::{
+        Holding,
+        Roster,
+        TellsConversation,
+    },
     store::{
         ReadStore,
         StoreError,
     },
-    task::Tasks as _,
+    task::{
+        LoadError,
+        Task,
+        Tasks as _,
+    },
 };
 
 /// Which actions are over, as the tasks of a store tell.
@@ -87,6 +95,62 @@ impl<'s> Endings<'s> {
         Ok(shown)
     }
 
+    /// Whether the member with `session` may say how far what `named` names is, whose log is that of `task`: `roster` tells
+    /// that its chat was given that last, and it is an act of the member's position. Of a row it is the work on it since its
+    /// last take, whoever took it; of a change nobody says it who wrote a part of that, but from the conversation, as `runs`
+    /// tells, that was begun for its review.
+    pub fn lets_sum_up(
+        &mut self,
+        (roster, (session, runs)): (&Roster, (&str, &dyn TellsConversation)),
+        task: &Task,
+        named: &NamedAction,
+    ) -> Result<bool, StoreError> {
+        let Some(member) = roster.by_session(session) else {
+            return Ok(false);
+        };
+        let position = CompanyRoles::position_of(&member.role);
+        let wanted = named.all(self, roster)?;
+        let mut last: BTreeMap<Action, Holding<'_>> = BTreeMap::new();
+        for name in roster.given() {
+            let shown = self.shown(name)?;
+            if !wanted.contains(&shown) {
+                continue;
+            }
+            if let Some(one) = roster.holding(name).into_iter().next()
+                && last.get(&shown).is_none_or(|last| last.since <= one.since)
+            {
+                last.insert(shown, one);
+            }
+        }
+        for (action, one) in last {
+            if one.session != session || action.role.as_str() != position {
+                continue;
+            }
+            let lets = match &action.act {
+                // Not every take is written down as given.
+                Act::Work(row) => {
+                    let take = task.row_takes.get(&row.row);
+                    take.is_none_or(|take| take.at <= one.since)
+                }
+                Act::Review { change, .. } | Act::Cover(change) => {
+                    let own = task.member_id(session);
+                    // A row of another task may have brought a part of it.
+                    !self.store.tasks()?.has_written(change, own)
+                        || roster.reviews_apart(
+                            (session, runs),
+                            task,
+                            (change, action.role.as_str()),
+                        )
+                }
+                _ => true,
+            };
+            if lets {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn changes(&mut self) -> Result<&Changes, StoreError> {
         let changes = match self.changes.take() {
             Some(changes) => changes,
@@ -108,6 +172,28 @@ impl<'s> Endings<'s> {
             }
         };
         Ok(self.changes.insert(changes))
+    }
+}
+
+impl Action {
+    /// The task whose log holds what is said of it: that of its row, or the one that links its change. None for an answer that
+    /// a role owes, and for a change that no task links.
+    pub fn task(&self, store: &ReadStore) -> Result<Option<Arc<Task>>, LoadError> {
+        let id = match &self.act {
+            Act::Work(row) | Act::Look(row) | Act::Draft { row, .. } => {
+                row.task.to_string()
+            }
+            Act::Agree(task) => task.to_string(),
+            Act::Review { change, .. } | Act::Cover(change) => {
+                let listing = store.tasks()?;
+                let Some(task) = listing.task_of(&change.into()) else {
+                    return Ok(None);
+                };
+                task.id.clone()
+            }
+            Act::Ask(_) | Act::Other { .. } => return Ok(None),
+        };
+        store.shared(&id).map(Some)
     }
 }
 

@@ -979,7 +979,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The session, with who tells which conversation it acts from.
-    fn caller(&self) -> (&str, &dyn TellsConversation) {
+    pub(crate) fn caller(&self) -> (&str, &dyn TellsConversation) {
         (&self.session.id, &*self.conversation)
     }
 

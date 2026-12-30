@@ -903,6 +903,7 @@ impl Desk {
             conversation,
             actions: vec![Action::review(role, pr.clone().into())],
             begun: true,
+            given: Vec::new(),
         }))
     }
 

@@ -1039,6 +1039,7 @@ fn a_review_is_handed_in_from_a_conversation_without_the_work() -> Outcome {
             conversation: conversation.to_owned(),
             actions: actions.collect::<Result<_, _>>()?,
             begun,
+            given: Vec::new(),
         }))
     };
     let own = Err(NotHanded::NotApart(URL.to_owned()));
@@ -1136,6 +1137,7 @@ fn the_daemon_alone_says_that_it_began_a_conversation() -> Outcome {
             conversation: "c-1".to_owned(),
             actions: vec![Action::review("developer", pull(URL).into())],
             begun,
+            given: Vec::new(),
         };
         Ok(Change::Holds(holds).line()?)
     };

@@ -552,6 +552,7 @@ fn an_authors_review_apart_has_a_form_of_its_own() {
             conversation,
             actions: vec![Action::review("developer", pull(URL).into())],
             begun: true,
+            given: Vec::new(),
         }));
     }
     let apart = desk.form_path("developer", &pull(URL));

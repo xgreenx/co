@@ -36,10 +36,13 @@ pub struct Holds {
     pub conversation: String,
     /// The actions. The content is kept by the first one, wherever it lies.
     pub actions: Vec<Action>,
-    /// Whether the daemon began the conversation, empty, for the action. A line of what a member took says nothing of what the
-    /// conversation held before.
+    /// Whether the daemon began the conversation, empty, for the action. A member's line never says it; one that names the same
+    /// actions as the line before leaves it standing.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub begun: bool,
+    /// Those of them that it is given now, though it may have known them before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub given: Vec<Action>,
 }
 
 /// Who tells which conversation runs a command.
@@ -47,6 +50,13 @@ pub trait TellsConversation {
     /// The conversation, as the processes above the command name it; one that a `/clear` began counts by the word of `roster`.
     /// None where nobody knows it.
     fn conversation(&self, roster: &Roster) -> Option<String>;
+}
+
+/// A conversation that is known by its name.
+impl TellsConversation for String {
+    fn conversation(&self, _: &Roster) -> Option<String> {
+        Some(self.clone())
+    }
 }
 
 /// A conversation that knows an action.
@@ -90,18 +100,24 @@ pub(crate) struct Holdings {
 }
 
 impl Holdings {
-    pub(crate) fn add(&mut self, holds: Holds) {
+    pub(crate) fn add(&mut self, mut holds: Holds) {
         self.lines += 1;
         if let Some(first) = holds.actions.first() {
             self.contents.insert(first.clone(), holds.actions.clone());
         }
         let before = self.known.remove(&holds.conversation);
         let before = before.filter(|one| one.holds.session == holds.session);
+        // A take of the same again puts nothing into it.
+        holds.begun |= before
+            .as_ref()
+            .is_some_and(|one| one.holds.begun && one.holds.actions == holds.actions);
         // What it knew before it knows since then.
         let before = before.map(|one| one.since).unwrap_or_default();
         let new = (holds.at, self.lines);
         let since = holds.actions.iter().map(|action| {
-            let since = before.get(action).copied().unwrap_or(new);
+            let known = before.get(action).copied();
+            let known = known.filter(|_| !holds.given.contains(action));
+            let since = known.unwrap_or(new);
             (action.clone(), since)
         });
         let known = Known {

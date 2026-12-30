@@ -121,6 +121,7 @@ pub use default_branch::{
 };
 pub use event::{
     ActGranted,
+    ActionSummed,
     Answer,
     Answered,
     Assigned,
