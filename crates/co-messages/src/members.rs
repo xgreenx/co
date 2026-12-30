@@ -573,8 +573,8 @@ pub(crate) trait Takes {
     /// The take of `row` that stands at the end of the log.
     fn last_take(&self, row: &str) -> Option<&Taken>;
 
-    /// Whether `session` had `row` until a word of the owner's cancelled it or gave it to somebody else.
-    fn is_taken_off(&self, row: &str, session: &str) -> bool;
+    /// Whether `session` had `row` until, at `since` or later, a word of the owner's cancelled it or gave it to somebody else.
+    fn is_taken_off(&self, row: &str, session: &str, since: At) -> bool;
 }
 
 impl Takes for [Arc<Event>] {
@@ -590,8 +590,11 @@ impl Takes for [Arc<Event>] {
         })
     }
 
-    fn is_taken_off(&self, row: &str, session: &str) -> bool {
-        let last = self.iter().enumerate().rev().find_map(|(i, event)| {
+    fn is_taken_off(&self, row: &str, session: &str, since: At) -> bool {
+        let row = Row::id_of(row);
+        let newest = self.iter().enumerate().rev();
+        let mut newest = newest.take_while(|(_, event)| event.at >= since);
+        let last = newest.find_map(|(i, event)| {
             let by_word = match &event.body {
                 Body::RowCancelled(cancelled) if Row::id_of(&cancelled.row) == row => {
                     cancelled.state.is_some()
@@ -859,13 +862,21 @@ impl KeptStaff {
         }
         // Behind the workers, who read alone at a row that they have now. Before the leads, who hear the owner's words by name.
         for (session, actions) in roster.in_chats() {
-            if let Some(action) = actions.first()
-                && let Act::Work(row) = &action.act
-                && !directory.leads_work(session)
-                && let Some(task) = open.iter().find(|task| task.id == row.task.as_str())
-                && task.events.is_taken_off(&row.row, session)
-            {
-                runners.leaves((*action).clone(), session);
+            // What was taken off before its newest action is of a piece that the chat went on from.
+            let Some(since) = roster.given_last(session) else {
+                continue;
+            };
+            if directory.leads_work(session) {
+                continue;
+            }
+            for action in actions {
+                if let Act::Work(row) = &action.act
+                    && let Some(task) =
+                        open.iter().find(|task| task.id == row.task.as_str())
+                    && task.events.is_taken_off(&row.row, session, since)
+                {
+                    runners.leaves(action.clone(), session);
+                }
             }
         }
         // A lead takes no message at a review, and reads what waited at a row before its take. No take of a lead's is written

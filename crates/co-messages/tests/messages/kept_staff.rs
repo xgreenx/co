@@ -667,11 +667,17 @@ impl Logs {
     }
 
     fn holds(&self, session: &str, conversation: &str, action: &str) {
+        self.holds_all(AT, session, conversation, &[action]);
+    }
+
+    /// `conversation` knows `actions` from `at` on, but for those that it knew before.
+    fn holds_all(&self, at: &str, session: &str, conversation: &str, actions: &[&str]) {
+        let actions = actions.iter().map(|one| one.parse().expect("an action"));
         let holds = Change::Holds(Holds {
-            at: AT.parse().expect("a moment"),
+            at: at.parse().expect("a moment"),
             session: session.to_owned(),
             conversation: conversation.to_owned(),
-            actions: vec![action.parse().expect("an action")],
+            actions: actions.collect(),
             begun: false,
             given: Vec::new(),
         });
@@ -815,6 +821,62 @@ fn a_cancelled_row_is_run_by_the_chat_that_is_still_on_it_and_a_given_one_by_its
     let logs = started();
     logs.plans(&[("Held", "free (developer)")]);
     assert_eq!(logs.runs(&[]), [], "no word of the owner's took it");
+}
+
+/// Breaks: look at the first row alone of a chat that took several, and it works on at the other one; or at each row that it ever
+/// had, and it reads at one that it went on from.
+#[test]
+fn a_chat_of_several_rows_is_still_on_each_that_the_owner_takes_off() {
+    let word: WordId = "W-0001".parse().expect("a word");
+    let till = "developer/work/T-0001/Till";
+    let started = || {
+        let logs = Logs::open();
+        logs.task("T-0001", "local_dev");
+        logs.hire("local_dev", "dev");
+        logs.hire("local_rev", "rev");
+        logs.plans(&[("Held", TAKEN), ("Till", TAKEN)]);
+        logs.take("T-0001", "Held", "o/held");
+        logs.take("T-0001", "Till", "o/held");
+        logs.began("local_dev", "one");
+        logs.holds_all(AT, "local_dev", "one", &[HELD, till]);
+        logs
+    };
+    let held = run_by(HELD, "local_dev");
+    let cancelled = RowCancelled {
+        row: "Till".to_owned(),
+        state: Some("open".to_owned()),
+        word,
+    };
+
+    let logs = started();
+    logs.by(OWNER_WORD, cancelled.into());
+    logs.plans(&[("Held", TAKEN)]);
+    assert_eq!(logs.runs(&[]), [held.clone(), run_by(till, "local_dev")]);
+    let fee = "developer/work/T-0001/Fee";
+    logs.holds_all(
+        "2027-01-01T00:00:00+00:00",
+        "local_dev",
+        "one",
+        &[HELD, till, fee],
+    );
+    assert_eq!(logs.runs(&[]), [held], "it went on from that one");
+
+    let logs = started();
+    let handed = Taken {
+        member: "local_rev".into(),
+        name: "rev".into(),
+        word: Some(word),
+        ..Logs::taken("Till", "o/held")
+    };
+    logs.by(OWNER_WORD, handed.into());
+    logs.plans(&[
+        ("Held", TAKEN),
+        ("Till", "rev (took; was free (developer))"),
+    ]);
+    let told = logs.kept().runs(Some(&[]), &set()).expect("who runs what");
+    let mut again = told.clone();
+    again.leaves(till.parse().expect("an action"), "local_dev");
+    assert_eq!(told, again, "the chat before is still on it");
 }
 
 /// Break: ask for a conversation that was given the row, and a member whose chat is never exchanged reads nothing there.
