@@ -412,7 +412,8 @@ fn a_parked_row_keeps_its_member_for_a_while() -> Outcome {
 }
 
 /// A row let go for an answer, taken again and given back keeps its first member no more, nor does one that another member
-/// let go for an answer since. Break: look past the last let-go, and dev-9 is refused row C in both.
+/// let go for an answer since. Break: look past the last let-go, and dev-9 stays with row A in both and is refused row C in
+/// the second.
 #[test]
 fn only_the_last_let_go_of_a_row_keeps_its_member() -> Outcome {
     let start: Timestamp = LATER.parse()?;
@@ -434,6 +435,8 @@ fn only_the_last_let_go_of_a_row_keeps_its_member() -> Outcome {
             },
             ..Wanted::from(row)
         };
+        let back = Leaving::back("Its door is another's.".to_owned(), None)?;
+        desk.co("dev-10").leave(desk.id(), "B", back)?;
         desk.go_to(start);
         desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
         desk.questions.0.replace(Some(vec![question(
@@ -452,6 +455,9 @@ fn only_the_last_let_go_of_a_row_keeps_its_member() -> Outcome {
             .0
             .replace(Some(vec![question("Q-0012", unanswered())?]));
         desk.go_to(start + Duration::from_secs(180));
+        let told = desk.co("dev-9").waits_end(&Roster::of(desk.store())?)?;
+        let stays = told.ends.iter().any(|(_, member)| member == "local_dev-9");
+        assert!(!stays, "after {then}: {:?}", told.ends);
         let took = desk.co("dev-9").take(desk.id(), alone("C"));
         let took = took.map(|took| took.row.id().to_owned());
         assert_eq!(
