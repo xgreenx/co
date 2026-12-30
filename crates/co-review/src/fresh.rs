@@ -1,6 +1,6 @@
 //! Members whose memory still holds work that is over: a piece that they left for the next one, or as many reviews as the
-//! company says; and team leads whose conversation grew too long. Each goes on in an empty
-//! conversation, and all but the leads write first how far they came with their rows.
+//! company says; and team leads whose conversation grew too long. Each goes on in an empty conversation, and all but the
+//! leads write first how far they came with their rows.
 
 use std::{
     collections::BTreeMap,

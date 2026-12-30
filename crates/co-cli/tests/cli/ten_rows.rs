@@ -3,10 +3,7 @@
 //! next, with nobody typing a state.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     fs,
     os::unix::fs::symlink,
     path::Path,
@@ -113,10 +110,8 @@ use co_store::{
     order::Subtask,
     raised::TellsQuestions as _,
     roster::{
-        Began,
         Change,
         FOLDER,
-        Rest,
         Roster,
     },
     store::StoreError,
@@ -133,10 +128,7 @@ use co_watch::{
     },
     rowfree::TakesBack as _,
 };
-use jiff::{
-    SignedDuration,
-    Timestamp,
-};
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     de::IgnoredAny,

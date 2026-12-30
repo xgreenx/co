@@ -41,8 +41,8 @@ struct Written {
     waits: Waits,
 }
 
-/// How long a call for a review waits for its readers, by `[waits]`; a time that the file
-/// leaves out is that of [`Waits::default`].
+/// How long a call for a review waits for its readers, by `[waits]`; a time that the file leaves out is that of
+/// [`Waits::default`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Waits {

@@ -30,6 +30,7 @@ use co_messages::messages::record::{
     Wake,
 };
 use co_review::{
+    self,
     at_work::{
         AtRest,
         SENT_BACK,
@@ -41,11 +42,6 @@ use co_review::{
         Turn,
     },
     member_now::MemberNow,
-    next_piece::{
-        Looking,
-        OnTheWay,
-        PieceAsk,
-    },
     plan::Freed,
     untaken::{
         self,
@@ -76,7 +72,6 @@ use co_watch::{
         Processes as _,
     },
 };
-use jiff::Timestamp;
 
 use super::{
     daemon::pressing::LiveLooks,
@@ -170,9 +165,8 @@ pub struct Idle<'m> {
 
 impl<'m> Idle<'m> {
     /// The members as they stand `now`, but for those with a row to work on that `machine` reads at work or
-    /// stopped. Those that `asked` have no such row, so
-    /// one of them hears with its session down too. Where the sessions do not read, each member with a
-    /// row to work on counts as at work.
+    /// stopped. Those that `asked` have no such row, so one of them hears with its session down too. Where the sessions do
+    /// not read, each member with a row to work on counts as at work.
     fn of(
         now: BTreeMap<String, MemberNow>,
         asked: BTreeSet<String>,

@@ -59,13 +59,10 @@ use co_core::{
         ask,
     },
 };
-use co_ledger::{
-    stages::{
-        self,
-        Stages,
-        StagesRoute,
-    },
-    times::Waits,
+use co_ledger::stages::{
+    self,
+    Stages,
+    StagesRoute,
 };
 use co_messages::{
     members::{

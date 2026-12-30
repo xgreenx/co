@@ -27,7 +27,6 @@ use co_core::{
     Verdict,
 };
 use co_fixtures::tasks::{
-    REPO,
     commit_id,
     linked,
     pull,
@@ -48,7 +47,6 @@ use co_review::{
         Due,
         FreshStart,
         OpenRow,
-        Over,
         Tells,
     },
     next_piece::PieceAsk::Ended,
