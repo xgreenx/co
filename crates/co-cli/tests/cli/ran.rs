@@ -57,9 +57,11 @@ impl Ran {
             .stderr(Stdio::piped());
         let mut child = piped.spawn().expect("co starts");
         let mut stdin = child.stdin.take().expect("its input");
-        stdin
-            .write_all(input.as_bytes())
-            .expect("the input is written");
+        match stdin.write_all(input.as_bytes()) {
+            // It ended before it read all, as one that refuses its words does. How it ended tells the rest.
+            Err(error) if error.kind() == ErrorKind::BrokenPipe => {}
+            written => written.expect("the input is written"),
+        }
         drop(stdin);
         child.wait_with_output().expect("co ends").into()
     }
@@ -73,4 +75,13 @@ impl From<Output> for Ran {
             err: String::from_utf8(ran.stderr).expect("text"),
         }
     }
+}
+
+/// Break: take it for a fault that a program ends before it read its input, and each test of a refusal with one fails now and
+/// then.
+#[test]
+fn a_run_that_reads_no_input_is_told_by_its_end() {
+    // More than a pipe holds.
+    let ran = Ran::given(&mut Command::new("false"), &"x".repeat(1 << 20));
+    assert_eq!(ran.code, Some(1));
 }

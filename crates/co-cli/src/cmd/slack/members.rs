@@ -239,7 +239,7 @@ impl Forgets {
         }
         for id in quoted {
             ctx.out.print(format!(
-                "the message from {id}, which brought it to the team, still quotes it\n"
+                "the message from {id} to the team may still quote it, or what was said after it\n"
             ))?;
         }
         Ok(ExitCode::SUCCESS)
@@ -318,7 +318,7 @@ pub struct ForgetRoute;
 impl Route for ForgetRoute {
     const NAME: &'static str = "slack.forget";
     type Ask = SlackLink;
-    /// The numbers under which the team's own messages still quote it.
+    /// The numbers under which the team's own messages may still quote it, or what was said after it.
     type Answer = Vec<ChatTaskId>;
 }
 

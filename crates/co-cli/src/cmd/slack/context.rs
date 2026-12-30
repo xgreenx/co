@@ -210,10 +210,14 @@ impl fmt::Display for Shown<'_> {
                 "where Slack shows it"
             }
             Seen::Forgotten => {
-                return write!(
+                write!(
                     f,
                     "\nWhat was said before {id} is let go: a message of that time was forgotten."
-                );
+                )?;
+                if self.context.before.is_empty() {
+                    return Ok(());
+                }
+                "in what is attached to it"
             }
             Seen::Unsaid | Seen::Thread => "in its thread",
             Seen::Place => {

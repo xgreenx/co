@@ -96,7 +96,8 @@ pub enum SlackCommand {
     #[command(name = "thread")]
     Threads(Threads),
     /// Delete a message's record and the application's answer to it: the manager. What was said before a later message goes
-    /// too, in each thread of the conversation that had begun by then, and for a day in new ones.
+    /// too: in its own thread where that is known, else in each of the conversation that had begun by then, and for a day in
+    /// new ones.
     #[command(name = "forget")]
     Forgets(Forgets),
 }

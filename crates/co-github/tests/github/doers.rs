@@ -13,6 +13,8 @@ use std::{
     },
     io::{
         self,
+        BufRead as _,
+        BufReader,
         ErrorKind,
     },
     num::NonZeroU32,
@@ -24,7 +26,10 @@ use std::{
         Path,
         PathBuf,
     },
-    process::Command,
+    process::{
+        Command,
+        Stdio,
+    },
     sync::Arc,
     time::{
         Duration,
@@ -112,6 +117,7 @@ struct Company {
     app: App,
     setup: ProgramSetup,
     now: &'static str,
+    waits: Duration,
 }
 
 impl Company {
@@ -130,6 +136,7 @@ impl Company {
             app: App(Ok("made-up")),
             setup: ProgramSetup::default(),
             now: START,
+            waits: Duration::ZERO,
         }
     }
 
@@ -156,6 +163,7 @@ impl Company {
                 times: 1,
                 apart: Duration::ZERO,
             },
+            waits: self.waits,
             clock: StoppedAt(self.now.parse().expect("a time")),
         }
     }
@@ -1294,12 +1302,26 @@ fn a_merge_other_than_the_one_started_is_not_done() {
         (OTHER, "main", "ada"),
         (HEAD, "release", "ada"),
         (HEAD, "main", "bea"),
+        (OTHER, "main", OWNER_LOGIN),
     ] {
         let script = ScriptedGh::new(&[pull(head, base, Some(by))]);
         let company = Company::new(script.gh());
         let seen = company.doers().seen(&merge(), &before("ada"), None);
         assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
     }
+}
+
+/// Break: take the owner's press of a merge that a program or the App was to do for somebody else's.
+#[test]
+fn a_merge_that_another_account_of_the_company_made_is_done() {
+    let script = ScriptedGh::new(&[pull(HEAD, "main", Some(OWNER_LOGIN))]);
+    let company = Company::new(script.gh());
+    let seen = company.doers().seen(&merge(), &before("ada"), None);
+    let done = Seen::Done {
+        link: Some(PR.into()),
+        by: Some(OWNER_LOGIN.to_owned()),
+    };
+    assert_eq!(seen, done);
 }
 
 /// Break: compare GitHub's branch with the one read a moment ago instead of the act's, and a pull request turned to
@@ -1386,13 +1408,68 @@ fn a_page_has_one_start_at_a_time() {
             .doers()
             .start(&merge(), &doer("owner"), &before(OWNER_LOGIN))
     };
+    // Another read may tell of a merge that still runs.
     let seen = start();
-    assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
+    assert!(
+        matches!(seen, Seen::Unknown { until: Some(_), .. }),
+        "{seen:?}"
+    );
+    let approves =
+        company
+            .doers()
+            .start(&approve(), &doer("owner"), &before(OWNER_LOGIN));
+    assert!(matches!(approves, Seen::NotDone { .. }), "{approves:?}");
     assert!(script.calls().is_empty());
     // A child that another test starts now holds a copy of the file for a moment: closing ours alone frees nothing.
     held.unlock().expect("it is free");
     let seen = start();
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
+}
+
+/// Another process holds the lock for a second, as a member's press does. Breaks: give up at once, and the daemon takes a merge
+/// for one that nobody started; go by GitHub's first answer, which may not show the merge yet; start it anew on what was
+/// judged before the wait; or tell a press that failed as done.
+#[test]
+fn a_merge_that_meets_another_press_of_it_reads_what_came_of_that() {
+    let merged = || pull(HEAD, "main", Some(OWNER_LOGIN));
+    for (stands, is_merged) in [
+        (vec![merged()], true),
+        (vec![open(), merged()], true),
+        (vec![mergeable("unknown"), merged()], true),
+        (vec![open()], false),
+    ] {
+        let script = ScriptedGh::new(&stands);
+        let company = Company {
+            waits: Duration::from_secs(60),
+            ..Company::new(script.gh())
+        };
+        let locks = company.home.path().join("locks");
+        fs::create_dir(&locks).expect("the locks' folder");
+        let holds = "$| = 1; open my $lock, '>', $ARGV[0] or die; flock $lock, 2 or die; print \"held\\n\"; sleep 1";
+        let mut other = Command::new("perl")
+            .args(["-e", holds])
+            .arg(locks.join("https---github-com-acme-site-pull-12"))
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("another press");
+        let mut told = String::new();
+        BufReader::new(other.stdout.take().expect("its output"))
+            .read_line(&mut told)
+            .expect("its line");
+        assert_eq!(told, "held\n");
+        let seen = company
+            .doers()
+            .start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
+        assert!(other.wait().expect("its end").success());
+        match is_merged {
+            true => assert!(matches!(seen, Seen::Done { .. }), "{seen:?}"),
+            false => assert!(
+                matches!(&seen, Seen::NotDone { why } if why.contains("did not merge it")),
+                "{seen:?}"
+            ),
+        }
+        assert_eq!(script.writes(), 0);
+    }
 }
 
 /// Any child holds a copy of the lock's file for a moment as it is started; here one holds it for good. Break: close the

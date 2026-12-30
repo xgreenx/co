@@ -598,9 +598,18 @@ fn nothing_is_mounted_over_a_folder() -> Outcome {
         "kept = [\"~/settings.json\", \"~/held\"]",
     );
     home.lock.lay(&toml::from_str::<Lock>(&table)?)?;
+    // HFS+, since the partition of an APFS image does not mount: its volume is on another disk, which attach also lists.
     for image in ["own.dmg", "disk.dmg"] {
         let made = Command::new("hdiutil")
-            .args(["create", "-quiet", "-srcfolder", "own", image])
+            .args([
+                "create",
+                "-quiet",
+                "-fs",
+                "HFS+",
+                "-srcfolder",
+                "own",
+                image,
+            ])
             .current_dir(&home.folder)
             .status()?;
         assert!(made.success(), "{image}");

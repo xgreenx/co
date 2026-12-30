@@ -40,7 +40,8 @@ pub struct TalkBefore {
 
 impl TalkBefore {
     /// Whether `other` was written in that stretch: since the thread began, or within [`DAY`] of a message that begins
-    /// one. A message of another thread, written meanwhile in the same conversation, counts too: its name tells no thread.
+    /// one. A message of another thread, written meanwhile in the same conversation, counts too: its name tells no thread,
+    /// which [`Threaded`] does.
     pub fn holds(&self, other: &ChatMessage) -> bool {
         let ChatMessage::Slack { conversation, time } = &self.message;
         let ChatMessage::Slack { time: thread, .. } = &self.thread;
@@ -53,6 +54,38 @@ impl TalkBefore {
             false => Timestamp::from(*thread),
         };
         there == conversation && written < time && Timestamp::from(*written) >= since
+    }
+}
+
+/// A message, and the thread it stands in where that is known.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Threaded {
+    /// The message.
+    #[serde(flatten)]
+    pub message: ChatMessage,
+    /// When the first message of its thread was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<SlackTime>,
+}
+
+impl From<ChatMessage> for Threaded {
+    fn from(message: ChatMessage) -> Threaded {
+        Threaded {
+            message,
+            thread: None,
+        }
+    }
+}
+
+impl Threaded {
+    /// Whether it may stand in `talk`: in the stretch that [`TalkBefore::holds`] tells and, where its thread is known, in
+    /// that one. A place outside a thread shows a reply too that was also sent to the conversation, so there the time
+    /// alone tells.
+    pub fn stood_in(&self, talk: &TalkBefore) -> bool {
+        let ChatMessage::Slack { time: thread, .. } = &talk.thread;
+        let is_there =
+            talk.thread == talk.message || self.thread.is_none_or(|own| own == *thread);
+        is_there && talk.holds(&self.message)
     }
 }
 
@@ -89,7 +122,7 @@ pub enum Seen {
     Place,
     /// Nowhere: Slack does not show it.
     Unread,
-    /// A message of that time was forgotten, and all of it with that one.
+    /// A message of that time was forgotten, and all of it with that one but what is attached to the message itself.
     Forgotten,
 }
 
@@ -205,12 +238,17 @@ impl ChatContext {
         self
     }
 
-    /// Lets go of all of it, since a message of that talk is forgotten; whether it held anything.
+    /// Lets go of what was said earlier, since a message of that talk is forgotten; whether it held anything of it. What
+    /// is attached to the message itself stays.
     pub fn forget(&mut self) -> bool {
-        let holds = !self.before.is_empty() || !self.after.is_empty();
+        let is_here = |said: &SaidBefore| said.by == Before::AttachedHere;
+        let holds = !self.before.iter().all(is_here) || !self.after.is_empty();
         if holds {
+            let mut before = mem::take(&mut self.before);
+            before.retain(is_here);
             *self = ChatContext {
                 seen: Seen::Forgotten,
+                before,
                 ..ChatContext::default()
             };
         }

@@ -316,7 +316,7 @@ pub struct DiskLooker {
     pub screens: Arc<dyn Screens>,
     /// The machine that Docker runs in; none where no settings describe one.
     pub docker: Option<Arc<dyn OwnersMachine>>,
-    /// What no member may delete, which no run without a press deletes either.
+    /// What no member may delete. A run by itself leaves it; the owner's press and the manager's command delete it.
     pub closes: Arc<dyn Closes>,
 }
 
