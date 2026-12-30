@@ -361,7 +361,14 @@ impl StopHook {
         {
             return Ok(None);
         }
-        let asked = unlisted.and_then(|unlisted| unlisted.asked(ctx, &daemon));
+        let due = input.due(&daemon);
+        let moves = due.as_ref().is_some_and(Due::moves);
+        if moves && input.stop_hook_active {
+            return Ok(None);
+        }
+        let asked = unlisted
+            .filter(|_| !moves)
+            .and_then(|unlisted| unlisted.asked(ctx, &daemon));
         if input.stop_hook_active {
             let parts: Vec<String> = asked
                 .into_iter()
@@ -371,7 +378,6 @@ impl StopHook {
         }
         let mut open =
             ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
-        let due = input.due(&daemon);
         if due.as_ref().is_some_and(Due::clears) {
             // The empty conversation reads them.
             open.retain(|item| !matches!(item, Item::Unread { .. }));
@@ -445,13 +451,17 @@ impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
     /// row, which comes first; then the news of the tasks it runs that the owner has not been told. A member that is
     /// `due` an empty conversation gets no piece: it is asked how far its rows are, once a turn. One at rest is asked
-    /// nothing.
+    /// nothing. One whose next piece goes on in another conversation is told of nothing else: it would begin that here.
     fn goes_on(
         &self,
         ctx: &Context<'_>,
         daemon: &impl Daemon,
         due: Option<&Due>,
     ) -> Vec<String> {
+        if let Some(due) = due.filter(|due| due.moves()) {
+            let summary = (!due.is_summed()).then(|| due.asks_summary());
+            return summary.into_iter().collect();
+        }
         let rest = ask::<RestRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: what the caller left with nobody was not read"))
             .ok()

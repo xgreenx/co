@@ -1,6 +1,14 @@
 //! The end of a turn: the next piece and the news it names. The hold on a compaction.
 
+use std::slice;
+
 use co_cli::cmd::hook::lines::Lines;
+use co_review::fresh::{
+    Over,
+    TookRow,
+    TookSeat,
+};
+use co_store::order::Subtask;
 
 use super::*;
 
@@ -126,6 +134,85 @@ fn a_turn_s_end_names_no_piece_once_nine_tenths_of_the_role_s_size_are_full() {
             "{role}"
         );
     }
+}
+
+/// Breaks: go on with a row, a piece or the news in a chat whose next piece goes on elsewhere, and it is worked on here; hold the
+/// turn over a message that the next conversation reads, or take it as read; or let it end without the summary that is due.
+#[test]
+fn a_turn_ends_where_the_next_piece_goes_on_in_another_conversation() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    let row = |row: &str| Subtask {
+        task: case.task.parse().expect("a task"),
+        row: row.to_owned(),
+    };
+    let took = TookRow {
+        row: row("B"),
+        at: Timestamp::UNIX_EPOCH.into(),
+        back: false,
+    };
+    let seat = TookSeat {
+        change: pull(URL).into(),
+        at: Timestamp::UNIX_EPOCH.into(),
+    };
+    let due = |over: Over, unsummed: Vec<Subtask>| Due {
+        over,
+        unsummed,
+        ..seat.clone().into()
+    };
+    let unread = Item::Unread {
+        id: "M-0012".parse::<MessageId>().expect("an id"),
+        from: member_name("manager"),
+        at: "2026-12-17T11:00:00+00:00".parse::<At>().expect("a moment"),
+        wake: Wake::Now,
+        quiet: false,
+        landed: None,
+    };
+    {
+        let mut queue = post.1.lock().expect("the queue");
+        queue.rest = Some(GivenRest {
+            member: "local_dev-9".to_owned(),
+            rows: BTreeSet::from([(case.task.clone(), "B".to_owned())]),
+            line: "Go on with it".to_owned(),
+        });
+        queue.news = Some(GivenNews {
+            member: "local_dev-9".to_owned(),
+            tasks: vec![case.task.clone()],
+            line: "News of the tasks you run".to_owned(),
+        });
+        queue.review = Some("A request waits for a review".to_owned());
+    }
+    let ends = |over: Over, unsummed: Vec<Subtask>, open: &[Item], kept_going: bool| {
+        let mut queue = post.1.lock().expect("the queue");
+        queue.due = Some(due(over, unsummed));
+        queue.open = open.to_vec();
+        drop(queue);
+        let input = format!(
+            r#"{{"hook_event_name": "Stop", "session_id": "claude-dev-9", "stop_hook_active": {kept_going}}}"#
+        );
+        let ran = case.co("dev-9", &["hook", "stop"], &input);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    };
+    for over in [Over::Took(took.clone()), Over::Seat(seat.clone())] {
+        for kept_going in [false, true] {
+            let said = ends(over.clone(), Vec::new(), &[], kept_going);
+            assert_eq!(said, "", "{over}, {kept_going}");
+        }
+        let said = ends(over, Vec::new(), slice::from_ref(&unread), false);
+        assert_eq!(said, "", "the next conversation reads it");
+        let left = post.1.lock().expect("the queue").open.len();
+        assert_eq!(left, 1, "it is unread still");
+    }
+    let said = ends(Over::Took(took.clone()), vec![row("A")], &[], false);
+    assert!(said.contains(" A --body-file -`"), "{said}");
+    assert!(!said.contains("Go on with it"), "{said}");
+    assert_eq!(
+        ends(Over::Took(took), vec![row("A")], &[], true),
+        "",
+        "once"
+    );
 }
 
 /// Break: read the role from the staff alone, and a manager whom only an open task names has the others' size.
