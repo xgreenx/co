@@ -21,6 +21,7 @@ use crate::cmd::{
         opening::{
             Reader,
             TakesReviews,
+            WithRules,
         },
         serves::Serves,
     },
@@ -64,15 +65,20 @@ impl Starting<'_> {
                 },
                 stirs,
             },
-            opens: Box::new(TakesReviews {
-                seats: self.common.seat_takes(),
-                runs: self.common.runs_told(),
-                reader: Reader {
-                    store: Arc::clone(&daemon.store),
-                    build: daemon.build.clone(),
-                    env: Env::current(),
+            opens: Box::new(WithRules {
+                store: Arc::clone(&daemon.store),
+                build: daemon.build.clone(),
+                home: daemon.home.clone(),
+                opens: TakesReviews {
+                    seats: self.common.seat_takes(),
+                    runs: self.common.runs_told(),
+                    reader: Reader {
+                        store: Arc::clone(&daemon.store),
+                        build: daemon.build.clone(),
+                        env: Env::current(),
+                    },
+                    seat: self.common.own_seat.clone(),
                 },
-                seat: self.common.own_seat.clone(),
             }),
             noted: NOTED.to_vec(),
             rung: next_heard.clone(),

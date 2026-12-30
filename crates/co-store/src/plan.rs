@@ -22,6 +22,7 @@ use std::{
     },
     fmt,
     iter,
+    path::Path,
     sync::{
         LazyLock,
         OnceLock,
@@ -418,6 +419,15 @@ impl Row {
             .find_iter(&files)
             .map(|m| m.as_str().to_owned())
             .collect()
+    }
+
+    /// Whether they are of Rust, as far as they tell: a source file, cargo's manifest or a folder of crates.
+    pub fn holds_rust(&self) -> bool {
+        self.paths().iter().map(Path::new).any(|path| {
+            path.extension().is_some_and(|kind| kind == "rs")
+                || path.ends_with("Cargo.toml")
+                || path.iter().any(|folder| folder == "crates")
+        })
     }
 
     /// Those paths, each with the name of the repository that stands before it in the cell; the only one of `repos`, those
