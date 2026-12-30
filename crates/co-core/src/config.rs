@@ -14,6 +14,7 @@ use std::{
         PathBuf,
     },
     slice,
+    str::FromStr,
     time::Duration,
 };
 use toml::de::Error as TomlError;
@@ -897,6 +898,27 @@ impl WholeSteps {
         match self {
             WholeSteps::UpTo(last) => step <= last,
             WholeSteps::All => true,
+        }
+    }
+}
+
+/// A text that names no steps.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{0:?} is no level of callers: it is 0 for their places alone, 1 for the direct callers whole, 2 and so on, or all"
+)]
+pub struct WholeStepsError(String);
+
+impl FromStr for WholeSteps {
+    type Err = WholeStepsError;
+
+    fn from_str(text: &str) -> Result<WholeSteps, WholeStepsError> {
+        match text {
+            "all" => Ok(WholeSteps::All),
+            _ => {
+                let last = text.parse().map_err(|_| WholeStepsError(text.to_owned()))?;
+                Ok(WholeSteps::UpTo(last))
+            }
         }
     }
 }

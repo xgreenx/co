@@ -82,7 +82,7 @@ fn a_part_is_of_a_size_that_its_session_shows_whole() {
 fn room(taken: usize) -> Room {
     Room {
         length: ReviewLength::default(),
-        callers: WholeSteps::All,
+        callers: Some(WholeSteps::All),
         taken,
     }
 }
@@ -656,7 +656,7 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
 /// Breaks: show a caller above the step of the settings whole, or the types that it names; tell no place of one; leave out the
 /// types of the last whole step since the callers above it have no code; or say that the length did it.
 #[test]
-fn callers_stand_whole_up_to_the_step_of_the_settings() -> Outcome {
+fn callers_stand_whole_up_to_the_level_that_is_set() -> Outcome {
     let at = Shop::of(&lines(100))?;
     let mut of = reached()?;
     of.steps.push(Upward {
@@ -686,7 +686,10 @@ fn callers_stand_whole_up_to_the_step_of_the_settings() -> Outcome {
         (WholeSteps::All, near, with_near, all.to_vec()),
     ];
     for (callers, near, types, above) in cases {
-        let room = Room { callers, ..room(0) };
+        let room = Room {
+            callers: Some(callers),
+            ..room(0)
+        };
         let beside = at.beside("", Some(&answer), room)?;
         assert_eq!(steps(&beside.callers), near, "{callers:?}");
         assert_eq!(steps(&beside.types), types, "{callers:?}");
@@ -698,21 +701,83 @@ fn callers_stand_whole_up_to_the_step_of_the_settings() -> Outcome {
         }
         let said = match callers {
             WholeSteps::UpTo(last) => {
-                told.contains(&format!("callers stand whole up to step {last},"))
+                told.contains(&format!("whole here up to step {last} by the level"))
             }
-            WholeSteps::All => !told.contains("By the settings"),
+            WholeSteps::All => !told.contains("by the level"),
         };
         assert!(said, "{told}");
+        assert!(!told.contains("`OfFar`"), "{told}");
+        let command = match callers {
+            WholeSteps::UpTo(0) => "`co code 'near' 'by_trait' 'far' 'top'`",
+            WholeSteps::UpTo(1) => "`co code 'far' 'top'`",
+            _ => "",
+        };
+        assert!(told.contains(command), "{told}");
         let first = beside.callers_here;
         assert_eq!(
-            first.contains(
-                "By the settings the code of 2 direct callers is left out. `co"
-            ),
+            first.contains("the code of 2 direct callers is left out"),
             !callers.takes(1),
             "{first}"
         );
         assert!(!first.contains("for the length"), "{first}");
         assert_eq!(first.contains("`called`"), callers.takes(1), "{first}");
+    }
+    Ok(())
+}
+
+/// Break: tell the places of further callers in the room that other lines share, and most are left out.
+#[test]
+fn no_caller_above_the_level_is_left_out() -> Outcome {
+    let at = Shop::of(&lines(100))?;
+    let mut of = reached()?;
+    let caller = |nth: usize| namer(&format!("caller_{nth}"), 71, &["near"]);
+    of.steps[1].callers = (0..3000).map(caller).collect();
+    let room = Room {
+        callers: Some(WholeSteps::UpTo(1)),
+        ..room(0)
+    };
+    let told = at.beside("", Some(&Answer::Reaches(of)), room)?;
+    let lines = told.lines.concat();
+    assert_eq!(lines.matches("- `caller_").count(), 3000);
+    assert_eq!(steps(&told.callers).len(), 6);
+    Ok(())
+}
+
+/// Breaks: print code around the change to who asked for the change alone; or name no command that prints it.
+#[test]
+fn a_change_can_stand_alone() -> Outcome {
+    let at = Shop::of(&lines(100))?;
+    let room = Room {
+        callers: None,
+        ..room(0)
+    };
+    let diff = "diff --git a/b.rs b/b.rs\n@@ -1 +1 @@\n-old\n+// a.rs\n";
+    let none = Answer::NoIndex {
+        head: at.head.clone(),
+        why: None,
+    };
+    let reaches = Answer::Reaches(reached()?);
+    for (answer, command) in [
+        (Some(&reaches), "`co code 'called' 'alone'`"),
+        (Some(&none), "`co code <name>`"),
+        (None, "`co code <name>`"),
+    ] {
+        let beside = at.beside(diff, answer, room)?;
+        let first = &beside.callers_here;
+        assert!(first.contains(command), "{first}");
+        let around = [
+            &beside.called,
+            &beside.callers,
+            &beside.types,
+            &beside.above,
+            &beside.lines,
+        ];
+        assert!(around.iter().all(|texts| texts.is_empty()), "{beside:?}");
+        assert!(beside.named.is_empty() && beside.left_out.is_empty());
+        let text = Reading::of("goal\n", diff, &beside, whole())
+            .parts()
+            .concat();
+        assert!(text.contains("goal") && text.contains("+// a.rs"), "{text}");
     }
     Ok(())
 }
@@ -939,6 +1004,11 @@ fn the_steps_that_stand_whole_are_set() -> Outcome {
     for value in ["-1", "\"some\"", "true"] {
         set(value)?;
         assert!(build.review_length().is_err(), "{value}");
+    }
+    assert_eq!("0".parse(), Ok(WholeSteps::UpTo(0)));
+    assert_eq!("all".parse(), Ok(WholeSteps::All));
+    for text in ["", "-1", "All"] {
+        assert!(text.parse::<WholeSteps>().is_err(), "{text}");
     }
     Ok(())
 }
