@@ -116,7 +116,7 @@ fn desk() -> Outcome<Desk> {
 
 /// The let-go of row A, waiting for Q-0012.
 fn leaving() -> Outcome<Leaving> {
-    Ok(Leaving::of(summary())?.waiting(&"Q-0012".parse()?))
+    Ok(Leaving::of(summary()).waiting(&"Q-0012".parse()?))
 }
 
 /// A row let go reads what its take replaced, and its task keeps how far the member came. Breaks: write the take's
@@ -296,8 +296,7 @@ fn a_let_go_that_holds_a_credential_is_refused() -> Outcome {
         *text(&mut far) = token();
         Leaving::of(far)
     });
-    for leaving in summaries.into_iter().chain([Leaving::back(token(), None)]) {
-        let leaving = leaving?;
+    for leaving in summaries.into_iter().chain([Leaving::back(token(), None)?]) {
         let mut co = desk.co("dev-9");
         let asked = co.may_leave(desk.id(), "A", &leaving).refused();
         assert_eq!(asked, HOLDS_TOKEN);
@@ -311,25 +310,22 @@ fn a_let_go_that_holds_a_credential_is_refused() -> Outcome {
     Ok(())
 }
 
-/// A summary with a part left out is refused, naming each. Break: accept a blank part, and nothing is refused.
+/// A let-go that says nothing keeps the summary that stands, and its member can write a newer one until somebody takes the row.
+/// Breaks: ask for the parts; blank the summary; or let nobody write of a row without a taker.
 #[test]
-fn a_summary_with_an_empty_part_is_refused() {
-    let blank = HowFar {
-        tried: " ".to_owned(),
-        changes: String::new(),
-        ..summary()
-    };
-    let refused = Leaving::of(blank)
-        .map(|_| ())
-        .map_err(|refusal| refusal.to_string());
-    assert_eq!(
-        refused,
-        Err(
-            "a row is let go with its summary, for the one who goes on with it; say --tried (what was tried and \
-             failed), --changes (what each answer changes)."
-                .to_owned()
-        )
-    );
+fn a_row_let_go_without_a_word_keeps_its_summary() -> Outcome {
+    let desk = desk()?;
+    desk.co("dev-9")
+        .sum_up(desk.id(), "A", "The reader is built.")?;
+    let silent = Leaving::of(HowFar::default()).waiting(&"Q-0012".parse()?);
+    let (task, _) = desk.co("dev-9").leave(desk.id(), "A", silent)?;
+    let text = |task: &Task| task.summaries.get("A").map(|one| one.text.clone());
+    assert_eq!(text(&task).as_deref(), Some("The reader is built."));
+    assert!(desk.co("dev-10").sum_up(desk.id(), "A", "mine").is_err());
+    desk.co("dev-9").sum_up(desk.id(), "A", "The writer too.")?;
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(text(&task).as_deref(), Some("The writer too."));
+    Ok(())
 }
 
 /// A row let go waits for its question: no member takes it while it is open, the free rows list it once answered, and
@@ -737,7 +733,7 @@ fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
     let let_go = || -> Outcome<Task> {
         Ok(desk
             .co("dev-9")
-            .leave(desk.id(), "A", Leaving::of(summary())?)?
+            .leave(desk.id(), "A", Leaving::of(summary()))?
             .0)
     };
     let task = let_go()?;
@@ -798,7 +794,7 @@ fn a_row_the_stop_holds_stays_in_the_request_it_shares() -> Outcome {
         let before = desk.file("plan.md");
         let left = desk
             .co("dev-9")
-            .leave(desk.id(), "A", Leaving::of(summary())?);
+            .leave(desk.id(), "A", Leaving::of(summary()));
         assert_eq!(left.is_ok(), goes, "but for {except}");
         assert_eq!(desk.file("plan.md") != before, goes);
         if let Err(why) = left {
@@ -856,7 +852,7 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     );
     git(&clone, &["checkout", "-q", "-b", "reader"]);
     fs::write(clone.join("a reader.rs"), "fn read() {}\n")?;
-    let changed = Leaving::of(summary())?
+    let changed = Leaving::of(summary())
         .from_clone(&clone, &System::default())
         .map(|_| ());
     let changed = changed.map_err(|refusal| refusal.to_string());
@@ -881,7 +877,7 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
             "the reader",
         ],
     );
-    let unpushed = Leaving::of(summary())?
+    let unpushed = Leaving::of(summary())
         .from_clone(&clone, &System::default())
         .map(|_| ());
     let unpushed = unpushed.map_err(|refusal| refusal.to_string());
@@ -896,7 +892,7 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     );
     git(&clone, &["push", "-q", "kept", "reader"]);
     git(&clone, &["checkout", "-q", "--detach"]);
-    let detached = Leaving::of(summary())?
+    let detached = Leaving::of(summary())
         .from_clone(&clone, &System::default())
         .map(|_| ());
     assert_eq!(
@@ -908,7 +904,7 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     );
     git(&clone, &["checkout", "-q", "reader"]);
     let not_origins = |clone: &Path| -> Outcome<Result<(), String>> {
-        let leaving = Leaving::of(summary())?.from_clone(clone, &System::default());
+        let leaving = Leaving::of(summary()).from_clone(clone, &System::default());
         Ok(leaving.map(|_| ()).map_err(|refusal| refusal.to_string()))
     };
     let refused = Err(format!(
@@ -967,7 +963,7 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
         &["update-ref", "refs/remotes/origin/reader", "HEAD"],
     );
     git(&clone, &["branch", "-q", "--unset-upstream"]);
-    let by_name = Leaving::of(summary())?.from_clone(&clone, &System::default())?;
+    let by_name = Leaving::of(summary()).from_clone(&clone, &System::default())?;
     let first = desk()?;
     let (task, _) = first.co("dev-9").leave(first.id(), "A", by_name)?;
     let named = |branch: &str| -> Outcome<PushRef> {
@@ -983,12 +979,12 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
         &clone,
         &["branch", "-q", "--set-upstream-to", "origin/work"],
     );
-    let pushed = Leaving::of(summary())?.from_clone(&clone, &System::default())?;
+    let pushed = Leaving::of(summary()).from_clone(&clone, &System::default())?;
     let desk = desk()?;
     let (task, _) = desk.co("dev-9").leave(desk.id(), "A", pushed)?;
     assert_eq!(left(&task), Some(named("work")?));
     let nowhere = tempfile::tempdir()?;
-    let none = Leaving::of(summary())?
+    let none = Leaving::of(summary())
         .from_clone(nowhere.path(), &System::default())
         .map(|_| ());
     assert_eq!(

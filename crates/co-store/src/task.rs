@@ -1731,6 +1731,16 @@ impl Task {
         last.unwrap_or(false)
     }
 
+    /// Whether the member `name` let `row` go until an answer comes, and nobody took it since: how far it is stands in that
+    /// member's conversation alone.
+    pub fn is_let_go_by(&self, row: &str, name: &str) -> bool {
+        let left = self.row_lefts.get(row);
+        !self.row_takes.contains_key(row)
+            && left.is_some_and(|left| {
+                left.back.is_none() && left.because.is_none() && left.name == name
+            })
+    }
+
     /// Whether the member `name` gave `row` back as the last who let it go.
     pub fn gave_back(&self, row: &str, name: &str) -> bool {
         let left = self.row_lefts.get(row);
