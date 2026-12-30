@@ -257,10 +257,15 @@ impl<'a> Piece<'a> {
                 lines.start,
                 lines.end.saturating_sub(1)
             ),
-            false => format!(
-                "\nNo room is left for `{name}` beside the others: `co code {file}:{}` prints it by itself.\n",
-                self.at.line
-            ),
+            false => {
+                // Whoever wrote the code chose the path, and a reader types this line.
+                let place = format!("{file}:{}", self.at.line);
+                let place =
+                    shlex::try_quote(&place).unwrap_or_else(|_| "<file>:<line>".into());
+                format!(
+                    "\nNo room is left for `{name}` beside the others: `co code {place}` prints it by itself.\n"
+                )
+            }
         }
     }
 

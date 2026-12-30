@@ -657,6 +657,20 @@ fn callers_without_room_stand_as_a_line() -> Outcome {
     assert!(both.contains("\n#### `caller"), "{both}");
     assert!(both.len() <= 30_000, "{} bytes", both.len());
 
+    // A path that would end the command and begin another stands in quotes.
+    let odd = "src/a; b.rs";
+    fs::write(world.clone.join(odd), &long)?;
+    let own = [
+        Of("long", "src/long.rs", [1, 1, 3], false, false, &[]),
+        Of("odd", odd, [1, 1, 3], false, false, &[]),
+    ];
+    world.keeps(&own)?;
+    let both = world.code(&["long", "odd"])?.stdout;
+    assert!(
+        both.contains("`co code 'src/a; b.rs:1'` prints it"),
+        "{both}"
+    );
+
     let many: Vec<Of<'_>> = (0..500)
         .map(|_| Of("called", "src/main.rs", [1, 1, 1], false, false, &[]))
         .collect();
