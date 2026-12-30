@@ -41,7 +41,6 @@ use co_messages::{
 use co_slack::{
     AskRoute,
     Asked,
-    Before,
     CancelRoute,
     Cancelled,
     Cancels,
@@ -63,6 +62,10 @@ use co_store::{
 };
 
 use super::{
+    context::{
+        Reads,
+        Shown,
+    },
     handed::{
         Cancel,
         Given,
@@ -341,15 +344,15 @@ impl ChatTasks {
             SlackPlace::Channel(channel) => format!("the channel {channel}"),
             SlackPlace::Direct => "a direct message".to_owned(),
         };
-        let before = said.before.iter().map(|remark| {
-            let by = match remark.by {
-                Before::Asker => &from,
-                Before::Application => "the application",
-            };
-            format!("\nBefore it, {by}:\n{}", remark.words)
-        });
-        let before: String = before.collect();
         let id = question.id;
+        let before = Shown {
+            id,
+            from: &from,
+            context: &said.context,
+            settings: &settings,
+            reads: Reads::Allowed,
+            most: Some(settings.limits.task_characters.get()),
+        };
         // How it is answered, and what no program reads the answer for.
         let frame = format!(
             "This is a question, no task. All it may lead to is `co slack say {id} --body-file -`, which answers it, or `co \
@@ -358,7 +361,7 @@ impl ChatTasks {
              live yet, nothing of keys or money, nothing that somebody else asked, and none of the owner's words."
         );
         let text = format!(
-            "{from}, {right}, asks a question in {place}, {id}:\n{}{before}{}\n{frame}",
+            "{from}, {right}, asks a question in {place}, {id}:\n{}{}{before}\n{frame}",
             said.words,
             self.listing(&said.files, &from)
         );
@@ -396,7 +399,9 @@ impl ChatTasks {
             .as_ref()
             .map(ChatWords::to_string)
             .unwrap_or_default();
-        let files = self.listing(&given.files, &from);
+        let settings = self.settings.now()?.value;
+        let before = Self::before(given, &from, &settings);
+        let files = format!("{}{before}", self.listing(&given.files, &from));
         let letters = match &given.answer {
             Handover::Added { id: Some(task) } => {
                 let text = format!(
@@ -434,6 +439,56 @@ impl ChatTasks {
         Ok(letters.map(|letter| letter.with(&given.files)).collect())
     }
 
+    /// What was said before `given`, which `from` wrote, as its message quotes it.
+    fn before<'s>(
+        given: &'s Given,
+        from: &'s str,
+        settings: &'s SlackSettings,
+    ) -> Shown<'s> {
+        Shown {
+            id: given.id,
+            from,
+            context: &given.context,
+            settings,
+            reads: Reads::Allowed,
+            most: Some(settings.limits.task_characters.get()),
+        }
+    }
+
+    /// What was said before the message `id`, all that is kept of it, for somebody who `reads` so.
+    pub fn thread(&self, id: ChatTaskId, reads: Reads) -> Result<String, Refusal> {
+        let handed = self.file.read()?;
+        let given = handed.given().iter().find(|given| given.id == id);
+        let asked = handed.asked().iter().find(|question| question.id == id);
+        let (person, context) = match (given, asked) {
+            (Some(given), _) => (&given.from, Some(&given.context)),
+            (None, Some(question)) => {
+                let said = question.said.as_ref();
+                (&question.by.person, said.map(|said| &said.context))
+            }
+            (None, None) => {
+                return Err(Refusal::new(format!("nobody wrote {id} in a chat.")))
+            }
+        };
+        let from = self.name(person)?;
+        let settings = self.settings.now()?.value;
+        let shown = context.map(|context| Shown {
+            id,
+            from: &from,
+            context,
+            settings: &settings,
+            reads,
+            most: None,
+        });
+        let text = shown.map_or_else(String::new, |shown| shown.to_string());
+        match text.trim_start() {
+            "" => Err(Refusal::new(format!(
+                "nothing is kept of what was said before {id}."
+            ))),
+            text => Ok(format!("{text}\n")),
+        }
+    }
+
     /// The message that brings the task `given` to the manager, with what was added to it so far and how it ends.
     fn of_task(&self, given: &Given, handed: &Handed) -> Result<Letter, Refusal> {
         let from = self.name(&given.from)?;
@@ -442,12 +497,18 @@ impl ChatTasks {
             || "(its words were forgotten)".to_owned(),
             ChatWords::to_string,
         );
-        let mut added = self.listing(&given.files, &from).to_string();
+        let settings = self.settings.now()?.value;
+        let mut added = format!(
+            "{}{}",
+            self.listing(&given.files, &from),
+            Self::before(given, &from, &settings)
+        );
         for more in handed.added_to(given) {
             if let Some(words) = &more.words {
                 let from = self.name(&more.from)?;
                 let files = self.listing(&more.files, &from);
-                added += &format!("\n{from} adds:\n{words}{files}");
+                let before = Self::before(more, &from, &settings);
+                added += &format!("\n{from} adds:\n{words}{files}{before}");
             }
         }
         let text = format!(

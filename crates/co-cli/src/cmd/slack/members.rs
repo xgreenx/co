@@ -51,6 +51,7 @@ use super::{
         Bounds,
         TeamAnswer,
     },
+    context::Reads,
     handed::{
         Forgotten,
         TeamEnd,
@@ -66,6 +67,9 @@ use crate::{
         Print as _,
     },
 };
+
+/// The role whose members read for the manager and act on nothing.
+const ASSISTANT: &str = "assistant";
 
 /// A task from the chat, by the store's id or by its number in the chat.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +142,13 @@ pub struct Drops {
     task: ChatTaskId,
 }
 
+/// `co slack thread`.
+#[derive(Debug, Args)]
+pub struct Threads {
+    /// The task or the question, `S-…`.
+    task: ChatTaskId,
+}
+
 /// `co slack forget`.
 #[derive(Debug, Args)]
 pub struct Forgets {
@@ -188,6 +199,15 @@ impl Drops {
         ask::<DropRoute>(ctx.company.daemon()?, &self.task, ANSWER)?;
         ctx.out
             .print(format!("dropped {}; its thread hears it\n", self.task))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl Threads {
+    /// Runs it.
+    pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+        let thread = ask::<ThreadRoute>(ctx.company.daemon()?, &self.task, ANSWER)?;
+        ctx.out.print(thread)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -267,6 +287,16 @@ impl Route for DropRoute {
     type Answer = ();
 }
 
+/// `slack.thread`: what was said before a task or a question.
+pub struct ThreadRoute;
+
+impl Route for ThreadRoute {
+    const NAME: &'static str = "slack.thread";
+    type Ask = ChatTaskId;
+    type Answer = String;
+    const WRITES: bool = false;
+}
+
 /// `slack.forget`: a message and its answer are to go.
 pub struct ForgetRoute;
 
@@ -297,6 +327,10 @@ impl Members {
                 Arc::clone(identify),
             )),
             Arc::new(Served::<DropRoute, _>::of(
+                self.clone(),
+                Arc::clone(identify),
+            )),
+            Arc::new(Served::<ThreadRoute, _>::of(
                 self.clone(),
                 Arc::clone(identify),
             )),
@@ -539,6 +573,22 @@ impl Answer<DropRoute> for Members {
             return Ok(());
         }
         self.end_task(id, TeamEnd::Dropped)
+    }
+}
+
+impl Answer<ThreadRoute> for Members {
+    /// An assistant acts for nobody, so it alone reads what the settings keep from the manager.
+    fn answer(&self, asking: &Asking, id: ChatTaskId) -> Result<String, Refusal> {
+        let reach = self.tasks.now.staff.reach()?;
+        let member = asking.member.as_str();
+        let mut roles = reach.directory.held_by(member);
+        let reads = match roles.any(|role| role == ASSISTANT)
+            && !reach.directory.is_manager(member)
+        {
+            true => Reads::All,
+            false => Reads::Allowed,
+        };
+        self.tasks.thread(id, reads)
     }
 }
 

@@ -84,6 +84,11 @@ impl fmt::Display for FilePath<'_> {
 }
 
 impl SlackFile {
+    /// Its name, as a line shows it.
+    pub(crate) fn name(&self) -> FileName {
+        FileName::from(self.name.clone().unwrap_or_default())
+    }
+
     /// What Slack takes it for.
     pub(crate) fn seems(&self) -> FileKind {
         let kinds = [
@@ -150,7 +155,6 @@ impl Slack {
         let mut left = Allowance::default();
         let given = own.chain(before).take(NAMED).zip(1..);
         let given = given.map(|((is_theirs, earlier, file), number)| {
-            let name = file.name.clone().unwrap_or_default();
             let content = self
                 .load(file, &mut left, number)
                 .map_or_else(FileContent::Left, |bytes| {
@@ -158,7 +162,7 @@ impl Slack {
                 });
             let given = GivenFile {
                 number,
-                name: FileName::from(name),
+                name: file.name(),
                 earlier,
                 content,
             };

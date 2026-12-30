@@ -225,7 +225,7 @@ fn a_file_from_before_a_question_goes_with_a_message_of_its_thread() -> Outcome 
     let office = Office::open()?;
     let mut ask = question(BEN, 3, "Why is it stuck?")?;
     ask.thread = message(1);
-    ask.after = vec![message(1), message(2)];
+    ask.context.after = vec![message(1), message(2)];
     let earlier = GivenFile {
         earlier: true,
         ..file(2, OTHER)
@@ -292,7 +292,7 @@ fn after_a_month_the_words_go_and_the_files_stay() -> Outcome {
     office.opens(&message(1))?;
     let mut asked = question(BEN, 3, "Why is it stuck?")?;
     asked.thread = message(2);
-    asked.after = vec![message(2)];
+    asked.context.after = vec![message(2)];
     let earlier = GivenFile {
         earlier: true,
         ..file(1, OTHER)
