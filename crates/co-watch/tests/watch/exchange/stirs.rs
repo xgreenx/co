@@ -6,10 +6,7 @@ use co_core::{
 };
 use co_watch::{
     conversations::stirs::Stirs,
-    duty::{
-        News,
-        news::Bell,
-    },
+    duty::News,
 };
 
 use super::*;
