@@ -13,7 +13,10 @@ use std::{
     rc::Rc,
 };
 
-use co_core::Replace as _;
+use co_core::{
+    Replace as _,
+    Repo,
+};
 use co_sys::OwnFolder as _;
 use serde::{
     Deserialize,
@@ -41,6 +44,8 @@ use super::{
 pub struct CodeLook {
     /// The mark of the whole answer: who had that has read all of it.
     pub mark: String,
+    /// The repository of the code: another one may have files at the same paths.
+    pub repo: Repo,
     /// The files that it printed from, each as it stood then.
     texts: BTreeMap<String, String>,
     /// The lines that it printed itself, and the functions and types that its reader had whole with them.
@@ -48,12 +53,12 @@ pub struct CodeLook {
 }
 
 impl CodeLook {
-    /// How the names of their files begin, among those of the looks at requests.
-    pub const FILE: &str = "code-";
+    /// How the names of their files end, beside those of the looks at requests.
+    pub const FILE: &str = "code";
 
-    /// That of the answer `printed`, which told `known` of `texts`.
+    /// That of the answer `printed`, which told `known` of `texts` of `repo`.
     pub(crate) fn of(
-        printed: &str,
+        (repo, printed): (&Repo, &str),
         texts: &BTreeMap<String, String>,
         known: Known,
     ) -> CodeLook {
@@ -62,6 +67,7 @@ impl CodeLook {
             .filter(|(file, _)| known.pieces.iter().any(|piece| piece.file == **file));
         CodeLook {
             mark: mark(printed),
+            repo: repo.clone(),
             texts: texts
                 .map(|(file, text)| (file.clone(), text.clone()))
                 .collect(),
@@ -72,7 +78,7 @@ impl CodeLook {
     /// Writes it to a file of its own in `folder`: calls run side by side.
     pub fn write(&self, folder: &Path) -> io::Result<()> {
         folder.make_own()?;
-        let path = folder.join(format!("{}{}.json", CodeLook::FILE, self.mark));
+        let path = folder.join(format!("{}.{}", self.mark, CodeLook::FILE));
         path.replace_with(&serde_json::to_vec(self).map_err(io::Error::other)?)
     }
 
@@ -188,10 +194,6 @@ impl CodeAbove {
         let now = (now.as_str(), text);
         let changed = |read: &ReadFile| self.changes((&read.mark, &read.text), now);
         let stands: Vec<Rc<Vec<Chunk>>> = read.iter().map(changed).collect();
-        let mut held = BTreeSet::new();
-        for (read, changes) in read.iter().zip(&stands) {
-            held.extend(read.lines.carried(changes));
-        }
         // The last look at all of it says what went. Who read it in pieces has it only where none of them changed.
         let mut each = read.iter().zip(&stands).enumerate();
         let whole = each.find_map(|(nth, (read, changes))| {
@@ -202,7 +204,13 @@ impl CodeAbove {
             Some((nth, read.pieces.iter().find(holds)?))
         });
         let nothing = Rc::new(Vec::new());
-        let (had, changes) = match whole {
+        let carried =
+            |read: &[ReadFile], changes: &[Rc<Vec<Chunk>>]| -> BTreeSet<usize> {
+                let each = read.iter().zip(changes);
+                each.flat_map(|(read, changes)| read.lines.carried(changes))
+                    .collect()
+            };
+        let (held, had, changes) = match whole {
             Some((last, piece)) => {
                 let (one, older) = (&read[last], &read[last + 1..]);
                 let mut had = one.lines.0.clone();
@@ -211,11 +219,15 @@ impl CodeAbove {
                     let changes = self.changes((&before.mark, &before.text), then);
                     had.extend(before.lines.carried(&changes));
                 }
+                // An older look counts by what this one left of it: it told of what went, which may be back.
+                let mut held = carried(&read[..last], &stands[..last]);
+                held.extend(had.iter().filter_map(|line| stands[last].moved(*line)));
                 // What went beside it was of another one.
                 had.retain(|line| piece.contains(line));
-                (had, &stands[last])
+                (held, had, &stands[last])
             }
             None => {
+                let held = carried(read, &stands);
                 let touches = |changes: &Rc<Vec<Chunk>>| {
                     let mut chunks = changes.iter();
                     chunks.any(|one| {
@@ -227,7 +239,7 @@ impl CodeAbove {
                 {
                     return News::Unread;
                 }
-                (BTreeSet::new(), &nothing)
+                (held, BTreeSet::new(), &nothing)
             }
         };
         let mut told = Told::default();
@@ -251,6 +263,10 @@ impl CodeAbove {
                 let came = changes.iter().any(|one| one.new.contains(&number));
                 told.stands(number, if came { '+' } else { ' ' }, line);
             }
+        }
+        let mut ends = changes.iter().filter(|one| one.new.is_empty());
+        if ends.any(|one| one.new.start == lines.end) {
+            goes(&mut told, lines.end, false);
         }
         News::Since(told.done())
     }

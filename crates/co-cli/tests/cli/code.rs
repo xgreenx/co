@@ -373,6 +373,63 @@ fn looks_at_two_texts_of_a_file_count_together() -> Outcome {
     Ok(())
 }
 
+/// Break: count a line that an older look held, though a later one told that it went, and its return is told by nobody.
+#[test]
+fn an_edit_that_is_taken_back_is_told_as_it_came() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let main = world.clone.join("src/main.rs");
+    asks.reads(&["stop"])?;
+    fs::write(&main, MAIN.replace("let kept = Kept;", "let held = Kept;"))?;
+    asks.reads(&["stop"])?;
+    fs::write(&main, MAIN)?;
+    let back = asks.reads(&["stop"])?;
+    let news = "     7 -    let held = Kept;\n     7 +    let kept = Kept;\n";
+    assert!(back.contains(news), "{back}");
+    let same = asks.reads(&["stop"])?;
+    assert!(
+        same.contains("`stop` src/main.rs:6: still the same"),
+        "{same}"
+    );
+    Ok(())
+}
+
+/// Break: tell only what went from before a line that stands, and a function without its last line reads as the same.
+#[test]
+fn a_last_line_that_went_is_told() -> Outcome {
+    let chain = "let all = every\n    .first()\n    .second()\n";
+    let world = World::with(chain)?;
+    world.keeps(&[Of("all", "src/main.rs", [1, 1, 3], false, false, &[])])?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["all"])?;
+    let cut = chain.replace("    .second()\n", "");
+    fs::write(world.clone.join("src/main.rs"), cut)?;
+    let all = asks.reads(&["all"])?;
+    assert!(all.contains("     3 -    .second()\n"), "{all}");
+    Ok(())
+}
+
+/// Break: know code by its path alone, and a file of another repository is told as a change of the first one's.
+#[test]
+fn code_of_another_repository_is_no_change_of_what_was_read() -> Outcome {
+    let world = World::new()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["stop"])?;
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let indexes = Home::at(world.folder.path())
+        .state_dir(&id)
+        .join("indexes/acme");
+    fs::rename(indexes.join("station"), indexes.join("depot"))?;
+    let depot = "https://github.com/acme/depot.git";
+    world.clone.run(&["remote", "set-url", "origin", depot]);
+    let stop = asks.reads(&["stop"])?;
+    assert!(stop.contains(STOP), "{stop}");
+    Ok(())
+}
+
 /// Breaks: look at what `co code` printed alone, and a function that a review holds is printed again; or refuse, or leave code out,
 /// where the transcript does not read.
 #[test]
@@ -389,7 +446,7 @@ fn code_of_a_review_that_stands_above_is_only_named() -> Outcome {
             "pieces":[{{"file":"src/main.rs","name":"stop","lines":{{"start":6,"end":9}},"in_view":true}}],"told":[],"placed":{{}},"changed":[]}},
             "parts":[["read"]]}}}}"#
     );
-    fs::write(looks.join("acme-station-1.json"), look)?;
+    fs::write(looks.join("code-acme-station-1.json"), look)?;
     let before = asks.told(&["stop"])?;
     assert!(before.contains(STOP), "{before}");
     let seen = home.cache("co/seen");

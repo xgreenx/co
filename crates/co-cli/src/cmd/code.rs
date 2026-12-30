@@ -25,6 +25,7 @@ use co_core::{
     GitDir,
     IfThere as _,
     Refusal,
+    Repo,
     Sha,
     ShortSha as _,
     SteadyGit,
@@ -131,10 +132,10 @@ impl Reader {
         }))
     }
 
-    /// What it has of `files`: the repository `lent` holds the commits of the reviews.
+    /// What it has of `files` of `repo`: the repository `lent` holds the commits of the reviews.
     fn above<'g>(
         &self,
-        files: &BTreeSet<&str>,
+        (repo, files): (&Repo, &BTreeSet<&str>),
         lent: impl FnOnce() -> Result<LentRepo<'g>, LentError>,
     ) -> Result<CodeAbove, Refusal> {
         let mut looks = Vec::new();
@@ -146,9 +147,9 @@ impl Reader {
             let Some(since) = since.if_there().map_err(Refusal::of)? else {
                 continue;
             };
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if name.starts_with(CodeLook::FILE) {
+            if path.extension().is_some_and(|end| end == CodeLook::FILE) {
                 match CodeLook::read(&path) {
+                    Ok(look) if look.repo != *repo => {}
                     Ok(look) => {
                         let parts = vec![BTreeSet::from([look.mark.clone()])];
                         looks.push((parts, (since, Had::Code(look))));
@@ -213,6 +214,7 @@ impl Reader {
 /// The code of a clone with the index that tells who calls whom in it.
 pub(crate) struct Indexed {
     folder: PathBuf,
+    repo: Repo,
     /// The daemon's copy of its repository, which holds the commits of reviews; none where it keeps none.
     copy: Option<PathBuf>,
     index: Index,
@@ -266,6 +268,7 @@ impl Indexed {
         let copy = StateCopies::of(company.state_dir()?).read_by(&here.repo);
         Ok(Some(Indexed {
             folder: here.clone,
+            repo: here.repo,
             copy,
             index,
             differ,
@@ -367,7 +370,7 @@ impl Indexed {
         let runner = SteadyGit::default();
         let above = match reader {
             Some(reader) => reader
-                .above(&code.files().collect(), || {
+                .above((&self.repo, &code.files().collect()), || {
                     let (lent, _) =
                         LentRepo::empty(&runner, GIT)?.borrows_of(&self.folder)?;
                     match &self.copy {
@@ -386,7 +389,7 @@ impl Indexed {
             told += SPARED;
         }
         told += &of_items.text;
-        let look = (!items.is_empty()).then(|| of_items.look(&told, &code));
+        let look = (!items.is_empty()).then(|| of_items.look((&self.repo, &told), &code));
         Ok(Told {
             text: told,
             is_found,

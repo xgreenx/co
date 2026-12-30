@@ -19,6 +19,7 @@ use co_callers::{
 use co_core::{
     IfThere as _,
     Refusal,
+    Repo,
     WholeSteps,
 };
 
@@ -62,9 +63,9 @@ pub struct ToldCode {
 }
 
 impl ToldCode {
-    /// What its reader has of the code of `by_name`, once they read all of the answer `printed`.
-    pub fn look(self, printed: &str, by_name: &ByName<'_>) -> CodeLook {
-        CodeLook::of(printed, &by_name.texts, self.known)
+    /// What its reader has of the code of `by_name`, which is of `repo`, once they read all of the answer `printed`.
+    pub fn look(self, (repo, printed): (&Repo, &str), by_name: &ByName<'_>) -> CodeLook {
+        CodeLook::of((repo, printed), &by_name.texts, self.known)
     }
 }
 
