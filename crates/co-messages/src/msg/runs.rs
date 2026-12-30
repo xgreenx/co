@@ -19,9 +19,12 @@ use co_core::{
     Whole as _,
     daemon::Route,
 };
-use co_store::action::{
-    Endings,
-    NamedAction,
+use co_store::{
+    action::{
+        Endings,
+        NamedAction,
+    },
+    settings::Settings,
 };
 
 use crate::{
@@ -68,6 +71,8 @@ pub struct Runs {
     pub staff: Arc<KeptStaff>,
     /// The reviews' seats.
     pub seats: Arc<dyn Sitting>,
+    /// Whose chats change their conversation.
+    pub settings: Settings,
     /// Held from a reading until the mailroom has it, so that of two the later one stays.
     pub turn: Arc<Mutex<()>>,
 }
@@ -104,7 +109,7 @@ impl Runs {
             .map_err(|error| Refusal::new(format!("{}: {error}", file.display())))?
             .map_or(0, |log| log.len());
         let seats = self.seats.sits();
-        let runners = self.staff.runs(seats.as_deref())?;
+        let runners = self.staff.runs(seats.as_deref(), &self.settings.now())?;
         Ok((runners, seats.map(|_| LogEnd { file, end })))
     }
 

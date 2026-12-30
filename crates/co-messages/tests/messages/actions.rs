@@ -42,8 +42,10 @@ use co_messages::{
         },
         record::{
             MessageId,
+            Record,
             Sent,
             Settling,
+            Taken,
             Teller,
             Until,
             Wake,
@@ -1261,6 +1263,37 @@ fn the_ask_of_who_took_a_review_is_found_and_taken_back_wherever_its_reader_work
     assert_eq!(called(OTHER), None);
     desk.sends().take_back(text).expect("the end");
     assert_eq!(called(ME), None);
+}
+
+/// Break: send the word of a parked ask that came back to a lead, who has it in no queue, and its member sleeps on.
+#[test]
+fn a_parked_ask_that_names_no_row_comes_back_to_its_member() {
+    for (text, to) in [("Which day is it?", ME), ("Which day is T-0001/Menu?", ROW)] {
+        let desk = desk();
+        let first = desk.says(LEAD, "me", words(), "Is it so?");
+        let first = first.expect("an ask").id;
+        let parked = desk.says(LEAD, "me", words(), text).expect("an ask").id;
+        let park = Resolve::Park {
+            item: parked,
+            until: Until::Answer(first),
+            reason: "It waits.".to_owned(),
+        };
+        desk.resolve(ME, park).expect("a park");
+        desk.has_a_worker(true);
+        let answered = Taken {
+            id: first,
+            by: LEAD.to_owned(),
+            to: LEAD.to_owned(),
+            at: "2099-01-01T00:00:00+00:00".parse().expect("a moment"),
+            acts: Vec::new(),
+            missed: Vec::new(),
+        };
+        let ends = |_: &Mailroom| Ok::<_, Refusal>((vec![Record::Taken(answered)], ()));
+        desk.room.append(ends, |_, ()| ()).expect("the end");
+        let back = desk.room.logged(parked.next());
+        assert!(back.text.contains("Back in your queue"), "{}", back.text);
+        assert_eq!(back.to, [to], "{text}");
+    }
 }
 
 /// Breaks: leave them with the member; move one twice; bring one that was read as a new one; or move one that names two

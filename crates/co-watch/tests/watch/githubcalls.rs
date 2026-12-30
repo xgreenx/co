@@ -250,7 +250,7 @@ fn a_day_older_than_a_week_goes() {
 
 /// Break: tell at each pass; tell of a limit that begins anew before it is used up; or tell after one minute.
 #[test]
-fn a_developer_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
+fn a_lead_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
     // 300 a minute: 6000 are used up at the 20th minute, long before the 60th.
     let answers = (2..=6).map(|minute| spent(minute * 300));
     let mut lab = Lab::new(

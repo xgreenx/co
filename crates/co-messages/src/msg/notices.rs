@@ -761,6 +761,12 @@ impl WatcherSends {
         })
     }
 
+    /// Whether a word for a worker can't go out yet: there is one, and it is not known who works on what.
+    pub fn waits_for_runners(&self) -> Result<bool, NoticeError> {
+        Ok(!self.room.read(Mailroom::knows_runners)
+            && !self.staff.exchanged(&self.settings.now())?.is_empty())
+    }
+
     /// Whether one of `to` is a worker whose chat changes its conversation: a word by its name is read at whatever that runs then.
     fn reaches_worker(&self, to: &[String]) -> Result<bool, NoticeError> {
         let directory = self.staff.reach()?.directory;

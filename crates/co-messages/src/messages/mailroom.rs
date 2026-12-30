@@ -898,7 +898,11 @@ impl Mailroom {
                     Some(row) => BTreeSet::from([row.clone().into()]),
                     None => Named::in_text(&ask.text),
                 });
-                self.placed(notice, &named.unwrap_or_default(), None)
+                // It is back in the queue of that member, whom no lead can answer for.
+                match self.piece_on(address, &named.unwrap_or_default(), &[]) {
+                    Some(piece) => notice.at_piece(&piece),
+                    None => notice,
+                }
             });
         notices
             .zip(ids)

@@ -342,6 +342,10 @@ pub trait Duty: Send + 'static {
     /// The shortest wait for [`Duty::next`]: a moment that is past already brings no pass upon pass.
     const PAUSE: Duration = Duration::from_secs(1);
 
+    /// Whether a pass writes down by itself, beside its record, what it has to say: a later one would not say it again. So none
+    /// runs while a word for a worker can't go out.
+    const NOTES_ITSELF: bool = false;
+
     /// What the duty keeps between passes; a duty with no record yet starts from its default.
     type Told: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send;
 
@@ -638,8 +642,8 @@ pub enum Passed {
     Held,
     /// The pass ran and these messages went out at this turn, in order; its record is saved.
     Told(Vec<MessageId>),
-    /// The pass has something to say, and the company has hired nobody yet, or it is not known yet who works on what: the record
-    /// stands, so a later turn says it.
+    /// The company has hired nobody yet, or it is not known yet who works on what: the record stands, so a later turn says what
+    /// there is to say.
     Unheard,
     /// The pass, a post, the roster or the record failed, as the daemon's log says; what it told stands as it was.
     Failed,
@@ -778,6 +782,9 @@ impl Duties {
         let now = self.clock.now();
         if self.store.roster()?.full_hold().is_some() {
             return Ok(Passed::Held);
+        }
+        if D::NOTES_ITSELF && self.sends.waits_for_runners()? {
+            return Ok(Passed::Unheard);
         }
         let mut record = self.records.open::<D>().map_err(TurnError::Record)?;
         let mut told = record.kept.told.clone();

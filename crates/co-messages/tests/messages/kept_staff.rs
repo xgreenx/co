@@ -38,6 +38,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     Resolved,
+    StaffLimits,
     StepTaken,
     TakeSaid,
     Taken,
@@ -47,6 +48,7 @@ use co_core::{
 };
 use co_fixtures::{
     assert_alike,
+    settings::settings,
     staff::{
         fired,
         hired,
@@ -73,6 +75,7 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
         room::Room,
     },
@@ -695,7 +698,9 @@ impl Logs {
 
     /// Whose chat runs what beside `seats`, each action as its key.
     fn runs(&self, seats: &[Sits]) -> Vec<(String, String)> {
-        let runs = self.kept().runs(Some(seats));
+        let runs = self
+            .kept()
+            .runs(Some(seats), &settings(StaffLimits::default()).now());
         let runs = runs.unwrap_or_else(|e| panic!("{e}"));
         let texts = runs
             .all()
@@ -778,6 +783,19 @@ fn a_member_in_another_program_runs_the_row_that_it_took() {
         logs.runs(&[]),
         [run_by("developer/work/T-0001/Held", "local_dev")]
     );
+}
+
+/// Break: count each member whose conversation the staff log names, and one whose chat nobody exchanges hears of its own work through
+/// a lead.
+#[test]
+fn a_member_whose_chat_keeps_its_conversation_is_no_worker() {
+    let logs = Logs::open();
+    logs.hire("local_dev", "dev");
+    logs.began("local_dev", "one");
+    let runners = logs
+        .kept()
+        .runs(Some(&[]), &settings(StaffLimits::default()).now());
+    assert_eq!(runners.expect("who runs what"), Runners::default());
 }
 
 /// Breaks: go by a line that a member writes of its own chat; have a chat that went on to other work read what is asked there;
@@ -880,6 +898,7 @@ fn a_room_opens_knowing_who_runs_what() {
         room: Arc::clone(&room),
         staff: Arc::new(logs.kept()),
         seats: Arc::new(NoSeats),
+        settings: settings(StaffLimits::default()),
         turn: Arc::default(),
     }
     .open(mailroom);
@@ -929,7 +948,10 @@ fn a_review_without_a_seat_stays_with_who_gave_its_last_verdict() {
     assert_eq!(logs.runs(&[seat(SEVENTH, None)]), []);
     let taken = logs.runs(&[seat(SEVENTH, Some("local_dev"))]);
     assert_eq!(taken, [run_by(REVIEW, "local_dev")]);
-    let unseen = logs.kept().runs(None).unwrap_or_else(|e| panic!("{e}"));
+    let unseen = logs
+        .kept()
+        .runs(None, &settings(StaffLimits::default()).now())
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(unseen.all().count(), 0, "a seat may be open");
 
     logs.began("local_rev", "one");
@@ -1072,7 +1094,10 @@ fn a_request_is_of_the_first_row_that_it_was_linked_for() {
     };
     logs.by("local_dev", linked.into());
     let of = || {
-        let runners = logs.kept().runs(Some(&[])).expect("who runs what");
+        let runners = logs
+            .kept()
+            .runs(Some(&[]), &settings(StaffLimits::default()).now())
+            .expect("who runs what");
         runners.work_of(&pr.clone().into()).map(ToString::to_string)
     };
     assert_eq!(of(), None, "its row is not known");

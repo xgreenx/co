@@ -646,6 +646,29 @@ fn a_refused_change_waits_in_line_until_its_branch_moves() {
     assert_eq!(crowding.in_line(), Vec::<String>::new());
 }
 
+/// Break: look at the line while no word for a worker can go out, and the place is given without a word to its author.
+#[test]
+fn a_place_is_given_once_its_author_can_hear_of_it() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let refused = crowding
+        .judge
+        .refused_at(None, &["c.rs"], MENDS, tip("oven", "a"));
+    refused.expect("both places are taken");
+    crowding.has(vec![open(5, "a.rs")]);
+    let duties = crowding.desk.exchanging(&["local_developer"]);
+    assert_eq!(duties.turn(&mut crowding.duty), Passed::Unheard);
+    crowding.desk.works(&[], &[]);
+    let Passed::Told(ids) = duties.turn(&mut crowding.duty) else {
+        panic!("the turn did not run")
+    };
+    let texts = ids.into_iter().map(|id| crowding.desk.room.logged(id).text);
+    let texts: Vec<String> = texts.collect();
+    assert!(
+        texts.len() == 1 && texts[0].contains("is free for the branch `oven`"),
+        "{texts:?}"
+    );
+}
+
 /// Breaks: let it in where all places are taken; name one to join; or leave it out of the line, so that nobody tells its
 /// author of a free place.
 #[test]

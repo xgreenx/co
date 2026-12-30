@@ -1,10 +1,7 @@
 //! An ask for a review or to a role that moves, unbegun, from the member that holds it to a free one: its asker stays its
 //! sender and its words stay as they are.
 
-use std::{
-    collections::BTreeSet,
-    fmt,
-};
+use std::fmt;
 
 use co_core::{
     At,
@@ -30,7 +27,6 @@ use crate::{
         },
     },
     msg::{
-        acted::Named,
         begun::Begun,
         notices::{
             NoticeError,
@@ -130,11 +126,8 @@ impl Move<'_> {
             ),
         };
         let id = moved.id.next();
-        let named = match self.pr {
-            Some(pr) => BTreeSet::from([pr.clone().into()]),
-            None => Named::in_text(&ask.text),
-        };
-        let left = mailroom.placed(word(self.from, left), &named, None);
+        // The ask lay in that member's own queue, and only their chat can leave it. At the review the next reader would read this.
+        let left = word(self.from, left);
         let mut records = vec![Record::Sent(left.sent(id))];
         // The watcher reads nothing.
         if ask.sender != WATCHER {

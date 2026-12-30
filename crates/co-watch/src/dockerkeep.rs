@@ -68,7 +68,10 @@ use co_messages::{
         record::Wake,
         room::Part,
     },
-    msg::notices::WatcherSends,
+    msg::notices::{
+        About,
+        WatcherSends,
+    },
     send::Secrets,
 };
 use co_store::{
@@ -551,7 +554,17 @@ impl Keeper {
             let Holder::Member { name, task } = &hold.holder else {
                 continue;
             };
-            self.tell(name.as_str(), &Self::reminder(hold, name, task, &running));
+            // Only the holder's own chat can extend the hold or end it, whatever it works on now.
+            let text = Self::reminder(hold, name, task, &running);
+            let sent = self.keeping.sends.tell(
+                (name.as_str(), &About::Chat, &[]),
+                &text,
+                Wake::Now,
+                |sent| sent,
+            );
+            if let Err(error) = sent {
+                tracing::error!(%name, %error, "docker: a reminder did not go out");
+            }
         }
     }
 

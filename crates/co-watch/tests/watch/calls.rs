@@ -3131,11 +3131,13 @@ fn whoever_takes_a_review_has_its_ask_a_lead_too() {
         let action = taken.action.expect("an action");
         assert_eq!(action.role.as_str(), role);
         let session = Some(member.to_owned());
-        let runners = seats.desk.staff.runs(Some(&[Sits {
+        let seat = Sits {
             action,
             session,
             ahead: false,
-        }]));
+        };
+        let set = seats.desk.duties.sends.settings.now();
+        let runners = seats.desk.staff.runs(Some(&[seat]), &set);
         seats.desk.knows(runners.expect("who runs what"));
         assert_eq!(seats.open(member), 1, "{role}");
     }

@@ -266,6 +266,7 @@ impl<A: Attendance> Duty for PieceAsks<A> {
             self.offers.ring();
         }
         let askers = self.sends.askers(late.iter().map(|(_, sent, _)| sent))?;
+        let directory = self.staff.reach()?.directory;
         let tells = late.into_iter().map(|(action, sent, lead)| {
             told.insert(sent.id);
             let (id, from) = (sent.id, called(sent.sender_name()));
@@ -274,7 +275,8 @@ impl<A: Attendance> Duty for PieceAsks<A> {
                 Some(asker) => (
                     asker.clone(),
                     format!(
-                        "{id} from {from} answers what you asked from {action}, where nobody works since: `co msg show {id}`."
+                        "{id} from {from} answers what {} asked from {action}, where nobody works since: `co msg show {id}`.",
+                        directory.label(asker)
                     ),
                 ),
                 None => {

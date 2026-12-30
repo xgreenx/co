@@ -5506,7 +5506,7 @@ fn a_merge_of_another_head_answers_the_line_and_prompts_its_author_naming_both()
     assert_eq!(
         notice.text,
         format!(
-            "{} merged at {MERGE} from head {HEAD}, not {named} as your merge line named: check what merged.",
+            "{} merged at {MERGE} from head {HEAD}, not {named} as the merge line M-200000 named: check what merged.",
             pr(12)
         )
     );
@@ -5539,7 +5539,7 @@ fn a_pr_closed_unmerged_ends_its_merge_line_and_tells_its_author() {
     assert_eq!(
         notice.text,
         format!(
-            "{} was closed unmerged, which ends your merge line.",
+            "{} was closed unmerged, which ends the merge line M-200000.",
             pr(12)
         )
     );

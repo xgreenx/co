@@ -640,18 +640,20 @@ impl KeptStaff {
     /// to go to the one that it goes on in with it: what waits there is read in that one. What the
     /// staff log says of a conversation gives an action to nobody: any member writes such a line of its own chat. A lead
     /// and a manager run no review: they are written to by name. With no `seats`, nobody is known to read.
-    pub fn runs(&self, seats: Option<&[Sits]>) -> Result<Runners, Refusal> {
+    /// The workers are those whose chats change their conversation by the settings `set`.
+    pub fn runs(
+        &self,
+        seats: Option<&[Sits]>,
+        set: &SettingsSet,
+    ) -> Result<Runners, Refusal> {
         let Members { directory, roster } = self.members()?;
         let open = self.open_tasks()?;
         let mut endings = Endings::of(&self.store);
         let mut runners = Runners::default();
         let mut has: Vec<Has> = Vec::new();
-        for member in roster.members() {
-            // One whose runs nobody writes down keeps its one conversation.
-            if roster.running.contains_key(&member.session)
-                && !directory.leads_work(&member.session)
-            {
-                runners.is_worker(member.session.clone());
+        for session in Exchanges::chats(set, &roster).map_err(Refusal::of)? {
+            if !directory.leads_work(&session) {
+                runners.is_worker(session);
             }
         }
         runners.all_leads(directory.resolve(TEAM_LEAD).unwrap_or_default());
