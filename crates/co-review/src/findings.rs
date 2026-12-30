@@ -483,6 +483,13 @@ pub struct Prior {
     became: Option<Became>,
 }
 
+impl Prior {
+    /// Whether the finding is open no more.
+    pub(crate) fn ends(&self) -> bool {
+        self.became.is_some()
+    }
+}
+
 impl TryFrom<PriorFile> for Prior {
     type Error = PriorError;
 
