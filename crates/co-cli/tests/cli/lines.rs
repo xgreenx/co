@@ -169,7 +169,7 @@ impl Fires for ToolCall {
         let table = Table::of(&Build::compiled()).expect("the build's table");
         table
             .said_on(self, Path::new("/no/such/disk"))
-            .filter(|said| said.file.is_none())
+            .filter(|said| said.files.is_empty())
             .map(|said| said.rule.to_owned())
             .collect()
     }
