@@ -1267,7 +1267,7 @@ struct Chats {
 }
 
 impl exchange::Chats for Chats {
-    fn next(&self) -> Result<Vec<Next>, Refusal> {
+    fn next(&self, _: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal> {
         Ok(vec![self.next.clone()])
     }
 

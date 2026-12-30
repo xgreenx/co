@@ -8,6 +8,7 @@ use std::{
 };
 
 use co_core::{
+    CompanyRoles,
     Doing,
     DoingRoute,
     Refusal,
@@ -62,7 +63,17 @@ impl Answer<FreeRoute> for Free {
         let roster = company.store.roster()?;
         let member = company.standing(&roster)?;
         let free = company.free_rows(member, &self.moving.of(member)?)?;
-        Ok(free.to_string())
+        let role = CompanyRoles::position_of(&member.role);
+        let waiting = self.looks.unrun_research().into_iter();
+        let waiting = waiting.filter(|action| action.role.as_str() == role);
+        let waiting =
+            waiting.fold(String::new(), |told, action| format!("{told}\n- {action}"));
+        Ok(match waiting.is_empty() {
+            true => free.to_string(),
+            false => format!(
+                "{free}\nQuestions wait for your role. `co` brings a chat with no work to the conversation of each by itself:{waiting}"
+            ),
+        })
     }
 }
 

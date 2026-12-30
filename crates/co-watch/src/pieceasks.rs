@@ -63,7 +63,10 @@ use crate::{
         Duty,
         News,
         Tell,
-        news::CountNews,
+        news::{
+            Bell,
+            CountNews,
+        },
     },
     unbegun::Attendance,
 };
@@ -84,6 +87,8 @@ pub struct PieceAsks<A> {
     pub tasks: Arc<dyn Owing>,
     /// What each member does now.
     pub attendance: A,
+    /// Rings where something waits at a research that nobody works on: a free chat goes on with it.
+    pub offers: Bell,
     /// When the next message waits long or a member may be at rest, as the last pass saw it.
     pub next: Option<Timestamp>,
 }
@@ -228,12 +233,14 @@ impl<A: Attendance> Duty for PieceAsks<A> {
         self.next = None;
         let rings = self.rings(&lie, rung, now)?;
         let (mut over, mut late) = (BTreeSet::new(), Vec::new());
+        let mut is_offered = false;
         for (action, sent) in lie {
             let Told { standing, lead, .. } = self.staff.told(&action)?;
             if standing == Standing::Over {
                 over.insert(action);
                 continue;
             }
+            is_offered |= matches!(action.act, Act::Research(_));
             // Whoever goes on with the action reads the watcher's own: no lead has to find somebody for it.
             if told.contains(&sent.id) || sent.sender == WATCHER {
                 continue;
@@ -246,6 +253,10 @@ impl<A: Attendance> Duty for PieceAsks<A> {
         }
         if !over.is_empty() {
             self.sends.end_at(&over)?;
+        }
+        // Behind the end of those that are over: no chat gives up its place for one.
+        if is_offered {
+            self.offers.ring();
         }
         let askers = self.sends.askers(late.iter().map(|(_, sent, _)| sent))?;
         let tells = late.into_iter().map(|(action, sent, lead)| {
