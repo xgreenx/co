@@ -2,6 +2,7 @@
 //! hold of all work, which holds the queue too, and of all work but some rows, which holds the runs of the others.
 
 use std::{
+    error::Error,
     fs::{
         self,
         File,
@@ -30,10 +31,16 @@ use co_callers::{
     Index,
     Shelf,
 };
-use co_cli::cmd::run::{
-    names::NameSearch,
-    order::OrderArgs,
-    start::QUEUED,
+use co_cli::cmd::{
+    hook::{
+        lines::Lines,
+        post::Conversation,
+    },
+    run::{
+        names::NameSearch,
+        order::OrderArgs,
+        start::QUEUED,
+    },
 };
 use co_command::names::Names;
 use co_core::{
@@ -107,6 +114,7 @@ use co_watch::pointed::{
     PointAsk,
     Pointing,
 };
+use jiff::Timestamp;
 use nix::{
     sys::stat::Mode,
     unistd::mkfifo,
@@ -1836,6 +1844,38 @@ fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
     );
     case.ended(2);
     assert_eq!(case.journal(), "cargo test\ncargo test -p engine a_name\n");
+}
+
+/// Break: end the turn with an answer that GitHub gave at once: no run ends later, so no message ever tells it.
+#[test]
+fn a_turn_ends_with_a_run_that_waits_and_not_with_githubs_answer()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.checked("success");
+    let conversation: Conversation = "claude-ada".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let ends = |args: &[&str]| -> Result<(String, bool), Box<dyn Error>> {
+        let mut call = case.co(&case.path("clone"), "ada");
+        let ran = call.env("CLAUDE_CODE_SESSION_ID", "claude-ada").args(args);
+        let ran = ran.output()?;
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+        let is_last = lines.take_last(&conversation, Timestamp::UNIX_EPOCH)?;
+        Ok((String::from_utf8(ran.stdout)?, is_last))
+    };
+    let add = ["run", "add", "--last"];
+    let test = ["--", "cargo", "test"];
+    for answered in [
+        &[&add[..], &test].concat()[..],
+        &["--last", "cargo", "test"],
+    ] {
+        let (said, is_last) = ends(answered)?;
+        assert!(said.starts_with("not queued: on GitHub"), "{said}");
+        assert!(!is_last, "{answered:?}");
+    }
+    let (said, is_last) = ends(&[&add[..], &["--mac", "macos"], &test].concat())?;
+    assert!(is_last, "a message tells its end: {said}");
+    case.ended(1);
+    Ok(())
 }
 
 /// Breaks: queue all tests of files that GitHub has not seen, and they take the machine from the tests that only it

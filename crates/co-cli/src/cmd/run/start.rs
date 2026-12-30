@@ -242,6 +242,7 @@ impl CliCommand for StartCommand {
         }
         let add = AddArgs::of((task, row), asked.command);
         let added = add.run(&Queue::of(&ctx.company)?)?;
+        added.told_to(&ctx.company);
         let (said, code) = match &added {
             Added::Queued(..) if stand_in => (
                 format!("{added}{name}: no result yet\n"),

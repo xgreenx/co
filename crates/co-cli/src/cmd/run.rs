@@ -1256,6 +1256,16 @@ enum Added {
     Nothing(String),
 }
 
+impl Added {
+    /// Tells `company` where no run was made of it: no message tells a result later, so its caller reads what it prints.
+    fn told_to(&self, company: &Company<'_>) {
+        match self {
+            Added::Queued(_) => {}
+            Added::Answered(_) | Added::Nothing(_) => company.leaves_more(),
+        }
+    }
+}
+
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -2210,7 +2220,11 @@ impl CliCommand for RunCommand {
     ) -> Result<ExitCode, Refusal> {
         let queue = || Queue::of(&ctx.company);
         let said = match self {
-            RunCommand::Add(args) => args.run(&queue()?)?.to_string(),
+            RunCommand::Add(args) => {
+                let added = args.run(&queue()?)?;
+                added.told_to(&ctx.company);
+                added.to_string()
+            }
             RunCommand::List(args) => args.run(&queue()?)?,
             RunCommand::Show(args) => args.run(&queue()?)?,
             RunCommand::Out(args) => args.run(&queue()?)?,
