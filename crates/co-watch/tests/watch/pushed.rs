@@ -542,15 +542,32 @@ fn a_build_is_told_what_a_push_changes() {
     assert_eq!(clone.desk.compiler.bases(), [None, Some(base)]);
 }
 
-/// Break: leave a push to the queue whose repository another machine reads for the lints.
+/// Breaks: leave a push to the queue whose repository another machine reads for the lints; or build one here that this
+/// machine alone reads, for its submodules, where its row asks for none.
 #[test]
 fn a_repository_that_another_machine_reads_needs_no_row() {
     let clone = Clone::new();
     clone.desk.compiler.remarks(NOTHING);
     let leaves = "programs = [\"cargo\"]\n[leaves]\nmachine = \"server\"\nunseen = []\nthreads = 4\n";
     let settings = clone.desk.state.path().join("settings/lanes.toml");
-    fs::write(settings, leaves).expect("written");
+    fs::write(&settings, leaves).expect("written");
     let looked = clone.pushes(&clone.pushed);
+    assert!(matches!(looked, Looked::Said(_)), "{looked:?}");
+
+    let entry = format!("160000,{},lib", "1".repeat(40));
+    fs::create_dir(clone.path.join("lib")).expect("a folder");
+    clone
+        .path
+        .run(&["update-index", "--add", "--cacheinfo", &entry]);
+    let base = Desk::merged(&clone.path, 4);
+    let pushed = clone.from(&base, 5);
+    let Looked::NotHere(why) = clone.pushes(&pushed) else {
+        panic!("it was looked at");
+    };
+    assert!(why.contains("submodules"), "{why}");
+    let row = format!("{leaves}[repo.\"o/r\"]\nclippy = \"here\"\n");
+    fs::write(&settings, row).expect("written");
+    let looked = clone.pushes(&pushed);
     assert!(matches!(looked, Looked::Said(_)), "{looked:?}");
 }
 

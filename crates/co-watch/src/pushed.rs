@@ -32,6 +32,7 @@ use std::{
 };
 
 use co_callers::{
+    Files,
     NoIndex,
     Readers,
     Reading,
@@ -45,6 +46,7 @@ use co_core::{
     CommandRunner,
     ConfigError,
     Repo,
+    RunError,
     Sha,
     System,
     Whole as _,
@@ -569,6 +571,9 @@ pub enum ClippyError {
     /// GitHub did not tell which commits it holds, or its branches were not fetched.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// Git did not tell what stands in the commit that it begins from.
+    #[error(transparent)]
+    Files(#[from] RunError),
     /// No thread began for the build.
     #[error("no thread for the build of a push: {0}")]
     Thread(io::Error),
@@ -604,6 +609,18 @@ impl ClippyServed {
         Ok(foreign()?)
     }
 
+    /// Whether the commit of main that `change` begins from has a submodule. The copy holds that one.
+    fn has_submodule(&self, change: &Pointed) -> Result<bool, RunError> {
+        let copies = self.builds.copies.lock().whole();
+        let copy = copies.of(&change.repo);
+        let files = Files {
+            clone: copy.git_dir(),
+            commit: &change.base,
+            runner: &System::default(),
+        };
+        files.has_submodule()
+    }
+
     /// The build of `pushed`, the last commit of `branch`, which begins where none goes on; or the answer where none is needed or
     /// can be.
     fn job(
@@ -614,11 +631,12 @@ impl ClippyServed {
         let (builds, change) = (&self.builds, &pushed.change);
         let repo = &change.repo;
         let lanes = Lanes::if_there(&self.build)?;
-        if !lanes.is_some_and(|lanes| lanes.has_clippy_here(repo)) {
+        let lanes = lanes.filter(|lanes| lanes.has_clippy_here(repo));
+        let Some(lanes) = lanes else {
             return Ok(ControlFlow::Break(Looked::NotHere(format!(
                 "`machine` in lanes.toml names none that reads {repo}, and `clippy` in its row does not say `here`"
             ))));
-        }
+        };
         if let Some(kept) = builds.kept(change)? {
             return Ok(ControlFlow::Break(kept));
         }
@@ -629,6 +647,11 @@ impl ClippyServed {
             return Ok(ControlFlow::Break(Looked::Unknown));
         }
         if let Some(why) = self.foreign(pushed)? {
+            return Ok(ControlFlow::Break(Looked::NotHere(why)));
+        }
+        if !lanes.asks_clippy_here(repo) && self.has_submodule(change)? {
+            // The other machine reads none of these, and this one builds it for no push that did not ask.
+            let why = "a commit with submodules is read by no other machine".to_owned();
             return Ok(ControlFlow::Break(Looked::NotHere(why)));
         }
         let begun = builds.begin(branch, pushed).map_err(ClippyError::Thread)?;

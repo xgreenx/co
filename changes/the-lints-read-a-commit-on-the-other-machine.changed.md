@@ -5,4 +5,6 @@
   not pass counts as not read, and the commit is read anew once. While that machine is off, a commit stays unread until the next try, and nothing is built here
   in its place. This Mac still reads the repositories in `here`, those with submodules, the code of others and what
   `co callers` is pointed at. Without `machine` all stays as it is.
-- **What Clippy finds in a push then comes from that index, without `clippy = "here"`** in the repository's row of `lanes.toml`.
+- **What Clippy finds in a push then comes from that index, without `clippy = "here"`** in the repository's row of `lanes.toml`,
+  where its command is `cargo clippy` with no other words than `--workspace`, `--all-targets`, `--locked` and `-- -D warnings`. A
+  command that asks for more, and a repository with submodules, run on that machine as before.

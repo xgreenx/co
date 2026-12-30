@@ -54,6 +54,8 @@ pub use starts::{
 };
 pub use whole::WholeRun;
 
+/// The words of a run of Clippy whose answer an index holds.
+const OF_INDEX: [&str; 3] = ["--workspace", "--all-targets", "--locked"];
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
 /// The program that records what each test runs, with the commit as its one word.
@@ -968,18 +970,29 @@ impl Lanes {
         is_clippy
             && what.lane == Lane::Away
             && matches!(what.push, Some(OfPush::Checks(_)))
-            && what
-                .repo
-                .as_ref()
-                .is_some_and(|repo| self.has_clippy_here(repo))
+            && what.repo.as_ref().is_some_and(|repo| {
+                self.asks_clippy_here(repo)
+                    || self.reads(repo).is_some() && Lanes::is_of_index(&what.command)
+            })
+    }
+
+    /// Whether the index of a commit answers `command`, a run of Clippy: it is built of the whole workspace with the features
+    /// that the settings turn on, and a warning refuses the push. Any other word asks for something else.
+    fn is_of_index(command: &[String]) -> bool {
+        let words: Vec<&str> = command.iter().skip(2).map(String::as_str).collect();
+        words
+            .strip_suffix(&["--", "-D", "warnings"])
+            .is_some_and(|words| words.iter().all(|word| OF_INDEX.contains(word)))
     }
 
     /// Whether the daemon says what Clippy finds in a commit of `repo` that is about to be pushed: as it does of each
     /// that another machine reads, and else where the row of `repo` asks for it.
     pub fn has_clippy_here(&self, repo: &Repo) -> bool {
-        if self.reads(repo).is_some() {
-            return true;
-        }
+        self.reads(repo).is_some() || self.asks_clippy_here(repo)
+    }
+
+    /// Whether the row of `repo` asks this machine what Clippy finds, whatever the words of the command.
+    pub fn asks_clippy_here(&self, repo: &Repo) -> bool {
         let row = self.repo.get(repo);
         row.is_some_and(|row| row.clippy == Some(ClippyAt::Here))
     }

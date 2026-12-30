@@ -295,8 +295,8 @@ fn clippy_of_a_push_is_said_here_where_the_settings_say_so() {
     }
 }
 
-/// Breaks: ask the other machine for a repository that the settings keep here, or without a machine; or leave a push of one
-/// that it reads to the queue.
+/// Breaks: ask the other machine for a repository that the settings keep here, or without a machine; leave a push of one
+/// that it reads to the queue; or answer by the index a command that asks for other code, or for more, than that was built of.
 #[test]
 fn clippy_of_a_push_comes_from_the_machine_that_reads_its_repository() {
     let folder = TempDir::new().expect("a folder");
@@ -314,6 +314,27 @@ fn clippy_of_a_push_comes_from_the_machine_that_reads_its_repository() {
     assert_eq!(machine, Path::new("server"));
     assert!(away.has_clippy_here(&engine));
     assert!(away.reads(&other).is_none() && !away.has_clippy_here(&other));
+    let machine = Machine::new();
+    let says = |line: &str| {
+        away.says_here(&What {
+            repo: Some(engine.clone()),
+            lane: Lane::Away,
+            push: Some(OfPush::Checks(1)),
+            ..machine.what(&line.split(' ').collect::<Vec<_>>())
+        })
+    };
+    assert!(says(
+        "cargo clippy --workspace --all-targets --locked -- -D warnings"
+    ));
+    for more in [
+        "cargo clippy --all-targets --all-features -- -D warnings",
+        "cargo clippy --workspace --exclude tool -- -D warnings",
+        "cargo clippy --manifest-path rust/Cargo.toml -- -D warnings",
+        "cargo clippy --workspace -- -D warnings -D clippy::pedantic",
+        "cargo clippy --workspace",
+    ] {
+        assert!(!says(more), "{more}");
+    }
     let nowhere = lanes("");
     assert!(nowhere.reads(&engine).is_none() && !nowhere.has_clippy_here(&engine));
 }
