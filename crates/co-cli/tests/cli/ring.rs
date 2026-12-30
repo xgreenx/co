@@ -196,6 +196,7 @@ fn a_chat_is_exchanged_until_its_next_conversation_lies_there()
         session: "local_peer".to_owned(),
         folder: None,
         anew: false,
+        began: None,
     });
     let laid = laid.line()?;
     fs::remove_file(&transcript)?;
@@ -217,6 +218,7 @@ fn a_chat_runs_in_the_folder_that_the_daemon_laid_its_conversation_in()
         session: "local_peer".to_owned(),
         folder: Some(folder.path().display().to_string()),
         anew: false,
+        began: None,
     });
     let (_git, company) = company(&[&HIRED, &laid.line()?]);
     let runs_in = || company.read().folder(&company_session("local_peer"));

@@ -85,6 +85,8 @@ pub struct Holding<'r> {
 #[derive(Clone, Debug, PartialEq)]
 struct Known {
     holds: Holds,
+    /// When it began empty; none for one from before the log told it.
+    began: Option<At>,
     /// Since when it knows each action in its chat, and by which line of the log: two may be of one moment.
     since: BTreeMap<Action, (At, usize)>,
 }
@@ -111,7 +113,7 @@ struct Content {
     begun: bool,
     /// When it began empty; none for one from before the log told it.
     began: Option<At>,
-    /// The same of what the same action kept before its newest line.
+    /// The same of what the same action kept before its newest line, for a [`Laid`](super::Laid) that does not say it.
     stood: Option<At>,
 }
 
@@ -129,9 +131,9 @@ pub(crate) struct Holdings {
 impl Holdings {
     pub(crate) fn add(&mut self, mut holds: Holds) {
         self.lines += 1;
-        // One that no line named before knows nothing yet.
-        let is_new = !self.known.contains_key(&holds.conversation);
         let before = self.known.remove(&holds.conversation);
+        // One that no line named before knows nothing yet. Any other is the same one still, whichever of its actions are left.
+        let began = before.as_ref().map_or(Some(holds.at), |one| one.began);
         let before = before.filter(|one| one.holds.session == holds.session);
         // A take of the same again puts nothing into it.
         let is_same = !holds.begun
@@ -141,17 +143,7 @@ impl Holdings {
         holds.begun |= is_same;
         // That says nothing of another content which the same action keeps, and which may lie in the store meanwhile.
         if !is_same && let Some(keeper) = Action::keeper(&holds.actions) {
-            let began = |keeper| self.contents.get(keeper).and_then(|one| one.began);
-            let stood = began(keeper);
-            // With more actions than before it is the same content, which another one of them may keep now.
-            let grown = before.as_ref().map(|one| &one.holds.actions);
-            let grown = grown
-                .filter(|old| old.iter().all(|action| holds.actions.contains(action)));
-            let began = match grown.and_then(|old| Action::keeper(old)) {
-                Some(old) => began(old),
-                None if is_new => Some(holds.at),
-                None => stood,
-            };
+            let stood = self.contents.get(keeper).and_then(|one| one.began);
             let content = Content {
                 actions: holds.actions.clone(),
                 begun: holds.begun,
@@ -171,24 +163,29 @@ impl Holdings {
         });
         let known = Known {
             since: since.collect(),
+            began,
             holds,
         };
         self.known.insert(known.holds.conversation.clone(), known);
     }
 
-    /// The content of `conversation` was laid there: it began empty then, `anew`, or it is the one that was stored.
-    pub(crate) fn laid(&mut self, conversation: &str, anew: Option<At>) {
-        let known = self.known.get(conversation);
-        let keeper = known.and_then(|one| Action::keeper(&one.holds.actions));
+    /// The content of `conversation` was laid there, which `began` then; none where the line does not say it, and it is the one
+    /// that was stored.
+    pub(crate) fn laid(&mut self, conversation: &str, began: Option<At>) {
+        let Some(known) = self.known.get_mut(conversation) else {
+            return;
+        };
+        let keeper = Action::keeper(&known.holds.actions);
         if let Some(one) = keeper.and_then(|keeper| self.contents.get_mut(keeper)) {
-            one.began = anew.or(one.stood);
+            one.began = began.or(one.stood);
+            known.began = one.began;
         }
     }
 
     /// The chat of `session` runs `conversation` since `at`, if another one did.
     pub(crate) fn runs(&mut self, conversation: &str, session: &str, at: At) {
         self.lines += 1;
-        if let Some(Known { holds, since }) = self.known.get_mut(conversation)
+        if let Some(Known { holds, since, .. }) = self.known.get_mut(conversation)
             && holds.session != session
         {
             session.clone_into(&mut holds.session);
@@ -297,6 +294,11 @@ impl Roster {
     /// When the content that `keeper` keeps began empty; none where the log does not tell it.
     pub fn began(&self, keeper: &Action) -> Option<At> {
         self.holdings.contents.get(keeper)?.began
+    }
+
+    /// When `conversation` began empty; none where the log does not tell it.
+    pub fn conversation_began(&self, conversation: &str) -> Option<At> {
+        self.holdings.known.get(conversation)?.began
     }
 
     /// The actions of the conversation that the chat of each member runs, by the member's session: the one that it was given

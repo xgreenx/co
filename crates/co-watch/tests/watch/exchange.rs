@@ -964,8 +964,8 @@ fn a_chat_whose_next_row_changed_meanwhile_goes_to_that_one() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end the chat before its next conversation has a free place, and it has none at all; go on in another one than that; or
-/// have it know the row still that the chat's own one is kept by, and the next take of that row stays here.
+/// Breaks: end the chat before its next conversation has a free place, and it has none at all; go on in another one than that;
+/// have it know the row still that the chat's own one is kept by, and the next take of that row stays here; or lose when it began.
 #[test]
 fn a_row_left_in_a_cleared_conversation_with_another_one() -> Outcome {
     let mut case = Case::open()?;
@@ -1015,6 +1015,9 @@ fn a_row_left_in_a_cleared_conversation_with_another_one() -> Outcome {
     assert_eq!(tells[0].address, WORKER.session);
     assert_eq!(fs::read_to_string(case.file())?, "old");
     assert_eq!(case.knows()?, [BELL]);
+    let roster = case.folder.store().reading().roster()?;
+    let began = roster.began(&BELL.parse()?);
+    assert_eq!(began, Some("2026-12-17T10:41:00+00:00".parse()?));
     Ok(())
 }
 

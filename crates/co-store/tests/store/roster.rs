@@ -435,6 +435,7 @@ fn a_content_began_when_it_did_wherever_it_lies() {
             session: chat.to_owned(),
             folder: None,
             anew,
+            began: None,
         })
     };
     let (first, other) = (("chat-1", "c-1"), ("chat-2", "c-2"));
