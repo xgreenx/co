@@ -5,3 +5,4 @@
 - **The offer of a free row no longer begins with why its reader is free.**
 - **The owner's new decisions lie at the piece that their reader works on,** so the conversation of that piece holds them. They
   go to the member only while its chat runs no piece.
+- **The word that an ask is answered later goes to the row or review that asked,** where the ask names one.

@@ -16,6 +16,7 @@ impl Starting<'_> {
             daemon,
             room,
             staff,
+            next,
             ..
         } = self.common;
         self.start(PieceAsks {
@@ -23,6 +24,7 @@ impl Starting<'_> {
             staff: Arc::clone(staff) as _,
             tasks: Arc::clone(staff) as _,
             attendance: self.present()?,
+            offers: next.clone(),
             next: None,
         })
     }

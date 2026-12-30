@@ -66,7 +66,8 @@ impl<'s> Endings<'s> {
         }
     }
 
-    /// Whether a task tells that `action` is over: a row by its plan, what is done on a request by its merge or close.
+    /// Whether a task tells that `action` is over: a row by its plan, what is done on a request by its merge or close, a research
+    /// by the end of its task, whether a row has its name or not.
     pub fn is_over(&mut self, action: &Action) -> Result<bool, StoreError> {
         Ok(match self.shown(action)?.act {
             Act::Work(row) | Act::Draft { row, .. } => {
@@ -79,10 +80,15 @@ impl<'s> Endings<'s> {
                 // One that its plan has no more is over too.
                 rows.first().is_none_or(Row::ended)
             }
+            Act::Research(on) => {
+                let tasks = self.store.tasks()?;
+                let task = tasks.iter().find(|task| task.id == on.task.as_str());
+                task.is_none_or(|task| !task.open())
+            }
             Act::Review { change, .. } | Act::Cover(change) => {
                 self.changes()?.settled.contains(&change)
             }
-            Act::Agree(_) | Act::Look(_) | Act::Ask(_) | Act::Other { .. } => false,
+            Act::Agree(_) | Act::Look(_) | Act::Other { .. } => false,
         })
     }
 
@@ -239,13 +245,14 @@ impl<'s> Endings<'s> {
 }
 
 impl Action {
-    /// The task whose log holds what is said of it: that of its row, or the one that links its change. None for an answer that
-    /// a role owes, and for a change that no task links.
+    /// The task whose log holds what is said of it: that of its row, or the one that links its change. None for a change that no
+    /// task links.
     pub fn task(&self, store: &ReadStore) -> Result<Option<Arc<Task>>, LoadError> {
         let id = match &self.act {
-            Act::Work(row) | Act::Look(row) | Act::Draft { row, .. } => {
-                row.task.to_string()
-            }
+            Act::Work(row)
+            | Act::Look(row)
+            | Act::Draft { row, .. }
+            | Act::Research(row) => row.task.to_string(),
             Act::Agree(task) => task.to_string(),
             Act::Review { change, .. } | Act::Cover(change) => {
                 let listing = store.tasks()?;
@@ -254,7 +261,7 @@ impl Action {
                 };
                 task.id.clone()
             }
-            Act::Ask(_) | Act::Other { .. } => return Ok(None),
+            Act::Other { .. } => return Ok(None),
         };
         store.shared(&id).map(Some)
     }

@@ -381,7 +381,7 @@ fn a_next_row_goes_on_before_a_review_and_asks_for_no_summary() -> Outcome {
         assert_eq!(unsummed, expected);
         assert_eq!(due.is_summed(), is_exchanged);
         let moves = || -> Outcome<Vec<String>> {
-            let next = case.chats().next()?.into_iter();
+            let next = case.chats().next(&BTreeMap::new())?.into_iter();
             Ok(next.map(|next| next.session).collect())
         };
         let moving: &[&str] = match is_exchanged {
@@ -460,7 +460,7 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
     for status in ["idle", "busy"] {
         case.records(process::id(), (DEV, RUNS), status)?;
         let chats = case.chats();
-        let next = chats.next()?;
+        let next = chats.next(&BTreeMap::new())?;
         let named: Vec<&str> = next.iter().map(|next| &*next.session).collect();
         assert_eq!(named, [DEV], "{status}");
         let is_kept = chats.keeps(DEV)?.is_some();

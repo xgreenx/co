@@ -76,6 +76,7 @@ const OVER: &str = "developer/work/T-0001/Old";
 const LINK: &str = "https://github.com/ada/company/pull/12";
 const REVIEW: &str = "developer/review/ada/company#12";
 const DRAFT: &str = "architect/draft/T-0001/Menu/1";
+const RESEARCH: &str = "developer/research/T-0001/Menu";
 
 /// The staff of a desk, with [`OVER`] ended, no row called `Nowhere`, and every other action open. A lead has the row
 /// `Led`, and `other` gave the last verdict of [`REVIEW`].
@@ -371,6 +372,28 @@ fn an_answer_goes_to_the_action_that_asked() {
     }
 }
 
+/// Break: tell the member, whose chat works on something else by then, that the answer to its ask comes later.
+#[test]
+fn the_word_that_an_answer_comes_later_goes_to_the_action_that_asked() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let ask = desk.names_its_row(TYPED);
+    desk.room.runs(&[(REVIEW, ME)]);
+    let park = Resolve::Park {
+        item: ask,
+        until: "T-0002 Menu".parse().expect("a need"),
+        reason: "It decides which base.".to_owned(),
+    };
+    desk.resolve(OTHER, park).expect("a park");
+    assert_eq!(desk.unread(ME), []);
+    desk.room.runs(&[(ROW, ME)]);
+    let told = desk.texts(ME).concat();
+    assert!(
+        told.starts_with(&format!("other answers {ask} later")),
+        "{told}"
+    );
+}
+
 /// Break: send it to the action all the same, where nobody goes on.
 #[test]
 fn an_answer_to_an_action_that_is_over_goes_to_the_lead_of_its_task() {
@@ -594,6 +617,26 @@ fn a_message_where_nobody_will_read_it_is_refused_with_whom_to_write_to() {
     let lead = "team-lead/review/ada/company#12";
     desk.room.runs_beside(&[], &[lead]);
     desk.to(ME, lead, words()).expect_err("a lead has a name");
+}
+
+/// Breaks: refuse a question where nobody works on it yet; ring somebody at other work for it; keep it from who comes to it;
+/// or let one wait for a role that nobody has.
+#[test]
+fn a_question_waits_for_its_role_in_a_place_of_its_own() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let sent = desk.to(LEAD, RESEARCH, words()).expect("a question");
+    assert!(sent.to.is_empty() && sent.passed_over.is_empty());
+    assert_eq!(desk.unread(ME), []);
+    let waits = |desk: &Desk| desk.room.read(Mailroom::unrun_research);
+    desk.to(LEAD, RESEARCH, words()).expect("another one");
+    assert_eq!(waits(&desk), [action_of(RESEARCH)]);
+    desk.room.runs(&[(RESEARCH, OTHER)]);
+    assert_eq!(waits(&desk), []);
+    assert!(desk.unread(OTHER).contains(&sent.id));
+    let refused = desk.to(LEAD, "baker/research/T-0001/Menu", words());
+    let refused = refused.expect_err("nobody has the role");
+    assert!(refused.contains("the staff has no baker"), "{refused}");
 }
 
 /// Break: let whoever read it end it, and the one who has the row now loses it.

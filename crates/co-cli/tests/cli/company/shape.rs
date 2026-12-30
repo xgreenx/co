@@ -157,16 +157,19 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
     let desk = Desk::with_oven(
         "Fine.\\nAnother main object: the fire; falls away: the night rule; costs: a day",
     );
-    let nobody = desk.words_to("dry-developer").expect_err("a developer");
-    assert!(nobody.to_string().contains("is no architect"), "{nobody}");
+    let nobody = desk.words_to("dry-developer").expect_err("a member");
+    assert!(nobody.to_string().contains("no member by name"), "{nobody}");
 
-    let refused = desk.words_to("arch-5").expect_err("no card is there");
+    let refused = desk.words_to("architect").expect_err("no card is there");
     assert!(refused.to_string().contains("architect.md"), "{refused}");
     let desk = desk.with_card();
 
-    let told = desk.words_to("arch-5").expect("an answer");
+    let told = desk.words_to("architect").expect("an answer");
     assert!(told.contains("**Another main object for"), "{told}");
-    let sent = desk.sent.inbox("arch-5").concat();
+    let sent = desk
+        .sent
+        .inbox(&format!("architect/research/{}/Oven", desk.task()))
+        .concat();
     assert!(
         sent.starts_with("A grate that turns.\n")
             && sent.contains("**Another main object"),
@@ -176,7 +179,7 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
         |name: &str| fs::read_to_string(desk.bin().join(name)).expect("claude ran");
     assert!(noted("argv").contains("\nYou are an architect.\n"));
     assert!(noted("asked").contains("A grate that turns."));
-    let again = desk.words_to("arch-5").expect_err("it was asked");
+    let again = desk.words_to("architect").expect_err("it was asked");
     assert!(again.to_string().contains("it is asked once"), "{again}");
 
     let not = ["shape", "not", desk.task(), "Oven", "the fire is rented"];
@@ -218,15 +221,18 @@ fn an_answer_that_was_paid_for_is_kept_without_its_credential() {
     let jobs = Jobs::of(&members, &state).log("local_developer");
     fs::create_dir_all(jobs).expect("a folder in the way of the price");
 
-    let told = desk.words_to("arch-5").expect("an answer");
-    let sent = desk.sent.inbox("arch-5").concat();
+    let told = desk.words_to("architect").expect("an answer");
+    let sent = desk
+        .sent
+        .inbox(&format!("architect/research/{}/Oven", desk.task()))
+        .concat();
     for text in [&told, &sent] {
         assert!(
             text.contains("The answer held a credential") && !text.contains(&token),
             "{text}"
         );
     }
-    let again = desk.words_to("arch-5").expect_err("it was asked");
+    let again = desk.words_to("architect").expect_err("it was asked");
     assert!(again.to_string().contains("it is asked once"), "{again}");
 }
 
@@ -473,7 +479,7 @@ fn a_shape_in_words_is_read_against_the_newest_files_of_the_row_s_repository() {
         ),
     );
     desk.bin().join("claude").script(&reads).expect("claude");
-    desk.words_to("arch-5").expect("an answer");
+    desk.words_to("architect").expect("an answer");
     let noted =
         |name: &str| fs::read_to_string(desk.bin().join(name)).expect("claude ran");
     assert_eq!(noted("read"), "You are an architect.");
@@ -490,11 +496,11 @@ fn a_shape_in_words_is_read_against_the_newest_files_of_the_row_s_repository() {
 #[test]
 fn an_empty_answer_counts_as_none() {
     let desk = Desk::with_oven("").with_card();
-    let told = desk.words_to("arch-5").expect("a try");
+    let told = desk.words_to("architect").expect("a try");
     assert!(told.contains("the answer was empty"), "{told}");
     let answer = printed("Fine.\\nAnother main object: none");
     fs::write(desk.bin().join("answer"), answer).expect("an answer");
-    let told = desk.words_to("arch-5").expect("an answer");
+    let told = desk.words_to("architect").expect("an answer");
     assert!(told.contains("**No other main object"), "{told}");
 }
 

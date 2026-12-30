@@ -2,7 +2,10 @@
 
 use std::{
     cell::OnceCell,
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     io,
     path::PathBuf,
     slice,
@@ -117,6 +120,7 @@ use co_review::{
     state::Kept,
 };
 use co_store::{
+    action::Action,
     called::called,
     roster::Session,
     settings::{
@@ -286,6 +290,16 @@ impl LiveLooks {
     /// The messages `ids` as a session receives them.
     pub fn received(&self, ids: &[MessageId]) -> Result<Vec<Received>, Refusal> {
         self.room.received(ids, &self.staff.reach()?.directory)
+    }
+
+    /// Each research that something waits at and nobody works on, the one that waits longest first.
+    pub fn unrun_research(&self) -> Vec<Action> {
+        self.room.read(Mailroom::unrun_research)
+    }
+
+    /// Each action that something waits at, whoever works on it.
+    pub fn waited_at(&self) -> BTreeSet<Action> {
+        self.room.read(Mailroom::waited_at)
     }
 
     /// The company over the daemon's own mailroom, by the settings `set`.

@@ -37,7 +37,10 @@ use co_messages::{
 };
 use co_store::action::Action;
 use co_watch::{
-    duty::Passed,
+    duty::{
+        Passed,
+        news::Bell,
+    },
     pieceasks::{
         PieceAsks,
         PieceAsksTold,
@@ -94,6 +97,7 @@ fn a_lead_hears_once_of_an_ask_that_waits_long_and_its_sender_of_the_end() {
         staff: staff.clone(),
         tasks: desk.staff.clone(),
         attendance: Rows::default(),
+        offers: Bell::hung().0,
         next: None,
     };
     let mut turn = |at: &str| -> Vec<(String, String)> {
@@ -160,6 +164,7 @@ fn without_a_lead_of_its_task_an_ask_that_waits_is_told_without_its_words() {
         }),
         tasks: desk.staff.clone(),
         attendance: Rows::default(),
+        offers: Bell::hung().0,
         next: None,
     };
     desk.at("2026-12-17T10:31:00Z");
@@ -216,6 +221,7 @@ fn who_asked_hears_of_an_answer_that_waits_long_where_nobody_works() {
         }),
         tasks: desk.staff.clone(),
         attendance: Rows::default(),
+        offers: Bell::hung().0,
         next: None,
     };
     desk.at("2026-12-17T10:31:00Z");
@@ -274,6 +280,7 @@ fn who_has_a_row_and_rests_hears_once_that_something_waits_there() {
         }),
         tasks: desk.staff.clone(),
         attendance: rows.clone(),
+        offers: Bell::hung().0,
         next: None,
     };
     let mut turn = |at: &str| -> Vec<(String, String)> {

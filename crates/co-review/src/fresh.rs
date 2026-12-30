@@ -604,16 +604,21 @@ impl FreshStart<'_> {
         if !self.since().contains_key(session) {
             return Begins::First;
         }
-        let rows = given.iter().filter_map(|action| match &action.act {
+        let is_exchanged = self.is_exchanged(member);
+        let given_rows = given.iter().filter_map(|action| match &action.act {
             Act::Work(row) => Some(row),
             _ => None,
         });
-        let rows: BTreeSet<&Subtask> = rows.chain(worked.keys()).collect();
+        let mut rows: BTreeSet<&Subtask> = given_rows.collect();
+        // A link, a hand-in or a word on another row makes no conversation the one of that row. Where nothing says what it was
+        // given, or where nobody stores it, what its member wrote tells.
+        if given.is_empty() || !is_exchanged {
+            rows.extend(worked.keys());
+        }
         if rows.contains(row) {
             return Begins::Beside;
         }
-        let is_exchanged = self.is_exchanged(member);
-        if given.is_empty() && worked.is_empty() {
+        if given.is_empty() && rows.is_empty() {
             let work = Action::work(CompanyRoles::position_of(&member.role), row.clone());
             return match is_exchanged && self.roster.is_stored(&work) {
                 true => Begins::Anew,
@@ -632,14 +637,22 @@ impl FreshStart<'_> {
         running.is_some_and(|running| task.leaves_for(row, running))
     }
 
-    /// Whether the chat of `member` can go on with `row` in a conversation that is stored.
-    pub(crate) fn is_kept(&self, member: &Member, row: &Subtask) -> bool {
-        let work = Action::work(CompanyRoles::position_of(&member.role), row.clone());
-        self.is_exchanged(member) && self.roster.is_stored(&work)
+    /// Whether the chat of `member`, whose conversations are exchanged, runs one that was given none of `rows`.
+    pub(crate) fn is_strange_to(
+        &self,
+        member: &Member,
+        rows: &BTreeSet<Subtask>,
+    ) -> bool {
+        let session = &*member.session;
+        let running = self.running(session);
+        let given = running.map(|running| self.roster.known_to(session, running));
+        let is_one =
+            |action: &Action| matches!(&action.act, Act::Work(row) if rows.contains(row));
+        self.is_exchanged(member) && !given.unwrap_or_default().iter().any(is_one)
     }
 
-    /// The conversation that `member`, who did what `worked` tells in it, leaves as it takes `row` again, which it has still and
-    /// whose own [is stored](FreshStart::is_kept). None where the one that it runs knows the row, or is left for another.
+    /// The conversation that `member`, who did what `worked` tells in it, leaves as it takes `row` again, which it has still. None
+    /// where the one that it runs knows the row, or is left for another.
     pub(crate) fn goes_back(
         &self,
         (member, worked): (&Member, &WorkedOn),

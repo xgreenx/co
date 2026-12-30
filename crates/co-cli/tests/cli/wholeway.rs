@@ -179,8 +179,8 @@ impl Stops {
 }
 
 impl Chats for Stops {
-    fn next(&self) -> Result<Vec<Next>, Refusal> {
-        self.asked()?.next()
+    fn next(&self, going: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal> {
+        self.asked()?.next(going)
     }
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {

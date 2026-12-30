@@ -412,7 +412,10 @@ impl Sending {
         let member = asking.member.as_str();
         let directory = self.staff.reach()?.directory;
         let staged = |mailroom: &Mailroom| {
-            let asker = mailroom.own_ask(member, item)?.sender.clone();
+            let ask = mailroom.own_ask(member, item)?;
+            let asker = ask.sender.clone();
+            // It was asked for a piece, and whoever works on that waits for it.
+            let from = ask.from.clone().filter(|from| mailroom.goes_on(from));
             if let Until::Answer(answered) = until {
                 if !mailroom.holds(answered) {
                     return Err(Refusal::new(format!(
@@ -442,7 +445,11 @@ impl Sending {
                     asking.name,
                     reason.trim()
                 );
-                WatcherNotice::to_member(&asker, text, at, Wake::Ride)
+                let notice = WatcherNotice::to_member(&asker, text, at, Wake::Ride);
+                match &from {
+                    Some(from) => notice.at_piece(from),
+                    None => notice,
+                }
             });
             let mut records = mailroom.numbered(told.into_iter());
             records.push(Record::from(Parked {
