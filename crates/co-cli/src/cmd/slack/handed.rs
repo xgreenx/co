@@ -24,6 +24,7 @@ use co_core::{
     Refusal,
     Refuses,
     Replace as _,
+    SlackTime,
     TaskId,
     Whole as _,
 };
@@ -46,6 +47,7 @@ use co_slack::{
     TaskNews,
     TaskNewsKind,
     TeamQuestion,
+    Threaded,
 };
 use jiff::{
     SignedDuration,
@@ -262,10 +264,10 @@ pub struct Handed {
     /// Each question that came, in its order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     asked: Vec<Question>,
-    /// The name of each message that is forgotten, without a word of it. Slack may show it still, so nothing that rests on one
-    /// is kept again. They stay for good.
+    /// The name of each message that is forgotten, once, and its thread where that is known, without a word of it. Slack
+    /// may show it still, so nothing that rests on one is kept again. They stay for good.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    forgotten: BTreeSet<ChatMessage>,
+    forgotten: BTreeSet<Threaded>,
 }
 
 impl Default for Handed {
@@ -393,7 +395,25 @@ impl Handed {
 
     /// Whether `message` is forgotten.
     pub fn is_forgotten(&self, message: &ChatMessage) -> bool {
-        self.forgotten.contains(message)
+        self.forgotten.iter().any(|one| one.message == *message)
+    }
+
+    /// When the thread of `message` began, by what was handed in or forgotten; none where nothing here tells it.
+    fn thread_of(&self, message: &ChatMessage) -> Option<SlackTime> {
+        let given = self
+            .given
+            .iter()
+            .map(|given| (&given.message, &given.thread));
+        let asked = self
+            .asked
+            .iter()
+            .map(|question| (&question.message, &question.thread));
+        let held = given.chain(asked).find(|(held, _)| *held == message);
+        if let Some((_, ChatMessage::Slack { time, .. })) = held {
+            return Some(*time);
+        }
+        let before = self.forgotten.iter().find(|one| one.message == *message);
+        before.and_then(|one| one.thread)
     }
 
     /// Whether somebody cancelled the task that `message` gave.
@@ -422,7 +442,7 @@ impl Handed {
 
     /// Whether a message of `talk` is forgotten.
     pub fn is_talk_forgotten(&self, talk: &TalkBefore) -> bool {
-        self.forgotten.iter().any(|message| talk.holds(message))
+        self.forgotten.iter().any(|message| message.stood_in(talk))
     }
 
     /// The number of the task that `given` adds to.
@@ -679,12 +699,16 @@ impl Handed {
     /// addition goes under its own number, and under its task's each time that comes again.
     pub fn forget(
         &mut self,
-        messages: impl IntoIterator<Item = ChatMessage>,
+        messages: impl IntoIterator<Item: Into<Threaded>>,
         now: At,
     ) -> Forgotten {
         let named = self.files();
         let mut passed_on = Vec::new();
-        for message in messages {
+        for forgotten in messages {
+            let mut forgotten: Threaded = forgotten.into();
+            // The record knows it for certain, and a link may lack it.
+            forgotten.thread = self.thread_of(&forgotten.message).or(forgotten.thread);
+            let message = forgotten.message.clone();
             let added = self.given.iter().filter(|given| {
                 given.message == message && given.answer == Handover::Added { id: None }
             });
@@ -706,7 +730,8 @@ impl Handed {
                 .given
                 .iter_mut()
                 .filter_map(|given| {
-                    let rests = given.talk().holds(&message) && given.context.forget();
+                    let rests =
+                        forgotten.stood_in(&given.talk()) && given.context.forget();
                     rests.then_some(given.id)
                 })
                 .collect();
@@ -736,7 +761,7 @@ impl Handed {
                 }
             }
             for question in &mut self.asked {
-                if question.forget_before(&message) {
+                if question.forget_before(&forgotten) {
                     passed_on.push((question.id, question.at));
                 }
             }
@@ -744,7 +769,8 @@ impl Handed {
             self.told.retain(|told| {
                 !matches!(&told.what, NewsKind::Question(news) if news.question == message)
             });
-            self.forgotten.insert(message.clone());
+            self.forgotten.retain(|one| one.message != message);
+            self.forgotten.insert(forgotten);
             self.announce(NewsKind::Forget { message }, now);
         }
         Forgotten {

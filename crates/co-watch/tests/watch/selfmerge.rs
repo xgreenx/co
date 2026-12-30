@@ -706,6 +706,7 @@ fn a_merge_nobody_can_tell_of_yet_keeps_the_others_of_its_repository() {
     desk.shows(done(), done());
     desk.passes(1);
     assert_eq!(desk.started(), [URL, SECOND]);
+    assert!(desk.is_on());
 }
 
 /// Breaks: read the switch, the holds or the line only before the judgement; or take the first judgement for the second.
@@ -916,6 +917,7 @@ fn a_refused_merge_starts_once_more_where_nothing_is_missing() {
     desk.passes(0);
     assert_eq!((desk.started().len(), desk.open_merges()), (1, 0));
     assert_eq!(desk.notices(), [], "the next look may merge it");
+    assert!(desk.is_on());
     desk.shows(done(), done());
     desk.passes(1);
     assert_eq!(desk.started(), [URL, URL]);

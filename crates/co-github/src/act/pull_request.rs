@@ -417,7 +417,7 @@ impl OnGitHub for OnPull<'_> {
                 .goes_into(before)
                 .is_none_or(|base| base == pull.base.name);
             return Ok(
-                if pull.head.sha == *self.head && base && before.names(&by) {
+                if pull.head.sha == *self.head && base && before.is_ours(&by) {
                     Stood::Done {
                         link: self.pr.to_string(),
                         by: Some(by),

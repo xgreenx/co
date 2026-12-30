@@ -707,7 +707,7 @@ const PASSED_ON: &str = r#"
          "attachments":[{"text":"Build 7 failed"}]}"#;
 
 /// Breaks: take the preview of a page or a message passed on for the words of who posted it; lose what is attached to the
-/// question itself, in a thread or outside one; or read a program's text alone, where its blocks say more.
+/// question itself, in a thread or outside one, or once an earlier message is forgotten; or read a program's text alone, where its blocks say more.
 #[test]
 fn what_is_attached_is_somebody_else_s_word() {
     let replies = |messages: &str| -> &'static str {
@@ -747,6 +747,25 @@ fn what_is_attached_is_somebody_else_s_word() {
         ]
     );
     assert_eq!(context.after.len(), 3);
+
+    let slack_of_it = slack(&[(REPLIES, &[thread])]);
+    let office = Office::that_does_not_know();
+    let attendant = slack_of_it.attendant(&office);
+    let first = heard("U0ADA", "", 0);
+    attendant.settle_at(&first, 1).expect("settled");
+    attendant
+        .tell(&first.forgotten(), at(2))
+        .expect("forgotten");
+    attendant.settle_at(&in_thread, 10).expect("settled");
+    let did = office.did();
+    let Some(Did::Asked(asked_then)) = did.last() else {
+        panic!("{did:?}");
+    };
+    let left = &asked_then.context;
+    assert_eq!(
+        (left.seen, left.before.as_slice()),
+        (Seen::Forgotten, [here.clone()].as_slice())
+    );
 
     let own: &str = REPLIES.replace("1760000000", "1760000009").leak();
     for (near, seen) in [(CHANNEL, Seen::Place), (UNREADABLE, Seen::Unread)] {
