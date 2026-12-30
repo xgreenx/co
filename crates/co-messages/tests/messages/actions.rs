@@ -919,7 +919,8 @@ fn a_call_for_a_review_lies_there_while_its_reader_is_on_the_way() {
     let pr: PullRequestRef = LINK.parse().expect("a request");
     let acts = [AskedAct::Verdict(pr.into())];
     let text = format!("{LINK} waits for your review.");
-    let sent = desk.told_me(&text, &[LINK], &acts);
+    let sent = desk.sends().ask(ME, &text, &acts, Wake::Now);
+    let sent = desk.room.logged(sent.expect("a call"));
     assert_eq!(sent.to, [REVIEW]);
     assert_eq!(desk.unread(ME), [], "it is not there yet");
     let called = |who: &str| {
