@@ -1131,7 +1131,8 @@ fn what_became_of_a_workers_message_is_told_at_its_row_or_to_a_lead() {
         by_itself: None,
     };
     let text = "Which base has T-0001/Menu?";
-    let cases: [(&str, Kind, &dyn Fn(&Desk)); 3] = [
+    type Happens<'a> = &'a dyn Fn(&Desk);
+    let cases: [(&str, Kind, Happens<'_>); 3] = [
         (SECOND, words(), &ended),
         ("other", words(), &unheard),
         (BOSS, Kind::Ask(AnsweredBy::Merge(merge)), &returned),
