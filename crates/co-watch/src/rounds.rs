@@ -330,7 +330,8 @@ impl Open {
         let mut sent_back = false;
         let thread = task.thread(&change.subject());
         let head = task.head_of(&change.subject(), &thread);
-        if let (Some(to), Some(head)) = (task.hears_of(change, gone), head) {
+        let to = task.hears_of(change, gone);
+        if let (Some(to), Some(head)) = (to, head) {
             let mut tell =
                 |round: &mut Round, sha: &Sha, asked: Vec<(Given, String)>, end| {
                     let (given, by): (Vec<_>, Vec<_>) = asked.into_iter().unzip();
