@@ -134,6 +134,15 @@ impl ChatProcesses {
         }))
     }
 
+    /// Whether a process of any chat, a member's or a person's own, names `conversation` as the one that it runs.
+    pub fn is_live(&self, conversation: &str) -> Result<bool, Refusal> {
+        let records = SessionRecords(self.home.claude_sessions()).all()?;
+        let names = |record: &SessionRecord| {
+            record.session_id.as_deref() == Some(conversation) && record.alive()
+        };
+        Ok(records.0.iter().any(names))
+    }
+
     /// Whether a process of the chat runs.
     pub fn runs(&self, session: &str) -> Result<bool, Refusal> {
         Ok(!self.live(session)?.is_empty())
@@ -211,6 +220,10 @@ impl Chats for LiveChats {
 
     fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.processes.conversation(session)
+    }
+
+    fn is_live(&self, conversation: &str) -> Result<bool, Refusal> {
+        self.processes.is_live(conversation)
     }
 
     fn runs(&self, session: &str) -> Result<bool, Refusal> {
