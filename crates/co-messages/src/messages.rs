@@ -618,8 +618,7 @@ impl Prompt {
     /// The messages that `prompt` names, where it is one that [`Prompt::naming`] made; none for any other.
     pub fn named_in(prompt: &str) -> Vec<MessageId> {
         let named = prompt.split_once(NAMES).and_then(|(count, rest)| {
-            let (named, _) = rest.split_once(BESIDE)?;
-            Some((count.parse::<usize>().ok()?, named))
+            Some((count.parse::<usize>().ok()?, rest.strip_suffix(BESIDE)?))
         });
         let Some((count, named)) = named else {
             return Vec::new();

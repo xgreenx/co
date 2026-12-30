@@ -380,6 +380,7 @@ fn a_prompt_whose_messages_are_read_begins_no_turn() -> Outcome {
     let of_mod = "1 company messages for you: M-0001 from dev-2. Their text is beside this prompt, or comes with your next tool call.";
     let of_other = of_mod.replace("M-0001", "M-0002");
     let of_person = format!("Why did I get this? {of_mod}");
+    let of_both = format!("{of_mod} And what of the menu?");
     let ask = Item::Ask {
         id: "M-0001".parse()?,
         from: member_name("dev-2"),
@@ -394,6 +395,7 @@ fn a_prompt_whose_messages_are_read_begins_no_turn() -> Outcome {
         (Some(vec![unread(Wake::Now, false)?]), &of_other, true),
         (Some(vec![ask]), of_mod, true),
         (Some(Vec::new()), &of_person, true),
+        (Some(Vec::new()), &of_both, true),
         (None, of_mod, true),
     ] {
         let case = format!("{open:?}: {prompt}");
