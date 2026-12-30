@@ -412,8 +412,8 @@ fn an_older_one_that_came_meanwhile_makes_room_for_the_lent_one() -> Outcome {
 }
 
 /// A person types into the chat while the lent conversation lies there, and what tells of it does not go out at first. Breaks:
-/// bring the chat's own conversation back without a word of it; name what no person typed; or forget it once the lent one lies
-/// in the store, or left it.
+/// bring the chat's own conversation back without a word of it; name what no person typed; leave out how the lent one is found
+/// once it left the store; or forget it once that one lies in the store, or left it.
 #[test]
 fn what_a_person_typed_meanwhile_is_told_with_its_conversation() -> Outcome {
     for read in [None, Some(MESSAGE)] {
@@ -434,7 +434,8 @@ fn what_a_person_typed_meanwhile_is_told_with_its_conversation() -> Outcome {
         };
         assert_eq!(tell.address, READER.session);
         let place = stored.display().to_string();
-        for named in ["12:52:10", WORKER.action, &place] {
+        let finds = format!("`co action {}`", WORKER.action);
+        for named in ["12:52:10", &place, &finds] {
             assert!(tell.text.contains(named), "{named}: {}", tell.text);
         }
         assert!(!tell.text.contains("12:51:10"), "{}", tell.text);

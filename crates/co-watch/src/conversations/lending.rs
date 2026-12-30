@@ -201,11 +201,12 @@ impl Loan {
         if !self.typed.is_empty() {
             let typed: Vec<String> = self.typed.iter().map(At::to_string).collect();
             parts.push(format!(
-                "A person typed here at {}. The conversation of `{}` holds the words and the answer, in {} while no chat goes on \
-                 in it: read them before you go on.",
+                "A person typed here at {}. The conversation of `{keeper}` holds the words and the answer, in {} while no chat \
+                 goes on in it: read them before you go on. Once a chat does, `co action {keeper}` prints which one, and its \
+                 conversation.",
                 typed.join(", "),
-                self.keeper,
-                stored.display()
+                stored.display(),
+                keeper = self.keeper
             ));
         }
         let text = format!(
