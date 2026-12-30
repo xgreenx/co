@@ -38,6 +38,7 @@ use co_messages::{
     },
     messages::room::Room,
     msg::{
+        asleep::Sleepers,
         begun::Begun,
         delivered::Deliveries,
         question::{
@@ -58,7 +59,11 @@ use co_page::{
     seen::Seen,
     written::Written,
 };
-use co_run::Runs;
+use co_run::{
+    Calls,
+    GITHUB,
+    Runs,
+};
 use co_store::roster::{
     Callers,
     StartedPrograms,
@@ -125,6 +130,7 @@ use super::{
     compiler::{
         Carried as Lints,
         OwnCompiler,
+        away::AwayCompiler,
     },
     copies::CopyUse,
     deciding::LedgerDecides,
@@ -143,7 +149,10 @@ use crate::{
             fetch::Release,
         },
     },
-    provenance::Provenance,
+    provenance::{
+        self,
+        Provenance,
+    },
 };
 
 /// What the daemon's duties and routes share, built once: one room, one read of the staff and one clock, and what the
@@ -172,6 +181,8 @@ pub struct Common<'d> {
     pub deliveries: Arc<Deliveries>,
     /// The judgements of members' stops.
     pub hearing: Arc<StoreHearing>,
+    /// Which members sleep.
+    pub sleepers: Sleepers,
     /// What the routes have read of GitHub to tell which earlier verdicts count.
     pub carry: Arc<KeptCarry>,
     /// The judge of what the owner's page shows.
@@ -298,9 +309,14 @@ impl<'d> Common<'d> {
             clock.clone(),
         )?);
         let (indexes, indexes_heard) = IndexNews::of(Arc::clone(&room), line.bell());
-        let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
-            .keeping(daemon.saved_reads());
         let github = daemon.github();
+        let sleepers = Sleepers::of(
+            Arc::clone(&room),
+            Arc::new(daemon.looks(&room, &github, Arc::clone(&staff) as _)),
+        );
+        let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
+            .keeping(daemon.saved_reads())
+            .knowing(sleepers.clone());
         let callers = Callers {
             records: SessionRecords(daemon.home.claude_sessions()),
             launchers: LauncherRoots::of(&daemon.home, Arc::new(System::default())),
@@ -431,21 +447,32 @@ impl<'d> Common<'d> {
             conflicts_heard,
             indexes: Arc::new(indexes),
             indexes_heard,
-            compiler: Arc::new(OwnCompiler {
-                folder: daemon.home.state_dir(&daemon.id).join("compiled"),
-                program: env::current_exe()
-                    .map_err(|error| Refusal::new(format!("this program: {error}")))?,
-                clippy: Lints::OURS,
-                toolchains: OwnToolchains::of(&daemon.home.work().join(BUILDS)),
-                home: daemon.home.clone(),
-                build: daemon.build.clone(),
-                hooks: daemon.parts.hooks(),
-                here: daemon.here(),
-                env: Env::current(),
-                laying: Mutex::default(),
-                open: Mutex::default(),
-                longest: None,
-                most: Bounds::default().folder,
+            compiler: Arc::new(AwayCompiler {
+                own: OwnCompiler {
+                    folder: daemon.home.state_dir(&daemon.id).join("compiled"),
+                    program: env::current_exe().map_err(|error| {
+                        Refusal::new(format!("this program: {error}"))
+                    })?,
+                    clippy: Lints::OURS,
+                    toolchains: OwnToolchains::of(&daemon.home.work().join(BUILDS)),
+                    home: daemon.home.clone(),
+                    build: daemon.build.clone(),
+                    hooks: daemon.parts.hooks(),
+                    here: daemon.here(),
+                    env: Env::current(),
+                    laying: Mutex::default(),
+                    open: Mutex::default(),
+                    longest: None,
+                    most: Bounds::default().folder,
+                },
+                // Without the folder that keeps what was searched, nothing leaves.
+                co: queue.as_ref().and_then(|_| provenance::whole_commit()),
+                source: daemon.mirrors(CopyUse::Programs),
+                calls: Calls::of,
+                github: GITHUB.to_owned(),
+                searched: queue.as_ref().map(Runs::searched).unwrap_or_default(),
+                building: Mutex::default(),
+                under_way: Mutex::default(),
             }),
             hosted: hosted.map(Arc::new),
             hosted_heard,
@@ -472,6 +499,7 @@ impl<'d> Common<'d> {
             github,
             clock,
             hearing: Arc::new(hearing),
+            sleepers,
             screens,
             begun: Arc::default(),
             disk,

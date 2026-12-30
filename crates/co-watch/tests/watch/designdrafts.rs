@@ -85,6 +85,12 @@ impl Seats {
 
     /// One pass of the drafts' duty at `now`: whom it told, by name, and the words.
     fn sent(&self, now: &str) -> Vec<(String, String)> {
+        let woken = self.wakes(now).into_iter();
+        woken.map(|(to, _, text)| (to, text)).collect()
+    }
+
+    /// The same, with whether each wakes its reader.
+    fn wakes(&self, now: &str) -> Vec<(String, bool, String)> {
         self.desk.at(now);
         let mut duty = DesignDrafts {
             drafts: Arc::clone(&self.duty.drafts),
@@ -95,7 +101,9 @@ impl Seats {
             panic!("the pass did not run")
         };
         let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
-        let mut sent: Vec<_> = sent.map(|sent| (sent.to.join(" "), sent.text)).collect();
+        let mut sent: Vec<_> = sent
+            .map(|sent| (sent.to.join(" "), sent.prompts(), sent.text))
+            .collect();
         sent.sort();
         sent
     }
@@ -181,10 +189,12 @@ fn all_drafts_go_out_once_as_soon_as_the_last_is_in() {
     seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
     seats.starts_anew();
 
-    let sent = seats.sent(SOON);
+    let woken = seats.wakes(SOON);
 
-    let to: Vec<&str> = sent.iter().map(|(to, _)| to.as_str()).collect();
-    assert_eq!(to, [ARCHITECT, FIRST]);
+    let to: Vec<_> = woken.iter().map(|(to, wakes, _)| (&**to, *wakes)).collect();
+    assert_eq!(to, [(ARCHITECT, true), (FIRST, false)], "its writer has it");
+    let sent = woken.into_iter().map(|(to, _, text)| (to, text));
+    let sent: Vec<(String, String)> = sent.collect();
     for (_, text) in &sent {
         for words in [
             OURS,

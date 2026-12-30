@@ -53,9 +53,9 @@ pub(crate) struct Known {
 /// What the daemon tells before a write that gives a row to a member.
 #[derive(Clone)]
 pub(crate) struct Handing {
-    known: Known,
+    pub(crate) known: Known,
     /// What moves the rows of each member on beside its own work.
-    moves: EachMoves,
+    pub(crate) moves: EachMoves,
 }
 
 /// Why a member is free: its open pieces, each with what it waits for.
@@ -104,31 +104,51 @@ impl fmt::Display for Hands<'_> {
 }
 
 impl InWork {
+    /// Whether the member began `one` of these: it took that, or let it go so lately that it stays with it.
+    fn begun(&self, one: &FreeRow) -> bool {
+        let parked =
+            |(task, row): &(String, String)| *task == one.task && row == one.row.id();
+        one.row.taker().is_some() || self.parked.iter().any(parked)
+    }
+
+    /// Whether the member began one of these that `counts`.
+    pub(crate) fn has_begun(&self, counts: impl Fn(&FreeRow) -> bool) -> bool {
+        self.rows.iter().any(|one| self.begun(one) && counts(one))
+    }
+
     /// The pieces that keep a member from `row` of `task`: those it began, and for a free row also those that the plan
-    /// means for it. None that serves a feature of `row` keeps it, and none at all where it began one of those: a member
-    /// may hold every row of a feature.
+    /// means for it. None that serves a feature of `row` keeps it, and none at all where it began one of those: the plan may
+    /// mean every row of a feature for one member, who takes them one after another or into one request.
     fn against(&self, task: &Task, row: &Row) -> Vec<&FreeRow> {
-        let begun = |one: &FreeRow| one.row.taker().is_some();
         let beside = |one: &FreeRow| one.task == task.id && one.row.shares_feature(row);
-        if self.rows.iter().any(|one| begun(one) && beside(one)) {
+        if self.rows.iter().any(|one| self.begun(one) && beside(one)) {
             return Vec::new();
         }
-        let blocks =
-            |one: &&FreeRow| !beside(one) && (begun(one) || row.free_for().is_some());
+        let blocks = |one: &&FreeRow| {
+            !beside(one) && (self.begun(one) || row.free_for().is_some())
+        };
         self.rows.iter().filter(blocks).collect()
     }
 
-    /// Why a take of `row` of `task` is refused to a member with this in work.
+    /// Why a take of `row` of `task` is refused to a member with this in work: any row that it began, one of the same feature
+    /// too, else what the plan means for it.
     pub(crate) fn refuses(&self, task: &Task, row: &Row) -> Option<Refusal> {
-        let hands = self.against(task, row);
-        (!hands.is_empty()).then(|| {
+        let begun = self.rows.iter().filter(|one| self.begun(one));
+        let begun: Vec<&FreeRow> = begun.collect();
+        if !begun.is_empty() {
+            return Some(Refusal::new(format!(
+                "you have {} in work: hand it in first, but for a row that goes into its request (`--joins <that row>`) or \
+                 mends what you broke live (`--mend \"<what broke>\"`); where it waits for somebody else, another row is \
+                 yours only after {}.",
+                Hands(begun),
+                self.bounds.stuck
+            )));
+        }
+        let meant = self.against(task, row);
+        (!meant.is_empty()).then(|| {
             Refusal::new(format!(
-                "you have {} in work, and a piece goes to whoever has nothing to write: go on with that first. What \
-                 waits for another piece, a review, a check, a merge or a version does not count. The rows of one \
-                 feature may all be yours at once. A row that goes into the request of one of yours: add --joins \
-                 <that row>. Where another member's request merged with the work of one: `co pr join <its link> --row \
-                 <row>`. Where a fault of yours is live, it goes first: add --mend \"<what broke>\".",
-                Hands(hands)
+                "the plan means {} for you: take that before a free row.",
+                Hands(meant)
             ))
         })
     }

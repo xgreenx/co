@@ -10,6 +10,7 @@ use co_core::{
     ConfigError,
     HttpsAddress,
     Refuses,
+    attached::Sum,
     checked_text,
 };
 use regex::Regex;
@@ -109,26 +110,6 @@ checked_text!(
     },
     NoName,
     NoName
-);
-
-/// The SHA-256 of a file, in hex.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-#[serde(try_from = "String")]
-pub struct Sum(String);
-
-/// Why a word is no checksum.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is no SHA-256: 64 digits of hex in small letters")]
-pub struct NoSum(String);
-
-checked_text!(
-    Sum,
-    |text| text.len() == 64
-        && text
-            .bytes()
-            .all(|sign| matches!(sign, b'0'..=b'9' | b'a'..=b'f')),
-    NoSum,
-    NoSum
 );
 
 /// A regular expression.

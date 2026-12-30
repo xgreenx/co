@@ -49,13 +49,19 @@ mod machine;
 mod macos;
 mod nextest;
 mod offers;
+mod pack;
+mod reading;
+mod run_folder;
 mod seen;
 mod sends;
+mod words;
 
 pub use door::{
     JOB,
+    PROGRAM,
     Relayed,
 };
+pub use files::Carries;
 use git::Change;
 pub(crate) use git::Git;
 use hosted::RunBranch;
@@ -76,15 +82,40 @@ use macos::MacCode;
 use nextest::Nextest;
 pub(crate) use offers::FILE;
 pub use offers::Offers;
-pub use seen::Look;
+pub use pack::Pack;
+pub use reading::{
+    Calls,
+    Held,
+    Reads,
+    Wanted,
+};
+pub use run_folder::{
+    RunFolder,
+    RunFolderError,
+};
 use seen::{
     GitHub,
     Shown,
+};
+pub use seen::{
+    Heads,
+    Look,
 };
 pub use sends::Sends;
 pub(crate) use sends::{
     Came,
     Sent,
+};
+pub(crate) use words::{
+    BEGINS,
+    Fate,
+    HOLDS,
+    LACKS,
+    NOTHING,
+    Order,
+    REFUSES,
+    TOOK,
+    WAITS_ONE,
 };
 
 /// Where GitHub shows its repositories.
@@ -335,13 +366,17 @@ impl Job {
         })
     }
 
-    /// What the other machine is asked: how many words follow and each of them, then how long the tar behind it is.
-    fn order(&self, files: usize) -> io::Result<Vec<u8>> {
+    /// What the other machine is asked: how many words follow and each of them.
+    fn order(&self) -> io::Result<Vec<u8>> {
         let names = [self.repo.as_str(), &self.branch];
         let words = names
             .into_iter()
             .chain(self.command.iter().map(String::as_str));
-        let words: Vec<&str> = words.collect();
+        Job::said(&words.collect::<Vec<_>>())
+    }
+
+    /// `words` as the other machine reads them: how many follow, and each of them.
+    fn said(words: &[&str]) -> io::Result<Vec<u8>> {
         if words.iter().any(|word| word.contains('\0')) {
             return Err(io::Error::other("a word holds a zero byte"));
         }
@@ -350,7 +385,6 @@ impl Job {
             order.push_str(word);
             order.push('\0');
         }
-        order.push_str(&format!("{files}\n"));
         Ok(order.into_bytes())
     }
 
@@ -415,6 +449,7 @@ struct Files<'a> {
 }
 
 /// The choice whether a run may leave.
+#[derive(Clone)]
 pub struct Away<'a> {
     /// The settings.
     pub leaves: &'a Leaves,
@@ -573,6 +608,11 @@ impl Away<'_> {
         self.searched(git, base, &git.commit(base, tree)?, Readers::Within)
     }
 
+    /// The folder that keeps the trees with the files of submodules in them.
+    pub(crate) fn joined(&self) -> PathBuf {
+        self.searched.join("joined")
+    }
+
     /// Passes `commit` on `base`, which stand for all of `whole`: once found clean it is not searched again.
     fn searched_once(
         &self,
@@ -685,9 +725,9 @@ impl Away<'_> {
                     .map(str::trim)
                     .filter(|line| !line.is_empty())
                     .collect();
-                let found: String = found.join("; ").chars().take(300).collect();
                 Err(Stays::Here(format!(
-                    "the search before a push stops its changes: {found}"
+                    "the search before a push stops its changes: {}",
+                    found.join("; ")
                 )))
             }
             Err(why) => Err(Stays::Shut(format!(
@@ -849,7 +889,19 @@ impl Away<'_> {
             })
             .collect();
         let tree = git.without(tree, &left)?;
-        let mut changed = git.changed(base, &tree)?;
+        self.passes(git, base, &tree, readers)
+    }
+
+    /// A commit of `tree` on `base` that no branch holds, once each file it changes is known as text and the search passed
+    /// over it.
+    fn passes(
+        &self,
+        git: &Git<'_>,
+        base: &Sha,
+        tree: &Sha,
+        readers: Readers,
+    ) -> Result<Sha, Stays> {
+        let mut changed = git.changed(base, tree)?;
         // The files of a submodule were passed by themselves.
         changed.retain(|change| ![NO_FILE, SUBMODULE].contains(&change.mode.as_str()));
         let unread = |change: &Change| {
@@ -872,7 +924,7 @@ impl Away<'_> {
         {
             return Err(unread(change));
         }
-        let made = git.commit(base, &tree)?;
+        let made = git.commit(base, tree)?;
         self.searched(git, base, &made, readers)?;
         Ok(made)
     }

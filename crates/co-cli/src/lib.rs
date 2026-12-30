@@ -170,7 +170,7 @@ use cmd::{
         },
     },
     self_merge::SelfMergeCommand,
-    server::ServerArgs,
+    server::ServerCommand,
     settings::SettingsArgs,
     shims::ShimsArgs,
     slack::SlackArgs,
@@ -742,11 +742,12 @@ impl Cli {
                 | Area::Version(_)
                 | Area::Run(
                     RunCommand::Turn(_)
-                        | RunCommand::Call
+                        | RunCommand::Call(_)
                         | RunCommand::Again(_)
                         | RunCommand::Stop(_)
                 )
                 | Area::Callers(CallersArgs::Make(_))
+                | Area::Server(ServerCommand::Run(_))
                 | Area::Start(_)
                 | Area::Agent(_)
                 | Area::Research(ResearchCommand::Run { .. })
@@ -764,6 +765,18 @@ impl Cli {
         }
         // The fence around it keeps the settings closed.
         if let Area::FreeFunctions(args) = &self.command {
+            let code = args.alone();
+            Cli::tell_used();
+            return code;
+        }
+        // It reads code by its own words alone, on a machine without a company too.
+        if let Area::Callers(CallersArgs::Make(args)) = &self.command {
+            let code = args.run();
+            Cli::tell_used();
+            return code;
+        }
+        // The machine that builds for others has no company.
+        if let Area::Server(ServerCommand::Run(args)) = &self.command {
             let code = args.alone();
             Cli::tell_used();
             return code;
@@ -930,13 +943,14 @@ pub enum Area {
     Disk(DiskArgs),
     /// The virtual machine Docker runs in: whether it is on, and who holds it until when. It runs only while held.
     Docker(DockerArgs),
-    /// The rented machine for builds and tests: set one up, or see what it lacks.
-    Server(ServerArgs),
     /// Short sessions of the company's AWS accounts, cut to what `aws.toml` allows.
     Aws(AwsArgs),
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
+    /// The rented machine for builds and tests: set one up, or see what it lacks.
+    #[command(subcommand)]
+    Server(ServerCommand),
     /// A program with its own words, as [`Cli::of`] reads its name from the table of started programs.
     #[command(skip)]
     Start(StartCommand),

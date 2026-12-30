@@ -2,6 +2,7 @@
 
 pub mod acted;
 pub mod answer_files;
+pub mod asleep;
 pub mod awaited;
 pub mod begun;
 pub mod buttons;

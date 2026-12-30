@@ -13,7 +13,7 @@
 mod folder;
 mod host;
 mod needs;
-mod server;
+mod setup;
 mod table;
 
 pub use folder::{
@@ -30,23 +30,21 @@ pub use needs::{
     Need,
     Needs,
 };
-pub use server::{
+pub use setup::{
     Answer,
-    Server,
-    ServerError,
+    Setup,
+    SetupError,
 };
 pub use table::{
     Made,
     Name,
     NoName,
     NoPattern,
-    NoSum,
     Own,
     Pattern,
     RepositoryRow,
     ServerTable,
     Source,
-    Sum,
     TableError,
     Tool,
     Toolchain,

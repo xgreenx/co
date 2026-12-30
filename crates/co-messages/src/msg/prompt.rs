@@ -101,7 +101,7 @@ pub struct Prompting {
 
 impl Prompting {
     /// What to deliver to `asking`'s member of its unread messages `unread` at `now`, before any is shaped: the heard
-    /// ones, none while a stop stands; nothing while none of them prompts but those a hook posted to `asking`'s session
+    /// ones, none while a stop stands or the member sleeps; nothing while none of them prompts but those a hook posted to `asking`'s session
     /// within [`DELIVERED`], which are that turn's, and those whose name it has as too long to carry; a wait while the quiet
     /// window the first other one that prompts opened, or a wake, runs.
     fn due(
@@ -116,7 +116,7 @@ impl Prompting {
             .into_iter()
             .filter(|sent| company.heard(sent))
             .collect();
-        if heard.is_empty() || company.stopped(member) {
+        if heard.is_empty() || company.asleep(member) || company.stopped(member) {
             return Err(Delivery::Nothing);
         }
         let held = self.deliveries.of(&asking.session);
@@ -242,12 +242,12 @@ impl Prompting {
         parts.lap("look");
         let woken = company.in_wake(member);
         parts.lap("wake");
-        let kept_back = woken || company.stopped(member);
+        let kept_back = woken || company.asleep(member) || company.stopped(member);
         parts.lap("stop");
         let (fresh, waiting): (Vec<Sent>, Vec<Sent>) = unread
             .into_iter()
             .partition(|sent| !kept_back && company.heard(sent));
-        // The end of a stop, a wake or a hold is no record of the log, so only the next ask finds these.
+        // The end of a rest, a stop, a wake or a hold is no record of the log, so only the next ask finds these.
         posted.pending |= !waiting.is_empty();
         parts.lap("heard");
         if fresh.is_empty() {

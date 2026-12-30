@@ -154,7 +154,7 @@ impl Slack {
             let content = self
                 .load(file, &mut left, number)
                 .map_or_else(FileContent::Left, |bytes| {
-                    FileContent::of(bytes.into(), approvals)
+                    FileContent::of(bytes.into(), &mut left, approvals)
                 });
             let given = GivenFile {
                 number,

@@ -7,6 +7,7 @@ use std::{
 };
 
 use co_core::{
+    Refusal,
     StaffLimits,
     daemon::Route,
 };
@@ -15,6 +16,7 @@ use co_store::{
     OwnerCell,
     Plan,
     Row,
+    order::Subtask,
     roster::{
         Member,
         Roster,
@@ -63,6 +65,14 @@ pub struct FreeRow {
 }
 
 impl FreeRow {
+    /// Its name across all tasks.
+    pub(crate) fn subtask(&self) -> Result<Subtask, Refusal> {
+        Ok(Subtask {
+            task: self.task.parse().map_err(Refusal::of)?,
+            row: self.row.id().to_owned(),
+        })
+    }
+
     /// `row` of `task`.
     pub fn of(task: &Task, row: &Row) -> FreeRow {
         FreeRow {
@@ -180,7 +190,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let roster = store.roster()?;
         let needs = self.offer_needs(store, &open);
         let plan = |id: &str| Ok(Arc::new(Plan::from(snapshot.planned(id)?.as_str())));
-        let board = Board::of(self.crew(&roster), open, plan, &told)?
+        let board = Board::of(self.crew(&roster)?, open, plan, &told)?
             .offering(needs)
             .told(self.stages.stages());
         let mut rows =

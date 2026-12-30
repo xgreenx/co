@@ -98,6 +98,7 @@ impl Staff {
                 name: "lead-1".into(),
                 by: "local_manager".into(),
                 why: "a pause".into(),
+                size: None,
             }),
         ];
         let lines = changes

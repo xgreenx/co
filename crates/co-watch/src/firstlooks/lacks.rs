@@ -144,6 +144,16 @@ impl Awaits {
     }
 }
 
+/// Who hears of what a request lacks.
+struct Hearers {
+    /// Its author, or who mends it in their place; none for one outside the staff, whom nobody here writes to.
+    author: Option<String>,
+    /// Who merges it by hand.
+    lead: String,
+    /// Whether it went with its rows to whoever is free: the member who takes it hears then what its author clears.
+    let_go: bool,
+}
+
 impl LacksTold {
     /// Takes `found`, the last judgement of each open request, for told, and gives what is new to whom. What a request no
     /// longer lacks is forgotten, so that it is told again once it comes back. One that is not judged now stays as it was.
@@ -164,6 +174,7 @@ impl LacksTold {
                 continue;
             };
             let mut now = BTreeSet::new();
+            let mut of_author = BTreeSet::new();
             let mut new: BTreeMap<Reader, Vec<&Lack>> = BTreeMap::new();
             for lack in &awaits.lacks {
                 let Some(reader) = awaits.reader(lack) else {
@@ -173,14 +184,22 @@ impl LacksTold {
                 if !told.contains(&known) {
                     new.entry(reader).or_default().push(lack);
                 }
-                now.insert(known);
+                match reader {
+                    Reader::Author => of_author.insert(known),
+                    Reader::Merger | Reader::Manager => now.insert(known),
+                };
             }
-            if !first && !new.is_empty() {
-                let (author, lead) = Self::of(&pr, staff, limits)?;
-                for (reader, new) in new {
+            if !of_author.is_empty() || !new.is_empty() {
+                let hearers = Hearers::of(&pr, staff, limits)?;
+                // Whoever takes it knows nothing of what its author was told.
+                match hearers.let_go {
+                    true => drop(new.remove(&Reader::Author)),
+                    false => now.append(&mut of_author),
+                }
+                for (reader, new) in new.into_iter().filter(|_| !first) {
                     let to = match reader {
-                        Reader::Author => author.as_deref(),
-                        Reader::Merger => Some(lead.as_str()),
+                        Reader::Author => hearers.author.as_deref(),
+                        Reader::Merger => Some(hearers.lead.as_str()),
                         Reader::Manager => Some(MANAGER),
                     };
                     let says = || awaits.says(&pr, reader, &new);
@@ -192,23 +211,32 @@ impl LacksTold {
         self.requests = Some(after);
         Ok(tells)
     }
+}
 
-    /// The author of `pr`, or who mends it in their place, but for one outside the staff, whom nobody here writes to; then
-    /// who merges it by hand.
+impl Hearers {
+    /// Those of `pr`.
     fn of(
         pr: &PullRequestRef,
         staff: &KeptStaff,
         limits: &StaffLimits,
-    ) -> Result<(Option<String>, String), Refusal> {
+    ) -> Result<Hearers, Refusal> {
         staff.read(|index, roster| {
             let gone: Absent = roster.gone(limits);
             let Some(task) = index.task_of(&pr.into()).ok().flatten() else {
-                return (Some(MANAGER.to_owned()), MANAGER.to_owned());
+                return Hearers {
+                    author: Some(MANAGER.to_owned()),
+                    lead: MANAGER.to_owned(),
+                    let_go: false,
+                };
             };
             let author = task.developer(pr, &gone).unwrap_or(MANAGER);
             let lead = task.lead_beside(author, &gone).unwrap_or(MANAGER);
             let inside = !task.outside.contains_key(pr);
-            (inside.then(|| author.to_owned()), lead.to_owned())
+            Hearers {
+                author: inside.then(|| author.to_owned()),
+                lead: lead.to_owned(),
+                let_go: task.is_let_go(pr),
+            }
         })
     }
 }

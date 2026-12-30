@@ -555,6 +555,7 @@ fn who_wrote_a_part_by_another_task_is_no_reviewer_of_the_other_side() -> Outcom
             row: "Roof".to_owned(),
             repos: vec![REPO.to_owned()],
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         };
         let joined = PrJoined {
@@ -815,5 +816,27 @@ fn the_sides_an_author_was_asked_about_are_told() -> Outcome {
         told(&case)?,
         [format!("{id}/Marks shares the marks: {OTHER} at ddddddd")]
     );
+    Ok(())
+}
+
+/// Breaks: ask a reviewer again what it compared after each push of the request that it reads; or keep it once the other side
+/// moved, or where a file that it names changed.
+#[test]
+fn what_was_compared_stays_in_a_form_while_the_other_side_stands() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.opened("b")?;
+    let blank = case.form_asking("peer", &NoCallers)?.0;
+    let said = r#""compared":"the fields of src/net.rs""#;
+    let old = case.filled(&blank, &[(r#""compared":"""#, said)])?;
+    case.push(&commit("c"), &["fn go() {}"]);
+    let kept = |case: &Case, file: &str| -> Outcome<bool> {
+        let text = case.brought("peer", &old, &NoCallers, file)?;
+        assert_eq!(text.matches(r#"{"bond":1,"#).count(), 1, "{text}");
+        Ok(text.contains(said))
+    };
+    assert!(kept(&case, "src/other.rs")?);
+    assert!(!kept(&case, "src/net.rs")?);
+    case.other(PrState::Open, &commit("d"), None);
+    assert!(!kept(&case, "src/other.rs")?);
     Ok(())
 }

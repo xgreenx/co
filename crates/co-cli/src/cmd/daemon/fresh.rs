@@ -25,6 +25,7 @@ use co_review::{
         Over,
     },
     fresh_reviews::{
+        FreshRest,
         FreshReviews,
         LastCall,
     },
@@ -41,6 +42,7 @@ use co_store::{
     store::Store,
 };
 use co_watch::pace::Budget;
+use jiff::Timestamp;
 use serde_json::value::RawValue;
 
 use super::pressing::LiveLooks;
@@ -123,7 +125,12 @@ impl Freshness {
             }
             return Ok(None);
         }
-        let ended = company.due_fresh(&roster, Some(session))?.remove(session);
+        let left_open = self.room.read(|mailroom| mailroom.left_open(session));
+        // A review under way that keeps the memory of the others says nothing of a conversation at rest.
+        let ended = company
+            .due_fresh(&roster, Some(session))?
+            .remove(session)
+            .and_then(|due| due.leaving(left_open.clone()));
         let due = match ended {
             Some(due) => Some(due),
             None => {
@@ -138,21 +145,22 @@ impl Freshness {
                         .filter(|_| done())
                         .and_then(|rule| rule.due(member, running.since, last()?))
                 } else {
-                    let rests = || self.room.read(|mailroom| mailroom.at_rest(session));
-                    let cold = rest
-                        .filter(|_| rests())
-                        .and_then(|rule| rule.cold(last()?, self.store.reading().now()));
+                    let now = self.store.reading().now();
+                    let rests = |rule: &FreshRest| {
+                        let since =
+                            now.checked_sub(rule.cached).unwrap_or(Timestamp::MIN);
+                        self.room
+                            .read(|mailroom| mailroom.at_rest(session, since.into()))
+                    };
+                    let cold =
+                        rest.filter(rests).and_then(|rule| rule.cold(last()?, now));
                     cold.map(|cold| company.due_at_rest(&roster, session, cold))
                         .transpose()?
                         .flatten()
                 }
             }
         };
-        let Some(due) = due else {
-            return Ok(None);
-        };
-        let left_open = self.room.read(|mailroom| mailroom.left_open(session));
-        let Some(mut due) = due.leaving(left_open) else {
+        let Some(mut due) = due.and_then(|due| due.leaving(left_open)) else {
             return Ok(None);
         };
         if !matches!(due.over, Over::Rested(_) | Over::Long(_)) || due.summed.is_some() {

@@ -2955,6 +2955,7 @@ impl Lab {
             row: "Cart".to_owned(),
             repos: Vec::new(),
             word: None,
+            goes_on: false,
             said: TakeSaid::default(),
         };
         store.append(
@@ -3012,8 +3013,8 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
 }
 
 /// The mod clears the long conversation of a member at rest once the cache holds it no more.
-/// Breaks: clear it while the cache holds it, or while the member owes an answer; clear a short one; or read the end of a
-/// row alone.
+/// Breaks: clear it while the cache holds it, or while the member owes an answer; keep it for an ask of the member's own that
+/// nobody answers, or leave that out of the text that opens the next one; clear a short one; or read the end of a row alone.
 #[test]
 fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error>> {
     let rule =
@@ -3033,9 +3034,14 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
     assert_eq!(lab.prompted(LAST).clear, None, "the cache holds it");
     lab.called(100_001, 61)?;
     lab.answers_an_ask()?;
+    let file = lab.home.path().join("words.md");
+    let file = file.to_str().ok_or("a path in UTF-8")?;
+    let own = ["msg", "send", "dev-1", "--ask", "--body-file", file];
+    let own = lab.run(&own).sent();
     let first = lab.prompted(LAST).clear.ok_or("it clears")?;
     assert!(
-        first.contains("you came to rest in the last one"),
+        first.contains("you came to rest in the last one")
+            && first.contains(&format!("nobody answered yet: {own}.")),
         "{first}"
     );
     serving.crash();

@@ -86,6 +86,7 @@ use crate::{
         record::{
             MergeLine,
             MessageId,
+            Read,
             Record,
             Sent,
             Wake,
@@ -268,7 +269,7 @@ impl WakeNotices {
             limit: ask.limit,
         }
         .to_string();
-        let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
+        let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Ride)?;
         self.post(&reach, notice)
     }
 
@@ -455,6 +456,30 @@ impl WatcherSends {
         })
     }
 
+    /// [`WatcherSends::ask`] of the one session `member`, which reads `text` in the answer of its own command: it owes the
+    /// act, and no message of it is still to come.
+    pub fn ask_read(
+        &self,
+        member: &str,
+        text: &str,
+        acts: &[AskedAct],
+    ) -> Result<MessageId, NoticeError> {
+        self.log(member, text, Wake::Ride, |sent| {
+            let read = Read {
+                id: sent.id,
+                reader: member.to_owned(),
+                at: sent.at,
+            };
+            let ask = Sent {
+                notice: false,
+                asks_back: true,
+                acts: acts.to_vec(),
+                ..sent
+            };
+            (ask, Some(Record::Read(read)))
+        })
+    }
+
     /// Logs what `shaped` makes of the watcher's notice `text` to `address`, reaching its recipients as `wake` says, and
     /// answers its id.
     pub fn tell(
@@ -535,7 +560,7 @@ impl WatcherSends {
             to => (address, to?),
         };
         let set = self.settings.now();
-        // By its name a notice reaches who rests; by a role that rests whole it would reach nobody.
+        // By its name a notice waits for who rests; by a role that rests whole it would reach nobody.
         let rests = |to: &[String]| {
             reach.directory.is_role(address)
                 && !to.is_empty()

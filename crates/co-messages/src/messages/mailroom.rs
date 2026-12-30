@@ -1173,6 +1173,14 @@ impl Mailroom {
         first.map_or(&ask.sent.sender, |first| &first.asker)
     }
 
+    /// The members that owe an answer to the ask `id`.
+    pub(crate) fn owing(&self, id: MessageId) -> Vec<String> {
+        let inboxes = self.index.inboxes.iter();
+        let owing =
+            inboxes.filter(|(_, inbox)| inbox.open().any(|ask| ask.sent.id == id));
+        owing.map(|(member, _)| member.clone()).collect()
+    }
+
     /// Each open ask with the member that owes its answer, by member.
     pub(crate) fn open_asks(&self) -> Vec<(&str, &Ask)> {
         let inboxes = self.index.inboxes.iter();
@@ -1187,6 +1195,13 @@ impl Mailroom {
     pub fn in_hands(&self) -> impl Iterator<Item = (&str, &Sent, At)> {
         let open = self.open_asks().into_iter();
         open.filter_map(|(member, ask)| Some((member, &ask.sent, ask.in_hands()?)))
+    }
+
+    /// Each ask that its member has not read, with the member.
+    pub(crate) fn unread_asks(&self) -> impl Iterator<Item = (&str, &Sent)> {
+        let unread = self.open_asks().into_iter();
+        let unread = unread.filter(|(_, ask)| ask.read.is_none());
+        unread.map(|(member, ask)| (member, &ask.sent))
     }
 
     /// The messages at `since` or later, in the order logged, as far back as

@@ -20,6 +20,7 @@ use co_core::{
 use co_github::{
     Commit,
     GitHub,
+    Standing,
 };
 use co_watch::train::{
     End,
@@ -68,6 +69,9 @@ const PROGRAM: &str = "program";
 pub(crate) struct Versions(PathBuf);
 
 impl Versions {
+    /// How many of the newest keep their folders, the one that serves among them.
+    pub(crate) const STAY: usize = 10;
+
     /// Those in the update's folder `builds`.
     pub(crate) fn of(builds: &Path) -> Versions {
         Versions(builds.join("versions"))
@@ -101,11 +105,17 @@ impl Versions {
         Ok(None)
     }
 
-    /// The commits of the versions whose program, built by this machine, is kept.
-    pub(crate) fn built(&self) -> Result<Vec<Sha>, Refusal> {
-        let mut commits = self.commits()?;
-        commits.retain(|rev| self.program(rev).symlink_metadata().is_ok());
-        Ok(commits)
+    /// Whether a program of `rev`, built by this machine, is kept.
+    pub(crate) fn has_built(&self, rev: &Sha) -> bool {
+        self.program(rev).symlink_metadata().is_ok()
+    }
+
+    /// Removes the folder of the version of `rev`, with the checkout of its trial where a stop left one.
+    pub(crate) fn forget(&self, rev: &Sha) -> Result<(), Refusal> {
+        let own = self.folder(rev);
+        let gone = fs::remove_dir_all(&own).if_there();
+        gone.map(drop)
+            .map_err(|e| Refusal::new(format!("{}: {e}", own.display())))
     }
 
     /// Keeps `built`, the program that this machine built of `rev`, and its record last: a program without one was never
@@ -254,6 +264,18 @@ impl Proofs<'_> {
         Ok((!self.looked(&named)?).then_some(named))
     }
 
+    /// Whether the version that `head` requests waits for its checks on main: they have not passed. A way back brings what has
+    /// served.
+    pub fn unchecked(&self, head: &Sha) -> Result<bool, Refusal> {
+        let commit = self.pin(head)?.source();
+        if self.tried(&commit)?.is_some_and(|tried| tried.back) {
+            return Ok(false);
+        }
+        let checked = Commit::checked_on_main(&commit.repo, self.github);
+        let checked = checked.map_err(Refusal::of)?;
+        Ok(checked.standing(&commit, self.github)? != Standing::Passed)
+    }
+
     /// Whether `version` passed its look.
     pub(crate) fn looked(&self, version: &Commit) -> Result<bool, Refusal> {
         Ok(self.kept::<Passed>(version, LIVE)?.is_some())
@@ -342,6 +364,14 @@ impl Proofs<'_> {
             .map_err(|e| unread(e.to_string()))?;
         text.map(|text| serde_json::from_slice(&text).map_err(|e| unread(e.to_string())))
             .transpose()
+    }
+
+    /// Forgets what `file` keeps of `version`.
+    pub(crate) fn forget(&self, version: &Commit, file: &str) -> Result<(), Refusal> {
+        let file = self.own(version).join(file);
+        let gone = fs::remove_file(&file).if_there();
+        gone.map(drop)
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
     }
 
     /// Keeps `what` of `version` in `file`.

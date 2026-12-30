@@ -172,11 +172,17 @@ impl Machine {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 
+    /// Whether it names a folder of files.
+    pub(crate) fn lends(&self) -> bool {
+        !self.reads.is_empty()
+    }
+
     /// How the code of `repo` is read.
     pub(crate) fn read_by(&self, repo: &Repo) -> ReadBy {
         ReadBy {
             features: self.features.get(repo).cloned().unwrap_or_default(),
             limits: self.limits.0,
+            target: None,
         }
     }
 

@@ -2,12 +2,17 @@
 //! reads free again, and nobody takes it before the answer.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     path::Path,
+    time::Duration,
 };
 
 use co_core::{
+    Assigned,
     Body,
     ChangeName,
     Decision,
@@ -59,11 +64,13 @@ use co_store::{
         Roster,
     },
     task::{
+        HandedOver,
         Of,
         Task,
         Tasks as _,
     },
 };
+use jiff::Timestamp;
 
 use crate::fixture::{
     Desk,
@@ -364,6 +371,374 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     let Took { row, .. } = desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-9 (took; was free (developer))");
     assert!(busy()?, "dev-9 is at rest with the row it took back");
+    Ok(())
+}
+
+/// Who parks a row for an answer stays with it for as long as the times say: no other row and no empty conversation, then
+/// both. A row that was given back keeps nobody. Breaks: let a park free its member at once, or never.
+#[test]
+fn a_parked_row_keeps_its_member_for_a_while() -> Outcome {
+    let start: Timestamp = LATER.parse()?;
+    let taken = |leaving: Leaving, minutes: u64| -> Outcome<Result<String, String>> {
+        let mut desk = desk()?;
+        let plan = desk.file("plan.md");
+        let third = "| C. the bell | free (developer) | open | 1 |\n";
+        fs::write(desk.path("plan.md"), format!("{plan}{third}"))?;
+        desk.go_to(start);
+        desk.co("dev-9").leave(desk.id(), "A", leaving)?;
+        desk.questions
+            .0
+            .replace(Some(vec![question("Q-0012", unanswered())?]));
+        desk.go_to(start + Duration::from_secs(minutes * 60));
+        let alone = Wanted {
+            said: TakeSaid {
+                alone: Some("the bell rings".to_owned()),
+                ..TakeSaid::default()
+            },
+            ..Wanted::from("C")
+        };
+        let told = desk.co("dev-9").waits_end(&Roster::of(desk.store())?)?;
+        let ends: Vec<Timestamp> = told.ends.into_iter().map(|(end, _)| end).collect();
+        let took = desk.co("dev-9").take(desk.id(), alone);
+        let stays = took
+            .is_err()
+            .then_some(start + Duration::from_secs(15 * 60));
+        assert_eq!(ends, Vec::from_iter(stays), "after {minutes} minutes");
+        Ok(took
+            .map(|took| took.row.id().to_owned())
+            .map_err(|refused| refused.to_string()))
+    };
+    let refused = taken(leaving()?, 14)?.expect_err("it stays with A");
+    assert!(refused.contains("A in work"), "{refused}");
+    assert_eq!(taken(leaving()?, 16)?, Ok("C".to_owned()));
+    let back = Leaving::back("It needs a locksmith.".to_owned(), None)?;
+    assert_eq!(taken(back, 1)?, Ok("C".to_owned()));
+    Ok(())
+}
+
+/// A row let go for an answer, taken again and given back keeps its first member no more, nor does one that another member
+/// let go for an answer since. Break: look past the last let-go, and dev-9 stays with row A in both and is refused row C in
+/// the second.
+#[test]
+fn only_the_last_let_go_of_a_row_keeps_its_member() -> Outcome {
+    let start: Timestamp = LATER.parse()?;
+    for (then, last) in [
+        (
+            "dev-9",
+            Leaving::back("It needs a locksmith.".to_owned(), None)?,
+        ),
+        ("dev-10", leaving()?),
+    ] {
+        let mut desk = desk()?;
+        let plan = desk.file("plan.md");
+        let third = "| C. the bell | free (developer) | open | 1 |\n";
+        fs::write(desk.path("plan.md"), format!("{plan}{third}"))?;
+        let alone = |row: &str| Wanted {
+            said: TakeSaid {
+                alone: Some("one at a time".to_owned()),
+                ..TakeSaid::default()
+            },
+            ..Wanted::from(row)
+        };
+        let back = Leaving::back("Its door is another's.".to_owned(), None)?;
+        desk.co("dev-10").leave(desk.id(), "B", back)?;
+        desk.go_to(start);
+        desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+        desk.questions.0.replace(Some(vec![question(
+            "Q-0012",
+            Stands::Ended(LATER.parse()?),
+        )?]));
+        desk.questions.1.replace(vec![(
+            "Q-0012".parse::<QuestionId>()?,
+            Answer::Words("one file".to_owned()),
+        )]);
+        desk.go_to(start + Duration::from_secs(60));
+        desk.co(then).take(desk.id(), alone("A"))?;
+        desk.go_to(start + Duration::from_secs(120));
+        desk.co(then).leave(desk.id(), "A", last)?;
+        desk.questions
+            .0
+            .replace(Some(vec![question("Q-0012", unanswered())?]));
+        desk.go_to(start + Duration::from_secs(180));
+        let told = desk.co("dev-9").waits_end(&Roster::of(desk.store())?)?;
+        let stays = told.ends.iter().any(|(_, member)| member == "local_dev-9");
+        assert!(!stays, "after {then}: {:?}", told.ends);
+        let took = desk.co("dev-9").take(desk.id(), alone("C"));
+        let took = took.map(|took| took.row.id().to_owned());
+        assert_eq!(
+            took.map_err(|refused| refused.to_string()),
+            Ok("C".to_owned()),
+            "after {then}"
+        );
+    }
+    Ok(())
+}
+
+/// A parked row that the plan means for its member alone, whose cell then names no taker. Breaks: read from that cell
+/// whether the member began it, and it takes another row at once, or reads that it should take the row that waits; or
+/// count one that the owner's hold stops.
+#[test]
+fn a_parked_row_of_one_member_keeps_it_too() -> Outcome {
+    let start: Timestamp = LATER.parse()?;
+    let taken = |other: &str,
+                 minutes: u64,
+                 held: bool|
+     -> Outcome<Result<String, String>> {
+        let mut desk = Desk::open()?;
+        let plan = format!(
+            "| row | owner | state | points |\n|---|---|---|---|\n| A. the gate | only dev-9 | open | 1 |\n\
+             | C. the bell | {other} | open | 1 |\n"
+        );
+        fs::write(desk.path("plan.md"), plan)?;
+        desk.hire("dev-9", "developer", "claude")?;
+        desk.go_to(start);
+        let alone = |row: &str| Wanted {
+            said: TakeSaid {
+                alone: Some("one at a time".to_owned()),
+                ..TakeSaid::default()
+            },
+            ..Wanted::from(row)
+        };
+        desk.co("dev-9").take(desk.id(), alone("A"))?;
+        desk.co("dev-9").leave(desk.id(), "A", leaving()?)?;
+        desk.questions
+            .0
+            .replace(Some(vec![question("Q-0012", unanswered())?]));
+        if held {
+            desk.staff(Change::Held {
+                at: LATER.parse()?,
+                entry: "W-0001".to_owned(),
+                words: "stop all but C".to_owned(),
+                except: [format!("{}/C", desk.task)].into(),
+            })?;
+        }
+        desk.go_to(start + Duration::from_secs(minutes * 60));
+        let took = desk.co("dev-9").take(desk.id(), alone("C"));
+        Ok(took
+            .map(|took| took.row.id().to_owned())
+            .map_err(|refused| refused.to_string()))
+    };
+    for other in ["only dev-9", "free (developer)"] {
+        let refused = taken(other, 1, false)?.expect_err("it stays with A");
+        assert!(refused.contains("A in work"), "{other}: {refused}");
+        assert_eq!(taken(other, 16, false)?, Ok("C".to_owned()), "{other}");
+        assert_eq!(taken(other, 1, true)?, Ok("C".to_owned()), "{other}, held");
+    }
+    Ok(())
+}
+
+/// A take of `row` alone, beside whatever its member has in work.
+fn one(row: &str) -> Wanted {
+    Wanted {
+        said: TakeSaid {
+            alone: Some("one at a time".to_owned()),
+            mend: Some("the bell".to_owned()),
+            ..TakeSaid::default()
+        },
+        ..Wanted::from(row)
+    }
+}
+
+/// A request of dev-9's for the rows A and D of `owner`, D after A, which its reviewers send back; dev-9 has row C in work
+/// too where `next` says so.
+fn sent_back(owner: &str, next: bool) -> Outcome<(Desk, HandedOver)> {
+    sent_back_for(&["A", "D"], owner, next)
+}
+
+/// The same of a request for `rows`, each after the one before it.
+fn sent_back_for(rows: &[&str], owner: &str, next: bool) -> Outcome<(Desk, HandedOver)> {
+    let desk = Desk::open()?;
+    let mut plan =
+        "| row | owner | after | feature | state | points |\n|---|---|---|---|---|---|\n\
+                    | C. the bell | free (developer) |  | Bell | open | 1 |\n"
+            .to_owned();
+    let mut after = "";
+    for &row in rows {
+        plan += &format!("| {row}. the gate | {owner} | {after} | Gate | open | 1 |\n");
+        after = row;
+    }
+    fs::write(desk.path("plan.md"), plan)?;
+    desk.hire("dev-9", "developer", "claude")?;
+    desk.hire("dev-10", "developer", "claude")?;
+    for &row in rows {
+        desk.co("dev-9").take(desk.id(), one(row))?;
+    }
+    let url = pull(pr!(21));
+    let link = PrLinked {
+        url: url.clone().into(),
+        author: String::new(),
+    };
+    desk.write_to(&desk.task, "dev-9", link)?;
+    let [first, beside @ ..] = rows else {
+        return Err("a request is for a row".into());
+    };
+    let named = PrRow {
+        url: url.into(),
+        row: (*first).to_owned(),
+        beside: beside.iter().map(|&row| row.to_owned()).collect(),
+    };
+    desk.write_to(&desk.task, "dev-9", named)?;
+    if next {
+        desk.co("dev-9").take(desk.id(), one("C"))?;
+    }
+    let change = ChangeName::from(pull(pr!(21)));
+    let handed = desk
+        .co("dev-9")
+        .hand_over(desk.id(), &change, "answer the changes")?;
+    Ok((desk, handed))
+}
+
+/// Breaks: hand a request on while it is its author's only piece, and nobody mends it who knows it; give it with one of its
+/// rows alone, or refuse the one that waits for the other; leave it with its author, who then answers for what another one
+/// pushes; or hand on a row that is one member's alone.
+#[test]
+fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
+    let free = "free (developer)";
+    assert_eq!(sent_back(free, false)?.1, HandedOver::Stays);
+    assert_eq!(sent_back("only dev-9", true)?.1, HandedOver::Stays);
+
+    let (desk, handed) = sent_back("dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    let change = ChangeName::from(pull(pr!(21)));
+    let again = desk.co("dev-9").hand_over(desk.id(), &change, "the same")?;
+    assert_eq!(again, HandedOver::Before);
+    let took = desk.co("dev-10").take(desk.id(), "A")?;
+    let along: Vec<&str> = took.joined.iter().map(Row::id).collect();
+    assert_eq!((took.row.id(), along), ("A", vec!["D"]));
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(task.self_reviewer(&change), Some("local_dev-10"));
+    let rows: BTreeSet<&str> = task
+        .rows_of(&change, Of::Any)
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(rows, ["A", "D"].into());
+    assert_eq!(task.row_lefts["A"].left, "answer the changes");
+    Ok(())
+}
+
+/// Breaks: let a member link a request that goes with two rows, and it takes one of them alone; or let the link of another
+/// request take one of the two.
+#[test]
+fn a_link_takes_no_row_out_of_a_request_sent_back() -> Outcome {
+    let (desk, handed) = sent_back("dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    let assigned = Assigned {
+        role: "developer".to_owned(),
+        member: "local_dev-10".to_owned(),
+        name: "dev-10".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.write_to(&desk.task, "manager", assigned)?;
+    // Either row brings the other.
+    let takes = ["A", "D"].map(|row| format!("`co take {} {row}`", desk.id()));
+    let names_take = |why: &str| takes.iter().any(|take| why.contains(take));
+    for member in ["dev-9", "dev-10"] {
+        let refused = desk
+            .co(member)
+            .may_link(&desk.task, &pull(pr!(21)))
+            .refused();
+        assert!(names_take(&refused), "{member}: {refused}");
+    }
+
+    let other = pull(pr!(22));
+    let link = PrLinked {
+        url: other.clone().into(),
+        author: String::new(),
+    };
+    desk.write_to(&desk.task, "dev-10", link)?;
+    let mut co = desk.co("dev-10");
+    let row = co.open_row(desk.id(), "A")?;
+    let RowOfPr::Untaken(_, why) = co.row_of(desk.id(), &other, Some(row))? else {
+        return Err("the link took A out of the request".into());
+    };
+    assert!(names_take(&why.to_string()), "{why}");
+    let task = desk.store().load(&desk.task)?;
+    assert!(task.is_let_go(&ChangeName::from(pull(pr!(21)))));
+    Ok(())
+}
+
+/// Breaks: name a row that has ended in the refusal, whose take is refused; or refuse the link where one row is left, which
+/// a link gives whole.
+#[test]
+fn a_link_of_a_request_sent_back_counts_its_open_rows_alone() -> Outcome {
+    let (desk, handed) = sent_back_for(&["A", "D", "E"], "dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    let assigned = Assigned {
+        role: "developer".to_owned(),
+        member: "local_dev-10".to_owned(),
+        name: "dev-10".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.write_to(&desk.task, "manager", assigned)?;
+    let end = |row: &str| -> Outcome {
+        let plan = fs::read_to_string(desk.path("plan.md"))?;
+        let begins = format!("| {row}. ");
+        let lines = plan.lines().map(|line| match line.starts_with(&begins) {
+            true => line.replace("| open |", "| done |") + "\n",
+            false => line.to_owned() + "\n",
+        });
+        Ok(fs::write(desk.path("plan.md"), lines.collect::<String>())?)
+    };
+    let request = pull(pr!(21));
+
+    // The request holds them as D, E, A.
+    end("D")?;
+    let refused = desk.co("dev-10").may_link(&desk.task, &request).refused();
+    let take = format!(
+        "its rows E, A to whoever takes them: `co take {} E`",
+        desk.id()
+    );
+    assert!(refused.contains(&take), "{refused}");
+
+    end("E")?;
+    desk.co("dev-10").may_link(&desk.task, &request)?;
+    let link = PrLinked {
+        url: request.clone().into(),
+        author: String::new(),
+    };
+    desk.write_to(&desk.task, "dev-10", link)?;
+    let mut co = desk.co("dev-10");
+    let row = co.open_row(desk.id(), "A")?;
+    let RowOfPr::Taken(took) = co.row_of(desk.id(), &request, Some(row))? else {
+        return Err("the link took no row".into());
+    };
+    assert_eq!(took.row.id(), "A");
+    Ok(())
+}
+
+/// Break: let what was handed on once count as let go after its author took it again, and nobody hears of the next
+/// `changes`.
+#[test]
+fn a_request_that_its_author_takes_again_is_theirs() -> Outcome {
+    let (desk, handed) = sent_back("dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    let change = ChangeName::from(pull(pr!(21)));
+    assert!(desk.store().load(&desk.task)?.is_let_go(&change));
+    desk.co("dev-9").take(desk.id(), one("A"))?;
+    assert!(!desk.store().load(&desk.task)?.is_let_go(&change));
+    let again = desk.co("dev-9").hand_over(desk.id(), &change, "the next")?;
+    assert_eq!(again, HandedOver::Now);
+    Ok(())
+}
+
+/// Break: give the other rows of a request without asking what stops them, and a take of A gives D past the hold.
+#[test]
+fn no_row_goes_along_past_a_hold() -> Outcome {
+    let (desk, handed) = sent_back("dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    desk.staff(Change::Held {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop all but A".to_owned(),
+        except: [format!("{}/A", desk.id())].into(),
+    })?;
+    let refused = desk.co("dev-10").take(desk.id(), "A").refused();
+    assert!(refused.starts_with("held by"), "{refused}");
+    let task = desk.store().load(&desk.task)?;
+    assert!(!task.row_takes.contains_key("A"), "neither row is taken");
     Ok(())
 }
 

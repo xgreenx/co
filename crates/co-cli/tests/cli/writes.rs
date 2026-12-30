@@ -24,6 +24,7 @@ use co_core::{
     At,
     Env,
     Refusal,
+    StaffLimits,
     daemon::{
         Caller,
         Handler as _,
@@ -208,7 +209,12 @@ fn a_rest_and_its_end_are_taken_from_a_team_lead_and_a_manager() {
         ("local_dev", false),
     ] {
         let roster = Roster::of(store.reading().as_ref()).expect("a roster");
-        let rest = roster.put_to_rest("dev-9", by, "its plan is used up", now);
+        let rest = roster.put_to_rest(
+            "dev-9",
+            by,
+            "its plan is used up",
+            (now, &StaffLimits::default()),
+        );
         let taken = Seat(Some(by)).hands(&folder, &[rest.expect("a rest")]);
         assert_eq!(taken == Applied::Took(Hand::Kept), may, "{by}: {taken:?}");
         let end = Change::RestEnd(RestEnd {

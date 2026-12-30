@@ -67,6 +67,10 @@ use crate::{
         hook::{
             call::ToolCall,
             lines::Lines,
+            long::{
+                Answered,
+                Long,
+            },
             longrun::{
                 Ended,
                 LongRuns,
@@ -433,9 +437,26 @@ impl Output {
         Output {
             hook_specific_output: Added {
                 hook_event_name: event,
-                additional_context: text,
+                additional_context: Some(text).filter(|text| !text.is_empty()),
+                updated_tool_output: None,
             },
         }
+    }
+
+    /// The same, where the conversation reads `answered` in place of what the tool answered.
+    fn with(mut self, answered: Option<Answered>) -> Output {
+        self.hook_specific_output.updated_tool_output = answered;
+        self
+    }
+
+    /// Whether it says nothing.
+    fn is_empty(&self) -> bool {
+        let Added {
+            additional_context,
+            updated_tool_output,
+            ..
+        } = &self.hook_specific_output;
+        additional_context.is_none() && updated_tool_output.is_none()
     }
 
     /// Prints it as the hook's answer.
@@ -451,7 +472,10 @@ impl Output {
 #[serde(rename_all = "camelCase")]
 struct Added {
     hook_event_name: Event,
-    additional_context: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    additional_context: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updated_tool_output: Option<Answered>,
 }
 
 impl PostHook {
@@ -473,14 +497,23 @@ impl PostHook {
 
     /// Prints what to add to the prompt or tool result for the hook's input `text`: where the messages the call read
     /// are when its output went to a file, the line of the trigger rule it fires, the messages with the line of the rule
-    /// they fire, then the note the step needs; or nothing. A part that fails adds nothing, with one line on standard
+    /// they fire, then the note the step needs; or nothing. With them goes what the conversation reads in place of a long
+    /// output. A part that fails adds nothing, with one line on standard
     /// error, so the hook never holds a prompt or a tool's result.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
         let mut added = Vec::new();
         let mut event = Event::default();
         // The tool part reads apart from the input's routing fields, so a tool's own shape never holds the messages; a
         // call it does not fit fires no rule.
-        let call = serde_json::from_str::<ToolCall>(text).ok();
+        let mut call = serde_json::from_str::<ToolCall>(text).ok();
+        // As where Claude Code writes an output to a file, what follows reads it there.
+        let answered = Long::of(text).map(|Long { answered, file }| {
+            let answer = call.as_mut().and_then(|call| call.tool_response.as_mut());
+            if let Some(answer) = answer {
+                answer.persisted_output_path = Some(file.display().to_string());
+            }
+            answered
+        });
         let placed = serde_json::from_str::<PostInput>(text)
             .map_err(Skipped::Garbled)
             .and_then(|input| {
@@ -573,8 +606,9 @@ impl PostHook {
                 writeln!(io::stderr(), "co hook post: {skipped}; nothing is added").ok();
             }
         }
-        if !added.is_empty() {
-            Output::of(event, added.join(GAP)).print(ctx)?;
+        let output = Output::of(event, added.join(GAP)).with(answered);
+        if !output.is_empty() {
+            output.print(ctx)?;
         }
         Ok(ExitCode::SUCCESS)
     }

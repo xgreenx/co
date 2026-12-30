@@ -64,16 +64,18 @@ fn the_settings_say_how_long_a_call_waits() -> Outcome {
         next: Minutes(3),
         alone: Minutes(20),
         draft: Minutes(30),
+        stuck: Minutes(15),
     };
     assert_eq!(Waits::of(&build)?, without);
     let write = |text: &str| fs::write(folder.path().join("times.toml"), text);
     write(TIMES)?;
     assert_eq!(Waits::of(&build)?, without);
-    let waits = "[waits]\nseat = \"25m\"\ndraft = \"1h30m\"\n";
+    let waits = "[waits]\nseat = \"25m\"\ndraft = \"1h30m\"\nstuck = \"20m\"\n";
     write(waits)?;
     let written = Waits {
         seat: Minutes(25),
         draft: Minutes(90),
+        stuck: Minutes(20),
         ..without
     };
     assert_eq!(Waits::of(&build)?, written);

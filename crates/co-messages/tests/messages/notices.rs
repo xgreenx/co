@@ -31,6 +31,10 @@ use co_core::{
 use co_fixtures::{
     member_name,
     settings::settings,
+    staff::{
+        NOON,
+        rest,
+    },
     store::{
         command,
         repository,
@@ -510,7 +514,7 @@ fn a_taken_over_wake_is_handed_over_as_python_s_watcher_does() {
 }
 
 /// The managers are told of a wake past the window, in digit groups, from `co-watch`; a count at the window itself, or
-/// a stranger, is refused. Break: `tokens < limit` (the count at the window posted).
+/// a stranger, is refused. Breaks: `tokens < limit` (the count at the window posted); or begin a turn of theirs for it.
 #[test]
 fn sized_tells_the_managers_of_a_wake_past_the_window() {
     let desk = Desk::new();
@@ -533,9 +537,10 @@ fn sized_tells_the_managers_of_a_wake_past_the_window() {
         (
             notice.sender.as_str(),
             notice.address.as_str(),
-            notice.notice
+            notice.notice,
+            notice.wakes()
         ),
-        (WATCHER, "manager", true)
+        (WATCHER, "manager", true, Wake::Ride)
     );
     assert!(matches!(
         desk.notices.sized(SizedAsk {
@@ -995,9 +1000,8 @@ fn a_watcher_s_message_to_a_role_that_rests_whole_goes_to_the_managers() {
     let mut directory = directory();
     let role = directory.staff[ME].clone();
     let name = directory.label(ME).to_owned();
-    let rest =
-        |member: &String| (member.clone(), "at rest since noon (a test)".to_owned());
-    directory.rests = directory.staff.keys().map(rest).collect();
+    let rests = |member: &String| (member.clone(), rest(member, NOON));
+    directory.rests = directory.staff.keys().map(rests).collect();
     let sends = desk.watcher(Reach {
         directory: Arc::new(directory),
     });

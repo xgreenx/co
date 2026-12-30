@@ -27,7 +27,7 @@ use co_store::{
         Listing,
         Said,
         Task,
-        Who,
+        Turn,
     },
 };
 use indexmap::IndexMap;
@@ -141,10 +141,10 @@ impl<'t> Company<'t> {
             .filter_map(|(pr, task)| Some((*pr, *task, self.ours.get(*pr)?)))
             .filter(|(_, _, item)| !item.parked())
             .filter(|(pr, task, _)| {
-                let (mut carry, merge) = (AsTold(carried), Who::Merge);
+                let mut carry = AsTold(carried);
                 let mut turns = task.turns(&mut carry);
                 let Ok(turn) = turns.turn(*pr);
-                let Some(turn) = turn.filter(|turn| turn.who == merge) else {
+                let Some(turn) = turn.filter(Turn::is_complete) else {
                     return false;
                 };
                 let Ok(checks) = turns.said(*pr, turn.sha.as_ref(), self.every.iter());

@@ -74,6 +74,57 @@ fn a_take_prints_what_is_known_of_a_row_let_go() {
     assert!(next.out.contains(told), "{}{}", next.out, next.err);
 }
 
+/// Breaks: print what a member said as it let its row go beside the summary that is made of it, or beside a newer one.
+#[test]
+fn a_take_prints_what_a_member_said_of_its_row_once() {
+    let case = Case::new();
+    let _post = case.daemon();
+    for name in ["dev-9", "dev-10"] {
+        case.hire(name, "developer");
+    }
+    let free = "| task | owner | state |\n|---|---|---|\n| A. the docs | free (developer) | open |\n";
+    case.plan(free);
+    let task = &case.task;
+    let take = |name: &str| {
+        let taken = case.co(name, &["take", task, "A"], "");
+        assert_eq!(taken.code, Some(0), "{}", taken.err);
+        taken.out
+    };
+    take("dev-9");
+    let left = Left {
+        name: "dev-9".to_owned(),
+        row: "A".to_owned(),
+        waits: Vec::new(),
+        branch: None,
+        done: "the first page".to_owned(),
+        left: "the second page".to_owned(),
+        tried: String::new(),
+        known: String::new(),
+        changes: String::new(),
+        because: None,
+        back: None,
+        handed_on: BTreeMap::new().into(),
+    };
+    let written = case
+        .folder
+        .append(task, &session("local_dev-9"), left.into(), None);
+    written.expect("the row let go");
+    fs::write(case.path("plan.md"), free).expect("the row free again");
+
+    let told = take("dev-10");
+    assert!(told.contains("dev-9 let it go:\n"), "{told}");
+    let summary = ":\nDone: the first page\nLeft: the second page\n";
+    assert!(told.contains(summary), "{told}");
+    assert_eq!(told.matches("the first page").count(), 1, "{told}");
+
+    let writes = ["summary", task, "A", "--body-file", "-"];
+    let wrote = case.co("dev-10", &writes, "Both pages stand.\n");
+    assert_eq!(wrote.code, Some(0), "{}", wrote.err);
+    let told = take("dev-10");
+    assert!(told.contains(":\nBoth pages stand.\n"), "{told}");
+    assert!(!told.contains("the first page"), "{told}");
+}
+
 /// Breaks: ask a row given back for a question or a summary; let one that waits go without them; take both at once; or keep
 /// from the next member that the open request is theirs.
 #[test]

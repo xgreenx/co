@@ -12,6 +12,7 @@ use co_core::{
     Left,
     MANAGER,
     PointId,
+    PullRequestRef,
     PushRef,
     QuestionId,
     Refusal,
@@ -39,6 +40,11 @@ use co_review::{
     decided::WholeTask,
     design::Behind,
     free::FreeRoute,
+    state::{
+        OpenRequest,
+        OpenRequestsRoute,
+    },
+    summary::SummaryOf,
     wanted::Wanted,
 };
 use co_store::{
@@ -218,6 +224,20 @@ impl Command for TakeArgs {
         }
         let questions = Question::open(store, &[task])?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
+        let requests: Vec<PullRequestRef> = task
+            .open_requests_of(row.id(), Of::Work)
+            .filter_map(|change| change.pull_request().cloned())
+            .collect();
+        let mut open = Vec::new();
+        if !requests.is_empty() {
+            match ask::<OpenRequestsRoute>(place.daemon()?, &requests, ANSWER) {
+                Ok(known) => open = known,
+                // The row is taken, and the links of its requests stand below.
+                Err(why) => out.print(format_args!(
+                    "How far its open requests are is not known: {why}\n"
+                ))?,
+            }
+        }
         out.print(BeforeCode {
             taker,
             task,
@@ -226,6 +246,7 @@ impl Command for TakeArgs {
             routing: &co.config.routing,
             questions: &questions,
             asked: asked.as_ref(),
+            open: &open,
             decided: &co.decided_for_all(task),
         })?;
         for row in [row].into_iter().chain(&took.joined) {
@@ -233,6 +254,9 @@ impl Command for TakeArgs {
                 task: id.clone(),
                 row: row.id().to_owned(),
             };
+            if let Some(summary) = SummaryOf::of(task, &row) {
+                out.print(format_args!("Its summary, {summary}\n"))?;
+            }
             for agreed in co.agreed(task, &row.row)? {
                 if !now.contains(&agreed.said.answered.point) {
                     out.print(format_args!("- {agreed}\n"))?;
@@ -323,6 +347,8 @@ struct BeforeCode<'a> {
     questions: &'a [Question],
     /// The task's questions as the mailroom tells them, with their answers; none where it did not answer.
     asked: Option<&'a TaskQuestions>,
+    /// How far the row's open requests are, as far as the daemon knows them.
+    open: &'a [OpenRequest],
     /// What the owner decided for the whole task.
     decided: &'a WholeTask,
 }
@@ -345,8 +371,11 @@ impl BeforeCode<'_> {
             (None, Some(back)) => writeln!(f, "{} gave it back: {back}", left.name)?,
             (None, None) => writeln!(f, "{} let it go:", left.name)?,
         }
-        for (what, said) in left.parts() {
-            writeln!(f, "  {what}: {said}")?;
+        // The row's summary stands below.
+        if !self.task.sums_left(self.row.id()) {
+            for (what, said) in left.parts() {
+                writeln!(f, "  {what}: {said}")?;
+            }
         }
         if let Some(PushRef { repo, branch }) = &left.branch {
             writeln!(f, "  Branch: {branch} of {repo}")?;
@@ -445,7 +474,14 @@ impl fmt::Display for BeforeCode<'_> {
             self.left(f, left)?;
         }
         for request in task.open_requests_of(self.row.id(), Of::Work) {
-            writeln!(f, "Open request: {request}")?;
+            let known = self
+                .open
+                .iter()
+                .find(|one| request.pull_request() == Some(&one.request));
+            match known {
+                Some(open) => writeln!(f, "Open request: {open}")?,
+                None => writeln!(f, "Open request: {request}")?,
+            }
         }
         for question in self.questions {
             writeln!(f, "Open question: {}", question.what)?;

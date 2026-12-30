@@ -362,6 +362,9 @@ pub struct Taken {
     /// The owner's word that put the member there; none for a take of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<WordId>,
+    /// Whether its member's conversation goes on with it, for a row before it was in work.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub goes_on: bool,
     /// What the member said with the take, where it was asked.
     #[serde(flatten)]
     pub said: TakeSaid,
@@ -686,6 +689,12 @@ impl Left {
         .into_iter()
         .map(|(part, said)| (part, said.as_str()))
         .filter(|(_, said)| !said.is_empty())
+    }
+
+    /// The same as one text, a line or more for each part; empty where nothing is said.
+    pub fn summed(&self) -> String {
+        let parts = self.parts().map(|(part, said)| format!("{part}: {said}"));
+        parts.collect::<Vec<_>>().join("\n")
     }
 }
 

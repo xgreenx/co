@@ -201,6 +201,8 @@ pub trait Requests {
     fn link(&self, offered: &Offered<'_>, row: &Subtask) -> Result<String, Refusal>;
     /// Merges `pr` at `head`, refused while an approval is missing.
     fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal>;
+    /// Closes `pr` and says `why` there.
+    fn close(&self, pr: &PullRequestRef, why: &str) -> Result<(), Refusal>;
 }
 
 /// The company's own: gh as its shim runs it, and `co pr merge`.
@@ -272,6 +274,17 @@ impl Requests for CompanyRequests<'_> {
         self.ran(Command::new(
             [CompanyRequests::own()?].into_iter().chain(args),
             MERGE,
+        ))
+        .map(drop)
+    }
+
+    fn close(&self, pr: &PullRequestRef, why: &str) -> Result<(), Refusal> {
+        let pr = pr.to_string();
+        let gh = ["gh-app", "gh", "pr", "close", &pr, "--comment", why];
+        let gh = gh.map(str::to_owned);
+        self.ran(Command::new(
+            [CompanyRequests::own()?].into_iter().chain(gh),
+            CALL,
         ))
         .map(drop)
     }

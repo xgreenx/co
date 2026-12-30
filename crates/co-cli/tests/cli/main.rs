@@ -33,6 +33,7 @@ mod deciding;
 mod desk;
 mod docker;
 mod done;
+mod draftreviews;
 mod duties;
 mod git;
 mod gitssh;
@@ -54,6 +55,7 @@ mod ledger;
 mod lines;
 mod lints;
 mod listening;
+mod long_output;
 mod long_run;
 mod look;
 #[cfg(target_os = "macos")]
@@ -96,6 +98,7 @@ mod run;
 mod sample_tests;
 #[cfg(target_os = "macos")]
 mod sandbox;
+mod server;
 mod sessions;
 mod settings;
 mod shelf;

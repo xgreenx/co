@@ -30,6 +30,7 @@ use std::{
 
 use co_callers::{
     Asked,
+    Files,
     Index,
     NoIndex,
     ReadBy,
@@ -307,20 +308,45 @@ impl Left {
     }
 }
 
-/// Makes the index of a commit on this machine.
+/// A commit that an index is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToRead<'c> {
+    /// It.
+    pub commit: &'c Sha,
+    /// The commit of the main branch that it changes, where GitHub may not know it yet; none for one that came from there.
+    pub base: Option<&'c Sha>,
+    /// How it is read.
+    pub by: &'c ReadBy,
+}
+
+impl<'c> ToRead<'c> {
+    /// `commit`, which came from GitHub, to be read as `by` says.
+    pub fn of(commit: &'c Sha, by: &'c ReadBy) -> ToRead<'c> {
+        ToRead {
+            commit,
+            base: None,
+            by,
+        }
+    }
+}
+
+/// Makes the index of a commit, on this machine or on another one.
 pub trait Compiles: Send + Sync {
     /// Whether runs of the queue go on or wait here, behind which a build stands.
     fn is_busy(&self) -> bool;
 
-    /// The index of a commit of `repo`, which the repository at `copy` holds, read as these settings say and built in the
-    /// folder of `place`; else why there is none. Somebody waits for it, so it goes before the build of a version and the runs
+    /// Whether the builds of several branches of `repo` go on side by side. Else each waits for the one before it.
+    fn goes_beside(&self, repo: &Repo) -> bool;
+
+    /// The index of a commit of `repo`, which the repository at `copy` holds, built in the folder of `place`; else why there
+    /// is none. Somebody waits for it, so it goes before the build of a version and the runs
     /// of the queue here.
     fn index(
         &self,
         repo: &Repo,
         place: Place,
         copy: &Path,
-        read: (&Sha, &ReadBy),
+        read: ToRead<'_>,
     ) -> Result<Index, Unmade>;
 
     /// What the settings say of the indexes of each of `repos`; nothing where they do not read, and then what they said last
@@ -667,7 +693,7 @@ struct Builder {
 
 impl Builder {
     fn index(&self, place: Place, commit: &Sha) -> Result<Index, Unmade> {
-        let read = (commit, &self.read_by);
+        let read = ToRead::of(commit, &self.read_by);
         let made = self.compiler.index(&self.repo, place, &self.copy, read);
         made.inspect_err(|why| {
             tracing::warn!(repo = %self.repo, ?place, %commit, %why, "no index of callers");
@@ -750,6 +776,8 @@ pub struct Fetched {
     pub main: String,
     /// When it was asked for, by [`KeptCarry::now`].
     pub asked: Duration,
+    /// Whether its newest commit has a submodule; none where git did not tell.
+    pub has_submodule: Option<bool>,
 }
 
 /// The newest commits of the branches that a request is compared with.
@@ -964,10 +992,22 @@ impl<G: GitHub> CallersIndex<G> {
         })
     }
 
-    /// Keeps what the settings say now of the indexes of each of `repos`, for the builds that follow.
+    /// Keeps what the settings say now of the indexes of each of `repos`, for the builds that follow. No other machine reads a
+    /// repository with submodules.
     fn keep_settings(&self, repos: &BTreeSet<Repo>) -> Result<(), CallersIndexError> {
-        for (repo, read_by) in self.compiler.settings(repos) {
-            Shelf::of(&self.state, &repo).keep_settings(&read_by)?;
+        for (repo, mut read_by) in self.compiler.settings(repos) {
+            let shelf = Shelf::of(&self.state, &repo);
+            if read_by.target.is_some() {
+                let last = self.fetched.get(&repo);
+                match last.and_then(|last| last.has_submodule) {
+                    Some(true) => read_by.target = None,
+                    Some(false) => {}
+                    // The first fetch after a start tells.
+                    None if shelf.is_new()? => {}
+                    None => read_by.target.clone_from(&shelf.read_by().target),
+                }
+            }
+            shelf.keep_settings(&read_by)?;
         }
         Ok(())
     }
@@ -1200,7 +1240,13 @@ impl<G: GitHub> CallersIndex<G> {
                     // It may have another name by now: the next look asks.
                     self.mains.forget(repo);
                 })?;
-                self.fetched.insert(repo.clone(), Fetched { main, asked });
+                let has_submodule = self.watched(repo).has_submodule(&newest);
+                let fetched = Fetched {
+                    main,
+                    asked,
+                    has_submodule,
+                };
+                self.fetched.insert(repo.clone(), fetched);
                 newest
             }
         };
@@ -1210,8 +1256,10 @@ impl<G: GitHub> CallersIndex<G> {
             return Ok(());
         };
         let since = *self.waits.entry(repo.clone()).or_insert(now);
+        // Another machine builds beside this one's runs.
+        let builds_here = self.watched(repo).shelf().read_by().target.is_none();
         // The wait begins anew with each start of the daemon, and a first index comes once.
-        if !is_first && self.compiler.is_busy() && since + WAITS > now {
+        if !is_first && builds_here && self.compiler.is_busy() && since + WAITS > now {
             return Ok(());
         }
         self.waits.remove(repo);
@@ -1458,6 +1506,17 @@ impl<G: GitHub> Watched<'_, G> {
         let copy = self.copy();
         copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
         Ok(copy.base(main)?)
+    }
+
+    /// Whether `commit` has a submodule; none where git does not tell.
+    fn has_submodule(&self, commit: &Sha) -> Option<bool> {
+        let copy = self.copy();
+        let files = Files {
+            clone: copy.git_dir(),
+            commit,
+            runner: &System::default(),
+        };
+        files.has_submodule().ok()
     }
 
     /// Whether this program has no index of the main branch, nor of a commit before its newest one, and never said why.

@@ -8,8 +8,11 @@ use co_core::{
     GateName,
     InScope,
     PrState,
+    PullRequestRef,
     Refusal,
     RoleKey,
+    Sha,
+    TaskId,
 };
 use co_github::{
     FileDiff,
@@ -194,6 +197,33 @@ pub(crate) struct Asker {
 }
 
 impl Company<'_, Store> {
+    /// `to_answer`, what this session is asked about `pr` at the head `now`, with the number that each trace and each other
+    /// side had at the head `earlier`, where it is the same there.
+    pub fn numbered_before(
+        &self,
+        mut to_answer: ToAnswer,
+        (task_id, pr): (&TaskId, &PullRequestRef),
+        (earlier, now): (&Sha, &Sha),
+    ) -> Result<ToAnswer, CompanyError> {
+        let log = AnswerLog::of(self.store, task_id.as_str(), pr)?;
+        let of = &self.session.id;
+        if let (Some(then), Some(now)) = (log.traced(of, earlier), log.traced(of, now)) {
+            for put in &mut to_answer.traces {
+                put.before = now.before(put.number, then);
+            }
+        }
+        if let (Some(then), Some(now)) =
+            (log.sides_put(of, earlier), log.sides_put(of, now))
+        {
+            for put in &mut to_answer.bonds {
+                let side = put.number.checked_sub(1).and_then(|at| now.get(at));
+                let before = then.iter().position(|point| Some(point) == side);
+                put.before = before.map(|at| at + 1);
+            }
+        }
+        Ok(to_answer)
+    }
+
     /// The questions of its role put to this session before its verdict on the pull request at `at`, and recorded as
     /// asked, after the calls it reads in place of an author outside the staff; none where the settings hold neither. The
     /// author reads what `co pr link` asks it.

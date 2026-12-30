@@ -49,6 +49,7 @@ use co_fixtures::{
     },
     transcript::StopMark,
 };
+use co_ledger::gripes::Minutes;
 use co_messages::{
     envelope::{
         HeldRoute,
@@ -58,6 +59,7 @@ use co_messages::{
         Told,
     },
     members::KeptStaff,
+    msg::asleep::HandsRoute,
     queue::{
         Item,
         OpenRoute,
@@ -69,7 +71,10 @@ use co_messages::{
         Word,
     },
 };
-use co_review::holds::Untold;
+use co_review::{
+    allowance::Bounds,
+    holds::Untold,
+};
 use co_staff::card::{
     Card,
     Hears,
@@ -81,6 +86,7 @@ use co_store::{
         Change,
         Directory,
         FOLDER,
+        InHand,
         Roster,
     },
     store::{
@@ -157,6 +163,7 @@ impl Case {
                         None => Answer::refused(&NotSaid::NoWord(id).to_string()),
                     }
                 }
+                HandsRoute::NAME => Answer::of(&BTreeMap::<String, InHand>::new()),
                 _ => Answer::of(&told),
             };
             asked.lock().expect("the routes").push(request.route);
@@ -207,10 +214,15 @@ impl Case {
 
     /// `local_developer` hired onto the staff as `dev-9`.
     fn hire(&self) {
+        self.hire_as("local_developer", "dev-9");
+    }
+
+    /// The developer `name` hired onto the staff with `session`.
+    fn hire_as(&self, session: &str, name: &str) {
         let hired = Change::Hired {
             at: "2026-12-17T10:00:00+00:00".parse::<At>().expect("a moment"),
-            session: "local_developer".to_owned(),
-            name: "dev-9".to_owned(),
+            session: session.to_owned(),
+            name: name.to_owned(),
             role: "developer".to_owned(),
             harness: "claude".to_owned(),
         };
@@ -266,9 +278,13 @@ impl Case {
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
             fresh_reviews: None,
-            allowance: 5,
+            bounds: Bounds {
+                allowance: 5,
+                stuck: Minutes(15),
+            },
             questions: Box::new(Untold),
             stages: Box::new(Untold),
+            moves: Box::new(Untold),
         }
         .read()
         .held()
@@ -844,6 +860,44 @@ fn a_member_rests_from_the_command_until_its_end_or_its_next_hire() {
     case.co("manager", &rest, "");
     case.hire();
     assert_eq!(case.roster().rest_of("dev-9"), None);
+}
+
+/// The sample's `small` has a place for one developer. Breaks: write at a dry run; or print and write nothing.
+#[test]
+fn a_size_puts_the_members_beyond_it_to_rest_and_a_larger_one_brings_them_back() {
+    let case = Case::new();
+    case.daemon(None);
+    case.hire();
+    case.hire_as("local_other", "dev-8");
+    let size = |args: &[&str]| {
+        let args = [&["staff", "size"], args].concat();
+        case.co("manager", &args, "")
+    };
+    let resting = || {
+        let roster = case.roster();
+        ["dev-8", "dev-9"].map(|name| roster.rest_of(name).is_some())
+    };
+    let listed = size(&[]);
+    assert_eq!((listed.code, listed.err.as_str()), (Some(0), ""));
+    assert!(
+        listed.out.contains("full: each other role all\n"),
+        "{}",
+        listed.out
+    );
+    let dry = size(&["small", "--keep", "dev-9", "--dry-run"]);
+    assert_eq!((dry.code, dry.err.as_str()), (Some(0), ""));
+    assert!(dry.out.contains("rest now: dev-8\n"), "{}", dry.out);
+    assert_eq!(resting(), [false, false]);
+    let small = size(&["small", "--keep", "dev-9"]);
+    assert_eq!((small.code, small.out), (Some(0), dry.out));
+    assert_eq!(resting(), [true, false]);
+    let again = size(&["small", "--keep", "dev-9"]);
+    assert_eq!((again.code, again.err.as_str()), (Some(0), ""));
+    assert_eq!(size(&["full"]).code, Some(0));
+    assert_eq!(resting(), [false, false]);
+    let refused = case.co("developer", &["staff", "size", "small"], "");
+    let why = "co: the company's size belongs to the manager or the team-lead\n";
+    assert_eq!((refused.code, refused.err.as_str()), (Some(1), why));
 }
 
 /// Break: drop one of the checks, and the staff log gets a line.

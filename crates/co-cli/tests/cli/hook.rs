@@ -36,6 +36,7 @@ use co_core::{
     Home,
     company::CHECKOUT,
 };
+use co_review::reading::Printed;
 use serde::Deserialize;
 
 /// `.claude/settings.json` as Claude Code reads it.
@@ -359,13 +360,24 @@ fn hook_at(
     limit: Option<&str>,
     home: Option<&Path>,
 ) -> Result<Output, Box<dyn Error>> {
+    let limit = limit.map(|limit| (LIMIT, limit));
+    hook_in(name, input, limit.as_slice(), home)
+}
+
+/// What `co hook <name>` answers `input` in a session with the variables `env` that say what is kept of an output, in the home
+/// `home`; in the test's own where it is none.
+fn hook_in(
+    name: &str,
+    input: &str,
+    env: &[(&str, &str)],
+    home: Option<&Path>,
+) -> Result<Output, Box<dyn Error>> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
-    command.args(["hook", name]).env_remove(LIMIT);
+    command.args(["hook", name]);
+    command.env_remove(LIMIT).env_remove(Printed::VARIABLE);
+    command.envs(env.iter().copied());
     if let Some(home) = home {
         command.env("HOME", home);
-    }
-    if let Some(limit) = limit {
-        command.env(LIMIT, limit);
     }
     let mut child = command
         .stdin(Stdio::piped())
@@ -380,11 +392,11 @@ fn hook_at(
     Ok(child.wait_with_output()?)
 }
 
-/// A failed command's output that fills the limit lost its end, and the member reads so beside it; a shorter one, and
-/// one in a session with no limit, adds nothing. Claude Code trims the newline the cut left, so an output one short of
-/// the limit was cut too. A failure that names no exit code is all output.
-/// Break: compare without the trimmed characters; the output of 9,999 adds nothing. Or drop the first line whatever it
-/// says; the one without an exit code adds nothing.
+/// A failed command's output that fills the limit may have lost its end, and the member reads so beside it; a shorter one
+/// adds nothing. Claude Code trims the newline the cut left, so an output one short of the limit was cut too. A failure
+/// that names no exit code is all output.
+/// Break: compare without what an output can seem shorter; the output of 9,999 adds nothing. Or drop the first line
+/// whatever it says; the one without an exit code adds nothing.
 #[test]
 fn a_failed_command_s_cut_output_is_named() -> Result<(), Box<dyn Error>> {
     let input = |opens: &str, length: usize| {
@@ -393,7 +405,7 @@ fn a_failed_command_s_cut_output_is_named() -> Result<(), Box<dyn Error>> {
             r#"{{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"{opens}{output}"}}"#
         )
     };
-    let said = r#"{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"The end of this command's output is missing: only its first 10000 characters are here. If it changes nothing, run it again into a file, `<command> > <file> 2>&1`, and read the file's last lines."}}"#;
+    let said = r#"{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"The end of this command's output may be missing: Claude Code keeps only its first 10000 bytes. If it changes nothing, run it again into a file, `<command> > <file> 2>&1`, and read the file's last lines."}}"#;
     let exited = r"Exit code 3\n";
     for (opens, length, limit, answer) in [
         (exited, 10_000, Some("10000"), format!("{said}\n")),
@@ -409,6 +421,68 @@ fn a_failed_command_s_cut_output_is_named() -> Result<(), Box<dyn Error>> {
             answer,
             "{length} of {limit:?}"
         );
+    }
+    Ok(())
+}
+
+/// What Claude Code hands the hook of a command that failed, once it took `left_out` characters out of the middle.
+fn without_middle(left_out: usize) -> String {
+    let (before, after) = ("x".repeat(4_988), "x".repeat(5_000));
+    format!(
+        r"Exit code 1\n{before}\n\n... [{left_out} characters truncated] ...\n\n{after}"
+    )
+}
+
+/// What Claude Code hands the hook of a command that printed `lines` numbered lines in Cyrillic and failed: of its first
+/// 30,000 bytes the two ends, of 5,000 characters each.
+fn cyrillic(lines: usize) -> String {
+    let mut printed = String::from("Exit code 1");
+    let opens = printed.len() + 1;
+    for line in 1..=lines {
+        printed.push_str(&format!("\nстрока номер {line}"));
+    }
+    let kept = printed.floor_char_boundary(opens + 30_000);
+    let kept: Vec<char> = printed[..kept].chars().collect();
+    let left_out = kept.len() - 10_000;
+    let before: String = kept[..5_000].iter().collect();
+    let after: String = kept[5_000 + left_out..].iter().collect();
+    format!("{before}\n\n... [{left_out} characters truncated] ...\n\n{after}")
+        .replace('\n', r"\n")
+}
+
+/// Claude Code leaves 10,000 characters of any failed command's output, so what it took out of the middle counts towards the
+/// limit: that of `CO_OUTPUT_SHOWN`, which stands beside `bashOutputMaxChars`, else of `BASH_MAX_OUTPUT_LENGTH`, else 30,000.
+/// The numbers of 19,804, 99,357 and 117,804 are those of `seq 1 20000; false` and `seq 1 30000; false` in Claude Code 2.1.354.
+/// Break: count only the text that came; no lost end is told. Or let the variable win over the setting; the output of
+/// 109,357 that is there to its end is told as cut. Or believe the line wherever it stands; the command's own is counted.
+/// Or add the characters of the middle to the bytes that came; the lost end of the 1,600 lines in Cyrillic is not told.
+#[test]
+fn the_middle_that_is_missing_counts_towards_the_limit() -> Result<(), Box<dyn Error>> {
+    let own = r"Exit code 1\na log\n\n... [99357 characters truncated] ...\n\nits end";
+    let (variable, setting) = ((LIMIT, "30000"), (Printed::VARIABLE, "128000"));
+    for (error, env, limit) in [
+        (without_middle(19_804), &[variable][..], Some(30_000)),
+        (without_middle(19_804), &[], Some(30_000)),
+        (without_middle(9_804), &[(LIMIT, "20000")], Some(20_000)),
+        (without_middle(1_855), &[variable], None),
+        (without_middle(99_357), &[variable, setting], None),
+        (without_middle(117_804), &[variable, setting], Some(128_000)),
+        (own.to_owned(), &[variable], None),
+        (cyrillic(1_600), &[variable], Some(30_000)),
+        (cyrillic(900), &[variable], None),
+    ] {
+        let input = format!(
+            r#"{{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"{error}"}}"#
+        );
+        let out = hook_in("failed", &input, env, None)?;
+        let said = String::from_utf8(out.stdout)?;
+        let told = limit.map(|limit| {
+            format!("may be missing: Claude Code keeps only its first {limit} bytes")
+        });
+        match told {
+            Some(told) => assert!(said.contains(&told), "{env:?}: {said}"),
+            None => assert_eq!(said, "", "{env:?}"),
+        }
     }
     Ok(())
 }
@@ -434,7 +508,8 @@ fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn E
     )?;
     let (_, log) = answer("log.txt", "a line from a log\n")?;
     let short = r#""tool_response":{"stdout":"M-200012 from lead-2"}"#;
-    let cut = format!(r#""error":"Exit code 1\n{}""#, "x".repeat(10_000));
+    let cut = format!(r#""error":"{}""#, without_middle(19_804));
+    let middle = format!(r#""error":"{}""#, without_middle(1_855));
     let in_file = format!(
         "The file {file} holds messages M-200012, M-200013, which count as read now"
     );
@@ -453,6 +528,7 @@ fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn E
         ("post", script, &read, &log, None),
         ("post", script, &read, short, None),
         ("failed", script, &read, &cut, Some(in_list)),
+        ("failed", script, &read, &middle, Some(in_list)),
         ("failed", inbox, &[], &cut, None),
     ] {
         let home = tempfile::tempdir()?;
@@ -464,7 +540,7 @@ fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn E
         let input = format!(
             r#"{{"session_id":"c-1","tool_name":"Bash","tool_input":{{"command":"{command}"}},{answer}}}"#
         );
-        let out = hook_at(name, &input, Some("10000"), Some(home.path()))?;
+        let out = hook_at(name, &input, Some("30000"), Some(home.path()))?;
         let said = String::from_utf8(out.stdout)?;
         let named = [in_file.as_str(), in_list, "count as read"]
             .into_iter()

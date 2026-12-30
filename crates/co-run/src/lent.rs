@@ -1,6 +1,7 @@
 //! A repository of `co`'s own that borrows a clone's objects.
 
 use std::{
+    env,
     ffi::OsString,
     io,
     path::{
@@ -30,6 +31,8 @@ pub struct LentRepo<'a> {
     own: Rc<TempDir>,
     /// What git reads of the clone, by the variables that name it.
     lent: Vec<(OsString, OsString)>,
+    /// The top folder of the files that git compares with the index; none where it compares none.
+    files: Option<PathBuf>,
 }
 
 /// Why there is none.
@@ -41,6 +44,9 @@ pub enum LentError {
     /// Git does not make it, or does not answer in the clone.
     #[error(transparent)]
     Git(#[from] RunError),
+    /// The path of a clone holds the sign that parts one path from the next.
+    #[error("git takes no such path: {0}")]
+    Path(#[from] env::JoinPathsError),
     /// The clone names no index and no objects.
     #[error("git does not tell where it keeps its files")]
     Untold,
@@ -57,6 +63,7 @@ impl<'a> LentRepo<'a> {
             deadline,
             own: Rc::new(tempfile::tempdir()?),
             lent: Vec::new(),
+            files: None,
         };
         repo.git(&["init", "--quiet", "--bare", "--template=", "."])?
             .checked()?;
@@ -68,8 +75,78 @@ impl<'a> LentRepo<'a> {
         LentRepo {
             own: Rc::clone(&self.own),
             lent: vec![("GIT_ALTERNATE_OBJECT_DIRECTORIES".into(), objects.into())],
+            files: None,
             ..*self
         }
+    }
+
+    /// The same one, borrowing from each of these folders of objects.
+    pub(crate) fn borrows_all(
+        &self,
+        objects: &[PathBuf],
+    ) -> Result<LentRepo<'a>, LentError> {
+        Ok(self.borrows(Path::new(&env::join_paths(objects)?)))
+    }
+
+    /// The same one, whose new objects go into the folder `objects`, which outlives it.
+    pub(crate) fn keeps_in(mut self, objects: &Path) -> LentRepo<'a> {
+        let own = ("GIT_OBJECT_DIRECTORY".into(), objects.into());
+        self.lent.push(own);
+        self
+    }
+
+    /// The same one for the files in `top`, a repository of `co`'s own: what git writes there are its objects, its index and
+    /// its files, each with the bytes that a tree holds. Its settings and hooks stay unread, since what ran there could write
+    /// them.
+    pub(crate) fn writes_to(&self, top: &Path) -> LentRepo<'a> {
+        let git = top.join(".git");
+        let own = [
+            ("GIT_OBJECT_DIRECTORY", git.join("objects")),
+            ("GIT_INDEX_FILE", git.join("index")),
+        ];
+        let lent = own.map(|(name, path)| (name.into(), path.into()));
+        LentRepo {
+            own: Rc::clone(&self.own),
+            lent: lent.into(),
+            files: None,
+            ..*self
+        }
+        .over(top)
+    }
+
+    /// What git answers to `words` in the repository of the folder `top`.
+    pub(crate) fn asks_in(&self, top: &Path, words: &[&str]) -> Result<Done, RunError> {
+        self.asks_by(&top.join(".git"), top, words)
+    }
+
+    /// The folder with the objects of the repository `at`, a clone or a bare one; none where git knows no repository there.
+    pub(crate) fn objects_of(&self, at: &Path) -> Result<Option<PathBuf>, LentError> {
+        let own = at.join(".git");
+        let git_dir = if own.exists() { own } else { at.to_owned() };
+        let words = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ];
+        let told = self.asks_by(&git_dir, at, &words)?;
+        let path =
+            String::from_utf8(told.stdout.clone()).map_err(|_| LentError::Untold)?;
+        Ok(told
+            .succeeded()
+            .then(|| PathBuf::from(path.trim_end_matches('\n'))))
+    }
+
+    /// What git answers to `words` in `folder` of the repository whose own folder is `git_dir`.
+    fn asks_by(
+        &self,
+        git_dir: &Path,
+        folder: &Path,
+        words: &[&str],
+    ) -> Result<Done, RunError> {
+        let git = format!("--git-dir={}", git_dir.display());
+        let words = [&[git.as_str()], words].concat();
+        self.runner.run(&self.asks(&words, folder, &[]))
     }
 
     /// The same one, borrowing from the clone whose top folder is `top`, and the clone's commit; none before its first.
@@ -85,6 +162,8 @@ impl<'a> LentRepo<'a> {
             "index",
             "--git-path",
             "objects",
+            "--git-path",
+            "shallow",
         ];
         let asked = [
             &[git.as_str(), "rev-parse"],
@@ -96,7 +175,9 @@ impl<'a> LentRepo<'a> {
         let done = self.runner.run(&done)?.checked()?;
         let told = String::from_utf8_lossy(&done.stdout).into_owned();
         let mut told = told.lines();
-        let (Some(index), Some(objects)) = (told.next(), told.next()) else {
+        let (Some(index), Some(objects), Some(shallow)) =
+            (told.next(), told.next(), told.next())
+        else {
             return Err(LentError::Untold);
         };
         let head = told.next().map(str::parse).transpose();
@@ -104,7 +185,39 @@ impl<'a> LentRepo<'a> {
         let mut repo = self.borrows(Path::new(objects));
         repo.lent
             .push(("GIT_INDEX_FILE".into(), PathBuf::from(index).into()));
+        // It names the commits at which the history of a clone with a part of it begins.
+        if Path::new(shallow).exists() {
+            repo.lent.push(("GIT_SHALLOW_FILE".into(), shallow.into()));
+        }
         Ok((repo, head))
+    }
+
+    /// The same one over the files below `top`. Their attributes name filters that no settings here define, so none starts.
+    pub fn over(mut self, top: &Path) -> LentRepo<'a> {
+        self.lent.push(("GIT_WORK_TREE".into(), top.into()));
+        self.files = Some(top.to_owned());
+        self
+    }
+
+    /// The commits of the refs of the clone whose top folder is `top`, by name, but for those that stand for a remote's. A tag
+    /// with a text of its own has the commit that it stands on.
+    pub fn refs_of(&self, top: &Path) -> Result<Vec<(String, Sha)>, LentError> {
+        let git = format!("--git-dir={}", top.join(".git").display());
+        let format = "--format=%(refname) %(objectname) %(*objectname)";
+        let asked = self.asks(&[&git, "for-each-ref", format], top, &[]);
+        let done = self.runner.run(&asked)?.checked()?;
+        let told = String::from_utf8_lossy(&done.stdout).into_owned();
+        let refs = told
+            .lines()
+            .filter(|line| !line.starts_with("refs/remotes/"));
+        let read = refs.map(|line| {
+            let mut words = line.split_whitespace();
+            let name = words.next().ok_or(LentError::Untold)?;
+            let commit = words.last().ok_or(LentError::Untold)?;
+            let commit = commit.parse().map_err(|_| LentError::Untold)?;
+            Ok((name.to_owned(), commit))
+        });
+        read.collect()
     }
 
     /// What git answers to `words`.
@@ -113,10 +226,16 @@ impl<'a> LentRepo<'a> {
     }
 
     /// What git answers to `words` with `input` on its standard input.
-    pub fn fed(&self, words: &[&str], input: &str) -> Result<Done, RunError> {
+    pub fn fed(
+        &self,
+        words: &[&str],
+        input: impl Into<Vec<u8>>,
+    ) -> Result<Done, RunError> {
         let own = self.own.path();
         let more = [&self.lent[..], &[("GIT_DIR".into(), own.into())]].concat();
-        self.runner.run(&self.asks(words, own, &more).input(input))
+        let folder = self.files.as_deref().unwrap_or(own);
+        self.runner
+            .run(&self.asks(words, folder, &more).input(input))
     }
 
     /// A question to git in `folder`, with the same switches wherever it is asked: it takes no variable of the caller's

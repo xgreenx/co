@@ -90,8 +90,6 @@ use co_core::{
     ScopePlaces,
     SessionRecord,
     SystemClock,
-    TakeSaid,
-    Taken,
     TaskId,
     WATCHER,
     company::{
@@ -121,12 +119,14 @@ use co_fixtures::{
         linked,
         pull,
         session,
+        takes,
     },
     transcript::StopMark,
 };
 use co_github::{
     Carry,
     FetchLogin,
+    GitHub as _,
     Known,
     Source,
 };
@@ -169,6 +169,7 @@ use co_messages::{
     },
     msg::{
         answer_files::NoteFilesRoute,
+        asleep::HandsRoute,
         decisions::{
             DecisionsAsk,
             DecisionsRoute,
@@ -203,10 +204,9 @@ use co_review::{
         RestRoute,
     },
     at_work::SENT_BACK,
-    early::{
-        EarlyAsk,
-        EarlyRoute,
-        EarlyWords,
+    form::{
+        Form as _,
+        ReviewForm,
     },
     merge::FilesRoute,
     news::{
@@ -218,6 +218,10 @@ use co_review::{
         PieceAsk,
         PieceRoute,
     },
+    state::{
+        OpenRequest,
+        OpenRequestsRoute,
+    },
 };
 use co_store::{
     log::LogRow as _,
@@ -225,6 +229,7 @@ use co_store::{
     roster::{
         Change,
         FOLDER,
+        InHand,
         Rest,
     },
     store::{
@@ -342,6 +347,8 @@ struct Queue {
     /// The files that a take asked about, and who changes their functions.
     begun: Option<NamedFiles>,
     also: AlsoChanged,
+    /// How far each open request is.
+    requests: Vec<OpenRequest>,
 }
 
 /// The line of a next piece.
@@ -364,10 +371,10 @@ fn piece() -> GivenPiece {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
-    Early(EarlyAsk),
     Decisions(DecisionsAsk),
     Message(Outgoing),
     Approved(PullRequestRef),
+    Requests(Vec<PullRequestRef>),
     Resolution(Resolve),
     Shown(MessageId),
     Read(Vec<MessageId>),
@@ -581,12 +588,12 @@ impl Case {
         let tasks = self.folder.root().to_owned();
         let members = Home::at(self.home.path())
             .members_dir(&StoreId::of(&tasks).expect("the store"));
-        let words = EarlyWords::of(&self.home.path().join("words"));
         // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the
         // ids, the questions' the tasks; every other route asks nothing.
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
+                (HandsRoute::NAME, _, _) => Answer::of(&BTreeMap::<String, InHand>::new()),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
@@ -643,9 +650,6 @@ impl Case {
                         false => Answer::of(&()),
                     }
                 }
-                (EarlyRoute::NAME, Some(Written::Early(ask)), _) => {
-                    Answer::of(&words.does("local_peer", &ask).expect("the words of a draft"))
-                }
                 (TakeFileRoute::NAME, Some(Written::Laid(name)), _) => {
                     let picture = Stored {
                         sum: "a".repeat(64).parse().expect("a sum"),
@@ -658,6 +662,11 @@ impl Case {
                 }
                 (PointRoute::NAME, Some(Written::Point(point)), _) => {
                     Answer::of(&if point.waits { Pointing::Soon } else { Pointing::UnderWay })
+                }
+                (OpenRequestsRoute::NAME, Some(Written::Requests(asked)), _) => {
+                    let mut open = taken.1.lock().expect("the queue").requests.clone();
+                    open.retain(|one| asked.contains(&one.request));
+                    Answer::of(&open)
                 }
                 (FilesRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").settings),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
@@ -1190,16 +1199,7 @@ impl Desk {
 
     /// Records that the developer took `row`, at that clock.
     pub(crate) fn takes(&self, row: &str) {
-        let taken = Taken {
-            role: "developer".to_owned(),
-            member: "local_developer".to_owned(),
-            name: "dry-developer".to_owned(),
-            row: row.to_owned(),
-            repos: Vec::new(),
-            word: None,
-            said: TakeSaid::default(),
-        };
-        self.records([taken.into()]);
+        self.records([takes(row)]);
     }
 
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.
@@ -1385,7 +1385,8 @@ impl Desk {
         let store = Store::folder(self.case.folder.root());
         let source = self.source();
         let forms = Forms::of(&company, &store, None)?;
-        let written = forms.written(&pull(URL), (&self.github, &source))?;
+        let read = self.github.pull_request(Some(URL), None, &self.build)?;
+        let written = forms.written(&read, (&self.github, &source))?;
         Ok(written.path)
     }
 

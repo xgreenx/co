@@ -71,9 +71,9 @@ impl<G: GitHub> Teller<G> {
         said.and(passed).and(self.complete(pr, linked))
     }
 
-    /// Tells the member `linked` names that every review of `pr`, which somebody outside the company opened, is in and what
-    /// is left of ours; or who says that the decision by which it is to merge does not cover it, where the checks that its base's rules require passed, or all of
-    /// them, or its head runs none: once for a head.
+    /// Tells the member `linked` names that every review of `pr`, which a person outside the company or a bot opened, is in
+    /// and what is left of ours; or who says that the decision by which it is to merge does not cover it, where the checks that
+    /// its base's rules require passed, or all of them, or its head runs none: once for a head.
     pub(crate) fn complete(
         &mut self,
         pr: &PullRequestRef,

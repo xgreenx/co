@@ -95,7 +95,6 @@ use co_store::{
         Task,
         TaskFile,
         Tasks as _,
-        Who,
     },
 };
 use jiff::Timestamp;
@@ -707,7 +706,7 @@ impl Reads<'_> {
             })
             .filter(|(_, conflict, _)| !conflict.untold);
         conflicts
-            .filter(|(.., author)| leads || *author == member)
+            .filter(|(pr, _, author)| leads || *author == member && !task.is_let_go(*pr))
             .map(|(pr, conflict, author)| Conflicting {
                 task: task.id.clone(),
                 pr: pr.clone(),
@@ -892,9 +891,15 @@ impl Next {
                 rows: &rows,
                 merges: &merging,
                 questions: &questions,
+                now: reads.store.now().into(),
             };
             let owners = task.turns(&mut carry).next_owners(&moves);
             let on = owners.on.get(member).into_iter().flatten();
+            // What went on to whoever is free is no move of its author's.
+            let is_theirs = |pr: &ChangeName| {
+                task.self_reviewer(pr) != Some(member) || !task.is_let_go(pr)
+            };
+            let on = on.filter(|(pr, _)| pr.as_ref().is_none_or(is_theirs));
             next.moves.extend(on.map(|(pr, why)| Move {
                 task: task.id.clone(),
                 pr: pr.clone(),
@@ -1198,7 +1203,7 @@ impl Merging {
                 let Ok(Some(turn)) = turns.turn(pr) else {
                     continue
                 };
-                if turn.who == Who::Merge
+                if turn.is_complete()
                     && let Ok(said) = turns.said(
                         pr,
                         turn.sha.as_ref(),

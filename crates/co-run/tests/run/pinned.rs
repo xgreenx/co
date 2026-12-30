@@ -155,3 +155,37 @@ fn the_nearest_file_of_the_run_s_own_tree_names_the_toolchain() {
         assert_eq!(machine.lacks(""), None, "{odd}");
     }
 }
+
+/// Breaks: start such tests, which end with signal 6 in the middle; refuse a build, which starts no clippy, or a run over a
+/// folder, which gets none; or leave out which version helps.
+#[test]
+fn tests_of_a_commit_of_another_rust_get_no_clippy() {
+    let machine = Machine::new();
+    let runs = |words: &[&str], of_commit: bool| {
+        let command = words.iter().map(|&word| word.to_owned()).collect();
+        let what = What {
+            of_commit,
+            command,
+            ..machine.over("")
+        };
+        let other = what.other_rust("1.2.3").expect("git reads");
+        other.map(|other| other.to_string())
+    };
+    let test = ["cargo", "test", "--workspace", "a_name"];
+    assert_eq!(runs(&test, true), None, "no file names a toolchain");
+    machine.names("rust-toolchain.toml", "[toolchain]\nchannel = \"1.2.3\"\n");
+    assert_eq!(runs(&test, true), None, "both are of one Rust");
+
+    machine.names("rust-toolchain.toml", "[toolchain]\nchannel = \"1.3.0\"\n");
+    for tests in [&test[..], &["cargo", "nextest", "run"]] {
+        let said = runs(tests, true).expect("it is refused");
+        assert!(
+            said.contains("names Rust 1.3.0")
+                && said.contains("a clippy built with Rust 1.2.3")
+                && said.contains("built with Rust 1.3.0 has to serve first"),
+            "{said}"
+        );
+    }
+    assert_eq!(runs(&["cargo", "build"], true), None);
+    assert_eq!(runs(&test, false), None);
+}

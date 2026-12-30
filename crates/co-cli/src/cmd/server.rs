@@ -1,11 +1,15 @@
-//! `co server`: the rented machine for builds and tests, set up from `server.toml`, and what it lacks.
+//! `co server`: a machine that builds for others: how it is set up from `server.toml`, what it lacks, and its own part of a
+//! run.
 
 use std::{
+    env,
     fs,
     io::{
         self,
         IsTerminal as _,
+        Write as _,
     },
+    os::fd::AsFd as _,
     process::ExitCode,
 };
 
@@ -18,14 +22,18 @@ use co_core::{
     System,
 };
 use co_messages::queue::QueueCheck;
-use co_run::Lanes;
+use co_run::{
+    Lanes,
+    Server,
+    ServerError,
+};
 use co_server::{
     HostKey,
     Login,
     Needs,
-    Server,
     ServerFolder,
     ServerTable,
+    Setup,
 };
 
 use super::msg::Print as _;
@@ -37,15 +45,13 @@ use crate::{
 };
 
 /// `co server`.
-#[derive(Debug, Args)]
-pub struct ServerArgs {
-    #[command(subcommand)]
-    act: ServerAct,
-}
-
-/// What is done with the machine.
 #[derive(Debug, Subcommand)]
-enum ServerAct {
+pub enum ServerCommand {
+    /// Does one run: its order and its files come by standard input, whose end ends it, and its log goes to standard output. The
+    /// exit code is the command's, and 252 says that its time was over, 253 that it met its memory limit, and 255 that it was
+    /// lost. Another computer's `co` calls it there.
+    #[command(hide = true)]
+    Run(ServeArgs),
     /// Set up an empty Ubuntu 24.04, or bring what a machine lacks. It shows the machine's fingerprint and waits for your yes.
     /// Runs go to a new machine once it lacks nothing, and until then to the old one.
     Prepare(PrepareArgs),
@@ -55,12 +61,20 @@ enum ServerAct {
 
 /// `co server prepare`.
 #[derive(Debug, Args)]
-struct PrepareArgs {
+pub struct PrepareArgs {
     /// Who may become root there, and its IP address, such as `ubuntu@192.0.2.7`.
     login: Login,
     /// The fingerprint that your provider shows, `SHA256:…`, in place of your yes.
     #[arg(long)]
     fingerprint: Option<String>,
+}
+
+/// `co server run`.
+#[derive(Debug, Args)]
+pub struct ServeArgs {
+    /// How much of the machine's memory it may take, in percent.
+    #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(1..=100))]
+    memory: Option<u8>,
 }
 
 /// What `co server` works with.
@@ -148,7 +162,7 @@ impl PrepareArgs {
 
     fn prepare(self, desk: &Desk, ctx: &mut Context<'_>) -> Result<(), Refusal> {
         let system = System::default();
-        let mut server = Server {
+        let mut server = Setup {
             runner: &system,
             folder: &desk.folder,
             setup_key: desk.folder.setup_key(),
@@ -189,7 +203,7 @@ impl PrepareArgs {
     }
 }
 
-impl ServerAct {
+impl ServerCommand {
     /// Whether the machine lacks nothing.
     fn check(desk: &Desk, ctx: &mut Context<'_>) -> Result<bool, Refusal> {
         let Some(address) = desk.folder.address()? else {
@@ -207,7 +221,7 @@ impl ServerAct {
             Some(login) => format!("co server prepare {login}"),
             None => format!("co server prepare <user>@{address}"),
         };
-        let mut server = Server {
+        let mut server = Setup {
             runner: &system,
             folder: &desk.folder,
             setup_key: desk.folder.setup_key(),
@@ -242,7 +256,34 @@ impl ServerAct {
     }
 }
 
-impl Command for ServerArgs {
+impl ServeArgs {
+    /// Runs it on a machine that has no company.
+    pub(crate) fn alone(&self) -> ExitCode {
+        let code = self.serve().unwrap_or_else(|error| {
+            // Either may be closed; the exit code still says it.
+            writeln!(io::stdout(), "refused: {error}").ok();
+            writeln!(io::stderr(), "co server: {error}").ok();
+            2
+        });
+        ExitCode::from(code)
+    }
+
+    fn serve(&self) -> Result<u8, ServerError> {
+        if let Some(memory) = self.memory {
+            // It comes back without the word, within the limit.
+            match Server::limited(memory, &["server", "run"])? {}
+        }
+        let output = io::stdout().as_fd().try_clone_to_owned();
+        let output = output.map_err(ServerError::Caller)?;
+        let own = env::current_exe().map_err(ServerError::Caller)?;
+        if let Some(folder) = own.parent() {
+            Server::renews(folder)?;
+        }
+        Ok(Server::here()?.answers(io::stdin(), output, &System::default()))
+    }
+}
+
+impl Command for ServerCommand {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Read
     }
@@ -252,11 +293,11 @@ impl Command for ServerArgs {
         ctx: &mut Context<'_>,
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let desk = Desk::of(ctx)?;
-        match self.act {
-            ServerAct::Prepare(args) => args.prepare(&desk, ctx)?,
-            ServerAct::Check => {
-                if !ServerAct::check(&desk, ctx)? {
+        match self {
+            ServerCommand::Run(args) => return Ok(args.alone()),
+            ServerCommand::Prepare(args) => args.prepare(&Desk::of(ctx)?, ctx)?,
+            ServerCommand::Check => {
+                if !ServerCommand::check(&Desk::of(ctx)?, ctx)? {
                     return Ok(ExitCode::from(NO));
                 }
             }

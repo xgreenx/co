@@ -17,10 +17,10 @@ use co_server::{
     HostKey,
     Login,
     Needs,
-    Server,
-    ServerError,
     ServerFolder,
     ServerTable,
+    Setup,
+    SetupError,
 };
 use tempfile::TempDir;
 
@@ -66,8 +66,8 @@ impl Company {
         Company { home, folder }
     }
 
-    fn server<'a>(&'a self, runner: &'a dyn CommandRunner, login: &str) -> Server<'a> {
-        Server {
+    fn server<'a>(&'a self, runner: &'a dyn CommandRunner, login: &str) -> Setup<'a> {
+        Setup {
             runner,
             folder: &self.folder,
             setup_key: None,
@@ -110,7 +110,7 @@ fn what_is_lacking_is_named_until_it_was_brought() {
     let idle = company.needs("true");
     let idle = idle.each().iter().find(|need| need.name == "the file");
     let idle = server.bring(idle.expect("the need of the table"));
-    assert!(matches!(idle, Err(ServerError::Lacks { .. })), "{idle:?}");
+    assert!(matches!(idle, Err(SetupError::Lacks { .. })), "{idle:?}");
 
     server.bring(file).expect("the file comes");
     assert!(!lacking(&needs).contains(&"the file".to_owned()));
@@ -122,7 +122,7 @@ fn an_answer_that_broke_off_counts_for_nothing() {
     let company = Company::open();
     let needs = company.needs("touch");
     let answer = company.server(&Cut, "root@192.0.2.7").answers(&needs);
-    assert!(matches!(answer, Err(ServerError::Cut)), "{answer:?}");
+    assert!(matches!(answer, Err(SetupError::Cut)), "{answer:?}");
 }
 
 /// Break: count a question that the user of the runs can't ask as a yes.

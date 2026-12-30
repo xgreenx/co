@@ -6,7 +6,10 @@ use std::{
     collections::BTreeSet,
 };
 
-use co_core::HttpsAddress;
+use co_core::{
+    HttpsAddress,
+    attached::Sum,
+};
 use shlex::QuoteError;
 
 use crate::{
@@ -15,7 +18,6 @@ use crate::{
         Own,
         ServerTable,
         Source,
-        Sum,
         Tool,
         Toolchain,
         Unpack,
@@ -325,13 +327,13 @@ impl Needs {
             format!(
                 "id dev\n{}\n[ -e /var/lib/systemd/linger/dev ]",
                 Need::as_dev(
-                    "[ -d work ] && [ -d checkout ] && git config --global user.email"
+                    "[ -d work ] && [ -d checkout ] && [ -d answers ] && [ -d programs ] && git config --global user.email"
                 )?
             ),
             format!(
                 "id dev || useradd --create-home --shell /bin/bash dev\n{}\nloginctl enable-linger dev",
                 Need::as_dev(
-                    "mkdir -p work checkout\ngit config --global user.name Build\n\
+                    "mkdir -p work checkout answers programs\ngit config --global user.name Build\n\
                      git config --global user.email build@localhost"
                 )?
             ),

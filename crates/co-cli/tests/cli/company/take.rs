@@ -1,6 +1,10 @@
 //! `co take`: what it gives, prints and tells.
 
 use co_core::RowsDesigned;
+use co_store::{
+    LastMover,
+    Mover,
+};
 use co_watch::alsochanged::Changing;
 
 use super::*;
@@ -276,8 +280,72 @@ fn whoever_takes_a_big_row_is_asked_whether_part_of_it_can_go_to_somebody_else()
     assert_eq!(take("dev-8", &["Page", "--whole", "one mould"]), None);
 }
 
-/// Breaks: print a summary that nobody wrote; write one for a row of another; or join a request of a row that is not the
-/// member's.
+/// Breaks: send whoever goes on with a row to other commands for how far it is, or for what its open requests wait for and
+/// change; say of files that nobody will read again that they are to come; name no file as if one followed; or refuse it a take printed again where the daemon knows a request not yet.
+#[test]
+fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let take = || {
+        let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    };
+    assert!(!take().contains("Its summary"));
+    let writes = ["summary", &case.task, "A", "--body-file", "-"];
+    let wrote = case.co("dev-9", &writes, "The lock is in.\n");
+    assert_eq!(wrote.code, Some(0), "{}", wrote.err);
+    let request: PullRequestRef = URL.parse().expect("a request");
+    let its_row = PrRow {
+        url: pull(URL).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    for body in [Body::from(linked), Body::from(its_row)] {
+        let by = session("local_dev-9");
+        let written = case.folder.append(&case.task, &by, body, None);
+        written.expect("an open request of the row");
+    }
+    let told = take();
+    assert!(told.contains(&format!("Open request: {URL}\n")), "{told}");
+
+    let files = (1..=22).map(|nth| format!("src/{nth}.rs")).collect();
+    let open = OpenRequest {
+        request,
+        next: Some(LastMover {
+            mover: Mover::Lead,
+            old: false,
+        }),
+        files: Some(files),
+    };
+    post.1.lock().expect("the queue").requests = vec![open];
+    let told = take();
+    let how_far = format!("Its summary, {}/A, dev-9 at ", case.task);
+    assert!(told.contains(&how_far), "{told}");
+    assert!(told.contains(":\nThe lock is in.\n"), "{told}");
+    let waits = format!(
+        "Open request: {URL}, waits for the team lead: decide the round of reviews; it changes src/1.rs, src/2.rs, "
+    );
+    assert!(told.contains(&waits), "{told}");
+    assert!(told.contains("src/20.rs and 2 more\n"), "{told}");
+    for (files, said) in [
+        (None, "; its files are not known\n"),
+        (Some(Vec::new()), "; it changes no file\n"),
+    ] {
+        post.1.lock().expect("the queue").requests[0].files = files;
+        let told = take();
+        assert!(told.contains(said), "{told}");
+    }
+}
+
+/// Breaks: print a summary that nobody wrote; write one for a row of another; name the row's task twice; or join a request
+/// of a row that is not the member's.
 #[test]
 fn a_member_writes_how_far_its_row_is_and_everybody_reads_it() {
     let case = Case::new();
@@ -298,7 +366,12 @@ fn a_member_writes_how_far_its_row_is_and_everybody_reads_it() {
     assert!(other.err.contains("only who built row A"), "{}", other.err);
     for text in ["The door stands.\n", "The lock is in.\n"] {
         let written = case.co("dev-9", &writes, text);
-        assert_eq!(written.code, Some(0), "{}", written.err);
+        assert_eq!(
+            written.out,
+            format!("{task}/A: its summary stands.\n"),
+            "{}",
+            written.err
+        );
     }
     let read = case.co("dev-10", &["summary", task, "A"], "");
     assert!(

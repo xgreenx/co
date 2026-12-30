@@ -31,6 +31,7 @@ use thiserror::Error;
 use super::{
     Hire,
     Left,
+    Rest,
     Roster,
     RosterError,
     Session,
@@ -65,8 +66,8 @@ pub struct Directory {
     pub aliases: IndexMap<String, String>,
     /// The standing members, each with the role it has on the staff.
     pub staff: BTreeMap<String, String>,
-    /// The standing members put to rest, each with its rest in words, as [`Roster::rest_of`] tells of each.
-    pub rests: BTreeMap<String, String>,
+    /// The standing members put to rest, each with its rest, as [`Roster::rest_of`] tells of each.
+    pub rests: BTreeMap<String, Rest>,
     /// The sessions that left the staff, as [`Roster::left`] tells of each.
     pub former: BTreeMap<String, Former>,
     /// What the company calls its roles.
@@ -172,9 +173,7 @@ impl Directory {
                 .staff
                 .insert(member.session.clone(), member.role.clone());
             if let Some(rest) = roster.rest_of(&member.name) {
-                directory
-                    .rests
-                    .insert(member.session.clone(), rest.to_string());
+                directory.rests.insert(member.session.clone(), rest.clone());
             }
         }
         directory
@@ -347,6 +346,12 @@ impl Directory {
         self.roles
             .get(MANAGER)
             .is_some_and(|managers| managers.contains(member))
+    }
+
+    /// The manager whose session `session` is; none where it is anybody else's.
+    pub fn manager_in(&self, session: &Session) -> Option<&str> {
+        self.member(session)
+            .filter(|member| self.is_manager(member))
     }
 
     /// The company's manager: the standing one, else one of an open task.

@@ -12,9 +12,14 @@ use std::{
 
 use co_core::{
     Decision,
+    IfThere as _,
+    OfPath as _,
     PullRequestRef,
     Refusal,
+    Scope,
+    Sha,
     Subject,
+    TaskId,
 };
 use co_github::{
     GitHub,
@@ -28,6 +33,7 @@ use co_messages::queue::{
 use co_review::{
     answers::ToReview,
     form::{
+        DraftWords,
         Filled,
         Form as _,
         FormAt,
@@ -70,11 +76,24 @@ pub struct Written {
     /// Why a trace of the change may be missing in it; empty where none is.
     pub lacks: String,
     form: ReviewForm,
+    /// Whether it was there before, of the same commit, and its reviewer has the change.
+    pub again: bool,
     /// The number and the place of each of its findings whose file a push changed since it was written.
     moved: Vec<(usize, String)>,
 }
 
 impl Written {
+    /// The commit that the review is of.
+    pub fn head(&self) -> &Sha {
+        &self.form.head
+    }
+
+    /// Writes into it that its reviewer is given `scope` of the change.
+    pub fn gives(&mut self, scope: Scope) -> Result<(), Refusal> {
+        self.form.gives(scope)?;
+        Ok(self.form.write(&self.path)?)
+    }
+
     /// A line for each finding whose file a push changed since the form was written.
     pub fn look_again(&self) -> String {
         let look = |(number, place): &(usize, String)| {
@@ -112,8 +131,40 @@ impl<'p> Forms<'p> {
     }
 
     /// Where the form of the review of `pr` lies.
-    fn path(&self, pr: &PullRequestRef) -> PathBuf {
+    pub fn path(&self, pr: &PullRequestRef) -> PathBuf {
         ReviewForm::path(&self.folder, pr, self.on_behalf.as_deref())
+    }
+
+    /// Writes the `words` said of `pr`, a draft that `task` links, into a form of its review: its file. Refused where one lies
+    /// there, since what it holds stands nowhere else.
+    pub(crate) fn begin(
+        &self,
+        task: &TaskId,
+        pr: &PullRequestRef,
+        words: DraftWords,
+    ) -> Result<PathBuf, Refusal> {
+        let path = self.path(pr);
+        if path.exists() {
+            return Err(Refusal::new(format!(
+                "your review lies in the form {}: write them there",
+                path.display()
+            )));
+        }
+        let form = words.form(task.clone(), pr, self.on_behalf.as_deref())?;
+        form.write(&path)?;
+        Ok(path)
+    }
+
+    /// Takes the form away that was begun while `pr` was a draft: a verdict stands in its place.
+    pub(crate) fn end_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
+        let path = self.path(pr);
+        match ReviewForm::of(&path, pr) {
+            Ok(form) if form.draft => {
+                fs::remove_file(&path).of(&path).map_err(Refusal::of)
+            }
+            Ok(_) | Err(FormError::Absent(_)) => Ok(()),
+            Err(broken) => Err(broken.into()),
+        }
     }
 
     /// The folder in which the change of `pr` lies as its reviewer reads it.
@@ -121,25 +172,33 @@ impl<'p> Forms<'p> {
         ReviewForm::text(&self.path(pr))
     }
 
-    /// The form of the review of `pr` at its head, made anew with what is filled in already and is still asked.
+    /// The form of the review of `read` at its head, made anew with what is filled in already and is still asked.
     pub fn written(
         &self,
-        pr: &PullRequestRef,
+        read: &PullRequest,
         (github, source): (&impl GitHub, &Source),
     ) -> Result<Written, Refusal> {
+        let pr = &read.reference;
         let path = self.path(pr);
-        let read = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
         let old = match ReviewForm::of(&path, pr) {
             Ok(form) => Some(form),
             Err(FormError::Absent(_)) => None,
             Err(broken) => return Err(broken.into()),
         };
-        let (fresh, asked) = self.fresh(&read, (github, source))?;
+        let (fresh, mut asked) = self.fresh(read, (github, source))?;
+        let again = old
+            .as_ref()
+            .is_some_and(|old| old.head == read.head_sha && old.is_given());
         let (form, moved) = match old {
             Some(old) => {
                 let moved = (old.head != read.head_sha)
                     .then(|| Moved::between(github, pr, (&old.head, &read.head_sha)));
                 let findings = moved.as_ref().map(|moved| old.moved(moved));
+                asked.to_answer = self.place.acting(self.store)?.numbered_before(
+                    asked.to_answer,
+                    (&fresh.task, pr),
+                    (&old.head, &read.head_sha),
+                )?;
                 let form = fresh.keeping(old, &asked.to_answer, moved.as_ref())?;
                 (form, findings.unwrap_or_default())
             }
@@ -150,6 +209,7 @@ impl<'p> Forms<'p> {
             path,
             lacks: asked.lacks,
             form,
+            again,
             moved,
         })
     }
@@ -198,7 +258,8 @@ impl<'p> Forms<'p> {
         };
         let asked = asked.unwrap_or_default();
         let clone = Given::clone_here(&pr.repo);
-        let form = co.review_form(github, at, &asked.to_answer, clone)?;
+        let mut form = co.review_form(github, at, &asked.to_answer, clone)?;
+        form.draft = read.unready();
         Ok((form, asked))
     }
 }
@@ -255,22 +316,42 @@ impl HandIn {
         reads: VerdictReads<'_, impl GitHub>,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
-        let HandIn { path, form, said } = self;
+        let HandIn {
+            path,
+            mut form,
+            said,
+        } = self;
         let pr = &form.request;
         let link = pr.to_string();
         let now = reads
             .github
             .pull_request(Some(&link), None, Path::new("."))?;
+        if now.unready()
+            && let Some(refused) = place.acting(store)?.too_early(
+                form.task.as_str(),
+                pr,
+                said.on_behalf.as_deref(),
+            )?
+        {
+            form.draft = true;
+            form.write(&path)?;
+            return Err(Refusal::new(format!(
+                "{refused} Your review stays in its form, {}: `co` tells you once the request is ready.",
+                path.display()
+            )));
+        }
         if now.head_sha != form.head {
             let forms = Forms::of(place, store, said.on_behalf)?;
-            let now_written = forms.written(pr, (reads.github, &reads.source))?;
+            let now_written = forms.written(&now, (reads.github, &reads.source))?;
             let gaps = now_written.form.filled().err();
             let gaps = gaps.map(|gaps| gaps.to_string()).unwrap_or_default();
             let again = now_written.look_again();
+            // No part of the earlier commit is printed for one of this.
+            Reading::remove(&forms.text(pr)).map_err(Refusal::of)?;
             return Err(Refusal::new(format!(
                 "no verdict is recorded: {pr} went on from {} to {}. The form {} is brought there and keeps what still \
-                 stands. Read what changed, `co pr diff {pr} --since`, fill in what is empty, then `co verdict {pr}` \
-                 again.\n{again}{gaps}",
+                 stands. `co pr take {pr}` prints the change as it is now; where it gives no more time, `co pr diff {pr} --since` prints \
+                 what changed. Fill in what is empty, then `co verdict {pr}` again.\n{again}{gaps}",
                 form.head,
                 now.head_sha,
                 now_written.path.display()
@@ -303,7 +384,7 @@ impl HandIn {
         };
         verdict.write(place, store, reads, out)?;
         // The verdict is recorded, and a form that stays would hand it in twice.
-        fs::remove_file(&path).map_err(|e| {
+        fs::remove_file(&path).if_there().map_err(|e| {
             Refusal::new(format!(
                 "the verdict is recorded, and its form {} stays: {e}",
                 path.display()

@@ -549,6 +549,7 @@ fn who_was_put_to_rest_is_not_free_between_two_turns() {
         name: "dev-rest".to_owned(),
         by: "local_manager".to_owned(),
         why: "little is left of its plan".to_owned(),
+        size: None,
     }));
     case.plan(POINTED);
     case.commit_plan();

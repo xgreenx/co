@@ -18,6 +18,7 @@ use co_core::{
     Build,
     CODE_OWNER,
     Cell as _,
+    ChangeName,
     Chatted,
     CompanyRoles,
     Config,
@@ -1108,21 +1109,23 @@ impl Company<'_> {
                 stages: stages.clone(),
             };
             let board = co.board_of(write, open, &roster, known)?;
+            let beside =
+                wanted.said.joins.is_none() && !worked.rows.is_empty();
+            let goes_on = beside && board.keeps(member, &wanted.moves);
             if let Some(took) = &worked.next {
                 return Err(Refusal::new(format!(
                     "you took {took} and begin it in an empty conversation: take the next row there."
                 ))
                 .into());
             }
-            if let Some(ended) = ended {
-                let fresh = co.fresh_start(&roster, None);
-                if !fresh.keeps_memory(&board, &member.session, false) {
-                    return Err(Refusal::new(format!(
-                        "you ended row {} of {}: begin an empty conversation first, then take the next row.",
-                        ended.row, ended.task
-                    ))
-                    .into());
-                }
+            if let Some(ended) = ended
+                && !fresh.keeps_memory(&board, &wanted.moves, &member.session)
+            {
+                return Err(Refusal::new(format!(
+                    "you ended row {} of {}: begin an empty conversation first, then take the next row.",
+                    ended.row, ended.task
+                ))
+                .into());
             }
             let taking = Taking {
                 member,
@@ -1131,11 +1134,14 @@ impl Company<'_> {
                 wanted: &wanted,
                 waits: &board.waits,
                 board: Some(&board),
+                goes_on,
                 asked,
             };
             let took = co.take_in(write, task_id, &taking)?;
-            let anew = wanted.said.joins.is_none() && !worked.rows.is_empty();
-            Ok(Took { anew, ..took })
+            Ok(Took {
+                anew: beside && !goes_on,
+                ..took
+            })
         })
     }
 
@@ -1175,6 +1181,7 @@ impl Company<'_> {
             wanted,
             waits,
             board,
+            goes_on,
             asked,
         } = *taking;
         let one_named = |plan: &Plan, words: &str| {
@@ -1221,7 +1228,8 @@ impl Company<'_> {
             if let Some(refusal) = last.refusal(text) {
                 return Err(refusal.into());
             }
-            let refusal = |row: &Row| {
+            // Why `row` can't be taken in one piece with the rows `beside` it.
+            let refusal = |row: &Row, beside: &[&Row]| {
                 let taker = Taker {
                     member,
                     session: &session,
@@ -1240,8 +1248,10 @@ impl Company<'_> {
                     RowState::Held(_) => true,
                     // Its member builds the rows of one feature in their order, in one request.
                     RowState::Waits { ref wait, .. }
-                        if wait
-                            .is_for(task_id, |id| plan.took_beside(&name, id, row)) =>
+                        if wait.is_for(task_id, |id| {
+                            plan.took_beside(&name, id, row)
+                                || beside.iter().any(|one| one.id() == id)
+                        }) =>
                     {
                         false
                     }
@@ -1262,7 +1272,7 @@ impl Company<'_> {
                 Some(Refusal::of(hold))
             };
             for (words, row) in named {
-                match refusal(&row) {
+                match refusal(&row, &[]) {
                     Some(refusal) => gone.push(refusal),
                     None if given.iter().any(|(_, one)| one.line == row.line) => {}
                     None => given.push((words, row)),
@@ -1279,6 +1289,16 @@ impl Company<'_> {
                     None => PointsTaken::unasked(&wanted.points)?,
                 })
             };
+            // The rows of a request that goes along are one piece.
+            let goes: BTreeSet<ChangeName> = given
+                .iter()
+                .flat_map(|(_, row)| task.goes_with(row.id()))
+                .collect();
+            let mut along = plan.open_rows();
+            along.retain(|row| {
+                task.goes_with(row.id()).iter().any(|pr| goes.contains(pr))
+                    && !given.iter().any(|(_, one)| one.line == row.line)
+            });
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
                 let hand = board.in_hand(member, &wanted.moves);
@@ -1318,6 +1338,15 @@ impl Company<'_> {
                 if wanted.said.alone.is_none() {
                     joined = group.beside(free.clone());
                 }
+                let mut along = along;
+                along.retain(|row| !joined.iter().any(|one| one.line == row.line));
+                let named = given.iter().map(|(_, row)| row);
+                let piece: Vec<&Row> = named.chain(&along).collect();
+                let refused = along.iter().find_map(|row| refusal(row, &piece));
+                if let Some(refused) = refused {
+                    return Err(refused.into());
+                }
+                joined.extend(along);
                 free.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let area = Area::of(first, &task.repos);
                 free.sort_by_cached_key(|row| area.near(&Area::of(row, &task.repos)));
@@ -1337,6 +1366,18 @@ impl Company<'_> {
                     points,
                 };
                 (said, answered) = filled.asks()?;
+            } else if let Some(beside) = along.first()
+                && let Some(change) = task
+                    .goes_with(beside.id())
+                    .iter()
+                    .find(|pr| goes.contains(pr))
+            {
+                let beside: Vec<String> = along
+                    .iter()
+                    .filter(|row| task.goes_with(row.id()).contains(change))
+                    .map(|row| row.id().to_owned())
+                    .collect();
+                return Err(task.goes_whole(first.id(), &beside, change).into());
             } else {
                 answered = points_of(&[])?.all()?;
             }
@@ -1354,6 +1395,12 @@ impl Company<'_> {
             .map(|(words, _)| one_named(&after, words))
             .collect::<Result<Vec<Row>, Refusal>>()?;
         rows.extend(joined.iter().flat_map(|row| after.named(&[row.id()])));
+        let mut goes: BTreeMap<ChangeName, Vec<String>> = BTreeMap::new();
+        for row in &rows {
+            for url in task.goes_with(row.id()) {
+                goes.entry(url).or_default().push(row.id().to_owned());
+            }
+        }
         let mut now = task;
         for row in &rows {
             let taken = Taken {
@@ -1367,6 +1414,7 @@ impl Company<'_> {
                     .map(Repo::to_string)
                     .collect(),
                 word: None,
+                goes_on,
                 said: TakeSaid {
                     alone: said.alone.take(),
                     because: said.because.take(),
@@ -1385,16 +1433,19 @@ impl Company<'_> {
             {
                 now = self.append(write, task_id.as_str(), said.into(), None)?;
             }
-            for url in now.goes_with(row.id()) {
-                let linked = PrLinked {
-                    url: url.clone().into(),
-                    author: String::new(),
-                };
-                self.append(write, task_id.as_str(), linked.into(), None)?;
+        }
+        for (url, ids) in goes {
+            let linked = PrLinked {
+                url: url.clone().into(),
+                author: String::new(),
+            };
+            self.append(write, task_id.as_str(), linked.into(), None)?;
+            // One line names them all, since each takes the place of the one before.
+            if let [row, beside @ ..] = ids.as_slice() {
                 let named = PrRow {
                     url: url.into(),
-                    row: row.id().to_owned(),
-                    beside: Vec::new(),
+                    row: row.clone(),
+                    beside: beside.to_vec(),
                 };
                 now = self.append(write, task_id.as_str(), named.into(), None)?;
             }

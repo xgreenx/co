@@ -19,7 +19,9 @@ mod design_asks;
 mod design_drafts;
 mod disk_clean;
 mod disk_space;
+mod draft_reviews;
 mod fence_tests;
+mod finished_folders;
 mod first_looks;
 mod follow_main;
 mod github_calls;
@@ -27,6 +29,7 @@ mod gripes;
 mod guard_runs;
 mod idle_lints;
 mod last_merge;
+mod launchers;
 mod lead_last;
 mod leadless;
 mod left_approvals;
@@ -70,6 +73,7 @@ mod trials;
 mod unbegun;
 mod unbuilt;
 mod unjudged;
+mod wait_ends;
 mod weekly;
 
 use std::sync::Arc;
@@ -169,8 +173,16 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.disk_space(),
     },
     Timed {
+        names: &["draft-reviews"],
+        start: |starting| starting.draft_reviews(),
+    },
+    Timed {
         names: &["fence-tests"],
         start: |starting| starting.fence_tests(),
+    },
+    Timed {
+        names: &["finished-folders"],
+        start: |starting| starting.finished_folders(),
     },
     Timed {
         names: &["first-looks"],
@@ -199,6 +211,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["last-merge"],
         start: |starting| starting.last_merge(),
+    },
+    Timed {
+        names: &["launchers"],
+        start: |starting| starting.launchers(),
     },
     Timed {
         names: &["lead-last"],
@@ -377,6 +393,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["train"],
         start: |starting| starting.train(),
+    },
+    Timed {
+        names: &["wait-ends"],
+        start: |starting| starting.wait_ends(),
     },
     Timed {
         names: &["trials"],

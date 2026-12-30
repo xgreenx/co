@@ -633,7 +633,7 @@ impl Finished {
             "**{what} waits still:** whether it may be ready could not be read: {why}\n\nIt keeps its place in line and is \
              looked at again each minute. Where that goes on, ask once more: {how}."
         );
-        Tell::notice(self.member.clone(), text, Wake::Now)
+        Tell::notice(self.member.clone(), text, Wake::Ride)
     }
 
     /// What its author hears once one of the `most` places of its repository is free.

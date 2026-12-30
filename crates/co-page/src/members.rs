@@ -31,7 +31,9 @@ use co_shown::{
     Screens,
 };
 use co_store::{
+    Judged,
     Movers,
+    board::TellsCarried,
     raised::TellsQuestions,
     store::ReadStore,
     task::Tasks as _,
@@ -114,6 +116,8 @@ pub struct Crews<S, R, M> {
     pub questions: Arc<dyn TellsQuestions + Send + Sync>,
     /// Whose move each open request waits for.
     pub movers: Arc<dyn Movers>,
+    /// Which verdicts of earlier commits count.
+    pub carried: Box<TellsCarried>,
     /// Which tests go on or wait.
     pub runs: Arc<R>,
     /// Who waits for whose answer.
@@ -171,10 +175,15 @@ where
         let mut open = self.kept.read(|index, _| index.shared())?;
         open.retain(|task| task.open());
         // The files and whose move the requests wait for are read once the staff is free again.
+        let carried = (self.carried)();
         let told = Told {
             questions: &questions,
             tests: &tests,
-            movers: &*self.movers,
+            judged: Judged {
+                movers: &*self.movers,
+                carried: (*carried).as_ref(),
+                now: self.clock.now().into(),
+            },
         };
         for task in &open {
             reasons.task(task, &told, &reader);

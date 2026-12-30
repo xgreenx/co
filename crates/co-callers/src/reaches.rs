@@ -64,8 +64,15 @@ pub struct Reaches {
     pub source: Source,
     /// The changed names.
     pub changed: Vec<Changed>,
-    /// What the lines that the change adds name and the change leaves as it is, each once.
+    /// What the changed functions name and the change leaves as it is, each once.
     pub named: Vec<Named>,
+    /// The types that the functions among [`Reaches::named`] name on their own, those of the changed ones left out.
+    pub types: Vec<Named>,
+    /// The functions that call the changed ones, those that call these behind them, and so on up the call stack, each once
+    /// and none that the change alters itself.
+    pub steps: Vec<Upward>,
+    /// What names a changed type or reads a changed constant, and is not changed itself.
+    pub users: Vec<Namer>,
     /// What is missing from the index for this change, a sentence each.
     pub gaps: Vec<String>,
 }
@@ -197,7 +204,7 @@ pub struct Changed {
     pub ways: Vec<Way>,
 }
 
-/// A name that added lines use.
+/// A name that a changed function uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
     /// The name, below its crate.
@@ -206,6 +213,28 @@ pub struct Named {
     pub at: Place,
     /// Its lines there, its comment and attributes included.
     pub body: Range<u32>,
+    /// Whether a line that the change adds uses it; else only lines that stood there before.
+    pub added: bool,
+    /// Whether it is a type or a trait.
+    pub is_type: bool,
+}
+
+/// One step up the call stack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Upward {
+    /// The functions of this step, by file and line.
+    pub callers: Vec<Namer>,
+    /// The types that they name and nothing nearer to the change does.
+    pub types: Vec<Named>,
+}
+
+/// What names others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Namer {
+    /// It, at the first line that names one of them.
+    pub step: Step,
+    /// The names that it uses, of those one step nearer to the change.
+    pub uses: Vec<String>,
 }
 
 /// What names a changed name by itself.

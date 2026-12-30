@@ -817,6 +817,20 @@ fn a_type_that_a_function_holds_unnamed_reaches_it() -> Outcome {
     Ok(())
 }
 
+/// Break: tell the types that a function writes alone, not one that comes back from a call.
+#[test]
+fn a_type_that_a_changed_function_holds_unnamed_is_told() -> Outcome {
+    let named = |old: &str, new: &str| -> Outcome<Vec<String>> {
+        let reaches = reaches("shop/src/lib.rs", old, new)?;
+        let types = reaches.named.into_iter().chain(reaches.types);
+        let types = types.filter(|one| one.is_type).map(|one| one.name);
+        Ok(types.collect())
+    };
+    let held = named("    let made = make();", "    let made = (make());")?;
+    assert_eq!(held, ["inner::Cup"]);
+    Ok(())
+}
+
 /// Break: join by the bare name of a type.
 #[test]
 fn of_two_types_of_one_name_the_right_one_is_reached() -> Outcome {

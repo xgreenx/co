@@ -229,7 +229,7 @@ impl Beside<'_> {
             let bytes = fs::read(&path).map_err(|e| refused(&path, &e))?;
             let name = path.file_name().unwrap_or_default();
             let content = match left.take(bytes.len() as u64) {
-                Ok(()) => FileContent::of(bytes.into(), self.approvals),
+                Ok(()) => FileContent::of(bytes.into(), &mut left, self.approvals),
                 Err(why) => FileContent::Left(why),
             };
             Ok(GivenFile {

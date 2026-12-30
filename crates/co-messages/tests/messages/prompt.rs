@@ -263,6 +263,7 @@ struct Ear {
     held: bool,
     stopped: bool,
     waking: bool,
+    asleep: bool,
 }
 
 impl Hearing for Ear {
@@ -293,6 +294,11 @@ impl Heard for Ear {
     fn in_wake(&self, member: &CompanySession) -> bool {
         assert_eq!(member.as_str(), DEV, "a wake is the member's");
         self.waking
+    }
+
+    fn asleep(&self, member: &CompanySession) -> bool {
+        assert_eq!(member.as_str(), DEV, "a rest is the member's");
+        self.asleep
     }
 }
 
@@ -331,6 +337,10 @@ impl Heard for &Stalling {
 
     fn in_wake(&self, member: &CompanySession) -> bool {
         self.ear.in_wake(member)
+    }
+
+    fn asleep(&self, member: &CompanySession) -> bool {
+        self.ear.asleep(member)
     }
 }
 
@@ -395,6 +405,7 @@ impl Desk {
             stamps: Arc::new(Stamps::of(folder.path().join("settings.json"))),
             ear: Ear {
                 held: false,
+                asleep: false,
                 stopped: false,
                 waking: false,
             },
@@ -905,6 +916,21 @@ fn a_stop_delivers_nothing() {
     });
     assert_eq!(desk.prompt(), Delivery::Nothing);
     assert!(!desk.record().exists());
+}
+
+/// A member that sleeps is neither prompted nor shown a message at a call, and reads it once awake. Break: drop the
+/// `asleep` check in `due` or in `post`.
+#[test]
+fn a_member_that_sleeps_is_told_nothing_until_it_wakes() {
+    let lines = [sent(1, LEAD, QUIET * 2, "ready")];
+    let desk = Desk::new(&lines).with(|ear| Ear {
+        asleep: true,
+        ..ear
+    });
+    assert_eq!(desk.prompt(), Delivery::Nothing);
+    assert_eq!(desk.post(), []);
+    let awake = Desk::new(&lines);
+    assert_eq!(awake.prompt().carried(), [id(1)]);
 }
 
 /// Under the owner's hold only the manager is heard; a hold over a member's whole inbox delivers nothing.

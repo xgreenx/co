@@ -16,6 +16,7 @@ use std::{
         self,
         ErrorKind,
     },
+    ops,
     path::{
         Path,
         PathBuf,
@@ -59,16 +60,20 @@ use crate::{
     },
     finish::MetAnswer,
     outside::QuestionName,
+    reading::Reading,
 };
 
+mod draft;
 mod request;
 mod writing;
 
+pub use draft::DraftWords;
 pub use request::{
     Request,
     RequestAt,
     RequestForm,
     ToMerge,
+    Unfilled,
 };
 pub use writing::FormAt;
 
@@ -165,6 +170,12 @@ pub struct ReviewForm {
     /// The position that the reviewer gives the review for; none for its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<String>,
+    /// Whether the request was a draft when it was written: its reviewer hears once it is ready.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub draft: bool,
+    /// What its reviewer said of the draft outside the fields below, which goes into them before the form is handed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    words: Option<String>,
     /// A clone of its repository, where the review was read; none where it is the folder that hands the form in.
     #[serde(default)]
     pub clone: Option<PathBuf>,
@@ -177,6 +188,9 @@ pub struct ReviewForm {
     /// What the reviewer says of each thing that its earlier reviews missed.
     #[serde(default)]
     met: Vec<Box<RawValue>>,
+    /// The parts of the change that its reviewer did not have printed yet, as the change lay beside it when it was read.
+    #[serde(skip)]
+    unread: BTreeSet<usize>,
     /// The review.
     review: Entries,
 }
@@ -309,15 +323,26 @@ pub trait Form: Serialize + DeserializeOwned {
 
     /// The one of `request` at `path`; refused where it names another one.
     fn of(path: &Path, request: &PullRequestRef) -> Result<Self, FormError> {
-        let form = Self::read(path)?;
+        let mut form = Self::read(path)?;
         match form.request() == request {
-            true => Ok(form),
+            true => {
+                form.takes_beside(path).map_err(|source| FormError::Io {
+                    path: path.to_owned(),
+                    source,
+                })?;
+                Ok(form)
+            }
             false => Err(FormError::Another {
                 path: path.to_owned(),
                 holds: form.request().clone(),
                 asked: request.clone(),
             }),
         }
+    }
+
+    /// Takes in what lies beside it, at `path`, and tells of it; most forms have nothing there.
+    fn takes_beside(&mut self, _path: &Path) -> io::Result<()> {
+        Ok(())
     }
 
     /// The one at `path`.
@@ -356,6 +381,12 @@ pub trait Form: Serialize + DeserializeOwned {
 impl Form for ReviewForm {
     fn request(&self) -> &PullRequestRef {
         &self.request
+    }
+
+    /// Which parts of the change were not printed yet.
+    fn takes_beside(&mut self, path: &Path) -> io::Result<()> {
+        self.unread = Reading::unprinted(&ReviewForm::text(path))?;
+        Ok(())
     }
 }
 
@@ -398,6 +429,7 @@ impl ReviewForm {
             clone: old.clone.or(self.clone),
             critical: old.critical,
             met: old.met,
+            words: old.words,
             review: review.map_err(FormError::Unwritten)?,
             ..self
         })
@@ -406,6 +438,17 @@ impl ReviewForm {
     /// The decision, once its reviewer wrote one.
     pub fn decision(&self) -> Option<Decision> {
         self.review.decision()
+    }
+
+    /// Its reviewer is given `scope` of the change.
+    pub fn gives(&mut self, scope: Scope) -> Result<(), FormError> {
+        self.review.read = to_raw_value(&scope).map_err(FormError::Unwritten)?;
+        Ok(())
+    }
+
+    /// Whether it says how much of the change its reviewer was given.
+    pub fn is_given(&self) -> bool {
+        self.review.read.says::<Scope>().is_some()
     }
 
     /// The place of each finding whose file `moved` changed, with its number.
@@ -427,6 +470,25 @@ impl ReviewForm {
             &self.critical,
             &self.review,
         );
+        for part in &self.unread {
+            gaps.wrong(
+                ".unread",
+                format_args!(
+                    "part {part} of the change is not read: `co pr take {} --part {part}`",
+                    self.request
+                ),
+            );
+        }
+        if self
+            .words
+            .as_deref()
+            .is_some_and(|words| !words.trim().is_empty())
+        {
+            gaps.wrong(
+                ".words",
+                "put what still holds of it into the fields, then take it out",
+            );
+        }
         gaps.none_in(filled)
     }
 }
@@ -436,6 +498,9 @@ impl ReviewForm {
 pub(crate) struct Asks {
     pub(crate) number: usize,
     pub(crate) asks: String,
+    /// The number it had at the head of the form that its reviewer began, where neither of its sides changed since.
+    #[serde(skip)]
+    pub(crate) before: Option<usize>,
 }
 
 impl Asks {
@@ -630,6 +695,78 @@ impl Asked {
     }
 }
 
+/// What a reviewer says of traces or of the other sides of bonds, with all that such an entry may hold.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SaidOf {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trace: Option<Places>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bond: Option<Places>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asks: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shown: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cannot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compared: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finding: Option<usize>,
+}
+
+impl SaidOf {
+    /// Whether it says something, and names no file that `moved` changed.
+    fn stands(&self, moved: &Moved) -> bool {
+        let texts = [&self.shown, &self.cannot, &self.compared];
+        let mut texts = texts.into_iter().flatten().filter(|text| !text.is_empty());
+        let Some(first) = texts.next() else {
+            return false;
+        };
+        !moved.touches(first) && !texts.any(|text| moved.touches(text))
+    }
+
+    /// Whether it speaks of `put` by the number that this had before.
+    fn is_of(&self, put: &Asks) -> bool {
+        let mut numbers = [&self.trace, &self.bond].into_iter().flatten();
+        let named = |before| numbers.any(|places| places.each().contains(&before));
+        put.before.is_some_and(named)
+            && self.asks.as_ref().is_none_or(|asks| *asks == put.asks)
+    }
+
+    /// The same of `put` alone, by the number that this has now.
+    fn about(&self, put: &Asks) -> SaidOf {
+        let now =
+            |places: &Option<Places>| places.as_ref().map(|_| Places::One(put.number));
+        SaidOf {
+            trace: now(&self.trace),
+            bond: now(&self.bond),
+            asks: Some(put.asks.clone()),
+            ..self.clone()
+        }
+    }
+
+    /// `blank`, an entry for each of `put` in its order, each as `old` answers it where neither of its sides changed with
+    /// `moved`.
+    fn kept(
+        put: &[Asks],
+        blank: Vec<Box<RawValue>>,
+        old: &[Box<RawValue>],
+        moved: &Moved,
+    ) -> Result<Vec<Box<RawValue>>, serde_json::Error> {
+        let said = old.iter().filter_map(|raw| raw.says::<SaidOf>());
+        let said: Vec<SaidOf> = said.filter(|said| said.stands(moved)).collect();
+        let kept = blank.into_iter().zip(put).map(|(blank, put)| {
+            let same = said.iter().find(|said| said.is_of(put));
+            match same.filter(|_| !moved.touches(&put.asks)) {
+                Some(same) => to_raw_value(&same.about(put)),
+                None => Ok(blank),
+            }
+        });
+        kept.collect()
+    }
+}
+
 /// The finding that an entry is about, by who raised it where the entry says so, and whether it says more than `co` wrote.
 #[derive(Deserialize)]
 struct About {
@@ -723,10 +860,13 @@ impl Known<'_> {
             task,
             head: head.clone(),
             position: position.map(str::to_owned),
+            draft: false,
+            words: None,
             clone,
             checks: self.checks()?,
             critical: None,
             met: Vec::new(),
+            unread: BTreeSet::new(),
             review: self.review()?,
         })
     }
@@ -776,18 +916,14 @@ impl Known<'_> {
         let lifts = lifts.collect::<Result<Vec<_>, serde_json::Error>>()?;
         let back = (!self.back.is_empty()).then(|| to_raw_value(self.back));
         Ok(Entries {
-            decision: to_raw_value("")?,
-            read: to_raw_value("")?,
-            findings: Vec::new(),
-            components: Vec::new(),
             prior: raw(self.own.iter().flat_map(BlankPrior::of))?,
             lifts: raw(lifts.into_iter())?,
-            answered: Vec::new(),
             answers: raw(answers)?,
             own: raw(own)?,
             traces: raw(traces)?,
             bonds: raw(bonds)?,
             back: back.transpose()?,
+            ..Entries::of(None)?
         })
     }
 }
@@ -800,6 +936,27 @@ fn raw(
 }
 
 impl Entries {
+    /// Those of a review that says `decision` alone, or nothing yet.
+    fn of(decision: Option<Decision>) -> Result<Entries, serde_json::Error> {
+        Ok(Entries {
+            decision: match decision {
+                Some(decision) => to_raw_value(&decision)?,
+                None => to_raw_value("")?,
+            },
+            read: to_raw_value("")?,
+            findings: Vec::new(),
+            components: Vec::new(),
+            prior: Vec::new(),
+            lifts: Vec::new(),
+            answered: Vec::new(),
+            answers: Vec::new(),
+            own: Vec::new(),
+            traces: Vec::new(),
+            bonds: Vec::new(),
+            back: None,
+        })
+    }
+
     /// The decision, once its reviewer wrote one.
     fn decision(&self) -> Option<Decision> {
         self.decision.says()
@@ -835,8 +992,8 @@ impl Entries {
     }
 
     /// These, which nobody filled in, with what `old` holds and stands after `moved`; none where both are of one head, at
-    /// which all stands whose question is still asked. At another one a trace and the other side of a bond are asked again:
-    /// a number means another one there.
+    /// which all stands whose question is still asked. At another one the answer about a trace or the other side of a bond
+    /// goes with it to its new number, where neither of its sides changed.
     fn keeping(
         self,
         old: Entries,
@@ -916,8 +1073,11 @@ impl Entries {
             answered: About::kept(self.answered, &old.answered),
             answers,
             own: own.collect(),
+            traces: SaidOf::kept(&to_answer.traces, self.traces, &old.traces, moved)?,
+            bonds: SaidOf::kept(&to_answer.bonds, self.bonds, &old.bonds, moved)?,
             back: old.back.or(self.back),
-            ..self
+            decision: self.decision,
+            read: self.read,
         })
     }
 

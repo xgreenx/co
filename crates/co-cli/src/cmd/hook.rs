@@ -17,6 +17,7 @@ pub mod compact;
 pub mod failed;
 pub mod heard;
 pub mod lines;
+pub mod long;
 pub mod longrun;
 pub mod mac;
 pub mod notes;
@@ -144,11 +145,12 @@ pub enum Hook {
     /// messages and each other open item; else nothing.
     Stop(StopHook),
     /// Claude Code's PostToolUse hook: reads its input on standard input and prints, as text added to the tool result,
-    /// the caller's unread messages that this conversation holds no delivery of, each recorded as posted to it; else
-    /// nothing.
+    /// the caller's unread messages that this conversation holds no delivery of, each recorded as posted to it. In place of
+    /// a command's long output it gives its two ends and the path of a file with all of it; a review that `co pr take`
+    /// printed in the call stays whole. Else nothing.
     Post(PostHook),
     /// Claude Code's PostToolUseFailure hook: reads its input on standard input and, when a failed command's output
-    /// lost its end to `BASH_MAX_OUTPUT_LENGTH`, says so beside it; else nothing.
+    /// may have lost its end to what Claude Code keeps of one, says so beside it; else nothing.
     Failed(FailedHook),
     /// Claude Code's PreCompact hook: reads its input on standard input and, while the conversation is under the size
     /// that `build/roles.toml` names for its member's role, prints a block that puts the compaction off; else nothing.

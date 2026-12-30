@@ -47,6 +47,7 @@ use std::{
         HashSet,
     },
     fmt::Write as _,
+    iter,
 };
 
 /// The word a block has while the guard with switch 0 is off, which none has: the tests run as they are. The next one
@@ -288,6 +289,20 @@ impl Switched {
 }
 
 impl Guard {
+    /// The folder of its project.
+    pub(crate) fn folder(&self) -> &str {
+        &self.folder
+    }
+
+    /// Its file, and the one that its switch goes into.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &str> {
+        let into = match &self.off {
+            Off::Modifier { into, .. } => Some(into.0.as_str()),
+            Off::Statement(_) | Off::Condition(..) => None,
+        };
+        iter::once(self.file.as_str()).chain(into)
+    }
+
     /// Those in the files of `project`, in their order. What `units` hold beside them are libraries, whose files can't be
     /// changed.
     pub(crate) fn all(

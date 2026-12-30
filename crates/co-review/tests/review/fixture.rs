@@ -61,7 +61,10 @@ use co_fixtures::{
     },
 };
 use co_github::Carry;
-use co_ledger::stages::Stages;
+use co_ledger::stages::{
+    Stages,
+    Standing,
+};
 use co_lints::Gap;
 use co_messages::{
     question,
@@ -76,6 +79,7 @@ use co_review::{
     at_rest::{
         EachMoves,
         Moves,
+        OpenQuestion,
     },
     company::{
         Company,
@@ -107,7 +111,11 @@ use co_review::{
     wanted::Wanted,
 };
 use co_store::{
+    Next,
+    Stood,
+    Wait,
     log::LogRow as _,
+    order::Subtask,
     raised::{
         Answer,
         Raised,
@@ -156,6 +164,9 @@ pub(crate) fn stuck(to: &str) -> Blocker {
 
 /// A test's result: any error fails it with its message.
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// Longer ago than a wait keeps its member.
+const LONG_AGO: &str = "2026-12-17T09:00:00+00:00";
 
 /// An hour after a desk opens.
 pub(crate) const LATER: &str = "2026-12-17T11:00:00+00:00";
@@ -851,10 +862,70 @@ impl Desk {
 
     /// From now on a run of the member `key` goes on for `row` of the task, or for the task alone.
     pub(crate) fn runs_for(&self, key: &str, row: Option<&str>) -> Outcome {
-        let moves = Moves {
-            work: [(self.task.parse()?, row.map(str::to_owned))].into(),
-            ..Moves::default()
+        let runs = [(self.task.parse()?, row.map(str::to_owned))].into();
+        self.moved_by(
+            key,
+            Moves {
+                runs,
+                ..Moves::default()
+            },
+        )
+    }
+
+    /// From now on a question that the member `key` asked long ago is open for `row` of the task, or for the task alone.
+    pub(crate) fn asks_for(&self, key: &str, row: Option<&str>) -> Outcome {
+        let asked = OpenQuestion {
+            task: self.task.parse()?,
+            row: row.map(str::to_owned),
+            at: LONG_AGO.parse()?,
         };
+        self.moved_by(
+            key,
+            Moves {
+                questions: [asked].into(),
+                ..Moves::default()
+            },
+        )
+    }
+
+    /// From now on the daemon tells that each of `rows` needs `next`.
+    pub(crate) fn stand(&self, rows: &[&str], next: &Next) -> Outcome {
+        let told = |row: &&str| {
+            let stood = Stood {
+                next: next.clone(),
+                merged: 0,
+                requests: 1,
+                moved: None,
+                waits: false,
+            };
+            let row = Subtask {
+                task: self.id().clone(),
+                row: (*row).to_owned(),
+            };
+            (row, Standing::of(&stood, &[], None, None))
+        };
+        self.stages.0.replace(Some(Stages {
+            rows: rows.iter().map(told).collect(),
+            failed: None,
+            before: BTreeMap::new(),
+            at: Some(LATER.parse()?),
+        }));
+        Ok(())
+    }
+
+    /// From now on the daemon tells that `row` waits, as its plan has it, since `since`.
+    pub(crate) fn waits_since(&self, row: &str, since: Timestamp) -> Outcome {
+        self.stand(&[row], &Next::Come(Wait::State("waiting".to_owned())))?;
+        let mut stages = self.stages.0.borrow_mut();
+        let rows = stages
+            .iter_mut()
+            .flat_map(|stages| stages.rows.values_mut());
+        rows.for_each(|standing| standing.waits_since = Some(since.into()));
+        Ok(())
+    }
+
+    /// From now on `moves` goes on beside the work of the member `key`.
+    pub(crate) fn moved_by(&self, key: &str, moves: Moves) -> Outcome {
         let session = member(key).id;
         *self.moves.0.borrow_mut() = EachMoves([(session, moves)].into());
         Ok(())
@@ -1103,9 +1174,11 @@ impl HeadFiles for Checks {
 
 /// What asks at each merge that a key is named, and keeps the answers.
 pub(crate) struct Answered {
-    done: Option<&'static str>,
+    pub(crate) done: Option<&'static str>,
     /// What was kept.
     pub(crate) kept: RefCell<Vec<merge::Asked>>,
+    /// Whether no answer can be written.
+    pub(crate) full: bool,
 }
 
 impl Answered {
@@ -1114,22 +1187,25 @@ impl Answered {
         Answered {
             done,
             kept: RefCell::default(),
+            full: false,
         }
     }
 }
 
 impl Asks for Answered {
-    fn lets(&self, request: &MergeRequest) -> Result<Option<merge::Asked>, Refusal> {
+    fn lets(&self, _: &MergeRequest) -> Result<Option<merge::Asked>, Refusal> {
         let done = self.done.ok_or_else(|| Refusal::new("Name a key."))?;
         Ok(Some(merge::Asked {
-            main: request.sha.clone(),
-            files: vec!["changes/a-key.do.md".to_owned()],
+            keys: vec!["changes/a-key.do.md".to_owned()],
             done: done.to_owned(),
         }))
     }
 
-    fn keeps(&self, _: &MergeRequest, asked: &merge::Asked) -> String {
+    fn keeps(&self, asked: &merge::Asked) -> Result<(), Refusal> {
+        if self.full {
+            return Err(Refusal::new("the disk is full"));
+        }
         self.kept.borrow_mut().push(asked.clone());
-        "the answer is kept".to_owned()
+        Ok(())
     }
 }

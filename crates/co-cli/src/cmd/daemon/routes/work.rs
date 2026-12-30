@@ -15,14 +15,13 @@ use co_review::{
         EachMovesRoute,
         MovesRoute,
     },
-    early::{
-        EarlyRoute,
-        EarlyWords,
-    },
     free::FreeRoute,
     merge::FilesRoute,
     settled::SettledStates,
-    state::StateRoute,
+    state::{
+        OpenRequestsRoute,
+        StateRoute,
+    },
 };
 use co_store::roster::StartedPrograms;
 use co_watch::{
@@ -64,19 +63,14 @@ use crate::cmd::{
         Daemon,
         common::Common,
         copies::CopyUse,
-        early::KeptEarly,
         free::{
             AlsoChanges,
             EachDoing,
             Free,
         },
         fresh::Freshness,
-        moving::{
-            Moving,
-            OwnMoves,
-        },
+        moving::OwnMoves,
         news::News,
-        own_runs::OwnRuns,
         pieces::Pieces,
         rests::Rests,
         starts::Starts,
@@ -132,10 +126,7 @@ impl Common<'_> {
             home, store, id, ..
         } = self.daemon;
         let identify = &self.identify;
-        let moving = Moving {
-            room: self.room.clone(),
-            runs: Arc::new(OwnRuns::of(home.clone())),
-        };
+        let moving = self.daemon.moving(&self.room);
         let looks = || {
             let staff = Arc::clone(&self.staff) as _;
             self.daemon.looks(&self.room, &self.github, staff)
@@ -161,7 +152,6 @@ impl Common<'_> {
             standings: Arc::clone(&self.standings),
             state: home.state_dir(id),
         };
-        let early = KeptEarly(EarlyWords::of(&home.state_dir(id)));
         let states = self.states();
         let files = FilesAtMerge {
             checks: KeptChecks {
@@ -211,8 +201,11 @@ impl Common<'_> {
             Arc::new(Served::<MovesRoute, _>::of(moves.clone(), identify.clone())),
             Arc::new(Served::<EachMovesRoute, _>::of(moves, identify.clone())),
             Arc::new(Served::<AlsoChangedRoute, _>::of(also, identify.clone())),
-            Arc::new(Served::<EarlyRoute, _>::of(early, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
+            Arc::new(Served::<OpenRequestsRoute, _>::of(
+                self.states(),
+                identify.clone(),
+            )),
             Arc::new(Served::<FilesRoute, _>::of(files, identify.clone())),
             Arc::new(Served::<CrowdRoute, _>::of(
                 self.crowd.clone(),

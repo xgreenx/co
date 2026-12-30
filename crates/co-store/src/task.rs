@@ -187,6 +187,7 @@ pub use turn::{
     Cast,
     Earlier,
     Entry,
+    HandedOver,
     OpenFinding,
     ROUND,
     Round,
@@ -197,7 +198,6 @@ pub use turn::{
     SinceSize,
     Turn,
     Turns,
-    Who,
 };
 
 /// A task's step in the company's flow (docs/flow.md).
@@ -745,15 +745,12 @@ impl Task {
                 self.row_takes.shift_remove(&row);
                 // What `co` or another member says of the work is no summary by who did it.
                 if self.names.get(&member) == Some(&left.name) {
-                    let said: Vec<String> = left
-                        .parts()
-                        .map(|(part, said)| format!("{part}: {said}"))
-                        .collect();
-                    if !said.is_empty() {
+                    let text = left.summed();
+                    if !text.is_empty() {
                         let summary = Summary {
                             at: event.at,
                             by: member,
-                            text: said.join("\n"),
+                            text,
                         };
                         self.summaries.insert(row.clone(), summary);
                     }
@@ -1644,6 +1641,25 @@ impl Task {
         })
     }
 
+    /// Whether the summary of `row` holds what was said of the work as it was last let go, or is newer.
+    pub fn sums_left(&self, row: &str) -> bool {
+        let Some(summary) = self.summaries.get(row) else {
+            return false;
+        };
+        let last = self
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                Body::Summed(summed) if Row::id_of(&summed.row) == row => Some(true),
+                Body::Left(left) if Row::id_of(&left.row) == row => {
+                    Some(left.summed() == summary.text)
+                }
+                _ => None,
+            });
+        last.unwrap_or(false)
+    }
+
     /// Whether the member `name` gave `row` back as the last who let it go.
     pub fn gave_back(&self, row: &str, name: &str) -> bool {
         let left = self.row_lefts.get(row);
@@ -1651,9 +1667,10 @@ impl Task {
     }
 
     /// The open requests that go with `row` to whoever takes it: those that the last member to give it back handed on
-    /// with it and still holds.
+    /// with it and still holds. None once somebody took the row, that member too.
     pub fn goes_with(&self, row: &str) -> Vec<ChangeName> {
-        let Some(left) = self.row_lefts.get(row) else {
+        let free = !self.row_takes.contains_key(row);
+        let Some(left) = self.row_lefts.get(row).filter(|_| free) else {
             return Vec::new();
         };
         let open = self
@@ -1663,6 +1680,13 @@ impl Task {
                 left.handed_on.of(self).any(|(one, _)| *one.first() == **pr)
             });
         open.map(|(pr, _)| pr.clone()).collect()
+    }
+
+    /// Whether the open request `change` goes with its rows to whoever takes them, so that nobody has to mend it until then.
+    pub fn is_let_go(&self, change: &impl NamesChange) -> bool {
+        let rows = self.rows_of(change, Of::Any);
+        let goes = |row: &String| self.goes_with(row).iter().any(|one| change.is(one));
+        !rows.is_empty() && rows.iter().all(goes)
     }
 
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.
@@ -1912,29 +1936,50 @@ impl Task {
         }
     }
 
-    /// The members, not among `gone`, whose role is one of `roles`.
+    /// The members, neither among `gone` nor at rest, whose role is one of `roles`.
     pub fn holding(&self, roles: &[&str], gone: &Absent) -> Vec<&str> {
-        let present = self
-            .members
-            .iter()
-            .filter(|(member, role)| roles.contains(&role.as_str()) && !gone.has(member));
+        let present = self.members.iter().filter(|(member, role)| {
+            roles.contains(&role.as_str()) && !gone.runs_nothing(member)
+        });
         present.map(|(member, _)| member.as_str()).collect()
     }
 
-    /// Who runs the task: its first team lead not among `gone`, else its manager.
+    /// Who hears what is for the team leads of the task: those at work, else its managers at work, else every manager.
+    pub fn leads_at_work(&self, gone: &Absent) -> Vec<&str> {
+        let leads = self.leading(|member| !gone.runs_nothing(member));
+        match leads.is_empty() {
+            true => vec![MANAGER],
+            false => leads,
+        }
+    }
+
+    /// Who runs the task: its first team lead neither among `gone` nor at rest, else its manager. Where all of them rest, the
+    /// first of them.
     pub fn lead(&self, gone: &Absent) -> Option<&str> {
-        self.first_lead(|member| !gone.has(member))
+        self.lead_of(|_| true, gone)
     }
 
     /// The same but for `author`, who does not take the merge line of its own request.
     pub fn lead_beside(&self, author: &str, gone: &Absent) -> Option<&str> {
-        self.first_lead(|member| member != author && !gone.has(member))
+        self.lead_of(|member| member != author, gone)
+    }
+
+    /// The same among those that `counts`.
+    fn lead_of(&self, counts: impl Fn(&str) -> bool, gone: &Absent) -> Option<&str> {
+        self.first_lead(|member| counts(member) && !gone.runs_nothing(member))
+            .or_else(|| self.first_lead(|member| counts(member) && !gone.has(member)))
     }
 
     /// Whether `member` may decide for the task: its first team lead who has not left the staff of `roster`, else its
-    /// manager. A lead who is switched off keeps this right, though its notices go to whoever runs the task meanwhile.
+    /// manager. A lead who is switched off or at rest keeps this right; while it rests, the first one at work has it too.
     pub fn decided_by(&self, member: &str, roster: &Roster) -> bool {
-        self.first_lead(|lead| !roster.fired.contains(lead)) == Some(member)
+        let stays = |lead: &str| !roster.fired.contains(lead);
+        let rests = |lead: &str| {
+            let lead = roster.by_session(lead);
+            lead.is_some_and(|lead| roster.rest_of(&lead.name).is_some())
+        };
+        self.first_lead(stays) == Some(member)
+            || self.first_lead(|lead| stays(lead) && !rests(lead)) == Some(member)
     }
 
     /// The first of those who may lead the task that `counts`.

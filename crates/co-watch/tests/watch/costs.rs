@@ -210,6 +210,7 @@ use crate::{
     },
     duties::Desk,
     resolved::AtWork,
+    rounds::Hands,
     selfmerge::Unknown,
 };
 
@@ -479,6 +480,7 @@ impl Company {
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
                 word: None,
+                goes_on: false,
                 said: TakeSaid::default(),
             };
             let row = PrRow {
@@ -600,8 +602,9 @@ impl Company {
         }
     }
 
-    fn round_tells(&self) -> RoundTells {
+    fn round_tells(&self) -> RoundTells<Hands> {
         RoundTells {
+            hands: Hands::default(),
             staff: self.staff(),
             room: Arc::clone(&self.desk.room),
             carry: self.desk.carry(&self.github),
@@ -1032,7 +1035,7 @@ fn the_rounds_duty_asks_for_all_requests_at_once() {
         let company = Company::of(size, Requests::Asked);
         company.turns(company.round_tells())
     });
-    line(RoundTells::NAME).holds_costs(&few, &many);
+    line(RoundTells::<Hands>::NAME).holds_costs(&few, &many);
 }
 
 #[test]

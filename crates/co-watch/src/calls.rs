@@ -50,6 +50,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     RoleKey,
+    Scope,
     Sha,
     ShortSha as _,
     StaffRow,
@@ -721,6 +722,8 @@ pub(crate) struct Words {
     first: String,
     /// The ask of who gave the last one.
     again: String,
+    /// Whether that one reads only what changed since its verdict; any other reads the whole change.
+    since: bool,
     /// The offer to a member of its role.
     offer: String,
     /// The word that nobody can fill it.
@@ -735,6 +738,14 @@ impl Words {
         match again {
             true => self.again.clone(),
             false => self.first.clone(),
+        }
+    }
+
+    /// How much of the change the ask of the same is for.
+    fn reads(&self, again: bool) -> Scope {
+        match again && self.since {
+            true => Scope::Since,
+            false => Scope::Whole,
         }
     }
 
@@ -786,6 +797,7 @@ impl Words {
                     round.times.draft.0
                 ),
                 again: String::new(),
+                since: false,
                 offer: format!(
                     "{pr} waits for a design of {rows} by {positions}. {whose}\n{take} makes it yours. {next}"
                 ),
@@ -805,11 +817,23 @@ impl Words {
             })
             .collect();
         let ask = |what: &str, since: bool| {
-            let shown = open.shown(since);
+            let written = match since {
+                true => "what changed since your last verdict",
+                false => "the change",
+            };
+            let read = match pr {
+                ChangeName::PullRequest(_) => format!(
+                    "{take} prints {written} and the form of your review, and `co verdict {pr}` hands the form in and ends \
+                     this ask."
+                ),
+                ChangeName::Number(_) => format!(
+                    "{} shows it, and `co verdict {task} {pr} --sha <head> --findings <file>` ends this ask.",
+                    open.shown(since)
+                ),
+            };
             format!(
-                "{pr} waits for {what}, as {positions}, at `{sha}`. {whose}{beside}\n{shown} shows it, and `co \
-                 verdict {task} {pr} --sha <head> --findings <file>` ends this ask. After a push, read the newest commit: \
-                 no other call comes before your verdict.{until}"
+                "{pr} waits for {what}, as {positions}, at `{sha}`. {whose}{beside}\n{read} After a push, read the newest \
+                 commit: no other call comes before your verdict.{until}"
             )
         };
         let lifts = |besides: Option<&str>| {
@@ -863,6 +887,7 @@ impl Words {
         Words {
             first: ask(what, false) + &old + &lifts(None) + &design + &covers,
             again: ask(again, since) + &others + &covers,
+            since,
             offer: format!(
                 "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n{take} makes it yours. \
                  {next}{old}"

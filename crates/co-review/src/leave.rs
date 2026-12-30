@@ -8,6 +8,7 @@ use std::{
     },
     iter,
     path::Path,
+    slice,
     time::Duration,
 };
 
@@ -37,6 +38,7 @@ use co_store::{
     roster::Roster,
     store::Write,
     task::{
+        HandedOver,
         Of,
         Task,
         TaskFile,
@@ -44,9 +46,13 @@ use co_store::{
     },
 };
 
-use crate::company::{
-    Company,
-    CompanyError,
+use crate::{
+    at_work::Handing,
+    company::{
+        Company,
+        CompanyError,
+    },
+    free::FreeRow,
 };
 
 /// How long git has for each question about the clone.
@@ -423,6 +429,81 @@ impl Company<'_> {
         })
     }
 
+    /// Gives the rows of the open request `change` of `task_id` to whoever is free, once its reviewers sent it back and its
+    /// author has begun another piece: each is let go with the request and with `left`, what is still to do. It stays with
+    /// its author where that is their only piece, where another member has a row in it, and where a row is theirs alone.
+    pub fn hand_over(
+        &mut self,
+        task_id: &TaskId,
+        change: &ChangeName,
+        left: &str,
+    ) -> Result<HandedOver, CompanyError> {
+        let roster = self.staff()?;
+        let Handing { known, moves } = self.handing_now()?;
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id.as_str())?;
+            let ids: Vec<String> = task.rows_of(change, Of::Any).to_vec();
+            if ids.is_empty() {
+                return Ok(HandedOver::Stays);
+            }
+            if task.is_let_go(change) {
+                return Ok(HandedOver::Before);
+            }
+            let author = task
+                .self_reviewer(change)
+                .and_then(|author| Some((roster.by_session(author)?, author)));
+            let Some((member, author)) = author else {
+                return Ok(HandedOver::Stays);
+            };
+            let name = task.names.get(author).unwrap_or(&member.name).clone();
+            let plan = write.plan(task_id.as_str())?;
+            let rows = plan.open_rows();
+            let may_go = |id: &String| {
+                let row = rows.iter().find(|row| row.id() == id);
+                row.and_then(|row| Some((row, row.took(&name)?)))
+                    .is_some_and(|(row, was)| {
+                        Company::given_back(&roster, task_id, row, was, &name).is_ok()
+                    })
+            };
+            let board = self.board_in(write, &roster, known.clone())?;
+            let own = |one: &FreeRow| {
+                one.task == task.id && ids.iter().any(|id| id == one.row.id())
+            };
+            let work = board.in_hand(member, &moves.of(member));
+            if !work.has_begun(|one| !own(one)) || !ids.iter().all(may_go) {
+                return Ok(HandedOver::Stays);
+            }
+            let let_go = |id: String| {
+                let handed: BTreeMap<ChangeName, String> =
+                    [(change.clone(), name.clone())].into();
+                Left {
+                    name: name.clone(),
+                    row: id,
+                    waits: Vec::new(),
+                    branch: None,
+                    done: String::new(),
+                    left: left.to_owned(),
+                    tried: String::new(),
+                    known: String::new(),
+                    changes: String::new(),
+                    because: Some(
+                        "is on the next piece while its reviewers ask for changes"
+                            .to_owned(),
+                    ),
+                    back: None,
+                    handed_on: handed.into(),
+                }
+            };
+            let lefts: Vec<Left> = ids.into_iter().map(let_go).collect();
+            let after = self.freed(write, task_id, &lefts, None)?;
+            for left in lefts {
+                self.logged(write, task_id, &after, left)?;
+            }
+            Ok(HandedOver::Now)
+        })
+    }
+
     /// The owner cell of `row` once the member `name`, whose take replaced the cell `was`, gave it back: one that was meant
     /// for that member is free for its role. Refused where the row is that member's alone.
     fn given_back(
@@ -460,7 +541,19 @@ impl Company<'_> {
         left: Left,
         done: Option<&Row>,
     ) -> Result<(Task, Row), CompanyError> {
-        let words: Vec<&str> = left.row.split_whitespace().collect();
+        let after = self.freed(write, task_id, slice::from_ref(&left), done)?;
+        self.logged(write, task_id, &after, left)
+    }
+
+    /// The plan with the owner cells of the rows that `lefts` let go as they read before their takes. It is written once
+    /// for all of them, since each write starts from the plan as it was last committed.
+    fn freed(
+        &mut self,
+        write: &mut Write<'_>,
+        task_id: &TaskId,
+        lefts: &[Left],
+        done: Option<&Row>,
+    ) -> Result<Plan, CompanyError> {
         let last = LastPlanned::of(self.store, task_id.as_str())?;
         let roster = self.staff()?;
         let file = TaskFile::Plan;
@@ -470,15 +563,24 @@ impl Company<'_> {
                 Some(done) => Plan::from(plan.with_state(done, "open").as_str()),
                 None => plan,
             };
-            let (row, was) = Company::taken(task_id, &plan, &words, &left.name)?;
-            if let Some(refusal) = last.refusal(text) {
-                return Err(refusal);
-            }
-            let owner = match left.back {
-                Some(_) => Company::given_back(&roster, task_id, &row, &was, &left.name)?,
-                None => was,
+            let owner = |left: &Left| {
+                let words: Vec<&str> = left.row.split_whitespace().collect();
+                let (row, was) = Company::taken(task_id, &plan, &words, &left.name)?;
+                let owner = match left.back.is_some() || !left.handed_on.is_empty() {
+                    true => {
+                        Company::given_back(&roster, task_id, &row, &was, &left.name)?
+                    }
+                    false => was,
+                };
+                Ok((row.line, owner))
             };
-            Ok(plan.with_owners(&HashMap::from([(row.line, owner)])))
+            let owners: Result<HashMap<String, String>, Refusal> =
+                lefts.iter().map(owner).collect();
+            let owners = owners?;
+            match last.refusal(text) {
+                Some(refusal) => Err(refusal),
+                None => Ok(plan.with_owners(&owners)),
+            }
         };
         let (_, after) = write.replace(
             task_id.as_str(),
@@ -486,7 +588,19 @@ impl Company<'_> {
             |text| restore(text).map_err(CompanyError::from),
             file.name(),
         )?;
-        let row = Company::one_row(task_id, &Plan::from(after.as_str()), &words)?;
+        Ok(Plan::from(after.as_str()))
+    }
+
+    /// Writes `left` into the task's log under the whole id of its row, which `plan` holds.
+    fn logged(
+        &mut self,
+        write: &mut Write<'_>,
+        task_id: &TaskId,
+        plan: &Plan,
+        left: Left,
+    ) -> Result<(Task, Row), CompanyError> {
+        let words: Vec<&str> = left.row.split_whitespace().collect();
+        let row = Company::one_row(task_id, plan, &words)?;
         let left = Left {
             row: row.id().to_owned(),
             ..left

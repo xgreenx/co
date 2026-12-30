@@ -6,6 +6,7 @@ use crate::fence::{
     Fence,
     FenceError,
     May,
+    Wall,
 };
 use co_core::{
     Command,
@@ -55,7 +56,12 @@ impl Alone {
             path: folder.to_owned(),
             source,
         })?;
-        let fence = Fence::around(&real(folder)?, Vec::new(), (bounds, began), runner)?;
+        let fence = Fence::around(
+            &real(folder)?,
+            Vec::new(),
+            (Wall::Own, bounds, began),
+            runner,
+        )?;
         Ok(Alone {
             program: real(program)?,
             words,

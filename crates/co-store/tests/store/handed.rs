@@ -329,6 +329,7 @@ fn a_write_that_joins_a_row_tells_the_other_task_who_wrote_it() -> Outcome {
         row: "Roof".to_owned(),
         repos: vec![REPO.to_owned()],
         word: None,
+        goes_on: false,
         said: TakeSaid::default(),
     };
     let joined = PrJoined {

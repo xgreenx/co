@@ -80,20 +80,11 @@ impl Desk {
     fn with_oven(answer: &str) -> Desk {
         let desk = Desk::new();
         desk.plans(PLAN);
-        let taken = Taken {
-            role: "developer".into(),
-            member: "local_developer".into(),
-            name: "dry-developer".into(),
-            row: "Oven".into(),
-            repos: Vec::new(),
-            word: None,
-            said: TakeSaid::default(),
-        };
         let by = session("local_developer");
         let written = desk
             .case
             .folder
-            .append(desk.task(), &by, taken.into(), None);
+            .append(desk.task(), &by, takes("Oven"), None);
         written.expect("the take");
         let main = desk.case.folder.suite().root();
         git(main, &["init", "-q", "-b", "main"]);

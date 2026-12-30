@@ -195,13 +195,13 @@ Each file of the settings, those it leaves out too, is explained in its example,
 |---|---|
 | [`company.toml`](crates/co-fixtures/build/company.toml) | the owner, the company's repository, its GitHub App and its folders |
 | [`company.words`](crates/co-fixtures/build/company.words) | the words that name you, one a line, each a regular expression: `co names` finds them, your ids, credentials and paths under `/Users/` in a text, a folder or a push. Without it nothing is sent to a public repository |
-| [`names.toml`](crates/co-fixtures/build/names.toml) | files of others whose own words are no names, and what to write in place of a word |
+| [`names.toml`](crates/co-fixtures/build/names.toml) | files of others whose own words are no names, what to write in place of a word, and the made-up keys that a run may take to the build server |
 | [`roles.toml`](crates/co-fixtures/build/roles.toml), [`templates`](crates/co-fixtures/build/templates), [`briefs`](crates/co-fixtures/build/briefs), `docs/org.md` | the roles, and the texts their prompts are made from |
 | [`routing.toml`](crates/co-fixtures/build/routing.toml) | which reviews a change needs, who is asked, and which members hear of their next piece |
 | [`approvals.toml`](crates/co-fixtures/build/approvals.toml) | who merges and releases what, and what no stored text may hold |
 | [`app.toml`](crates/co-fixtures/build/app.toml) | the GitHub App's id, key file and installations, and the port where its webhook arrives |
 | [`aws.toml`](crates/co-fixtures/build/aws.toml) | the AWS accounts a member gets short sessions of, and what cuts each |
-| [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, what a member never takes, and the words that keep an ask with its reader |
+| [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, how long the text of a review is, what a member never takes, and the words that keep an ask with its reader |
 | [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
 | [`asks.toml`](crates/co-fixtures/build/asks.toml) | whose turn is held while a reply asks the owner something that stands on no list |
 | [`consents.toml`](crates/co-fixtures/build/consents.toml) | the lists whose new entries somebody agrees to before they merge |
@@ -216,6 +216,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points, and how long a call for a review waits |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, where programs are looked for, which commands are refused, and the folders macOS keeps from them |
+| [`sizes.toml`](crates/co-fixtures/build/sizes.toml) | the sizes of the company, `co staff size`: how many members of each role take work, and the others rest |
 | [`slack.toml`](crates/co-fixtures/build/slack.toml) | who may ask and give tasks through the company's application in Slack |
 | [`memory.toml`](crates/co-fixtures/build/memory.toml), [`notes.toml`](crates/co-fixtures/build/notes.toml), [`reader.toml`](crates/co-fixtures/build/reader.toml) | the notes that members leave each other |
 | [`outside.toml`](crates/co-fixtures/build/outside.toml) | the questions about calls to other services |
@@ -438,7 +439,7 @@ bin/co staff hire <its session id> reviewer --name rev-1
 
 `[leaves]` in [`lanes.toml`](crates/co-fixtures/build/lanes.toml) names the folder with the address and the keys of another machine. The queue of `co run add` sends it the runs of every repository but those that `here` in that table names. Each branch has a folder there that stays, so a run compiles only what changed since the one before. A private repository goes there too, once a search found no key in its files: [`server/`](server/README.md) says how they get there and who can read them. Where that machine does not answer, the run starts here and says so. A commit of an open request from a stranger's fork starts nowhere before the manager starts it by hand.
 
-A `git push` of a member has its commit checked there first. It waits for the checks, says what it waits for, and prints all that they found, then whether the commit was pushed; it succeeds only then. A call that is cut off loses nothing: the checks go on, the push goes out once they pass, and a message tells its end to the member who started it. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them. With `clippy = "here"` in that row the daemon says what Clippy finds, by the build of the commit's index on this machine, and that check waits for no other run; name it in the step before the tests, which are picked by the list that this build makes. The same answer has what `lints.toml` refuses, so that both are mended at once, with what the lints ask and which commands, routes and handlers lead to what the push changes. Where it runs Clippy, the manager alone starts that by hand. With `by_hand = "named"` in that row a member starts only tests by their names before the push.
+A `git push` of a member has its commit checked there first. It waits for the checks, says what it waits for, and prints all that they found, then whether the commit was pushed; it succeeds only then. A call that is cut off loses nothing: the checks go on, the push goes out once they pass, and a message tells its end to the member who started it. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them. With `clippy = "here"` in that row the daemon says what Clippy finds, by the build of the commit's index on this machine, and that check waits for no other run. Where `machine` under `[leaves]` names another machine, it does so without that word for each repository that `here` does not keep and that has no submodules, and that machine builds the index; a command with other words than `--workspace`, `--all-targets`, `--locked` and `-- -D warnings` is a run as before. In both cases name Clippy in the step before the tests, which are picked by the list that this build makes. The same answer has what `lints.toml` refuses, so that both are mended at once, with what the lints ask and which commands, routes and handlers lead to what the push changes. Where it runs Clippy, the manager alone starts that by hand. With `by_hand = "named"` in that row a member starts only tests by their names before the push.
 
 ### Page
 
@@ -527,7 +528,7 @@ The command gets a file of each version that may serve, the newest first, and fa
 
 A change that somebody who uses `co` notices adds a file to `changes/`, so that two pull requests never meet in `CHANGELOG.md`. It holds one list item, as it is to stand there. Its name ends with the section: `faster-plan.changed.md`, or `.do.md` for what a company has to do and `.may.md` for what it may add.
 
-`co pr merge` prints each `.do.md` that a change brings and merges once `--done "<what you did>"` answers it: what was prepared, or who does what once the version serves. A version stops at each such note that has no answer yet, also where a change merged by itself or on GitHub, until `co version next --done` gives it.
+`co pr merge` prints each `.do.md` that a change brings or changes and merges once `--done "<what you did>"` answers it: what was prepared, or who does what once the version serves. Such a change does not merge by itself: it waits for whoever merges by hand. A version stops at each such note that has no answer yet, as where a change merged on GitHub, until `co version next --done` gives it. The request of a version shows each such note with its answer.
 
 ```sh
 python3 -I changes/changes.py             # prints the next version's part

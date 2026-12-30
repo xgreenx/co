@@ -196,6 +196,8 @@ pub(super) const TYPED: &[Typed] = &[
         .may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("developer", "run list"),
     // It ends with 1: no run is kept there.
+    typed("developer", "run show 1 || [ $? = 1 ]"),
+    // It ends with 1: no run is kept there.
     typed("developer", "run mend 1 || [ $? = 1 ]").may(&[grows(
         What::Files,
         0,
@@ -272,6 +274,7 @@ pub(super) const TYPED: &[Typed] = &[
         .may(&[LOGS, STAMPS]),
     typed("manager", "staff rest dev-7 --because sick").may(&[LOGS, STAMPS]),
     typed("manager", "staff rest dev-7 --end").may(&[LOGS, STAMPS]),
+    typed("manager", "staff size full").may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
     typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
@@ -505,6 +508,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "self-merge list",
     "self-merge off",
     "self-merge on",
+    "server run",
     "settings check",
     "settings lay",
     "settings stamp",

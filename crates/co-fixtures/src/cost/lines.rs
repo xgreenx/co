@@ -154,8 +154,8 @@ const LINES: &[Line] = &[
             STAMP,
             Grows {
                 what: What::Asked,
-                each: 3,
-                why: "the checks, the merge state and the activity of each open request, each kind in one call",
+                each: 2,
+                why: "the checks of each open request in one call, its merge state and activity together in another",
             },
             Grows {
                 what: What::Tallies,
@@ -168,12 +168,12 @@ const LINES: &[Line] = &[
             Grows {
                 what: What::Calls,
                 each: 0,
-                why: "one call for the checks, one for the merge state at the event's commit",
+                why: "one call for the checks at the event's commit, and one for the merge state where they move it",
             },
             Grows {
                 what: What::Asked,
                 each: 0,
-                why: "only the checks and merge state of the event's request",
+                why: "the event's request alone",
             },
         ],
     },
@@ -492,6 +492,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     ),
     ("fence-tests", "it reads one file and starts a program"),
     (
+        "finished-folders",
+        "it reads the disk's folders, whatever tasks there are; GitHub is asked once for all of a repository",
+    ),
+    (
         "first-looks",
         "its judge stands in `co-cli`, out of reach of the tests that count; it judges each request once",
     ),
@@ -504,6 +508,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it stands in `co-cli`, out of reach of the tests that count; a head it read is not asked for again",
     ),
     (
+        "draft-reviews",
+        "it stands in `co-cli`, out of reach of the tests that count; it reads the forms of the members",
+    ),
+    (
         "hosted-ends",
         "it asks GitHub for the runs that wait for its Mac, whatever tasks there are",
     ),
@@ -514,6 +522,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     (
         "idle-lints",
         "it stands in `co-cli`, out of reach of the tests that count",
+    ),
+    (
+        "launchers",
+        "it asks launchd for each member of another harness, whatever tasks there are",
     ),
     ("lint-gaps", "it reads what the lints said, in memory"),
     ("lints", "git reads each change in a copy"),
@@ -569,6 +581,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it reads one small file for each open request, whatever tasks there are",
     ),
     ("unmerged", "it reads nothing and turns one switch off"),
+    (
+        "wait-ends",
+        "it stands in `co-cli`, out of reach of the tests that count; it reads each open plan once, at most once a minute",
+    ),
     (
         "weekly-pace",
         "it reads what the accounts used, out of transcripts",

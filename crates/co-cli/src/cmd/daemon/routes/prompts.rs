@@ -81,17 +81,14 @@ impl Common<'_> {
             staff: self.staff.clone(),
             store: Arc::clone(store.reading()),
             present: self.hearing.clone(),
-            rows: Arc::new(self.daemon.looks(
-                &self.room,
-                &self.github,
-                Arc::clone(&self.staff) as _,
-            )),
+            rows: Arc::clone(&self.sleepers.rows),
             clock: self.clock.clone(),
             turn: Mutex::new(()),
         };
         let ringing = Ringing {
             room: self.room.clone(),
             staff: self.staff.clone(),
+            sleepers: self.sleepers.clone(),
             clock: self.clock.clone(),
         };
         let lines = StartLines {
@@ -102,6 +99,7 @@ impl Common<'_> {
         };
         vec![
             Arc::new(ringing),
+            Arc::new(self.sleepers.clone()),
             Arc::new(lines),
             Arc::new(Served::<WaitRoute, _>::of(wait, identify.clone())),
             Arc::new(Served::<PromptRoute, _>::of(

@@ -569,6 +569,7 @@ impl<G> StageReads<G> {
         };
 
         let designs_first = self.settings.now().limits.designs_first;
+        let now = self.clock.now();
         let (mut rows_told, mut left_out) = (BTreeMap::new(), BTreeSet::new());
         for (one, used) in rows.into_iter().zip(used) {
             let OpenRow {
@@ -634,8 +635,10 @@ impl<G> StageReads<G> {
                     at: note.at,
                 })
             });
+            standing.waits_since = state.wait().map(|_| At::from(now));
             rows_told.insert(key, standing.with_look(task, row.id()));
         }
+        self.last.date(&mut rows_told);
         Ok(Stages {
             before: self.last.keep(ask.task.as_ref(), &rows_told, &left_out),
             rows: rows_told,

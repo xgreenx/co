@@ -15,6 +15,7 @@ use co_review::{
     plan::HandFile,
     wanted::Wanted,
 };
+use co_store::Next;
 
 use crate::fixture::{
     Desk,
@@ -525,7 +526,8 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
     Ok(())
 }
 
-/// Breaks: give no piece to a member whose only row waits for its run; or leave such a member out of those who are free.
+/// Breaks: give a piece to a member whose run goes on; give none to one whose only row waits for an answer; or leave such a
+/// member out of those who are free.
 #[test]
 fn a_plan_gives_a_piece_to_a_member_whose_row_waits() -> Outcome {
     let desk = Desk::open()?;
@@ -546,6 +548,8 @@ fn a_plan_gives_a_piece_to_a_member_whose_row_waits() -> Outcome {
     let refused = give("dev-9").refused();
     assert!(refused.contains("No developer is free now"), "{refused}");
     desk.runs_for("dev-9", Some("Cart"))?;
+    assert_eq!(give("dev-9").refused(), refused, "a run frees nobody");
+    desk.asks_for("dev-9", Some("Cart"))?;
     let refused = give("dev-8").refused();
     assert!(refused.contains("Free now: dev-9."), "{refused}");
     give("dev-9")?;
@@ -582,11 +586,11 @@ fn a_row_meant_for_a_member_leaves_it_the_free_ones_of_its_feature() -> Outcome 
     Ok(())
 }
 
-/// A member holds each row of the feature it is at, one that waits for its own too, and no row of another. Breaks: let the
-/// feature count without a row begun there; let a row go that waits for one of another member's, or for one of
-/// the same name in another task; or ask for the first row of a take alone.
+/// A member at work takes no other row, of its feature neither; once its own is handed in, one that waits for that too.
+/// Breaks: let the feature count while its row is in work; let a row go that waits for one of another member's, or for one
+/// of the same name in another task; or ask for the first row of a take alone.
 #[test]
-fn a_member_at_work_takes_every_row_of_its_feature() -> Outcome {
+fn a_member_at_work_takes_no_other_row_of_its_feature() -> Outcome {
     let desk = Desk::open()?;
     for name in ["dev-8", "dev-9"] {
         desk.hire(name, "developer", "claude")?;
@@ -633,12 +637,14 @@ fn a_member_at_work_takes_every_row_of_its_feature() -> Outcome {
     assert_eq!(take("dev-9", &["Cart"])?, "Cart");
     let both = take("dev-9", &["Till", "Coin"]).refused();
     assert!(both.contains("Cart in work"), "Coin beside Till: {both}");
-    for (name, row) in [("dev-8", "Theirs"), ("dev-9", "Till"), ("dev-9", "Basket")] {
+    let till = take("dev-9", &["Till"]).refused();
+    assert!(till.contains("Cart in work"), "{till}");
+    desk.stand(&["Cart"], &Next::Approve(Vec::new()))?;
+    for (name, row) in [("dev-8", "Theirs"), ("dev-9", "Basket")] {
         assert_eq!(take(name, &[row])?, row);
     }
     let waits = format!("waits for `{abroad}`");
     for (row, says) in [
-        ("Coin", "Till in work"),
         ("Later", "waits for `Cart`, `Theirs`"),
         ("Change", "waits for `Cart`"),
         ("Abroad", waits.as_str()),

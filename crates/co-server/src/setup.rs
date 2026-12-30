@@ -40,7 +40,7 @@ const BRINGS: Duration = Duration::from_secs(30 * 60);
 const ASKED: &str = "asked";
 
 /// The machine, as whoever sets it up reaches it.
-pub struct Server<'a> {
+pub struct Setup<'a> {
     /// What runs `ssh`.
     pub runner: &'a dyn CommandRunner,
     /// What this computer keeps of it.
@@ -62,7 +62,7 @@ pub struct Answer<'n> {
 
 /// Why the machine is not set up.
 #[derive(Debug, thiserror::Error)]
-pub enum ServerError {
+pub enum SetupError {
     /// A call failed.
     #[error(transparent)]
     Run(#[from] RunError),
@@ -88,11 +88,11 @@ pub enum ServerError {
     },
 }
 
-impl Refuses for ServerError {}
+impl Refuses for SetupError {}
 
-impl Server<'_> {
+impl Setup<'_> {
     /// The key that the machine shows now, whoever answers there.
-    pub fn shown(&self) -> Result<HostKey, ServerError> {
+    pub fn shown(&self) -> Result<HostKey, SetupError> {
         let address = self.login.address.to_string();
         let words = ["ssh-keyscan", "-T", "10", "-t", "ed25519", &address];
         let command = Command::new(words.map(str::to_owned), SHOWS);
@@ -100,11 +100,11 @@ impl Server<'_> {
         String::from_utf8_lossy(&shown.stdout)
             .lines()
             .find_map(|line| line.parse().ok())
-            .ok_or_else(|| ServerError::Keyless(self.login.clone()))
+            .ok_or_else(|| SetupError::Keyless(self.login.clone()))
     }
 
     /// The public key that hands in runs, made where the folder has none.
-    pub fn run_key(&self) -> Result<String, ServerError> {
+    pub fn run_key(&self) -> Result<String, SetupError> {
         if let Some(key) = self.folder.run_key_public()? {
             return Ok(key);
         }
@@ -128,7 +128,7 @@ impl Server<'_> {
 
     /// Which of `needs` the machine lacks. One call asks for all: as whoever sets it up, or as the user of the runs, who can't
     /// ask for each.
-    pub fn answers<'n>(&self, needs: &'n Needs) -> Result<Answer<'n>, ServerError> {
+    pub fn answers<'n>(&self, needs: &'n Needs) -> Result<Answer<'n>, SetupError> {
         let dev = self.login.is_of_runs();
         let mut script = String::new();
         for (at, need) in needs.each().iter().enumerate() {
@@ -144,7 +144,7 @@ impl Server<'_> {
         let answer = self.runner.run(&self.call(script, ASKS))?.checked()?;
         let answer = String::from_utf8_lossy(&answer.stdout).into_owned();
         if answer.lines().last() != Some(ASKED) {
-            return Err(ServerError::Cut);
+            return Err(SetupError::Cut);
         }
         let lacking = answer
             .lines()
@@ -157,7 +157,7 @@ impl Server<'_> {
     }
 
     /// Brings `need` to the machine, which then has it.
-    pub fn bring(&self, need: &Need) -> Result<(), ServerError> {
+    pub fn bring(&self, need: &Need) -> Result<(), SetupError> {
         let brings = shlex::try_quote(&need.brings)?;
         let stands = shlex::try_quote(&need.stands)?;
         let script = format!(
@@ -171,7 +171,7 @@ impl Server<'_> {
         let own = done.said();
         let said = said.lines().chain(own.lines()).collect::<Vec<_>>();
         let last = said.len().saturating_sub(20);
-        Err(ServerError::Lacks {
+        Err(SetupError::Lacks {
             name: need.name.clone(),
             said: said[last..].join("\n"),
         })

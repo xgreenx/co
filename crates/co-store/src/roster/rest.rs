@@ -1,10 +1,12 @@
-//! Members put to rest: `co` offers them no work until somebody calls them by name.
+//! Members put to rest: `co` offers them no work until somebody ends their rest.
 
 use std::fmt;
 
 use co_core::{
     At,
+    MANAGER,
     Refusal,
+    StaffLimits,
 };
 use jiff::Timestamp;
 use serde::{
@@ -14,11 +16,12 @@ use serde::{
 
 use super::{
     Change,
+    Member,
     Roster,
 };
 
-/// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. A message
-/// to it by name still reaches it.
+/// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. It
+/// ends what it has in hand; from then on its messages wait unread until its rest ends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rest {
     /// Since when.
@@ -29,6 +32,10 @@ pub struct Rest {
     pub by: String,
     /// Why.
     pub why: String,
+    /// The size of the company that has no place for the member; none where somebody put this one to rest, whom no size
+    /// brings back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
 }
 
 /// The end of a member's rest.
@@ -54,24 +61,37 @@ impl Roster {
         self.rests.get(name)
     }
 
-    /// The line at `now` by which `by` puts the member `name` to rest.
+    /// The line at `now` by which `by` puts the member `name` to rest; refused where that leaves no manager at work. One whom
+    /// `limits` keeps off is not at work.
     pub fn put_to_rest(
         &self,
         name: &str,
         by: &str,
         why: &str,
-        now: Timestamp,
+        (now, limits): (Timestamp, &StaffLimits),
     ) -> Result<Change, Refusal> {
         let member = self.on_staff(name)?;
         let why = why.trim();
         if why.is_empty() {
             return Err(Refusal::new("--because: say why the member rests"));
         }
+        let manages = |other: &&Member| {
+            other.role == MANAGER
+                && other.name != member.name
+                && self.rest_of(&other.name).is_none()
+                && limits.off(&other.name).is_none()
+        };
+        if member.role == MANAGER && !self.members().iter().any(|other| manages(&other)) {
+            return Err(Refusal::new(format!(
+                "{name} is the last manager at work, who hears what nobody else can: end another one's rest first"
+            )));
+        }
         Ok(Change::Rest(Rest {
             at: At::exact(now),
             name: member.name.clone(),
             by: by.to_owned(),
             why: why.to_owned(),
+            size: None,
         }))
     }
 

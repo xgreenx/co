@@ -2039,6 +2039,28 @@ mod announced {
         assert_eq!([look(), look()], [2, 2]);
     }
 
+    /// Break: keep the base that was read a moment before the event, and GitHub is asked for it once more.
+    #[test]
+    fn what_an_answer_tells_after_an_event_takes_the_place_of_the_base_before() {
+        let cache = TempDir::new().expect("a folder");
+        let kept = Kept::of(one_pr(), &cache);
+        assert_eq!(kept.based_on("f"), (true, 1));
+        kept.at(SECOND);
+        kept.hear(News::PullRequest(pull(URL).number, None));
+        kept.at(2 * SECOND);
+        let now = Tips {
+            base: Base {
+                branch: TRUNK.to_owned(),
+                tip: commit_id(&"e".repeat(40)),
+            },
+            head: commit_id(&"d".repeat(40)),
+            parents: Vec::new(),
+        };
+        kept.carry
+            .lend(|carry| carry.told(&pull(URL), &now, Duration::ZERO));
+        assert_eq!(kept.based_on("e"), (true, 1));
+    }
+
     /// Who comes later in the same minute is spared a GitHub that refuses; a pass of its own asks it anew. Break: let
     /// `Carry::begun` be zero for each, or now for each.
     #[test]

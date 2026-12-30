@@ -12,8 +12,14 @@ use crate::cmd::daemon::common::Common;
 impl Starting<'_> {
     /// Starts [`RoundTells`].
     pub(crate) fn rounds(&mut self) -> Result<(), Refusal> {
-        let Common { daemon, staff, .. } = self.common;
+        let Common {
+            daemon,
+            room,
+            staff,
+            ..
+        } = self.common;
         let rounds = RoundTells {
+            hands: daemon.looks(room, &daemon.github(), Arc::clone(staff) as _),
             staff: Arc::clone(staff),
             room: Arc::clone(&self.duties.sends.room),
             carry: Arc::clone(&daemon.carry),

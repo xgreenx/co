@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use co_core::{
     Doing,
     Paused,
+    StaffLimits,
 };
 use co_fixtures::pr;
 use co_ledger::stages::{
@@ -126,8 +127,12 @@ fn a_member_put_to_rest_keeps_its_rows() -> Outcome {
     desk.plan(&[("A", "dev-row", "any", "open")])?;
     assert!(desk.dev_row()?.put_to_rest.is_none());
     let now = desk.store().now();
-    let rest =
-        Roster::of(desk.store())?.put_to_rest("dev-row", "local_lead", "a test", now)?;
+    let rest = Roster::of(desk.store())?.put_to_rest(
+        "dev-row",
+        "local_lead",
+        "a test",
+        (now, &StaffLimits::default()),
+    )?;
     desk.staff(rest)?;
     let stands = desk.dev_row()?;
     assert!(stands.put_to_rest.is_some());

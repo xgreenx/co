@@ -243,6 +243,10 @@ impl Heard for &Ear {
         panic!("a wait asks whether the member is kept, not which keeps it")
     }
 
+    fn asleep(&self, _: &CompanySession) -> bool {
+        panic!("a wait asks whether the member is kept, not which keeps it")
+    }
+
     fn kept(&self, member: &CompanySession) -> bool {
         assert_eq!(member.as_str(), DEV, "a stop or a wake is the member's");
         self.kept
