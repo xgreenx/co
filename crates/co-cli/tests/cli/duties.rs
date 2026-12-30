@@ -241,23 +241,41 @@ fn the_folder_of_a_failed_rehearsal_goes_after_a_week() {
     assert_eq!([6, 8].map(&mut stands_after), [true, false]);
 }
 
-/// Break: say that all is well where a request waits for nobody.
+/// Breaks: say that all is well where a request waits for nobody, or where nothing told how the requests stand.
 #[test]
 fn a_request_that_nobody_was_called_for_is_named_with_the_version() {
     let link = "https://github.com/ada/company/pull/9";
-    let seats = |unseated: &[&str]| {
+    let seats = |unread: usize, unseated: &[&str]| {
         let unseated = unseated.iter().map(|link| link.parse().expect("a link"));
         let unseated = unseated.collect();
         Seats {
-            looked: 2,
+            looked: 3,
+            unread,
             unseated,
         }
         .to_string()
     };
     assert!(
-        seats(&[link]).contains(&format!("nobody was called for a review of {link}"))
+        seats(2, &[link]).contains(&format!("nobody was called for a review of {link}"))
     );
-    assert!(seats(&[]).starts_with("went through 2 open requests and found a seat"));
+    let seated = "there is a seat, or why there is none";
+    let unknown = |unread: usize| format!("nothing of {unread}, so whether a review of");
+    let whole = seats(0, &[]);
+    assert!(whole.starts_with("went through 3 open requests"), "{whole}");
+    assert!(
+        whole.contains(seated) && !whole.contains("GitHub"),
+        "{whole}"
+    );
+    let some = seats(2, &[]);
+    assert!(
+        some.contains(&unknown(2)) && some.contains(&format!("1 of them lack {seated}")),
+        "{some}"
+    );
+    let none = seats(3, &[]);
+    assert!(
+        none.contains(&unknown(3)) && !none.contains(seated),
+        "{none}"
+    );
 }
 
 /// Break: say nothing where nobody looked, and the line of a trial reads as if all were well.
@@ -271,6 +289,7 @@ fn a_trial_says_whether_it_went_through_the_open_requests() {
     assert!(says(Reviews::Unreached).contains("is not known"));
     let seats = Seats {
         looked: 2,
+        unread: 0,
         unseated: Vec::new(),
     };
     assert!(says(Reviews::Found(seats)).contains("went through 2 open requests"));

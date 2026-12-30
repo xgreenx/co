@@ -16,6 +16,7 @@ use std::{
         Write as _,
     },
     os::unix::fs::symlink,
+    panic,
     path::{
         Path,
         PathBuf,
@@ -110,7 +111,7 @@ pub(crate) const SERVES: &str = "co daemon: serving on ";
 const TURNS: Duration = Duration::from_secs(20);
 /// How long the daemon of a version may take to go through the reviews of the open requests: it learns of the seats first, and
 /// rests between two turns.
-const REVIEWS: Duration = Duration::from_secs(90);
+const REVIEWS: Duration = Duration::from_secs(45);
 /// How long either may take to end once told.
 const END: Duration = Duration::from_secs(10);
 
@@ -250,18 +251,22 @@ impl Trial {
         }
     }
 
-    /// What the program of `place` reads of the one that serves; none where that could not be tried.
-    fn reads(&self, place: &Place) -> Result<Option<Passed>, Refusal> {
+    /// Whether the duties of a version run here.
+    fn duties(&self) -> Result<Duties, Refusal> {
         if !self.before.exists() {
-            return Ok(Some(Passed::NoneServes));
+            return Ok(Duties::Without(Passed::NoneServes));
         }
         let sandbox = Handover::sandbox()
             .map_err(|why| Refusal::new(format!("records: the sandbox: {why}")))?;
-        match sandbox {
-            Sandbox::Starts => {}
-            Sandbox::Within => return Ok(None),
-            Sandbox::Unknown => return Ok(Some(Passed::NoSandbox)),
-        }
+        Ok(match sandbox {
+            Sandbox::Starts => Duties::Run,
+            Sandbox::Within => Duties::Untried,
+            Sandbox::Unknown => Duties::Without(Passed::NoSandbox),
+        })
+    }
+
+    /// How many records of the version that serves the program of `place` reads.
+    fn records(&self, place: &Place) -> Result<usize, Refusal> {
         let handover = Handover {
             home: &self.home,
             store: &place.store(),
@@ -270,14 +275,37 @@ impl Trial {
         let left =
             handover.left_by(&self.before, &place.program, &place.folder.join("r"));
         left.and_then(Left::read)
-            .map(|records| {
-                Some(Passed::Read {
-                    records,
-                    reviews: Reviews::NoStore,
-                })
-            })
             .map_err(|why| Refusal::new(format!("records: {why}")))
     }
+
+    /// What the duties of the program of `place` read and found, and then its other steps. The open requests are gone through
+    /// beside all that, for a daemon takes its time over them.
+    fn beside(&self, place: &Place) -> Result<Passed, Refusal> {
+        let (reviews, records) = thread::scope(|scope| {
+            let reviews = scope.spawn(|| self.reviews(place));
+            let records = self
+                .records(place)
+                .and_then(|records| place.steps().map(|()| records));
+            let reviews = reviews
+                .join()
+                .unwrap_or_else(|panic| panic::resume_unwind(panic));
+            (reviews, records)
+        });
+        Ok(Passed::Read {
+            records: records?,
+            reviews: reviews.map_err(|why| Refusal::new(format!("reviews: {why}")))?,
+        })
+    }
+}
+
+/// Whether the duties of a version run in a trial.
+enum Duties {
+    /// They do.
+    Run,
+    /// They need not, and the trial passes so.
+    Without(Passed),
+    /// They could not be tried: a sandbox starts nowhere inside another one.
+    Untried,
 }
 
 impl Trial {
@@ -339,13 +367,17 @@ impl Tries for Trial {
                 folder.display()
             ))
         };
-        let mut passed = self.reads(&place).map_err(stays)?;
-        if let Some(Passed::Read { reviews, .. }) = &mut passed {
-            *reviews = self
-                .reviews(&place)
-                .map_err(|why| stays(Refusal::new(format!("reviews: {why}"))))?;
-        }
-        place.steps().map_err(stays)?;
+        let passed = match self.duties().map_err(stays)? {
+            Duties::Run => Some(self.beside(&place).map_err(stays)?),
+            Duties::Without(passed) => {
+                place.steps().map_err(stays)?;
+                Some(passed)
+            }
+            Duties::Untried => {
+                place.steps().map_err(stays)?;
+                None
+            }
+        };
         fs::remove_dir_all(&folder).map_err(at)?;
         passed.ok_or_else(|| {
             Refusal::new(

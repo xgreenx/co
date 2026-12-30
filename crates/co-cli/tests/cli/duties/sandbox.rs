@@ -211,6 +211,7 @@ fn a_version_goes_through_the_open_requests_of_the_store() {
 
     let found = Seats {
         looked: 1,
+        unread: 1,
         unseated: Vec::new(),
     };
     assert_eq!(seats.expect("it ran"), Some(found));

@@ -291,6 +291,8 @@ pub struct Company<'a> {
 pub struct Seats {
     /// How many open requests it went through.
     pub looked: usize,
+    /// Of how many of those nothing told how they stand, as GitHub is silent in a rehearsal.
+    pub unread: usize,
     /// Those that lack a review, with neither a seat for it nor a reason why none is open.
     pub unseated: Vec<PullRequestRef>,
 }
@@ -302,6 +304,7 @@ impl Seats {
         let told = records.told::<Unseated>().map_err(Refusal::of)?;
         Ok(told.looked().map(|looked| Seats {
             looked,
+            unread: told.unread(),
             unseated: told.requests().cloned().collect(),
         }))
     }
@@ -309,17 +312,32 @@ impl Seats {
 
 impl fmt::Display for Seats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Seats { looked, unseated } = self;
-        if unseated.is_empty() {
-            return write!(
+        let Seats {
+            looked,
+            unread,
+            unseated,
+        } = self;
+        write!(f, "went through {looked} open requests")?;
+        if *unread > 0 {
+            write!(
                 f,
-                "went through {looked} open requests and found a seat, or why there is none, for each review that they lack"
-            );
+                "; GitHub or their task told nothing of {unread}, so whether a review of those lacks its seat is not known"
+            )?;
+        }
+        let known = looked.saturating_sub(*unread);
+        if unseated.is_empty() {
+            return match known {
+                0 => Ok(()),
+                known => write!(
+                    f,
+                    "; for each review that {known} of them lack there is a seat, or why there is none"
+                ),
+            };
         }
         let unseated: Vec<String> = unseated.iter().map(ToString::to_string).collect();
         write!(
             f,
-            "went through {looked} open requests and found that nobody was called for a review of {}, and nothing says why",
+            "; nobody was called for a review of {}, and nothing says why",
             unseated.join(", ")
         )
     }
