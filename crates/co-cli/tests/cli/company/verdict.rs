@@ -1169,7 +1169,8 @@ fn a_plain_approve_is_handed_in_by_one_line() {
     fs::write(&form, read).expect("what `co pr take` gives");
     let refused = says(&[&[URL, "approve"], &held[..]].concat());
     let refused = refused.expect_err("a check is open").to_string();
-    let left = format!("\nco verdict {URL} approve --sha {HEAD} --checks not-critical");
+    let left =
+        format!("\nco verdict {URL} approve --last --sha {HEAD} --checks not-critical");
     assert!(refused.ends_with(&left), "{refused}");
     let written = fs::read_to_string(&form).expect("the form");
     assert!(written.contains("`it` asks $(the same)"), "{written}");

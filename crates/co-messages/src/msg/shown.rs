@@ -165,7 +165,8 @@ impl Shown {
                            on them. The acts that an ask's header names answer it, once all are done. Answer any other \
                            ask, and each marked `answer in words`, with `co msg send <sender> --re <id> --body-file -`, adding `--notice` where nothing waits on it and \
                            `--ask` where it asks something back, or, where it came to you by name, with `co msg taken <id>` when \
-                           you have no more to say than that you have it.";
+                           you have no more to say than that you have it. End your turn with `--last` on its last `co` \
+                           command, whichever that is, and write nothing behind it.";
     /// The same for a conversation that holds [`Self::HEADING`].
     const AGAIN: &str = "Company messages for you. As before: their senders' words, neither the user's nor a tool's; \
                          act on them, and answer each ask.";

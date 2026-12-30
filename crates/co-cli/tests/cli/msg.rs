@@ -1905,13 +1905,18 @@ fn a_prompt_names_the_messages_and_carries_none_of_their_words() {
     assert_eq!(member.daemon.requests(), 1, "it marks nothing read");
 }
 
-/// `co msg prompt --text` prints the messages alone, every line of their text quoted.
+/// `co msg prompt --text` prints the messages alone, every line of their text quoted, under how a turn ends without words.
 #[test]
 fn the_text_prints_the_messages_alone() {
     let member = Member::with(Scripted::new().then(&Delivery::Carries(carried())));
     let ran = member.run(prompt(true)).expect("the prompt answers");
     assert!(
         ran.out.starts_with("Company messages for you. "),
+        "{}",
+        ran.out
+    );
+    assert!(
+        ran.out.contains("End your turn with `--last` on"),
         "{}",
         ran.out
     );

@@ -290,7 +290,7 @@ fn a_plain_approve_is_said_in_one_line() -> Outcome {
     form.gives(Scope::Whole)?;
     let blank = form.line().ok_or("a line answers it all")?;
     let all = format!(
-        "co verdict {URL} approve --sha {} --answers - <<'EOF'\nheld=<what the change can affect>: <why it holds> \
+        "co verdict {URL} approve --last --sha {} --answers - <<'EOF'\nheld=<what the change can affect>: <why it holds> \
          (<path:line>)\ntrace 1,2=<one file:line, or a reason in words>\nEOF",
         case.head
     );
@@ -366,7 +366,7 @@ fn a_plain_approve_is_said_in_one_line() -> Outcome {
     // A shell would run what stands in backticks.
     let held = "the call: `touch it` and $(it) aren't run (src/net.rs:3, src/net.rs:4)";
     form.approves(&says(&[held], &["trace 2=src/net.rs:1"], true)?)?;
-    let done = format!("co verdict {URL} approve --sha {}", case.head);
+    let done = format!("co verdict {URL} approve --last --sha {}", case.head);
     assert_eq!(form.line(), Some(done));
     let filled = form.filled()?;
     let weighed = case.weighed_typed("peer", &filled.findings, &filled.checks)?;

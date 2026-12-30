@@ -864,11 +864,12 @@ impl Words {
             };
             let read = match pr {
                 ChangeName::PullRequest(_) => format!(
-                    "{take} prints {written} and the form of your review, and `co verdict {pr}` hands the form in and ends \
-                     this ask."
+                    "{take} prints {written} and the form of your review, and `co verdict {pr} --last` hands the form in, ends \
+                     this ask and your turn."
                 ),
                 ChangeName::Number(_) => format!(
-                    "{} shows it, and `co verdict {task} {pr} --sha <head> --findings <file>` ends this ask.",
+                    "{} shows it, and `co verdict {task} {pr} --sha <head> --findings <file> --last` ends this ask \
+                     and your turn.",
                     open.shown(since)
                 ),
             };

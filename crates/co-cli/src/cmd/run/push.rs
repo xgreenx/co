@@ -905,7 +905,7 @@ impl PushRun<'_, '_, '_> {
             let _ = write!(how, "; `{left}` did not run, since `programs` lacks it");
         }
         format!(
-            "**Pushed: {self}**, {how}. Next, for a branch without a pull request: `gh pr create`, then `co pr hand <link>`. For one that has it, `co` tells you of a \
+            "**Pushed: {self}**, {how}. Next, for a branch without a pull request: `gh pr create`, then `co pr hand <link> --last`. For one that has it, `co` tells you of a \
              failed check, a conflict and each review at this commit: ask for none of it."
         )
     }

@@ -41,22 +41,25 @@ use std::{
 };
 
 use clap::Parser;
-use co_cli::cmd::{
-    company::{
-        MergeArgs,
-        Reached,
-        ReviewsIn,
-    },
-    hook::{
-        lines::Lines,
-        longrun::{
-            BehindRoute,
-            InBackground,
-            KeepsChat,
+use co_cli::{
+    Cli,
+    cmd::{
+        company::{
+            MergeArgs,
+            Reached,
+            ReviewsIn,
         },
-        post::Conversation,
+        hook::{
+            lines::Lines,
+            longrun::{
+                BehindRoute,
+                InBackground,
+                KeepsChat,
+            },
+            post::Conversation,
+        },
+        run::start::QUEUED,
     },
-    run::start::QUEUED,
 };
 use co_command::ghapp::handed::{
     Handed,
@@ -4201,6 +4204,87 @@ fn a_verdict_that_is_recorded_can_end_the_turn() -> Result<(), Box<dyn Error>> {
     assert!(is_last()?, "it is recorded: {}", recorded.out);
     let recorded = verdict(&change.head, &[]);
     assert!(!is_last()?, "{}{}", recorded.out, recorded.err);
+    Ok(())
+}
+
+/// Breaks: keep the option to the commands of a request; or end the turn with a command that failed.
+#[test]
+fn any_command_that_went_through_can_end_the_turn() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let is_last = || lines.take_last(&conversation, Timestamp::UNIX_EPOCH);
+    let at = case.home.path();
+    let listed = |more: &[&str]| {
+        case.co(
+            "developer",
+            &[&["decision", "list", &case.task], more].concat(),
+            at,
+        )
+    };
+    let plain = listed(&[]);
+    assert_eq!(plain.code, Some(0), "{}{}", plain.out, plain.err);
+    assert!(!is_last()?, "nobody called it the last act");
+    let last = listed(&["--last"]);
+    assert_eq!(last.code, Some(0), "{}{}", last.out, last.err);
+    assert!(is_last()?, "the turn goes on");
+    let failed = case.co("developer", &["decision", "list", "T-9999", "--last"], at);
+    assert_ne!(failed.code, Some(0), "{}", failed.out);
+    assert!(!is_last()?, "it failed");
+    Ok(())
+}
+
+/// A shell goes on past a command that failed and ends with the code of the last one. Breaks: end the turn over a refusal, a
+/// command line that does not read, or an answer that asks for more, and nobody reads it.
+#[test]
+fn a_last_act_behind_a_command_that_asks_for_more_ends_no_turn()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.linked(NEW);
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let co = |words: &[&str]| case.co("developer", words, &checkout.path());
+    let ends = || -> Result<bool, Box<dyn Error>> {
+        let last = co(&["decision", "list", &case.task, "--last"]);
+        assert_eq!(last.code, Some(0), "{}{}", last.out, last.err);
+        Ok(lines.take_last(&conversation, Timestamp::UNIX_EPOCH)?)
+    };
+    for (first, passes) in [
+        (&["decision", "list", "T-9999"][..], false),
+        (&["decision", "lst"], false),
+        (&["pr", "link", &case.task, NEW], true),
+    ] {
+        let ran = co(first);
+        assert_eq!(ran.code == Some(0), passes, "{}{}", ran.out, ran.err);
+        assert!(!ends()?, "{first:?}");
+        assert!(ends()?, "a later call is held by nothing of it");
+    }
+    Ok(())
+}
+
+/// Breaks: end the turn behind messages that the call marked read, or behind the questions on a request, and nobody reads them.
+#[test]
+fn no_turn_ends_with_what_its_member_has_yet_to_act_on() -> Result<(), Box<dyn Error>> {
+    let read_on = |line: &str| -> Result<bool, clap::Error> {
+        Ok(Cli::try_parse_from(line.split(' '))?.is_read_on())
+    };
+    assert!(read_on("co msg inbox --last")?);
+    assert!(!read_on("co msg taken M-74001 --last")?);
+    assert!(!read_on(&format!("co pr hand {NEW} --last"))?);
+    let case = Case::new();
+    case.linked(NEW);
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let words = ["pr", "link", &case.task, NEW, "--last"];
+    let ran = case.co("developer", &words, &checkout.path());
+    assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    assert!(!lines.take_last(&conversation, Timestamp::UNIX_EPOCH)?);
     Ok(())
 }
 

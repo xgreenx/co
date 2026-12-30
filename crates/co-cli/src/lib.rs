@@ -96,7 +96,10 @@ pub mod unwound;
 pub mod wake;
 
 use std::{
-    cell::OnceCell,
+    cell::{
+        Cell,
+        OnceCell,
+    },
     collections::BTreeSet,
     env,
     ffi::{
@@ -134,7 +137,10 @@ use cmd::{
     callers::CallersArgs,
     claude::ClaudeArgs,
     code::CodeArgs,
-    company::CompanyArgs,
+    company::{
+        CompanyArgs,
+        PrArgs,
+    },
     daemon::{
         DaemonArgs,
         calls::Calls,
@@ -468,6 +474,8 @@ pub struct Company<'a> {
     chat: Option<PathBuf>,
     config: OnceCell<Config>,
     daemon: OnceCell<Socket>,
+    /// Whether the command printed something that asks its caller for more, so that it is not the turn's last act.
+    leaves_more: Cell<bool>,
 }
 
 impl<'a> Company<'a> {
@@ -488,6 +496,7 @@ impl<'a> Company<'a> {
             chat: None,
             config: OnceCell::new(),
             daemon: OnceCell::new(),
+            leaves_more: Cell::new(false),
         }
     }
 
@@ -648,6 +657,11 @@ static VERSION: LazyLock<String> = LazyLock::new(|| Provenance::here().to_string
 pub struct Cli {
     #[command(subcommand)]
     command: Area,
+    /// End your turn with this call once it went through: write nothing after it, and call nothing beside it. The turn goes on
+    /// where something still waits for you, and behind `co msg inbox` and `co pr link`, whose answers are for you to act on.
+    /// What you wrote before the call is not looked through for questions to the owner.
+    #[arg(long, global = true)]
+    last: bool,
 }
 
 /// A command that runs, for the record of how long each takes.
@@ -683,8 +697,13 @@ impl Cli {
         let args = env::args_os().collect();
         // Without settings that read there is no company whose table could name a program.
         let build = Settings::check().is_ok().then(Build::compiled);
-        let (cli, words) =
-            Cli::of(args, build.as_ref()).unwrap_or_else(|error| error.exit());
+        let (cli, words) = Cli::of(args, build.as_ref()).unwrap_or_else(|error| {
+            // Help and a version are no failure.
+            if let Some(build) = build.filter(|_| error.use_stderr()) {
+                Company::new(&Env::current(), build, SystemClock).note_goes_on();
+            }
+            error.exit()
+        });
         let name = (!cli.waits()).then(|| words.join(" "));
         (cli, Timed { name, began })
     }
@@ -716,6 +735,7 @@ impl Cli {
                         name: name.to_owned(),
                         args,
                     }),
+                    last: matches.get_flag("last"),
                 })
             }
             _ => Cli::from_arg_matches(&matches),
@@ -773,6 +793,18 @@ impl Cli {
             ProgramArgs::augment_args(program)
         });
         Cli::command().subcommands(started)
+    }
+
+    /// Whether what the command prints is for its caller to act on, so that no turn ends with it: messages that it marks read,
+    /// and the questions on a request.
+    pub fn is_read_on(&self) -> bool {
+        match &self.command {
+            Area::Msg(MsgArgs::Msg(MsgCommand::Mail(msg))) => {
+                matches!(**msg, Msg::Inbox(_))
+            }
+            Area::Company(CompanyArgs::Pr(pr)) => matches!(pr, PrArgs::Link(_)),
+            _ => false,
+        }
     }
 
     /// Whether the command lasts as long as what it waits for, starts or serves, so that its time tells nothing of co.
@@ -850,6 +882,7 @@ impl Cli {
         .serve();
         System::tell_ended(Used::ended);
         let env = Env::current();
+        let (is_last, is_read_on) = (self.last, self.is_read_on());
         let mut out = Piped::new(io::stdout());
         let mut ctx = Context {
             company: Company::new(&env, Build::compiled(), SystemClock),
@@ -860,6 +893,11 @@ impl Cli {
             writeln!(io::stderr(), "co: {refusal}").ok();
             ExitCode::FAILURE
         });
+        if code != ExitCode::SUCCESS || is_read_on || ctx.company.leaves_more.get() {
+            ctx.company.note_goes_on();
+        } else if is_last {
+            ctx.company.note_last_act();
+        }
         Cli::tell_used();
         code
     }

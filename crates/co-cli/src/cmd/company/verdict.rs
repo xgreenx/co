@@ -251,11 +251,6 @@ pub(crate) struct Said {
     /// `1=once <why it was a single case>`.
     #[arg(long = "met", value_name = "number=note|fault what|once why")]
     pub met: Vec<MetAnswer>,
-    /// End your turn with this call once the verdict is recorded: write nothing after it, and call nothing beside it. The turn
-    /// goes on where something still waits for you. What you wrote before the call is not looked through for questions to the
-    /// owner.
-    #[arg(long)]
-    pub last: bool,
 }
 
 /// What a verdict leaves to its giver.
@@ -343,9 +338,8 @@ impl Judged {
         self,
         ctx: &mut Context<'_>,
         checked: &Checked<C>,
-    ) -> Result<Leaves, Refusal> {
+    ) -> Result<(), Refusal> {
         let place = &ctx.company;
-        let is_last = self.is_last();
         let github = place.github()?.with_reserve();
         let reads = VerdictReads {
             github: &github,
@@ -353,18 +347,10 @@ impl Judged {
             source: Source::github(place.build().fetches_as()),
         };
         let leaves = self.record(place, place.store(checked)?, reads, &mut *ctx.out)?;
-        if is_last && leaves == Leaves::Nothing {
-            place.note_last_act();
+        if leaves == Leaves::More {
+            place.leaves_more();
         }
-        Ok(leaves)
-    }
-
-    /// Whether its giver's turn ends with it.
-    fn is_last(&self) -> bool {
-        match self {
-            Judged::Given(given) => given.said.last,
-            Judged::Form(form) => form.said.last,
-        }
+        Ok(())
     }
 
     /// Records the verdict through `store` as `place`'s session, and prints then what the member's earlier reviews missed,
@@ -442,7 +428,7 @@ impl VerdictArgs {
             }
             (Judges::Form(pr), Some(Second::Decision(Decision::Changes))) => {
                 Err(Refusal::new(format!(
-                    "a `changes` names its findings: write them into the form of the review, then `co verdict {pr}`"
+                    "a `changes` names its findings: write them into the form of the review, then `co verdict {pr} --last`"
                 )))
             }
             (Judges::Of(id), None | Some(Second::Decision(_))) => {
