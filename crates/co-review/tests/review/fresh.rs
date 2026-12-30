@@ -19,6 +19,8 @@ use co_core::{
     LookEnded,
     MANAGER,
     PrRow,
+    PrSettled,
+    PrState,
     PushRef,
     TEAM_LEAD,
     TakeSaid,
@@ -868,6 +870,39 @@ fn a_summary_older_than_what_the_member_wrote_since_is_asked_for_anew() -> Outco
     desk.go_to(start + Duration::from_secs(180));
     desk.co("dev-row").sum_up(desk.id(), "A", "All of it.")?;
     assert_eq!(clears(&desk)?, [true]);
+    Ok(())
+}
+
+/// Breaks: ask for the summary of a row that ended with its merge; or for none of one that ended without.
+#[test]
+fn a_row_that_ended_with_its_merge_needs_no_summary() -> Outcome {
+    let url = "https://github.com/acme/shop/pull/12";
+    for (state, clears) in [(PrState::Merged, true), (PrState::Closed, false)] {
+        let mut desk = desk(ForWhom::Every(Every::All))?;
+        desk.plan(&[("A", "free (developer)", "any", "open")])?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        desk = desk.later();
+        desk.co("dev-row").take(desk.id(), "A")?;
+        desk.linked_to(&desk.task, url)?;
+        let row = PrRow {
+            url: pull(url).into(),
+            row: "A".to_owned(),
+            beside: Vec::new(),
+        };
+        desk.write_as("dev-row", row)?;
+        let settled = PrSettled {
+            url: pull(url).into(),
+            state,
+        };
+        desk.write_as("dev-row", settled)?;
+        desk.logs_end("dev-row", "A", None)?;
+        fs::write(
+            desk.path("plan.md"),
+            desk.file("plan.md").replacen("| open |", "| done |", 1),
+        )?;
+        let due: Vec<bool> = desk.due(None)?.values().map(Due::clears).collect();
+        assert_eq!(due, [clears], "{state:?}");
+    }
     Ok(())
 }
 

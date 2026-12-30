@@ -50,6 +50,7 @@ pub mod cmd {
     pub mod roles;
     pub mod run;
     pub mod self_merge;
+    pub mod server;
     pub mod settings;
     pub mod shims;
     pub mod slack;
@@ -169,6 +170,7 @@ use cmd::{
         },
     },
     self_merge::SelfMergeCommand,
+    server::ServerCommand,
     settings::SettingsArgs,
     shims::ShimsArgs,
     slack::SlackArgs,
@@ -740,11 +742,12 @@ impl Cli {
                 | Area::Version(_)
                 | Area::Run(
                     RunCommand::Turn(_)
-                        | RunCommand::Call
+                        | RunCommand::Call(_)
                         | RunCommand::Again(_)
                         | RunCommand::Stop(_)
                 )
                 | Area::Callers(CallersArgs::Make(_))
+                | Area::Server(_)
                 | Area::Start(_)
                 | Area::Agent(_)
                 | Area::Research(ResearchCommand::Run { .. })
@@ -763,6 +766,18 @@ impl Cli {
         // The fence around it keeps the settings closed.
         if let Area::FreeFunctions(args) = &self.command {
             let code = args.alone();
+            Cli::tell_used();
+            return code;
+        }
+        // It reads code by its own words alone, on a machine without a company too.
+        if let Area::Callers(CallersArgs::Make(args)) = &self.command {
+            let code = args.run();
+            Cli::tell_used();
+            return code;
+        }
+        // The machine that builds for others has no company.
+        if let Area::Server(command) = &self.command {
+            let code = command.alone();
             Cli::tell_used();
             return code;
         }
@@ -933,6 +948,9 @@ pub enum Area {
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
+    /// The part of a machine that builds for others: this one calls it there.
+    #[command(subcommand, hide = true)]
+    Server(ServerCommand),
     /// A program with its own words, as [`Cli::of`] reads its name from the table of started programs.
     #[command(skip)]
     Start(StartCommand),
@@ -973,7 +991,7 @@ impl Command for Area {
             Area::Daemon(args) => args.queue(),
             Area::Page(args) => args.queue(),
             // Both run before any settings, store or queue are read.
-            Area::Init(_) | Area::FreeFunctions(_) => QueueCheck::Read,
+            Area::Init(_) | Area::FreeFunctions(_) | Area::Server(_) => QueueCheck::Read,
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
             Area::Unreleased(args) => args.queue(),
@@ -1042,8 +1060,9 @@ impl Command for Area {
             Area::Page(args) => checked.hand(ctx, args),
             // `Cli::run` makes the company before anything is read.
             Area::Init(args) => Ok(args.run()),
-            // `Cli::run` answers it before the settings are read.
+            // `Cli::run` answers both before the settings are read.
             Area::FreeFunctions(args) => Ok(args.alone()),
+            Area::Server(command) => Ok(command.alone()),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
             Area::Unreleased(args) => checked.hand(ctx, args),

@@ -17,6 +17,7 @@ use crate::{
         CheckoutError,
         GIT,
     },
+    fence::Wall,
     fenced::{
         AppleGit as _,
         Fenced,
@@ -367,6 +368,7 @@ impl Making<'_> {
                 starts: &starts,
                 reads: &reads,
             },
+            wall: Wall::Own,
             bounds: self.bounds,
             began,
         };

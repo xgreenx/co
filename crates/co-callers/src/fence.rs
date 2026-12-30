@@ -1,5 +1,5 @@
-//! The fence of macOS around the programs that read, fetch and compile code of other people, with nothing of this user's in
-//! reach.
+//! The fence around the programs that read, fetch and compile code of other people, with nothing of this user's in reach: the
+//! sandbox of macOS, or one that whoever started this program put around it.
 //!
 //! The system refuses what the fence does not name, to each program inside and to all they start. A watch beside them ends
 //! them all where they pass a bound. They are found by the service that their fence alone lets them look up, so one that
@@ -76,6 +76,8 @@ const SPARE: Duration = Duration::from_secs(60);
 /// Limits itself, then becomes the program: `$0` is the most processes of this user, `$1` the seconds that the
 /// processors may work for one of them, all its threads together. So one that lost its watch ends too.
 const LIMITED: &str = r#"ulimit -u "$0" && ulimit -t "$1" && shift && exec "$@""#;
+/// The same of the seconds alone, which are `$0`, where another fence counts the processes.
+const TIMED: &str = r#"ulimit -t "$0" && exec "$@""#;
 /// The variables that each fenced program gets: where programs lie, its home, and where it writes for a moment.
 pub(crate) const VARIABLES: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
 /// The folders of the system and of Apple's compiler: they hold programs, and nothing of a user's.
@@ -149,6 +151,15 @@ impl Default for Bounds {
     }
 }
 
+/// Who keeps the programs of a build from the rest of the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wall {
+    /// This program, by the sandbox of macOS, which no other system has.
+    Own,
+    /// Whoever started this program, which stands in a fence itself: that bounds the memory and the processes too.
+    Callers,
+}
+
 /// Why a fence does not stand.
 #[derive(Debug, thiserror::Error)]
 pub enum FenceError {
@@ -200,6 +211,7 @@ pub(crate) struct Fence {
     reads: Vec<PathBuf>,
     /// For what is written for a moment, which each may: the programs' home too.
     moment: PathBuf,
+    wall: Wall,
     inside: Inside,
 }
 
@@ -209,7 +221,7 @@ impl Fence {
     pub(crate) fn around(
         folder: &Path,
         reads: Vec<PathBuf>,
-        (bounds, began): (Bounds, Instant),
+        (wall, bounds, began): (Wall, Bounds, Instant),
         runner: &dyn CommandRunner,
     ) -> Result<Fence, FenceError> {
         let inside = Inside::of(folder, bounds, began);
@@ -222,8 +234,12 @@ impl Fence {
         let fence = Fence {
             reads,
             moment,
+            wall,
             inside,
         };
+        if wall == Wall::Callers {
+            return Ok(fence);
+        }
         let nothing = Command::new(["/usr/bin/true".to_owned()], ASK)
             .cwd(folder)
             .env(fence.env(&[]));
@@ -284,12 +300,20 @@ impl Fence {
         command: &Command<'l>,
         may: &May,
     ) -> Result<Command<'l>, FenceError> {
+        let processors = thread::available_parallelism().map_or(1, NonZero::get);
+        let seconds = (self.inside.bounds.time + SPARE).as_secs() * processors as u64;
+        let led = |lead: &[&str]| {
+            let lead = lead.iter().map(|word| (*word).to_owned());
+            let argv = lead.chain(command.argv().iter().cloned());
+            command.clone().with_argv(argv).guest(OUTPUT)
+        };
+        if self.wall == Wall::Callers {
+            return Ok(led(&["/bin/bash", "-c", TIMED, &seconds.to_string()]));
+        }
         // The limit counts all processes of this user: one without those that run already lets nothing start.
         let running = Process::of_user().map_err(FenceError::Uncounted)?.len();
         let most = running + self.inside.bounds.processes as usize;
-        let processors = thread::available_parallelism().map_or(1, NonZero::get);
-        let seconds = (self.inside.bounds.time + SPARE).as_secs() * processors as u64;
-        let lead = [
+        Ok(led(&[
             "/bin/bash",
             "-c",
             LIMITED,
@@ -298,10 +322,7 @@ impl Fence {
             SANDBOX,
             "-p",
             &self.profile(may)?,
-        ]
-        .map(str::to_owned);
-        let argv = lead.into_iter().chain(command.argv().iter().cloned());
-        Ok(command.clone().with_argv(argv).guest(OUTPUT))
+        ]))
     }
 
     /// The rules for programs that do what they `may`.

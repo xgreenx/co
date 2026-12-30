@@ -1565,6 +1565,49 @@ fn a_project_that_no_settings_name_asks_the_other_machine_and_then_runs_here() {
     assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
 }
 
+/// Breaks: read no commit after `--program`, as the daemon names it; or take any word for one.
+#[test]
+fn a_call_for_a_program_there_names_its_commit() {
+    let (_company, case) = Case::strange();
+    let commit = "5e".repeat(20);
+    let said = case.refused("ada", &["call", "--program", &commit]);
+    assert!(
+        said.contains("co run call: there is no other machine"),
+        "{said}"
+    );
+    let said = case.refused("ada", &["call", "--program", "main"]);
+    assert!(said.contains("invalid value 'main'"), "{said}");
+}
+
+/// Breaks: start a test here that lacks what the settings say it needs; send one away whose environment has it; or ask the
+/// same of a run that is no test.
+#[test]
+fn a_test_that_needs_what_is_not_here_waits_for_the_other_machine() {
+    let (company, case) = Case::scripted("needs = [\"DATABASE_URL\"]");
+    case.settings(
+        &company,
+        "[leaves]\nmachine = \"work/other\"\nunseen = []\nthreads = 4\n",
+    );
+    let test = ["add", "--", "cargo", "test", "a_name"];
+    let said = case.passes("ada", &test);
+    assert!(said.contains("it waits for the other machine"), "{said}");
+    case.passes("ada", &["out", "1", "--because", "seen"]);
+    case.ended(1);
+
+    let clone = case.path("clone");
+    let has = case
+        .command(&clone, "ada", &test)
+        .env("DATABASE_URL", "postgres://here")
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&has.stdout);
+    assert!(said.contains("it runs on this machine"), "{said}");
+    case.ended(2);
+    let said = case.passes("ada", &["add", "--", "cargo", "check"]);
+    assert!(!said.contains("it waits for the other machine"), "{said}");
+    case.ended(3);
+}
+
 /// A `gh` that knows one open request, somebody's.
 pub(crate) trait OpenRequest {
     /// Writes one that answers with request 7, which holds `commit`, from a fork or not. Each question about the open ones

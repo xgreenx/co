@@ -16,6 +16,7 @@ use co_core::{
     ChangeName,
     PullRequestRef,
     Refusal,
+    ReviewLength,
     daemon::ask,
 };
 use co_github::{
@@ -80,18 +81,20 @@ const NAMED: usize = 3;
 struct Told<'p> {
     pr: &'p PullRequestRef,
     part: &'p Part,
+    length: ReviewLength,
 }
 
 impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Told { pr, part } = self;
+        let Told { pr, part, length } = self;
         let Part {
             text,
             number,
             of,
             size,
         } = part;
-        write!(f, "The review of {pr}: {size} characters, ")?;
+        let tokens = length.tokens_in(usize::try_from(*size).unwrap_or(usize::MAX));
+        write!(f, "The review of {pr}: about {tokens} tokens, ")?;
         match of {
             1 => f.write_str("all of them here.\n")?,
             _ => writeln!(f, "in {of} parts. This is part {number}.")?,
@@ -144,7 +147,7 @@ impl SeatArgs {
         out: &mut dyn Output,
         pr: &PullRequestRef,
         forms: &Forms<'_>,
-        number: NonZeroUsize,
+        (number, length): (NonZeroUsize, ReviewLength),
     ) -> Result<(), Refusal> {
         let folder = forms.text(pr);
         let part = Reading::part(&folder, number).map_err(Refusal::of)?;
@@ -165,7 +168,11 @@ impl SeatArgs {
                 forms.path(pr).display()
             );
         }
-        out.print(Told { pr, part: &part })?;
+        out.print(Told {
+            pr,
+            part: &part,
+            length,
+        })?;
         Reading::prints(&folder, part.number).map_err(Refusal::of)
     }
 }
@@ -188,7 +195,8 @@ impl Command for SeatArgs {
                 return Err(Refusal::new("only the text of a pull request has parts."));
             };
             let forms = Forms::of(place, store, None)?;
-            SeatArgs::prints(&mut *ctx.out, pr, &forms, number)?;
+            let length = place.build().review_length()?;
+            SeatArgs::prints(&mut *ctx.out, pr, &forms, (number, length))?;
             return Ok(ExitCode::SUCCESS);
         }
         let Taken {
@@ -231,7 +239,8 @@ impl Command for SeatArgs {
             return Ok(ExitCode::SUCCESS);
         }
         let said = format!("{said}\n\n");
-        let text = DiffArgs::to_read(place, pull, (&said, reads), printed);
+        let follows = SeatArgs::form(&form, pr)?.len();
+        let text = DiffArgs::to_read(place, pull, (&said, reads), (printed, follows));
         let (text, scope) = match text {
             Ok((text, scope)) => (text, Some(scope)),
             Err(why) => {
@@ -248,7 +257,8 @@ impl Command for SeatArgs {
         }
         let text = text.ending(&SeatArgs::form(&form, pr)?, printed);
         text.write(&folder).map_err(Refusal::of)?;
-        SeatArgs::prints(&mut *ctx.out, pr, &forms, NonZeroUsize::MIN)?;
+        let length = place.build().review_length()?;
+        SeatArgs::prints(&mut *ctx.out, pr, &forms, (NonZeroUsize::MIN, length))?;
         Ok(ExitCode::SUCCESS)
     }
 }

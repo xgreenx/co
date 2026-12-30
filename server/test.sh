@@ -172,10 +172,14 @@ if command -v flock > /dev/null; then
   cat > "$tmp/bin/bwrap" <<'WRAP'
 #!/bin/bash
 echo "$*" > "${0%/*}/../fence"
-while [ "$1" != /usr/local/bin/build-repositories ]; do
-  [ "$1" != --bind ] || cd "$2"
+while [ "$1" != timeout ]; do
+  [ "$1 ${3:-}" != "--bind /home/dev/checkout" ] || cd "$2"
+  # The program stands at its fixed path inside alone.
+  [ "$1" != --ro-bind ] || [[ $3 != */reading/* ]] || own=$2
   shift
 done
+shift 3
+[ "$1" = /usr/local/bin/build-repositories ] || { shift; exec "$own/co" "$@"; }
 shift 2
 exec "$@"
 WRAP
@@ -190,7 +194,7 @@ exec "\$@"
 WRAP
   chmod +x "$tmp/bin/bwrap" "$tmp/bin/systemd-run"
   mkdir "$tmp/work"
-  sed "s|/home/dev/work|$tmp/work|; s|flock -w 60|flock -w 0.1|; s|\"/sys/fs/cgroup.*memory.events\"|$tmp/events|" \
+  sed "s|/home/dev/work|$tmp/work|; s|/home/dev/programs|$tmp/programs|; s|/home/dev/answers|$tmp/answers|; s|/home/dev/reading|$tmp/reading|; s|flock -w 60|flock -w 0.1|; s|\"/sys/fs/cgroup.*memory.events\"|$tmp/events|" \
     "$here/run.sh" > "$tmp/run.sh"
   # runs <branch> <command>...: brings the files of $tmp/bring, as send.sh does, and prints what the command says. The third
   # time that it hears `waits 1`, the lock that this script holds goes.
@@ -218,6 +222,7 @@ WRAP
     cat <&8
     exec 7>&- 8<&-
   }
+  orders() { { echo $#; printf '%s\0' "$@"; } | PATH="$tmp/bin:$PATH" bash "$tmp/run.sh"; }
   adds() { runs "$1" bash -c "cat built 2> /dev/null; echo $1 >> built" | tr '\n' ' '; }
   is "what the first folder begins with" "$(adds main)" ""
   is "what a branch begins with" "$(adds one)" "main "
@@ -267,6 +272,44 @@ WRAP
   is "a run that fails by itself" "$(ends)" 137
   is "a run that met its limit" "$(ends oom oom_kill)" 253
   is "a run that the others left no memory" "$(ends oom_kill)" 255
+  # The orders of the lints. A `co` that says what it was asked stands for the real one.
+  one=$(printf '1%.0s' {1..40}) two=$(printf '2%.0s' {1..40})
+  code=0
+  said=$(orders ada/loom main co-lints make "$one" "$two") || code=$?
+  is "lints by a co that is not there" "$code $said" "2 refused: the server has no co of $one"
+  code=0
+  said=$(orders ada/loom main co-lints give "$one" "$two") || code=$?
+  is "an answer that nobody made" "$code $said" "3 "
+  mkdir -p "$tmp/programs/$one"
+  echo abc > "$tmp/programs/$one/clippy"
+  cat > "$tmp/programs/$one/co" <<'MAKES'
+#!/bin/bash
+echo "$*" > "$5"
+cat built 2> /dev/null || true
+echo lints >> built
+MAKES
+  chmod +x "$tmp/programs/$one/co"
+  is "what the first lints begin with" "$(runs main co-lints make "$one" "$two" --part=30m)" ""
+  is "where they lie" "$(cd "$tmp/work/.lints/ada.loom" && LC_ALL=C ls -d -- */ | tr '\n' ' ')" "main.made/ main/ "
+  is "what the lints of a branch begin with" "$(runs seven co-lints make "$one" "$one" | tr '\n' ' ')" "lints "
+  is "what a tests folder begins with after them" "$(adds seven)" "main one one one "
+  is "a commit that was read before" "$(orders ada/loom main co-lints make "$one" "$two" --part=30m)" $'begins\nit was read before'
+  # A feature that was turned on, and a limit that was raised, have the commit read again.
+  for words in "--part=30m --feature=e2e" "--part=1h"; do
+    read -ra words <<< "$words"
+    code=0
+    orders ada/loom main co-lints give "$one" "$two" "${words[@]}" || code=$?
+    is "an answer by other words, ${words[*]}" "$code" 3
+    runs main co-lints make "$one" "$two" "${words[@]}" > /dev/null
+    said=$(orders ada/loom main co-lints give "$one" "$two" "${words[@]}")
+    [[ $said == *" ${words[*]}"* ]] || fails "the answer by ${words[*]}: $said"
+  done
+  orders ada/loom main co-lints forget "$one" "$two" --part=1h
+  code=0
+  orders ada/loom main co-lints give "$one" "$two" --part=1h || code=$?
+  is "an answer that was let go" "$code" 3
+  said=$(orders ada/loom main co-lints give "$one" "$two" --part=30m)
+  [[ $said == "callers make $tmp/reading/build "*" --in-a-fence --answers ada/loom@$two"* ]] || fails "the answer: $said"
   touch "$tmp/limitless"
   code=0
   said=$({ echo 3; printf '%s\0' ada/loom one true; } | PATH="$tmp/bin:$PATH" bash "$tmp/run.sh") || code=$?
