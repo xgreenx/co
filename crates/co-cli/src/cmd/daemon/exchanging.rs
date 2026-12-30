@@ -42,8 +42,10 @@ use co_watch::{
     calls::CallBoard,
     conversations::exchange::{
         Chats,
+        Exchange,
         Next,
     },
+    duty::Duty as _,
     kernel::Kernel,
     watcher::Input,
 };
@@ -288,14 +290,15 @@ impl Chats for LiveChats {
             seats.filter_map(|seat| seat.to.as_ref()).collect();
         let set = self.looks.settings();
         let hands = self.looks.company(&set).in_hand(roster)?;
-        let free = hands
-            .into_iter()
-            .filter(|(session, hand)| hand.rows.is_empty() && !readers.contains(session));
+        let free = hands.into_iter().filter(|(session, hand)| {
+            hand.rows.is_empty() && hand.meant.is_empty() && !readers.contains(session)
+        });
         Ok(free.map(|(session, _)| session).collect())
     }
 
     fn read_since(&self, session: &str, at: At) -> Result<Vec<MessageId>, Refusal> {
-        Ok(self.looks.read_since(session, at))
+        self.looks
+            .read_beside(Exchange::<LiveChats>::NAME, session, at)
     }
 
     fn runs(&self, session: &str) -> Result<bool, Refusal> {

@@ -88,6 +88,7 @@ use co_store::{
         FOLDER,
         InHand,
         Laid,
+        Lent,
         Roster,
     },
     store::{
@@ -1298,6 +1299,22 @@ fn a_stop_from_before_the_conversation_came_to_the_chat_holds_it_no_more() {
     laid(ago(180));
     assert!(case.hearing().stop_line(&developer).is_some());
     laid(ago(60));
+    assert_eq!(case.hearing().stop_line(&developer), None);
+}
+
+/// Breaks: hold the chat that has a lent conversation by a stop that was given to who ran that before.
+#[test]
+fn a_stop_in_a_lent_conversation_holds_no_chat_that_has_it() {
+    let case = Case::new();
+    case.hire();
+    let developer = "local_developer".parse().expect("a session");
+    case.stop(SignedDuration::from_secs(120));
+    case.writes(Change::Lent(Lent {
+        at: (Timestamp::now() - SignedDuration::from_secs(60)).into(),
+        session: "local_developer".to_owned(),
+        folder: "/dev".to_owned(),
+        actions: vec!["developer/work/T-0001/Menu".parse().expect("a row")],
+    }));
     assert_eq!(case.hearing().stop_line(&developer), None);
 }
 

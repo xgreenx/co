@@ -65,6 +65,7 @@ use co_store::{
         Change,
         Directory,
         Holds,
+        Lent,
         Session,
     },
     store::Handed,
@@ -1098,6 +1099,17 @@ fn a_review_is_handed_in_from_a_conversation_without_the_work() -> Outcome {
     knows("c-3", &[&of_review], true)?;
     assert_eq!(hands("developer", VerdictAct::Review)?, Ok(()));
     assert_eq!(case.adds("developer", &answers, &compared)?, Ok(()));
+    case.desk.staff(Change::Lent(Lent {
+        at: AT.parse()?,
+        session: "local_developer".to_owned(),
+        folder: "/dev".to_owned(),
+        actions: vec![of_row.parse()?],
+    }))?;
+    assert_eq!(
+        hands("developer", VerdictAct::Review)?,
+        own,
+        "the lent conversation knows the work"
+    );
     Ok(())
 }
 

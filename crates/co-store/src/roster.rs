@@ -582,7 +582,7 @@ pub struct Roster {
     pub running: BTreeMap<String, Running>,
     /// Which actions each conversation knows.
     holdings: Holdings,
-    /// By session, when the daemon last laid another conversation in its chat.
+    /// By session, when the daemon last laid another conversation in its chat, one for its summary too.
     pub laid: BTreeMap<String, At>,
     /// By session, the folder that its chat ran in as the daemon last laid a conversation there.
     pub folders: BTreeMap<String, String>,
@@ -798,6 +798,8 @@ impl Roster {
             Change::Lent(lent) => {
                 self.folders
                     .insert(lent.session.clone(), lent.folder.clone());
+                // A person's stop came along with the conversation, given to whoever ran it then.
+                self.laid.insert(lent.session.clone(), lent.at);
                 match lent.actions.is_empty() {
                     true => self.lent.remove(&lent.session),
                     false => self.lent.insert(lent.session.clone(), lent),

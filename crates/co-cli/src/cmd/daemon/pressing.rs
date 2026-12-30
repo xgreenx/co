@@ -272,6 +272,16 @@ impl LiveLooks {
             .read(|mailroom| mailroom.inbox(session).read_since(at))
     }
 
+    /// The same, but for what the watcher's `duty` told it.
+    pub fn read_beside(
+        &self,
+        duty: &str,
+        session: &str,
+        at: At,
+    ) -> Result<Vec<MessageId>, Refusal> {
+        self.room.read_beside(duty, session, at)
+    }
+
     /// The company over the daemon's own mailroom, by the settings `set`.
     pub fn company<'a>(&'a self, set: &'a SettingsSet) -> Company<'a> {
         Company {

@@ -271,8 +271,11 @@ impl Roster {
     }
 
     /// What the conversation that the chat of `session` runs was begun for, by the daemon's own word; none where it knows more
-    /// than that, and for a chat whose conversation nobody wrote down.
+    /// than that, for a chat whose conversation nobody wrote down, and while another one lies there for its summary.
     pub fn begun_for(&self, session: &str) -> Option<&Action> {
+        if self.lent.contains_key(session) {
+            return None;
+        }
         let running = self.running.get(session)?;
         let holds = &self.holdings.known.get(&running.conversation)?.holds;
         match &*holds.actions {

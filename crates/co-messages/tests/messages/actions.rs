@@ -692,6 +692,19 @@ impl Desk {
     }
 }
 
+/// Break: name what a duty told a member itself among what it read beside that.
+#[test]
+fn what_a_member_read_beside_a_duty_leaves_out_the_words_of_that_duty() {
+    let desk = desk();
+    let own = desk.told_me("Write how far it is.", &[], &[]).id;
+    let other = desk.to(LEAD, ME, words()).expect("a word").id;
+    let at = "2026-12-17T10:00:00+00:00".parse().expect("a moment");
+    desk.room.mark_read(ME, &[own, other], at).expect("read");
+    let beside = |duty| desk.room.read_beside(duty, ME, at).expect("they read");
+    assert_eq!(beside("a-duty"), [other]);
+    assert_eq!(beside("another"), [own, other]);
+}
+
 /// Breaks: send it to the member, whose chat works on something else; guess between two pieces; or go by the text of a duty
 /// that says itself whom its word is for.
 #[test]

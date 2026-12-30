@@ -6,6 +6,7 @@ use std::{
 };
 
 use co_core::{
+    ActionSummed,
     PrLinked,
     Summed,
 };
@@ -15,7 +16,10 @@ use co_fixtures::{
 };
 use co_store::{
     action::Endings,
-    roster::TellsConversation,
+    roster::{
+        Rest,
+        TellsConversation,
+    },
 };
 
 use super::*;
@@ -81,8 +85,8 @@ impl Case {
 
 /// Breaks: leave the stored conversation unasked; ask long before its cache ends; copy it; let the reader say how far the row is
 /// before it has the conversation, or once that went back; take the start of its chat for the end of the turn; keep the lent
-/// one there; lose what the turn added, or the reader's own; let the messages that came meanwhile go with it; or ask again
-/// where there was no work since.
+/// one there; lose what the turn added, or the reader's own; let the messages that came meanwhile go with it, also where the
+/// word of them did not go out; or ask again where there was no work since.
 #[test]
 fn a_free_chat_sums_up_a_stored_conversation_and_gets_its_own_back() -> Outcome {
     let mut case = Case::left()?;
@@ -127,8 +131,13 @@ fn a_free_chat_sums_up_a_stored_conversation_and_gets_its_own_back() -> Outcome 
     assert!(case.duty.waits && !stored.exists());
 
     case.set(|state| state.keeps = None);
+    let told = case.told.clone();
     let tells = case.pass("2026-12-17T12:53:00Z")?;
     assert_eq!(tells.len(), 1, "{tells:?}");
+    // The message is not known to be out.
+    case.told = told;
+    assert_eq!(case.pass("2026-12-17T12:54:00Z")?, tells);
+    assert_eq!(case.pass("2026-12-17T12:55:00Z")?, []);
     assert!(tells[0].address == READER.session && tells[0].text.contains(MESSAGE));
     let (text, inode) = found(&stored)?;
     assert!(text.starts_with(&talk.0) && text.contains("12:52:10") && inode == talk.1);
@@ -206,6 +215,42 @@ fn who_wrote_a_change_gets_no_conversation_of_its_review() -> Outcome {
     Ok(())
 }
 
+/// Break: go by what the author would write alone, and it reads the review of its change, which has its summary, beside a row.
+#[test]
+fn who_wrote_a_change_gets_no_conversation_that_knows_its_review_too() -> Outcome {
+    for (author, asks) in [(WORKER, false), (READER, true)] {
+        let mut case = Case::open()?;
+        fs::write(case.build.path().join("fresh.toml"), RULE)?;
+        case.folder.create("Shop", &session("local_manager"));
+        let plan = "| task | owner | state |\n|---|---|---|\n| Fee: the price | dev-2 | open |\n";
+        fs::write(case.folder.root().join("T-0001/plan.md"), plan)?;
+        let linked = PrLinked {
+            url: pull(REQUEST).into(),
+            author: String::new(),
+        };
+        let author = session(author.session);
+        case.folder.append("T-0001", &author, linked.into(), None)?;
+        case.takes(&READER, "Fee")?;
+        let known = [READER.action, "developer/work/T-0001/Fee"];
+        case.logs(&[holds_line(READER.session, READER.conversation, &known)?])?;
+        case.folder.clock().set("2026-12-17T12:01:00Z".parse()?);
+        let summed = ActionSummed {
+            action: READER.action.to_owned(),
+            text: "The door is read.".to_owned(),
+        };
+        let reader = session(READER.session);
+        case.folder.append("T-0001", &reader, summed.into(), None)?;
+        case.next_of(&READER, BELL)?;
+        assert_eq!(case.pass(NOW)?.len(), 1);
+        case.pass("2026-12-17T12:11:00Z")?;
+        case.set(|state| (state.up, state.free) = (true, vec![WORKER.session]));
+        let tells = case.pass(LATE)?;
+        assert_eq!(!tells.is_empty(), asks, "{tells:?}");
+        assert!(tells.iter().all(|tell| !tell.text.contains(READER.action)));
+    }
+    Ok(())
+}
+
 /// The daemon stops behind each step. Breaks: lose a conversation; begin from the first step again; ask twice once the message
 /// is known to be out; or leave the chat without a conversation.
 #[test]
@@ -277,6 +322,30 @@ fn who_takes_the_row_meanwhile_waits_for_its_conversation() -> Outcome {
         assert_eq!(tells[0].address, taker.session, "{tells:?}");
         let goes_on = taker.transcript(&Home::at(case.home.path()));
         assert!(fs::read_to_string(goes_on)?.contains("12:51:10"));
+    }
+    Ok(())
+}
+
+/// Break: take a member at rest for a free one, whom no message wakes: the conversation lies in its chat until its cache is over.
+#[test]
+fn a_member_at_rest_gets_no_conversation() -> Outcome {
+    for (free, asked) in [
+        (vec![WORKER.session, READER.session], Some(READER.session)),
+        (vec![WORKER.session], None),
+    ] {
+        let mut case = Case::left()?;
+        let rest = Change::Rest(Rest {
+            at: "2026-12-17T12:12:00+00:00".parse()?,
+            name: WORKER.name.to_owned(),
+            by: "local_manager".to_owned(),
+            why: "little is left".to_owned(),
+            size: None,
+        });
+        case.logs(&[rest.line()?])?;
+        case.set(|state| state.free = free);
+        let tells = case.pass(LATE)?;
+        let told: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
+        assert_eq!(told, Vec::from_iter(asked));
     }
     Ok(())
 }

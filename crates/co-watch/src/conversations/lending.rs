@@ -75,7 +75,7 @@ const LOANS: &str = ".loans";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Loan {
     /// When it began.
-    at: At,
+    pub(crate) at: At,
     /// The name of the chat's conversation, which both have while they lie there.
     conversation: String,
     /// The chat's folder.
@@ -102,7 +102,7 @@ enum Step {
     Waits,
     /// The conversation lies in the chat, which is asked for the summary.
     Asks(Tell),
-    /// The chat has its own conversation, with what it has to know of the time between.
+    /// The chat has its own conversation, with what it has to know of the time between: the loan ends once that is out.
     Over(Option<Tell>),
 }
 
@@ -188,6 +188,11 @@ impl Conversations {
         self.under_way(LOANS)
     }
 
+    /// Forgets the loan of the chat of `session`.
+    pub(crate) fn end_loan(&self, session: &str) -> Result<(), Refusal> {
+        self.end_under_way(LOANS, session)
+    }
+
     /// Where the own conversation of the chat of `session` lies meanwhile: nobody else goes on in it.
     fn own_of(&self, session: &str) -> PathBuf {
         self.stored.join(LOANS).join(format!("{session}.jsonl"))
@@ -247,14 +252,17 @@ impl<C: Chats> Exchange<C> {
             let last = (asked.get(&keeper), before);
             let unsummed =
                 pause.unsummed(last, store, |since| transcript.begun_after(since));
-            let unsummed = unsummed.map_err(Refusal::of)?;
-            if !unsummed.is_empty() {
-                due.push(Due {
+            match unsummed {
+                Ok(unsummed) if unsummed.is_empty() => {}
+                Ok(unsummed) => due.push(Due {
                     keeper,
                     all: pause.actions,
                     unsummed,
                     end,
-                });
+                }),
+                Err(error) => {
+                    tracing::warn!(%error, %keeper, "a stored conversation is not summed up");
+                }
             }
         }
         due.sort_by_key(|one| one.end);
@@ -304,7 +312,9 @@ impl<C: Chats> Exchange<C> {
             let mut lent = None;
             for member in roster.members() {
                 let session = &member.session;
+                // Nobody wakes a member at rest.
                 if !free.contains(session)
+                    || roster.rest_of(&member.name).is_some()
                     || !set.serves(member)
                     || moves(session)
                     || loans.contains_key(session)
@@ -313,7 +323,8 @@ impl<C: Chats> Exchange<C> {
                     continue;
                 }
                 let mut can = true;
-                for action in &one.unsummed {
+                // It reads all of them, not those alone that it writes of.
+                for action in &one.all {
                     can &= self.can_sum_up(member, action)?;
                 }
                 if can {
@@ -402,6 +413,10 @@ impl<C: Chats> Exchange<C> {
                     if told.lent.remove(session).is_none() {
                         told.asked.remove(&loan.keeper);
                     }
+                    if tell.is_some() {
+                        self.waits = true;
+                        told.back.insert(session.clone(), loan.at);
+                    }
                     tell
                 }
                 Err(why) => self.stays(roster, told, (session, &loan.keeper), &why),
@@ -439,7 +454,7 @@ impl<C: Chats> Exchange<C> {
                         Timestamp::from(loan.end) <= now || !loan.is_stored(&stored);
                     if is_late || self.is_kept(session)? {
                         self.notes(&loan.conversation, &own, Way::Back)?;
-                        conversations.end_under_way(LOANS, session)?;
+                        conversations.end_loan(session)?;
                         return Ok(Step::Over(None));
                     }
                     conversations.write_under_way(LOANS, session, loan)?;
@@ -507,7 +522,10 @@ impl<C: Chats> Exchange<C> {
         self.store
             .write(|write| write.add_rows(&lines, "returned"))?;
         let read = self.chats.read_since(session, loan.at)?;
-        conversations.end_under_way(LOANS, session)?;
-        Ok(Step::Over(Loan::returns(session, &read)))
+        let tell = Loan::returns(session, &read);
+        if tell.is_none() {
+            conversations.end_loan(session)?;
+        }
+        Ok(Step::Over(tell))
     }
 }

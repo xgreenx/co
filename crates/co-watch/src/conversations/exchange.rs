@@ -121,7 +121,7 @@ pub trait Chats: Send + 'static {
     /// The sessions of those of `roster` with no piece that they can go on with now.
     fn free(&self, roster: &Roster) -> Result<BTreeSet<String>, Refusal>;
 
-    /// The messages that the chat read since `at`.
+    /// The messages that the chat read since `at`, but for what this duty told it.
     fn read_since(&self, session: &str, at: At) -> Result<Vec<MessageId>, Refusal>;
 
     /// Whether a process of the chat runs.
@@ -206,6 +206,9 @@ pub struct Told {
     /// The chats that were asked for the summary of a lent conversation, by session, each by the moment it was lent.
     #[serde(default)]
     pub(crate) lent: BTreeMap<String, At>,
+    /// The chats that have their own conversation back and were told what they read meanwhile, each by the moment of its loan.
+    #[serde(default)]
+    pub(crate) back: BTreeMap<String, At>,
     /// The stored conversations that were asked, by the actions that keep them.
     #[serde(default)]
     pub(crate) asked: BTreeMap<Action, Asked>,
@@ -1047,6 +1050,13 @@ impl<C: Chats> Duty for Exchange<C> {
         // Those of which something was moved go to their end, also once nobody's chats are exchanged any more. The others are for
         // what comes next now: a member may give a row back, or a person clear the chat, while something keeps it.
         let mut loans = conversations.loans()?;
+        for (session, at) in &told.back {
+            if loans.get(session).is_some_and(|one| one.at == *at) {
+                conversations.end_loan(session)?;
+                loans.remove(session);
+            }
+        }
+        told.back.clear();
         told.lent.retain(|session, _| loans.contains_key(session));
         let mut waiting = BTreeMap::new();
         moves.retain(|session, one| {
