@@ -563,7 +563,7 @@ impl Keeper {
                 |sent| sent,
             );
             if let Err(error) = sent {
-                tracing::error!(%name, %error, "docker: a reminder did not go out");
+                tracing::error!(holder = %name, %error, "docker: a reminder did not go out");
             }
         }
     }
