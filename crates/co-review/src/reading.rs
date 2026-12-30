@@ -907,7 +907,9 @@ impl Head<'_> {
         let places = Group::all_in_lines(further.iter().copied(), left_places);
         let told: usize = places.iter().map(|one| one.text.len()).sum();
         let left_code = left.saturating_sub(told);
+        let groups = groups.into_iter().flat_map(Group::by_room).collect();
         let (whole, short) = shown.whole(groups, &texts, (left_code, lines_left));
+        let (whole, short) = (Group::joined(whole), Group::joined(short));
         // It is the first of its groups, so the lines of no other take its room.
         let near = short.iter().find(is_near);
         let near_place = further.iter().copied().find(is_near);
@@ -1466,6 +1468,11 @@ impl<'a> Group<'a> {
         groups.extend(steps);
         groups.extend([
             Group::named(
+                Section::Called,
+                "What the other lines of the changed functions use",
+                called(false),
+            ),
+            Group::named(
                 Section::Types,
                 "Types that the other lines of the changed functions name",
                 types(false),
@@ -1484,13 +1491,47 @@ impl<'a> Group<'a> {
                 ..Group::named(Section::Above, &title, &step.types)
             }
         }));
-        groups.push(Group::named(
-            Section::Called,
-            "What the other lines of the changed functions use",
-            called(false),
-        ));
         groups.retain(|group| !group.pieces.is_empty());
         groups
+    }
+
+    /// The groups that stand whole or by lines, each by itself: one for each piece, so that a piece without room leaves it to the
+    /// others. A step up the call stack stays one, since its reader is told that all its callers are here or that they are not.
+    fn by_room(self) -> Vec<Group<'a>> {
+        match self.step {
+            Some(_) => vec![self],
+            None => self.split().collect(),
+        }
+    }
+
+    /// A group for each of its pieces.
+    fn split(self) -> impl Iterator<Item = Group<'a>> {
+        let Group {
+            section,
+            title,
+            step,
+            pieces,
+        } = self;
+        pieces.into_iter().map(move |piece| Group {
+            section,
+            title: title.clone(),
+            step,
+            pieces: vec![piece],
+        })
+    }
+
+    /// `groups` with those of one title that follow one another as one.
+    fn joined(groups: Vec<Group<'a>>) -> Vec<Group<'a>> {
+        let mut joined: Vec<Group<'a>> = Vec::new();
+        for mut group in groups {
+            match joined.last_mut() {
+                Some(last) if last.title == group.title => {
+                    last.pieces.append(&mut mem::take(&mut group.pieces));
+                }
+                _ => joined.push(group),
+            }
+        }
+        joined
     }
 
     /// Whether it stands further up than `callers` takes.

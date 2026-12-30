@@ -905,8 +905,8 @@ fn a_change_too_long_with_its_functions_stands_as_its_plain_diff() -> Outcome {
     Ok(())
 }
 
-/// Breaks: go past the length of a review; leave out the near code before the far, or a caller before the types that
-/// unchanged lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
+/// Breaks: go past the length of a review; leave out the near code before the far, or a caller or a called function before the
+/// types that unchanged lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
 /// missing, or from where on; or cut the change itself.
 #[test]
 fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
@@ -927,7 +927,7 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     };
     let cases = [
         (70_000, [9, 6, 6, 6]),
-        (45_000, [9, 6, 3, 3]),
+        (45_000, [6, 6, 6, 3]),
         (32_000, [3, 6, 3, 3]),
         // The types of the far step would fit, but its callers do not.
         (28_000, [3, 6, 3, 0]),
@@ -977,6 +977,44 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     let added = |text: &str| text.matches("+    code();\n").count();
     assert_eq!(added(&text), added(&diff));
     assert!(text.contains(&beside.too_long));
+    Ok(())
+}
+
+/// Three functions that the change calls, the second of them ten times as long. Breaks: leave out all of them where one has no
+/// room; leave out the short one behind the long one; or hide which one stands by a line.
+#[test]
+fn a_function_without_room_leaves_it_to_the_others() -> Outcome {
+    let long = |line: usize| format!("step({line});{}\n", "x".repeat(2000));
+    let at = Shop::of(&(0..100).map(long).collect::<String>())?;
+    let called = |name: &str, line| Named {
+        added: true,
+        ..named(name, line)
+    };
+    let answer = Answer::Reaches(Reaches {
+        named: vec![
+            called("short", 21),
+            Named {
+                body: 31..61,
+                ..called("long", 31)
+            },
+            called("behind", 71),
+        ],
+        steps: Vec::new(),
+        ..reached()?
+    });
+    let most = ReviewLength::default().bytes();
+    let beside = at.beside("", Some(&answer), room(most - 20_000))?;
+    let called = beside.called.concat();
+    assert!(
+        called.contains("### What the added lines call: 2\n"),
+        "{called}"
+    );
+    assert_eq!(steps(&beside.called), [20, 21, 22, 70, 71, 72]);
+    let lines = beside.lines.concat();
+    assert!(
+        lines.contains("### What the added lines call: 1\n- `long` a.rs:31\n"),
+        "{lines}"
+    );
     Ok(())
 }
 

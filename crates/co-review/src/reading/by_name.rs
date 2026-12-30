@@ -1,12 +1,9 @@
 //! Code that somebody asks for by its name, as one command prints it: the function or the type whole, then its callers, its
 //! types and its tests as far as there is room, and a line for each of the rest.
 
-use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
-    mem,
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
 };
 
 use co_callers::{
@@ -413,35 +410,5 @@ impl<'a> Group<'a> {
         }));
         groups.retain(|group| !group.pieces.is_empty());
         groups
-    }
-
-    /// A group for each of its pieces.
-    fn split(self) -> impl Iterator<Item = Group<'a>> {
-        let Group {
-            section,
-            title,
-            step,
-            pieces,
-        } = self;
-        pieces.into_iter().map(move |piece| Group {
-            section,
-            title: title.clone(),
-            step,
-            pieces: vec![piece],
-        })
-    }
-
-    /// `groups` with those of one title that follow one another as one.
-    fn joined(groups: Vec<Group<'a>>) -> Vec<Group<'a>> {
-        let mut joined: Vec<Group<'a>> = Vec::new();
-        for mut group in groups {
-            match joined.last_mut() {
-                Some(last) if last.title == group.title => {
-                    last.pieces.append(&mut mem::take(&mut group.pieces));
-                }
-                _ => joined.push(group),
-            }
-        }
-        joined
     }
 }
