@@ -20,15 +20,13 @@ use super::{
 };
 use crate::{
     Plan,
+    Row,
     roster::Roster,
     store::{
         ReadStore,
         StoreError,
     },
-    task::{
-        LoadError,
-        Tasks as _,
-    },
+    task::Tasks as _,
 };
 
 /// Which actions are over, as the tasks of a store tell.
@@ -36,8 +34,16 @@ pub struct Endings<'s> {
     store: &'s ReadStore,
     /// The plans read so far, by task.
     plans: BTreeMap<String, Arc<Plan>>,
-    /// The changes that are merged or closed; none before one is asked for.
-    settled: Option<BTreeSet<ChangeName>>,
+    /// What they tell of changes; none before one is asked for.
+    changes: Option<Changes>,
+}
+
+/// What the tasks tell of changes.
+struct Changes {
+    /// Those that are merged or closed, each as a request shows it, else by its number.
+    settled: BTreeSet<ChangeName>,
+    /// The request that shows each number.
+    links: BTreeMap<ChangeName, ChangeName>,
 }
 
 impl<'s> Endings<'s> {
@@ -46,87 +52,83 @@ impl<'s> Endings<'s> {
         Endings {
             store,
             plans: BTreeMap::new(),
-            settled: None,
+            changes: None,
         }
     }
 
-    /// Whether `action` is over: a row by its plan, what is done on a request by its merge or close. None where no task tells.
-    pub fn is_over(&mut self, action: &Action) -> Result<Option<bool>, StoreError> {
-        Ok(match &action.act {
+    /// Whether a task tells that `action` is over: a row by its plan, what is done on a request by its merge or close.
+    pub fn is_over(&mut self, action: &Action) -> Result<bool, StoreError> {
+        Ok(match self.shown(action)?.act {
             Act::Work(row) | Act::Draft { row, .. } => {
                 let task = row.task.as_str();
                 if !self.plans.contains_key(task) {
                     self.plans.insert(task.to_owned(), self.store.plan(task)?);
                 }
                 let plan = self.plans.get(task);
-                let rows = plan.map(|plan| plan.named(&[&row.row]));
-                let row = rows.and_then(|rows| rows.into_iter().next());
-                row.map(|row| row.ended())
+                let rows = plan.map(|plan| plan.named(&[&row.row])).unwrap_or_default();
+                // One that its plan has no more is over too.
+                rows.first().is_none_or(Row::ended)
             }
             Act::Review { change, .. } | Act::Cover(change) => {
-                Some(self.settled()?.contains(change))
+                self.changes()?.settled.contains(&change)
             }
-            Act::Agree(_) | Act::Look(_) | Act::Ask(_) | Act::Other { .. } => None,
+            Act::Agree(_) | Act::Look(_) | Act::Ask(_) | Act::Other { .. } => false,
         })
     }
-}
 
-impl Endings<'_> {
-    /// The changes that are merged or closed, each by both of its names.
-    fn settled(&mut self) -> Result<&BTreeSet<ChangeName>, StoreError> {
-        let settled = match self.settled.take() {
-            Some(settled) => settled,
+    /// `action` under its one name: a change has a number before a request shows it, and the link of that after.
+    pub fn shown(&mut self, action: &Action) -> Result<Action, StoreError> {
+        let mut shown = action.clone();
+        if let Act::Review { change, .. } | Act::Cover(change) = &mut shown.act
+            && let Some(link) = self.changes()?.links.get(change)
+        {
+            *change = link.clone();
+        }
+        Ok(shown)
+    }
+
+    fn changes(&mut self) -> Result<&Changes, StoreError> {
+        let changes = match self.changes.take() {
+            Some(changes) => changes,
             None => {
                 let listing = self.store.tasks()?;
-                let names = listing.tasks.iter().flat_map(|task| {
-                    let changes = task.settled.keys();
-                    let links =
-                        changes.clone().filter_map(|change| task.shown_by(change));
-                    let links = links.cloned().map(Into::into);
-                    changes.cloned().chain(links)
+                let tasks = listing.tasks.iter();
+                let links = tasks.clone().flat_map(|task| &task.shown);
+                let links = links.map(|(link, number)| {
+                    (ChangeName::Number(*number), ChangeName::from(link.clone()))
                 });
-                names.collect()
+                let links: BTreeMap<ChangeName, ChangeName> = links.collect();
+                let settled = tasks.flat_map(|task| task.settled.keys());
+                let settled =
+                    settled.map(|change| links.get(change).unwrap_or(change).clone());
+                Changes {
+                    settled: settled.collect(),
+                    links,
+                }
             }
         };
-        Ok(self.settled.insert(settled))
+        Ok(self.changes.insert(changes))
     }
 }
 
 impl NamedAction {
-    /// Its key: of a row alone the work on it in the role of whoever took it last, else in the one that it is free for; of a
-    /// change by its number, its request where one shows it. None for a row that nobody has and that is free for no role.
-    pub fn key(
-        self,
-        store: &ReadStore,
+    /// The actions that it names: of a row alone the work on it in each role whose conversation was given that, as `roster`
+    /// tells.
+    pub fn all(
+        &self,
+        endings: &mut Endings<'_>,
         roster: &Roster,
-    ) -> Result<Option<Action>, LoadError> {
-        let row = match self {
-            NamedAction::Key(Action {
-                role,
-                act: Act::Review { change, seat },
-            }) => {
-                let subject = (&change).into();
-                let listing = store.tasks()?;
-                let mut tasks = listing.tasks.iter();
-                let link = tasks.find_map(|task| task.link_of(&subject));
-                let change = link.map_or(change, Into::into);
-                let act = Act::Review { change, seat };
-                return Ok(Some(Action { role, act }));
+    ) -> Result<Vec<Action>, StoreError> {
+        Ok(match self {
+            NamedAction::Key(action) => {
+                let mut action = endings.shown(action)?;
+                action.role = CompanyRoles::position_of(action.role.as_str()).into();
+                vec![action]
             }
-            NamedAction::Key(action) => return Ok(Some(action)),
-            NamedAction::Row(row) => row,
-        };
-        let task = row.task.as_str();
-        let taker = store
-            .load(task)?
-            .row_takes
-            .get(&row.row)
-            .and_then(|take| roster.member(&take.name))
-            .map(|member| CompanyRoles::position_of(&member.role).to_owned());
-        let plan = store.plan(task)?.named(&[&row.row]);
-        let free = plan
-            .first()
-            .and_then(|row| row.free_for().map(str::to_owned));
-        Ok(taker.or(free).map(|role| Action::work(role.as_str(), row)))
+            NamedAction::Row(row) => {
+                let work = |one: &&Action| matches!(&one.act, Act::Work(of) if of == row);
+                roster.given().into_iter().filter(work).cloned().collect()
+            }
+        })
     }
 }

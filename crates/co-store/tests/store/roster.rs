@@ -293,21 +293,33 @@ fn a_conversation_knows_what_its_newest_line_says() {
             runs,
         };
     let [menu, bell, fee] = ["Menu", "Bell", "Fee"].map(action);
+    let hired = |chat: &str| Change::Hired {
+        at: hour(9),
+        session: chat.to_owned(),
+        name: chat.to_owned(),
+        role: "developer".into(),
+        harness: CLAUDE.to_owned(),
+    };
 
     // A chat whose conversations nobody follows runs the last one that was given something.
     let mut log = vec![
+        hired("chat-1"),
+        hired("chat-2"),
         holds(10, "chat-1", "c-0", &["Fee"]),
         holds(10, "chat-1", "c-1", &["Menu", "Bell"]),
     ];
     let roster = log.roster();
     assert_eq!(roster.holding(&bell), [in_chat("chat-1", "c-1", true, 10)]);
     assert_eq!(roster.holding(&fee), [in_chat("chat-1", "c-0", false, 10)]);
-    assert_eq!(roster.actions_of("chat-1"), [menu.clone(), bell.clone()]);
+    assert_eq!(
+        roster.known_to("chat-1", "c-1"),
+        [menu.clone(), bell.clone()]
+    );
 
     log.push(began(11, "chat-1", "c-2", true));
     let roster = log.roster();
     assert_eq!(roster.holding(&menu), [in_chat("chat-1", "c-1", false, 10)]);
-    assert!(roster.actions_of("chat-1").is_empty());
+    assert!(roster.known_to("chat-1", "c-2").is_empty());
 
     // Another chat takes the row before it has the conversation, then goes on in it.
     log.push(holds(12, "chat-2", "c-3", &["Menu"]));
@@ -324,8 +336,45 @@ fn a_conversation_knows_what_its_newest_line_says() {
     log.push(holds(14, "chat-2", "c-1", &["Fee"]));
     let roster = log.roster();
     assert!(roster.holding(&bell).is_empty());
-    assert_eq!(roster.actions_of("chat-2"), [fee]);
-    assert_eq!(roster.given().get(&bell), Some(&menu));
+    assert_eq!(roster.known_to("chat-2", "c-1"), [fee]);
+    assert!(roster.kept_by(&bell).eq([&menu]));
+}
+
+/// Breaks: count from the newest line of a conversation, and each later take in it moves all that it knows; forget where a
+/// content lies once another chat is given its action; or have a chat run something whose member left.
+#[test]
+fn a_later_take_moves_nothing_that_was_known_before() {
+    let action = |row: &str| -> Action {
+        let key = format!("developer/work/T-0001/{row}");
+        key.parse().expect("an action")
+    };
+    let holds = |hour: u32, chat: &str, conversation: &str, rows: &[&str]| {
+        Change::Holds(Holds {
+            at: at(&format!("2026-12-17T{hour}:00:00+00:00")),
+            session: chat.to_owned(),
+            conversation: conversation.to_owned(),
+            actions: rows.iter().map(|row| action(row)).collect(),
+        })
+    };
+    let log = vec![
+        holds(10, "chat-1", "c-1", &["Menu"]),
+        holds(11, "chat-2", "c-2", &["Menu"]),
+        holds(12, "chat-1", "c-1", &["Menu", "Bell"]),
+        holds(13, "chat-2", "c-2", &["Menu", "Fee", "Bell"]),
+        holds(14, "chat-2", "c-3", &["Fee", "Bell"]),
+    ];
+    let roster = log.roster();
+    let holding = roster.holding(&action("Menu"));
+    let told: Vec<(&str, At)> = holding
+        .iter()
+        .map(|one| (one.conversation, one.since))
+        .collect();
+    let since = |hour: u32| at(&format!("2026-12-17T{hour}:00:00+00:00"));
+    assert_eq!(told, [("c-2", since(11)), ("c-1", since(10))]);
+    assert!(holding.iter().all(|one| !one.runs), "nobody is hired");
+    let [menu, bell, fee] = ["Menu", "Bell", "Fee"].map(action);
+    assert!(roster.kept_by(&bell).eq([&fee, &menu]));
+    assert!(roster.given().into_iter().eq([&bell, &fee, &menu]));
 }
 
 /// A cleared session keeps the flags it started with, and only its record names the new conversation. Breaks: take the

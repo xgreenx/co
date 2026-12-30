@@ -1,7 +1,11 @@
 //! `action.held`: where the conversation of an action lies, how long it is, and until when the cache holds it.
 
 use std::{
-    collections::BTreeMap,
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     path::PathBuf,
 };
@@ -65,8 +69,8 @@ impl Route for ActionRoute {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Which {
-    /// Those that the caller's conversation knows.
-    Own,
+    /// Those that this conversation of the caller's knows.
+    Own(String),
     /// The one named.
     Named(NamedAction),
     /// All that a conversation was given and that are not over.
@@ -78,8 +82,8 @@ pub enum Which {
 pub struct HeldAction {
     /// The action.
     pub action: Action,
-    /// Whether it is over; none where no task tells.
-    pub over: Option<bool>,
+    /// Whether a task tells that it is over.
+    pub over: bool,
     /// The conversations.
     pub known_by: Vec<KnownBy>,
 }
@@ -200,28 +204,52 @@ impl Conversations {
         endings: &mut Endings<'_>,
         action: &Action,
     ) -> Result<HeldAction, StoreError> {
-        self.held_as(roster, endings, action, |name| self.last_read(name))
+        let shown = endings.shown(action)?;
+        let names = Conversations::names(roster, endings)?.remove(&shown);
+        let names = names.unwrap_or_default();
+        let over = endings.is_over(&shown)?;
+        Ok(self.held_as(roster, (shown, over), &names, |name| self.last_read(name)))
+    }
+
+    /// The names under which each action was given: a review keeps the one that it was taken by.
+    fn names<'r>(
+        roster: &'r Roster,
+        endings: &mut Endings<'_>,
+    ) -> Result<BTreeMap<Action, Vec<&'r Action>>, StoreError> {
+        let mut names: BTreeMap<Action, Vec<&Action>> = BTreeMap::new();
+        for name in roster.given() {
+            names.entry(endings.shown(name)?).or_default().push(name);
+        }
+        Ok(names)
     }
 
     fn last_read(&self, conversation: &str) -> Option<LastRead> {
         self.last_call(conversation).map(|last| self.read(last))
     }
 
-    /// The same, where `last` tells the last call of a conversation in a chat.
+    /// The same of the action that was given by `names`, where `last` tells the last call of a conversation in a chat.
     fn held_as(
         &self,
         roster: &Roster,
-        endings: &mut Endings<'_>,
-        action: &Action,
+        (action, over): (Action, bool),
+        names: &[&Action],
         mut last: impl FnMut(&str) -> Option<LastRead>,
-    ) -> Result<HeldAction, StoreError> {
-        let kept_by = roster.given().get(action).unwrap_or(action);
-        let stored = Transcript::at(self.stored(kept_by));
-        let stored = stored.path().is_file().then(|| KnownBy {
-            place: Place::Store(kept_by.clone()),
-            last: self.last_call_in(&stored).map(|last| self.read(last)),
+    ) -> HeldAction {
+        let kept_by = names.iter().flat_map(|name| roster.kept_by(name));
+        let kept_by: BTreeSet<&Action> = kept_by.collect();
+        let stored = kept_by.into_iter().filter_map(|kept_by| {
+            let stored = Transcript::at(self.stored(kept_by));
+            stored.path().is_file().then(|| KnownBy {
+                place: Place::Store(kept_by.clone()),
+                last: self.last_call_in(&stored).map(|last| self.read(last)),
+            })
         });
-        let in_chats = roster.holding(action).into_iter().map(|one| {
+        let holding = names.iter().flat_map(|name| roster.holding(name));
+        let mut holding: Vec<Holding<'_>> = holding.collect();
+        holding.sort_by_key(|one| Reverse(one.since));
+        let mut told = BTreeSet::new();
+        holding.retain(|one| told.insert(one.conversation));
+        let in_chats = holding.into_iter().map(|one| {
             let Holding {
                 session,
                 conversation,
@@ -239,11 +267,11 @@ impl Conversations {
                 last: last(conversation),
             }
         });
-        Ok(HeldAction {
-            action: action.clone(),
-            over: endings.is_over(action)?,
-            known_by: stored.into_iter().chain(in_chats).collect(),
-        })
+        HeldAction {
+            action,
+            over,
+            known_by: stored.chain(in_chats).collect(),
+        }
     }
 
     /// All actions that a conversation was given and that are not over, in the order of their keys.
@@ -260,10 +288,10 @@ impl Conversations {
             let read = read.entry(name.to_owned());
             *read.or_insert_with(|| self.last_read(name))
         };
-        for action in roster.given().keys() {
+        for (action, names) in Conversations::names(roster, &mut endings)? {
             // The transcripts of those that are over are not read.
-            if endings.is_over(action)? != Some(true) {
-                open.push(self.held_as(roster, &mut endings, action, &mut last)?);
+            if !endings.is_over(&action)? {
+                open.push(self.held_as(roster, (action, false), &names, &mut last));
             }
         }
         Ok(open)
@@ -277,11 +305,7 @@ impl fmt::Display for HeldAction {
             over,
             known_by,
         } = self;
-        let over = if *over == Some(true) {
-            ", which is over"
-        } else {
-            ""
-        };
+        let over = if *over { ", which is over" } else { "" };
         if known_by.is_empty() {
             return write!(f, "{action}{over}: no conversation knows it");
         }

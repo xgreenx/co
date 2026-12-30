@@ -935,7 +935,7 @@ fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
 }
 
 /// Breaks: call nobody on a design that is a draft; call by the reviews that it needs once it is ready, or go on by its
-/// roles then; or ask for a review of it before.
+/// roles then; ask for a review of it before; or take the seat of a draft for one of a review.
 #[test]
 fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
     let mut seats = Seats::of(DRAFT);
@@ -947,7 +947,12 @@ fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
         assert!(text.contains("waits for a design"), "{text}");
         assert!(!text.contains("review"), "{text}");
     }
-    let ask = seats.take(ARCHITECT, Some(URL)).unwrap();
+    let taken = seats.taken(ARCHITECT, Some(URL)).unwrap();
+    let action = |taken: &TakenSeat| taken.action.as_ref().map(ToString::to_string);
+    let draft = action(&taken).unwrap();
+    assert!(draft.starts_with("architect/draft/T-0001/"), "{draft}");
+    assert!(draft.ends_with("/1"), "{draft}");
+    let ask = taken.said;
     assert!(ask.contains("waits for your design"), "{ask}");
     assert!(ask.contains("What [] of T-0001 is for."), "{ask}");
     assert!(ask.contains("co pr propose"), "{ask}");
@@ -961,6 +966,8 @@ fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
     assert_eq!(to, [ARCHITECT, FIRST, LEAD], "{calls:?}");
     let asked = |(_, text): &(String, String)| text.contains("review");
     assert!(calls.iter().all(asked), "{calls:?}");
+    let review = action(&seats.taken(ARCHITECT, Some(URL)).unwrap()).unwrap();
+    assert!(review.starts_with("architect/review/"), "{review}");
 }
 
 /// Breaks: go by when a request from outside was linked, and its new commit calls nobody; or leave out whose verdict is

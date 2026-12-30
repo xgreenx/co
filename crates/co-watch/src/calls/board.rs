@@ -26,6 +26,7 @@ use co_core::{
     At,
     ChangeId,
     ChangeName,
+    CompanyRoles,
     Group,
     Live,
     NamesChange,
@@ -72,6 +73,10 @@ use co_messages::{
 use co_store::{
     LastMover,
     Movers,
+    action::{
+        Act,
+        Action,
+    },
     task::Turn,
 };
 use jiff::{
@@ -144,6 +149,9 @@ pub struct OpenSeat {
     /// Whether none of those who may take it is here.
     #[serde(skip)]
     pub nobody: bool,
+    /// What its reader does: a review, or a draft of a design; none for a design that names no row.
+    #[serde(skip)]
+    pub act: Option<Act>,
     /// What is said of it.
     #[serde(skip)]
     pub(crate) words: Words,
@@ -631,6 +639,9 @@ pub struct Taken {
     pub said: String,
     /// How much of the change it reads.
     pub reads: Scope,
+    /// What the member does; none for a design that names no row, and for somebody who is not on the staff.
+    #[serde(default)]
+    pub action: Option<Action>,
 }
 
 /// `calls.leave`: opens the seat of the request that the caller has to its role again, and answers what it did.
@@ -729,6 +740,17 @@ pub struct SeatTakes {
 }
 
 impl SeatTakes {
+    /// `act` as `member` does it, in the position that its verdict counts for.
+    fn action(&self, member: &str, act: Option<Act>) -> Option<Action> {
+        let reach = self.sends.staff.reach().inspect_err(|error| {
+            tracing::warn!(%error, member, "the role of who took a review is not known");
+        });
+        let role =
+            CompanyRoles::position_of(reach.ok()?.directory.role_of(member)?).into();
+        let act = act?;
+        Some(Action { role, act })
+    }
+
     /// Gives `member` the seat, and answers what its ask says.
     fn take(
         &self,
@@ -743,12 +765,14 @@ impl SeatTakes {
                 Some(true) => {
                     let reads = self.board.own(change, member, |seat| {
                         let again = seat.last.as_deref() == Some(member);
-                        seat.words.reads(again)
+                        (seat.words.reads(again), seat.act.clone())
                     });
+                    let (reads, act) = reads.unwrap_or((Scope::Whole, None));
                     return Ok(Taken {
                         change: change.clone(),
                         said: format!("{change} stays yours."),
-                        reads: reads.unwrap_or(Scope::Whole),
+                        reads,
+                        action: self.action(member, act),
                     });
                 }
                 Some(false) => return Err(NotTaken::Longer(change.clone())),
@@ -762,12 +786,10 @@ impl SeatTakes {
             let again = seat.last.as_deref() == Some(member);
             let words = &seat.words;
             let reads = words.reads(again);
-            (
-                change.clone(),
-                (words.ask(again), words.acts.clone(), reads),
-            )
+            let ask = (words.ask(again), words.acts.clone());
+            (change.clone(), (ask, reads, seat.act.clone()))
         });
-        let Some((taken, (text, acts, reads))) = asked else {
+        let Some((taken, ((text, acts), reads, act))) = asked else {
             let Some(change) = change else {
                 return Err(NotTaken::Nothing);
             };
@@ -801,6 +823,7 @@ impl SeatTakes {
             change: taken,
             said: text,
             reads,
+            action: self.action(member, act),
         })
     }
 
