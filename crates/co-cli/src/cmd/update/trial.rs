@@ -108,6 +108,9 @@ pub(crate) const CALL: Duration = Duration::from_secs(120);
 pub(crate) const SERVES: &str = "co daemon: serving on ";
 /// How long the daemon of each version runs for the records of its duties, which each opens at its first turn, at once.
 const TURNS: Duration = Duration::from_secs(20);
+/// How long the daemon of a version may take to go through the reviews of the open requests: it learns of the seats first, and
+/// rests between two turns.
+const REVIEWS: Duration = Duration::from_secs(90);
 /// How long either may take to end once told.
 const END: Duration = Duration::from_secs(10);
 
@@ -268,7 +271,8 @@ impl Trial {
             store,
             pace: PACE,
         };
-        let of = |program: &Path| company.seats(program, &place.folder.join("s"), TURNS);
+        let of =
+            |program: &Path| company.seats(program, &place.folder.join("s"), REVIEWS);
         if let Some(seats) = of(&place.program)? {
             return Ok(Some(seats));
         }

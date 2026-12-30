@@ -186,7 +186,8 @@ fn a_rehearsal_serves_a_copy_and_says_what_it_found() {
 }
 
 /// The daemon of this build goes through the request of the store's task, and GitHub's silence is the reason why no seat is
-/// open. Breaks: take a daemon whose seats are never known for one that found nothing; or leave the copy lying.
+/// open. Breaks: end before the duty's second turn, the first that knows the seats; take a daemon whose seats are never
+/// known for one that found nothing; or leave the copy lying.
 #[test]
 fn a_version_goes_through_the_open_requests_of_the_store() {
     let company = Renamed::open().expect("a company");
@@ -206,7 +207,7 @@ fn a_version_goes_through_the_open_requests_of_the_store() {
         pace: PACE,
     };
 
-    let seats = over.seats(&program, &folder, Duration::from_secs(8));
+    let seats = over.seats(&program, &folder, Duration::from_secs(90));
 
     let found = Seats {
         looked: 1,

@@ -37,6 +37,7 @@ use std::{
     },
     time::{
         Duration,
+        Instant,
         SystemTime,
     },
 };
@@ -150,6 +151,8 @@ const STORE: &str = "store";
 pub const PROFILE: &str = include_str!("duties/sandbox.sb");
 /// The log of its daemon, in its folder.
 const DAEMON_LOG: &str = "daemon.log";
+/// How long it takes from one look for a record to the next.
+const LOOK: Duration = Duration::from_secs(1);
 /// How often a call is tried until a daemon answers it.
 const TRIES: usize = 20;
 
@@ -323,18 +326,17 @@ impl fmt::Display for Seats {
 }
 
 impl Company<'_> {
-    /// Has the daemon of `program` go over the reviews of the open requests for `time`, in a copy in `folder`, which goes
-    /// but where that fails; none where it never got to them. GitHub answers nothing there: what the store alone tells is
-    /// looked at.
+    /// What the daemon of `program` finds of the reviews of the open requests, in a copy in `folder`, which goes but where
+    /// that fails; none where it does not get to them within `most`. GitHub answers nothing there: what the store alone
+    /// tells is looked at.
     pub fn seats(
         &self,
         program: &Path,
         folder: &Path,
-        time: Duration,
+        most: Duration,
     ) -> Result<Option<Seats>, Refusal> {
         let copy = Copy::lay(self, program, &tables(program), folder)?;
-        copy.turns(time)?;
-        let seats = Seats::read(&Records::of(&copy.home(), &copy.id))?;
+        let seats = copy.seats(most)?;
         let folder = &copy.folder;
         fs::remove_dir_all(folder)
             .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
@@ -759,6 +761,22 @@ impl Copy {
             true => told,
             false => &told | &unread,
         })
+    }
+
+    /// Lets the daemon of the laid program run until its duty went through the open requests, for `most` at the longest.
+    /// Nothing announces a duty's record, so it is looked for each second.
+    fn seats(&self, most: Duration) -> Result<Option<Seats>, Refusal> {
+        let records = Records::of(&self.home(), &self.id);
+        let mut daemon = self.daemon()?;
+        daemon.until(&[SERVES])?;
+        let ends = Instant::now() + most;
+        loop {
+            let seats = Seats::read(&records)?;
+            if seats.is_some() || Instant::now() >= ends {
+                return Ok(seats);
+            }
+            daemon.runs(LOOK)?;
+        }
     }
 
     /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong,
