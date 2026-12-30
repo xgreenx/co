@@ -411,8 +411,8 @@ impl Needs {
                 "/etc/ssh/sshd_config.d/00-build-dev.conf",
                 "0644",
                 &sshd,
-                // A file that sshd does not read would shut everybody out.
-                "sshd -t || { rm /etc/ssh/sshd_config.d/00-build-dev.conf; exit 1; }\n\
+                // A file that sshd does not read would shut everybody out. Its check wants the folder that the service makes.
+                "mkdir -p /run/sshd\nsshd -t || { rm /etc/ssh/sshd_config.d/00-build-dev.conf; exit 1; }\n\
                  systemctl reload ssh || systemctl try-restart ssh",
             )?,
         ])
