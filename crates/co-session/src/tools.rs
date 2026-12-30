@@ -71,19 +71,33 @@ impl Delta {
 }
 
 impl Transcript {
+    /// The entries that list tools, the last first; none of a transcript removed before the read.
+    fn listings(&self) -> io::Result<impl Iterator<Item = io::Result<Delta>>> {
+        let entries = match File::open(self.path()).if_there()? {
+            Some(file) => {
+                let end = file.metadata()?.len();
+                Some(Backwards::<Entry>::before(file, end, &[LISTED])?)
+            }
+            None => None,
+        };
+        Ok(entries
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| match entry {
+                Ok(Entry {
+                    attachment: Attachment::DeferredToolsDelta(delta),
+                }) => Some(Ok(delta)),
+                Ok(_) => None,
+                Err(error) => Some(Err(error)),
+            }))
+    }
+
     /// Whether the session has a tool whose name starts with `prefix`, by the last entry that says so. None where no
     /// entry lists tools, and of a transcript removed before the read.
     pub fn has_tool(&self, prefix: &str) -> io::Result<Option<bool>> {
-        let Some(file) = File::open(self.path()).if_there()? else {
-            return Ok(None);
-        };
-        let end = file.metadata()?.len();
         let mut listed = None;
-        for entry in Backwards::<Entry>::before(file, end, &[LISTED])? {
-            let Attachment::DeferredToolsDelta(delta) = entry?.attachment else {
-                continue;
-            };
-            if let Some(has) = delta.has(prefix) {
+        for delta in self.listings()? {
+            if let Some(has) = delta?.has(prefix) {
                 return Ok(Some(has));
             }
             listed = Some(false);
@@ -93,19 +107,10 @@ impl Transcript {
 
     /// What `server` answered when the session last failed to reach it. None where no entry says it.
     pub fn failure_of(&self, server: &str) -> io::Result<Option<String>> {
-        let Some(file) = File::open(self.path()).if_there()? else {
-            return Ok(None);
-        };
-        let end = file.metadata()?.len();
-        for entry in Backwards::<Entry>::before(file, end, &[LISTED])? {
-            let Attachment::DeferredToolsDelta(delta) = entry?.attachment else {
-                continue;
-            };
-            let failed = delta
-                .failed_mcp_servers
-                .into_iter()
-                .find(|failed| failed.name == server);
-            if let Some(failed) = failed {
+        for delta in self.listings()? {
+            let failed = delta?.failed_mcp_servers;
+            if let Some(failed) = failed.into_iter().find(|failed| failed.name == server)
+            {
                 return Ok(failed.error);
             }
         }
