@@ -30,7 +30,10 @@
 //! ```
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     io,
@@ -292,7 +295,6 @@ pub struct Finding {
 
 /// A finding as the file writes it, whose fields are not read yet.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct FindingFile {
     #[serde(rename = "where")]
     place: Option<Box<RawValue>>,
@@ -301,6 +303,8 @@ struct FindingFile {
     trigger: Option<Box<RawValue>>,
     fix: Option<Box<RawValue>>,
     rule: Option<Box<RawValue>>,
+    #[serde(flatten)]
+    unknown: BTreeMap<String, IgnoredAny>,
 }
 
 impl Finding {
@@ -314,7 +318,7 @@ impl Finding {
         let trigger = fields.one("trigger", file.trigger.as_deref());
         let fix = fields.one("fix", file.fix.as_deref());
         let rule = fields.one("rule", file.rule.as_deref());
-        fields.end(FINDING);
+        fields.end(&file.unknown, FINDING);
         Some(Finding {
             place: place?,
             text: text?,
@@ -347,7 +351,6 @@ impl Finding {
 
 /// A component as the file writes it, whose fields are not read yet.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ComponentFile {
     name: Option<Box<RawValue>>,
     held: Option<Box<RawValue>>,
@@ -355,6 +358,8 @@ struct ComponentFile {
     shown: Option<Box<RawValue>>,
     finding: Option<Box<RawValue>>,
     prior: Option<Box<RawValue>>,
+    #[serde(flatten)]
+    unknown: BTreeMap<String, IgnoredAny>,
 }
 
 /// A line of code or of a test, as `path:line`.
@@ -420,17 +425,23 @@ enum State {
 
 impl ComponentFile {
     /// Why its fields do not go together where it says `held`, whatever each of them holds.
-    fn wrong(&self, held: bool) -> Option<ComponentError> {
+    fn wrong(&self, held: bool) -> Vec<ComponentError> {
         let is_empty =
             |raw: &RawValue| serde_json::from_str::<[IgnoredAny; 0]>(raw.get()).is_ok();
         let is_shown = self.shown.as_deref().is_some_and(|raw| !is_empty(raw));
         let numbers = [&self.finding, &self.prior].into_iter().flatten().count();
-        match (held, self.why.is_some(), is_shown, numbers) {
-            (true, true, true, 0) | (false, false, false, 1) => None,
-            (true, _, _, 1..) => Some(ComponentError::Found),
-            (true, ..) => Some(ComponentError::Unshown),
-            (false, ..) => Some(ComponentError::Unfound),
-        }
+        let has_why = self.why.is_some();
+        let wrong = match held {
+            true => [
+                (numbers > 0).then_some(ComponentError::Found),
+                (!has_why || !is_shown).then_some(ComponentError::Unshown),
+            ],
+            false => [
+                (has_why || is_shown || numbers != 1).then_some(ComponentError::Unfound),
+                None,
+            ],
+        };
+        wrong.into_iter().flatten().collect()
     }
 }
 
@@ -441,14 +452,14 @@ impl Component {
         let mut fields = Fields::of(gaps, at);
         let name = fields.one("name", file.name.as_deref());
         let held = fields.one("held", file.held.as_deref());
-        let wrong = held.and_then(|held| file.wrong(held));
+        let wrong = held.map(|held| file.wrong(held)).unwrap_or_default();
         let why = fields.given("why", file.why.as_deref());
         let shown = fields.list("shown", file.shown.as_deref());
         let finding = fields.given("finding", file.finding.as_deref());
         let prior = fields.given("prior", file.prior.as_deref());
-        fields.end(COMPONENT);
-        if let Some(wrong) = wrong {
-            gaps.wrong(at, wrong);
+        fields.end(&file.unknown, COMPONENT);
+        if !wrong.is_empty() {
+            wrong.into_iter().for_each(|wrong| gaps.wrong(at, wrong));
             return None;
         }
         let state = match held? {

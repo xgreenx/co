@@ -40,6 +40,7 @@ use serde::{
     de::{
         DeserializeOwned,
         Error as _,
+        IgnoredAny,
     },
 };
 use serde_json::value::{
@@ -1379,12 +1380,19 @@ impl<'g> Fields<'g> {
         self.gaps.list(&name, &raw)
     }
 
-    /// Names what the entry lacks, once each field was read; `takes` is how one is written.
-    pub(crate) fn end(self, takes: &str) {
-        if !self.lacks.is_empty() {
-            let lacks = self.lacks.join("`, `");
-            self.gaps
-                .wrong(self.at, format_args!("missing field `{lacks}` of {takes}"));
+    /// Names the keys of the entry that are none of its fields, `unknown`, and what it lacks, once each field was read;
+    /// `takes` is how one is written.
+    pub(crate) fn end(self, unknown: &BTreeMap<String, IgnoredAny>, takes: &str) {
+        let unknown: Vec<&str> = unknown.keys().map(String::as_str).collect();
+        let named = [("unknown", unknown), ("missing", self.lacks)];
+        let named: Vec<String> = named
+            .into_iter()
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(what, names)| format!("{what} field `{}`", names.join("`, `")))
+            .collect();
+        if !named.is_empty() {
+            let named = named.join(", ");
+            self.gaps.wrong(self.at, format_args!("{named} of {takes}"));
         }
     }
 }
