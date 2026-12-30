@@ -68,7 +68,7 @@ impl Command for AssignArgs {
             reviews: reviews.as_deref(),
         };
         let task = co.assign(&assignment)?;
-        Post { place, out }.joined(&co, &task, &assignment);
+        Post { place, out }.joined(&task, &assignment);
         Ok(ExitCode::SUCCESS)
     }
 }

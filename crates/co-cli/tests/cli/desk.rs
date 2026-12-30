@@ -302,7 +302,6 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer()
                 text: "hello\n".to_owned(),
                 no_deadline: false,
                 about: None,
-                by_hand: false,
             },
         }
     );

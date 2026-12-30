@@ -526,7 +526,6 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         kind: Kind::Notice,
         no_deadline: false,
         about: None,
-        by_hand: true,
     };
     assert_eq!(outgoing, want);
 }
@@ -782,7 +781,6 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         })),
         no_deadline: false,
         about: None,
-        by_hand: true,
     };
     assert_eq!(outgoing, want);
 }

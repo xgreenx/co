@@ -859,7 +859,6 @@ impl Asker {
             kind: Kind::Ask(AnsweredBy::Words),
             no_deadline: false,
             about: None,
-            by_hand: false,
         };
         let answer = ask::<SendRoute>(&socket, &outgoing, DEADLINE)
             .unwrap_or_else(|e| panic!("{e}"));
@@ -925,7 +924,6 @@ impl Asker {
                     kind: Kind::Ask(AnsweredBy::Words),
                     no_deadline: false,
                     about: None,
-                    by_hand: false,
                 };
                 let answer = ask::<SendRoute>(&socket, &outgoing, DEADLINE)
                     .unwrap_or_else(|e| panic!("{e}"));

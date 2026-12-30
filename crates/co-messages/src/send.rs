@@ -205,7 +205,7 @@ impl Answer<SendRoute> for Sending {
     /// same text to the same address within [`RESENT`](crate::messages::RESENT), unanswered, is the earlier message:
     /// nothing is written, and its recipients are rung again.
     fn answer(&self, asking: &Asking, ask: Outgoing) -> Result<SentTo, Refusal> {
-        let reach = match ask.by_hand && Reach::typed(&ask.address).is_none() {
+        let reach = match Reach::typed(&ask.address).is_none() {
             true => {
                 let reach = self.staff.reach()?;
                 self.to_no_worker(asking, &ask.address, &reach)?;

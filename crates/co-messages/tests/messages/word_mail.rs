@@ -673,7 +673,6 @@ fn nobody_writes_to_the_owner_but_as_an_answer() {
         kind: Kind::Ask(AnsweredBy::Words),
         no_deadline: false,
         about: None,
-        by_hand: false,
     };
     assert_eq!(
         Desk::ask::<SendRoute, _>(post.desk.sending.clone(), ME, &unasked)

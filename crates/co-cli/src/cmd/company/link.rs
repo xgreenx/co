@@ -358,12 +358,12 @@ impl Command for LinkArgs {
                  count; it records its review again.\n"
             ))?;
             let text = format!(
-                "{id}: {author} is the author of {url} now, in your place, and a verdict you gave there does \
-                 not count. If you review it, record your review again. If you wrote it, give no verdict: run \
-                 `co pr link {id} {url}` from the checkout of its branch before {author} self-reviews it."
+                "{id}: {author} is the author of {url} now, in place of {was}, and a verdict {was} gave there does \
+                 not count. If {was} wrote it, `co pr link {id} {url}` from the checkout of its branch sets that right, before \
+                 {author} self-reviews it."
             );
             Post::landed(
-                post.tell(&before, text, Kind::Notice),
+                post.tell_piece(co, task, &[], text, Kind::Notice),
                 format!("the notice to {before}"),
             );
         }

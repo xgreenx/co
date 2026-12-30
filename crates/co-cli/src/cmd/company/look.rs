@@ -125,12 +125,14 @@ impl Command for LookArgs {
                     let meant = meant.iter().filter_map(|name| roster.member(name));
                     for member in meant.filter(|one| one.session != co.session.id) {
                         let text = format!(
-                            "{row}, which was meant for you, is done: {} built it with {}/{}. There is nothing for you to do.",
+                            "{row}, which was meant for {}, is done: {} built it with {}/{}. There is nothing left to do.",
+                            member.name,
                             closed.results.join(", "),
                             at.id,
                             at.row
                         );
-                        let told = post.tell(&member.session, text, Kind::Notice);
+                        let task = co.store.load(row.task.as_str())?;
+                        let told = post.tell_piece(&co, &task, &[], text, Kind::Notice);
                         Post::landed(told, format!("the word to {}", member.name));
                     }
                 }

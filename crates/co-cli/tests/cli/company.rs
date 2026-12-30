@@ -447,7 +447,6 @@ impl Post {
             kind: Kind::Notice,
             no_deadline: false,
             about: None,
-            by_hand: false,
         });
         self.1.lock().expect("the queue").resolved.push(resolve);
         Resolved::Sent(sent)

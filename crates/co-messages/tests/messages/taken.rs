@@ -190,7 +190,6 @@ fn a_merge_line_stands_until_its_merge_and_takes_no_mark() {
         })),
         no_deadline: false,
         about: None,
-        by_hand: false,
     };
     let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)
         .expect("a merge line")
@@ -304,7 +303,6 @@ fn the_last_merge_line_of_a_member_takes_the_place_of_those_before_it() {
             })),
             no_deadline: false,
             about: None,
-            by_hand: false,
         };
         let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line);
         sent.expect("a merge line").id
@@ -353,7 +351,6 @@ fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
         })),
         no_deadline: false,
         about: None,
-        by_hand: false,
     };
     let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)
         .expect("a merge line")
@@ -403,7 +400,6 @@ fn a_line_a_notice_answered_stays_a_person_s_to_merge_before_and_after_a_hand() 
             })),
             no_deadline: false,
             about: None,
-            by_hand: false,
         };
         let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)
             .expect("a merge line")

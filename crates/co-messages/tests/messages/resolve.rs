@@ -1116,7 +1116,6 @@ impl Desk {
             kind: Kind::Ask(by),
             no_deadline: false,
             about: None,
-            by_hand: false,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
             .expect("a send")
@@ -1131,7 +1130,6 @@ impl Desk {
             kind: Kind::Notice,
             no_deadline: false,
             about: None,
-            by_hand: false,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
             .expect("a notice")
@@ -1151,7 +1149,6 @@ impl Desk {
             kind: Kind::Ask(AnsweredBy::Merge(merge)),
             no_deadline: false,
             about: None,
-            by_hand: false,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), LEAD, &line)
     }
@@ -2340,7 +2337,6 @@ fn a_new_message_may_ask_for_words_and_keeps_that_when_handed_on() {
         kind: Kind::Ask(AnsweredBy::Words),
         no_deadline: false,
         about: None,
-        by_hand: false,
     };
     let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &question)
         .expect("a question");
@@ -2381,7 +2377,6 @@ fn an_ask_for_acts_keeps_them_when_handed_on_and_one_from_before_asks_for_words(
         kind: Kind::Ask(AnsweredBy::Acts(acts.clone())),
         no_deadline: false,
         about: None,
-        by_hand: false,
     };
     let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &ask)
         .expect("an ask for acts");

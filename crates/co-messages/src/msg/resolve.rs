@@ -108,7 +108,6 @@ impl Answer<ResolveRoute> for Resolving {
                     },
                     no_deadline: false,
                     about,
-                    by_hand: false,
                 };
                 match answer.address == OWNER_WORD {
                     true => sending.to_owner(
@@ -364,7 +363,6 @@ impl Sending {
             kind,
             no_deadline: false,
             about: None,
-            by_hand: false,
         };
         let resolves = Resolves {
             id: item,

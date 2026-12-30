@@ -88,7 +88,6 @@ impl Desk {
             })),
             no_deadline: false,
             about: None,
-            by_hand: false,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), ME, &line)
             .expect("a merge line")
