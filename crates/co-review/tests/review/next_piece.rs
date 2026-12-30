@@ -281,6 +281,27 @@ fn a_piece_taken_up_makes_place_for_the_next_one() -> Outcome {
     Ok(())
 }
 
+/// A row was named to its member, who gave it back and got it again with another take. Break: count the naming of the take
+/// before, and the member who has the row hears of it no more that day.
+#[test]
+fn a_row_that_comes_back_to_its_member_is_named_again() -> Outcome {
+    let mut desk = desk()?;
+    desk.plan(&[("A", "free (developer)", "any", "open")])?;
+    let task = desk.task.parse()?;
+    let takes =
+        |desk: &Desk| desk.co("dev-row").take(&task, alone("A", Moves::default()));
+    takes(&desk)?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("A"));
+    assert_eq!(desk.piece("dev-row", Ended)?, None, "once");
+    let back = Leaving::back("another goes on".to_owned(), None)?;
+    desk.co("dev-row").leave(&task, "A", back)?;
+    desk.go_to(desk.store().now() + SignedDuration::from_secs(4));
+    takes(&desk)?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("A"));
+    assert_eq!(desk.piece("dev-row", Ended)?, None, "once");
+    Ok(())
+}
+
 /// Break: sort a row that names another member beside the free ones, and it is taken from that member too early.
 #[test]
 fn a_row_that_names_another_comes_after_the_free_ones() -> Outcome {
