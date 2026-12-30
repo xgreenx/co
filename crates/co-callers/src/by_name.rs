@@ -2,6 +2,7 @@
 
 use crate::{
     Asked,
+    Changed,
     Namer,
     Place,
     Reaches,
@@ -23,6 +24,7 @@ use crate::{
 use co_core::{
     Done,
     RunError,
+    Sha,
     TestPath as _,
 };
 use std::{
@@ -34,6 +36,7 @@ use std::{
     },
     fmt,
     ops::Range,
+    path::Path,
 };
 
 /// What an item is.
@@ -92,6 +95,15 @@ pub enum Meant {
     Nothing,
 }
 
+/// What stands on some lines of a file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OnLines {
+    /// The innermost item of each line, from the first one down, but for those that stand in another of them.
+    pub items: Vec<Listed>,
+    /// The lines that are in no item.
+    pub bare: Vec<Range<u32>>,
+}
+
 /// What stands around an item that somebody asks for by name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Around {
@@ -133,6 +145,16 @@ impl Item {
     /// Whether it has a line, which only an index laid on a folder takes away.
     fn is_there(&self) -> bool {
         self.at.line > 0
+    }
+
+    /// The innermost of `items` of one file on its `line`.
+    fn innermost<'i>(items: &[(u32, &'i Item)], line: u32) -> Option<(u32, &'i Item)> {
+        let holds = items.iter().copied();
+        let holds = holds.filter(|(_, item)| (item.first..=item.last).contains(&line));
+        // Of several on one line the one is meant whose name stands there.
+        holds.max_by_key(|(_, item)| {
+            (item.first, Reverse(item.last), item.at.line == line)
+        })
     }
 
     /// Whether `name` is its whole name or the last parts of it.
@@ -223,19 +245,110 @@ impl Index {
                 false => Meant::Files(files.into_iter().map(str::to_owned).collect()),
             };
         };
-        let items = (0..).zip(&self.items);
-        let holds = items.filter(|(_, item)| {
-            item.is_there()
-                && item.at.file == file
-                && (item.first..=item.last).contains(&line)
-        });
-        // Of several on one line the one is meant whose name stands there.
-        let innermost = holds.max_by_key(|(_, item)| {
-            (item.first, Reverse(item.last), item.at.line == line)
-        });
+        let innermost = Item::innermost(&self.items_in(file), line);
         innermost.map_or(Meant::Nothing, |(number, item)| {
             Meant::One(item.listed(number), Vec::new())
         })
+    }
+
+    /// The items of `file`, each with its number.
+    fn items_in(&self, file: &str) -> Vec<(u32, &Item)> {
+        let items = (0..).zip(&self.items);
+        items
+            .filter(|(_, item)| item.is_there() && item.at.file == file)
+            .collect()
+    }
+
+    /// What stands on `lines` of `file`.
+    pub fn on(&self, file: &str, lines: impl IntoIterator<Item = u32>) -> OnLines {
+        let held = self.items_in(file);
+        let mut items: BTreeMap<u32, &Item> = BTreeMap::new();
+        let mut bare: Vec<Range<u32>> = Vec::new();
+        for line in lines {
+            match (Item::innermost(&held, line), bare.last_mut()) {
+                (Some((number, item)), _) => {
+                    items.insert(number, item);
+                }
+                (None, Some(last)) if last.end == line => last.end += 1,
+                (None, _) => bare.push(line..line + 1),
+            }
+        }
+        let outer = items.iter().filter(|(number, item)| {
+            let mut others = items.iter().filter(|(other, _)| other != number);
+            !others.any(|(_, other)| other.first <= item.first && item.last <= other.last)
+        });
+        let mut items: Vec<Listed> =
+            outer.map(|(number, item)| item.listed(*number)).collect();
+        items.sort_by_key(|item| item.at.line);
+        OnLines { items, bare }
+    }
+
+    /// The lines around `line` of `file` that lie between the item before it and the one behind it, so that new code stands
+    /// there whole; the end of those behind the last item is no line. None where the file has no item.
+    pub fn between(&self, file: &str, line: u32) -> Option<Range<u32>> {
+        let held = self.items_in(file);
+        let before = held.iter().map(|(_, item)| item.last);
+        let before = before.filter(|last| *last < line).max();
+        let behind = held.iter().map(|(_, item)| item.first);
+        let behind = behind.filter(|first| *first > line).min();
+        (!held.is_empty())
+            .then(|| before.map_or(1, |last| last + 1)..behind.unwrap_or(u32::MAX))
+    }
+
+    /// The ends of the names of the files whose code it holds, such as `rs`.
+    pub fn languages(&self) -> BTreeSet<&str> {
+        let files = self.items.iter().map(|item| Path::new(&item.at.file));
+        files
+            .filter_map(|file| file.extension()?.to_str())
+            .collect()
+    }
+
+    /// The code of `item` with nothing around it.
+    pub fn alone(&self, item: &Listed) -> Around {
+        let own = self.items.get(item.number as usize);
+        let body = own.map_or(0..0, |own| own.first..own.last + 1);
+        self.only(item.name.clone(), item.at.clone(), body)
+    }
+
+    /// The `lines` of `file`, which are no item, with nothing around them.
+    pub fn lines_alone(&self, file: &str, lines: Range<u32>) -> Around {
+        let at = Place {
+            file: file.to_owned(),
+            line: lines.start,
+        };
+        let last = lines.end.saturating_sub(1);
+        let name = match lines.len() {
+            1 => format!("line {last}"),
+            _ => format!("lines {} to {last}", lines.start),
+        };
+        self.only(name, at, lines)
+    }
+
+    fn only(&self, name: String, at: Place, body: Range<u32>) -> Around {
+        let own = Changed {
+            name,
+            new: false,
+            off: false,
+            at,
+            body,
+            callers: Vec::new(),
+            above: 0,
+            ways: Vec::new(),
+        };
+        Around {
+            reaches: Reaches {
+                index: self.commit.clone(),
+                source: self.source,
+                changed: vec![own],
+                named: Vec::new(),
+                steps: Vec::new(),
+                users: Vec::new(),
+                gaps: Vec::new(),
+            },
+            tests: NearTests::default(),
+            implemented: Vec::new(),
+            declared: Vec::new(),
+        }
     }
 
     /// What stands around `item` of this index.
@@ -278,13 +391,14 @@ impl Index {
         }
     }
 
-    /// The same index with the lines that its code has in a folder now, and the files that differ there, by what `git` answers
-    /// of that folder. What stands there no more is named by nobody and has no line.
+    /// The same index with the lines that its code has at the commit `to`, or in a folder now where that is none, and the files
+    /// that differ there, by what `git` answers of them. What stands there no more is named by nobody and has no line.
     pub fn laid_on(
         mut self,
+        to: Option<&Sha>,
         git: impl FnOnce(&[&str]) -> Result<Done, RunError>,
     ) -> Result<(Index, Vec<String>), RunError> {
-        let diff = git(&Asked::folder_words(&self.commit))?.checked()?;
+        let diff = git(&Asked::words_to(&self.commit, to))?.checked()?;
         let diff = String::from_utf8_lossy(&diff.stdout).into_owned();
         let change = Change::read_all(&diff);
         let files: Vec<&str> = self

@@ -74,6 +74,7 @@ mod by_name;
 pub use by_name::{
     ByName,
     ToldCode,
+    Wanted,
 };
 
 /// The title of the callers that changed too and stand in the change.

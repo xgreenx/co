@@ -409,9 +409,12 @@ impl Asked<'_> {
         Asked::written(self.clone, &ends, runner)
     }
 
-    /// The words that ask git for the same between `commit` and a folder as it stands now, without its submodules.
-    pub(crate) fn folder_words(commit: &Sha) -> Vec<&str> {
-        let mut words = Asked::words(&["--ignore-submodules=all", commit.as_str()]);
+    /// The words that ask git for the same between `commit` and the commit `to`, or a folder as it stands now where that is
+    /// none, without submodules.
+    pub(crate) fn words_to<'w>(commit: &'w Sha, to: Option<&'w Sha>) -> Vec<&'w str> {
+        let ends = ["--ignore-submodules=all", commit.as_str()];
+        let ends: Vec<&str> = ends.into_iter().chain(to.map(Sha::as_str)).collect();
+        let mut words = Asked::words(&ends);
         // Git would else write the index anew, and a commit that runs beside it finds that locked.
         words.splice(0..0, ["-c", "diff.autoRefreshIndex=false"]);
         words
