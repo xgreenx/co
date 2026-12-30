@@ -1,5 +1,4 @@
 //! `co server run` on a machine that has no company.
-#![cfg(target_os = "linux")]
 
 use std::{
     error::Error,

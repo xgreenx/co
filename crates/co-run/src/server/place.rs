@@ -28,6 +28,12 @@ use crate::away::Order;
 
 /// How long the copy of a folder may take.
 const COPIES: Duration = Duration::from_secs(10 * 60);
+/// The word by which `cp` has a copy share the blocks of its original where the disk can.
+const SHARES: &str = if cfg!(target_os = "macos") {
+    "-c"
+} else {
+    "--reflink=auto"
+};
 /// How the name of a folder's notes ends, and the file in them that a run writes as it begins.
 const MADE: &str = ".made";
 const BEGUN: &str = "begun";
@@ -90,7 +96,7 @@ impl Place {
                 }
                 let copies = |from: &Path, to: &Path| {
                     let paths = [from, to].map(|path| path.display().to_string());
-                    let words = ["cp", "-a", "--reflink=auto", "--"].map(str::to_owned);
+                    let words = ["cp", "-a", SHARES, "--"].map(str::to_owned);
                     let command = Command::new(words.into_iter().chain(paths), COPIES);
                     runner.run(&command).and_then(|done| done.checked())
                 };

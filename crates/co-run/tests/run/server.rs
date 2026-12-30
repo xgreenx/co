@@ -1,6 +1,5 @@
 //! A run that the program of another machine does, called as this machine calls it: real git on both sides, and a stand-in for the
 //! program that makes the fence.
-#![cfg(target_os = "linux")]
 
 use std::{
     fs::{

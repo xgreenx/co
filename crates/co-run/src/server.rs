@@ -41,6 +41,7 @@ use std::{
 use co_core::{
     CommandRunner,
     Home,
+    IfThere as _,
     RunError,
     Sha,
     StartsAlone as _,
@@ -192,7 +193,11 @@ impl Server {
         let home =
             Home::of_env().map_err(ServerError::at(Path::new("the home folder")))?;
         let own = Path::new("/proc/self/cgroup");
-        let groups = fs::read_to_string(own).map_err(ServerError::at(own))?;
+        // A system without control groups counts nothing there.
+        let groups = fs::read_to_string(own)
+            .if_there()
+            .map_err(ServerError::at(own))?
+            .unwrap_or_default();
         let group = groups.lines().find_map(|line| line.strip_prefix("0::/"));
         Ok(Server {
             home: home.path().to_owned(),
