@@ -310,7 +310,7 @@ enum Duties {
 
 impl Trial {
     /// What the program of `place` finds of the reviews of the company's open requests, which stops no version: one may
-    /// lack a seat for a reason outside of it. Refused where it never gets to them and the version before does.
+    /// lack a seat for a reason outside of it. Refused where it gets to them in neither of two looks and the version before does.
     fn reviews(&self, place: &Place) -> Result<Reviews, Refusal> {
         let there = self.store.as_ref().filter(|store| store.exists());
         let Some(store) = there else {
@@ -330,9 +330,12 @@ impl Trial {
         let before = self.before.canonicalize().map_err(Refusal::of)?;
         match of(&before)? {
             None => Ok(Reviews::Unreached),
-            Some(_) => Err(Refusal::new(
-                "it did not get to the reviews of the open requests, and the version before does",
-            )),
+            // The other steps ran beside the first look, and maybe not beside that of the version before.
+            Some(_) => of(&place.program)?.map(Reviews::Found).ok_or_else(|| {
+                Refusal::new(
+                    "it did not get to the reviews of the open requests in two looks, and the version before does",
+                )
+            }),
         }
     }
 }

@@ -12,12 +12,16 @@ use co_core::{
     Decision,
     Presence,
     PullRequestRef,
+    Refusal,
     StaffLimits,
 };
 use co_fixtures::{
     github::FakeGitHub,
     movers::none_carried,
-    settings::settings,
+    settings::{
+        configured,
+        settings,
+    },
     tasks::{
         HEAD,
         URL,
@@ -25,7 +29,10 @@ use co_fixtures::{
         pull,
     },
 };
-use co_messages::msg::runs::Sitting as _;
+use co_messages::{
+    envelope::SentTo,
+    msg::runs::Sitting as _,
+};
 use co_store::{
     action::Action,
     roster::{
@@ -223,6 +230,49 @@ fn a_seat_or_a_reason_leaves_nothing_to_tell() {
     assert!(!quiet(&reviewed, &["architect"]), "the two judges disagree");
 }
 
+impl Seats {
+    /// Asks for the verdict at `review`, where the mailroom knows who works on what.
+    fn call(&self, review: &str) -> Result<SentTo, Refusal> {
+        let free = self.takes().open();
+        let set = self.duty.settings.now();
+        let runners = self.duty.staff.runs(free.as_deref(), &set).unwrap();
+        self.desk.knows(runners);
+        self.sends(review, "Please review it.", judge())
+    }
+
+    /// Whether a seat of the request is open to `role`.
+    fn open_to(&self, role: &str) -> bool {
+        let followed = self.duty.board.seats(&pull(URL)).unwrap();
+        let mut roles = followed.seats.into_iter().flat_map(|seat| seat.group);
+        roles.any(|one| one == role)
+    }
+}
+
+/// Breaks: take the author's own approve for the verdict of its role, and the lead's ask waits where no seat opens; or open a
+/// second seat for who judged this very commit.
+#[test]
+fn the_leads_call_opens_the_seat_of_the_authors_own_role() {
+    let mut seats = Seats::of(READY);
+    let mut config = seats.duty.settings.now().config.clone();
+    config.routing.always = vec![vec!["team-lead".to_owned()]];
+    seats.duty.settings = configured(config, StaffLimits::default());
+    seats.verdict(AUTHOR, "developer", Decision::Approve);
+    seats.turn();
+    assert!(!seats.open_to("developer"), "no rule asks for one");
+    let judged = Judged::default();
+    judged.lacks(HEAD, &["developer"]);
+    for at in ["10:05:00", "10:25:00"] {
+        seats.told_of(&judged, at);
+    }
+    seats.call(&format!("{URL}#developer")).unwrap();
+    seats.turn();
+    assert!(seats.open_to("developer"));
+
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.turn();
+    assert!(!seats.open_to("developer"), "it judged this commit");
+}
+
 /// A request that nobody was called for, with a verdict of the role that it lacks at an older commit. Breaks, each in turn:
 /// refuse the call that the lead is told of; open no seat for it; close the seat again once the lead's ask is over; or let
 /// one that lacks nothing be called for.
@@ -256,19 +306,9 @@ fn the_leads_call_opens_the_seat_that_nobody_was_called_for() {
     seats.github(Told { sha: NEXT, ..READY });
     seats.turn();
     let role = format!("{URL}#security-auditor");
-    let call = |seats: &Seats| {
-        let free = seats.takes().open();
-        let set = seats.duty.settings.now();
-        let runners = seats.duty.staff.runs(free.as_deref(), &set).unwrap();
-        seats.desk.knows(runners);
-        seats.sends(&role, "Please review it.", judge())
-    };
-    let roles = |seats: &Seats| {
-        let followed = seats.duty.board.seats(&pull(URL)).unwrap();
-        let roles = followed.seats.into_iter().flat_map(|seat| seat.group);
-        roles.collect::<Vec<_>>()
-    };
-    let refused = call(&seats).expect_err("nobody was asked to call for it");
+    let refused = seats
+        .call(&role)
+        .expect_err("nobody was asked to call for it");
     assert!(refused.to_string().contains("nobody reads"), "{refused}");
 
     let judged = Judged::default();
@@ -281,10 +321,10 @@ fn the_leads_call_opens_the_seat_that_nobody_was_called_for() {
         )),
         "{told:?}"
     );
-    call(&seats).unwrap();
+    seats.call(&role).unwrap();
     for at in ["10:26:00", "10:50:00"] {
         seats.turn();
-        assert!(roles(&seats).contains(&"security-auditor".to_owned()));
+        assert!(seats.open_to("security-auditor"));
         assert_eq!(seats.told_of(&judged, at), []);
     }
     seats.take(AUDITOR, Some(URL)).unwrap();

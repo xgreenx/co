@@ -1323,9 +1323,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                     vacant.push(seat(group));
                 }
             }
-            // Who judged this very commit may be asked again, and needs no seat for that.
+            // Who reviewed this very commit may be asked again, and needs no seat for that.
             let judged_here = |role: &RoleKey| {
-                let mut verdicts = thread.iter().filter_map(|entry| entry.counted());
+                let mut verdicts = thread.iter().filter_map(|entry| entry.review());
                 verdicts
                     .any(|one| one.role == *role && one.sha.as_ref() == Some(&live.sha))
             };
