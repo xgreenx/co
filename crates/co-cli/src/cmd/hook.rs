@@ -3,9 +3,8 @@
 //! once under the owner's hold or a person's stop. Its block carries the unread messages' text. A notice or an offer
 //! waits for the next wake on its own. A member whom `next_piece` in `routing.toml` names reads there which piece of work
 //! it starts next, and the turn goes on with it. Before that it hears, once, of a row it took that no request, run or
-//! wait moves on. `hook prompt` adds the
-//! member's unread messages beside its next prompt, and `hook post` to its next tool result. `hook failed` says when a
-//! failed command's output lost its end.
+//! wait moves on. `hook prompt` adds the member's unread messages beside its next prompt, `hook post` to its next tool
+//! result, and `hook failed` to that of a call that failed, where it also says when a command's output lost its end.
 //! A call with `--last` that went through ends the turn there: `hook post` asks what `hook stop` would.
 //! `hook compact` puts a compaction off until the conversation has the size of its member's role.
 //! `hook write` refuses a write into Claude Code's own memory folders.

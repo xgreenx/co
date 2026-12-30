@@ -520,7 +520,7 @@ impl Cursor {
     /// Says that no cursor stands at `path`: the next call asks again.
     fn unsaved(path: &Path, error: &io::Error) {
         let path = path.display();
-        writeln!(io::stderr(), "co hook post: the cursor {path}: {error}").ok();
+        writeln!(io::stderr(), "co hook: the cursor {path}: {error}").ok();
     }
 }
 
@@ -891,16 +891,13 @@ impl HookAdditions<'_> {
         };
         let section = ask()
             .inspect_err(|why| {
-                tracing::warn!(%why, "co hook post: how the requests stand is not told");
+                tracing::warn!(%why, "co hook: how the requests stand is not told");
             })
             .ok()?;
         room.take(GAP);
         let Fitted { text, left_out } = section.fitted(room);
         if left_out > 0 {
-            tracing::warn!(
-                left_out,
-                "co hook post: how some requests stand does not fit"
-            );
+            tracing::warn!(left_out, "co hook: how some requests stand does not fit");
         }
         (!text.is_empty()).then(|| text.trim_end().to_owned())
     }
