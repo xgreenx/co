@@ -2,7 +2,10 @@
 //! the sender finds it in `co next`.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
 };
 
@@ -18,7 +21,10 @@ use co_core::{
     },
     daemon::Route,
 };
-use co_store::called::called;
+use co_store::{
+    action::Action,
+    called::called,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -31,8 +37,14 @@ use crate::{
     },
     envelope::MessageId,
     messages::{
+        WatcherNotice,
         mailroom::Mailroom,
-        record::Record,
+        record::{
+            Read,
+            Record,
+            Sent,
+            Wake,
+        },
         taken::Taken,
     },
     msg::{
@@ -70,13 +82,16 @@ impl Route for TakenRoute {
 
 impl Answer<TakenRoute> for Sending {
     /// Marks the message, and ends it where it is an open ask of the caller's. Refused are a message that did not reach
-    /// the caller, the owner's word, whose sender reads answers alone, and a merge line, which its merge answers.
+    /// the caller, one at an action that somebody else works on now, the owner's word, whose sender reads answers alone, and a merge line, which its merge answers.
     fn answer(&self, asking: &Asking, id: MessageId) -> Result<Marked, Refusal> {
         let member = asking.member.as_str();
         let sent = self
             .room
             .message(id)?
-            .filter(|sent| sent.reaches(member))
+            .filter(|sent| {
+                sent.reaches(member)
+                    || self.room.read(|mailroom| mailroom.has(member, id))
+            })
             .ok_or_else(|| Refusal::new(format!("{id} is no message to you")))?;
         if sent.word().is_some() {
             return Err(Refusal::new(format!(
@@ -150,6 +165,98 @@ impl Mailroom {
 }
 
 impl WatcherSends {
+    /// Who asked what each of `answers` answers, by the answer's id, as they stand on the staff now.
+    pub fn askers<'a>(
+        &self,
+        answers: impl IntoIterator<Item = &'a Sent>,
+    ) -> Result<BTreeMap<MessageId, String>, NoticeError> {
+        let directory = self.staff.reach()?.directory;
+        let mut askers = BTreeMap::new();
+        for answer in answers {
+            let asked = answer.reply.filter(|_| answer.answer);
+            let asked = asked.map(|id| self.room.message(id)).transpose()?;
+            if let Some(asked) = asked.flatten() {
+                let asker = directory.heir(&asked.sender).to_owned();
+                askers.insert(answer.id, asker);
+            }
+        }
+        Ok(askers)
+    }
+
+    /// Ends what waits at each action of `over`, which nobody works on: of an ask its sender hears that nobody answered it, of
+    /// an answer the one who asked where to read it, and of any other message its sender that nobody read it.
+    pub fn end_at(&self, over: &BTreeSet<Action>) -> Result<(), NoticeError> {
+        let at: At = self.clock.now().into();
+        let waiting = |mailroom: &Mailroom| -> Vec<(Action, Sent)> {
+            let unrun = mailroom.unrun().into_iter();
+            let ended = unrun.filter(|(action, _)| over.contains(action));
+            ended.map(|(action, sent)| (action, sent.clone())).collect()
+        };
+        let waits = self.room.read(waiting);
+        if waits.is_empty() {
+            return Ok(());
+        }
+        let askers = self.askers(waits.iter().map(|(_, sent)| sent))?;
+        let records = |mailroom: &Mailroom| -> Vec<Record> {
+            let (mut ended, mut told) = (Vec::new(), Vec::new());
+            let unrun = mailroom.unrun().into_iter();
+            let still: BTreeSet<MessageId> = unrun.map(|(_, sent)| sent.id).collect();
+            for (action, sent) in
+                waits.iter().filter(|(_, sent)| still.contains(&sent.id))
+            {
+                let id = sent.id;
+                let is_ask = mailroom.is_open(id);
+                let (to, what) = match (askers.get(&id), is_ask) {
+                    (_, true) => (
+                        &sent.sender,
+                        format!(
+                            "nobody answered {id} there. Do you still need it? Then ask a member by name."
+                        ),
+                    ),
+                    (Some(asker), false) => (
+                        asker,
+                        format!(
+                            "nobody read {id} there, which answers what you asked: `co msg show {id}`."
+                        ),
+                    ),
+                    (None, false) => (
+                        &sent.sender,
+                        format!(
+                            "nobody read {id} there. Does it still count? Then send it to a member by name."
+                        ),
+                    ),
+                };
+                if to != WATCHER {
+                    let text = format!("{action} is over, and {what}");
+                    told.push(WatcherNotice::to_member(to, text, at, Wake::Now));
+                }
+                ended.push(match is_ask {
+                    true => Record::Taken(Taken {
+                        id,
+                        by: WATCHER.to_owned(),
+                        to: sent.sender.clone(),
+                        at,
+                        acts: Vec::new(),
+                        missed: Vec::new(),
+                    }),
+                    false => Record::Read(Read {
+                        id,
+                        reader: WATCHER.to_owned(),
+                        at,
+                    }),
+                });
+            }
+            ended.extend(mailroom.numbered(told.into_iter()));
+            ended
+        };
+        self.room
+            .append(
+                |mailroom| Ok::<_, NoticeError>((records(mailroom), ())),
+                |_, ()| (),
+            )
+            .map_err(|e| e.or(NoticeError::from))
+    }
+
     /// Takes back each open ask of the watcher's that says `text`: a [`Taken`] by the watcher itself, which no answer
     /// is owed to any more.
     pub fn take_back(&self, text: &str) -> Result<(), NoticeError> {

@@ -628,6 +628,7 @@ fn a_complete_line_waits_the_time_its_company_gives_a_hold() {
                 offer: false,
                 wake: None,
                 about: None,
+                from: None,
                 teller: None,
             }));
         }

@@ -50,6 +50,14 @@ impl Traffic {
         }
     }
 
+    /// Notes that `id`, sent to an action, reached `member`.
+    pub(crate) fn reached_by(&mut self, member: &str, id: MessageId) {
+        let ids = self.received.entry(member.to_owned()).or_default();
+        if !ids.holds(id) {
+            ids.put(id, ());
+        }
+    }
+
     /// The messages `member` sent at `since` or later, in the order logged.
     pub fn sent_since(&self, member: &str, since: At) -> Vec<MessageId> {
         let since = Timestamp::from(since);

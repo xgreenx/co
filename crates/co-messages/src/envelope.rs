@@ -32,6 +32,7 @@ use co_core::{
 };
 use co_session::session::SessionId;
 use co_store::{
+    action::Action,
     order::Subtask,
     publish::Stall,
     roster::Directory,
@@ -237,7 +238,8 @@ pub struct Received {
 static NAMED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 impl Received {
-    /// `sent` as a session receives it, each recipient named by `directory`; the owner, whom an answer goes to, is none.
+    /// `sent` as a session receives it, each recipient named by `directory`; the owner, whom an answer goes to, is none, and
+    /// neither is an action.
     /// A recipient that is no session, and whose name nobody on the staff has, is left out of `to` and the labels, with a
     /// warning told once in a process.
     pub fn of(sent: &Sent, directory: &Directory) -> Result<Received, SenderError> {
@@ -245,7 +247,7 @@ impl Received {
         let (to, labels) = sent
             .to
             .iter()
-            .filter(|member| member.parse::<WordId>().is_err())
+            .filter(|to| to.parse::<WordId>().is_err() && !Action::is_named(to))
             .filter_map(|member| {
                 let Some(session) = directory.recipient(member) else {
                     let mut named = NAMED.lock().whole();
@@ -309,7 +311,7 @@ impl Received {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Outgoing {
-    /// A name, a role or a session.
+    /// A name, a role, a session or an action.
     pub address: String,
     /// What it says.
     pub text: String,
@@ -385,6 +387,9 @@ pub struct SentTo {
     pub id: MessageId,
     /// Who it went to.
     pub to: Vec<Recipient>,
+    /// The action it waits at, where it went to one: `to` holds who works on it now, and nobody where nobody does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<Action>,
     /// The messages its text cites by id that its sender or one it went to cannot open: sent neither by nor to that
     /// member, or none at all. The sender alone reads it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -406,6 +411,9 @@ pub struct SentTo {
 impl SentTo {
     /// Who got it, with its id.
     pub fn receipt(&self) -> String {
+        if let (Some(action), []) = (&self.action, self.to.as_slice()) {
+            return format!("{action} with {}", self.id);
+        }
         let names: Vec<&str> = self.to.iter().map(|to| to.name.as_str()).collect();
         format!("{} with {}", names.join(", "), self.id)
     }
@@ -657,6 +665,9 @@ pub struct Posted {
     /// The decisions log and how much of it the answer read; none while there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decisions: Option<LogEnd>,
+    /// The staff log and how much of it there was: it says which chat runs which action. None where there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff: Option<LogEnd>,
 }
 
 /// How many records the daemon's mailroom has appended: it rises on every append, a read mark and a delivery too, so

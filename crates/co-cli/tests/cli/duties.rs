@@ -71,6 +71,7 @@ fn sent(sender: &str, text: String) -> Record {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     })
 }

@@ -23,6 +23,7 @@ pub mod reads;
 pub mod requests;
 pub mod resolve;
 pub mod run_order;
+pub mod runs;
 pub mod self_merge;
 pub mod shown;
 pub mod stamps;
