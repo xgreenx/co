@@ -97,6 +97,11 @@ impl Printed {
         }
     }
 
+    /// The most of a command's output that the session shows whole.
+    pub fn shown(self) -> usize {
+        self.shown
+    }
+
     /// Whether a session whose settings give `limit` as Claude Code's `bashOutputMaxChars` shows less than this.
     pub fn is_past(self, limit: Option<usize>) -> bool {
         self.shown > limit.unwrap_or(Printed::LEAST).min(Printed::MOST)
