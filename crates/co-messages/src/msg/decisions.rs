@@ -168,6 +168,8 @@ struct Look {
     /// Whether a line tells it of all that runs there.
     is_marked: bool,
     shown: DecisionsShown,
+    /// All that its chat runs, each of which the line is recorded for.
+    runs: Vec<Action>,
     /// Its open rows that a stop of the owner's holds, whose decisions wait.
     stopped: OwnRows,
     plans: Plans,
@@ -268,7 +270,6 @@ impl StoreDecisions {
             (last, runs, marked)
         });
         let wide = least.or_else(|| last.as_ref()?.wide);
-        let mut runs = runs.into_iter();
         let (mut rows, plans) = self.rows(member)?;
         let stopped = match &roster.hold {
             Some(hold) => {
@@ -281,8 +282,7 @@ impl StoreDecisions {
             up_to: ledger.lines(),
             rows,
             wide: Some(ledger.lines()),
-            action: runs.next(),
-            beside: runs.collect(),
+            action: None,
             at: At::exact(now),
         };
         Ok(Look {
@@ -292,6 +292,7 @@ impl StoreDecisions {
             wide,
             is_marked,
             shown,
+            runs,
             stopped,
             plans,
         })
@@ -309,16 +310,7 @@ impl StoreDecisions {
         let running = roster.running.get(session);
         let known = running.map(|one| roster.known_to(session, &one.conversation));
         let known = known.unwrap_or_default();
-        let mark = |action: &Action| {
-            mailroom.wide_shown_at(action, |shown_to| {
-                // What another member was shown lies in their own conversation of it, where they still have one.
-                let has_own = || {
-                    let mut all = roster.holding(action).into_iter();
-                    all.any(|one| one.session == shown_to)
-                };
-                shown_to == session || known.contains(action) && !has_own()
-            })
-        };
+        let mark = |action: &Action| mailroom.wide_shown_at(session, action);
         let marks: Vec<_> = runs.iter().map(mark).collect();
         let is_marked = marks.iter().all(Option::is_some);
         let ended = known
@@ -394,12 +386,13 @@ impl StoreDecisions {
         Ok(look.ledger.unheard(&work, heard, &self.moment(look, now)))
     }
 
-    /// Logs `shown`, and with it a notice of each of `texts`, unless another look recorded one since `last` or the member's chat
-    /// went on to something else since; whether it did. The notice lies at the first that chat runs, so that conversation holds it, and
-    /// with the member while it runs nothing.
+    /// Logs `shown` for each of `runs`, which its chat runs, and with it a notice of each of `texts`, unless another look recorded
+    /// one since `last` or the member's chat went on to something else since; whether it did. The notice lies at the first of
+    /// `runs`, so that conversation holds it, and with the member while it runs nothing.
     fn record(
         &self,
         shown: DecisionsShown,
+        runs: &[Action],
         last: Option<&DecisionsShown>,
         texts: Vec<String>,
     ) -> Result<bool, Refusal> {
@@ -407,7 +400,7 @@ impl StoreDecisions {
             .append(
                 |mailroom| {
                     if mailroom.decisions_shown(&shown.member) != last
-                        || !mailroom.run_by(&shown.member).eq(shown.runs())
+                        || !mailroom.run_by(&shown.member).eq(runs)
                     {
                         return Ok::<_, Refusal>((Vec::new(), false));
                     }
@@ -418,14 +411,22 @@ impl StoreDecisions {
                             shown.at,
                             Wake::Ride,
                         );
-                        match &shown.action {
+                        match runs.first() {
                             Some(action) => notice.at_piece(action),
                             None => notice,
                         }
                     };
                     let mut records: Vec<Record> =
                         mailroom.numbered(texts.into_iter().map(notice));
-                    records.push(Record::DecisionsShown(shown));
+                    let of_run = |action: &Action| DecisionsShown {
+                        action: Some(action.clone()),
+                        ..shown.clone()
+                    };
+                    let lines: Vec<DecisionsShown> = match runs {
+                        [] => vec![shown],
+                        runs => runs.iter().map(of_run).collect(),
+                    };
+                    records.extend(lines.into_iter().map(Record::DecisionsShown));
                     Ok((records, true))
                 },
                 |_, recorded| recorded,
@@ -471,12 +472,12 @@ impl Decisions for StoreDecisions {
             look.is_marked && last.is_some_and(|last| last.rows == look.shown.rows);
         let news = !texts.is_empty() || !kept;
         // Where another look came first, which may have read less, the next post looks again.
-        let runs = look.shown.runs().cloned().collect();
-        let told = !news || self.record(look.shown, look.last.as_ref(), texts)?;
+        let told =
+            !news || self.record(look.shown, &look.runs, look.last.as_ref(), texts)?;
         if let Some(journal) = journal.filter(|_| told) {
             let looked = Looked {
                 journal,
-                runs,
+                runs: look.runs,
                 log: look.log.clone(),
             };
             self.looked.lock().whole().insert(member.clone(), looked);
@@ -510,7 +511,7 @@ impl Decisions for StoreDecisions {
             (decided, None) => decided,
         };
         if text.is_some() && all_told {
-            self.record(look.shown, look.last.as_ref(), Vec::new())?;
+            self.record(look.shown, &look.runs, look.last.as_ref(), Vec::new())?;
         }
         Ok(text)
     }

@@ -26,12 +26,10 @@ pub struct DecisionsShown {
     /// ever did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wide: Option<u64>,
-    /// The action that its chat ran, whose conversation holds what it was shown; none while it ran none.
+    /// The action that its chat ran, whose conversation holds what it was shown; none while it ran none. Of several there is a
+    /// line each.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<Action>,
-    /// What its chat ran beside that, in the same conversation.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub beside: Vec<Action>,
     /// When.
     pub at: At,
 }
@@ -43,11 +41,6 @@ impl DecisionsShown {
             up_to: self.up_to,
             rows: &self.rows,
         }
-    }
-
-    /// All that its chat ran.
-    pub fn runs(&self) -> impl Iterator<Item = &Action> {
-        self.action.iter().chain(&self.beside)
     }
 }
 
@@ -90,11 +83,9 @@ impl ShownTo {
                 wide: HashMap::new(),
             });
         marks.last = shown.clone();
-        if let Some(up_to) = shown.wide {
+        if let (Some(action), Some(up_to)) = (&shown.action, shown.wide) {
             let line = self.lines;
-            let places = shown.runs().map(Action::place);
-            let mark = WideMark { line, up_to };
-            marks.wide.extend(places.map(|place| (place, mark)));
+            marks.wide.insert(action.place(), WideMark { line, up_to });
         }
     }
 
@@ -103,18 +94,21 @@ impl ShownTo {
         self.members.get(member).map(|marks| &marks.last)
     }
 
-    /// How far the conversation of `action` holds those wider than for one task, by the newest line of a member that `is_there`
-    /// says was shown them in it; none where no line tells it.
-    pub(crate) fn wide_at(
-        &self,
-        action: &Action,
-        is_there: impl Fn(&str) -> bool,
-    ) -> Option<WideMark> {
+    /// How far the conversation of `action` holds those wider than for one task, for `member` who goes on in it: as they were
+    /// shown them there, else as another member was, but no further than `member` heard anywhere, for it may be another
+    /// conversation. None where no line tells it.
+    pub(crate) fn wide_at(&self, member: &str, action: &Action) -> Option<WideMark> {
         let place = action.place();
-        let marks = self.members.iter().filter_map(|(member, marks)| {
-            let mark = marks.wide.get(&place)?;
-            is_there(member).then_some(*mark)
-        });
-        marks.max_by_key(|mark| mark.line)
+        let at = |marks: &Marks| marks.wide.get(&place).copied();
+        let own = self.members.get(member);
+        own.and_then(at).or_else(|| {
+            let others = self.members.values().filter_map(at);
+            let newest = others.max_by_key(|mark| mark.line)?;
+            let heard = own.and_then(|marks| marks.last.wide);
+            Some(WideMark {
+                up_to: heard.map_or(newest.up_to, |heard| heard.min(newest.up_to)),
+                ..newest
+            })
+        })
     }
 }

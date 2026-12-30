@@ -585,33 +585,41 @@ fn a_conversation_of_several_rows_is_told_all_that_it_lacks() -> Outcome {
 }
 
 /// Breaks: go by what the member heard last, and a conversation that it takes over from another never has what came since that
-/// one's last look; or take the mark of a row for that of any conversation which knows it, and one of the member's own misses
-/// what the other member heard in theirs.
+/// one's last look; or take another member's mark of a row as it is, and one that begins the row anew never has what the other
+/// heard in theirs.
 #[test]
-fn a_conversation_is_told_by_its_own_mark_whoever_goes_on_in_it() -> Outcome {
-    for takes_over in [true, false] {
+fn a_member_who_takes_a_row_over_is_told_all_that_its_conversation_lacks() -> Outcome {
+    // Who hears it first, the conversation in which the peer goes on with the developer's row, and whether that one's chat has
+    // gone on to another row.
+    for (key, row, conversation, given, leaves) in [
+        ("peer", "B", "of-developer", &[][..], false),
+        ("developer", "A", "of-peer-anew", &["A"], false),
+        ("developer", "A", "of-peer-anew", &["A"], true),
+    ] {
         let company = Company::open()?;
         for key in ["developer", "peer"] {
             company.begins(key, "developer")?;
         }
         let daemon = company.daemon()?;
+        let works = |key: &str, row: &str| {
+            daemon.works(&format!("local_{key}"), &[&company.work_on(row)])
+        };
         for (key, row) in [("developer", "A"), ("peer", "B")] {
             company.goes_on(key, &format!("of-{key}"), &[row])?;
-            daemon.works(&format!("local_{key}"), &[&company.work_on(row)])?;
+            works(key, row)?;
             assert_eq!(daemon.new_for(key)?, [""; 0]);
         }
         let standing = Reach::of(Level::Company, Ends::Replaced)?;
         company.decide_for("all is plain", standing, None)?;
-        // Who hears it first, and the conversation in which the peer goes on with the developer's row.
-        let (key, row, conversation, given) = match takes_over {
-            true => ("peer", "B", "of-developer", &[][..]),
-            false => ("developer", "A", "of-peer-too", &["A"][..]),
-        };
-        daemon.works(&format!("local_{key}"), &[&company.work_on(row)])?;
+        works(key, row)?;
         assert_eq!(daemon.new_for(key)?, ["all is plain"], "{key}");
+        if leaves {
+            company.goes_on("developer", "of-developer", &["C"])?;
+        }
         company.goes_on("peer", conversation, given)?;
-        daemon.works("local_peer", &[&company.work_on("A")])?;
-        assert_eq!(daemon.new_for("peer")?, ["all is plain"], "{conversation}");
+        works("peer", "A")?;
+        let told = daemon.new_for("peer")?;
+        assert_eq!(told, ["all is plain"], "{conversation}, {leaves}");
         assert_eq!(daemon.new_for("peer")?, [""; 0], "once");
     }
     Ok(())

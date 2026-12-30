@@ -764,14 +764,14 @@ impl Mailroom {
         self.index.decisions_shown.last(member)
     }
 
-    /// How far the conversation of `action` holds the owner's decisions wider than for one task, as the members were shown them
-    /// that `is_there` says were in it; none where nothing was shown there.
+    /// How far the conversation of `action` holds the owner's decisions wider than for one task, for `member` who goes on in it;
+    /// none where nothing was shown there.
     pub(crate) fn wide_shown_at(
         &self,
+        member: &str,
         action: &Action,
-        is_there: impl Fn(&str) -> bool,
     ) -> Option<WideMark> {
-        self.index.decisions_shown.wide_at(action, is_there)
+        self.index.decisions_shown.wide_at(member, action)
     }
 
     /// Each need an ask is parked until, once each: one that a plan's row can name too.
