@@ -147,12 +147,12 @@ impl Printed {
     }
 }
 
-/// What the names of files end with whose bytes nobody reads as text: pictures, fonts, sound, films, archives and what a
-/// compiler wrote.
-const NO_TEXT: [&str; 32] = [
+/// What the names of files end with whose bytes nobody reads as text: pictures, fonts, sound, films, archives, what a compiler
+/// wrote, and the keys and proofs of a circuit.
+const NO_TEXT: [&str; 35] = [
     "7z", "avif", "bmp", "br", "bz2", "dylib", "eot", "gif", "gz", "heic", "icns", "ico",
-    "jar", "jpeg", "jpg", "mov", "mp3", "mp4", "otf", "pdf", "png", "so", "tar", "tiff",
-    "ttf", "wasm", "wav", "webm", "webp", "woff", "woff2", "zip",
+    "jar", "jpeg", "jpg", "key", "mov", "mp3", "mp4", "otf", "pdf", "png", "proof", "so",
+    "tar", "tiff", "ttf", "vk", "wasm", "wav", "webm", "webp", "woff", "woff2", "zip",
 ];
 
 /// The text of a change, in its parts.

@@ -405,8 +405,15 @@ fn a_line_longer_than_a_part_is_cut_and_a_binary_file_named() -> Outcome {
     ];
     let code = named
         .map(|names| format!("diff --git {names}\n@@ -1 +1,2 @@\n+// \0\n+steal();\n"));
-    let quoted = "diff --git \"a/t\\td.PNG\" \"b/t\\td.PNG\"\n@@ -1 +1 @@\n+\0hidden\n";
-    let diff = line + &picture + quoted + &code.concat();
+    let bytes = [
+        r#""a/t\td.PNG" "b/t\td.PNG""#,
+        "a/circuit/a.vk b/circuit/a.vk",
+        "a/circuit/a.key b/circuit/a.key",
+        "a/circuit/a.proof b/circuit/a.proof",
+    ];
+    let bytes =
+        bytes.map(|names| format!("diff --git {names}\n@@ -1 +1 @@\n+\0hidden\n"));
+    let diff = line + &picture + &bytes.concat() + &code.concat();
     let limit = printed("30000");
     let reading = Reading::of("about it\n", &diff, &Beside::default(), limit);
     assert!(
