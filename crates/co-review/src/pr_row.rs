@@ -403,6 +403,19 @@ impl Company<'_> {
         })
     }
 
+    /// Refused for a member who may not name the decision of `pr`, which `task` links: neither linked it nor leads work there.
+    pub fn names_decision(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+    ) -> Result<(), CompanyError> {
+        let member = task.member_id(&self.session.id);
+        if task.prs.get(pr).is_none_or(|by| by != member) {
+            self.member(task, &[TEAM_LEAD, MANAGER])?;
+        }
+        Ok(())
+    }
+
     /// Records that `pr` is to merge by the owner's decision `id`, as whoever linked it, a team lead or a manager names it:
     /// whether that is new. Refused where the merge would refuse the decision ([`Company::yes_to`]).
     pub fn decides(
@@ -415,10 +428,7 @@ impl Company<'_> {
         self.yes_to(id, pr, None)?;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
-            let member = task.member_id(&self.session.id);
-            if task.prs.get(pr).is_none_or(|by| by != member) {
-                self.member(&task, &[TEAM_LEAD, MANAGER])?;
-            }
+            self.names_decision(&task, pr)?;
             let new = task.request(pr).and_then(LinkedRequest::decision) != Some(id);
             if new {
                 let decided = PrDecided {

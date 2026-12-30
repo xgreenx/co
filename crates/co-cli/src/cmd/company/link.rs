@@ -291,9 +291,10 @@ impl Command for LinkArgs {
             && co.links(&id, &url)?
         {
             if named {
-                decided(co, &mut post)?;
+                co.names_decision(&co.store.load(id.as_str())?, &url)?;
             }
             co.say_look(&id, &url, &row, words)?;
+            decided(co, &mut post)?;
             post.out.print(co.asks_looks(&id, &url)?)?;
             return Ok(ExitCode::SUCCESS);
         }
@@ -307,17 +308,17 @@ impl Command for LinkArgs {
             place.in_chat_of((&id, rows.iter().map(OpenRow::id)), Some(url.name()))?;
         }
         let linking = co.may_link(id.as_str(), &url)?;
-        // Nothing is written before the rows are found and their chat is asked for.
-        if named {
-            decided(co, &mut post)?;
-        }
         if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {
+            if decision.is_some() {
+                co.names_decision(&co.store.load(id.as_str())?, &url)?;
+            }
             post.out
                 .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
             match &mended {
                 Some(mended) => post.mends(co, &id, &url, mended)?,
                 None => post.rows_of(co, &id, &url, rows)?,
             }
+            decided(co, &mut post)?;
             if answers.is_some() || co.asks_authors()? {
                 let pr = github.pull_request(Some(&url.to_string()), None, &cwd)?;
                 asks.ask(&mut post, co, &pr)?;
@@ -358,9 +359,8 @@ impl Command for LinkArgs {
             Some(mended) => post.mends(co, &id, &url, mended)?,
             None => post.rows_of(co, &id, &url, rows)?,
         }
-        if !named {
-            decided(co, &mut post)?;
-        }
+        // By now the caller is who linked it, who may name its decision.
+        decided(co, &mut post)?;
         let author = co.session.id.clone();
         post.last_row(co, &id, &author);
         if let Linking::Corrects(before) = linking {

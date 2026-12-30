@@ -1259,12 +1259,6 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
     assert_eq!(lead.out, format!("{NEW} is to merge by P-0002.\n"));
     assert_eq!(named(), Some("P-0002".parse()?));
 
-    let look = ["--look", "the door", "--shows", "it opens"];
-    let words = ["pr", "link", &case.task, NEW, "--decision", "P-0001"];
-    let both = case.co("developer", &[&words[..], &look].concat(), &checkout.path());
-    assert!(both.out.contains("is to merge by P-0001"), "{}", both.out);
-    assert_eq!(named(), Some("P-0001".parse()?));
-
     let words = ["pr", "link", &case.task, NEW, "--decision", "P-0002"];
     let row = [&words[..], &["--row", "Nowhere"]].concat();
     let row = case.co("developer", &row, &checkout.path());
@@ -1272,9 +1266,54 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
     assert!(row.err.contains("Nowhere"), "{}", row.err);
     assert_eq!(
         named(),
-        Some("P-0001".parse()?),
+        Some("P-0002".parse()?),
         "nothing is written before"
     );
+    Ok(())
+}
+
+/// Breaks: write the decision before the look, and a look that is refused leaves it; or write the look before it is asked who
+/// may name the decision, and a refused decision leaves the look.
+#[test]
+fn a_look_and_a_decision_are_recorded_together_or_not_at_all()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n\
+                | Bell: one tone | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    let row = PrRow {
+        url: pull(NEW).into(),
+        row: "Lock".to_owned(),
+        beside: vec!["Bell".to_owned()],
+    };
+    for body in [takes("Lock"), takes("Bell"), linked(NEW), row.into()] {
+        case.folder.append(&case.task, &member, body, None)?;
+    }
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    case.folder.root().decided_for(vec![("P-0001", company)])?;
+    let checkout = Checkout::on(BRANCH);
+    let link = |key: &str, more: &[&str]| {
+        let look = ["--look", "the door", "--shows", "it opens"];
+        let words = ["pr", "link", &case.task, NEW, "--decision", "P-0001"];
+        case.co(key, &[&words[..], &look, more].concat(), &checkout.path())
+    };
+    let kept = || {
+        let task = case.task();
+        let decision = task.request(&pull(NEW)).and_then(LinkedRequest::decision);
+        (decision, task.looks.len())
+    };
+
+    for (key, more) in [("developer", &[][..]), ("peer", &["--row", "Lock"])] {
+        let refused = link(key, more);
+        assert_eq!(refused.code, Some(1), "{key}: {}", refused.out);
+        assert_eq!(kept(), (None, 0), "{key}: {}", refused.err);
+    }
+    let both = link("developer", &["--row", "Lock"]);
+    assert_eq!(both.code, Some(0), "{}", both.err);
+    assert_eq!(kept(), (Some("P-0001".parse()?), 1));
     Ok(())
 }
 
@@ -1479,18 +1518,21 @@ fn a_member_linking_its_own_pr_again_is_told_it_is_linked() {
 }
 
 /// A PR's author links it on the task that names another member as its author: co says whose verdicts no longer count,
-/// and tells that member who is the author now. Break: say it to the caller alone, and a member replaced by mistake
-/// reviews its own change.
+/// and tells that member who is the author now. Breaks: say it to the caller alone, and a member replaced by mistake
+/// reviews its own change; or ask who may name the decision before the link, and the real author is refused.
 #[test]
 fn a_pr_taken_from_a_member_is_told_to_both() {
     let case = Case::new();
+    let company = Reach::of(Level::Company, Ends::Replaced).expect("a reach");
+    let decided = case.folder.root().decided_for(vec![("P-0001", company)]);
+    decided.expect("a decision");
     case.linked(NEW);
     let checkout = Checkout::on(BRANCH);
     let head = checkout.commit("a.txt", "one\n");
     case.gh(&head, &"b".repeat(40));
     let ran = case.co(
         "architect",
-        &["pr", "link", &case.task, NEW],
+        &["pr", "link", &case.task, NEW, "--decision", "P-0001"],
         &checkout.path(),
     );
     let told = format!(
@@ -1504,6 +1546,11 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
         case.task().prs.get(&pull(NEW)).map(String::as_str),
         Some("local_architect")
     );
+    let named = case
+        .task()
+        .request(&pull(NEW))
+        .and_then(LinkedRequest::decision);
+    assert_eq!(named, "P-0001".parse().ok(), "its real author names it");
     let sent = case.sent.lock().expect("the messages");
     let sent: Vec<(&str, Kind, &str)> = sent
         .iter()
