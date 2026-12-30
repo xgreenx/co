@@ -243,7 +243,10 @@ where
             // The staff is free again before the judge reads: only what it judges is taken out here.
             let of = self.kept.read(|index, _| {
                 let of = chats.into_iter().filter_map(|(session, chat)| {
-                    let task = index.tasks().find(|task| chat.action.act.is_of(task))?;
+                    let holding =
+                        index.tasks().filter(|task| chat.action.act.is_of(task));
+                    // A closed task may have linked the request before an open one did.
+                    let task = holding.max_by_key(|task| task.open())?;
                     let of = (task.id.clone(), task.title.clone(), task.repos());
                     Some((session, chat, of))
                 });
