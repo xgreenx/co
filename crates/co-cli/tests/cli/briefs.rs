@@ -74,6 +74,7 @@ struct Added {
     additional_context: String,
 }
 
+const CONVERSATION: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000001";
 const HEAD: &str = "1111111111111111111111111111111111111111";
 
 /// The link of a request.
@@ -137,7 +138,7 @@ fn added_in(
     });
 
     let input = format!(
-        r#"{{"session_id":"5f1c-a7","hook_event_name":"UserPromptSubmit","prompt":"{prompt}"}}"#
+        r#"{{"session_id":"{CONVERSATION}","hook_event_name":"UserPromptSubmit","prompt":"{prompt}"}}"#
     );
     let mut hook = Command::new(env!("CARGO_BIN_EXE_co"))
         .args(["hook", "prompt"])
@@ -189,7 +190,7 @@ fn what_people_wrote_counts_as_told_once_a_message_brings_it()
     let kept = Home::at(home.path());
     let project = kept.claude_projects().join("work");
     fs::create_dir_all(&project)?;
-    fs::write(project.join("5f1c-a7.jsonl"), "{}\n")?;
+    fs::write(project.join(format!("{CONVERSATION}.jsonl")), "{}\n")?;
     let heading = |id: u64| {
         let page = format!("{}#issuecomment-{id}", link(7));
         format!("- bo at 2026-12-17T10:01:00+00:00, {page}")
@@ -204,7 +205,7 @@ fn what_people_wrote_counts_as_told_once_a_message_brings_it()
     for message in [member, brought(2, Sender::Watcher)] {
         added_in(home.path(), message, "Go on.", |_| String::new())?;
     }
-    let seen = fs::read_to_string(kept.cache("co/seen").join("5f1c-a7"))?;
+    let seen = fs::read_to_string(kept.cache("co/seen").join(CONVERSATION))?;
     assert!(seen.contains(&mark(&heading(2))), "{seen}");
     assert_eq!(seen.lines().count(), 1, "{seen}");
     Ok(())
