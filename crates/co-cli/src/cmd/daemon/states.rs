@@ -26,7 +26,7 @@ use co_review::{
         Kept,
         OldReads,
         OpenRequest,
-        OpenRoute,
+        OpenRequestsRoute,
         Partly,
         Remembered,
         State,
@@ -79,7 +79,7 @@ impl Answer<StateRoute> for States {
     }
 }
 
-impl Answer<OpenRoute> for States {
+impl Answer<OpenRequestsRoute> for States {
     fn answer(
         &self,
         _: &Asking,

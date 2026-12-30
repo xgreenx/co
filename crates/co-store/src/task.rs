@@ -745,15 +745,12 @@ impl Task {
                 self.row_takes.shift_remove(&row);
                 // What `co` or another member says of the work is no summary by who did it.
                 if self.names.get(&member) == Some(&left.name) {
-                    let said: Vec<String> = left
-                        .parts()
-                        .map(|(part, said)| format!("{part}: {said}"))
-                        .collect();
-                    if !said.is_empty() {
+                    let text = left.summed();
+                    if !text.is_empty() {
                         let summary = Summary {
                             at: event.at,
                             by: member,
-                            text: said.join("\n"),
+                            text,
                         };
                         self.summaries.insert(row.clone(), summary);
                     }
@@ -1642,6 +1639,25 @@ impl Task {
             said.asked
                 .filter(|_| said.answered.answer.proposed() == Some(proposed))
         })
+    }
+
+    /// Whether the summary of `row` holds what was said of the work as it was last let go, or is newer.
+    pub fn sums_left(&self, row: &str) -> bool {
+        let Some(summary) = self.summaries.get(row) else {
+            return false;
+        };
+        let last = self
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                Body::Summed(summed) if Row::id_of(&summed.row) == row => Some(true),
+                Body::Left(left) if Row::id_of(&left.row) == row => {
+                    Some(left.summed() == summary.text)
+                }
+                _ => None,
+            });
+        last.unwrap_or(false)
     }
 
     /// Whether the member `name` gave `row` back as the last who let it go.

@@ -358,11 +358,11 @@ impl Route for StateRoute {
     const WRITES: bool = false;
 }
 
-/// `pr.open`: how far each of some requests is, by what the daemon keeps of it; one that it does not know as open is left
-/// out.
-pub struct OpenRoute;
+/// `pr.open`: how far each of some requests is, by what the daemon keeps of it; one that it does not follow, or knows as
+/// merged or closed, is left out.
+pub struct OpenRequestsRoute;
 
-impl Route for OpenRoute {
+impl Route for OpenRequestsRoute {
     const NAME: &'static str = "pr.open";
     type Ask = Vec<PullRequestRef>;
     type Answer = Vec<OpenRequest>;
@@ -379,7 +379,7 @@ pub struct OpenRequest {
     pub request: PullRequestRef,
     /// Whose move it waits for; none where nobody looked yet.
     pub next: Option<LastMover>,
-    /// The files that it changes; none where GitHub did not tell all.
+    /// The files that it changes; none where they are not read, or GitHub may not have told all.
     pub files: Option<Vec<String>>,
 }
 
@@ -395,8 +395,11 @@ impl fmt::Display for OpenRequest {
             write!(f, ", waits for {next}")?;
         }
         let Some(files) = files else {
-            return f.write_str("; its files are not read yet");
+            return f.write_str("; its files are not known");
         };
+        if files.is_empty() {
+            return f.write_str("; it changes no file");
+        }
         write!(
             f,
             "; it changes {}",

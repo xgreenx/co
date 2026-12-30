@@ -690,6 +690,12 @@ impl Left {
         .map(|(part, said)| (part, said.as_str()))
         .filter(|(_, said)| !said.is_empty())
     }
+
+    /// The same as one text, a line or more for each part; empty where nothing is said.
+    pub fn summed(&self) -> String {
+        let parts = self.parts().map(|(part, said)| format!("{part}: {said}"));
+        parts.collect::<Vec<_>>().join("\n")
+    }
 }
 
 /// The task's leads heard that a member has no row to start after these.
