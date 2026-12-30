@@ -102,6 +102,12 @@ use co_watch::{
         MergeLooks,
     },
     prs::Hears as _,
+    unseated::{
+        LacksReviews,
+        Missing,
+        ReviewsJudged,
+        TellsLacks as _,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -142,6 +148,9 @@ fn judged(text: &str) -> Awaits {
     lacking(text, &[(Mover::Author(Does::Mend), text)])
 }
 
+/// The words of a lack that is an approve.
+const APPROVE: &str = "it lacks an approve";
+
 /// What a judge says in `text` of a request at [`HEAD`] whose line rang nobody: it lacks each of `lacks`.
 fn lacking(text: &str, lacks: &[(Mover, &str)]) -> Awaits {
     let lack = |(mover, why): &(Mover, &str)| Lack {
@@ -149,6 +158,7 @@ fn lacking(text: &str, lacks: &[(Mover, &str)]) -> Awaits {
         why: (*why).to_owned(),
         fault: (*why).to_owned(),
         unoffered: false,
+        approve: *why == APPROVE,
     };
     Awaits {
         text: text.to_owned(),
@@ -1147,4 +1157,34 @@ fn what_a_let_go_request_lacks_is_told_to_who_takes_it() {
     writes(taken.into());
     assert_eq!(to_author(&mut told), ["local_developer"]);
     assert_eq!(to_author(&mut told), Vec::<String>::new());
+}
+
+/// Breaks, each in turn: take an approve of no named role for none that is missing; count what a reviewer clears beside an
+/// approve; name a group twice that two lacks hold; or take a judgement that something changed since for one that holds.
+#[test]
+fn what_a_request_lacks_of_its_reviews_is_told_by_its_approves_alone() {
+    let reviews = |lacks: &[(Mover, &str)]| {
+        let desk = Desk::open();
+        let said = lacking("first", lacks);
+        desk.says.send(Ok(said)).expect("the judge listens");
+        desk.told();
+        let all = desk.looks.lacks();
+        all.get(&pull(URL)).expect("it was judged").clone()
+    };
+    let any = Mover::Reviewers(Vec::new());
+    let of = |role: &str| Mover::Reviewers(vec![vec![role.to_owned()]]);
+    let lacks = |missing: Missing| {
+        let head = Some(commit_id(HEAD));
+        ReviewsJudged::Lacks(LacksReviews { head, missing })
+    };
+    assert_eq!(reviews(&[(any.clone(), APPROVE)]), lacks(Missing::Any));
+    assert_eq!(
+        reviews(&[(any.clone(), "an answer that nobody judged")]),
+        ReviewsJudged::Whole
+    );
+    let architect = lacks(Missing::Of(vec![vec!["architect".to_owned()]]));
+    let twice = [(of("architect"), APPROVE), (of("architect"), APPROVE)];
+    assert_eq!(reviews(&twice), architect);
+    let beside = [(any, APPROVE), (of("architect"), APPROVE)];
+    assert_eq!(reviews(&beside), architect);
 }

@@ -135,6 +135,7 @@ impl Tried {
             home: Home::at(self.home.path()),
             github: github.map(str::to_owned),
             before: self.company.at("bin/co-current"),
+            store: None,
         };
         let passed = trial.run(&self.company.at("bin/co"));
         passed.map(drop).map_err(|e| e.to_string())

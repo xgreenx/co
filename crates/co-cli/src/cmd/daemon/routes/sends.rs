@@ -91,6 +91,7 @@ impl Common<'_> {
         let called = CalledSends {
             sending: sending.clone(),
             board: self.board.clone(),
+            news: self.calls.clone(),
         };
         let takes = self.seat_takes();
         vec![

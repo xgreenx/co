@@ -37,6 +37,7 @@ use std::{
     },
     time::{
         Duration,
+        Instant,
         SystemTime,
     },
 };
@@ -51,6 +52,7 @@ use co_core::{
     HOST_SESSION,
     Home,
     IfThere as _,
+    PullRequestRef,
     Refusal,
     RunError,
     SANDBOX,
@@ -91,6 +93,7 @@ use co_watch::{
     lastmerge,
     resolved,
     state::StateError,
+    unseated::Unseated,
 };
 use jiff::{
     Timestamp,
@@ -148,6 +151,8 @@ const STORE: &str = "store";
 pub const PROFILE: &str = include_str!("duties/sandbox.sb");
 /// The log of its daemon, in its folder.
 const DAEMON_LOG: &str = "daemon.log";
+/// How long it takes from one look for a record to the next.
+const LOOK: Duration = Duration::from_secs(1);
 /// How often a call is tried until a daemon answers it.
 const TRIES: usize = 20;
 
@@ -240,6 +245,8 @@ impl fmt::Display for Fault {
 pub struct Rehearsed {
     /// What was wrong.
     pub faults: Vec<Fault>,
+    /// What it found of the reviews of the open requests; none where it never got to them.
+    pub seats: Option<Seats>,
     /// Whether a day began meanwhile: what the watcher says by the day is then among its messages.
     midnight: bool,
     /// What the watcher said, or why its daemon ended.
@@ -253,6 +260,9 @@ impl fmt::Display for Rehearsed {
         f.write_str("the rehearsal of its duties found:")?;
         for fault in &self.faults {
             write!(f, "\n- {fault}")?;
+        }
+        if let Some(seats) = &self.seats {
+            write!(f, "\nIt {seats}.")?;
         }
         if self.midnight {
             f.write_str("\nA day began meanwhile, so what comes by the day is among the messages.")?;
@@ -276,7 +286,81 @@ pub struct Company<'a> {
     pub pace: Pace,
 }
 
+/// What the daemon of a version found of the reviews of the company's open requests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seats {
+    /// How many open requests it went through.
+    pub looked: usize,
+    /// Of how many of those nothing told how they stand, as GitHub is silent in a rehearsal.
+    pub unread: usize,
+    /// Those that lack a review, with neither a seat for it nor a reason why none is open.
+    pub unseated: Vec<PullRequestRef>,
+}
+
+impl Seats {
+    /// As the duty that looks for them left it in `records`; none where it never looked: that nothing was found says
+    /// nothing then.
+    fn read(records: &Records) -> Result<Option<Seats>, Refusal> {
+        let told = records.told::<Unseated>().map_err(Refusal::of)?;
+        Ok(told.looked().map(|looked| Seats {
+            looked,
+            unread: told.unread(),
+            unseated: told.requests().cloned().collect(),
+        }))
+    }
+}
+
+impl fmt::Display for Seats {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Seats {
+            looked,
+            unread,
+            unseated,
+        } = self;
+        write!(f, "went through {looked} open requests")?;
+        if *unread > 0 {
+            write!(
+                f,
+                "; GitHub or their task told nothing of {unread}, so whether a review of those lacks its seat is not known"
+            )?;
+        }
+        let known = looked.saturating_sub(*unread);
+        if unseated.is_empty() {
+            return match known {
+                0 => Ok(()),
+                known => write!(
+                    f,
+                    "; for each review that {known} of them lack there is a seat, or why there is none"
+                ),
+            };
+        }
+        let unseated: Vec<String> = unseated.iter().map(ToString::to_string).collect();
+        write!(
+            f,
+            "; nobody was called for a review of {}, and nothing says why",
+            unseated.join(", ")
+        )
+    }
+}
+
 impl Company<'_> {
+    /// What the daemon of `program` finds of the reviews of the open requests, in a copy in `folder`, which goes but where
+    /// that fails; none where it does not get to them within `most`. GitHub answers nothing there: what the store alone
+    /// tells is looked at.
+    pub fn seats(
+        &self,
+        program: &Path,
+        folder: &Path,
+        most: Duration,
+    ) -> Result<Option<Seats>, Refusal> {
+        let copy = Copy::lay(self, program, &tables(program), folder)?;
+        let seats = copy.seats(most)?;
+        let folder = &copy.folder;
+        fs::remove_dir_all(folder)
+            .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+        Ok(seats)
+    }
+
     /// Has `program` run the duties over a copy. The folder of one that found something, or that did not run through, stays.
     pub fn rehearse(&self, program: &Path) -> Result<Rehearsed, Refusal> {
         let folder = self
@@ -286,11 +370,18 @@ impl Company<'_> {
             .join(process::id().to_string());
         let today = || Zoned::now().date();
         let began = today();
-        let (faults, said) = match Copy::lay(self, program, &tables(program), &folder)?
-            .faults(self.pace)
+        let (faults, said, seats) = match Copy::lay(
+            self,
+            program,
+            &tables(program),
+            &folder,
+        )?
+        .faults(self.pace)
         {
-            Ok((faults, said)) => (faults, format!("What the watcher said:\n{said}")),
-            Err(Broken::Daemon(why)) => (vec![Fault::Stopped], why.to_string()),
+            Ok((faults, said, seats)) => {
+                (faults, format!("What the watcher said:\n{said}"), seats)
+            }
+            Err(Broken::Daemon(why)) => (vec![Fault::Stopped], why.to_string(), None),
             Err(Broken::Rehearsal(why)) => return Err(why),
         };
         if faults.is_empty() {
@@ -299,6 +390,7 @@ impl Company<'_> {
         }
         Ok(Rehearsed {
             faults,
+            seats,
             midnight: today() != began,
             said,
             folder,
@@ -689,9 +781,25 @@ impl Copy {
         })
     }
 
-    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
-    /// what it said.
-    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said), Broken> {
+    /// Lets the daemon of the laid program run until its duty went through the open requests, for `most` at the longest.
+    /// Nothing announces a duty's record, so it is looked for each second.
+    fn seats(&self, most: Duration) -> Result<Option<Seats>, Refusal> {
+        let records = Records::of(&self.home(), &self.id);
+        let mut daemon = self.daemon()?;
+        daemon.until(&[SERVES])?;
+        let ends = Instant::now() + most;
+        loop {
+            let seats = Seats::read(&records)?;
+            if seats.is_some() || Instant::now() >= ends {
+                return Ok(seats);
+            }
+            daemon.runs(LOOK)?;
+        }
+    }
+
+    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong,
+    /// what it said, and what its daemon found of the reviews.
+    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said, Option<Seats>), Broken> {
         let log = Messages::of(&self.state())?;
         let mut daemon = self.daemon()?;
         let served = self.serves(&mut daemon, &log, pace);
@@ -713,7 +821,8 @@ impl Copy {
         if watched && !records.folder.join("runs.json").exists() {
             faults.push(Fault::NoRuns);
         }
-        Ok((faults, said))
+        let seats = Seats::read(&records)?;
+        Ok((faults, said, seats))
     }
 
     /// The ask of the first team lead to the first developer, once the daemon has read the messages.

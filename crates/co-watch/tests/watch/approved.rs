@@ -639,3 +639,27 @@ fn a_paused_accounts_request_is_told_later_and_the_other_now() {
     merges.github().paused.clear();
     assert_eq!(whom(merges.told(DUE)), [LEAD]);
 }
+
+/// Breaks, each in turn: wait for the auditor's word though a decision that holds covers the merge; or name that role twice
+/// where the request lacks its review as well.
+#[test]
+fn a_decision_goes_before_the_word_that_a_role_may_still_say() {
+    let asked = || {
+        let mut merges = Merges::approved();
+        let theirs = vec![".github/dependabot.yml".to_owned()];
+        merges.github().files.insert(URL.into(), theirs);
+        merges
+    };
+    let waits = asked().waits();
+    assert_eq!(waits.matches("security-auditor").count(), 1, "{waits}");
+
+    let decided = asked();
+    let named = PrDecided {
+        url: pull(URL).into(),
+        decision: "P-0001".parse().unwrap(),
+    };
+    decided.write("developer", named);
+    decided.yes.set(Some(false));
+    let waits = decided.waits();
+    assert!(!waits.contains("security-auditor"), "{waits}");
+}

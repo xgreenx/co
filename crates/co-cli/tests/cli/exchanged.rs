@@ -690,8 +690,8 @@ fn only_a_chat_that_can_be_exchanged_waits_for_its_conversation_to_be_told() -> 
 }
 
 /// Breaks: take a branch without a request for the chat's own; leave the branch unread, and a push of another row goes out;
-/// take a fork's branch of the same name for the repository's own; or look for no seat, and a verdict is given over the
-/// memory of a row.
+/// take a fork's branch of the same name for the repository's own; or ask for a seat first, and a verdict without one is given
+/// over the memory of a row.
 #[test]
 fn a_branch_and_a_verdict_are_of_the_piece_of_their_request() -> Outcome {
     let mut case = Case::open()?;
@@ -740,9 +740,6 @@ fn a_branch_and_a_verdict_are_of_the_piece_of_their_request() -> Outcome {
     let peer = session("local_peer");
     case.folder.append(&case.task, &peer, linked(URL), None)?;
     let judges = ActOn::judges(pull(URL).into());
-    let strange = case.asks::<StrangeRoute>(&judges)?.elsewhere();
-    assert_eq!(strange, None, "it has no seat");
-    case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
     let strange = case.asks::<StrangeRoute>(&judges)?.elsewhere();
     let to = strange.map(|strange| strange.to);
     assert_eq!(to, Some(Piece::Review(pull(URL).into())));

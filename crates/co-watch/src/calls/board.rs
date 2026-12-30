@@ -27,6 +27,7 @@ use co_core::{
     ChangeId,
     ChangeName,
     CompanyRoles,
+    DEVELOPER,
     Group,
     Live,
     NamesChange,
@@ -136,6 +137,7 @@ use crate::{
     event::GitHubEvent,
     hook::Kind as EventKind,
     prs::Hears,
+    unseated::Missing,
 };
 
 /// A review seat of a request that no verdict fills at its newest commit.
@@ -292,6 +294,8 @@ pub struct CallBoard {
     times: Live<Waits>,
     /// Whether a pass of the duty has filled it since the daemon started.
     filled: Arc<AtomicBool>,
+    /// The groups that nobody was called for, of each request whose lead was asked to do it.
+    uncalled: Arc<Mutex<BTreeMap<ChangeName, Vec<Group>>>>,
 }
 
 impl TellsReviews for CallBoard {
@@ -319,6 +323,7 @@ impl CallBoard {
             waits: Arc::default(),
             times,
             filled: Arc::default(),
+            uncalled: Arc::default(),
         }
     }
 
@@ -327,7 +332,8 @@ impl CallBoard {
         self.times.now()
     }
 
-    /// Shows `followed` and `drafts` in place of what the pass before left, and tells whether a review stands otherwise.
+    /// Shows `followed` and `drafts` in place of what the pass before left, and tells whether a review stands otherwise, or
+    /// nobody knew of any before.
     pub fn show(
         &self,
         followed: BTreeMap<ChangeName, Followed>,
@@ -336,11 +342,11 @@ impl CallBoard {
         let before = self.reviews();
         *self.followed.lock().whole() = followed;
         *self.drafts.lock().whole() = drafts;
-        self.filled.store(true, Ordering::Release);
+        let is_first = !self.filled.swap(true, Ordering::AcqRel);
         if !self.waiting().is_empty() {
             self.waits.bell.ring();
         }
-        self.reviews() != before
+        is_first || self.reviews() != before
     }
 
     /// Says of each of `shut` what keeps its seats closed, in place of what the pass before said.
@@ -370,6 +376,53 @@ impl CallBoard {
                 true => Shut::Reviewed { next: next() },
                 false => Shut::Changes(followed.changes),
             })
+    }
+
+    /// The groups of `missing`, whose approves the merge of `change` lacks, that have no seat though nothing keeps it closed;
+    /// none where each has one or a reason. That it is over is none, for a request whose merge waits for a review. A review that
+    /// any reviewer may give is a developer's.
+    pub(crate) fn unseated(
+        &self,
+        change: &ChangeName,
+        missing: Missing,
+    ) -> Option<Vec<Group>> {
+        let shut = self.shut(change, || None);
+        let is_called = match shut {
+            Some(Shut::Reviewed { .. } | Shut::Over) => false,
+            Some(_) => return None,
+            None => true,
+        };
+        let mut groups = match missing {
+            Missing::Of(groups) => groups,
+            Missing::Any if is_called => return None,
+            Missing::Any => vec![vec![DEVELOPER.to_owned()]],
+        };
+        if is_called {
+            let followed = self.seats(change)?;
+            // Its author pushes first.
+            if !followed.changes.is_empty() {
+                return None;
+            }
+            groups.retain(|group| {
+                let mut seats = followed.seats.iter();
+                !seats.any(|seat| group.iter().any(|role| seat.group.contains(role)))
+            });
+        }
+        (!groups.is_empty()).then_some(groups)
+    }
+
+    /// Whether nothing told how `change` stands, so that its seats are not known.
+    pub(crate) fn is_unread(&self, change: &ChangeName) -> bool {
+        self.shut(change, || None) == Some(Shut::Unread)
+    }
+
+    /// Takes `uncalled`, the groups of each request whose lead was asked to call for them, from now on: an ask for the verdict
+    /// may wait at each such review. Whether they are others than before.
+    pub(crate) fn names(&self, uncalled: BTreeMap<ChangeName, Vec<Group>>) -> bool {
+        let mut known = self.uncalled.lock().whole();
+        let moved = *known != uncalled;
+        *known = uncalled;
+        moved
     }
 
     /// What has a duty look while a seat waits for the answer about its design; the first who asks takes it.
@@ -465,7 +518,8 @@ impl CallBoard {
         self.filled.load(Ordering::Acquire)
     }
 
-    /// What whoever takes a seat that nobody has would do, in each role that fills it; none before the first pass of the duty.
+    /// What whoever takes a seat that nobody has would do, in each role that fills it, and the reviews that an ask opens a seat
+    /// for; none before the first pass of the duty.
     fn open(&self) -> Option<Vec<Action>> {
         self.is_filled().then(|| {
             let followed = self.followed.lock().whole();
@@ -480,7 +534,12 @@ impl CallBoard {
                     })
                 })
             });
-            actions.collect()
+            let uncalled = self.uncalled.lock().whole();
+            let uncalled = uncalled.iter().flat_map(|(change, groups)| {
+                let roles = groups.iter().flatten();
+                roles.map(|role| Action::review(role.as_str(), change.clone()))
+            });
+            actions.chain(uncalled).collect()
         })
     }
 
@@ -659,6 +718,8 @@ pub struct CalledSends {
     pub sending: Sending,
     /// The open seats.
     pub board: CallBoard,
+    /// Has the duty look again: an ask for a verdict may open a seat.
+    pub news: CallNews,
 }
 
 impl Answer<SendRoute> for CalledSends {
@@ -667,7 +728,11 @@ impl Answer<SendRoute> for CalledSends {
             return Err(refusal);
         }
         let draft = self.draft(&ask)?;
+        let judges = ask.kind.verdicts().next().is_some();
         let sent = Answer::<SendRoute>::answer(&self.sending, asking, ask)?;
+        if judges {
+            self.news.all();
+        }
         Ok(SentTo { draft, ..sent })
     }
 }

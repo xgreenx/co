@@ -354,6 +354,12 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "unseated",
+        first: &[LOG, STAMP, TALLY],
+        // One that was judged is not gone through.
+        again: &[TALLY],
+    },
+    Line {
         of: "store-link",
         first: &[],
         again: &[],

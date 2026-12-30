@@ -89,6 +89,8 @@ pub struct Lack {
     pub fault: String,
     /// Whether a merge by hand waits for it that neither the owner's list nor an offer to the managers tells of.
     pub unoffered: bool,
+    /// Whether it is an approve: of the groups that `mover` names, or of any reviewer where that names none.
+    pub approve: bool,
 }
 
 /// Whose move a request was found to wait for last.

@@ -12,6 +12,7 @@ use co_core::{
     ChangeName,
     DEVELOPER,
     PullRequestRef,
+    RoleKey,
     TEAM_LEAD,
     TaskId,
     WATCHER,
@@ -604,6 +605,29 @@ impl Mailroom {
         let inboxes = inboxes.filter(|(address, _)| Action::is_named(address));
         let waiting = inboxes.flat_map(|(_, inbox)| self.waiting(inbox));
         waiting.filter_map(Sent::action).collect()
+    }
+
+    /// The roles whose verdict on each change a member's open ask waits for at a review of theirs. An ask of the watcher's
+    /// follows a seat and opens none.
+    pub fn asked_verdicts(&self) -> BTreeMap<ChangeName, BTreeSet<RoleKey>> {
+        let inboxes = self.index.inboxes.iter();
+        let inboxes = inboxes.filter(|(address, _)| Action::is_named(address));
+        let asks = inboxes.flat_map(|(_, inbox)| inbox.open());
+        let mut called: BTreeMap<ChangeName, BTreeSet<RoleKey>> = BTreeMap::new();
+        for sent in asks
+            .map(|ask| &ask.sent)
+            .filter(|sent| sent.sender != WATCHER)
+        {
+            let Some(action) = sent.action() else {
+                continue;
+            };
+            if let Act::Review { change, .. } = action.act
+                && sent.acts.contains(&AskedAct::Verdict(change.clone()))
+            {
+                called.entry(change).or_default().insert(action.role);
+            }
+        }
+        called
     }
 
     /// The questions of `tasks`, and each row that a message waits at.

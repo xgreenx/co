@@ -571,6 +571,12 @@ impl Stop {
         self.by.clone().unwrap_or_else(|| self.kind.mover())
     }
 
+    /// Whether it lacks an approve that a reviewer gives. An answer that nobody judged yet is a stop of the same kind, and
+    /// nobody is named for it.
+    pub(crate) fn is_an_approve(&self) -> bool {
+        self.kind == StopKind::Review && matches!(self.by, Some(Mover::Reviewers(_)))
+    }
+
     /// Its author has not marked `pr` ready.
     fn draft(pr: &PullRequestRef) -> Stop {
         let why = format!("{pr} is a draft: its author marks it ready.");

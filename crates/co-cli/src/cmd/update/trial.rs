@@ -16,6 +16,7 @@ use std::{
         Write as _,
     },
     os::unix::fs::symlink,
+    panic,
     path::{
         Path,
         PathBuf,
@@ -61,7 +62,10 @@ use co_store::{
         self,
         Change,
     },
-    store::ReadStore,
+    store::{
+        ReadStore,
+        Store,
+    },
     task::Tasks as _,
 };
 use co_sys::FileLock;
@@ -77,10 +81,13 @@ use super::{
     CommandPath,
     FIRST,
     duties::{
+        self,
         Handover,
         Left,
         Messages,
+        PACE,
         Sandbox,
+        Seats,
     },
     version::Tail,
 };
@@ -102,6 +109,9 @@ pub(crate) const CALL: Duration = Duration::from_secs(120);
 pub(crate) const SERVES: &str = "co daemon: serving on ";
 /// How long the daemon of each version runs for the records of its duties, which each opens at its first turn, at once.
 const TURNS: Duration = Duration::from_secs(20);
+/// How long the daemon of a version may take to go through the reviews of the open requests: it learns of the seats first, and
+/// rests between two turns.
+const REVIEWS: Duration = Duration::from_secs(45);
 /// How long either may take to end once told.
 const END: Duration = Duration::from_secs(10);
 
@@ -125,22 +135,54 @@ pub trait Tries {
 }
 
 /// What a program that passed its trial read of the records that the duties of the version before left.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Passed {
-    /// All of them, so many.
-    Read(usize),
+    /// All of them.
+    Read {
+        /// How many.
+        records: usize,
+        /// What it found of the reviews of the company's open requests.
+        reviews: Reviews,
+    },
     /// None: no version serves here.
     NoneServes,
     /// None: this system has no sandbox to run the duties in.
     NoSandbox,
 }
 
+/// What a program under trial found of the reviews of the company's open requests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reviews {
+    /// Nothing: there is no store of a company here.
+    NoStore,
+    /// Nothing: neither it nor the version before got to them.
+    Unreached,
+    /// It went through them.
+    Found(Seats),
+}
+
+impl fmt::Display for Reviews {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Reviews::NoStore => f.write_str(
+                "looked at no review of an open request, for no company has its store here",
+            ),
+            Reviews::Unreached => f.write_str(
+                "did not get to the reviews of the open requests, nor does the version before: whether one waits for \
+                 nobody is not known",
+            ),
+            Reviews::Found(seats) => seats.fmt(f),
+        }
+    }
+}
+
 impl fmt::Display for Passed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Passed::Read(records) => {
-                write!(f, "read the {records} records that the version before left")
-            }
+            Passed::Read { records, reviews } => write!(
+                f,
+                "read the {records} records that the version before left, and it {reviews}"
+            ),
             Passed::NoneServes => {
                 f.write_str("read no record, for no version serves here")
             }
@@ -193,6 +235,9 @@ pub struct Trial {
     pub github: Option<String>,
     /// The program that serves, whose records the next one has to read; none there on a machine that no version serves.
     pub before: PathBuf,
+    /// The company's store, over a copy of which the program looks for requests that nobody was called for; none for a
+    /// trial that has no company.
+    pub store: Option<PathBuf>,
 }
 
 impl Trial {
@@ -202,21 +247,26 @@ impl Trial {
             home,
             github: None,
             before: main.join("bin").join(CURRENT),
+            store: Some(Store::company_folder(main)),
         }
     }
 
-    /// What the program of `place` reads of the one that serves; none where that could not be tried.
-    fn reads(&self, place: &Place) -> Result<Option<Passed>, Refusal> {
+    /// Whether the duties of a version run here.
+    fn duties(&self) -> Result<Duties, Refusal> {
         if !self.before.exists() {
-            return Ok(Some(Passed::NoneServes));
+            return Ok(Duties::Without(Passed::NoneServes));
         }
         let sandbox = Handover::sandbox()
             .map_err(|why| Refusal::new(format!("records: the sandbox: {why}")))?;
-        match sandbox {
-            Sandbox::Starts => {}
-            Sandbox::Within => return Ok(None),
-            Sandbox::Unknown => return Ok(Some(Passed::NoSandbox)),
-        }
+        Ok(match sandbox {
+            Sandbox::Starts => Duties::Run,
+            Sandbox::Within => Duties::Untried,
+            Sandbox::Unknown => Duties::Without(Passed::NoSandbox),
+        })
+    }
+
+    /// How many records of the version that serves the program of `place` reads.
+    fn records(&self, place: &Place) -> Result<usize, Refusal> {
         let handover = Handover {
             home: &self.home,
             store: &place.store(),
@@ -225,8 +275,68 @@ impl Trial {
         let left =
             handover.left_by(&self.before, &place.program, &place.folder.join("r"));
         left.and_then(Left::read)
-            .map(|records| Some(Passed::Read(records)))
             .map_err(|why| Refusal::new(format!("records: {why}")))
+    }
+
+    /// What the duties of the program of `place` read and found, and then its other steps. The open requests are gone through
+    /// beside all that, for a daemon takes its time over them.
+    fn beside(&self, place: &Place) -> Result<Passed, Refusal> {
+        let (reviews, records) = thread::scope(|scope| {
+            let reviews = scope.spawn(|| self.reviews(place));
+            let records = self
+                .records(place)
+                .and_then(|records| place.steps().map(|()| records));
+            let reviews = reviews
+                .join()
+                .unwrap_or_else(|panic| panic::resume_unwind(panic));
+            (reviews, records)
+        });
+        Ok(Passed::Read {
+            records: records?,
+            reviews: reviews.map_err(|why| Refusal::new(format!("reviews: {why}")))?,
+        })
+    }
+}
+
+/// Whether the duties of a version run in a trial.
+enum Duties {
+    /// They do.
+    Run,
+    /// They need not, and the trial passes so.
+    Without(Passed),
+    /// They could not be tried: a sandbox starts nowhere inside another one.
+    Untried,
+}
+
+impl Trial {
+    /// What the program of `place` finds of the reviews of the company's open requests, which stops no version: one may
+    /// lack a seat for a reason outside of it. Refused where it gets to them in neither of two looks and the version before does.
+    fn reviews(&self, place: &Place) -> Result<Reviews, Refusal> {
+        let there = self.store.as_ref().filter(|store| store.exists());
+        let Some(store) = there else {
+            return Ok(Reviews::NoStore);
+        };
+        let company = duties::Company {
+            home: &self.home,
+            store,
+            pace: PACE,
+        };
+        let of =
+            |program: &Path| company.seats(program, &place.folder.join("s"), REVIEWS);
+        if let Some(seats) = of(&place.program)? {
+            return Ok(Reviews::Found(seats));
+        }
+        // The name that serves is a link, and the settings lie beside what it leads to.
+        let before = self.before.canonicalize().map_err(Refusal::of)?;
+        match of(&before)? {
+            None => Ok(Reviews::Unreached),
+            // The other steps ran beside the first look, and maybe not beside that of the version before.
+            Some(_) => of(&place.program)?.map(Reviews::Found).ok_or_else(|| {
+                Refusal::new(
+                    "it did not get to the reviews of the open requests in two looks, and the version before does",
+                )
+            }),
+        }
     }
 }
 
@@ -260,8 +370,17 @@ impl Tries for Trial {
                 folder.display()
             ))
         };
-        let passed = self.reads(&place).map_err(stays)?;
-        place.steps().map_err(stays)?;
+        let passed = match self.duties().map_err(stays)? {
+            Duties::Run => Some(self.beside(&place).map_err(stays)?),
+            Duties::Without(passed) => {
+                place.steps().map_err(stays)?;
+                Some(passed)
+            }
+            Duties::Untried => {
+                place.steps().map_err(stays)?;
+                None
+            }
+        };
         fs::remove_dir_all(&folder).map_err(at)?;
         passed.ok_or_else(|| {
             Refusal::new(

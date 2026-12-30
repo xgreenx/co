@@ -60,6 +60,11 @@ impl Said {
         checks.is_some_and(|checks| checks.iter().any(|said| said == check))
     }
 
+    /// Whether `role` approved its head.
+    pub fn has_approved(&self, role: &str) -> bool {
+        self.approves.contains_key(role)
+    }
+
     /// Whether the owner said yes to its head.
     pub fn is_by_the_owner(&self) -> bool {
         self.approves.contains_key(OWNER_WORD)
@@ -84,6 +89,22 @@ impl Said {
         self.at_best(table, repo, files).is_owners()
     }
 
+    /// The roles that may still leave the merge of a change of `files` in `repo` to the company by `table`: it waits for a check
+    /// of theirs, and they did not approve its head yet. None where it is the owner's whatever they say.
+    pub fn awaited(
+        &self,
+        table: &MergeTable,
+        repo: &Repo,
+        files: &[Changed<'_>],
+    ) -> Vec<Group> {
+        if self.is_owners(table, repo, files) {
+            return Vec::new();
+        }
+        let roles = table.awaited(repo, files, |role, check| self.holds(role, check));
+        let silent = roles.into_iter().filter(|role| !self.has_approved(role));
+        silent.map(|role| vec![role]).collect()
+    }
+
     /// Whose merge a change of `files` in `repo` is by `table`, where each role that did not approve yet says every check.
     pub fn at_best(
         &self,
@@ -92,7 +113,7 @@ impl Said {
         files: &[Changed<'_>],
     ) -> Ruling {
         self.over(table.ruling(repo, files, |role, check| {
-            !self.approves.contains_key(role) || self.holds(role, check)
+            !self.has_approved(role) || self.holds(role, check)
         }))
     }
 
@@ -229,6 +250,19 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         said.ruled(self.table, &pr.repo, files, |files| {
             self.pin(&pr.repo, files, approvals)
         })
+    }
+
+    /// What [`Said::awaited`] tells of `pr`, which changes `files` and is the owner's so far; none where the list may be cut
+    /// short.
+    pub fn awaited(
+        &self,
+        pr: &PullRequestRef,
+        said: &Said,
+        files: Option<&[FileDiff]>,
+    ) -> Vec<Group> {
+        let files = files.unwrap_or_default();
+        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+        said.awaited(self.table, &pr.repo, &changed)
     }
 
     /// What [`Judge::pin`] finds of a request in `repo`, whose list of files is read only where the table names a line

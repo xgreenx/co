@@ -512,6 +512,34 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     assert_eq!(unread(), [pull(APPROVED)].into());
 }
 
+/// Breaks, each in turn: list a merge that the auditor may still leave to the company, as after a push; or leave it out for
+/// good once the auditor approved without the word.
+#[test]
+fn a_merge_is_the_owners_once_the_auditor_does_not_let_it_go() {
+    let to_merge = |checks: Option<&[&str]>| {
+        let mut case = Case::new();
+        let files = vec![".github/dependabot.yml".to_owned()];
+        case.github.files.insert(APPROVED.to_owned(), files);
+        case.writes("developer", linked(APPROVED), None);
+        for (key, role) in [
+            ("developer", "developer"),
+            ("peer", "developer"),
+            ("team-lead", "team-lead"),
+        ] {
+            case.approves(key, role, Vec::new());
+        }
+        if let Some(checks) = checks {
+            let checks = checks.iter().map(|&check| check.to_owned()).collect();
+            case.approves("security-auditor", "security-auditor", checks);
+        }
+        case.look();
+        case.to_merge().expect("the board")
+    };
+    assert_eq!(to_merge(None), [""; 0]);
+    assert_eq!(to_merge(Some(&["not-critical"])), [""; 0]);
+    assert_eq!(to_merge(Some(&[])), [APPROVED]);
+}
+
 /// Breaks: have GitHub list the files of a head again that the standings hold; ask each five minutes whether a request is
 /// open though each change comes as an event; or keep who merges it once the table says otherwise, which no event tells.
 #[test]

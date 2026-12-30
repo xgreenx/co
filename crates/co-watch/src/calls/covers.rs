@@ -4,6 +4,7 @@
 use co_core::{
     Config,
     DecisionId,
+    Group,
     PullRequestRef,
     company::OWNER,
 };
@@ -32,8 +33,6 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Named {
     id: DecisionId,
-    /// Whether a task that links the request asks the owner about each of its merges.
-    asking: bool,
 }
 
 /// What a seat is asked of the decision by which its request is to merge.
@@ -45,10 +44,10 @@ pub(crate) struct Cover {
 }
 
 impl Named {
-    /// The one that `pr` of `task` names, `asking` where a task asks the owner about its merge.
-    pub(crate) fn of(task: &Task, pr: &PullRequestRef, asking: bool) -> Option<Named> {
+    /// The one that `pr` of `task` names.
+    pub(crate) fn of(task: &Task, pr: &PullRequestRef) -> Option<Named> {
         let id = task.request(pr)?.decision()?;
-        Some(Named { id, asking })
+        Some(Named { id })
     }
 }
 
@@ -90,7 +89,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         };
         // Whoever opened one from outside merges it.
         if (open.outside.is_some() && !live.ours)
-            || !self.is_owners(config, (pr, live, named), said)?
+            || !self.is_owners(config, (pr, open, live), said)?
         {
             return Ok(Vec::new());
         }
@@ -114,14 +113,46 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .collect())
     }
 
+    /// The roles whose check may leave the merge of `open` to the company and that did not approve `live`'s commit yet, by
+    /// what the approves that count say, `said`: an approve of an older commit says nothing of this one. The lines that it
+    /// changes are read only where the table asks somebody about one of its paths.
+    pub(crate) fn silent(
+        &self,
+        config: &Config,
+        (open, live): (&Open, &Live),
+        said: &Said,
+    ) -> Result<Vec<Group>, GitHubError> {
+        let table = &config.approvals.merge;
+        let Some(pr) = open.change.pull_request() else {
+            return Ok(Vec::new());
+        };
+        let mut paths = live.files.iter();
+        if (open.outside.is_some() && !live.ours)
+            || open.asks_owner
+            || !paths.any(|path| table.is_asked(&pr.repo, path))
+        {
+            return Ok(Vec::new());
+        }
+        let now = self.sends.clock.now();
+        let sha = Some(&live.sha);
+        let listed = self.looked.files.list(&*self.github, pr, sha, now)?;
+        let words = Words {
+            yes: &*self.yes,
+            config,
+        };
+        let mut silent = words.awaited(pr, listed.files(), said)?;
+        silent.retain(|group| group.iter().all(|role| config.roles.has(role)));
+        Ok(silent)
+    }
+
     /// Whether the merge of `pr` at `live`'s commit is the owner's, whatever the roles say there that did not approve yet.
     fn is_owners(
         &self,
         config: &Config,
-        (pr, live, named): (&PullRequestRef, &Live, Named),
+        (pr, open, live): (&PullRequestRef, &Open, &Live),
         said: &Said,
     ) -> Result<bool, GitHubError> {
-        if named.asking {
+        if open.asks_owner {
             return Ok(true);
         }
         let listed = self.looked.files.list(
