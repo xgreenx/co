@@ -15,7 +15,7 @@ impl Case {
         let noted = path.with_extension("co-seen");
         fs::create_dir_all(&noted)?;
         fs::write(noted.join("read.jsonl"), "what it read")?;
-        let written: jiff::Timestamp = written.parse()?;
+        let written: Timestamp = written.parse()?;
         File::options()
             .append(true)
             .open(path)?
@@ -73,7 +73,7 @@ fn a_stored_conversation_goes_thirty_days_after_its_work() -> Outcome {
     File::options()
         .append(true)
         .open(&young)?
-        .set_modified("2026-12-18T12:00:00Z".parse::<jiff::Timestamp>()?.into())?;
+        .set_modified("2026-12-18T12:00:00Z".parse::<Timestamp>()?.into())?;
     // What stepped aside may be a row's own one as long as the renames of misfiled ones are not done.
     let renames = store.join(".renames.json");
     fs::write(&renames, "no list")?;

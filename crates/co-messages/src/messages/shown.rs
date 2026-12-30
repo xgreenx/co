@@ -30,6 +30,9 @@ pub struct DecisionsShown {
     /// all it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_by: Option<Action>,
+    /// When that conversation began empty; none where the staff log does not tell it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began: Option<At>,
     /// When.
     pub at: At,
 }
@@ -67,11 +70,17 @@ impl ShownTo {
         self.members.get(member)
     }
 
-    /// How far the conversation that `keeper` keeps holds those wider than for one task, for `member` who goes on in it. What
+    /// How far the conversation that `keeper` keeps and that `began` then holds those wider than for one task, for `member` who
+    /// goes on in it. What
     /// another member was shown there counts no further than `member` heard anywhere, for it may be another conversation. None
     /// where no line tells it.
-    pub(crate) fn wide_in(&self, member: &str, keeper: &Action) -> Option<u64> {
-        let told = self.conversations.get(&keeper.place())?;
+    pub(crate) fn wide_in(
+        &self,
+        member: &str,
+        (keeper, began): (&Action, Option<At>),
+    ) -> Option<u64> {
+        let told = self.conversations.get(&keeper.place());
+        let told = told.filter(|told| told.began == began)?;
         match told.member == member {
             true => told.wide,
             false => told.wide.min(self.last(member)?.wide),

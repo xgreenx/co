@@ -8,6 +8,7 @@ use std::{
     },
     fmt,
     mem,
+    ops::Not,
     str::FromStr,
     time::SystemTime,
 };
@@ -242,6 +243,9 @@ pub struct Laid {
     /// The folder that the chat runs in, whichever one the conversation names: another member's may have been laid there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// Whether it began empty, where a stored one goes on otherwise.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub anew: bool,
 }
 
 /// The conversation that lies in a chat for the summaries of its actions alone. The daemon alone writes it: it lets the member
@@ -789,7 +793,11 @@ impl Roster {
                 at,
                 session,
                 folder,
+                anew,
             }) => {
+                if anew && let Some(running) = self.running.get(&session) {
+                    self.holdings.begins(&running.conversation, at);
+                }
                 if let Some(folder) = folder {
                     self.folders.insert(session.clone(), folder);
                 }
