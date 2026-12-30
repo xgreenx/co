@@ -35,10 +35,7 @@ use co_github::{
         JOINED,
     },
 };
-use co_messages::{
-    envelope::Kind,
-    queue::QueueCheck,
-};
+use co_messages::queue::QueueCheck;
 use co_review::{
     company::Company,
     pr_row::{

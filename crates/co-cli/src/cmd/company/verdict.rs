@@ -97,6 +97,7 @@ use co_review::{
     },
 };
 use co_store::{
+    action::Action,
     called::called,
     roster::{
         Absent,
@@ -1216,7 +1217,7 @@ impl Written<'_> {
             Some(Decision::Changes) => self.later(post.out)?,
             None => {}
         }
-        self.notify(carry, post.out)?;
+        self.notify(co.carry.as_mut(), post.out)?;
         Ok(Leaves::Nothing)
     }
 

@@ -80,6 +80,7 @@ use co_messages::{
         SendRoute,
         SentTo,
     },
+    members::Holding as _,
     msg::taken::TakenRoute,
     queue::{
         Item,
@@ -94,10 +95,7 @@ use co_review::{
         AskedAt,
         ToldAuthor,
     },
-    at_rest::{
-        Moves,
-        MovesRoute,
-    },
+    at_rest::MovesRoute,
     company::{
         Assignment,
         Company,
@@ -133,6 +131,7 @@ use co_store::{
     },
     store::Store,
     task::{
+        Named as _,
         Task,
         TaskFile,
         Tasks as _,

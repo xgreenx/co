@@ -1066,6 +1066,7 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
         return Asker { home, socket }.sends(text);
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let daemon = lab.daemon();
     let log = daemon.folder().join("events.jsonl");
 
@@ -1245,6 +1246,7 @@ fn a_file_told_to_the_owner_is_the_daemon_s_and_nothing_stays_of_the_member_s()
 #[test]
 fn a_daemon_started_with_few_open_files_allowed_raises_its_limit() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let _serving = Serving::spawn(
         Command::new("/bin/sh")
             .args([
@@ -1328,6 +1330,7 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
             .serve_here();
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let id = StoreId::of(lab.store.root()).unwrap_or_else(|e| panic!("{e}"));
     let user = Home::of_user().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
@@ -1351,6 +1354,7 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
 #[test]
 fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Error>> {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let line = |id: &str, text: &str| -> Result<String, Box<dyn Error>> {
         let said = Said {
             id: id.parse()?,
@@ -1409,6 +1413,7 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
         return Asker { home, socket }.delivers(&step);
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let step = |session: &str, step: &str| {
         lab.asker(session, DELIVERS)
             .env(DELIVER, step)
@@ -1449,6 +1454,7 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
 #[test]
 fn a_message_printed_to_the_errors_alone_stays_unread() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let sent = lab.send("the oven is cold");
     let errors = lab.home.path().join("errors.txt");
@@ -2198,6 +2204,7 @@ struct Attachment<'a> {
 #[test]
 fn a_forward_step_runs_once_the_transcript_holds_the_message_a_hook_added() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let conversation = "5f1c0a7e-0000-4000-8000-000000000001";
     let project = lab.home.path().join(".claude").join("projects").join("-w");
     fs::create_dir_all(&project).unwrap_or_else(|e| panic!("{e}"));

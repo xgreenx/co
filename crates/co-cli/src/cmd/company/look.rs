@@ -18,7 +18,10 @@ use co_review::last_look::{
     BuiltBeside,
     Failed,
 };
-use co_store::order::Subtask;
+use co_store::{
+    order::Subtask,
+    task::Tasks as _,
+};
 
 use super::Post;
 use crate::{
