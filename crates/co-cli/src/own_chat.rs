@@ -19,6 +19,7 @@ use co_core::{
 use co_review::own_piece::{
     ActOn,
     StrangeRoute,
+    Whose,
 };
 
 use crate::{
@@ -33,15 +34,16 @@ use crate::{
 };
 
 impl Company<'_> {
-    /// What a member reads who edits a file of `clone` whose `branch` is of another piece than its chat works on; none else. An
-    /// error where the daemon does not say it in time, one that starts anew among them.
+    /// What a member reads who edits a file of `clone` whose `branch` is of another piece than its chat works on. Unknown for a
+    /// branch whose piece nobody can tell yet, as one without an open request. An error where the daemon does not say it in
+    /// time, one that starts anew among them.
     pub(crate) fn edits_strange(
         &self,
         (clone, branch): (&GitDir, &str),
         within: Duration,
-    ) -> Result<Option<String>, Refusal> {
+    ) -> Result<Whose<String>, Refusal> {
         let Some(repo) = clone.github_origin() else {
-            return Ok(None);
+            return Ok(Whose::Here);
         };
         let on = ActOn {
             branches: vec![(repo, branch.to_owned())],
@@ -49,8 +51,8 @@ impl Company<'_> {
         };
         let desk = Desk::of(self.env(), self.build())?;
         let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
-        let strange = ask::<StrangeRoute>(&daemon, &on, within)?;
-        Ok(strange.map(|strange| {
+        let whose = ask::<StrangeRoute>(&daemon, &on, within)?;
+        Ok(whose.map(|strange| {
             format!(
                 "You edit {}, whose branch is {branch}: {strange}",
                 clone.checkout().display()
@@ -83,9 +85,9 @@ impl Company<'_> {
             .and_then(|daemon| Ok(ask::<StrangeRoute>(daemon, on, ANSWER)?));
         let strange = told.unwrap_or_else(|error| {
             tracing::debug!(%error, "whether this is of the piece that the chat works on is not known, so it goes on");
-            None
+            Whose::Unknown
         });
-        match strange {
+        match strange.elsewhere() {
             None => Ok(()),
             Some(strange) if strange.stays.is_some() => {
                 // Standard error may be closed; the act goes on.

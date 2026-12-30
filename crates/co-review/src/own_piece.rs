@@ -45,15 +45,44 @@ use crate::{
     fresh::FreshStart,
 };
 
-/// `chat.strange`: whether an act of the caller is of another piece than its chat works on; none where it is not, or where
-/// nobody can tell.
+/// `chat.strange`: whether an act of the caller is of another piece than its chat works on.
 pub struct StrangeRoute;
 
 impl Route for StrangeRoute {
     const NAME: &'static str = "chat.strange";
     type Ask = ActOn;
-    type Answer = Option<Strange>;
+    type Answer = Whose<Strange>;
     const WRITES: bool = false;
+}
+
+/// Where the piece that an act is of goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Whose<T> {
+    /// Nobody can tell yet: no row is known of what the act is on, or not what the chat was given.
+    Unknown,
+    /// In the caller's chat.
+    Here,
+    /// Elsewhere, as this says.
+    Elsewhere(T),
+}
+
+impl<T> Whose<T> {
+    /// The same with what `says` makes of where else it goes on.
+    pub fn map<U>(self, says: impl FnOnce(T) -> U) -> Whose<U> {
+        match self {
+            Whose::Unknown => Whose::Unknown,
+            Whose::Here => Whose::Here,
+            Whose::Elsewhere(to) => Whose::Elsewhere(says(to)),
+        }
+    }
+
+    /// What says where else it goes on; none where it goes on here, or where nobody can tell.
+    pub fn elsewhere(self) -> Option<T> {
+        match self {
+            Whose::Unknown | Whose::Here => None,
+            Whose::Elsewhere(to) => Some(to),
+        }
+    }
 }
 
 /// Whether an act is work or a verdict.
@@ -183,22 +212,22 @@ impl fmt::Display for Strange {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The piece of `member` that an act `on` that is of, where its chat runs a conversation that was given something else.
-    /// `has_seat` tells whether it has a seat of the review of a change. None where nobody exchanges the chat or knows what its
-    /// conversation was given, where one thing that the act is on is the chat's own, and where no take would bring another
-    /// conversation: the member has no open row and no seat there.
+    /// `has_seat` tells whether it has a seat of the review of a change. Unknown where nobody exchanges the chat or knows what
+    /// its conversation was given, and where the act is on no row. Here where one thing that the act is on is the chat's own,
+    /// and where no take would bring another conversation: the member has no open row and no seat there.
     pub fn strange_to(
         &self,
         (member, roster): (&Member, &Roster),
         on: &ActOn,
         has_seat: impl Fn(&ChangeName) -> bool,
-    ) -> Result<Option<Piece>, CompanyError> {
+    ) -> Result<Whose<Piece>, CompanyError> {
         let exchanges = Exchanges::of(self.build)?;
         let fresh = FreshStart {
             exchanges: exchanges.as_ref(),
             ..self.fresh_start(roster)
         };
         let Some(given) = fresh.given(member).filter(|given| !given.is_empty()) else {
-            return Ok(None);
+            return Ok(Whose::Unknown);
         };
         let store = self.store.as_ref();
         let mut rows = on.rows.clone();
@@ -217,7 +246,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     on.is_some_and(|change| names.contains(change))
                 };
                 if on.does == Does::Judges && given.iter().any(judges) {
-                    return Ok(None);
+                    return Ok(Whose::Here);
                 }
                 wrote |=
                     task.self_reviewer(change) == Some(task.member_id(&member.session));
@@ -237,24 +266,27 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             && !wrote
             && let Some(change) = on.changes.iter().find(|change| has_seat(change))
         {
-            return Ok(Some(Piece::Review(change.clone())));
+            return Ok(Whose::Elsewhere(Piece::Review(change.clone())));
         }
-        let mut own = None;
+        let mut whose = Whose::Unknown;
         for row in rows {
             let task = store.shared(row.task.as_str())?;
             let piece = task.piece_of(&row.row).into_iter().chain([&*row.row]);
             let piece: BTreeSet<&str> = piece.collect();
             let knows = |action: &Action| matches!(&action.act, Act::Work(of) if of.task == row.task && piece.contains(&*of.row));
             if given.iter().any(knows) {
-                return Ok(None);
+                return Ok(Whose::Here);
             }
             let open = store.plan(row.task.as_str())?.open_row(&row.row);
-            if own.is_none()
-                && open.is_some_and(|open| task.is_taken_by(&open, &member.name))
-            {
-                own = Some(Piece::Row(row));
+            if !matches!(whose, Whose::Elsewhere(_)) {
+                let is_own =
+                    open.is_some_and(|open| task.is_taken_by(&open, &member.name));
+                whose = match is_own {
+                    true => Whose::Elsewhere(Piece::Row(row)),
+                    false => Whose::Here,
+                };
             }
         }
-        Ok(own)
+        Ok(whose)
     }
 }

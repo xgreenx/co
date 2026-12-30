@@ -23,6 +23,7 @@ use co_review::own_piece::{
     Piece,
     Strange,
     StrangeRoute,
+    Whose,
 };
 use serde::{
     Deserialize,
@@ -46,7 +47,7 @@ enum Ask {
 }
 
 /// Breaks: say it at each edit; name a clone whose branch is the chat's own; say it of one clone or branch and never of the next;
-/// or mark a look that the daemon did not answer, and it is never said.
+/// or mark a look that the daemon did not answer, or a branch whose piece it could not tell yet, and it is never said.
 #[test]
 fn an_edit_of_another_piece_is_told_once_for_each_branch_of_a_clone()
 -> Result<(), Box<dyn Error>> {
@@ -63,19 +64,27 @@ fn an_edit_of_another_piece_is_told_once_for_each_branch_of_a_clone()
         home: home.path(),
         tasks: tasks.path(),
     };
-    let refuses = AtomicBool::new(true);
+    let (refuses, unopened) = (AtomicBool::new(true), AtomicBool::new(true));
     stand_in.serve(
         move |asked: Request<Ask>| match (asked.route.as_str(), asked.ask) {
             (StrangeRoute::NAME, Ask::Acts(on)) => {
                 if refuses.swap(false, Ordering::Relaxed) {
                     return Answer::refused("not now");
                 }
-                let is_own = on.branches.iter().all(|(_, name)| name == "own");
-                Answer::of(&(!is_own).then(|| Strange {
-                    to: Piece::Row("T-0001/Menu".parse().expect("a row")),
-                    does: on.does,
-                    stays: None,
-                }))
+                let is_at =
+                    |branch: &str| on.branches.iter().all(|(_, name)| name == branch);
+                // The second look finds the request that was opened since.
+                if is_at("later") && unopened.swap(false, Ordering::Relaxed) {
+                    return Answer::of(&Whose::<Strange>::Unknown);
+                }
+                Answer::of(&match is_at("own") {
+                    true => Whose::Here,
+                    false => Whose::Elsewhere(Strange {
+                        to: Piece::Row("T-0001/Menu".parse().expect("a row")),
+                        does: on.does,
+                        stays: None,
+                    }),
+                })
             }
             _ => Answer::refused("not this one"),
         },
@@ -107,6 +116,9 @@ fn an_edit_of_another_piece_is_told_once_for_each_branch_of_a_clone()
         ("own", "own", false),
         ("own", "next", true),
         ("again", "again", true),
+        ("again", "later", false),
+        ("again", "later", true),
+        ("again", "later", false),
     ] {
         let head = work.path().join(clone).join(".git/HEAD");
         fs::write(head, format!("ref: refs/heads/{branch}\n"))?;

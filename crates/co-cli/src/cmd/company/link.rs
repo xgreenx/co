@@ -279,17 +279,18 @@ impl Command for LinkArgs {
         if let Some(decision) = decision {
             co.may_decide(&id, &url, decision)?;
         }
-        if named {
+        let links_more = !row.is_empty() || mends.is_some() || !points.is_empty();
+        if named && words.is_none() && answers.is_none() && !links_more {
             decided(co, &mut post)?;
-            let links_more = !row.is_empty() || mends.is_some() || !points.is_empty();
-            if words.is_none() && answers.is_none() && !links_more {
-                return Ok(ExitCode::SUCCESS);
-            }
+            return Ok(ExitCode::SUCCESS);
         }
         if let Some(words) = &words
             && co.links(&id, &url)?
         {
             co.say_look(&id, &url, &row, words)?;
+            if named {
+                decided(co, &mut post)?;
+            }
             post.out.print(co.asks_looks(&id, &url)?)?;
             return Ok(ExitCode::SUCCESS);
         }
@@ -303,6 +304,10 @@ impl Command for LinkArgs {
             place.in_chat_of((&id, rows.iter().map(OpenRow::id)), Some(url.name()))?;
         }
         let linking = co.may_link(id.as_str(), &url)?;
+        // Nothing is written before the rows are found and their chat is asked for.
+        if named {
+            decided(co, &mut post)?;
+        }
         if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {
             post.out
                 .print(format_args!("{url} is linked to {id} already, by you.\n"))?;

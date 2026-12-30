@@ -92,6 +92,7 @@ use co_review::{
         Piece,
         Strange,
         StrangeRoute,
+        Whose,
     },
 };
 use co_store::{
@@ -502,7 +503,7 @@ impl Case {
     /// What the daemon answers an act on `row`.
     fn strange(&self, row: &str) -> Outcome<Option<Strange>> {
         let on = ActOn::work().rows(&self.task.parse()?, [&row.to_owned()]);
-        self.asks::<StrangeRoute>(&on)
+        Ok(self.asks::<StrangeRoute>(&on)?.elsewhere())
     }
 }
 
@@ -536,7 +537,7 @@ fn an_act_of_another_row_is_refused_only_where_its_take_moves_the_chat() -> Outc
     Ok(())
 }
 
-/// Breaks: leave the branch unread, and a push of another row goes out; take a fork's branch of the same name for the
+/// Breaks: take a branch without a request for the chat's own; leave the branch unread, and a push of another row goes out; take a fork's branch of the same name for the
 /// repository's own; or look for no seat, and a verdict is given over the memory of a row.
 #[test]
 fn a_branch_and_a_verdict_are_of_the_piece_of_their_request() -> Outcome {
@@ -571,25 +572,25 @@ fn a_branch_and_a_verdict_are_of_the_piece_of_their_request() -> Outcome {
         files: Vec::new(),
         commits: Vec::new(),
     };
-    for (requests, is_strange) in [
-        (Vec::new(), false),
-        (vec![open(true)], false),
-        (vec![open(false)], true),
+    let wire = format!("{}/Wire", case.task).parse()?;
+    for (requests, whose) in [
+        (Vec::new(), Whose::Unknown),
+        (vec![open(true)], Whose::Unknown),
+        (vec![open(false)], Whose::Elsewhere(Piece::Row(wire))),
     ] {
         case.open = requests;
-        let strange = case.asks::<StrangeRoute>(&on)?;
-        let to = strange.map(|strange| strange.to);
-        let wire = format!("{}/Wire", case.task).parse()?;
-        assert_eq!(to, is_strange.then_some(Piece::Row(wire)));
+        let told = case.asks::<StrangeRoute>(&on)?;
+        assert_eq!(told.map(|strange| strange.to), whose);
     }
 
     // Its author would judge it from the work.
     let peer = session("local_peer");
     case.folder.append(&case.task, &peer, linked(URL), None)?;
     let judges = ActOn::judges(pull(URL).into());
-    assert_eq!(case.asks::<StrangeRoute>(&judges)?, None, "it has no seat");
+    let strange = case.asks::<StrangeRoute>(&judges)?.elsewhere();
+    assert_eq!(strange, None, "it has no seat");
     case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
-    let strange = case.asks::<StrangeRoute>(&judges)?;
+    let strange = case.asks::<StrangeRoute>(&judges)?.elsewhere();
     let to = strange.map(|strange| strange.to);
     assert_eq!(to, Some(Piece::Review(pull(URL).into())));
     Ok(())

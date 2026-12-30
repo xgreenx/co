@@ -103,6 +103,7 @@ use co_review::own_piece::{
     Piece,
     Strange,
     StrangeRoute,
+    Whose,
 };
 use co_store::{
     log::LogRow as _,
@@ -185,9 +186,10 @@ fn an_act_of_another_piece_does_not_run() {
     };
     for level in [QueueCheck::Forward, QueueCheck::Stop(Stop::Changes)] {
         for (told, runs) in [
-            (Some(None), true),
-            (Some(Some(strange(None))), false),
-            (Some(Some(strange(Some("it is stuck")))), true),
+            (Some(Whose::Here), true),
+            (Some(Whose::Unknown), true),
+            (Some(Whose::Elsewhere(strange(None))), false),
+            (Some(Whose::Elsewhere(strange(Some("it is stuck")))), true),
             (None, true),
         ] {
             let case = Case::new("local_developer");
