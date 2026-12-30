@@ -16,7 +16,6 @@ use std::{
         Path,
         PathBuf,
     },
-    slice,
     sync::Arc,
     time::{
         Duration,
@@ -374,7 +373,7 @@ enum Went {
     /// The chat has an empty conversation, and nothing to go on with.
     Left,
     /// What starts the chat.
-    Starts(Tell),
+    Starts(Box<Tell>),
 }
 
 /// The conversation that a chat goes on in with an action.
@@ -1151,12 +1150,8 @@ impl<C: Chats> Exchange<C> {
             tracing::warn!(session, %action, %why, "an action is not opened in the chat that came to it");
             false
         });
-        Ok(Went::Starts(self.wakes(
-            &roster,
-            (session, one),
-            action,
-            opened,
-        )))
+        let tell = self.wakes(&roster, (session, one), action, opened);
+        Ok(Went::Starts(Box::new(tell)))
     }
 
     /// Opens `action`, that of `one`, in the conversation that was laid in the chat of `session`; whether that holds it now. A chat
@@ -1506,7 +1501,7 @@ impl<C: Chats> Duty for Exchange<C> {
             }
             match self.go(&conversations, (session, one), now) {
                 Ok(Went::Starts(tell)) => {
-                    tells.push(tell);
+                    tells.push(*tell);
                     told.started.insert(session.clone(), one.at);
                     told.stuck.remove(session);
                 }

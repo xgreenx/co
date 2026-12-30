@@ -616,6 +616,36 @@ fn a_stop_behind_a_laid_review_leaves_it_written_down() -> Outcome {
     Ok(())
 }
 
+/// A chat leaves its conversation with nothing to go on with, and the daemon stops before the log has it. Breaks: lose the
+/// conversation or leave the chat without any; start the chat; or keep the exchange under way for good.
+#[test]
+fn a_stop_while_a_chat_leaves_its_conversation_loses_nothing() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = found(&case.file())?;
+    case.next(BELL)?;
+    case.set(|state| {
+        state.next.iter_mut().for_each(|next| next.action = None);
+        state.stays = Some("it runs still".to_owned());
+    });
+    let tells = case.pass(NOW)?;
+    assert!(tells[0].text.contains("does not leave"), "{tells:?}");
+    let stored = case.stored(WORKER.action)?;
+    fs::create_dir_all(stored.parent().ok_or("a folder")?)?;
+    fs::rename(case.file(), &stored)?;
+
+    case.set(|state| (state.stays, state.next) = (None, Vec::new()));
+    case.told = Told::default();
+    assert_eq!(case.pass("2026-12-17T12:15:00Z")?, []);
+    assert_eq!(found(&stored)?, talk);
+    let empty = found(&case.file())?;
+    assert_ne!(empty, talk);
+    assert_eq!(case.knows()?, [""; 0]);
+    assert!(!case.is_stuck()?);
+    assert_eq!(case.pass("2026-12-17T12:16:00Z")?, []);
+    assert_eq!((found(&case.file())?, found(&stored)?), (empty, talk));
+    Ok(())
+}
+
 /// The daemon stops behind each step, and the next one goes on from there. Breaks: begin again from the first step, lose the
 /// conversation that lies in no chat, or tell the lead of the same thing at each pass.
 #[test]
