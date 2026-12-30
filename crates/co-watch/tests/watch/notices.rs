@@ -4823,6 +4823,29 @@ fn a_notice_at_no_single_piece_goes_to_the_lead_of_its_task() {
     assert!(places.is_superset(&lead), "{places:?}");
 }
 
+/// Break: look for the action's key among the members, and the word that a check passes again ends all that comes after it.
+#[test]
+fn who_read_a_notice_at_a_piece_is_told_there_what_became_of_it() {
+    let desk = Desk::new();
+    let row = "developer/work/T-0001/Menu";
+    let own = [(row, "local_developer")];
+    desk.works(&own, &own);
+    let notices = &desk.duties.sends;
+    let red = "T-0001/Menu: `ci` failed.";
+    notices
+        .notify(("local_developer", &Named::in_text(red)), red, Wake::Ride)
+        .expect("a notice");
+    let heard = notices.told().expect("the notices told")[red].clone();
+    assert_eq!(heard, HashSet::from([row.to_owned()]));
+    let passed = "`ci` passes again.";
+    for reader in &heard {
+        notices
+            .notify((reader, &Named::in_text(passed)), passed, Wake::Ride)
+            .expect("a notice");
+    }
+    assert_eq!(notices.told().expect("the notices told")[passed], heard);
+}
+
 /// Break: look for it with the lead alone, and a daemon that starts anew tells the manager again.
 #[test]
 fn a_notice_for_a_lead_that_is_off_is_found_with_the_manager() {

@@ -314,7 +314,8 @@ fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
     Ok(())
 }
 
-/// Breaks: tell the work on another row than the command names; or drop the review from which a run names a row.
+/// Breaks: tell the work on another row than the command names; drop the review from which a run names a row; or look for the
+/// member by its session, which no command names.
 #[test]
 fn a_command_is_started_from_what_its_conversation_was_begun_for()
 -> Result<(), Box<dyn Error>> {
@@ -336,7 +337,7 @@ fn a_command_is_started_from_what_its_conversation_was_begun_for()
         ];
         let roster: Roster = format!("{}\n", lines.join("\n")).parse()?;
         let task = "T-0001".parse()?;
-        let action = roster.started_from(own, row.map(|row| (&task, row)));
+        let action = roster.started_from("dry-developer", row.map(|row| (&task, row)));
         Ok(action.map(ToString::to_string))
     };
     for (begun, row, told) in [

@@ -478,7 +478,7 @@ pub enum GoesTo {
 }
 
 impl About {
-    /// Where a word about this goes that is for `member` and that `acts` answer. Asked with no lock of the room held: it reads
+    /// Where a word about this goes that is for `member`, or for whoever works on the action of that key, and that `acts` answer. Asked with no lock of the room held: it reads
     /// the tasks. While it is not known yet who works on what, it goes to the member.
     pub fn goes_to(
         &self,
@@ -486,6 +486,13 @@ impl About {
         member: &str,
         acts: &[AskedAct],
     ) -> Result<GoesTo, Refusal> {
+        // Who read a notice at an action is told of what became of it there.
+        if let Ok(action) = member.parse::<Action>() {
+            return match room.read(|mailroom| mailroom.goes_on(&action)) {
+                true => Ok(GoesTo::Action(action)),
+                false => About::lead_of(staff, [action]),
+            };
+        }
         let own = || GoesTo::Address(member.to_owned());
         let on = match self {
             About::Named(on) if on.is_empty() => return Ok(own()),
@@ -582,7 +589,7 @@ impl Place<'_> {
                 mailroom.is_read_by(action, member).then(|| action.clone())
             }
             (Place::Said, [member]) => mailroom.piece_of(member, sent),
-            (Place::At(action), [_]) => mailroom.knows_runners().then(|| action.clone()),
+            (Place::At(action), _) => mailroom.knows_runners().then(|| action.clone()),
             _ => None,
         }
     }
@@ -681,8 +688,14 @@ impl WatcherSends {
         if let About::Call(action) = on {
             return self.log((address, Place::Call(action)), text, wake, shaped);
         }
-        let to = self.staff.reach()?.directory.resolve(address);
+        let to = match Action::is_named(address) {
+            true => Ok(vec![address.to_owned()]),
+            false => self.staff.reach()?.directory.resolve(address),
+        };
         let goes_to = match to.as_deref() {
+            Ok([action]) if Action::is_named(action) => {
+                on.goes_to((&self.room, &*self.staff), action, acts)?
+            }
             Ok([member]) if *on != About::default() => {
                 on.goes_to((&self.room, &*self.staff), member, acts)?
             }
@@ -690,6 +703,11 @@ impl WatcherSends {
         };
         match &goes_to {
             GoesTo::Action(action) => {
+                // An action's key is no address of anybody: a lead hears it while nobody is known to read there.
+                let address = match Action::is_named(address) {
+                    true => TEAM_LEAD,
+                    false => address,
+                };
                 self.log((address, Place::At(action)), text, wake, shaped)
             }
             GoesTo::Address(address) => {

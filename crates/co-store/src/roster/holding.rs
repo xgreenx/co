@@ -309,14 +309,14 @@ impl Roster {
         }
     }
 
-    /// The action that a command of the chat of `session` is started from, by what its conversation was begun for; none where that
-    /// is the work on another row than `row`, which the command names.
+    /// The action that a command of the member `name` is started from, by what the conversation of its chat was begun for; none where
+    /// that is the work on another row than `row`, which the command names, and for one that is no member.
     pub fn started_from(
         &self,
-        session: &str,
+        name: &str,
         row: Option<(&TaskId, &str)>,
     ) -> Option<&Action> {
-        self.begun_for(session)
+        self.begun_for(&self.member(name)?.session)
             .filter(|action| match (&action.act, row) {
                 (Act::Work(on), Some((task, row))) => on.task == *task && on.row == row,
                 _ => true,

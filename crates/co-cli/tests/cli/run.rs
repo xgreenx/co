@@ -89,9 +89,11 @@ use co_run::{
 use co_store::{
     log::LogRow as _,
     roster::{
+        Began,
         Change,
         Except,
         FOLDER,
+        Holds,
         StartedPrograms,
     },
     store::{
@@ -901,6 +903,35 @@ fn a_run_records_its_adder_s_role_and_whether_they_send_it() {
         assert_eq!(what.adder, Adder { role }, "{id}");
         assert_eq!(what.server.is_some(), sends || id == 3, "{id}");
     }
+}
+
+/// Break: look for the chat by the name of who adds the run, and no run knows the review that it was started from.
+#[test]
+fn a_run_records_the_review_that_its_adder_s_chat_works_on() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company.at("away").script("#!/bin/sh\n").expect("a script");
+    let roster = case.folder.store().reading().roster().expect("the staff");
+    let session = roster.member("ada").expect("a member").session.clone();
+    let review = "developer/review/ada/engine#7";
+    case.staff(Change::Began(Began {
+        at: at(),
+        session: session.clone(),
+        conversation: "c-1".to_owned(),
+        empty: true,
+    }));
+    case.staff(Change::Holds(Holds {
+        at: at(),
+        session,
+        conversation: "c-1".to_owned(),
+        actions: vec![review.parse().expect("an action")],
+        begun: true,
+        given: Vec::new(),
+    }));
+    case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
+    case.ended(1);
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let what = runs.one(1).expect("the run").entry.what;
+    assert_eq!(what.action.as_deref(), Some(review));
 }
 
 /// Breaks: say of a run that starts in its folder that it takes the files as they are now; or say so where the other
