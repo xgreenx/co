@@ -512,9 +512,10 @@ impl Giver<'_> {
         let apart = |change: &ChangeName| {
             staff.reviews_apart(own, &task, (change, verdict.role.as_str()))
         };
-        match verdict.subject.of(&task).first().change() {
+        let subject = verdict.subject.of(&task).first();
+        match subject.change() {
             Some(change) if apart(&change) => Ok(()),
-            _ => Err(NotHanded::NotApart(verdict.subject.to_string())),
+            _ => Err(NotHanded::NotApart(subject.to_string())),
         }
     }
 

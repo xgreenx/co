@@ -509,7 +509,7 @@ impl Task {
                     let reviews = named == Some(VerdictAct::Review);
                     let own = !reviews && author == Some(member);
                     let part = !reviews && part(member);
-                    let act = named.unwrap_or(match own || part || by == Some(member) {
+                    let act = named.unwrap_or(match part || by == Some(member) {
                         true => VerdictAct::Work,
                         false => VerdictAct::Review,
                     });
@@ -1368,7 +1368,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let mut last: IndexMap<(Voice<'_>, &str), &'t Verdict> = IndexMap::new();
         for entry in thread.iter().filter(|entry| entry.stands(thread.len())) {
             if let Some(verdict) = entry.counted() {
-                last.insert((task.voice(&entry), verdict.role.as_str()), verdict);
+                last.insert((task.voice(entry), verdict.role.as_str()), verdict);
             }
         }
         let mut steps = Vec::new();

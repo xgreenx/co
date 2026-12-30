@@ -57,6 +57,7 @@ use co_review::hands::{
 };
 use co_store::{
     action::Action,
+    log::LogRow as _,
     roster::{
         Began,
         Change,

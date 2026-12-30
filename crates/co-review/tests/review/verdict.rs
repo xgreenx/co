@@ -557,7 +557,6 @@ fn who_took_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
 fn an_author_works_reviews_apart_and_goes_back_to_its_work() -> Outcome {
     let bench = Bench::seated(&["developer"])?;
     bench.limits("")?;
-    bench.github.add(URL, HEAD, &["build/co/task.py"]);
     let author = "local_developer";
     bench.hire(author, "dev-1", "developer", CLAUDE)?;
     let runs = |conversation: &str, actions: &[&str]| -> Outcome {
