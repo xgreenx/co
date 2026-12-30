@@ -351,10 +351,10 @@ fn a_chat_that_was_cleared_meanwhile_is_exchanged_as_it_is_now() -> Outcome {
         conversation: cleared.to_owned(),
         empty: true,
     });
-    let line = began.line()?;
+    let lines = [began.line()?];
     case.folder
         .store()
-        .write(|write| write.add_lines("staff", &[line], "staff"))?;
+        .write(|write| write.add_lines("staff", &lines, "staff"))?;
     fs::write(
         case.file().with_file_name(format!("{cleared}.jsonl")),
         "new",

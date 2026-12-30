@@ -5,3 +5,5 @@
   person's stop stands. Without the file nothing changes.
 - **A person's stop ends with the conversation it was given in:** one from before the chat began its conversation holds
   the chat no more.
+- **What a conversation cost stays with it:** `co usage` reads another file under the same name as another transcript, also where
+  that one is longer.
