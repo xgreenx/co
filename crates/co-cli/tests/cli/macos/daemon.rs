@@ -858,7 +858,6 @@ impl Asker {
             address: "dev-2".to_owned(),
             text,
             kind: Kind::Ask(AnsweredBy::Words),
-            no_deadline: false,
             about: None,
         };
         let answer = ask::<SendRoute>(&socket, &outgoing, DEADLINE)
@@ -928,7 +927,6 @@ impl Asker {
                     address: "dev-2".to_owned(),
                     text: "Review PR 9?".to_owned(),
                     kind: Kind::Ask(AnsweredBy::Words),
-                    no_deadline: false,
                     about: None,
                 };
                 let answer = ask::<SendRoute>(&socket, &outgoing, DEADLINE)

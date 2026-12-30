@@ -101,8 +101,6 @@ pub struct PieceAsksTold {
     told: BTreeSet<MessageId>,
     /// Those that the member who has their row heard of.
     rung: BTreeSet<MessageId>,
-    /// Written as true: the version before this one looks here whether it moved the asks of members to their pieces.
-    moved: bool,
 }
 
 /// The record as a file holds it.
@@ -115,7 +113,6 @@ enum Kept {
     Whole {
         told: BTreeSet<MessageId>,
         rung: BTreeSet<MessageId>,
-        moved: bool,
     },
 }
 
@@ -125,9 +122,8 @@ impl From<Kept> for PieceAsksTold {
             Kept::Told(told) => PieceAsksTold {
                 told,
                 rung: BTreeSet::new(),
-                moved: false,
             },
-            Kept::Whole { told, rung, moved } => PieceAsksTold { told, rung, moved },
+            Kept::Whole { told, rung } => PieceAsksTold { told, rung },
         }
     }
 }
@@ -220,12 +216,11 @@ impl<A: Attendance> Duty for PieceAsks<A> {
 
     fn pass(
         &mut self,
-        PieceAsksTold { told, rung, moved }: &mut PieceAsksTold,
+        PieceAsksTold { told, rung }: &mut PieceAsksTold,
         now: Timestamp,
     ) -> Result<Vec<Tell>, NoticeError> {
         // An ask whose act was done is no unanswered one, though that act ended the action too.
         self.sends.take_acted(&*self.tasks)?;
-        *moved = true;
         let unrun = |mailroom: &Mailroom| -> Vec<(Action, Sent)> {
             let unrun = mailroom.unrun().into_iter();
             unrun.map(|(action, sent)| (action, sent.clone())).collect()

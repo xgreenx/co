@@ -106,7 +106,6 @@ impl Answer<ResolveRoute> for Resolving {
                         (false, Some(by)) => Kind::Ask(by),
                         (false, None) => Kind::Answer,
                     },
-                    no_deadline: false,
                     about,
                 };
                 match answer.address == OWNER_WORD {
@@ -364,7 +363,6 @@ impl Sending {
             address: taker,
             text,
             kind,
-            no_deadline: false,
             about: None,
         };
         let resolves = Resolves {

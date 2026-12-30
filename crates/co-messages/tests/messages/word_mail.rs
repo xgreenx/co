@@ -671,7 +671,6 @@ fn nobody_writes_to_the_owner_but_as_an_answer() {
         address: "owner".to_owned(),
         text: "Buy me an oven.".to_owned(),
         kind: Kind::Ask(AnsweredBy::Words),
-        no_deadline: false,
         about: None,
     };
     assert_eq!(

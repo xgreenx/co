@@ -86,7 +86,6 @@ impl Desk {
                 unnamed: None,
                 by_itself: by_itself.then(|| ByItself { after: Vec::new() }),
             })),
-            no_deadline: false,
             about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), ME, &line)

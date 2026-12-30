@@ -5,7 +5,6 @@ use std::fmt;
 use serde::{
     Deserialize,
     Serialize,
-    de::IgnoredAny,
 };
 
 use crate::{
@@ -30,9 +29,6 @@ pub struct StaffLimits {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LimitsFile {
-    /// Read by the version before this one alone.
-    #[serde(default, rename = "alone")]
-    _alone: IgnoredAny,
     #[serde(default, rename = "limit")]
     limits: Vec<Limit>,
 }

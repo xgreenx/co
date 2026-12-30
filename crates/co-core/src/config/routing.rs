@@ -11,10 +11,7 @@ use indexmap::{
     IndexSet,
 };
 use jiff::Timestamp;
-use serde::{
-    Deserialize,
-    de::IgnoredAny,
-};
+use serde::Deserialize;
 
 use crate::{
     at::At,
@@ -449,9 +446,6 @@ pub(crate) struct RoutingFile {
     /// For nobody where the file does not hold it.
     #[serde(default)]
     news: ForWhom,
-    /// Read by the version before this one alone, which nobody's chat is exchanged by without it.
-    #[serde(default, rename = "fresh_start")]
-    _fresh_start: IgnoredAny,
     named_rows_free: Option<At>,
     reviewers_called: Option<At>,
     /// One where the file does not hold it.

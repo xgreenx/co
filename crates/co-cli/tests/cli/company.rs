@@ -452,7 +452,6 @@ impl Post {
             address: to.clone(),
             text: text.clone(),
             kind: Kind::Notice,
-            no_deadline: false,
             about: None,
         });
         self.1.lock().expect("the queue").resolved.push(resolve);

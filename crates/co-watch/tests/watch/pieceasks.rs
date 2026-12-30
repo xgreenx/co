@@ -350,6 +350,9 @@ fn who_has_a_row_and_rests_hears_once_that_something_waits_there() {
 #[test]
 fn the_record_of_an_earlier_version_reads_and_so_does_its_own() {
     let old: PieceAsksTold = serde_json::from_str(r#"["M-200001"]"#).expect("a record");
+    let moved = r#"{"told":["M-200001"],"rung":[],"moved":true}"#;
+    let moved: PieceAsksTold = serde_json::from_str(moved).expect("a record");
+    assert_eq!(moved, old);
     let text = serde_json::to_string(&old).expect("a text");
     assert!(text.contains("M-200001"), "{text}");
     let again: PieceAsksTold = serde_json::from_str(&text).expect("its own");

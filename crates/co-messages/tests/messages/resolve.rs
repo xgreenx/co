@@ -1118,7 +1118,6 @@ impl Desk {
             address: to.to_owned(),
             text: text.to_owned(),
             kind: Kind::Ask(by),
-            no_deadline: false,
             about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
@@ -1132,7 +1131,6 @@ impl Desk {
             address: to.to_owned(),
             text: text.to_owned(),
             kind: Kind::Notice,
-            no_deadline: false,
             about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
@@ -1151,7 +1149,6 @@ impl Desk {
             address: "me".to_owned(),
             text: format!("Merge {}.", merge.pr),
             kind: Kind::Ask(AnsweredBy::Merge(merge)),
-            no_deadline: false,
             about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), LEAD, &line)
@@ -2339,7 +2336,6 @@ fn a_new_message_may_ask_for_words_and_keeps_that_when_handed_on() {
         address: "me".to_owned(),
         text: format!("is {PR} the right base?"),
         kind: Kind::Ask(AnsweredBy::Words),
-        no_deadline: false,
         about: None,
     };
     let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &question)
@@ -2379,7 +2375,6 @@ fn an_ask_for_acts_keeps_them_when_handed_on_and_one_from_before_asks_for_words(
         address: "me".to_owned(),
         text: "Is it the right base?".to_owned(),
         kind: Kind::Ask(AnsweredBy::Acts(acts.clone())),
-        no_deadline: false,
         about: None,
     };
     let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &ask)

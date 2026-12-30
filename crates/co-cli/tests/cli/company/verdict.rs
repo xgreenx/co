@@ -577,7 +577,6 @@ find = ['http\.get\(']
             address: address.to_owned(),
             text: text.clone(),
             kind: Kind::Prompt,
-            no_deadline: false,
             about: None,
         };
         <Sending as answer::Answer<SendRoute>>::answer(&sending, &peer, outgoing)

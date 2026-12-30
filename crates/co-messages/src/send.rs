@@ -430,7 +430,7 @@ impl Sending {
                     files,
                     meeting: None,
                     notice: matches!(ask.kind, Kind::Notice | Kind::Prompt),
-                    no_deadline: ask.no_deadline,
+                    no_deadline: false,
                     answer,
                     reply: resolves.map(|resolves| resolves.id),
                     asks_back,
