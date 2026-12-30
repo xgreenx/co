@@ -1325,17 +1325,7 @@ fn the_daemon_alone_says_what_it_began_and_who_has_a_review() -> Outcome {
 #[test]
 fn no_take_is_dated_ahead() -> Outcome {
     let case = Case::open()?;
-    let taken = Taken {
-        role: "developer".to_owned(),
-        member: "local_developer".to_owned(),
-        name: "dry-developer".to_owned(),
-        row: "Menu".to_owned(),
-        repos: Vec::new(),
-        word: None,
-        leaves: None,
-        said: TakeSaid::default(),
-    };
-    let now = case.event("developer", taken)?;
+    let now = case.event("developer", takes("Menu"))?;
     assert_eq!(case.adds("developer", &case.log(), &now)?, Ok(()));
     let ahead = now.replace(AT, "2099-01-01T00:00:00+00:00");
     assert_ne!(ahead, now);

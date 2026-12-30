@@ -27,7 +27,6 @@ use crate::cmd::hook::longrun::{
 };
 use co_core::{
     At,
-    CompanyRoles,
     Home,
     Refusal,
     SessionRecord,

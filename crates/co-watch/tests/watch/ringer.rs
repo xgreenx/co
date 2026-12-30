@@ -8,7 +8,6 @@ use std::{
     fs,
     io::{
         self,
-        Write,
     },
     os::unix::fs::PermissionsExt,
     path::PathBuf,
@@ -19,7 +18,6 @@ use std::{
     sync::{
         Arc,
         Condvar,
-        LazyLock,
         Mutex,
         MutexGuard,
         atomic::{
@@ -2511,7 +2509,7 @@ fn a_hold_right_before_a_wakes_pid_is_saved_ends_it() {
     let (over, ends) = mpsc::channel::<()>();
     let before = {
         let (staff, machine, daemon) =
-            (bench.staff.clone(), bench.machine.clone(), daemon.clone());
+            (bench.staff.clone(), bench.machine.clone(), daemon);
         move || {
             machine
                 .running

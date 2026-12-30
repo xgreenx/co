@@ -52,7 +52,6 @@ use co_store::{
     roster::{
         Directory,
         DirectoryError,
-        RosterError,
     },
     store::ReadStore,
 };

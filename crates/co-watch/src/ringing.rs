@@ -130,15 +130,20 @@ impl Ringing {
         thread::Builder::new()
             .name("co ringer".to_owned())
             .spawn(move || {
-                while self.turn().is_continue() {}
+                while self.turn() {}
                 drop(held);
             })?;
         Ok(rings)
     }
 
     /// One turn: asks again what is due once the last ask was answered, waits for the next event or timed rule, then ticks the
-    /// ringer and starts each wake it claimed on a thread of its own. It breaks once the loop is to end.
-    pub fn turn(&mut self) -> ControlFlow<()> {
+    /// ringer and starts each wake it claimed on a thread of its own. Whether the loop goes on.
+    pub fn turn(&mut self) -> bool {
+        self.turned().is_continue()
+    }
+
+    /// The same, broken off at the word to end.
+    fn turned(&mut self) -> ControlFlow<()> {
         let now = self.clock.now();
         // One reading of the timed rules serves the ask's deadline and the wait.
         let timed = self.ringer.next();
@@ -170,7 +175,7 @@ impl Ringing {
         while let Ok(event) = self.heard.try_recv() {
             self.hear(Some(event), heard)?;
         }
-        let due = Some(&self.last).filter(|_| self.known);
+        let due = self.known.then_some(&self.last);
         let tick = match self.ringer.tick(due) {
             Ok(tick) => tick,
             Err(error) => {

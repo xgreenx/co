@@ -1086,7 +1086,7 @@ impl SeatTakes {
         self.writes(assigned.clone(), "assigned")?;
         // Who leads work runs no review, so its ask lies with the member.
         let reach = self.sends.staff.reach().map_err(NoticeError::from)?;
-        let review = Some(&action).filter(|_| !reach.directory.leads_work(member));
+        let review = (!reach.directory.leads_work(member)).then_some(&action);
         self.sends.ask_read(member, review, &text, &acts)?;
         self.board.oldest(member, named, &waiting, |_, seat| {
             seat.to = Some(member.to_owned());

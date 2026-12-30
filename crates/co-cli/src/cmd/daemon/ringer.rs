@@ -152,7 +152,7 @@ impl OwnRinger {
     /// Asks each wake to end that a hold covers which came while no ringer ran. Called before the daemon serves anybody.
     pub fn begin(&self) {
         if let Err(error) = self.ringer.begin() {
-            tracing::error!(%error, "co daemon: the wakes that a hold covers end at the ringer's first turn");
+            tracing::error!(%error, wakes = "left", "co daemon: the wakes that a hold covers end at the ringer's first turn");
         }
     }
 
