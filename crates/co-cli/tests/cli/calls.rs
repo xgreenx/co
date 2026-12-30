@@ -251,3 +251,33 @@ fn the_door_tells_of_a_call_that_ends_refused() -> Outcome {
     );
     Ok(())
 }
+
+/// What `co server run --memory 40` does where `systemd-run` runs `script`: its exit code and what it prints.
+fn serves_within(script: &str) -> Outcome<(Option<i32>, String)> {
+    let programs = tempfile::tempdir()?;
+    programs.path().join("systemd-run").script(script)?;
+    let path = format!("{}:/usr/bin:/bin", programs.path().display());
+    let ran = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["server", "run", "--memory", "40"])
+        .env("PATH", path)
+        .output()?;
+    Ok((ran.status.code(), String::from_utf8(ran.stdout)?))
+}
+
+/// Breaks: run a job without a limit where the machine sets none, and one job takes the memory of all; or let the kernel's end of
+/// one process end the whole run.
+#[test]
+fn a_run_gets_a_memory_limit_of_its_own_or_is_refused() -> Outcome {
+    let none = "#!/bin/sh\necho 'Failed to connect to bus' >&2\necho 'No medium found' >&2\nexit 1\n";
+    let why = "refused: a run gets no memory limit of its own: Failed to connect to bus No medium found\n";
+    assert_eq!(serves_within(none)?, (Some(2), why.to_owned()));
+    let sets = "#!/bin/sh\n[ \"$*\" != \"${*%true}\" ] || echo \"$*\"\n";
+    let (code, within) = serves_within(sets)?;
+    let limits = "-p MemoryMax=40% -p MemorySwapMax=0 -p OOMPolicy=continue ";
+    assert_eq!(code, Some(0));
+    assert!(
+        within.contains(limits) && within.ends_with(" server run\n"),
+        "{within}"
+    );
+    Ok(())
+}
