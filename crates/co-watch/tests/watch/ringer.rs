@@ -77,6 +77,8 @@ use co_messages::{
         Seq,
         SizedAsk,
         SizedRoute,
+        UncalledAsk,
+        UncalledRoute,
         UnheardAsk,
         UnheardRoute,
         UnwokenAsk,
@@ -134,6 +136,7 @@ use crate::ring::{
     member,
 };
 
+mod calls;
 mod idle;
 mod notices;
 
@@ -452,10 +455,12 @@ impl Waker for Launch {
 /// The context every member's conversation is compacted at.
 pub(crate) const COMPACTED_AT: u64 = 350_000;
 
-/// The doorbell: each session rung, and the sessions nothing listens on.
+/// The doorbell: each session rung, each call as the chat it goes through and the chat called, and the sessions
+/// nothing listens on.
 #[derive(Default)]
 struct Doorbell {
     rung: Mutex<Vec<String>>,
+    passed: Mutex<Vec<(String, String)>>,
     deaf: BTreeSet<String>,
 }
 
@@ -463,6 +468,12 @@ impl Ring for Doorbell {
     fn ring(&self, session: &CompanySession) -> bool {
         self.rung.lock().unwrap().push(session.as_str().to_owned());
         !self.deaf.contains(session.as_str())
+    }
+
+    fn pass(&self, by: &CompanySession, chat: &CompanySession) -> bool {
+        let call = (by.as_str().to_owned(), chat.as_str().to_owned());
+        self.passed.lock().unwrap().push(call);
+        !self.deaf.contains(by.as_str())
     }
 }
 
@@ -483,6 +494,7 @@ struct Notices {
     handovers: Mutex<Vec<HandoverAsk>>,
     sized: Mutex<Vec<SizedAsk>>,
     unwoken: Mutex<Vec<UnwokenAsk>>,
+    uncalled: Mutex<Vec<UncalledAsk>>,
     /// Told of the first ask on a failed wake, which waits for the other's word.
     slow: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
     limited: Mutex<Vec<LimitedAsk>>,
@@ -538,6 +550,12 @@ impl Daemon for Notices {
                 asked.send(()).unwrap();
                 answers.recv().unwrap();
             }
+            to_raw_value(&Reply::Answer(notice))
+        } else if route == UncalledRoute::NAME {
+            self.uncalled
+                .lock()
+                .unwrap()
+                .push(serde_json::from_str(ask.get()).unwrap());
             to_raw_value(&Reply::Answer(notice))
         } else if route == LimitedRoute::NAME {
             self.limited
