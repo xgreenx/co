@@ -603,28 +603,6 @@ fn a_recipient_with_no_session_id_is_refused_and_nothing_is_logged() {
     assert_eq!(desk.next_id(), MessageId::DAEMON);
 }
 
-/// Break: count a standing developer whom one task made a performance engineer among them, and it gets the review.
-#[test]
-fn a_review_with_no_deadline_goes_to_a_free_performance_engineer_while_the_reviewer_is_busy()
- {
-    let desk = Desk::new();
-    desk.holds(DEV_A, "performance-engineer");
-    desk.ask("rev-1", "busy").unwrap_or_else(|e| panic!("{e}"));
-    let sent = desk
-        .send("reviewer", "review", Kind::Ask(AnsweredBy::Words), true)
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(sent.sessions(), [PERFORMANCE]);
-    let sent = desk
-        .send(
-            "reviewer",
-            "review again",
-            Kind::Ask(AnsweredBy::Words),
-            false,
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(sent.sessions(), [REVIEWER]);
-}
-
 #[test]
 fn the_same_text_unanswered_within_the_resend_window_is_the_earlier_message() {
     let desk = Desk::new();

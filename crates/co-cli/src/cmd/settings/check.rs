@@ -441,11 +441,7 @@ impl Found {
             who.listed().iter().map(move |name| (place.clone(), name))
         });
         let served = routing.iter().flat_map(|routing| {
-            [
-                ("next_piece", &routing.next_piece),
-                ("news", &routing.news),
-                ("fresh_start", &routing.fresh_start),
-            ]
+            [("next_piece", &routing.next_piece), ("news", &routing.news)]
         });
         let served = served.flat_map(|(key, whom)| {
             let place = format!("build/{}: {key}", Setting::Routing);

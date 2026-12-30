@@ -65,7 +65,6 @@ impl Common<'_> {
             staff: self.staff.clone(),
             hearing: self.hearing.clone(),
             deliveries: Arc::clone(&self.deliveries),
-            begun: self.begun.clone(),
             decisions: decisions.clone(),
             starts: self.runs.clone(),
             stamps: Arc::clone(&self.daemon.stamps),

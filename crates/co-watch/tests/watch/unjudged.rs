@@ -31,8 +31,8 @@ use co_ledger::{
 };
 use co_store::roster::Change;
 use co_watch::{
+    attendance::Attendance,
     duty::Passed,
-    unbegun::Attendance,
     unjudged::Unjudged,
 };
 

@@ -29,10 +29,7 @@ use crate::{
         MessageId,
         Sent,
     },
-    msg::{
-        acted::Listed,
-        moved::MovedFrom,
-    },
+    msg::acted::Listed,
 };
 
 /// The messages one text carries.
@@ -89,7 +86,7 @@ impl fmt::Display for Header<'_> {
         match moved_from {
             // One that went to its piece left nobody waiting.
             Some(from) if !Action::is_named(&envelope.address) => {
-                write!(f, " ({})", MovedFrom(from))
+                write!(f, " (moved from {}, who had not begun it)", called(from))
             }
             Some(_) => Ok(()),
             None => Ok(()),

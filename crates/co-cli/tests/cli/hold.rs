@@ -27,7 +27,6 @@ use co_core::{
     At,
     Build,
     Env,
-    ForWhom,
     Home,
     SessionRecord,
     StaffLimits,
@@ -69,10 +68,6 @@ use co_messages::{
         ShowRoute,
         Word,
     },
-};
-use co_review::{
-    allowance::Bounds,
-    holds::Untold,
 };
 use co_staff::card::{
     Card,
@@ -287,11 +282,6 @@ impl Case {
             store: Arc::clone(store.reading()),
             kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             limits: StaffLimits::default(),
-            fresh_start: ForWhom::default(),
-            build: Build::compiled(),
-            bounds: Bounds { allowance: 5 },
-            questions: Box::new(Untold),
-            stages: Box::new(Untold),
         }
         .read()
         .held()

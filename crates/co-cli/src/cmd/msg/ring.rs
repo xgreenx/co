@@ -3,7 +3,6 @@
 //! It rings each live member's socket or launcher and wakes each down member headless on a thread of its own.
 
 use std::{
-    cell::OnceCell,
     collections::{
         BTreeSet,
         HashMap,
@@ -34,7 +33,6 @@ use co_core::{
     Clock,
     CompanySession,
     Config,
-    ForWhom,
     Home,
     IfThere as _,
     Pid,
@@ -47,35 +45,17 @@ use co_core::{
     StaffLimits,
     System,
     SystemClock,
-    TaskId,
     Wakes,
     company::WAKE_MODEL,
     daemon::{
         Socket,
         StoreId,
         StoreKind,
-        ask,
     },
 };
-use co_ledger::stages::{
-    self,
-    Stages,
-    StagesRoute,
-};
-use co_messages::{
-    members::{
-        KeptStaff,
-        Members,
-    },
-    question::RaisedRoute,
-};
-use co_review::{
-    allowance::Bounds,
-    fresh::{
-        FreshStart,
-        Tells,
-    },
-    holds::TellsStages,
+use co_messages::members::{
+    KeptStaff,
+    Members,
 };
 use co_session::{
     conversation::Reads,
@@ -90,11 +70,6 @@ use co_staff::{
     wake::Resume,
 };
 use co_store::{
-    exchanges::Exchanges,
-    raised::{
-        TaskQuestions,
-        TellsQuestions,
-    },
     roster::{
         self,
         Directory,
@@ -131,7 +106,6 @@ use crate::{
     cmd::{
         counted::Counted,
         hook::settings::SETTINGS,
-        msg::ANSWER,
         update::Job,
     },
     wake::Resumer,
@@ -187,18 +161,10 @@ impl Ring {
         // reading again only the logs that changed.
         let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let limits = build.limits().map_err(|e| refused(&e))?;
-        let routing = Config::load(build).map_err(|e| refused(&e))?.routing;
         let company = Company {
             store: Arc::clone(store.reading()),
             kept: kept.clone(),
             limits,
-            fresh_start: routing.fresh_start,
-            build: build.clone(),
-            bounds: Bounds {
-                allowance: routing.allowance,
-            },
-            questions: Box::new(Asked(daemon.clone())),
-            stages: Box::new(Asked(daemon.clone())),
         };
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
@@ -259,37 +225,6 @@ pub struct Company {
     pub kept: Arc<KeptStaff>,
     /// What each member never takes.
     pub limits: StaffLimits,
-    /// Whose sessions begin an empty conversation for a row that the present one does not know.
-    pub fresh_start: ForWhom,
-    /// The settings that are read again at each look: whose chats are exchanged, and so owe no summary before they go on.
-    pub build: Build,
-    /// What a member may hold.
-    pub bounds: Bounds,
-    /// The questions that rows wait for.
-    pub questions: Box<dyn TellsQuestions + Send + Sync>,
-    /// How far the open rows are.
-    pub stages: Box<dyn TellsStages + Send + Sync>,
-}
-
-/// The questions and the stages as the daemon at the socket tells them.
-struct Asked(Arc<Socket>);
-
-impl TellsQuestions for Asked {
-    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
-        let asked = ask::<RaisedRoute>(&*self.0, &tasks.to_vec(), ANSWER);
-        asked.map_err(|error| {
-            Refusal::new(format!("the open questions did not read: {error}"))
-        })
-    }
-}
-
-impl TellsStages for Asked {
-    fn stages(&self) -> Option<Stages> {
-        let asked = ask::<StagesRoute>(&*self.0, &stages::Ask { task: None }, ANSWER);
-        asked
-            .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: how far the rows are did not read"))
-            .ok()
-    }
 }
 
 impl Company {
@@ -317,7 +252,6 @@ impl Staff for Company {
             directory,
             roster,
             company: self,
-            awaiting: OnceCell::new(),
         })
     }
 }
@@ -327,49 +261,6 @@ struct Read<'c> {
     directory: Option<Arc<Directory>>,
     roster: Option<Arc<Roster>>,
     company: &'c Company,
-    /// The sessions that begin an empty conversation, read when the first is asked about.
-    awaiting: OnceCell<BTreeSet<String>>,
-}
-
-impl Read<'_> {
-    /// The sessions that begin an empty conversation before anything new; none where the roster, the tasks or
-    /// `exchange.toml` do not read.
-    fn awaiting(&self) -> BTreeSet<String> {
-        let Some(roster) = &self.roster else {
-            return BTreeSet::new();
-        };
-        let Company {
-            store,
-            questions,
-            stages,
-            bounds,
-            fresh_start: served,
-            build,
-            ..
-        } = &self.company;
-        let exchanges = match Exchanges::of(build) {
-            Ok(exchanges) => exchanges,
-            Err(error) => {
-                tracing::warn!(%error, "co_cli::cmd::msg::ring: whose chats are exchanged did not read; nobody begins anew");
-                return BTreeSet::new();
-            }
-        };
-        let fresh = FreshStart {
-            served,
-            roster,
-            exchanges: exchanges.as_ref(),
-        };
-        let tells = Tells {
-            questions: &**questions,
-            stages: &**stages,
-        };
-        let due = fresh.due(store, tells, *bounds, None);
-        due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(session, due)| due.is_summed().then_some(session))
-            .collect()
-    }
 }
 
 impl Staffed for Read<'_> {
@@ -420,12 +311,6 @@ impl Staffed for Read<'_> {
             let member = roster.by_session(session.as_str());
             member.is_some_and(|member| roster.rest_of(&member.name).is_none())
         })
-    }
-
-    fn begins_empty(&self, session: &CompanySession) -> bool {
-        self.awaiting
-            .get_or_init(|| self.awaiting())
-            .contains(session.as_str())
     }
 
     fn held(&self) -> Option<bool> {

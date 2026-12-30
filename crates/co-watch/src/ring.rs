@@ -121,8 +121,6 @@ pub trait Staffed {
     fn folder(&self, session: &CompanySession) -> Option<PathBuf>;
     /// Whether `session` is a standing member that nobody put to rest: a notice wakes no other.
     fn takes_work(&self, session: &CompanySession) -> bool;
-    /// Whether `session`'s member begins an empty conversation before anything new.
-    fn begins_empty(&self, session: &CompanySession) -> bool;
     /// Whether the owner's hold stands; none when the roster did not read, which the ringer takes for neither.
     fn held(&self) -> Option<bool>;
 }
@@ -773,7 +771,7 @@ impl Ringer {
             };
             // A conversation that ended before its first turn has no transcript to resume.
             let begun = self.processes.folder(&claude);
-            let empty = begun.is_none() || staff.begins_empty(&member);
+            let empty = begun.is_none();
             let left = last.as_ref().filter(|last| **last != claude);
             let named = || begun.or_else(|| self.processes.folder(left?));
             let Some(cwd) = staff.folder(&member).or_else(named) else {

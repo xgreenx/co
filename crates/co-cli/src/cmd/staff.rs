@@ -76,7 +76,6 @@ use co_messages::{
         ShowRoute,
     },
 };
-use co_review::fresh::FreshStart;
 use co_roles::roles::TaskPin;
 use co_session::prompt::Prompted;
 use co_staff::{
@@ -1519,17 +1518,13 @@ pub enum Start {
 }
 
 impl StartInput {
-    /// The conversation that `session` began at `at` with this input; none where nothing changed for it, where the
-    /// company does not name its member for a fresh start, and where the staff log names no conversation of it yet. The
-    /// session's plugin writes the first one with its question whether to begin anew: until then nothing shows that the
-    /// session can clear, and a member counted as one that will would wait for new rows for good.
-    pub fn began(&self, fresh: &FreshStart<'_>, session: &str, at: At) -> Option<Began> {
+    /// The conversation that `session` began at `at` with this input; none where nothing changed for it, for one that is no
+    /// member's, and where the staff log names no conversation of it yet: the session's plugin has the first one written.
+    pub fn began(&self, roster: &Roster, session: &str, at: At) -> Option<Began> {
         let (conversation, empty) = (self.session_id.as_ref()?, self.source.empty()?);
-        let member = fresh.roster.by_session(session)?;
-        let running = fresh.roster.running.get(session)?;
-        let another = running.conversation != *conversation
-            && fresh.served.serves(&member.name, &member.role);
-        another.then(|| Began {
+        roster.by_session(session)?;
+        let running = roster.running.get(session)?;
+        (running.conversation != *conversation).then(|| Began {
             at,
             session: session.to_owned(),
             conversation: conversation.clone(),
@@ -1553,13 +1548,7 @@ impl StartInput {
             return Ok(Start::Same);
         }
         let written = || -> Result<Option<Began>, Refusal> {
-            let served = &company.config()?.routing.fresh_start;
-            let fresh = FreshStart {
-                served,
-                roster: &roster,
-                exchanges: None,
-            };
-            let Some(began) = self.began(&fresh, session, company.now().into()) else {
+            let Some(began) = self.began(&roster, session, company.now().into()) else {
                 return Ok(None);
             };
             if company.nested()? {

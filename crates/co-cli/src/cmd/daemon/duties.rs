@@ -73,7 +73,6 @@ mod stuck;
 mod toolless;
 mod train;
 mod trials;
-mod unbegun;
 mod unbuilt;
 mod unjudged;
 mod weekly;
@@ -411,10 +410,6 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["trials"],
         start: |starting| starting.trials(),
-    },
-    Timed {
-        names: &["unbegun"],
-        start: |starting| starting.unbegun(),
     },
     Timed {
         names: &["unjudged-notes"],

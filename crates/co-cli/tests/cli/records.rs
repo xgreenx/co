@@ -91,7 +91,6 @@ use co_watch::{
     stuck::Stuck,
     toolless::Toolless,
     tried::Starts,
-    unbegun::Unbegun,
     unjudged::Unjudged,
     unnamed::LostEntries,
     weekly::WeeklyRuns,
@@ -190,7 +189,6 @@ fn every_duty_reads_what_the_version_before_remembered()
     before.read::<Stuck<Present, StoreStaffed>>();
     before.read::<Toolless<StoreStaffed, WakeGiven>>();
     before.read::<TopGripes>();
-    before.read::<Unbegun<Present>>();
     before.read::<Unjudged<Present>>();
     before.read::<WeeklyRuns>();
 

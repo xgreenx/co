@@ -198,21 +198,10 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
 fn a_shape_waits_in_a_place_of_its_own_where_an_architect_s_chat_comes_to_it() {
     let desk = Desk::with_oven("Fine.\\nAnother main object: none").with_card();
     // A write through a link would change the sample of all tests.
-    for (file, text) in [
-        (
-            "exchange.toml",
-            "for = [\"architect\"]\nbegins = \"begins.jsonl\"\n".to_owned(),
-        ),
-        (
-            "routing.toml",
-            fs::read_to_string(desk.build.join("routing.toml"))
-                .expect("the routing")
-                .replacen("fresh_start = [\"dev-2\"]", "fresh_start = \"all\"", 1),
-        ),
-    ] {
-        fs::remove_file(desk.build.join(file)).expect("the link");
-        fs::write(desk.build.join(file), text).expect("a setting");
-    }
+    let file = desk.build.join("exchange.toml");
+    fs::remove_file(&file).expect("the link");
+    let set = "for = [\"architect\"]\nbegins = \"begins.jsonl\"\n";
+    fs::write(&file, set).expect("a setting");
     desk.case.staff(Change::Began(Began {
         at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
         session: "local_arch-5".to_owned(),

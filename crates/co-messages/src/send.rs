@@ -16,10 +16,8 @@ use co_core::{
     CompanySession,
     MANAGER,
     OneLine as _,
-    PERFORMANCE_ENGINEER,
     PassedOver,
     PullRequestRef,
-    REVIEWER,
     Refusal,
     RunRef,
     Sha,
@@ -956,7 +954,7 @@ impl Reach {
 
     /// The recipients of `draft`'s address, which names the members `to`: a role with standing members takes its work
     /// there, one free member at a time; a role without them still reaches every
-    /// holder in an open task. With no deadline, a review for a busy `reviewer` may go to a free performance engineer.
+    /// holder in an open task.
     /// A member of the role that was put to rest or whose `limits` keep it from the message is passed over, and so is one who wrote a pull request
     /// that an ask links, while another can take it. Refused when a recipient,
     /// or every standing member of the role, is passed over. A member that is off gets no message, and one to
@@ -973,7 +971,7 @@ impl Reach {
         } else {
             self.but_off(to, limits)?
         };
-        let (address, no_deadline) = (draft.address.as_str(), draft.no_deadline);
+        let address = draft.address.as_str();
         let standing: Vec<&str> = to
             .iter()
             .map(String::as_str)
@@ -1029,17 +1027,7 @@ impl Reach {
                     others
                 }
             };
-            let spare: Vec<&str> = if no_deadline && address == REVIEWER {
-                let performance =
-                    self.directory.holders(PERFORMANCE_ENGINEER).into_iter();
-                performance
-                    .filter(|member| self.directory.staff.contains_key(*member))
-                    .filter(|member| over(member).is_none())
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let one = mailroom.dispatch(&able, &spare);
+            let one = mailroom.dispatch(&able);
             return Ok(Dispatched {
                 to: one.map(str::to_owned).into_iter().collect(),
                 passed_over,

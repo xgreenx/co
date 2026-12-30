@@ -123,7 +123,7 @@ pub struct Next {
     /// Whether it does so in no conversation that knows anything else: who wrote a change reviews it apart from the work, and a
     /// research is answered apart from any.
     pub apart: bool,
-    /// The messages it read since its last summary: no other conversation knows them.
+    /// The messages it read since it took that: no other conversation knows them.
     pub read: Vec<MessageId>,
 }
 
@@ -697,7 +697,7 @@ impl<C: Chats> Exchange<C> {
 
     /// Moves the conversation at `from` to `to`, and what the hooks know of it before: that lies beside a stored one, and in the
     /// cache under the former name of one that a chat left.
-    pub(crate) fn carry(&self, from: &Path, to: &Path) -> Result<(), Refusal> {
+    fn carry(&self, from: &Path, to: &Path) -> Result<(), Refusal> {
         let is_left = from.starts_with(self.home.claude_projects());
         let left = from.file_stem().filter(|_| is_left);
         for folder in &self.noted {
@@ -719,20 +719,16 @@ impl<C: Chats> Exchange<C> {
         now: Timestamp,
     ) -> Result<(), Refusal> {
         match stored.exists() {
-            true => self.carry(stored, &Self::beside(stored, now, |_| false)?),
+            true => self.carry(stored, &Self::beside(stored, now)?),
             false => Ok(()),
         }
     }
 
-    /// A free name beside the conversation in the store at `stored`, by the moment `now`: none that `is_meant` for another one.
-    pub(crate) fn beside(
-        stored: &Path,
-        now: Timestamp,
-        is_meant: impl Fn(&Path) -> bool,
-    ) -> Result<PathBuf, Refusal> {
+    /// A free name beside the conversation in the store at `stored`, by the moment `now`.
+    fn beside(stored: &Path, now: Timestamp) -> Result<PathBuf, Refusal> {
         let mut names = (now.as_millisecond()..)
             .map(|at| stored.with_extension(format!("{at}.jsonl")));
-        let free = names.find(|name| !name.exists() && !is_meant(name));
+        let free = names.find(|name| !name.exists());
         free.ok_or_else(|| {
             Refusal::new(format!("no name is free beside {}", stored.display()))
         })
@@ -1022,7 +1018,7 @@ impl<C: Chats> Exchange<C> {
         if lies {
             let away = if away == place {
                 // The same action keeps the one that the chat goes on with, which has that place.
-                Self::beside(&away, now, |_| false)?
+                Self::beside(&away, now)?
             } else {
                 // One that lies there under the same action is older.
                 self.step_aside(&away, now)?;
@@ -1263,7 +1259,7 @@ impl<C: Chats> Exchange<C> {
             false => " What it read last stands below, in its senders' words.",
         };
         format!(
-            " No summary may know what the conversation that you ran before this one read last.{others}{below}{}",
+            " The conversation that you ran before this one read more after you took this.{others}{below}{}",
             shown.entries()
         )
     }
@@ -1360,17 +1356,6 @@ impl<C: Chats> Duty for Exchange<C> {
         }
         told.back.clear();
         told.lent.retain(|session, _| loans.contains_key(session));
-        let moved = moves.values();
-        let moved = moved.flat_map(|one| one.kept_by.iter().chain([&one.action]));
-        let busy = moved.chain(loans.values().map(|one| &one.keeper));
-        let busy: BTreeSet<Action> = busy.cloned().collect();
-        let is_misfiled = self
-            .puts_right(&conversations, &roster, &busy, now)
-            .unwrap_or_else(|why| {
-                tracing::warn!(%why, "a stored conversation keeps the name of another action");
-                true
-            });
-        self.waits |= is_misfiled;
         let mut waiting = BTreeMap::new();
         moves.retain(|session, one| {
             let stays = one.is_written(session, &roster) || !one.lies();
@@ -1402,7 +1387,7 @@ impl<C: Chats> Duty for Exchange<C> {
                     read: _,
                 } = &next;
                 let member = roster.by_session(session);
-                let served = member.is_some_and(|member| set.serves(member));
+                let served = member.is_some_and(|member| set.may_keep(member));
                 // Another chat that is on its way to a research answers there.
                 let is_taken = matches!(action.act, Act::Research(_))
                     && moves.values().any(|one| one.action == *action);
@@ -1475,9 +1460,8 @@ impl<C: Chats> Duty for Exchange<C> {
                 }
             }
         }
-        // What an exchange has moved is not all in the staff log yet, and what stepped aside for a misfiled one may be a row's own.
-        if !is_misfiled
-            && moves.is_empty()
+        // What an exchange has moved is not all in the staff log yet.
+        if moves.is_empty()
             && let Err(why) = self.deletes_old(&conversations, (&roster, told), now)
         {
             tracing::warn!(%why, "old stored conversations are not looked for");

@@ -66,7 +66,6 @@ use crate::{
         CompanyError,
     },
     free::FreeRow,
-    fresh::OpenRow,
     member_now::{
         MemberNow,
         OwnRow,
@@ -598,30 +597,6 @@ pub struct MembersNow<'c> {
 }
 
 impl Board<'_> {
-    /// The open rows of `member`, as its empty conversation reads of them.
-    pub(crate) fn open_rows(&self, member: &Member) -> Vec<OpenRow> {
-        let now = self.now(member);
-        let rows = now.tasks.iter().flat_map(|own| &own.rows);
-        let told = rows.filter_map(|own| {
-            let (task, _) = self.planned(&own.row.task)?;
-            let id = own.row.row.id();
-            let requests = task.requests_of(id, Of::Any);
-            Some(OpenRow {
-                row: Subtask {
-                    task: task.id.parse().ok()?,
-                    row: id.to_owned(),
-                },
-                waits: own.stopped_by(),
-                requests: requests
-                    .filter(|pr| !task.settled.contains_key(*pr))
-                    .cloned()
-                    .collect(),
-                summary: task.summaries.get(id).map(|summary| summary.text.clone()),
-            })
-        });
-        told.collect()
-    }
-
     /// How each member of its roster stands, by its session.
     fn each_now(&self) -> BTreeMap<String, MemberNow> {
         let members = self.roster.members().iter();

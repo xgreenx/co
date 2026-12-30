@@ -224,8 +224,6 @@ struct Roster {
     cleared: BTreeMap<String, String>,
     /// By session, the folder that its chat runs in, where the daemon laid a conversation there.
     folders: BTreeMap<String, PathBuf>,
-    /// The sessions that begin an empty conversation before anything new.
-    awaiting: BTreeSet<String>,
     hold: Mutex<bool>,
     unread: Mutex<bool>,
     ticks: AtomicUsize,
@@ -271,10 +269,6 @@ impl Staffed for &Roster {
 
     fn takes_work(&self, session: &CompanySession) -> bool {
         self.is_member(session) && !self.resting.contains(session.as_str())
-    }
-
-    fn begins_empty(&self, session: &CompanySession) -> bool {
-        self.awaiting.contains(session.as_str())
     }
 
     fn held(&self) -> Option<bool> {
@@ -923,24 +917,6 @@ fn a_member_wakes_in_the_folder_of_its_own_chat() {
     let ticked = bench.tick(&ringer).into_iter();
     let folders: Vec<_> = ticked.map(|(wake, _)| wake.cwd).collect();
     assert_eq!(folders, [own]);
-}
-
-/// Break: resume it all the same, and a member that ended a row takes the next one with the memory of the last.
-#[test]
-fn a_member_that_begins_anew_is_woken_in_an_empty_conversation() {
-    let mut bench = Bench::peer();
-    Arc::get_mut(&mut bench.staff)
-        .unwrap()
-        .awaiting
-        .insert(PEER.into());
-    let ringer = bench.ringer();
-    bench.mail.owes("peer", &[("M-200001", false)]);
-    let woken: Vec<_> = bench
-        .tick(&ringer)
-        .into_iter()
-        .map(|(wake, _)| wake.empty)
-        .collect();
-    assert_eq!(woken, [true]);
 }
 
 /// A member whose conversation nothing names is woken by nobody, and named stranded once.

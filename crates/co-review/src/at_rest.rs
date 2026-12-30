@@ -422,8 +422,8 @@ impl Company<'_> {
     ) -> Result<BTreeMap<Subtask, String>, CompanyError> {
         let exchanges = Exchanges::of(self.build)?;
         let fresh = FreshStart {
+            roster,
             exchanges: exchanges.as_ref(),
-            ..self.fresh_start(roster)
         };
         if !fresh.is_exchanged(member) {
             return Ok(BTreeMap::new());

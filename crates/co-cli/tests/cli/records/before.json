@@ -45,7 +45,6 @@
   "store-link": {"told": {"gone": false}, "posted": []},
   "stuck": {"told": {"local_dev": "2026-01-05T10:00:00+00:00"}, "posted": []},
   "toolless": {"told": {}, "posted": []},
-  "unbegun": {"told": [["local_dev", "M-0001"]], "posted": []},
   "unjudged-notes": {"told": null, "posted": []},
   "weekly": {"told": {"due": {"ada": "2026-01-05T10:00:00Z"}}, "posted": []},
   "weekly-pace": {"told": {"at": "2026-01-05T10:00:00Z"}, "posted": []}

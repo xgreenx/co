@@ -12,10 +12,10 @@
 
 pub mod acted;
 pub mod alertwatch;
-pub mod alone;
 pub mod alsochanged;
 pub mod appapprovals;
 pub mod approved;
+pub mod attendance;
 pub mod authorless;
 pub mod authors;
 mod awaited;
@@ -121,7 +121,6 @@ pub mod toolless;
 pub mod train;
 pub mod tried;
 pub mod turns;
-pub mod unbegun;
 pub mod unbuilt;
 pub mod unjudged;
 pub mod unnamed;

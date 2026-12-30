@@ -41,7 +41,6 @@ use co_core::{
     Decision,
     Done,
     Env,
-    ForWhom,
     Home,
     Limit,
     Live,
@@ -4884,8 +4883,7 @@ fn a_notice_of_no_piece_for_a_worker_is_found_with_the_lead() -> Result<(), Box<
     desk.roster(Change::Began(began), "began");
     let mut notices = desk.duties.sends.clone();
     let before = notices.settings.now();
-    let mut config = before.config.clone();
-    config.routing.fresh_start = ForWhom::Members(vec!["developer".to_owned()]);
+    let config = before.config.clone();
     notices.settings = Settings::from(SettingsSet {
         build: Build::at(build.path()),
         config,
