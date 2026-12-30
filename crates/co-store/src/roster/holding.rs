@@ -104,6 +104,12 @@ pub(crate) struct Holdings {
 impl Holdings {
     pub(crate) fn add(&mut self, mut holds: Holds) {
         self.lines += 1;
+        let before = self.known.remove(&holds.conversation);
+        let before = before.filter(|one| one.holds.session == holds.session);
+        // A take of the same again puts nothing into it.
+        holds.begun |= before
+            .as_ref()
+            .is_some_and(|one| one.holds.begun && one.holds.actions == holds.actions);
         if let Some(first) = holds.actions.first() {
             self.contents.insert(first.clone(), holds.actions.clone());
             match holds.begun {
@@ -111,12 +117,6 @@ impl Holdings {
                 false => self.begun.remove(first),
             };
         }
-        let before = self.known.remove(&holds.conversation);
-        let before = before.filter(|one| one.holds.session == holds.session);
-        // A take of the same again puts nothing into it.
-        holds.begun |= before
-            .as_ref()
-            .is_some_and(|one| one.holds.begun && one.holds.actions == holds.actions);
         // What it knew before it knows since then.
         let before = before.map(|one| one.since).unwrap_or_default();
         let new = (holds.at, self.lines);
