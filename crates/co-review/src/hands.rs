@@ -884,16 +884,6 @@ impl Giver<'_> {
                     roster::Change::Laid(_) => {
                         return self.holds(Hands::Daemon, path, "laid");
                     }
-                    roster::Change::Began(began)
-                        if Timestamp::from(began.at) > self.store.now() =>
-                    {
-                        let at = began.at;
-                        return Err(NotHanded::Change {
-                            why: format!(
-                                "a conversation that begins at {at} has not begun"
-                            ),
-                        });
-                    }
                     // The daemon alone says what it began: a member would write its own proof.
                     roster::Change::Holds(holds) if holds.begun => {
                         return self.holds(Hands::Daemon, path, "holds");
