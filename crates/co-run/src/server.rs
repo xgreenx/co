@@ -287,7 +287,9 @@ impl Server {
             .map_err(ServerError::at(&place.lock))?;
         let began = Instant::now();
         place.begins(runner)?;
-        let mut folder = RunFolder::open(&place.top, runner)?;
+        // One that git no longer opens begins anew at the next run.
+        let mut folder =
+            RunFolder::open(&place.top, runner).inspect_err(|_| place.forgets())?;
         let taken = began.elapsed();
         let began = Instant::now();
         let (tree, pack) = caller.files(folder.held())?;

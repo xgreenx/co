@@ -433,6 +433,18 @@ fn a_connection_that_breaks_in_the_files_spoils_no_later_run() -> Outcome {
     Ok(())
 }
 
+/// Break: keep a folder whose repository is damaged, so that no later run of its branch begins.
+#[test]
+fn a_folder_that_git_does_not_open_begins_anew_at_the_next_run() -> Outcome {
+    let world = World::new()?;
+    world.adds("main")?;
+    world.adds("one")?;
+    fs::write(world.there("one/.git/HEAD"), "")?;
+    assert!(world.runs("one", "true")?.0.is_err());
+    assert_eq!(world.adds("one")?, "main");
+    Ok(())
+}
+
 /// The folder is as the scripts leave it: a commit on `main`, by a name of their own. Breaks: bring files anew that are there, by
 /// which all would be built again; or lose what the scripts built.
 #[test]
