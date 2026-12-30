@@ -552,6 +552,112 @@ fn what_does_not_read_as_times_stops_no_later_pass() {
     drop(meter);
 }
 
+/// Break: leave a folder that lies in the place of the times, or of those of the last look.
+#[test]
+fn a_folder_in_the_place_of_the_times_goes() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    let mut told = CostsTold::default();
+    let mut duty = kitchen.duty("1.0", at(0));
+    let mut now = at(0);
+    let mut pass = || {
+        now += Duration::from_secs(10);
+        assert_eq!(duty.pass(&mut told, now).expect("a pass"), []);
+    };
+    pass();
+    let costs = kitchen.home().members_dir(&kitchen.id).join("costs");
+    for (name, ms) in [("commands.log", 30), ("commands.taken", 40)] {
+        let deep = costs.join(name).join("deep");
+        fs::create_dir_all(&deep).expect("the folders");
+        fs::write(deep.join("one"), "1.0\tnext\t7\n").expect("a file");
+        pass();
+        kitchen
+            .ran()
+            .note("1.0", "next", Duration::from_millis(ms), true)
+            .expect("a time");
+        pass();
+        pass();
+    }
+    let stretches = kitchen.stretches();
+    let [stretch] = stretches.as_slice() else {
+        panic!("{stretches:?}");
+    };
+    assert_eq!(
+        stretch.commands,
+        BTreeMap::from([("next".to_owned(), vec![30, 40])])
+    );
+    drop(meter);
+}
+
+/// Breaks: read a file with a second name; or rename the times onto their own second name, which leaves both.
+#[test]
+fn times_with_a_second_name_are_counted_once() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    let mut told = CostsTold::default();
+    let mut duty = kitchen.duty("1.0", at(0));
+    let mut now = at(0);
+    let mut pass = || {
+        now += Duration::from_secs(10);
+        assert_eq!(duty.pass(&mut told, now).expect("a pass"), []);
+    };
+    pass();
+    kitchen
+        .ran()
+        .note("1.0", "next", Duration::from_millis(30), true)
+        .expect("a time");
+    let costs = kitchen.home().members_dir(&kitchen.id).join("costs");
+    fs::hard_link(costs.join("commands.log"), costs.join("commands.taken"))
+        .expect("a second name");
+    for _ in 0..4 {
+        pass();
+    }
+    let stretches = kitchen.stretches();
+    let [stretch] = stretches.as_slice() else {
+        panic!("{stretches:?}");
+    };
+    assert_eq!(
+        stretch.commands,
+        BTreeMap::from([("next".to_owned(), vec![30])])
+    );
+    drop(meter);
+}
+
+/// Break: end the pass where the folder of the commands' times can't be made.
+#[test]
+fn a_file_in_the_place_of_their_folder_stops_no_count_of_the_daemon() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    let members = kitchen.home().members_dir(&kitchen.id);
+    fs::create_dir_all(&members).expect("the members' folder");
+    fs::write(members.join("costs"), "").expect("a file");
+    let mut told = CostsTold::default();
+    let mut duty = kitchen.duty("1.0", at(0));
+    duty.pass(&mut told, at(0) + MINUTE).expect("a pass");
+    let stretches = kitchen.stretches();
+    let [stretch] = stretches.as_slice() else {
+        panic!("{stretches:?}");
+    };
+    assert_eq!(stretch.served_ms, 60_000);
+    drop(meter);
+}
+
+/// Break: go by the whole path to add a time.
+#[test]
+fn no_time_is_written_through_a_link_in_the_place_of_their_folder() {
+    let kitchen = Kitchen::open();
+    let members = kitchen.home().members_dir(&kitchen.id);
+    fs::create_dir_all(&members).expect("the members' folder");
+    let outside = kitchen.folder.path().join("outside");
+    fs::create_dir(&outside).expect("a folder");
+    symlink(&outside, members.join("costs")).expect("a link");
+    kitchen
+        .ran()
+        .note("1.0", "next", MINUTE, true)
+        .expect_err("no link is followed");
+    assert_eq!(fs::read_dir(&outside).expect("it stands").count(), 0);
+}
+
 /// Breaks: keep the stretches, or the commands' times, in one folder for all companies of a home; let other users into the
 /// members' folder.
 #[test]
