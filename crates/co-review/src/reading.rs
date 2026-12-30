@@ -288,12 +288,24 @@ impl<'d> OfFile<'d> {
         let mut files: Vec<OfFile<'d>> = texts
             .map(|text| {
                 let head = text.lines().next().unwrap_or_default();
-                let path = Patch::path(text).unwrap_or(head);
-                OfFile { path, text }
+                let file = OfFile { path: head, text };
+                let path = Patch::path(text).or_else(|| file.said("rename to "));
+                OfFile {
+                    path: path.unwrap_or(head),
+                    text,
+                }
             })
             .collect();
         files.sort_by_key(OfFile::folder);
         files
+    }
+
+    /// The paths that `files` change: of a renamed one the path it had, too.
+    fn touched<'a>(files: &'a [OfFile<'d>]) -> impl Iterator<Item = &'d str> + 'a {
+        files.iter().flat_map(|file| {
+            let old = file.said("rename from ");
+            [file.path].into_iter().chain(old)
+        })
     }
 
     fn folder(&self) -> &'d str {
@@ -343,6 +355,13 @@ impl<'d> OfFile<'d> {
     /// Whether a line of its head begins with `words`.
     fn says(&self, words: &str) -> bool {
         self.head().lines().any(|line| line.starts_with(words))
+    }
+
+    /// The path behind `words` in a line of its head; none where git writes it in quotes.
+    fn said(&self, words: &str) -> Option<&'d str> {
+        let mut lines = self.head().lines();
+        let path = lines.find_map(|line| line.strip_prefix(words))?;
+        (!path.starts_with('"')).then_some(path)
     }
 
     /// The words of the lines that stand in the file now, each a run of the signs that paths are made of.
@@ -789,11 +808,11 @@ impl Head<'_> {
         known.pieces.extend(whole_pieces);
         known.told.extend(shown.known.told);
         known.placed = shown.known.placed;
-        known.changed = changed.iter().map(|file| file.path.to_owned()).collect();
+        known.changed = OfFile::touched(&changed).map(str::to_owned).collect();
         let mut begins = String::new();
         if let Some(mut since) = shown.since {
             callers.extend(since.follows(&view, &texts, &mut shown.lines));
-            let paths: BTreeSet<&str> = changed.iter().map(|file| file.path).collect();
+            let paths: BTreeSet<&str> = OfFile::touched(&changed).collect();
             callers.extend(since.taken_back(&paths));
             known.pieces = since.pieces(&view, known.pieces);
             for (path, lines) in &since.held().lines.0 {

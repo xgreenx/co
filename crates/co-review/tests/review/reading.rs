@@ -682,8 +682,8 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
 }
 
 /// Breaks: leave a caller that changed too untold, or call a function its own caller; say that all callers of a name are here
-/// where one is not, where they are not known, or where the change leaves out the file of one, as it does a generated one; or
-/// hide in the first lines that callers are left out, how many, or what prints them.
+/// where one is not, where they are not known, or where the change leaves out the file of one, as it does a generated one;
+/// know a renamed file by another name than its new one; or hide in the first lines that callers are left out, how many, or what prints them.
 #[test]
 fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
     let long = |line: usize| format!("step({line});{}\n", "x".repeat(2000));
@@ -725,6 +725,11 @@ fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
     assert!(!callers.contains("above in the change"), "{callers}");
     let told = without.callers_here;
     assert!(told.contains("search for none: `asks`.\n"), "{told}");
+
+    let renamed = "diff --git a/old.rs b/a.rs\nsimilarity index 90%\nrename from old.rs\nrename to a.rs\n\
+                   --- a/old.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let callers = beside(renamed, of.clone(), 100_000)?.callers.concat();
+    assert!(callers.contains("above in the change: 1\n"), "{callers}");
 
     let beside = shown(of.clone(), 100_000)?;
     let callers = beside.callers.concat();
