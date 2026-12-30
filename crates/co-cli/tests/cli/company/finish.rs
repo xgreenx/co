@@ -90,6 +90,31 @@ impl Drop for Behind {
     }
 }
 
+impl Case {
+    /// The chat of the member `key` runs [`CHAT`], begun for questions on a subject that is called as they are.
+    fn begins(&self, key: &str) {
+        let (at, session) = (At::from(Timestamp::UNIX_EPOCH), format!("local_{key}"));
+        self.staff(Change::Began(Began {
+            at,
+            session: session.clone(),
+            conversation: CHAT.to_owned(),
+            empty: true,
+        }));
+        self.staff(Change::Holds(Holds {
+            at,
+            conversation: CHAT.to_owned(),
+            session,
+            actions: vec![
+                format!("developer/research/{}/{key}", self.task)
+                    .parse()
+                    .expect("an action"),
+            ],
+            begun: true,
+            given: Vec::new(),
+        }));
+    }
+}
+
 /// Breaks: say nothing of what the chat runs; wake a member whose chat runs nothing; ask one at rest, which reads it once the
 /// rest ended; or print a credential that a command holds.
 #[test]
@@ -103,25 +128,14 @@ fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
         let args = ["staff", "rest", key, "--because", "a test"];
         let ran = case.co("manager", &args, "");
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-        (ran.out, post.mail(&format!("developer/work/T-0001/{key}")))
+        (
+            ran.out,
+            post.mail(&format!("developer/research/{}/{key}", case.task)),
+        )
     };
     let command = "cd /w && sleep 900; make count";
     let running = Behind::of(&case, "dev-ring", command);
-    let (at, session) = (At::from(Timestamp::UNIX_EPOCH), "local_dev-ring");
-    case.staff(Change::Began(Began {
-        at,
-        session: session.to_owned(),
-        conversation: CHAT.to_owned(),
-        empty: true,
-    }));
-    case.staff(Change::Holds(Holds {
-        at,
-        conversation: CHAT.to_owned(),
-        session: session.to_owned(),
-        actions: vec!["developer/work/T-0001/dev-ring".parse().expect("an action")],
-        begun: true,
-        given: Vec::new(),
-    }));
+    case.begins("dev-ring");
     let (out, mail) = rests("dev-bell");
     assert!(
         !out.contains("background") && mail.is_empty(),
@@ -130,7 +144,7 @@ fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
     let (out, mail) = rests("dev-ring");
     let named = "- `sleep 900; make count`, since ";
     assert!(
-        out.contains(named) && out.contains("end them first"),
+        out.contains(named) && out.contains("asked to end them first"),
         "{out}"
     );
     let [(Kind::Ask(AnsweredBy::Words), text)] = mail.as_slice() else {
@@ -190,6 +204,7 @@ fn no_rest_begins_before_the_ask_to_end_its_commands_went_out() {
         case.hire(key, "developer");
     }
     let _running = Behind::of(&case, "dev-ring", "make count");
+    case.begins("dev-ring");
     for args in [
         &["staff", "rest", "dev-ring", "--because", "a test"][..],
         &["staff", "size", "small", "--keep", "dev-bell"],
