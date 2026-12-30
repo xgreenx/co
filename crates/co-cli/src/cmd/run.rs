@@ -1512,13 +1512,13 @@ impl AddArgs {
                 }
             }
         };
-        let role = store
-            .roster()?
+        let roster = store.roster()?;
+        let role = roster
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
         let row = self.task.as_ref().zip(self.row.as_deref());
         let action = Endings::of(store)
-            .started_from(&store.roster()?, &owner, row)?
+            .started_from(&roster, &owner, row)?
             .map(|action| action.to_string());
         // The clone may stand on another branch by now than the one that its push sends.
         let pushed = self.push.as_ref().and_then(|push| push.branch.clone());

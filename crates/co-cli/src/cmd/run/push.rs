@@ -447,15 +447,15 @@ impl Queue<'_, '_> {
     ) -> Result<What, Refusal> {
         let store = self.company.reader()?;
         let owner = self.company.caller(store)?;
-        let role = store
-            .roster()?
+        let roster = store.roster()?;
+        let role = roster
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
         let row = Stopped::one_row(store, &owner)?;
         let (task, row) = row.unzip();
         let of = task.as_ref().zip(row.as_deref());
         let action = Endings::of(store)
-            .started_from(&store.roster()?, &owner, of)?
+            .started_from(&roster, &owner, of)?
             .map(|action| action.to_string());
         Ok(What {
             owner,
