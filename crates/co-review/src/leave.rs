@@ -237,7 +237,8 @@ impl Company<'_> {
         };
         let staff = self.staff()?;
         let member = staff.by_session(&self.session.id);
-        Ok(member.is_some_and(|member| exchanges.serves(member)))
+        let fresh = &self.config.routing.fresh_start;
+        Ok(member.is_some_and(|member| exchanges.keeps(member, fresh, &staff)))
     }
 
     /// Refused where a text of `leaving` holds a credential.
