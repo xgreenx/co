@@ -607,7 +607,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 45] = [
+    pub const ALL: [Setting; 46] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -672,7 +672,6 @@ impl Setting {
             Setting::Deploys => "deploys.toml",
             Setting::Disk => "disk.toml",
             Setting::Docker => "docker.toml",
-            Setting::Server => "server.toml",
             Setting::Fresh => "fresh.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
@@ -696,6 +695,7 @@ impl Setting {
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
             Setting::Scopes => "scopes.toml",
+            Setting::Server => "server.toml",
             Setting::Shape => "shape.toml",
             Setting::Shell => "shell.toml",
             Setting::Slack => "slack.toml",
@@ -729,6 +729,7 @@ impl Setting {
             | Setting::Recall
             | Setting::Research
             | Setting::Scopes
+            | Setting::Server
             | Setting::Shape
             | Setting::Shell
             | Setting::Slack
@@ -743,7 +744,6 @@ impl Setting {
             | Setting::Checks
             | Setting::Deploys
             | Setting::Docker
-            | Setting::Server
             | Setting::Issues
             | Setting::Limits
             | Setting::Page
@@ -825,6 +825,7 @@ impl Setting {
             | Setting::Consents
             | Setting::Deploys
             | Setting::Docker
+            | Setting::Server
             | Setting::Harness
             | Setting::Issues
             | Setting::Limits
