@@ -170,9 +170,10 @@ impl Answer<FindRoute> for Reading {
             more: false,
             newest: VecDeque::new(),
         });
-        let written = self.room.read(|mailroom| mailroom.written());
+        let member = asking.member.as_str();
+        let written = self.room.read(|mailroom| mailroom.written_for(member));
         written
-            .newest_of(asking.member.as_str(), |sent| {
+            .newest_of(member, |sent| {
                 let Ok(mail) = &mut found else { return false };
                 if ask.ends_at(&sent) {
                     return false;
@@ -211,7 +212,7 @@ impl Answer<InboxRoute> for Reading {
         let reach = self.reach()?;
         let member = asking.member.as_str();
         let mut messages = if ask.all {
-            let written = self.room.read(|mailroom| mailroom.written());
+            let written = self.room.read(|mailroom| mailroom.written_for(member));
             written.messages(member).map_err(|e| {
                 Refusal::new(format!("the daemon's log cannot be read: {e}"))
             })?
@@ -232,16 +233,16 @@ impl Answer<InboxRoute> for Reading {
 }
 
 impl Answer<ShowRoute> for Reading {
-    /// The message `id` when the caller sent or received it; another member's message refuses as a missing one does,
+    /// The message `id` when the caller sent or received it, or asked what it answers; another member's message refuses as a missing one does,
     /// so an id tells the caller nothing of mail not its own.
     fn answer(&self, asking: &Asking, id: MessageId) -> Result<Received, Refusal> {
         let reach = self.reach()?;
         let member = asking.member.as_str();
-        let found = self
-            .room
-            .message(id)?
-            .filter(|sent| sent.opens_to(member))
-            .ok_or_else(|| Refusal::new(format!("no message {id} of yours")))?;
+        let missing = || Refusal::new(format!("no message {id} of yours"));
+        let found = self.room.message(id)?.ok_or_else(missing)?;
+        if !self.room.opens(member, &found)? {
+            return Err(missing());
+        }
         self.files.shown(&reach, &found)
     }
 }

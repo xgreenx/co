@@ -4717,6 +4717,7 @@ fn asked(id: &str, member: &str, text: String) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     }
 }
@@ -4887,6 +4888,7 @@ fn lined(id: &str, pr: &str, sha: &str) -> [Record; 2] {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     };
     let line = MergeLine {

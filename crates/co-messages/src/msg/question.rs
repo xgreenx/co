@@ -818,6 +818,7 @@ impl Questioning {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
             acts: Vec::new(),
         }
@@ -1486,22 +1487,23 @@ impl Questioning {
 
 impl Answer<RaisedRoute> for Questioning {
     /// The questions of `tasks`; of one whose texts stay with its members, any other caller learns that it was asked, to
-    /// whom, by whom and since when.
+    /// whom, by whom and since when, and not which of its rows a message waits at.
     fn answer(
         &self,
         by: &answer::Asking,
         tasks: Vec<TaskId>,
     ) -> Result<TaskQuestions, Refusal> {
-        let told = self
-            .sending
-            .room
-            .read(|mailroom| mailroom.questions().of(&tasks));
+        let told = self.sending.room.read(|mailroom| mailroom.told_of(&tasks));
         let closed = self.build.closed_tasks()?;
-        let mut kept = tasks
+        let is_closed = |task: &&TaskId| closed.named(task.as_str()).is_some();
+        let waited: BTreeSet<TaskId> = told
+            .asks_wait()
             .iter()
-            .filter(|task| closed.named(task.as_str()).is_some())
-            .peekable();
-        if kept.peek().is_none() {
+            .map(|row| row.task.clone())
+            .collect();
+        let kept: BTreeSet<&TaskId> =
+            tasks.iter().chain(&waited).filter(is_closed).collect();
+        if kept.is_empty() {
             return Ok(told);
         }
         let Reach { directory, .. } = self.sending.staff.reach()?;
@@ -1509,7 +1511,7 @@ impl Answer<RaisedRoute> for Questioning {
             id: by.member.as_str().to_owned(),
             claude: None,
         };
-        kept.try_fold(told, |told, id| {
+        kept.into_iter().try_fold(told, |told, id| {
             let task = self.store.load(id.as_str())?;
             Ok(match directory.shows(&task, &caller, &closed) {
                 true => told,

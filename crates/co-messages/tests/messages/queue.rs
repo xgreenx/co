@@ -12,7 +12,6 @@ use co_core::{
 };
 use co_messages::messages::{
     WATCHER,
-    inbox::Inbox,
     mailroom::{
         History,
         Mailroom,
@@ -71,6 +70,7 @@ fn sent(n: u32, sender: &str, to: &[&str]) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     }
 }
@@ -125,7 +125,7 @@ trait Look {
     fn reopened(folder: &TempDir) -> Self;
     /// The ids of the asks in `member`'s queue.
     fn queue(&self, member: &str) -> Vec<MessageId>;
-    fn inbox(&self, member: &str) -> Inbox;
+    fn load(&self, member: &str) -> usize;
     fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str]) -> Option<&'a str>;
 }
 
@@ -138,8 +138,8 @@ impl Look for Room {
         self.read(|mailroom| mailroom.inbox(member).queue().map(|m| m.id).collect())
     }
 
-    fn inbox(&self, member: &str) -> Inbox {
-        self.read(|mailroom| mailroom.inbox(member).clone())
+    fn load(&self, member: &str) -> usize {
+        self.read(|mailroom| mailroom.inbox(member).load())
     }
 
     fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str]) -> Option<&'a str> {
@@ -160,7 +160,7 @@ fn a_message_that_owes_an_answer_asks_from_the_genesis_line_on_and_one_before_it
         "a sender's own message asks it nothing"
     );
     assert_eq!(
-        room.inbox(DEV).unread().count(),
+        room.read(|mailroom| mailroom.inbox(DEV).unread().count()),
         2,
         "the history's message is still unread"
     );
@@ -278,7 +278,7 @@ fn an_ask_parked_until_a_pull_request_returns_once_its_settle_is_logged_and_stay
     );
     assert_eq!(room.queue(DEV), []);
     assert_eq!(
-        room.inbox(DEV).ask(id(1)).map(|m| m.id),
+        room.read(|mailroom| mailroom.inbox(DEV).ask(id(1)).map(|m| m.id)),
         Some(id(1)),
         "parked, it is still the member's ask"
     );
@@ -548,13 +548,9 @@ fn a_read_ask_in_the_queue_is_work_and_a_parked_one_is_none() {
             Record::Sent(sent(4, LEAD, &["dev_4"])),
         ],
     );
-    assert_eq!(room.inbox("dev_1").load(), 1);
-    assert_eq!(
-        room.inbox("dev_4").load(),
-        1,
-        "an unread ask is one piece of work"
-    );
-    assert_eq!(room.inbox("dev_2").load(), 0);
+    assert_eq!(room.load("dev_1"), 1);
+    assert_eq!(room.load("dev_4"), 1, "an unread ask is one piece of work");
+    assert_eq!(room.load("dev_2"), 0);
     assert!(room.settle(&pr, at(5), Settling::Closed).expect("a settle"));
     assert_eq!(room.queue("dev_2"), [id(2)], "back from its park");
     assert_eq!(room.dispatch(&["dev_1", "dev_3"], &[]), Some("dev_3"));
@@ -609,7 +605,9 @@ fn a_queue_reads_the_same_after_a_reopen() {
     let reopened = Room::reopened(&folder);
     assert_eq!(reopened.queue(DEV), room.queue(DEV));
     assert_eq!(reopened.queue(DEV), [id(1)]);
-    assert_eq!(reopened.inbox(DEV), room.inbox(DEV));
+    reopened.read(|again| {
+        room.read(|first| assert_eq!(again.inbox(DEV), first.inbox(DEV)));
+    });
 }
 
 #[test]

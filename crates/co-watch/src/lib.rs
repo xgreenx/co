@@ -79,6 +79,7 @@ pub mod ownlogin;
 pub mod ownmerges;
 pub mod pace;
 pub mod passedkeys;
+pub mod pieceasks;
 pub mod placeline;
 mod plain;
 pub mod pointed;

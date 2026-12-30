@@ -264,6 +264,8 @@ pub struct Common<'d> {
     pub calls: CallNews,
     /// Their open seats, by which an ask by hand is refused.
     pub board: CallBoard,
+    /// Held while who runs which action is read, by [`Runs::turn`](co_messages::msg::runs::Runs::turn).
+    pub runs_turn: Arc<Mutex<()>>,
     /// The drafts of the designs.
     pub drafts: Arc<DraftBox>,
     /// The judge of how many requests are open, for who opens one more and for the duty.
@@ -423,6 +425,7 @@ impl<'d> Common<'d> {
             }),
         });
         Ok(Common {
+            runs_turn: Arc::default(),
             waiting: Arc::new(Waiting::of(
                 &BOARD_ACCOUNTS,
                 Arc::clone(&room),

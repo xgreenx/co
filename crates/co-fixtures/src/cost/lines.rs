@@ -350,6 +350,11 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "piece-asks",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
         of: "unbegun",
         first: &[LOG, STAMP],
         again: &[],

@@ -53,6 +53,7 @@ mod overtime;
 mod own_login;
 mod pace;
 mod passed_keys;
+mod piece_asks;
 mod power;
 mod recordings;
 mod releases;
@@ -344,6 +345,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["rowfree"],
         start: |starting| starting.row_free(),
+    },
+    Timed {
+        names: &["piece-asks"],
+        start: |starting| starting.piece_asks(),
     },
     Timed {
         names: &["rounds"],

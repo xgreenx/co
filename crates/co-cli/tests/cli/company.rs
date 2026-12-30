@@ -160,6 +160,7 @@ use co_messages::{
     },
     members::KeptStaff,
     messages::{
+        left_open::Owed,
         mailroom::{
             History,
             Mailroom,
@@ -174,6 +175,7 @@ use co_messages::{
             DecisionsAsk,
             DecisionsRoute,
         },
+        runs::OwedAtRoute,
         taken::{
             Marked,
             TakenRoute,
@@ -224,6 +226,7 @@ use co_review::{
     },
 };
 use co_store::{
+    action::NamedAction,
     log::LogRow as _,
     raised::TaskQuestions,
     roster::{
@@ -355,6 +358,8 @@ struct Queue {
     also: AlsoChanged,
     /// How far each open request is.
     requests: Vec<OpenRequest>,
+    /// The asks that were read at the action which the caller runs, and not answered.
+    owed: Vec<Owed>,
 }
 
 /// The line of a next piece.
@@ -394,6 +399,7 @@ enum Written {
     Begun(NamedFiles),
     Lints(LintAsk),
     Point(PointAsk),
+    Action(NamedAction),
 }
 
 impl Post {
@@ -429,6 +435,7 @@ impl Post {
             deaf: None,
         };
         SentTo {
+            action: None,
             id: format!("M-{:04}", taken.len())
                 .parse::<MessageId>()
                 .expect("an id"),
@@ -641,6 +648,9 @@ impl Case {
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
+                (OwedAtRoute::NAME, Some(Written::Action(NamedAction::Row(_))), _) => {
+                    Answer::of(&taken.1.lock().expect("the queue").owed)
+                }
                 (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
                 (ActionRoute::NAME, Some(Written::Held(Which::Own(conversation))), _) => {
                     let about = format!("developer/ask/{conversation}");

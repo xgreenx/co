@@ -261,6 +261,7 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer()
 -> Result<(), Box<dyn Error>> {
     let tasks = folder("tasks");
     let sent = SentTo {
+        action: None,
         id: "M-0001".parse::<MessageId>()?,
         to: vec![Recipient {
             name: member_name("dev-1"),

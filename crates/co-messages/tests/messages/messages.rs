@@ -68,6 +68,7 @@ pub(crate) fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     }
 }
@@ -130,6 +131,7 @@ fn a_sent_line_keeps_python_spacing_and_its_characters_past_ascii() {
             offer: false,
             wake: Some(Wake::Ride),
             about: None,
+            from: None,
             teller: None,
         })
     );
@@ -368,6 +370,23 @@ fn the_same_text_resent_unanswered_within_its_window_is_the_earlier_message() {
         again(60).repeats(&answered),
         None,
         "a recipient wrote back since"
+    );
+    let row = |sent: Sent| Sent {
+        to: vec!["developer/work/T-0001/Menu".into()],
+        ..sent
+    };
+    let by_its_worker = Sent {
+        answer: true,
+        reply: Some(first.id),
+        ..sent(2, 30, "local_b", &["local_a"])
+    };
+    let waits = [row(first.clone())];
+    assert_eq!(again(60).repeats(&waits).map(|m| m.id), Some(first.id));
+    let answered = [row(first.clone()), by_its_worker];
+    assert_eq!(
+        again(60).repeats(&answered),
+        None,
+        "whoever works there answered"
     );
 }
 

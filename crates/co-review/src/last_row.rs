@@ -309,6 +309,8 @@ pub(crate) struct Board<'r> {
     needs: OfferNeeds,
     /// How far the rows are, where somebody told it.
     stages: Option<Stages>,
+    /// The rows that an open ask waits at: they are offered before the others.
+    asks_wait: BTreeSet<Subtask>,
 }
 
 impl<'r> Board<'r> {
@@ -362,6 +364,7 @@ impl<'r> Board<'r> {
             hold,
             needs: OfferNeeds::default(),
             stages: None,
+            asks_wait: told.asks_wait().clone(),
         })
     }
 
@@ -467,10 +470,15 @@ impl<'r> Board<'r> {
         self.in_order(now.to_start().cloned())
     }
 
-    /// `rows` in the one order they are offered in.
+    /// `rows` in the one order they are offered in, those that an open ask waits at before the others.
     fn in_order(&self, rows: impl Iterator<Item = FreeRow>) -> Vec<FreeRow> {
         let mut rows: Vec<FreeRow> = rows.collect();
-        rows.sort_by_cached_key(|one| self.places.of(&one.task, &one.row));
+        rows.sort_by_cached_key(|one| {
+            let asked =
+                |row: &Subtask| row.task.as_str() == one.task && row.row == one.row.id();
+            let waits = self.asks_wait.iter().any(asked);
+            (!waits, self.places.of(&one.task, &one.row))
+        });
         rows
     }
 

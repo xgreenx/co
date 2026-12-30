@@ -42,10 +42,13 @@ use co_store::{
     },
 };
 
+use crate::msg::decisions::LogEnd;
+
 use super::{
     mailroom::{
         Mailroom,
         MailroomError,
+        Runners,
         Tail,
     },
     record::{
@@ -174,7 +177,7 @@ impl Moves {
 
 impl TellsQuestions for Room {
     fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
-        Ok(self.read(|mailroom| mailroom.questions().of(tasks)))
+        Ok(self.read(|mailroom| mailroom.told_of(tasks)))
     }
 }
 
@@ -218,6 +221,26 @@ impl Room {
         }
         self.opened.notify_all();
         drop(looking);
+    }
+
+    /// Whether `member` may open `sent`: its sender, whom it reached, and of an answer who asked, wherever it lies.
+    pub(crate) fn opens(&self, member: &str, sent: &Sent) -> Result<bool, Refusal> {
+        let reached = |mailroom: &Mailroom| mailroom.reached(member, sent.id);
+        if sent.opens_to(member) || self.read(reached) {
+            return Ok(true);
+        }
+        let asked = sent.reply.filter(|_| sent.answer);
+        let asked = asked.map(|id| self.message(id)).transpose()?.flatten();
+        Ok(asked.is_some_and(|asked| asked.sender == member))
+    }
+
+    /// Takes which member's chat runs each action from now on. Where mail changed hands with it, every waiter looks again.
+    /// `staff` is how far the staff log was read for it; none while the seats of the reviews are not known yet.
+    pub fn run(&self, runners: Runners, staff: Option<LogEnd>) {
+        let moved = self.lock().run(runners, staff);
+        if moved {
+            self.changed.notify_all();
+        }
     }
 
     /// Counts a member's normal turn end, and wakes every waiter to look again.

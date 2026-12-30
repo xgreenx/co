@@ -1013,6 +1013,7 @@ impl Mail<'_> {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
         })
     }

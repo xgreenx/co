@@ -36,6 +36,27 @@ fn a_take_prints_the_steps_of_its_row() {
     assert!(ran.out.contains(&told), "{}", ran.out);
 }
 
+/// Break: say nothing of an ask that an earlier conversation read at the row, and nobody answers it.
+#[test]
+fn a_take_prints_the_asks_that_were_read_at_its_row_and_not_answered() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    post.1.lock().expect("the queue").owed = vec![Owed {
+        id: "M-0014".parse().expect("an id"),
+        from: "lead-1".to_owned(),
+        text: "Which base?".to_owned(),
+    }];
+    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let told = format!(
+        "\nAsks at {}/A that were read and not answered. They wait for you now:\nM-0014 from lead-1:\n> Which base?\n",
+        case.task
+    );
+    assert!(ran.out.contains(&told), "{}", ran.out);
+}
+
 /// Break: hand over a part of a design without the design.
 #[test]
 fn a_take_shows_the_design_that_its_row_came_from() {
