@@ -1397,10 +1397,8 @@ impl Company<'_> {
                     task: task_id.clone(),
                     row: rows[0].id().to_owned(),
                 };
-                match fresh.begins(self.store, member, &first, None)? {
-                    Begins::Anew if board.keeps(member, &wanted.moves) => Begins::Beside,
-                    begins => begins,
-                }
+                let writes = board.keeps(member, &wanted.moves);
+                fresh.begins(member, &first, writes, None)
             }
             _ => Begins::First,
         };

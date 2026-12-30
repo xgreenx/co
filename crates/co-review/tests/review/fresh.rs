@@ -402,23 +402,25 @@ fn the_next_piece_begins_in_an_empty_conversation() -> Outcome {
     Ok(())
 }
 
-/// A conversation that is stored for whoever goes on with it is left once all that it was given is over; any other is left at
-/// the next row, whatever the one before waits for. Breaks: let either go by the rule of the other; or go by the first for a
-/// member whose conversations nobody stores.
+/// A member with a row in review takes the next one: its conversation is left, stored or not. One that knows reviews alone, or
+/// whose member still writes a row, is left only where it is stored. Breaks: let either go by the rule of the other; or go by
+/// the first for a member whose conversations nobody stores.
 #[test]
-fn a_stored_conversation_is_left_once_all_that_it_knows_is_over() -> Outcome {
+fn a_stored_conversation_is_left_at_any_row_that_it_does_not_know() -> Outcome {
     let named = |name: &str| ForWhom::Members(vec![name.to_owned()]);
-    for (kept, state, begins) in [
-        (None, "open", Begins::Anew),
-        (Some(named("dev-two")), "open", Begins::Anew),
-        (Some(named("dev-row")), "open", Begins::Beside),
-        (Some(named("dev-row")), "done", Begins::Anew),
+    let review = "developer/review/acme/shop#21";
+    for (knows, writes, stored, other) in [
+        ("A", false, Begins::Anew, Begins::Anew),
+        ("A", true, Begins::Anew, Begins::Beside),
+        (review, false, Begins::Anew, Begins::Beside),
+        ("B", false, Begins::Beside, Begins::Beside),
     ] {
         let desk = desk(ForWhom::Every(Every::All))?;
-        let free = "free (developer)";
-        desk.plan(&[("A", free, "any", state), ("B", free, "any", "open")])?;
         desk.begins("dev-row", "c-1", HEARD, false)?;
-        desk.gives("dev-row", &["A"])?;
+        match knows == review {
+            true => desk.gives_actions("dev-row", vec![review.parse()?])?,
+            false => desk.gives("dev-row", &[knows])?,
+        }
         let roster = Roster::of(desk.store())?;
         let member = roster.by_session("local_dev-row").ok_or("no member")?;
         let fresh = FreshStart {
@@ -427,9 +429,14 @@ fn a_stored_conversation_is_left_once_all_that_it_knows_is_over() -> Outcome {
             reviews: None,
         };
         let next = format!("{}/B", desk.task).parse()?;
-        let store = desk.store().as_ref();
-        let found = fresh.begins(store, member, &next, kept.as_ref())?;
-        assert_eq!(found, begins, "{kept:?}, A is {state}");
+        for (kept, expected) in [
+            (Some(named("dev-row")), stored),
+            (Some(named("dev-two")), other),
+            (None, other),
+        ] {
+            let found = fresh.begins(member, &next, writes, kept.as_ref());
+            assert_eq!(found, expected, "knows {knows}, writes: {writes}, {kept:?}");
+        }
     }
     Ok(())
 }

@@ -30,7 +30,6 @@ use co_store::{
     action::{
         Act,
         Action,
-        Endings,
     },
     order::Subtask,
     raised::TellsQuestions,
@@ -617,7 +616,7 @@ pub enum Begins {
     First,
     /// In its conversation, which goes on with it beside what it knows.
     Beside,
-    /// In an empty one.
+    /// In another one, empty or its own.
     Anew,
 }
 
@@ -674,37 +673,30 @@ impl FreshStart<'_> {
         }
     }
 
-    /// Where `member` begins `row` as it takes that. The conversations of those whom `kept` names are stored for whoever goes
-    /// on with them: such a one goes on until all that it was given is over. Any other goes on with reviews and with the rows
-    /// that it knows, and the next row begins in an empty one, so that no row is worked on over the memory of another.
+    /// Where `member` begins `row` as it takes that: a row that its conversation does not know in another one, so that no row
+    /// is worked on over the memory of another. The conversations of those whom `kept` names are stored and come back with
+    /// their rows. Any other would be lost, so it goes on where it knows reviews alone, and while its member `writes` a row.
     pub fn begins(
         &self,
-        store: &ReadStore,
         member: &Member,
         row: &Subtask,
+        writes: bool,
         kept: Option<&ForWhom>,
-    ) -> Result<Begins, StoreError> {
+    ) -> Begins {
         let knows = self.knows(&member.session);
         if knows.actions.is_empty() || !self.since().contains_key(&*member.session) {
-            return Ok(Begins::First);
+            return Begins::First;
         }
         if knows.row(row) {
-            return Ok(Begins::Beside);
+            return Begins::Beside;
         }
-        if !kept.is_some_and(|kept| kept.serves(&member.name, &member.role)) {
-            let mut acts = knows.actions.iter().map(|action| &action.act);
-            return Ok(match acts.any(|act| matches!(act, Act::Work(_))) {
-                true => Begins::Anew,
-                false => Begins::Beside,
-            });
+        let is_kept = kept.is_some_and(|kept| kept.serves(&member.name, &member.role));
+        let mut acts = knows.actions.iter().map(|action| &action.act);
+        let knows_rows = acts.any(|act| matches!(act, Act::Work(_)));
+        match is_kept || (knows_rows && !writes) {
+            true => Begins::Anew,
+            false => Begins::Beside,
         }
-        let mut endings = Endings::of(store);
-        for action in knows.actions {
-            if !endings.is_over(action)? {
-                return Ok(Begins::Beside);
-            }
-        }
-        Ok(Begins::Anew)
     }
 
     /// Goes through what the events of `tasks` tell of each of them since its conversation began, of `one` alone where that
