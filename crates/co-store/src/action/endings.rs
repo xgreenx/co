@@ -120,22 +120,28 @@ impl<'s> Endings<'s> {
                 last.insert(shown, one);
             }
         }
-        Ok(last.into_iter().any(|(action, one)| {
-            one.session == session
-                && action.role.as_str() == position
-                && match &action.act {
-                    // Not every take is written down as given.
-                    Act::Work(row) => {
-                        let take = task.row_takes.get(&row.row);
-                        take.is_none_or(|take| take.at <= one.since)
-                    }
-                    Act::Review { change, .. } | Act::Cover(change) => {
-                        let own = task.member_id(session);
-                        !task.writers(change).any(|member| member == own)
-                    }
-                    _ => true,
+        for (action, one) in last {
+            if one.session != session || action.role.as_str() != position {
+                continue;
+            }
+            let lets = match &action.act {
+                // Not every take is written down as given.
+                Act::Work(row) => {
+                    let take = task.row_takes.get(&row.row);
+                    take.is_none_or(|take| take.at <= one.since)
                 }
-        }))
+                Act::Review { change, .. } | Act::Cover(change) => {
+                    let own = task.member_id(session);
+                    // A row of another task may have brought a part of it.
+                    !self.store.tasks()?.has_written(change, own)
+                }
+                _ => true,
+            };
+            if lets {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn changes(&mut self) -> Result<&Changes, StoreError> {
