@@ -218,7 +218,7 @@ impl Commit {
 
     /// How its checks stand where [`Commit::checked_on_main`] does not name it, for its newer ones are too many. Refused
     /// where GitHub does not tell.
-    pub fn old_standing(
+    fn old_standing(
         &self,
         github: &(impl GitHub + ?Sized),
     ) -> Result<Standing, CommitError> {

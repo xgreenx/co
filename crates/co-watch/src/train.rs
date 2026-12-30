@@ -65,6 +65,23 @@ pub struct Opened {
     pub laid: Vec<String>,
 }
 
+impl Opened {
+    /// Who merges it, and what has to have ended before.
+    pub fn merges(&self) -> String {
+        let Opened { pr, laid, .. } = self;
+        let once = "once every review is in and the checks of its commit passed";
+        if laid.is_empty() {
+            return format!(
+                "It merges by itself {once}; `co pr hold {pr}` keeps it from that."
+            );
+        }
+        format!(
+            "A manager merges it {once}, for it changes more than the pin, the texts that this version lays: {}.",
+            laid.join(", ")
+        )
+    }
+}
+
 /// How far a call of the program came.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

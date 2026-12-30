@@ -88,31 +88,20 @@ impl Drives for LiveDrives {
         Arc::clone(&self.follow).after(call)
     }
 
-    fn offer(
-        &self,
-        Opened {
+    fn offer(&self, opened: &Opened) -> Result<(), Refusal> {
+        let Opened {
             pr,
             head,
             passed,
             laid,
-        }: &Opened,
-    ) -> Result<(), Refusal> {
+        } = opened;
         let set = self.looks.settings();
         self.looks.company(&set).link_own(&self.row, pr)?;
         let trial: String = passed
             .iter()
             .map(|command| format!("\n- `{command}`"))
             .collect();
-        let merges = match laid.is_empty() {
-            true => format!(
-                "It merges by itself once every review is in and the checks of its commit passed; `co pr hold {pr}` keeps it from that."
-            ),
-            false => format!(
-                "A manager merges it once every review is in, for it changes more than the pin, the texts that this \
-                 version lays: {}.",
-                laid.join(", ")
-            ),
-        };
+        let merges = opened.merges();
         let text = format!(
             "**The next version of co waits for its reviews:** {pr}\nWhat: every member works with the newest version of \
              co.\n{merges}\nIts trial passed:\n- its program on a store of its own{trial}"
