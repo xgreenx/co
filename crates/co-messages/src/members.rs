@@ -649,7 +649,8 @@ impl KeptStaff {
             let Ok(id) = task.id.parse::<TaskId>() else {
                 continue;
             };
-            let rows = self.store.plan(&task.id).map_err(Refusal::of)?.open_rows();
+            let plan = self.store.plan(&task.id).map_err(Refusal::of)?;
+            let rows = plan.open_rows();
             for planned in rows.iter().filter(|row| task.take_of(row).is_some()) {
                 if let Some(taker) = task.holder(planned, &roster) {
                     let row = Subtask {
@@ -662,7 +663,7 @@ impl KeptStaff {
                         action: work,
                         session: taker.session.clone(),
                         ahead: running
-                            .is_some_and(|now| task.leaves_for(planned.id(), now)),
+                            .is_some_and(|now| task.leaves_for(&plan, planned.id(), now)),
                     });
                 }
             }
