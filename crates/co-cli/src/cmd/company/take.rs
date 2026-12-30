@@ -39,7 +39,10 @@ use co_messages::{
 };
 use co_review::{
     at_rest::MovesRoute,
-    company::Took,
+    company::{
+        self,
+        Took,
+    },
     decided::WholeTask,
     design::Behind,
     free::FreeRoute,
@@ -344,7 +347,7 @@ impl Told<'_> {
     /// Prints it, and writes nothing down.
     fn prints(
         &self,
-        co: &co_review::company::Company<'_>,
+        co: &company::Company<'_>,
         out: &mut dyn Output,
     ) -> Result<(), Refusal> {
         let Told {
