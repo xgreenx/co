@@ -7,7 +7,11 @@ use serde::{
     Serialize,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        HashMap,
+        HashSet,
+    },
     fmt,
     ops::Range,
     path::Path,
@@ -92,7 +96,57 @@ impl Reaches {
         });
         self.gaps.iter().cloned().chain(off).collect()
     }
+
+    /// The callers of changed names that changed too, which [`Reaches::steps`] leaves out, by file and line, each with
+    /// those of the names that it uses. What calls itself alone is none.
+    pub fn changed_callers(&self) -> Vec<Namer> {
+        let changed: HashSet<Code<'_>> = self.changed.iter().map(Changed::code).collect();
+        let mut callers: HashMap<Code<'_>, Namer> = HashMap::new();
+        for one in &self.changed {
+            let others = one.callers.iter().map(|caller| &caller.step);
+            for step in others.filter(|step| step.code() != one.code()) {
+                if !changed.contains(&step.code()) {
+                    continue;
+                }
+                let known = callers.entry(step.code()).or_insert_with(|| Namer {
+                    step: step.clone(),
+                    uses: Vec::new(),
+                });
+                known.uses.push(one.name.clone());
+                if step.at.line < known.step.at.line {
+                    known.step = step.clone();
+                }
+            }
+        }
+        let mut callers: Vec<Namer> = callers.into_values().collect();
+        callers.sort_by(|one, other| one.step.at.cmp(&other.step.at));
+        callers
+    }
+
+    /// The changed names that have callers, each of which changed too or, where `with_near`, stands one step up. None is
+    /// told whose callers are not known.
+    pub fn with_all_callers(&self, with_near: bool) -> Vec<&Changed> {
+        let near = self.steps.first().filter(|_| with_near).into_iter();
+        let near = near.flat_map(|step| &step.callers);
+        let stands: HashSet<Code<'_>> = self
+            .changed
+            .iter()
+            .map(Changed::code)
+            .chain(near.map(|one| one.step.code()))
+            .collect();
+        let changed = self.changed.iter();
+        let known = changed.filter(|one| !one.off && !one.callers.is_empty());
+        known
+            .filter(|one| {
+                let mut callers = one.callers.iter();
+                callers.all(|caller| stands.contains(&caller.step.code()))
+            })
+            .collect()
+    }
 }
+
+/// What tells one function from all others: its file, its name and its first line. Two may have one name.
+type Code<'a> = (&'a str, &'a str, u32);
 
 /// A changed name that reaches more entry points than this has no trace of its own: it tells nothing of any one.
 pub const WIDE: usize = 40;
@@ -202,6 +256,12 @@ pub struct Changed {
     pub above: usize,
     /// The shortest way up to each entry point, the shortest first; none where no entry point is known.
     pub ways: Vec<Way>,
+}
+
+impl Changed {
+    fn code(&self) -> Code<'_> {
+        (&self.at.file, &self.name, self.body.start)
+    }
 }
 
 /// A name that a changed function uses.
@@ -336,6 +396,12 @@ pub struct Step {
     pub body: Range<u32>,
     /// Whether the call goes through a trait or a closure, so that another code may be meant.
     pub unsure: bool,
+}
+
+impl Step {
+    fn code(&self) -> Code<'_> {
+        (&self.at.file, &self.name, self.body.start)
+    }
 }
 
 /// A line of a file.
