@@ -624,11 +624,6 @@ impl Lines {
         self.write(conversation, HELD_ON, &text).map(drop)
     }
 
-    /// Whether `conversation` was told `what`, as [`Lines::mark`] marks it.
-    pub(crate) fn is_marked(&self, conversation: &Conversation, what: &str) -> bool {
-        self.folder(conversation).join(what).exists()
-    }
-
     /// Marks that `conversation` was told `what`: false when it was told before.
     pub fn mark(
         &self,

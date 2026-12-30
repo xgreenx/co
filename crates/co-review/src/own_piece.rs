@@ -212,11 +212,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             {
                 let names = task.names_of(change);
                 // The word on a decision about a change is a verdict on it too.
-                let judges = |action: &Action| match &action.act {
-                    Act::Review { change, .. } | Act::Cover(change) => {
-                        names.contains(change)
-                    }
-                    _ => false,
+                let judges = |action: &Action| {
+                    let on = action.act.change();
+                    on.is_some_and(|change| names.contains(change))
                 };
                 if on.does == Does::Judges && given.iter().any(judges) {
                     return Ok(None);

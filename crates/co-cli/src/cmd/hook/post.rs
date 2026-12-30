@@ -226,7 +226,10 @@ impl HookAdditions<'_> {
         };
         let mut room = HookRoom::hook();
         room.take(&added.join(GAP));
-        if line.as_ref().is_some_and(|line| !room.take(line)) {
+        if line
+            .as_ref()
+            .is_some_and(|line| !room.take(&format!("{GAP}{line}")))
+        {
             return;
         }
         added.extend(line);
