@@ -54,7 +54,10 @@ use serde::{
 };
 
 use super::{
-    news::Happened,
+    news::{
+        Happened,
+        Work,
+    },
     posted::{
         Keeps,
         Posted,
@@ -202,6 +205,8 @@ pub struct Opened {
     pub open: bool,
     /// Where it came from.
     pub chatted: Chatted,
+    /// What is still to be done of the work its message gave.
+    pub work: Work,
     /// Whether it is kept back from the chat.
     pub kept_back: bool,
 }
@@ -489,7 +494,7 @@ impl Handed {
                 false => Cancelled::Ended,
             };
         }
-        if there.is_some_and(|there| !there.open) {
+        if there.is_some_and(|there| !there.open || there.work.is_over()) {
             return Cancelled::Ended;
         }
         let id = self.next();

@@ -73,7 +73,10 @@ use super::{
         Terms,
     },
     merged::Merged,
-    news::Happened,
+    news::{
+        Happened,
+        Work,
+    },
     posted::{
         Keeps,
         Listing,
@@ -151,8 +154,8 @@ impl ChatTasks {
         Ok(answer)
     }
 
-    /// Ends a task as `cancels` wants. One that is not open yet ends at once; of an open one the team hears, and closes
-    /// it.
+    /// Ends a task as `cancels` wants. One that is not open yet ends at once; of an open one the team hears, and ends
+    /// the work of its message.
     pub fn cancel(&self, cancels: &Cancels) -> Result<Cancelled, Refusal> {
         let settings = self.settings.now()?.value;
         let opened = Self::opened(&self.now.staff)?;
@@ -231,6 +234,7 @@ impl ChatTasks {
                 Some(Opened {
                     id: task.id.parse().ok()?,
                     open: task.open(),
+                    work: Work::of(task)?,
                     chatted: task.chatted.clone()?,
                     kept_back: task.telling == Some(Telling::KeptBack),
                 })
@@ -456,7 +460,8 @@ impl ChatTasks {
         Ok(self.to_managers(text, true)?.with(files))
     }
 
-    /// The messages of `cancel`: whoever leads the open task closes it, and one that is not open yet has ended.
+    /// The messages of `cancel`: whoever leads the open task ends what the message gave, and one that is not open yet has
+    /// ended.
     fn of_cancel(
         &self,
         cancel: &Cancel,
@@ -482,9 +487,36 @@ impl ChatTasks {
             )?]);
         };
         let id = &there.id;
-        let text = format!(
-            "{by} cancels {id} over Slack. Please close it with a note that begins with `stopped:`."
-        );
+        let text = match &there.work {
+            Work::Task => format!(
+                "{by} cancels {id} over Slack. Please close it with a note that begins with `stopped:`."
+            ),
+            Work::Rows(rows) if rows.is_empty() => {
+                let text = format!(
+                    "{by} cancels over Slack what a message gave to {id}. Its rows have ended: nothing is left to give up."
+                );
+                return Ok(vec![self.to_managers(text, false)?]);
+            }
+            Work::Rows(rows) => {
+                let named: Vec<String> =
+                    rows.iter().map(|row| format!("{id}/{row}")).collect();
+                let drops: Vec<String> = rows
+                    .iter()
+                    .map(|row| {
+                        format!("`co finish {id} {row} --drop --because \"<why>\"`")
+                    })
+                    .collect();
+                format!(
+                    "{by} cancels {} over Slack. Please give that up alone, with {}: {id} does other work too and stays open.",
+                    named.join(", "),
+                    drops.join(" and ")
+                )
+            }
+            Work::Unnamed => format!(
+                "{by} cancels over Slack what a message gave to {id}. {id} was there before the message and stays open. \
+                 Where a row does that work alone, please give it up with `co finish {id} <row> --drop --because \"<why>\"`."
+            ),
+        };
         Ok(match self.to_lead(id, &text)? {
             Some(letter) => vec![letter, self.to_managers(text, false)?],
             None => vec![self.to_managers(text, true)?],

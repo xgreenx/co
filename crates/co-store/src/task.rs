@@ -19,6 +19,7 @@ mod passed;
 mod pins;
 mod read;
 mod recall;
+mod row_ends;
 mod shape;
 mod status;
 mod turn;
@@ -184,6 +185,10 @@ pub use read::{
 pub use recall::{
     Look,
     Recall,
+};
+pub use row_ends::{
+    RowEnd,
+    RowEnds,
 };
 pub use shape::ShapeTold;
 pub use turn::{

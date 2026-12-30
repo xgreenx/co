@@ -33,8 +33,10 @@ use co_core::{
     Build,
     ChatMessage,
     ChatPerson,
+    Chatted,
     Clock,
     Env,
+    Finished,
     Refusal,
     StaffLimits,
     TaskId,
@@ -641,6 +643,60 @@ fn whoever_leads_an_open_task_hears_that_it_is_cancelled() -> Outcome {
         office.tasks.hand(&words(ADA, 2, 1, "In blue"))?,
         Handover::Over
     );
+    Ok(())
+}
+
+/// Breaks: ask for the end of a task that was there before the message; or for that of a row that has ended.
+#[test]
+fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
+    let filed = |row: Option<&str>| -> Outcome<(Office, String)> {
+        let office = Office::open()?;
+        office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
+        let id = office.company.create("Doors", &session(MANAGER)).id;
+        office.writes(&id, step(Step::Triage, "agreed"))?;
+        let handed = office.tasks.file.read()?;
+        let given = handed.given().first().ok_or("nobody gave it")?.id;
+        let row = row.map(str::to_owned);
+        office.writes(
+            &id,
+            Chatted {
+                row,
+                ..handed.chatted(given)?
+            },
+        )?;
+        Ok((office, id))
+    };
+    let asked = |office: &Office| -> Outcome<(String, bool)> {
+        assert_eq!(office.tasks.cancel(&wish(ADA, 1))?, Cancelled::Cancelled);
+        let last = office.got(MANAGER)?.pop().ok_or("no message")?;
+        Ok((last.text, last.notice))
+    };
+    let (office, id) = filed(Some("Door"))?;
+    let whole = format!(
+        "Ada cancels {id}/Door over Slack. Please give that up alone, with `co finish {id} Door --drop --because \
+         \"<why>\"`: {id} does other work too and stays open."
+    );
+    assert_eq!(asked(&office)?, (whole, false));
+    let (office, id) = filed(None)?;
+    let whole = format!(
+        "Ada cancels over Slack what a message gave to {id}. {id} was there before the message and stays open. Where a \
+         row does that work alone, please give it up with `co finish {id} <row> --drop --because \"<why>\"`."
+    );
+    assert_eq!(asked(&office)?, (whole, false));
+    let (office, id) = filed(Some("Door"))?;
+    let end = Finished {
+        row: "Door".to_owned(),
+        results: Vec::new(),
+        dropped: None,
+        seen: None,
+        parts: Vec::new(),
+        met: Vec::new(),
+        beside: None,
+    };
+    office.writes(&id, end)?;
+    let before = office.got(MANAGER)?.len();
+    assert_eq!(office.tasks.cancel(&wish(ADA, 1))?, Cancelled::Ended);
+    assert_eq!(office.got(MANAGER)?.len(), before);
     Ok(())
 }
 

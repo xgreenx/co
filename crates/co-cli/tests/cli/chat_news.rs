@@ -1,6 +1,7 @@
 //! What the threads of the tasks from the chat hear, over a real store.
 
 use std::{
+    collections::BTreeSet,
     fs,
     slice,
     thread,
@@ -17,7 +18,10 @@ use co_core::{
     Clock as _,
     Event,
     Finished,
+    Found,
     KeptBack,
+    LookEnded,
+    LookLater,
     MANAGER,
     PrLinked,
     PrRow,
@@ -25,8 +29,10 @@ use co_core::{
     PrState,
     PullRequestRef,
     Released,
+    RowCancelled,
     RowsDesigned,
     TaskId,
+    WordId,
 };
 use co_fixtures::tasks::{
     URL,
@@ -240,6 +246,85 @@ fn a_row_given_up_or_its_task_s_end_ends_the_thread() -> Outcome {
     assert_eq!(given.after_opening()?, [TaskNewsKind::Dropped]);
     let given = Given::filed(Some("Door"))?;
     given.writes(step(Step::Done, "painted"))?;
+    assert_eq!(given.after_opening()?, [TaskNewsKind::Done]);
+    Ok(())
+}
+
+/// The owner's cancel of the row `row`, or with `is_back` the word that takes it back.
+fn cancels(row: &str, is_back: bool) -> Outcome<RowCancelled> {
+    Ok(RowCancelled {
+        row: row.to_owned(),
+        state: (!is_back).then(|| "open".to_owned()),
+        word: WordId::after(0),
+    })
+}
+
+/// Each way in which a row that ended opens again. Breaks: close the thread with the first end; or tell what comes while
+/// the row is over.
+#[test]
+fn a_row_that_opens_again_is_heard_of_to_its_next_end() -> Outcome {
+    let fails: Body = LookEnded {
+        row: "Door".to_owned(),
+        found: Found::Fails("it sticks".to_owned()),
+        shown: Vec::new(),
+        unsaid: Vec::new(),
+    }
+    .into();
+    let later: Body = LookLater {
+        row: "Door".to_owned(),
+        requests: BTreeSet::new().into(),
+        comes: "the handle".to_owned(),
+    }
+    .into();
+    let done = || Body::from(ends("Door", None));
+    let ways = [
+        (done(), fails, TaskNewsKind::Done),
+        (done(), later, TaskNewsKind::Done),
+        (
+            cancels("Door", false)?.into(),
+            cancels("Door", true)?.into(),
+            TaskNewsKind::Dropped,
+        ),
+    ];
+    for (end, again, first) in ways {
+        let given = Given::filed(Some("Door"))?;
+        given.writes(end)?;
+        given.links(5, "Door")?;
+        assert_eq!(given.after_opening()?, slice::from_ref(&first));
+        given.writes(again)?;
+        given.links(6, "Door")?;
+        given.merges(6)?;
+        given.writes(ends("Door", None))?;
+        given.writes(step(Step::Done, "painted"))?;
+        let request = request(6)?;
+        let expected = [
+            first,
+            TaskNewsKind::RequestOpened {
+                request: request.clone(),
+            },
+            TaskNewsKind::RequestMerged { request },
+            TaskNewsKind::Done,
+        ];
+        assert_eq!(given.after_opening()?, expected);
+    }
+    Ok(())
+}
+
+/// Break: count a row of a design that is open again as over, and the other's end ends the thread.
+#[test]
+fn a_design_is_not_over_while_a_row_of_it_is_open_again() -> Outcome {
+    let given = Given::filed(Some("Door"))?;
+    given.writes(RowsDesigned {
+        rows: vec!["Frame".to_owned(), "Leaf".to_owned()],
+        of: "Door".to_owned(),
+        url: request(6)?,
+        commit: commit_id("d"),
+    })?;
+    given.writes(cancels("Leaf", false)?)?;
+    given.writes(cancels("Leaf", true)?)?;
+    given.writes(ends("Frame", None))?;
+    assert_eq!(given.after_opening()?, []);
+    given.writes(ends("Leaf", None))?;
     assert_eq!(given.after_opening()?, [TaskNewsKind::Done]);
     Ok(())
 }

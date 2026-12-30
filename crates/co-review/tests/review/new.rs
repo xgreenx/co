@@ -13,11 +13,16 @@ use co_core::{
     ChatPerson,
     Chatted,
     MANAGER,
+    RowCancelled,
     Sha,
+    WordId,
 };
 use co_fixtures::{
     github::FakeGitHub,
-    tasks::repositories,
+    tasks::{
+        repositories,
+        step,
+    },
 };
 use co_review::{
     company::{
@@ -37,6 +42,7 @@ use co_store::{
     order::Subtask,
     roster::Session,
     task::{
+        Step,
         Task,
         TaskFile,
         Tasks,
@@ -496,6 +502,32 @@ fn a_task_one_message_gave_takes_no_second_message() -> Outcome {
         "{refused}"
     );
     assert_eq!(desk.store().load(&task.id)?.chatted, Some(first));
+    Ok(())
+}
+
+/// Breaks: refuse a row that was cancelled since the message; or name one for a thread that heard the task's end.
+#[test]
+fn a_thread_s_row_may_be_cancelled_and_its_task_not_closed() -> Outcome {
+    let desk = Desk::open()?;
+    let of = Subtask {
+        task: desk.task.parse().expect("a task"),
+        row: "Wall".to_owned(),
+    };
+    let plan = "| task | owner | state |\n|---|---|---|\n| Wall | free (developer) | dropped |\n";
+    fs::write(desk.path("plan.md"), plan)?;
+    let message = chatted("1766000003.000100")?;
+    desk.opened(ASKED, None, Some(&desk.task), Some(&message))?;
+    let cancelled = RowCancelled {
+        row: "Wall".to_owned(),
+        state: Some("open".to_owned()),
+        word: WordId::after(0),
+    };
+    desk.write_as("manager", cancelled)?;
+    let named = desk.co("manager").name_thread_row(&of)?;
+    assert_eq!(named.chatted.and_then(|of| of.row).as_deref(), Some("Wall"));
+    desk.write_as("manager", step(Step::Done, "painted"))?;
+    let refused = desk.co("manager").name_thread_row(&of).refused();
+    assert!(refused.contains("is closed"), "{refused}");
     Ok(())
 }
 
