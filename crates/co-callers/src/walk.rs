@@ -93,15 +93,11 @@ impl Index {
         });
         let (numbers, named): (Vec<u32>, Vec<Named>) = graph.named().unzip();
         let mut types = TypesTold::of(graph, &named, &numbers);
-        let called = numbers.iter().zip(&named);
-        let called = called.filter(|(_, one)| !one.is_type && one.added);
-        let of_called = types.of_items(called.map(|(number, _)| *number));
         Reaches {
             index: self.commit.clone(),
             source: self.source,
             changed: changed.collect(),
             named,
-            types: of_called,
             steps: above.steps(&mut types),
             users: above.users(),
             gaps: graph.gaps(),

@@ -1,6 +1,7 @@
 //! Which parts of a review a conversation has: `co hook post` writes down each that stood whole in what a command answered it.
 
 use std::{
+    collections::BTreeSet,
     fs::{
         self,
         File,
@@ -52,6 +53,20 @@ pub(crate) struct SeenPart {
     pub(crate) length: u64,
 }
 
+impl SeenPart {
+    /// How long the transcript was at the first of `parts`, each by its marks; none where one of them was never `seen`. Of a part
+    /// that was printed again the last time counts.
+    fn first_of(seen: &[SeenPart], parts: &[BTreeSet<String>]) -> Option<u64> {
+        let last = parts.iter().map(|marks| {
+            let mut same = seen.iter().rev();
+            same.find(|part| marks.contains(&part.mark))
+                .map(|part| part.length)
+        });
+        let last: Option<Vec<u64>> = last.collect();
+        last?.into_iter().min()
+    }
+}
+
 /// Why a conversation does not hold an earlier look any more, or never held all of it.
 #[derive(Debug, Error)]
 pub(crate) enum Lost {
@@ -92,26 +107,52 @@ impl Seen {
     /// Whether the conversation has all of `look` still: each part stood whole in it, and nothing compacted it since the
     /// first of them.
     pub(crate) fn holds(&self, look: &Look) -> Result<(), Lost> {
+        let first =
+            SeenPart::first_of(&self.parts()?, &look.parts).ok_or(Lost::Unseen)?;
+        match self.compacted(first)? {
+            true => Err(Lost::Compacted),
+            false => Ok(()),
+        }
+    }
+
+    /// Those of `looks`, each with the marks of its parts, that the conversation has still.
+    pub(crate) fn still<T>(
+        &self,
+        looks: Vec<(Vec<BTreeSet<String>>, T)>,
+    ) -> Result<Vec<T>, Lost> {
+        let seen = self.parts()?;
+        let looks = looks
+            .into_iter()
+            .filter_map(|(parts, look)| Some((SeenPart::first_of(&seen, &parts)?, look)));
+        let mut looks: Vec<(u64, T)> = looks.collect();
+        // Nothing is behind a compaction that a later one is not: the first length without one behind it parts them.
+        let mut firsts: Vec<u64> = looks.iter().map(|(first, _)| *first).collect();
+        firsts.sort_unstable();
+        firsts.dedup();
+        let (mut from, mut to) = (0, firsts.len());
+        while from < to {
+            let middle = (from + to) / 2;
+            let first = firsts.get(middle).copied().unwrap_or(u64::MAX);
+            match self.compacted(first)? {
+                true => from = middle + 1,
+                false => to = middle,
+            }
+        }
+        let since = firsts.get(from).copied().unwrap_or(u64::MAX);
+        looks.retain(|(first, _)| *first >= since);
+        Ok(looks.into_iter().map(|(_, look)| look).collect())
+    }
+
+    /// What stood whole in it.
+    fn parts(&self) -> io::Result<Vec<SeenPart>> {
         let text = match fs::read_to_string(&self.file) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
             read => read?,
         };
-        let seen: Vec<SeenPart> = text
+        let parts = text
             .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect();
-        // Of a part that was printed again the last time counts.
-        let last = look.parts.iter().map(|marks| {
-            let mut same = seen.iter().rev();
-            same.find(|part| marks.contains(&part.mark))
-        });
-        let last: Option<Vec<&SeenPart>> = last.collect();
-        let first = last.ok_or(Lost::Unseen)?.into_iter();
-        let first = first.min_by_key(|part| part.length).ok_or(Lost::Unseen)?;
-        match self.compacted(first.length)? {
-            true => Err(Lost::Compacted),
-            false => Ok(()),
-        }
+            .filter_map(|line| serde_json::from_str(line).ok());
+        Ok(parts.collect())
     }
 
     /// Whether its transcript tells of a compaction behind its first `length` bytes. One that is shorter now is another one. It is

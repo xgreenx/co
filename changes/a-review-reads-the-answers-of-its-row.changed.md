@@ -1,0 +1,1 @@
+- **A review is laid without reading every old answer of its task.** Which questions a reviewer is asked was picked from the answers of all requests of the task, read while everybody else waited to write. Now only the answers of the request and of those for the same row are read.
