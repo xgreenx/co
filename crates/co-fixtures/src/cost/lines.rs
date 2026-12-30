@@ -515,6 +515,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "idle-lints",
         "it stands in `co-cli`, out of reach of the tests that count",
     ),
+    (
+        "launchers",
+        "it asks launchd for each member of another harness, whatever tasks there are",
+    ),
     ("lint-gaps", "it reads what the lints said, in memory"),
     ("lints", "git reads each change in a copy"),
     (

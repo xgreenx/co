@@ -32,6 +32,7 @@ use co_core::{
     CommandRunner as _,
     Env,
     IfThere as _,
+    Loaded,
     RunError,
     System,
     company::LAUNCHD_PREFIX,
@@ -283,35 +284,6 @@ impl fmt::Display for Job {
     }
 }
 
-/// What `launchctl print` says of a loaded job that decides its restart.
-#[derive(Debug, PartialEq, Eq)]
-struct Printed {
-    /// launchd pinned a code requirement for the job's program that the binary now at its path no longer meets
-    /// (`needs LWCR update` among its properties).
-    stale: bool,
-    /// The plist launchd loaded the job from.
-    plist: Option<String>,
-}
-
-impl Printed {
-    /// The print's text read for the job's own properties and path, its first of each.
-    fn of(text: &str) -> Printed {
-        let field = |name: &str| {
-            text.lines()
-                .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(" = "))
-                .map(str::to_owned)
-        };
-        Printed {
-            stale: field("properties").is_some_and(|properties| {
-                properties
-                    .split(" | ")
-                    .any(|property| property == "needs LWCR update")
-            }),
-            plist: field("path"),
-        }
-    }
-}
-
 /// Why a job did not restart.
 #[derive(Debug, Error)]
 enum KickError {
@@ -433,17 +405,18 @@ impl Update<'_> {
             launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
             return Ok(true);
         }
-        match Printed::of(&String::from_utf8_lossy(&printed.stdout)) {
-            Printed {
+        match Loaded::of(&String::from_utf8_lossy(&printed.stdout)) {
+            Loaded {
                 stale: true,
                 plist: Some(plist),
+                ..
             } => {
                 loads()?;
                 fs::write(marker, &plist)?;
                 launchctl(&["bootout", &target])?.checked()?;
                 launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
             }
-            Printed { .. } => {
+            Loaded { .. } => {
                 launchctl(&["kickstart", "-k", &target])?.checked()?;
             }
         }

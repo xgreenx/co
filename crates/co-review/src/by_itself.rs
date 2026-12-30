@@ -11,6 +11,8 @@ use co_core::{
     ByHand,
     Changed,
     DecisionId,
+    NOTE_ASKS,
+    NOTES,
     PrState,
     PullRequestRef,
     Refusal,
@@ -18,6 +20,7 @@ use co_core::{
     Ruling,
     RunRef,
     Sha,
+    company::PROGRAM_REPOSITORY,
 };
 use co_github::{
     Act,
@@ -26,6 +29,7 @@ use co_github::{
     Committed,
     Cut,
     Ended,
+    FileDiff,
     Gate,
     GitHub,
     GitHubError,
@@ -157,6 +161,11 @@ pub enum Leaves {
     /// The settings leave it to a person.
     #[error("{0}")]
     ByHand(ByHand),
+    /// It brings or changes this note in co's repository, whose question whoever merges it answers.
+    #[error(
+        "{0} asks something of the company: whoever merges it answers that with `--done`"
+    )]
+    Asks(String),
     /// The check of the files that its merge makes finds them faulty.
     #[error("{0}")]
     Faulty(String),
@@ -254,6 +263,19 @@ pub enum Leaves {
 }
 
 impl Leaves {
+    /// What a request of `repo` that changes `files` asks of the company, a note each.
+    fn asks(repo: &Repo, files: &[FileDiff]) -> impl Iterator<Item = Leaves> {
+        let of_co = repo.as_str().eq_ignore_ascii_case(&PROGRAM_REPOSITORY);
+        let notes = files.iter().filter(move |file| {
+            let path = &file.filename;
+            of_co
+                && file.status != "removed"
+                && path.starts_with(NOTES)
+                && path.ends_with(NOTE_ASKS)
+        });
+        notes.map(|note| Leaves::Asks(note.filename.clone()))
+    }
+
     /// Whether it is of the branch the request goes into, not of the request.
     fn of_base(&self) -> bool {
         matches!(
@@ -309,6 +331,7 @@ impl Leaves {
             Leaves::NoWord
             | Leaves::Joint
             | Leaves::ByHand(_)
+            | Leaves::Asks(_)
             | Leaves::Fork
             | Leaves::Commit { .. }
             | Leaves::Person { .. }
@@ -389,6 +412,7 @@ impl Leaves {
             | Leaves::Joint
             | Leaves::Method(_)
             | Leaves::ByHand(_)
+            | Leaves::Asks(_)
             | Leaves::Fork
             | Leaves::Commit { .. }
             | Leaves::Person { .. }
@@ -969,6 +993,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             leaves.push(Leaves::Fork);
         }
         let files = state.files(github)?.unwrap_or_default();
+        leaves.extend(Leaves::asks(&pr.repo, files));
         let files: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
         let table = &self.config.approvals.merge;
         let spared = |job: &str| table.spares(&pr.repo, job, &files);

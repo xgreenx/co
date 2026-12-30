@@ -5,6 +5,7 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
+        HashSet,
     },
     fmt,
     sync::Arc,
@@ -45,6 +46,7 @@ use co_review::{
     },
 };
 use co_store::{
+    Stage,
     order::Subtask,
     page::{
         Page,
@@ -120,6 +122,15 @@ pub struct Ordered {
     pub text: String,
     /// What is not known of how far its rows are, or how old that is.
     pub untold: Option<String>,
+}
+
+/// An order with what is known of its rows.
+struct Placed {
+    order: Sequence,
+    /// What is not known of how far its rows are, or how old that is.
+    untold: Option<String>,
+    /// The keys of the rows that nobody began and that wait for nothing, as far as that is known.
+    unbegun: HashSet<String>,
 }
 
 /// The commands' answers over a store.
@@ -244,6 +255,30 @@ impl Pages<'_> {
     /// The order `which`, each row with how far it is and what it shares. Of a sealed task it has the number and the stage
     /// of each row alone, and no title.
     pub fn order(&self, which: &Which) -> Result<Ordered, Refusal> {
+        let Placed { order, untold, .. } = self.placed(which)?;
+        Ok(Ordered {
+            text: order.to_string(),
+            untold,
+        })
+    }
+
+    /// A line for each open row of all tasks, in the order they are offered in: first those that somebody can take now, then
+    /// those that wait, that somebody works on, or that are for named members alone.
+    pub fn next_rows(&self) -> Result<Vec<String>, Refusal> {
+        let Placed { order, unbegun, .. } = self.placed(&Which::AllRows)?;
+        let free = self.company.free_keys()?;
+        let (first, rest): (Vec<_>, Vec<_>) = order
+            .lines
+            .into_iter()
+            .partition(|(key, ..)| unbegun.contains(key) && free.contains(key));
+        let lines = first.into_iter().chain(rest);
+        Ok(lines
+            .map(|(key, by, about)| format!("{key}{by}  {about}"))
+            .collect())
+    }
+
+    /// The order `which` as [`Pages::order`] prints it.
+    fn placed(&self, which: &Which) -> Result<Placed, Refusal> {
         let (order, task) = match which {
             Which::Tasks => {
                 let mut order = self.company.board_order()?;
@@ -252,9 +287,10 @@ impl Pages<'_> {
                         *title = "stays with its members".to_owned();
                     }
                 }
-                return Ok(Ordered {
-                    text: order.to_string(),
+                return Ok(Placed {
+                    order,
                     untold: None,
+                    unbegun: HashSet::new(),
                 });
             }
             // The error of a log that does not load quotes its line.
@@ -298,6 +334,13 @@ impl Pages<'_> {
                 )
                 .reduce(|one, other| format!("{one}; {other}")),
         };
+        let is_unbegun = |key: &&String| {
+            let row = key.parse::<Subtask>().ok();
+            let stands = row.and_then(|row| stages.as_ref().ok()?.shown(&row));
+            stands.is_none_or(|stands| stands.standing.stage == Stage::NotStarted)
+        };
+        let keys = order.lines.iter().map(|(key, ..)| key);
+        let unbegun = keys.filter(is_unbegun).cloned().collect();
         let mut numbers: BTreeMap<TaskId, usize> = BTreeMap::new();
         let with = |(key, by, about): (String, By, String)| {
             let row = key.parse::<Subtask>().ok();
@@ -323,9 +366,10 @@ impl Pages<'_> {
             (key, by, about)
         };
         let lines = order.lines.into_iter().map(with).collect();
-        Ok(Ordered {
-            text: Sequence { lines, ..order }.to_string(),
+        Ok(Placed {
+            order: Sequence { lines, ..order },
             untold,
+            unbegun,
         })
     }
 }
@@ -480,6 +524,13 @@ impl<G: Send + Sync> Serves for TellsPages<G> {
 
 /// Answers [`OrderRoute`].
 pub struct TellsOrders<G>(pub Arc<KeptPages<G>>);
+
+impl<G: Send + Sync> TellsOrders<G> {
+    /// [`Pages::next_rows`].
+    pub fn next_rows(&self) -> Result<Vec<String>, Refusal> {
+        self.0.pages(&self.0.settings.now())?.next_rows()
+    }
+}
 
 impl<G: Send + Sync> Serves for TellsOrders<G> {
     type Route = OrderRoute;

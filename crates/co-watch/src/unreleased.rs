@@ -15,6 +15,8 @@ use co_core::{
     Build,
     ConfigError,
     MemberName,
+    NOTE_ASKS,
+    NOTES,
     Positions,
     SwitchPosition,
     TEAM_LEAD,
@@ -47,11 +49,8 @@ use crate::{
     },
 };
 
-/// The folder of the notes on what a version changes, and the file that a number's notes move into.
-const NOTES: &str = "changes/";
+/// The file that a number's notes move into.
 const LOG: &str = "CHANGELOG.md";
-/// How the name of a note ends whose change asks something of a company.
-const DO: &str = ".do.md";
 
 /// `build/unreleased.toml`: why each switch that is off is off, and who turns it on.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -310,7 +309,7 @@ impl Merged {
                 untold.push(name.to_owned());
                 continue;
             };
-            let then = match name.ends_with(DO) {
+            let then = match name.ends_with(NOTE_ASKS) {
                 true => "; it asks something of us first",
                 false => "",
             };

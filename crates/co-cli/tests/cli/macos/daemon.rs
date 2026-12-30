@@ -2851,8 +2851,12 @@ impl Lab {
         serde_json::from_str(&ran.out).unwrap_or_else(|e| panic!("{e}: {}", ran.out))
     }
 
-    /// Writes `change` to the staff log.
+    /// Writes `change` to the staff log. The members' co takes the store for a copy, whose writes no git holds, and a write
+    /// of the branch's store drops them: they are committed first.
     fn staff(&self, change: Change) -> Result<(), Box<dyn Error>> {
+        self.store.git(&["add", "-A"]);
+        self.store
+            .git(&["commit", "-q", "--allow-empty", "-m", "the members' writes"]);
         Ok(self
             .store
             .store()

@@ -35,6 +35,7 @@ use sha2::{
     Digest as _,
     Sha256,
 };
+use thiserror::Error;
 
 use super::{
     Check,
@@ -64,6 +65,7 @@ use crate::{
         Company,
         CompanyError,
     },
+    findings::Findings,
     look::LookWords,
     outside::QuestionName,
 };
@@ -190,6 +192,18 @@ pub struct Request {
     pub merge: ToMerge,
 }
 
+/// A form with gaps.
+#[derive(Debug, Error)]
+#[error("{wrong}")]
+pub struct Unfilled {
+    /// Each gap.
+    wrong: WrongFields,
+    /// The points of the owner that it speaks of.
+    pub points: Vec<AnsweredPoint>,
+    /// The answers that read.
+    pub answers: Option<Answers>,
+}
+
 /// The answers of a form.
 #[derive(Debug)]
 pub struct Answers {
@@ -261,6 +275,12 @@ impl AuthorAnswer {
             mended: told(self.mended),
             ..self
         }
+    }
+
+    /// Whether `shown` takes a reason in words too: a lint's find is answered in `cannot`, the other side of a bond in
+    /// `compared`, and a point of the owner by a line or by what is built in its place.
+    fn shown_fits(&self) -> bool {
+        ![SetName::lints(), SetName::bonds(), SetName::points()].contains(&self.set)
     }
 
     /// Whether its author has yet to answer.
@@ -433,8 +453,8 @@ impl RequestForm {
         Ok(form)
     }
 
-    /// What its author filled in; refused naming every gap.
-    pub fn filled(&self) -> Result<Request, WrongFields> {
+    /// What its author filled in; one with gaps names each, and gives what can be checked beside them.
+    pub fn filled(&self) -> Result<Request, Unfilled> {
         let mut gaps = Gaps::of("the form");
         if self
             .text
@@ -455,6 +475,12 @@ impl RequestForm {
         let mut own = Gaps::of("the form's review");
         let review =
             Filled::of(&mut own, (&self.checks, &[]), &self.critical, &self.review);
+        if self.review.components.is_empty() {
+            own.empty(
+                ".components",
+                "each component that the change can affect, with `why` it holds and the `path:line` in `shown`",
+            );
+        }
         if let Some(Decision::Changes) = self.review.decision() {
             own.wrong(
                 ".decision",
@@ -463,16 +489,22 @@ impl RequestForm {
         }
         gaps.join(own);
         let merge = self.to_merge(&mut gaps);
-        let whole = review.zip(merge).map(|(review, merge)| Request {
-            text: self.text.clone(),
-            rows,
-            looks,
-            points,
-            answers,
-            review,
-            merge,
-        });
-        gaps.none_in(whole)
+        match gaps.none_in(review.zip(merge)) {
+            Ok((review, merge)) => Ok(Request {
+                text: self.text.clone(),
+                rows,
+                looks,
+                points,
+                answers,
+                review,
+                merge,
+            }),
+            Err(wrong) => Err(Unfilled {
+                wrong,
+                points,
+                answers,
+            }),
+        }
     }
 
     /// Its rows, and how to see each of which that is asked.
@@ -520,7 +552,12 @@ impl RequestForm {
             };
             let said = said.said();
             if said.is_blank() {
-                gaps.empty(&at, "answer it in the field that is empty, or in `cannot`");
+                gaps.empty(&at, match said.shown_fits() {
+                    true => {
+                        "answer it in `shown`: one `file:line`, or a reason in words where no line fits"
+                    }
+                    false => "answer it in the field that is empty",
+                });
                 continue;
             }
             match to_raw_value(&said) {
@@ -672,6 +709,19 @@ impl Company<'_, Store> {
             })
         };
         Ok(written().map_err(Refusal::of)?)
+    }
+
+    /// Refused where the author's `review` of the request at `at` can't be recorded on its change.
+    pub fn may_review(
+        &self,
+        at: &RequestAt<'_>,
+        review: &Findings,
+    ) -> Result<(), CompanyError> {
+        let task = self.store.load(at.rows.0.as_str())?;
+        let role = self.member(&task, &[])?;
+        let member = task.member_id(&self.session.id);
+        let before = task.prior(at.request, member, &role.into());
+        Ok(review.refusal(at.files, &before).map_or(Ok(()), Err)?)
     }
 
     /// Refused where one of `texts` holds a credential.
