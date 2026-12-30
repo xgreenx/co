@@ -54,12 +54,15 @@ struct Push {
     branches: Vec<Option<String>>,
 }
 
-impl Push {
-    /// The repositories of GitHub that it goes to, and whether each of its addresses is one.
-    fn repos(&self, company: &Company<'_>) -> Result<(Vec<Repo>, bool), Refusal> {
-        let addresses = company
-            .git()?
-            .push_addresses(&self.folder, self.remote.as_deref())?;
+impl Company<'_> {
+    /// The repositories of GitHub that a push from `folder` to `remote`, or to its default one, goes to, and whether each
+    /// of its addresses is one.
+    pub(crate) fn push_repos(
+        &self,
+        folder: &Path,
+        remote: Option<&str>,
+    ) -> Result<(Vec<Repo>, bool), Refusal> {
+        let addresses = self.git()?.push_addresses(folder, remote)?;
         let repos: Vec<Repo> = addresses
             .iter()
             .filter_map(|address| Repo::of_remote(address))
@@ -67,7 +70,9 @@ impl Push {
         let known = repos.len() == addresses.len();
         Ok((repos, known))
     }
+}
 
+impl Push {
     /// The names of the branches it sends; an empty one for a folder on no branch.
     fn names(&self, company: &Company<'_>) -> Result<Vec<String>, Refusal> {
         let own = match self.branches.contains(&None) {
@@ -300,7 +305,7 @@ impl Held {
         let Some(stopped) = Stopped::standing(store, &pusher.name)? else {
             return Ok(None);
         };
-        let (repos, known) = push.repos(company)?;
+        let (repos, known) = company.push_repos(&push.folder, push.remote.as_deref())?;
         let unknown =
             || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
         let (mut told, mut failed) = ((!known).then(unknown), None);

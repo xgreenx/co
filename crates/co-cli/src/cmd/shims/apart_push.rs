@@ -14,7 +14,6 @@ use co_command::git::{
 use co_core::{
     PullRequestRef,
     Refusal,
-    Repo,
 };
 use co_github::GitHub as _;
 
@@ -64,13 +63,8 @@ impl Company<'_> {
         pr: &PullRequestRef,
     ) -> Result<bool, Refusal> {
         let remote = push.remote.as_ref().map(|remote| remote.to_string_lossy());
-        let addresses = self
-            .git()?
-            .push_addresses(&call.folder(cwd), remote.as_deref())?;
-        let mut repos = addresses
-            .iter()
-            .filter_map(|address| Repo::of_remote(address));
-        if !repos.any(|repo| repo == pr.repo) {
+        let (repos, _) = self.push_repos(&call.folder(cwd), remote.as_deref())?;
+        if !repos.contains(&pr.repo) {
             return Ok(false);
         }
         let sent = match git.would(call, push, cwd)? {
