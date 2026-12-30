@@ -619,19 +619,6 @@ impl JobLog<'_> {
             .collect()
     }
 
-    /// The first error of the compiler or of cargo, with its place: free text, without control characters and no longer
-    /// than [`NAME`].
-    pub fn first_error(&self) -> Option<String> {
-        let mut lines = self.lines().skip_while(|line| !ERROR.is_match(line));
-        let mut error = lines.next()?;
-        let under = lines.next();
-        if let Some(place) = under.as_deref().and_then(|line| ERROR_PLACE.captures(line))
-        {
-            error = format!("{} {error}", &place[1]);
-        }
-        Some(JobLog::short(error))
-    }
-
     /// What failed, each with its place: the compiler's errors, the tests that panicked, and the other failed tests by name;
     /// where it holds none of them, its last lines.
     pub fn places(&self, runners: &Runners) -> Vec<String> {
