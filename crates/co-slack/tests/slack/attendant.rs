@@ -804,25 +804,37 @@ fn an_unclear_message_without_an_answer_stays_with_the_application() {
     assert_eq!(office.did(), [Did::Sorted { in_task: false }, Did::Replied]);
 }
 
-/// The news that it is forgotten may have come before the message. Break: only stay silent, and its words stay in the record.
+/// The news that it is forgotten comes before the message, or is still on its way. Breaks: have a model or the team read one that
+/// the news named; or only stay silent, and its words stay in the record.
 #[test]
 fn a_message_that_the_team_had_forgotten_gets_no_answer_and_leaves_no_word() {
-    for ask in [Ask::Task, Ask::Question] {
+    for (ask, is_told) in [
+        (Ask::Task, false),
+        (Ask::Question, false),
+        (Ask::Task, true),
+        (Ask::Question, true),
+        (Ask::Cancel, true),
+    ] {
         let slack = slack(&[]);
         let mut office = Office::that_reads(ask);
         office.knows = false;
         (office.handover, office.asked) = (None, None);
         let attendant = slack.attendant(&office);
         let message = heard("U0ADA", "Please paint the door", 0);
-        attendant
-            .tell(&message.forgotten(), at(1))
-            .expect("forgotten");
+        if is_told {
+            attendant
+                .tell(&message.forgotten(), at(1))
+                .expect("forgotten");
+        }
         attendant.settle_at(&message, 2).expect("settled");
-        assert!(
-            matches!(office.did().last(), Some(Did::Handed(_) | Did::Asked(_))),
-            "{:?}",
-            office.did()
-        );
+        let did = office.did();
+        match is_told {
+            true => assert_eq!(did, [], "{ask:?}"),
+            false => assert!(
+                matches!(did.last(), Some(Did::Handed(_) | Did::Asked(_))),
+                "{did:?}"
+            ),
+        }
         assert_eq!(slack.said(), [""; 0]);
         let steps = attendant.book().steps(&message.message()).to_vec();
         assert!(
