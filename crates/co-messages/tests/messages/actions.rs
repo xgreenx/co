@@ -25,6 +25,7 @@ use co_messages::{
         SendRoute,
         SentTo,
         ShowRoute,
+        UnheardAsk,
     },
     members::{
         Reach,
@@ -50,9 +51,11 @@ use co_messages::{
     msg::{
         acted::AskedAct,
         decisions::LogEnd,
+        merge::Returned,
         notices::{
             About,
             NoticeError,
+            WakeNotices,
             WatcherSends,
         },
         taken::TakenRoute,
@@ -64,7 +67,9 @@ use co_store::{
         Action,
         NamedAction,
     },
+    publish::Logs,
     settings::SettingsSet,
+    store::ReadStore,
 };
 
 use crate::resolve::{
@@ -885,6 +890,20 @@ fn an_ask_at_an_action_that_ended_ends_and_its_sender_hears_so() {
 }
 
 impl Desk {
+    /// [`ME`] is a worker whose chat runs nothing now, and has [`ROW`] with [`LINK`] where `has_row`; [`LEAD`] leads.
+    fn has_a_worker(&self, has_row: bool) {
+        let mut runners = Runners::default();
+        runners.is_worker(ME);
+        runners.all_leads(vec![LEAD.to_owned()]);
+        if has_row {
+            let pr = PullRequestRef::linked(LINK).next().expect("a request");
+            runners.has(action_of(ROW), ME);
+            runners.builds(pr.into(), action_of(ROW));
+        }
+        let file = PathBuf::from("staff/events.jsonl");
+        self.room.run(runners, Some(LogEnd { file, end: 0 }));
+    }
+
     /// What a duty tells [`ME`] of what `on` names, and where it lies.
     fn told_me(&self, text: &str, on: &[&str], acts: &[AskedAct]) -> Sent {
         let on = on.iter().map(|on| on.parse().expect("a row or a request"));
@@ -1058,15 +1077,7 @@ fn the_end_of_a_workers_merge_line_goes_to_its_row_or_a_lead() {
         };
         let line = desk.to(ME, BOSS, Kind::Ask(AnsweredBy::Merge(line)));
         let line = line.expect("a merge line").id;
-        let mut runners = Runners::default();
-        runners.is_worker(ME);
-        runners.all_leads(vec![LEAD.to_owned()]);
-        if has_row {
-            runners.has(action_of(ROW), ME);
-            runners.builds(pr.clone().into(), action_of(ROW));
-        }
-        let file = PathBuf::from("staff/events.jsonl");
-        desk.room.run(runners, Some(LogEnd { file, end: 0 }));
+        desk.has_a_worker(has_row);
         let at = "2099-01-01T00:00:00+00:00".parse().expect("a moment");
         desk.room
             .settle(&pr, at, Settling::Closed)
@@ -1074,6 +1085,67 @@ fn the_end_of_a_workers_merge_line_goes_to_its_row_or_a_lead() {
         let ended = desk.room.logged(line.next());
         assert!(ended.text.contains("closed unmerged"), "{}", ended.text);
         assert_eq!(ended.to, [to], "{has_row}");
+    }
+}
+
+/// Breaks: tell a worker by name what became of a message of theirs, whose chat runs something else by then; or refuse to post
+/// a notice at a piece of work.
+#[test]
+fn what_became_of_a_workers_message_is_told_at_its_row_or_to_a_lead() {
+    let ended = |desk: &Desk| {
+        desk.sends()
+            .end_at(&[action_of(SECOND)].into())
+            .expect("the end");
+    };
+    let unheard = |desk: &Desk| {
+        let folder = tempfile::tempdir().expect("a folder");
+        let notices = WakeNotices {
+            room: Arc::clone(&desk.room),
+            staff: Arc::clone(&desk.sending.staff),
+            clock: Arc::clone(&desk.sending.clock),
+            store: Arc::new(ReadStore::folder(folder.path().join("tasks"))),
+            publish_logs: Logs {
+                daemon: "/daemon.log".into(),
+                commands: "/commands.log".into(),
+            },
+            told: Arc::default(),
+        };
+        let ask = UnheardAsk {
+            member: OTHER.parse().expect("a session"),
+            ids: desk.unread(OTHER),
+        };
+        assert_eq!(notices.unheard(ask).expect("a notice").len(), 1);
+    };
+    let returned = |desk: &Desk| {
+        let pr = PullRequestRef::linked(LINK).next().expect("a request");
+        let line = |mailroom: &Mailroom| mailroom.last_merge_lines(&pr).next().cloned();
+        let line = desk.room.read(line).expect("a merge line");
+        let told = desk.sending.return_merge(&line, Returned::Unsaid);
+        told.expect("a notice");
+    };
+    let merge = MergeAsk {
+        pr: PullRequestRef::linked(LINK).next().expect("a request"),
+        sha: "abc".to_owned(),
+        tested_on: "fed".to_owned(),
+        unnamed: None,
+        by_itself: None,
+    };
+    let text = "Which base has T-0001/Menu?";
+    let cases: [(&str, Kind, &dyn Fn(&Desk)); 3] = [
+        (SECOND, words(), &ended),
+        ("other", words(), &unheard),
+        (BOSS, Kind::Ask(AnsweredBy::Merge(merge)), &returned),
+    ];
+    for (address, kind, happens) in cases {
+        for (has_row, to) in [(true, ROW), (false, LEAD)] {
+            let desk = desk();
+            let sent = desk.says(ME, address, kind.clone(), text);
+            let sent = sent.expect("a message").id;
+            desk.has_a_worker(has_row);
+            happens(&desk);
+            let told = desk.room.logged(sent.next());
+            assert_eq!(told.to, [to], "{address}, {has_row}: {}", told.text);
+        }
     }
 }
 

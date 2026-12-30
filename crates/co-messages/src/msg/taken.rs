@@ -216,7 +216,7 @@ impl WatcherSends {
                     (Some(asker), false) => (
                         asker,
                         format!(
-                            "nobody read {id} there, which answers what you asked: `co msg show {id}`."
+                            "nobody read {id} there, which answers what was asked from there: `co msg show {id}`."
                         ),
                     ),
                     (None, false) => (
@@ -228,7 +228,11 @@ impl WatcherSends {
                 };
                 if to != WATCHER {
                     let text = format!("{action} is over, and {what}");
-                    told.push(WatcherNotice::to_member(to, text, at, Wake::Now));
+                    let notice = WatcherNotice::to_member(to, text, at, Wake::Now);
+                    told.push(match to == &sent.sender {
+                        true => mailroom.of_asked(notice, sent),
+                        false => mailroom.beside(notice, action),
+                    });
                 }
                 ended.push(match is_ask {
                     true => Record::Taken(Taken {

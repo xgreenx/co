@@ -257,6 +257,25 @@ impl Mailroom {
         }
     }
 
+    /// `notice`, which is for who sent `asked`, of that message: it lies where its sender still reads what they sent it from, else
+    /// where [`Mailroom::placed`] lays it by that piece, or by what the message names.
+    pub(crate) fn of_asked(&self, notice: WatcherNotice, asked: &Sent) -> WatcherNotice {
+        match &asked.from {
+            Some(from) if self.is_read_by(from, &asked.sender) => notice.at_piece(from),
+            Some(from) => self.beside(notice, from),
+            None => self.placed(notice, &Named::in_text(&asked.text), None),
+        }
+    }
+
+    /// `notice`, which is for one member, of the piece `action`, which that member may not work on: it is laid by the row or
+    /// the change of it.
+    pub(crate) fn beside(&self, notice: WatcherNotice, action: &Action) -> WatcherNotice {
+        let row = action.act.row();
+        let change = action.act.change().cloned().map(Named::from);
+        let named = row.cloned().map(Named::Row).into_iter().chain(change);
+        self.placed(notice, &named.collect(), row.map(|row| &row.task))
+    }
+
     /// `notice`, which is for one member, of `item` on the owner's list: at the row that its question is about, or the work on its
     /// request, where the member has that.
     pub(crate) fn of_item(&self, notice: WatcherNotice, item: &Awaited) -> WatcherNotice {

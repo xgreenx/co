@@ -1152,11 +1152,10 @@ impl Mailroom {
                 "{run} {}, seen at {at}.{by}",
                 RunEnding::Ended(how.to_string())
             );
-            notices.extend(
-                approved
-                    .iter()
-                    .map(|by| WatcherNotice::to_member(by, text.clone(), at, Wake::Now)),
-            );
+            notices.extend(approved.iter().map(|by| {
+                let notice = WatcherNotice::to_member(by, text.clone(), at, Wake::Now);
+                self.placed(notice, &BTreeSet::new(), None)
+            }));
         }
         records.extend(self.numbered(notices.into_iter()));
         records

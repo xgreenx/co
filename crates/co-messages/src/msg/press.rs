@@ -684,9 +684,9 @@ impl Pressing {
                     item.what,
                     step.act.page()
                 );
-                Record::Sent(
-                    Self::to_the_adder(&listed.by, text, at).sent(mailroom.next_id()),
-                )
+                let notice = Self::to_the_adder(&listed.by, text, at);
+                let notice = mailroom.of_item(notice, listed);
+                Record::Sent(notice.sent(mailroom.next_id()))
             });
             let moved = moved
                 .map(|moved| moved.records(mailroom, at))
@@ -730,6 +730,13 @@ impl Pressing {
             let notices = mailroom.press(n).filter(|_| !quiet).and_then(|press| {
                 let by = press.by.as_deref()?;
                 let page = press.act().map(|act| act.page()).unwrap_or_default();
+                let to_the_adder = |text: String| {
+                    let notice = Self::to_the_adder(by, text, at);
+                    match mailroom.awaited_item(n) {
+                        Some(item) => mailroom.of_item(notice, item),
+                        None => mailroom.placed(notice, &BTreeSet::new(), None),
+                    }
+                };
                 Some(match &seen {
                     Seen::Done { link, .. } if !press.goes_on() => {
                         // One that is off the list already was told of as it left.
@@ -745,12 +752,12 @@ impl Pressing {
                     Seen::NotDone { why } => {
                         let why = press.failure(why);
                         let text = format!("The owner's press on item {n} failed: {why}\n{page}");
-                        vec![Self::to_the_adder(by, text, at)]
+                        vec![to_the_adder(text)]
                     }
                     Seen::Unknown { why, until: None } => {
                         let text =
                             format!("Nobody can tell what became of the owner's press on item {n}: {why}\n{page}");
-                        vec![Self::to_the_adder(by, text, at)]
+                        vec![to_the_adder(text)]
                     }
                     Seen::Done { .. }
                     | Seen::Runs { .. }
@@ -781,10 +788,10 @@ impl Pressing {
 
     /// The watcher's message with `text` to each manager of `by`.
     fn to_each(mailroom: &Mailroom, by: &[String], text: &str, at: At) -> Vec<Record> {
-        mailroom.numbered(
-            by.iter()
-                .map(|by| Self::to_the_adder(by, text.to_owned(), at)),
-        )
+        mailroom.numbered(by.iter().map(|by| {
+            let notice = Self::to_the_adder(by, text.to_owned(), at);
+            mailroom.placed(notice, &BTreeSet::new(), None)
+        }))
     }
 
     /// Why a press starts nothing, for the page.

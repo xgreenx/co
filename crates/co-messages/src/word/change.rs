@@ -817,7 +817,7 @@ impl Changes<'_> {
                 until: until(before)?.filter(|until| *until > said.at),
                 word: said.id,
             };
-            let notice = item.moved(&later);
+            let notice = mailroom.of_item(item.moved(&later), item);
             Ok((
                 vec![
                     Record::AwaitedLater(later),

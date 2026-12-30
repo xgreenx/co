@@ -332,7 +332,7 @@ impl WakeNotices {
         let reach = self.member(&ask.member)?;
         let member = ask.member.as_str();
         let asked: HashSet<MessageId> = ask.ids.into_iter().collect();
-        let mut waiting: BTreeMap<String, Vec<MessageId>> = BTreeMap::new();
+        let mut waiting: BTreeMap<String, (Sent, Vec<MessageId>)> = BTreeMap::new();
         self.room.read(|mailroom| {
             for sent in mailroom
                 .inbox(member)
@@ -341,23 +341,23 @@ impl WakeNotices {
             {
                 waiting
                     .entry(sent.sender.clone())
-                    .or_default()
+                    .or_insert_with(|| (sent.clone(), Vec::new()))
+                    .1
                     .push(sent.id);
             }
         });
         waiting
             .into_iter()
             .filter(|(sender, _)| reach.directory.names.contains_key(sender))
-            .map(|(sender, ids)| {
+            .map(|(sender, (first, ids))| {
                 let text = Unheard {
                     name: reach.directory.label(member),
                     ids: &ids,
                 }
                 .to_string();
-                self.post(
-                    &reach,
-                    WatcherNotice::to_member(&sender, text, now, Wake::Now),
-                )
+                let notice = WatcherNotice::to_member(&sender, text, now, Wake::Now);
+                let placed = |mailroom: &Mailroom| mailroom.of_asked(notice, &first);
+                self.post(&reach, self.room.read(placed))
             })
             .collect()
     }
@@ -692,8 +692,7 @@ impl WatcherSends {
     }
 
     /// Logs what `shaped` makes of the watcher's notice `text` to `address`, reaching its recipients as `wake` says, and
-    /// answers its id. One for a single reader goes where [`About::goes_to`] says of `on`, and `acts` answer it. One that is
-    /// for a worker and names no piece goes to a lead, and none goes out while it is not known who works on what.
+    /// answers its id. It goes where [`WatcherSends::goes_to`] says of `on`, and `acts` answer it.
     pub fn tell(
         &self,
         (address, on, acts): (&str, &About, &[AskedAct]),
@@ -711,6 +710,29 @@ impl WatcherSends {
         if let About::Call(action) = on {
             return self.log((address, Place::Call(action)), text, wake, shaped);
         }
+        match &self.goes_to(address, on, acts)? {
+            GoesTo::Action(action) => {
+                // An action's key is no address of anybody: a lead hears it while nobody is known to read there.
+                let address = match Action::is_named(address) {
+                    true => TEAM_LEAD,
+                    false => address,
+                };
+                self.log((address, Place::At(action)), text, wake, shaped)
+            }
+            GoesTo::Address(address) => {
+                self.log((address, Place::Member), text, wake, shaped)
+            }
+        }
+    }
+
+    /// Where a word for `address` about what `on` tells goes, which `acts` answer: for a single reader where [`About::goes_to`]
+    /// says. One that is for a worker and names no piece goes to a lead, and none goes out while it is not known who works on what.
+    pub fn goes_to(
+        &self,
+        address: &str,
+        on: &About,
+        acts: &[AskedAct],
+    ) -> Result<GoesTo, NoticeError> {
         let to = match Action::is_named(address) {
             true => Ok(vec![address.to_owned()]),
             false => self.staff.reach()?.directory.resolve(address),
@@ -724,7 +746,7 @@ impl WatcherSends {
         if to_worker && !self.room.read(Mailroom::knows_runners) {
             return Err(NoticeError::Unplaced);
         }
-        let goes_to = match to.as_deref() {
+        Ok(match to.as_deref() {
             _ if to_worker && is_bare => {
                 tracing::info!(%address, "co-watch: a word that names no piece of work goes to a lead");
                 GoesTo::Address(TEAM_LEAD.to_owned())
@@ -736,20 +758,7 @@ impl WatcherSends {
                 on.goes_to((&self.room, &*self.staff), member, acts)?
             }
             _ => GoesTo::Address(address.to_owned()),
-        };
-        match &goes_to {
-            GoesTo::Action(action) => {
-                // An action's key is no address of anybody: a lead hears it while nobody is known to read there.
-                let address = match Action::is_named(address) {
-                    true => TEAM_LEAD,
-                    false => address,
-                };
-                self.log((address, Place::At(action)), text, wake, shaped)
-            }
-            GoesTo::Address(address) => {
-                self.log((address, Place::Member), text, wake, shaped)
-            }
-        }
+        })
     }
 
     /// Whether one of `to` is a worker whose chat changes its conversation: a word by its name is read at whatever that runs then.
@@ -883,7 +892,7 @@ impl WatcherSends {
 impl WatcherNotice {
     /// Logs it in `room`'s mailroom, and says who got it by `directory`'s names. A watcher's notice prompts its
     /// recipients, so the ringer rings or wakes each as for any message due, and a recipient's parked wait counts as
-    /// rung.
+    /// rung. One at a piece of work waits there for whoever works on that.
     pub(crate) fn post(
         self,
         room: &Room,
@@ -892,6 +901,7 @@ impl WatcherNotice {
         let sessions: Vec<CompanySession> = self
             .to
             .iter()
+            .filter(|to| !Action::is_named(to))
             .map(|member| {
                 member.parse().map_err(|e| {
                     Refusal::new(format!("recipient {member} has no session id: {e}"))

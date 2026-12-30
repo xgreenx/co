@@ -299,7 +299,10 @@ impl Notify for WatcherSends {
         on: &BTreeSet<Named>,
     ) -> Result<HashSet<String>, Refusal> {
         let on = About::Named(on.clone());
-        Ok(match on.goes_to((&self.room, &*self.staff), member, &[])? {
+        let goes_to = self
+            .goes_to(member, &on, &[])
+            .map_err(|e| Refusal::new(format!("where a notice goes: {e}")))?;
+        Ok(match goes_to {
             GoesTo::Action(action) => HashSet::from([action.to_string()]),
             GoesTo::Address(address) => {
                 let directory = self.staff.reach()?.directory;
