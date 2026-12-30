@@ -513,7 +513,7 @@ fn a_first_take_is_for_the_stored_conversation_that_knows_its_row() -> Outcome {
 #[test]
 fn a_take_by_the_settings_waits_for_the_stored_conversation() -> Outcome {
     for (members, comes_back) in [("\"all\"", true), ("[]", false)] {
-        let build = TempDir::new()?;
+        let build = tempfile::tempdir()?;
         let set = format!("for = {members}\nbegins = \"exchange-begins.jsonl\"\n");
         let desk = desk(ForWhom::Every(Every::All))?;
         let desk = desk.with_settings(build.path(), "exchange.toml", &set)?;

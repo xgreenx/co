@@ -3135,6 +3135,38 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
     Ok(())
 }
 
+/// Breaks: clear the conversation of a chat that is exchanged, which would then lie under another name; or keep that of any
+/// other member at its next piece.
+#[test]
+fn a_chat_that_is_exchanged_is_not_cleared_at_its_next_piece()
+-> Result<(), Box<dyn Error>> {
+    let lab = Lab::installed_with(|_| Ok(()))?;
+    let build = lab.home.path().join("main/build");
+    let serving = lab.serving_build(OWN_BUILD, &build);
+    lab.staff(Change::Began(Began {
+        at: "2026-12-18T09:00:00+00:00".parse()?,
+        session: "local_peer".to_owned(),
+        conversation: LAST.to_owned(),
+        empty: false,
+    }))?;
+    let task = lab.takes_its_next_row()?;
+    let written = lab.run_fed(
+        "The cart is built.\n",
+        &["summary", &task, "Cart", "--body-file", "-"],
+    );
+    assert_eq!(written.code, Some(0), "{}", written.err);
+    let first = lab.prompted(LAST).clear.ok_or("it clears")?;
+    assert!(
+        first.contains(&format!("Begin with row `Sign` of {task}")),
+        "{first}"
+    );
+    let set = "for = [\"developer\"]\nbegins = \"exchange-begins.jsonl\"\n";
+    fs::write(build.join("exchange.toml"), set)?;
+    assert_eq!(lab.prompted(LAST).clear, None);
+    serving.crash();
+    Ok(())
+}
+
 /// A member takes its next row: its turn's end asks once for the summary of the one before, and once that stands the mod clears the conversation. A
 /// message sent in that moment is no turn's of the old conversation: the empty one gets it, and hears of the one that was
 /// read there after it. Under a stop nothing is cleared,
