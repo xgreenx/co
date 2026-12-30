@@ -1002,6 +1002,45 @@ fn a_review_is_handed_in_by_its_form_alone() {
     hand_in().expect_err("a form is handed in once");
 }
 
+/// Breaks: ask for an edit of the form of a review with nothing to change; name no line that says what is left, or lose what the
+/// one before said; take a `changes` in a line; or take the line's words with a review that has no form.
+#[test]
+fn a_plain_approve_is_handed_in_by_one_line() {
+    let desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let says = |line: &[&str]| {
+        let mut out = Vec::new();
+        let handed = desk.verdict_by(&mut out, "auditor", &[&["verdict"], line].concat());
+        handed.map(|_| String::from_utf8(out).expect("text"))
+    };
+    let form = desk.form("auditor").expect("a form");
+    let changes = says(&[URL, "changes"]).expect_err("a changes in a line");
+    assert!(
+        changes.to_string().contains("names its findings"),
+        "{changes}"
+    );
+    let held = [
+        "--held",
+        "the gate: it asks the same (build/approvals.toml:1)",
+    ];
+    let other = [&[desk.case.task.as_str(), URL, "approve"], &held[..]].concat();
+    let other = says(&other).expect_err("no form").to_string();
+    assert!(other.contains("--held and --says go with"), "{other}");
+
+    let text = fs::read_to_string(&form).expect("the form");
+    let read = text.replace(r#""read": """#, r#""read": "whole""#);
+    fs::write(&form, read).expect("what `co pr take` gives");
+    let refused = says(&[&[URL, "approve"], &held[..]].concat());
+    let refused = refused.expect_err("a check is open").to_string();
+    let left = format!("\nco verdict {URL} approve --sha {HEAD} --checks not-critical");
+    assert!(refused.ends_with(&left), "{refused}");
+    let handed = says(&[URL, "approve", "--sha", HEAD, "--checks", "not-critical"]);
+    let handed = handed.unwrap_or_else(|e| panic!("{e}"));
+    let recorded = format!("approve on {URL} at {HEAD}, checks not-critical\n");
+    assert!(handed.contains(&recorded), "{handed}");
+    assert!(!form.exists());
+}
+
 /// Breaks: record the verdict of a form at the head that its reviewer never read; empty what still stands there; or leave out
 /// which findings the push may have changed.
 #[test]

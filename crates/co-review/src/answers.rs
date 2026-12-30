@@ -98,6 +98,7 @@ pub use changed::{
 pub(crate) use given::{
     Entry,
     Places,
+    UNBUILT,
 };
 pub use given::{
     Given,
