@@ -1,6 +1,9 @@
 //! `co verdict`: what it records, prints, answers and refuses.
 
-use std::error::Error;
+use std::{
+    error::Error,
+    ffi::OsStr,
+};
 
 use co_core::PrDecided;
 use co_fixtures::{
@@ -10,6 +13,13 @@ use co_fixtures::{
 use co_github::{
     Compare,
     FileDiff,
+};
+use co_store::{
+    action::Action,
+    roster::{
+        Began,
+        Holds,
+    },
 };
 
 use super::*;
@@ -509,6 +519,50 @@ fn a_form_handed_in_on_a_draft_stays_and_waits() {
     desk.github.drafts.clear();
     desk.form("auditor").expect("the form once more");
     assert!(!waits(), "a take of the ready request");
+}
+
+/// Breaks: let the review that an author gives apart from its work fill in the form of its self-review; or give one of its own to
+/// a review of another request, or to that of who wrote nothing.
+#[test]
+fn an_authors_review_apart_has_a_form_of_its_own() {
+    let desk = Desk::new();
+    for key in ["developer", "peer"] {
+        desk.case.hire(key, "developer");
+    }
+    let other = PullRequestRef {
+        number: 8,
+        ..pull(URL)
+    };
+    let own = [
+        desk.form_path("developer", &pull(URL)),
+        desk.form_path("peer", &pull(URL)),
+    ];
+    for key in ["developer", "peer"] {
+        let at = "2026-12-17T10:00:00+00:00".parse().expect("a time");
+        let (session, conversation) = (format!("local_{key}"), format!("c-{key}"));
+        desk.case.staff(Change::Began(Began {
+            at,
+            session: session.clone(),
+            conversation: conversation.clone(),
+            empty: true,
+        }));
+        desk.case.staff(Change::Holds(Holds {
+            at,
+            session,
+            conversation,
+            actions: vec![Action::review("developer", pull(URL).into())],
+            begun: true,
+        }));
+    }
+    let apart = desk.form_path("developer", &pull(URL));
+    assert_eq!(
+        apart.file_name(),
+        Some(OsStr::new("ada-company-9-developer.json"))
+    );
+    assert_ne!(apart, own[0]);
+    assert_eq!(desk.form_path("peer", &pull(URL)), own[1]);
+    let of_other = desk.form_path("developer", &other);
+    assert_eq!(of_other.file_name(), Some(OsStr::new("ada-company-8.json")));
 }
 
 /// A route agreement names no PR, so it prints no thread and sends nothing. Break: print a thread for any subject,

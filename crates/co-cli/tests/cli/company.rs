@@ -1420,6 +1420,15 @@ impl Desk {
         Ok(written.path)
     }
 
+    /// Where the form lies that `key` gets of its review of `pr`.
+    fn form_path(&self, key: &str, pr: &PullRequestRef) -> PathBuf {
+        let env = self.env(key);
+        let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
+        let store = Store::folder(self.case.folder.root());
+        let forms = Forms::of(&company, &store, None).expect("its forms");
+        forms.path(pr)
+    }
+
     /// The folder that the commits come from in place of GitHub.
     fn source(&self) -> Source {
         Source {

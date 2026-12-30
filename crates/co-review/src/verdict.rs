@@ -39,6 +39,7 @@ use co_core::{
     Work,
 };
 use co_store::{
+    action::Action,
     called::{
         Called,
         called,
@@ -972,6 +973,28 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             role,
             others,
         })
+    }
+
+    /// The request of which this session's member wrote a part and whose review its conversation was begun for, with the
+    /// role; none for any other review, which has no work of the same member beside it.
+    pub fn review_apart(
+        &self,
+    ) -> Result<Option<(PullRequestRef, RoleKey)>, CompanyError> {
+        let store = self.store.as_ref();
+        let staff = store.roster()?;
+        let begun = staff.begun_for(&self.session.id).and_then(Action::reviewed);
+        let Some((change, role)) = begun else {
+            return Ok(None);
+        };
+        let listing = store.tasks()?;
+        let task = listing.task_of(&change.into());
+        let Some((task, pr)) = task.and_then(|task| Some((task, task.shown_by(change)?)))
+        else {
+            return Ok(None);
+        };
+        let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
+        let wrote = Self::has_part_in(store, task, pr, writer)?;
+        Ok(wrote.then(|| (pr.clone(), role.clone())))
     }
 
     /// Whether `member` wrote a part of `pr`, which `task` links: a row of another task that went into it counts too.
