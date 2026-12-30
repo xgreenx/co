@@ -154,8 +154,8 @@ const LINES: &[Line] = &[
             STAMP,
             Grows {
                 what: What::Asked,
-                each: 3,
-                why: "the checks, the merge state and the activity of each open request, each kind in one call",
+                each: 2,
+                why: "the checks of each open request in one call, its merge state and activity together in another",
             },
             Grows {
                 what: What::Tallies,
@@ -168,12 +168,12 @@ const LINES: &[Line] = &[
             Grows {
                 what: What::Calls,
                 each: 0,
-                why: "one call for the checks, one for the merge state at the event's commit",
+                why: "one call for the checks at the event's commit, and one for the merge state where they move it",
             },
             Grows {
                 what: What::Asked,
                 each: 0,
-                why: "only the checks and merge state of the event's request",
+                why: "the event's request alone",
             },
         ],
     },
