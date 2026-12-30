@@ -178,7 +178,9 @@ impl fmt::Display for Section {
             }
             Section::Called => "What its added lines call, whole",
             Section::Callers => "Who calls what it changes, whole",
-            Section::Types => "The types that these functions name",
+            Section::Types => {
+                "The types that the changed functions and their callers name"
+            }
             Section::Tests => "Its tests and test data",
             Section::Named => "Files that it names and leaves as they are",
             Section::Above => "Further up the call stack",
@@ -691,7 +693,7 @@ pub struct Beside {
     pub called: Vec<String>,
     /// The functions that call what it touches, and what of that is not known.
     pub callers: Vec<String>,
-    /// The types that the changed functions, those they call and their callers name.
+    /// The types that the changed functions and their direct callers name.
     pub types: Vec<String>,
     /// The functions two steps up the call stack and more, each step with its types.
     pub above: Vec<String>,
@@ -1418,8 +1420,8 @@ impl<'a> Group<'a> {
             ),
             Group::named(
                 Section::Types,
-                "Types that the called functions and the callers name",
-                reaches.types.iter().chain(near_types),
+                "Types that the direct callers name",
+                near_types,
             ),
         ]);
         let far = (1..).zip(&reaches.steps).skip(near);

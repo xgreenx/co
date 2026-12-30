@@ -133,7 +133,6 @@ impl Case {
             source: Default::default(),
             changed: Vec::new(),
             named: Vec::new(),
-            types: Vec::new(),
             steps: vec![Upward {
                 callers,
                 types: Vec::new(),

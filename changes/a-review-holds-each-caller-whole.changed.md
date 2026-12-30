@@ -1,5 +1,5 @@
 - **`co pr take` prints the code around a change whole,** in place of three lines around each call: the functions that the
-  changed ones call, the direct callers, and the types that these functions name. `callers_whole` under `[printed]` in
+  changed ones call, the direct callers, and the types that the changed functions and the callers that stand whole name. `callers_whole` under `[printed]` in
   `reviews.toml` says up to which step up the call stack callers stand whole: 0 for none, 1 for the direct ones, as without
   it, and so on, or `"all"`. Each one above comes by the place of its call, with the
   command of `co code` that prints it. `co pr take <link> --callers <level>` and `co pr diff <link> --into <folder>
