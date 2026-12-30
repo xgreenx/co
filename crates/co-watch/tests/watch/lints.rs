@@ -104,6 +104,7 @@ use co_watch::{
     },
     duty::{
         Duty as _,
+        Passed,
         Tell,
     },
     guests::{
