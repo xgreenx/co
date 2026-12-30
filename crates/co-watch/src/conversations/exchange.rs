@@ -137,7 +137,8 @@ pub trait Chats: Send + 'static {
         begins: &dyn Fn(&str) -> bool,
     ) -> Result<Vec<Next>, Refusal>;
 
-    /// What keeps the chat of `session` as it is now, such as a turn that runs; none where nothing does.
+    /// What keeps the chat of `session` as it is now, such as a turn that runs; none where nothing does. Where something does, the
+    /// duty looks again as soon as a turn or a process of the chat ends, also one that ended since this looked.
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal>;
 
     /// Has the duty look again as soon as a turn or a process of the chat ends.
@@ -944,7 +945,6 @@ impl<C: Chats> Exchange<C> {
     pub(crate) fn is_kept(&self, session: &str) -> Result<bool, Refusal> {
         let why = self.chats.keeps(session)?;
         if let Some(why) = &why {
-            self.chats.awaits(session)?;
             tracing::debug!(session, why, "a chat keeps its conversation for now");
         }
         Ok(why.is_some())
