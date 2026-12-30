@@ -14,6 +14,7 @@ use co_command::git::{
 use co_core::{
     PullRequestRef,
     Refusal,
+    Repo,
 };
 use co_github::GitHub as _;
 use co_review::own_piece::ActOn;
@@ -59,19 +60,38 @@ impl Company<'_> {
         ))))
     }
 
-    /// Refuses `call`, run in `cwd` by `git`, as a push of another piece than this chat works on. A push that names no branch goes
-    /// on, and so does that of a join: it goes to the request of others.
+    /// Refuses `call`, run in `cwd` by `git`, as a push of another piece than this chat works on. One that can't be placed goes on.
     pub(crate) fn pushes_strange(
         &self,
         git: GitShim<'_>,
         (call, cwd): (&GitCall, &Path),
     ) -> Result<(), Refusal> {
-        let dry = PushWords::of(call).is_some_and(|push| push.is_dry());
+        let branches = self.branches_sent(git, (call, cwd)).unwrap_or_else(|error| {
+            tracing::debug!(%error, "which branches a push sends is not known, so it goes");
+            Vec::new()
+        });
+        match branches.is_empty() {
+            true => Ok(()),
+            false => self.in_its_chat(&ActOn {
+                branches,
+                ..ActOn::work()
+            }),
+        }
+    }
+
+    /// The branches that `call`, run in `cwd` by `git`, sends as its own work, each with its repository. None for what names no
+    /// branch, and for the push of a join, which goes to the request of others.
+    fn branches_sent(
+        &self,
+        git: GitShim<'_>,
+        (call, cwd): (&GitCall, &Path),
+    ) -> Result<Vec<(Repo, String)>, Refusal> {
+        let is_dry = PushWords::of(call).is_some_and(|push| push.is_dry());
         let Words::Push(push) = Words::of(call, cwd) else {
-            return Ok(());
+            return Ok(Vec::new());
         };
-        if dry || Taking::told(self.env())?.is_some() {
-            return Ok(());
+        if is_dry || Taking::told(self.env())?.is_some() {
+            return Ok(Vec::new());
         }
         let mut names = push.names(self)?;
         names.retain(|name| !name.is_empty());
@@ -80,14 +100,7 @@ impl Company<'_> {
             let names = names.iter();
             names.map(|name| (repo.clone(), name.clone()))
         });
-        let on = ActOn {
-            branches: branches.collect(),
-            ..ActOn::work()
-        };
-        match on.branches.is_empty() {
-            true => Ok(()),
-            false => self.in_its_chat(&on),
-        }
+        Ok(branches.collect())
     }
 
     /// Whether the push `call`, whose words are `push`, sets the branch of `pr`, by what git says that it would send.
