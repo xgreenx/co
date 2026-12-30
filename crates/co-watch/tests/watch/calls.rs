@@ -579,7 +579,11 @@ impl Seats {
     }
 
     /// The same, with how much of the change the member reads.
-    fn taken(&self, member: &str, url: Option<&str>) -> Result<TakenSeat, String> {
+    pub(crate) fn taken(
+        &self,
+        member: &str,
+        url: Option<&str>,
+    ) -> Result<TakenSeat, String> {
         let taken = Answer::<TakeRoute>::answer(
             &self.takes(),
             &asking(member),
@@ -3037,4 +3041,26 @@ fn a_paused_account_holds_up_the_calls_of_its_own_requests_alone() {
         calls.iter().any(|(_, text)| text.contains(elsewhere)),
         "{calls:?}"
     );
+}
+
+/// Breaks: know who reads by whose chat runs the review, and a reader that answers a question of another piece loses the
+/// seat; or leave the ask with the reader, in whatever it works on next.
+#[test]
+fn who_took_a_review_keeps_the_seat_while_its_chat_works_on_something_else() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.called();
+    let review = "developer/review/ada/company#9";
+    seats.desk.works(&[], &[]);
+    let taken = seats.taken(FIRST, Some(URL)).expect("the seat");
+    assert_eq!(
+        taken.action.map(|action| action.to_string()).as_deref(),
+        Some(review)
+    );
+    seats.desk.works(&[(review, FIRST)], &[]);
+    assert_eq!(seats.open(FIRST), 0, "it lies at the review");
+    assert_eq!(seats.called(), Vec::<String>::new());
+    assert!(seats.take(SECOND, Some(URL)).is_err());
+    seats.desk.works(&[(review, FIRST)], &[(review, FIRST)]);
+    assert_eq!(seats.open(FIRST), 1);
 }

@@ -1,8 +1,12 @@
-//! What waits at an action nobody works on: the lead of its task hears of an ask that waits long and who asked of an
-//! answer, and once the action is over the sender of an ask hears that nobody answered it.
+//! What waits at an action nobody works on: a member at rest that has the row hears at once that it waits there, the lead
+//! of its task hears of a member's ask that waits long and who asked of an answer, and once the action is over the sender of
+//! an ask hears that nobody answered it.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     io,
     sync::Arc,
     time::Duration,
@@ -10,7 +14,9 @@ use std::{
 
 use co_core::{
     Minute,
+    Presence,
     TEAM_LEAD,
+    WATCHER,
 };
 use co_messages::{
     envelope::OVERDUE,
@@ -39,8 +45,12 @@ use co_messages::{
     queue::Owing,
 };
 use co_store::{
-    action::Action,
+    action::{
+        Act,
+        Action,
+    },
     called::called,
+    order::Subtask,
 };
 use jiff::Timestamp;
 use serde::{
@@ -48,33 +58,133 @@ use serde::{
     Serialize,
 };
 
-use crate::duty::{
-    Duty,
-    News,
-    Tell,
-    news::CountNews,
+use crate::{
+    duty::{
+        Duty,
+        News,
+        Tell,
+        news::CountNews,
+    },
+    unbegun::Attendance,
 };
 
 /// How long the duty sleeps while nothing waits at such an action.
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// How soon it looks again whether a member at work that has such a row is at rest.
+const LOOK: Duration = Duration::from_secs(60);
+
 /// The duty.
-pub struct PieceAsks {
+pub struct PieceAsks<A> {
     /// The room the messages lie in, and what tells their senders.
     pub sends: WatcherSends,
     /// How an action stands.
     pub staff: Arc<dyn Staff>,
     /// The tasks, which hold what each member wrote.
     pub tasks: Arc<dyn Owing>,
-    /// When the next message waits long, as the last pass saw it.
+    /// What each member does now.
+    pub attendance: A,
+    /// When the next message waits long or a member may be at rest, as the last pass saw it.
     pub next: Option<Timestamp>,
 }
 
 /// The messages that somebody heard of.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PieceAsksTold(BTreeSet<MessageId>);
+#[serde(from = "Kept")]
+pub struct PieceAsksTold {
+    /// Those that a lead or who asked heard of.
+    told: BTreeSet<MessageId>,
+    /// Those that the member who has their row heard of.
+    rung: BTreeSet<MessageId>,
+    /// Whether the open asks that lay with members went to their pieces, once.
+    moved: bool,
+}
 
-impl Duty for PieceAsks {
+/// The record as a file holds it.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Kept {
+    /// What a lead or who asked heard of, as an earlier version wrote it.
+    Told(BTreeSet<MessageId>),
+    /// All of it.
+    Whole {
+        told: BTreeSet<MessageId>,
+        rung: BTreeSet<MessageId>,
+        moved: bool,
+    },
+}
+
+impl From<Kept> for PieceAsksTold {
+    fn from(kept: Kept) -> PieceAsksTold {
+        match kept {
+            Kept::Told(told) => PieceAsksTold {
+                told,
+                rung: BTreeSet::new(),
+                moved: false,
+            },
+            Kept::Whole { told, rung, moved } => PieceAsksTold { told, rung, moved },
+        }
+    }
+}
+
+impl<A: Attendance> PieceAsks<A> {
+    /// The word to each member at rest that has a row where something of `lie` waits which it did not hear of, by `rung`: it
+    /// went to another conversation. One at work hears of it once it rests.
+    fn rings(
+        &mut self,
+        lie: &[(Action, Sent)],
+        rung: &mut BTreeSet<MessageId>,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, NoticeError> {
+        let mut waits: BTreeMap<(String, &Subtask), Vec<MessageId>> = BTreeMap::new();
+        self.sends.room.read(|mailroom| {
+            for (action, sent) in lie.iter().filter(|(_, sent)| !rung.contains(&sent.id))
+            {
+                if let Act::Work(row) = &action.act
+                    && let Some(member) = mailroom.holder(action)
+                {
+                    let ids = waits.entry((member.to_owned(), row)).or_default();
+                    ids.push(sent.id);
+                }
+            }
+        });
+        if waits.is_empty() {
+            return Ok(Vec::new());
+        }
+        let staff = self.attendance.rows()?;
+        let mut tells = Vec::new();
+        for ((member, row), ids) in waits {
+            let state = staff.iter().find(|one| one.session == member);
+            match state.map(|one| one.state) {
+                // Nobody hears where the member is off or gone: whoever takes the row reads it.
+                None | Some(Presence::Off) => continue,
+                Some(Presence::Working | Presence::Stuck) => {
+                    self.looks_at(now + LOOK);
+                    continue;
+                }
+                Some(_) => {}
+            }
+            let what = match ids.len() {
+                1 => "A message waits".to_owned(),
+                many => format!("{many} messages wait"),
+            };
+            let text = format!(
+                "{what} at {row}, which you have: `co take {} {}` goes on there and brings what waits.",
+                row.task, row.row
+            );
+            tells.push(Tell::notice(member, text, Wake::Now).personal());
+            rung.extend(ids);
+        }
+        Ok(tells)
+    }
+
+    /// Has the next pass run at `at` at the latest.
+    fn looks_at(&mut self, at: Timestamp) {
+        self.next = Some(self.next.map_or(at, |next| next.min(at)));
+    }
+}
+
+impl<A: Attendance> Duty for PieceAsks<A> {
     const NAME: &'static str = "piece-asks";
     const EVERY: Duration = IDLE;
     const REST: Duration = Duration::from_secs(60);
@@ -98,18 +208,25 @@ impl Duty for PieceAsks {
 
     fn pass(
         &mut self,
-        PieceAsksTold(told): &mut PieceAsksTold,
+        PieceAsksTold { told, rung, moved }: &mut PieceAsksTold,
         now: Timestamp,
     ) -> Result<Vec<Tell>, NoticeError> {
         // An ask whose act was done is no unanswered one, though that act ended the action too.
         self.sends.take_acted(&*self.tasks)?;
+        if !*moved && self.sends.room.read(Mailroom::knows_runners) {
+            self.sends.move_to_pieces()?;
+            *moved = true;
+        }
         let unrun = |mailroom: &Mailroom| -> Vec<(Action, Sent)> {
             let unrun = mailroom.unrun().into_iter();
             unrun.map(|(action, sent)| (action, sent.clone())).collect()
         };
         let lie = self.sends.room.read(unrun);
-        told.retain(|id| lie.iter().any(|(_, sent)| sent.id == *id));
+        for heard in [&mut *told, &mut *rung] {
+            heard.retain(|id| lie.iter().any(|(_, sent)| sent.id == *id));
+        }
         self.next = None;
+        let rings = self.rings(&lie, rung, now)?;
         let (mut over, mut late) = (BTreeSet::new(), Vec::new());
         for (action, sent) in lie {
             let Told { standing, lead, .. } = self.staff.told(&action)?;
@@ -117,12 +234,13 @@ impl Duty for PieceAsks {
                 over.insert(action);
                 continue;
             }
-            if told.contains(&sent.id) {
+            // Whoever goes on with the action reads the watcher's own: no lead has to find somebody for it.
+            if told.contains(&sent.id) || sent.sender == WATCHER {
                 continue;
             }
             let due = Timestamp::from(sent.at) + OVERDUE;
             match due > now {
-                true => self.next = Some(self.next.map_or(due, |next| next.min(due))),
+                true => self.looks_at(due),
                 false => late.push((action, sent, lead)),
             }
         }
@@ -152,8 +270,9 @@ impl Duty for PieceAsks {
                     (lead.unwrap_or_else(|| TEAM_LEAD.to_owned()), text)
                 }
             };
-            Tell::notice(to, text, Wake::Now)
+            // It names the action, and is for whom it goes to.
+            Tell::notice(to, text, Wake::Now).personal()
         });
-        Ok(tells.collect())
+        Ok(rings.into_iter().chain(tells).collect())
     }
 }

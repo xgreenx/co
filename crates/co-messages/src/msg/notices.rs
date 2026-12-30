@@ -36,6 +36,7 @@ use co_core::{
     },
 };
 use co_store::{
+    action::Action,
     called::called,
     publish::{
         LATE,
@@ -438,6 +439,30 @@ pub struct WatcherSends {
     pub settings: Settings,
 }
 
+/// Where a message of the watcher's to one member lies.
+#[derive(Clone, Copy, Debug)]
+enum Place<'a> {
+    /// At the piece of theirs that it is about, for whoever works on that; with the member where it is about none.
+    Piece,
+    /// At the action, which the member just took.
+    Taken(&'a Action),
+    /// With the member.
+    Member,
+}
+
+impl Place<'_> {
+    /// The action at which `sent` to `to` lies; none for one that lies with its members.
+    fn of(self, mailroom: &Mailroom, to: &[String], sent: &Sent) -> Option<Action> {
+        match (self, to) {
+            (Place::Piece, [member]) => mailroom.piece_of(member, sent),
+            (Place::Taken(action), [_]) => {
+                mailroom.knows_runners().then(|| action.clone())
+            }
+            _ => None,
+        }
+    }
+}
+
 impl WatcherSends {
     /// Whether the company has no member yet, on the staff or in a task: no address reaches anybody.
     pub fn nobody(&self) -> Result<bool, NoticeError> {
@@ -474,14 +499,16 @@ impl WatcherSends {
     }
 
     /// [`WatcherSends::ask`] of the one session `member`, which reads `text` in the answer of its own command: it owes the
-    /// act, and no message of it is still to come.
+    /// act, and no message of it is still to come. It lies at `action`, which the member just took, where there is one.
     pub fn ask_read(
         &self,
         member: &str,
+        action: Option<&Action>,
         text: &str,
         acts: &[AskedAct],
     ) -> Result<MessageId, NoticeError> {
-        self.log(member, text, Wake::Ride, |sent| {
+        let place = action.map_or(Place::Member, Place::Taken);
+        self.log(member, place, text, Wake::Ride, |sent| {
             let read = Read {
                 id: sent.id,
                 reader: member.to_owned(),
@@ -506,7 +533,22 @@ impl WatcherSends {
         wake: Wake,
         shaped: impl Fn(Sent) -> Sent,
     ) -> Result<MessageId, NoticeError> {
-        self.log(address, text, wake, |sent| (shaped(sent), None))
+        self.log(address, Place::Piece, text, wake, |sent| {
+            (shaped(sent), None)
+        })
+    }
+
+    /// [`WatcherSends::tell`], of what the member itself has to know or to say, whatever it works on now.
+    pub fn tell_member(
+        &self,
+        address: &str,
+        text: &str,
+        wake: Wake,
+        shaped: impl Fn(Sent) -> Sent,
+    ) -> Result<MessageId, NoticeError> {
+        self.log(address, Place::Member, text, wake, |sent| {
+            (shaped(sent), None)
+        })
     }
 
     /// Logs the watcher's own merge line `merge`, which `text` tells a team lead of as a notice. One that stands on the
@@ -541,7 +583,8 @@ impl WatcherSends {
         };
         // A manager who has not read a text yet is not sent the same again, and the line would go with it.
         let text = format!("{text}\nIts head: {}", merge.sha);
-        self.log(TEAM_LEAD, &text, Wake::Ride, line).map(drop)
+        self.log(TEAM_LEAD, Place::Member, &text, Wake::Ride, line)
+            .map(drop)
     }
 
     /// Logs what `shaped` makes of the watcher's notice, with the record that goes with it. The staff is read before the
@@ -549,6 +592,7 @@ impl WatcherSends {
     fn log(
         &self,
         address: &str,
+        place: Place<'_>,
         text: &str,
         wake: Wake,
         shaped: impl Fn(Sent) -> (Sent, Option<Record>),
@@ -598,9 +642,14 @@ impl WatcherSends {
                 wake,
             };
             let (draft, more) = shaped(notice.sent(mailroom.next_id()));
-            let Dispatched { to, .. } =
-                reach.recipients(&draft, to.clone(), mailroom, &set.limits)?;
-            let sent = Sent { to, ..draft };
+            let sent = match place.of(mailroom, &to, &draft) {
+                Some(action) => draft.at_piece(&action),
+                None => {
+                    let Dispatched { to, .. } =
+                        reach.recipients(&draft, to.clone(), mailroom, &set.limits)?;
+                    Sent { to, ..draft }
+                }
+            };
             let records = [Record::Sent(sent.clone())]
                 .into_iter()
                 .chain(more)

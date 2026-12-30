@@ -27,6 +27,7 @@ use co_ledger::{
 };
 use co_messages::{
     messages::{
+        mailroom::Mailroom,
         record::{
             MessageId,
             Wake,
@@ -408,14 +409,21 @@ impl Duty for Overtime {
                 if last.is_some_and(|last| last >= gone) {
                     continue;
                 }
-                asked.insert(key.clone(), gone);
-                if told.asked.is_none() {
-                    continue;
-                }
                 let name = |row: &&Row| Subtask {
                     task: id.clone(),
                     row: row.id().to_owned(),
                 };
+                // Its member works on something else, and is asked once it goes on.
+                let is_left = |mailroom: &Mailroom| {
+                    own.iter().all(|row| mailroom.is_left(&name(row)))
+                };
+                if self.room.read(is_left) {
+                    continue;
+                }
+                asked.insert(key.clone(), gone);
+                if told.asked.is_none() {
+                    continue;
+                }
                 let used = Used {
                     rows: own.iter().map(name).collect(),
                     given,
@@ -539,7 +547,10 @@ impl Overtime {
         self.room.read(|mailroom| {
             let staff = |member: &str| roster.by_session(member).is_some();
             for (member, sent, since) in
-                mailroom.in_hands().filter(|(member, ..)| staff(member))
+                mailroom.in_hands().filter(|(member, sent, _)| {
+                    // One at a piece goes with it, and its time is that of the piece.
+                    staff(member) && sent.action().is_none()
+                })
             {
                 let used = now.duration_since(since.into());
                 if used >= whole {

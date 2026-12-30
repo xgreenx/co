@@ -3,6 +3,7 @@
 
 use crate::hook::notices::Notify;
 use co_messages::messages::record::Wake;
+use co_store::action::Action;
 use std::{
     collections::{
         BTreeSet,
@@ -42,7 +43,10 @@ impl Logged {
 
     /// Whether `member` was told `text`. Untold when the log did not read.
     pub(crate) fn holds(&mut self, member: &str, text: &str) -> Result<bool, Untold> {
-        Ok(self.told()?.get(text).is_some_and(|to| to.contains(member)))
+        // One that lies at a piece went to whoever had that.
+        let is_to = |to: &String| to == member || Action::is_named(to);
+        let told = self.told()?.get(text);
+        Ok(told.is_some_and(|to| to.iter().any(is_to)))
     }
 
     /// Whether any member was told a text that opens with `opening`. Untold when the log did not read.

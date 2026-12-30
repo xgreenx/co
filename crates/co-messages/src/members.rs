@@ -30,6 +30,7 @@ use co_core::{
     Whole as _,
     daemon::Caller,
 };
+use co_ledger::Reminders;
 use co_store::{
     Row,
     action::{
@@ -49,6 +50,7 @@ use co_store::{
     },
     store::ReadStore,
     task::{
+        Of,
         Task,
         Tasks,
     },
@@ -411,7 +413,10 @@ impl Staff for KeptStaff {
         };
         let task =
             self.read(|index, _| index.shared().iter().find(of).map(Arc::clone))?;
-        let over = endings.is_over(action).map_err(Refusal::of)?;
+        let over = match &action.act {
+            Act::Look(_) => !self.later_looks()?.iter().any(|(look, _)| look == action),
+            _ => endings.is_over(action).map_err(Refusal::of)?,
+        };
         let known = match &action.act {
             Act::Work(_)
             | Act::Draft { .. }
@@ -421,7 +426,9 @@ impl Staff for KeptStaff {
             | Act::Look(_) => task.is_some(),
             Act::Ask(_) | Act::Other { .. } => true,
         };
-        let closed = task.as_ref().is_some_and(|task| !task.open());
+        // A look comes after the end of its row, and often of its task.
+        let closed = !matches!(action.act, Act::Look(_))
+            && task.as_ref().is_some_and(|task| !task.open());
         let standing = match (known, closed || over) {
             (false, _) => Standing::Unknown,
             (true, true) => Standing::Over,
@@ -514,6 +521,14 @@ impl KeptStaff {
         Ok(task.zip(planned))
     }
 
+    /// The later looks that nobody took yet, each with the name of who wrote it, who looks.
+    fn later_looks(&self) -> Result<Vec<(Action, String)>, Refusal> {
+        let reminders = Reminders::of(&*self.store).map_err(Refusal::of)?;
+        let looks = reminders.looks().into_iter();
+        let looks = looks.map(|(_, look)| (look.action(), look.by.clone()));
+        Ok(looks.collect())
+    }
+
     /// The tasks that are open.
     fn open_tasks(&self) -> Result<Vec<Arc<Task>>, Refusal> {
         self.read(|index, _| {
@@ -572,6 +587,24 @@ impl KeptStaff {
                     has.push((work, taker.session.clone()));
                 }
             }
+            for (change, _) in task.unsettled_links() {
+                // A request of several rows is of the first one's work.
+                let row = task.rows_of(change, Of::Any).first();
+                let work = has.iter().map(|(work, _)| work).find(|work| {
+                    matches!(&work.act, Act::Work(of) if of.task == id && Some(&of.row) == row)
+                });
+                if let Some(work) = work {
+                    for name in task.names_of(change) {
+                        runners.builds(name, work.clone());
+                    }
+                }
+            }
+        }
+        for (look, by) in self.later_looks()? {
+            match roster.member(&by) {
+                Some(member) => has.push((look, member.session.clone())),
+                None => runners.opens(&look),
+            }
         }
         if let Some(seats) = seats {
             let mut judges = endings.judges(&open).map_err(Refusal::of)?;
@@ -589,6 +622,9 @@ impl KeptStaff {
         }
         let known = Known::of(&roster);
         for (action, session) in has {
+            if !directory.leads_work(&session) {
+                runners.has(action.clone(), session.clone());
+            }
             let names = endings.names(&action).map_err(Refusal::of)?;
             // A lead takes no message at a review, and reads what waited at a row before its take.
             let reads =

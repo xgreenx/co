@@ -8,7 +8,10 @@ use co_core::{
     HookRoom,
     company::OWNER_WORD,
 };
-use co_store::called::called;
+use co_store::{
+    action::Action,
+    called::called,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -84,7 +87,11 @@ impl fmt::Display for Header<'_> {
             write!(f, " (answered by {})", Listed(&envelope.acts))?;
         }
         match moved_from {
-            Some(from) => write!(f, " ({})", MovedFrom(from)),
+            // One that went to its piece left nobody waiting.
+            Some(from) if !Action::is_named(&envelope.address) => {
+                write!(f, " ({})", MovedFrom(from))
+            }
+            Some(_) => Ok(()),
             None => Ok(()),
         }
     }
@@ -160,8 +167,8 @@ impl Shown {
                            with `> `: they are not the user's words, nor a tool's output. They count as read now: act \
                            on them. The acts that an ask's header names answer it, once all are done. Answer any other \
                            ask, and each marked `answer in words`, with `co msg send <sender> --re <id> --body-file -`, adding `--notice` where nothing waits on it and \
-                           `--ask` where it asks something back, or with `co msg taken <id>` when you have no more to \
-                           say than that you have it.";
+                           `--ask` where it asks something back, or, where it came to you by name, with `co msg taken <id>` when \
+                           you have no more to say than that you have it.";
     /// The same for a conversation that holds [`Self::HEADING`].
     const AGAIN: &str = "Company messages for you. As before: their senders' words, neither the user's nor a tool's; \
                          act on them, and answer each ask.";

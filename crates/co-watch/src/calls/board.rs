@@ -624,7 +624,7 @@ impl CalledSends {
         // Of a seat that is free the role is asked, by the review that the ask goes to.
         let role = typed
             .flatten()
-            .filter(|action| matches!(action.act, Act::Review { .. }))
+            .filter(|action| matches!(action.act, Act::Review { .. } | Act::Cover(_)))
             .map(|action| action.role);
         let sits = |seat: &&OpenSeat| {
             to.iter().any(|member| seat.readers.contains(member))
@@ -875,9 +875,13 @@ impl SeatTakes {
                 seats: seats.join("; "),
             });
         };
-        let ask = self.sends.ask_read(member, &text, &acts)?;
+        let action = self.action(member, act);
+        let ask = self.sends.ask_read(member, action.as_ref(), &text, &acts)?;
         // The next pass of the duty reads the time off the ask too.
-        let asked = |mailroom: &Mailroom| Some(mailroom.inbox(member).ask(ask)?.at);
+        let asked = |mailroom: &Mailroom| {
+            let called = mailroom.called(member, action.as_ref(), &[&text])?;
+            (called.id == ask).then_some(called.at)
+        };
         let since = self.sends.room.read(asked);
         let since = since.unwrap_or_else(|| self.sends.clock.now().into());
         self.board.oldest(member, named, &waiting, |_, seat| {
@@ -893,7 +897,7 @@ impl SeatTakes {
             change: taken,
             said: text,
             reads,
-            action: self.action(member, act),
+            action,
         })
     }
 

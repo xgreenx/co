@@ -9,7 +9,11 @@ use std::{
     },
 };
 
-use co_core::Refusal;
+use co_core::{
+    Presence,
+    Refusal,
+    StaffRow,
+};
 use co_messages::{
     members::{
         Reach,
@@ -26,6 +30,7 @@ use co_messages::{
             MessageId,
             Record,
             Sent,
+            Wake,
         },
     },
     msg::decisions::LogEnd,
@@ -33,10 +38,16 @@ use co_messages::{
 use co_store::action::Action;
 use co_watch::{
     duty::Passed,
-    pieceasks::PieceAsks,
+    pieceasks::{
+        PieceAsks,
+        PieceAsksTold,
+    },
 };
 
-use crate::duties::Desk;
+use crate::{
+    duties::Desk,
+    unbegun::Rows,
+};
 
 const ROW: &str = "developer/work/T-0001/Menu";
 
@@ -82,6 +93,7 @@ fn a_lead_hears_once_of_an_ask_that_waits_long_and_its_sender_of_the_end() {
         sends: desk.duties.sends.clone(),
         staff: staff.clone(),
         tasks: desk.staff.clone(),
+        attendance: Rows::default(),
         next: None,
     };
     let mut turn = |at: &str| -> Vec<(String, String)> {
@@ -147,6 +159,7 @@ fn without_a_lead_of_its_task_an_ask_that_waits_is_told_without_its_words() {
             lead: None,
         }),
         tasks: desk.staff.clone(),
+        attendance: Rows::default(),
         next: None,
     };
     desk.at("2026-12-17T10:31:00Z");
@@ -202,6 +215,7 @@ fn who_asked_hears_of_an_answer_that_waits_long_where_nobody_works() {
             lead: Some("local_team-lead"),
         }),
         tasks: desk.staff.clone(),
+        attendance: Rows::default(),
         next: None,
     };
     desk.at("2026-12-17T10:31:00Z");
@@ -214,4 +228,77 @@ fn who_asked_hears_of_an_answer_that_waits_long_where_nobody_works() {
     let told = desk.room.logged(told);
     assert_eq!(told.to, ["local_developer"]);
     assert!(told.text.contains(&answer.to_string()), "{}", told.text);
+}
+
+/// Breaks: ring the member while it works on something else; leave it to a lead, whom the watcher's own word asks nothing;
+/// or say it at each pass.
+#[test]
+fn who_has_a_row_and_rests_hears_once_that_something_waits_there() {
+    let desk = Desk::new();
+    desk.at("2026-12-17T10:00:00Z");
+    let action: Action = ROW.parse().expect("an action");
+    let mut runners = Runners::default();
+    runners.has(action.clone(), "local_developer");
+    let staff_log = LogEnd {
+        file: PathBuf::from("staff/events.jsonl"),
+        end: 0,
+    };
+    desk.room.run(runners, Some(staff_log));
+    let sends = desk.duties.sends.clone();
+    let text = "T-0001/Menu has a red check.";
+    let told = sends.send("local_developer", text, true, Wake::Now);
+    let told = desk.room.logged(told.expect("a word"));
+    assert_eq!(told.to, [ROW], "it lies at the row");
+
+    let rows = Rows::default();
+    let is = |state: Presence| {
+        *rows.0.lock().expect("the rows") = vec![StaffRow {
+            session: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            role: "developer".to_owned(),
+            hired: "2026-12-17".to_owned(),
+            state,
+            since: None,
+            unread: 0,
+            woke: None,
+            limits: Vec::new(),
+            older_settings: false,
+        }];
+    };
+    let mut duty = PieceAsks {
+        sends,
+        staff: Arc::new(Stands {
+            staff: desk.staff.clone(),
+            standing: Mutex::new(Standing::Open),
+            lead: Some("local_team-lead"),
+        }),
+        tasks: desk.staff.clone(),
+        attendance: rows.clone(),
+        next: None,
+    };
+    let mut turn = |at: &str| -> Vec<(String, String)> {
+        desk.at(at);
+        let Passed::Told(ids) = desk.duties.turn(&mut duty) else {
+            panic!("the turn did not run")
+        };
+        let logged = ids.into_iter().map(|id| desk.room.logged(id));
+        logged.map(|sent| (sent.to.concat(), sent.text)).collect()
+    };
+    is(Presence::Working);
+    assert_eq!(turn("2026-12-17T10:45:00Z"), []);
+    is(Presence::Idle);
+    let [(to, text)] = <[_; 1]>::try_from(turn("2026-12-17T10:46:00Z")).expect("one");
+    assert_eq!(to, "local_developer");
+    assert!(text.contains("`co take T-0001 Menu`"), "{text}");
+    assert_eq!(turn("2026-12-17T10:47:00Z"), [], "once");
+}
+
+/// Break: drop what an earlier version kept, and a lead hears of each ask again; or read the new record as the old one.
+#[test]
+fn the_record_of_an_earlier_version_reads_and_so_does_its_own() {
+    let old: PieceAsksTold = serde_json::from_str(r#"["M-200001"]"#).expect("a record");
+    let text = serde_json::to_string(&old).expect("a text");
+    assert!(text.contains("M-200001"), "{text}");
+    let again: PieceAsksTold = serde_json::from_str(&text).expect("its own");
+    assert_eq!(again, old);
 }
