@@ -50,11 +50,13 @@ use co_core::{
     daemon::StoreId,
 };
 use co_fixtures::{
+    github::Repo as _,
     store::git,
     tasks::{
         REPO,
         pull,
         session,
+        takes,
     },
 };
 use co_messages::{
@@ -493,7 +495,12 @@ fn an_act_that_finds_its_row_itself_is_refused_in_another_chat()
 -> Result<(), Box<dyn Error>> {
     let case = Case::new();
     case.hires_developers()?;
-    case.plans_a_lock()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    case.folder
+        .append(&case.task, &member, takes("Lock"), None)?;
     *case.strange.lock().expect("the row") = Some("Lock".to_owned());
     let checkout = Checkout::on("main");
     checkout.commit("a.txt", "one\n");

@@ -577,6 +577,9 @@ fn a_branch_and_a_verdict_are_of_the_piece_of_their_request() -> Outcome {
         assert_eq!(to, is_strange.then_some(Piece::Row(wire)));
     }
 
+    // Its author would judge it from the work.
+    let peer = session("local_peer");
+    case.folder.append(&case.task, &peer, linked(URL), None)?;
     let judges = ActOn::judges(pull(URL).into());
     assert_eq!(case.asks::<StrangeRoute>(&judges)?, None, "it has no seat");
     case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
