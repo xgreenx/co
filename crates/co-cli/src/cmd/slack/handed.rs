@@ -372,7 +372,7 @@ impl Handed {
             given.thread == *thread
                 && matches!(given.answer, Handover::Taken | Handover::Added { .. })
         });
-        went.map(|given| &given.message).last()
+        went.map(|given| &given.message).next_back()
     }
 
     /// The number of the task that `given` adds to.

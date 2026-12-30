@@ -851,7 +851,7 @@ fn a_task_brings_its_thread_and_an_addition_what_was_said_since() -> Outcome {
             said(cleo(), 5, "The lock too."),
         ],
         after: [1, 3, 5].map(message).into(),
-        ..task.context.clone()
+        ..task.context
     };
     assert_eq!(office.tasks.hand(&more)?, Handover::Added { id: None });
     let got = office.got(MANAGER)?;
