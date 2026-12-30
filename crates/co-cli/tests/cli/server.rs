@@ -16,27 +16,34 @@ use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-/// What the program answers to `order`, where `systemd-run` is this script.
-fn ran(home: &TempDir, systemd: &str, order: &str) -> Outcome<Output> {
-    let programs = home.path().join("bin");
-    fs::create_dir_all(&programs)?;
-    programs.join("systemd-run").script(systemd)?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
-        .args(["server", "run", "--memory", "40"])
-        .env_clear()
-        .env("HOME", home.path())
-        .env("PATH", format!("{}:/usr/bin:/bin", programs.display()))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    // One that refuses at once reads no order.
-    let _ = child
-        .stdin
-        .take()
-        .ok_or("no input")?
-        .write_all(order.as_bytes());
-    Ok(child.wait_with_output()?)
+/// The home of a machine without a company.
+trait Serves {
+    /// What the program answers to `order`, where `systemd-run` is this script.
+    fn answers(&self, systemd: &str, order: &str) -> Outcome<Output>;
+}
+
+impl Serves for TempDir {
+    fn answers(&self, systemd: &str, order: &str) -> Outcome<Output> {
+        let programs = self.path().join("bin");
+        fs::create_dir_all(&programs)?;
+        programs.join("systemd-run").script(systemd)?;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["server", "run", "--memory", "40"])
+            .env_clear()
+            .env("HOME", self.path())
+            .env("PATH", format!("{}:/usr/bin:/bin", programs.display()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        // One that refuses at once reads no order.
+        let _ = child
+            .stdin
+            .take()
+            .ok_or("no input")?
+            .write_all(order.as_bytes());
+        Ok(child.wait_with_output()?)
+    }
 }
 
 /// Breaks: read the order before the limit stands, run without one, or ask for the settings of a company.
@@ -45,7 +52,7 @@ fn a_run_begins_within_a_memory_limit_of_its_own() -> Outcome {
     let home = tempfile::tempdir()?;
     let within = "#!/bin/bash\nwhile [[ $1 == -* ]]; do\n  [ \"$1\" != -p ] || { echo \"$2\" >> \"$HOME/limits\"; shift; }\n  \
                   shift\ndone\nexec \"$@\"\n";
-    let done = ran(&home, within, "cargo test\n")?;
+    let done = home.answers(within, "cargo test\n")?;
     let said = String::from_utf8(done.stdout)?;
     assert!(
         said.starts_with("refused: the order does not read"),
@@ -59,7 +66,7 @@ fn a_run_begins_within_a_memory_limit_of_its_own() -> Outcome {
         limits.repeat(2)
     );
     let none = "#!/bin/bash\necho 'Failed to connect to bus' >&2\necho 'No medium found' >&2\nexit 1\n";
-    let done = ran(&home, none, "cargo test\n")?;
+    let done = home.answers(none, "cargo test\n")?;
     let why = "refused: a run gets no memory limit of its own: Failed to connect to bus No medium found\n";
     assert_eq!(String::from_utf8(done.stdout)?, why);
     assert_eq!(done.status.code(), Some(2));

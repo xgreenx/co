@@ -1538,6 +1538,20 @@ fn a_project_that_no_settings_name_asks_the_other_machine_and_then_runs_here() {
     assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
 }
 
+/// Breaks: read no commit after `--program`, as the daemon names it; or take any word for one.
+#[test]
+fn a_call_for_a_program_there_names_its_commit() {
+    let (_company, case) = Case::strange();
+    let commit = "5e".repeat(20);
+    let said = case.refused("ada", &["call", "--program", &commit]);
+    assert!(
+        said.contains("co run call: there is no other machine"),
+        "{said}"
+    );
+    let said = case.refused("ada", &["call", "--program", "main"]);
+    assert!(said.contains("invalid value 'main'"), "{said}");
+}
+
 /// A `gh` that knows one open request, somebody's.
 pub(crate) trait OpenRequest {
     /// Writes one that answers with request 7, which holds `commit`, from a fork or not. Each question about the open ones
