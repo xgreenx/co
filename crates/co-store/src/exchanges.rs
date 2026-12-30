@@ -114,8 +114,7 @@ impl Exchanges {
     }
 
     /// The sessions of `roster` whose chats go on with their next piece in the conversation of that piece, by the settings
-    /// `set`: of those that begin anew at all the ones that this names, whose conversation the staff log tells. A team lead
-    /// and the manager keep one conversation for all they do.
+    /// `set`: those that this names, whose conversation the staff log tells.
     pub fn chats(
         set: &SettingsSet,
         roster: &Roster,
@@ -123,30 +122,23 @@ impl Exchanges {
         let Some(exchanges) = Exchanges::of(&set.build)? else {
             return Ok(BTreeSet::new());
         };
-        let fresh = &set.config.routing.fresh_start;
         let served = roster
             .members()
             .iter()
-            .filter(|member| exchanges.keeps(member, fresh, roster));
+            .filter(|member| exchanges.keeps(member, roster));
         Ok(served.map(|member| member.session.clone()).collect())
     }
 
-    /// Whether the conversation that `member` of `roster` runs is stored and comes back with its piece of work, where `fresh`
-    /// are those who begin anew at all.
-    pub fn keeps(&self, member: &Member, fresh: &ForWhom, roster: &Roster) -> bool {
-        self.may_keep(member, fresh) && roster.running.contains_key(&member.session)
+    /// Whether the conversation that `member` of `roster` runs is stored and comes back with its piece of work.
+    pub fn keeps(&self, member: &Member, roster: &Roster) -> bool {
+        self.may_keep(member) && roster.running.contains_key(&member.session)
     }
 
-    /// Whether it would be, once the staff log tells which one `member` runs.
-    pub fn may_keep(&self, member: &Member, fresh: &ForWhom) -> bool {
-        self.serves(member)
-            && fresh.serves(&member.name, &member.role)
-            && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
-    }
-
-    /// Whether the chat of `member` is one of them: a message starts no session again but the app's own.
-    pub fn serves(&self, member: &Member) -> bool {
+    /// Whether the chat of `member` is one of them, once the staff log tells which conversation it runs: a message starts no
+    /// session again but the app's own, and a team lead and the manager keep one conversation for all they do.
+    pub fn may_keep(&self, member: &Member) -> bool {
         member.session.starts_with(OF_THE_APP)
+            && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
             && self.members.serves(&member.name, &member.role)
     }
 }

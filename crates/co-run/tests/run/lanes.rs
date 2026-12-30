@@ -462,7 +462,7 @@ fn a_project_that_the_settings_name_nowhere_goes_to_the_machine_by_itself() {
     let read = |machine: &str| {
         let folder = TempDir::new().expect("a folder");
         let leaves = format!(
-            "[leaves]\n{machine}here = [\"ada/other\"]\nprograms = []\nunseen = []\nthreads = 4\n"
+            "[leaves]\n{machine}here = [\"ada/other\"]\nunseen = []\nthreads = 4\n"
         );
         let mac = "[mac]\nreasons = [\"store\"]\n";
         fs::write(

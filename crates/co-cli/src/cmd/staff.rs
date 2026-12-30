@@ -77,7 +77,6 @@ use co_messages::{
         ShowRoute,
     },
 };
-use co_review::fresh::FreshStart;
 use co_roles::roles::TaskPin;
 use co_session::{
     course::Assigned,
@@ -164,7 +163,10 @@ use crate::{
     Company,
     Context,
     cmd::{
-        daemon::hearing::StoreHearing,
+        daemon::{
+            hearing::StoreHearing,
+            staffed::ByRole,
+        },
         env_file::{
             EnvFile,
             StartLine,
@@ -386,8 +388,8 @@ impl WithChats {
 }
 
 impl Company<'_> {
-    /// The caller's session with what its chat is to run on; none for a caller outside a session, or one that `list` does not hold. A conversation
-    /// without a call yet strays from nothing.
+    /// The caller's session with what its chat is to run on; none for a caller outside a session, one that `list` does not
+    /// hold, and one that [`ByRole::assigned`] gives nothing. A conversation without a call yet strays from nothing.
     fn runs_on(&self, list: &StaffList) -> Result<Option<(String, RunsOn)>, Unknown> {
         let Ok(Session { id: session, .. }) = self.session() else {
             return Ok(None);
@@ -395,12 +397,13 @@ impl Company<'_> {
         let Some(member) = list.staff.iter().find(|row| row.session == *session) else {
             return Ok(None);
         };
-        let settings = self.build().role_settings()?;
-        let Some(settings) = settings.get(&member.role) else {
+        let store = self.reader()?;
+        let roster = store.roster().map_err(Refusal::from)?;
+        let roles = ByRole::of(self.build())?;
+        let Some(assigned) = roles.assigned(&roster, session, &member.role) else {
             return Ok(None);
         };
-        let assigned = Assigned::of(settings);
-        let transcript = match self.conversation(self.reader()?)? {
+        let transcript = match self.conversation(store)? {
             Some(conversation) => {
                 let id: SessionId = conversation.parse()?;
                 let projects = self.home()?.claude_projects();
@@ -1598,17 +1601,13 @@ pub enum Start {
 }
 
 impl StartInput {
-    /// The conversation that `session` began at `at` with this input; none where nothing changed for it, where the
-    /// company does not name its member for a fresh start, and where the staff log names no conversation of it yet. The
-    /// session's plugin writes the first one with its question whether to begin anew: until then nothing shows that the
-    /// session can clear, and a member counted as one that will would wait for new rows for good.
-    pub fn began(&self, fresh: &FreshStart<'_>, session: &str, at: At) -> Option<Began> {
+    /// The conversation that `session` began at `at` with this input; none where nothing changed for it, for one that is no
+    /// member's, and where the staff log names no conversation of it yet: the session's plugin has the first one written.
+    pub fn began(&self, roster: &Roster, session: &str, at: At) -> Option<Began> {
         let (conversation, empty) = (self.session_id.as_ref()?, self.source.empty()?);
-        let member = fresh.roster.by_session(session)?;
-        let running = fresh.roster.running.get(session)?;
-        let another = running.conversation != *conversation
-            && fresh.served.serves(&member.name, &member.role);
-        another.then(|| Began {
+        roster.by_session(session)?;
+        let running = roster.running.get(session)?;
+        (running.conversation != *conversation).then(|| Began {
             at,
             session: session.to_owned(),
             conversation: conversation.clone(),
@@ -1632,13 +1631,7 @@ impl StartInput {
             return Ok(Start::Same);
         }
         let written = || -> Result<Option<Began>, Refusal> {
-            let served = &company.config()?.routing.fresh_start;
-            let fresh = FreshStart {
-                served,
-                roster: &roster,
-                exchanges: None,
-            };
-            let Some(began) = self.began(&fresh, session, company.now().into()) else {
+            let Some(began) = self.began(&roster, session, company.now().into()) else {
                 return Ok(None);
             };
             if company.nested()? {

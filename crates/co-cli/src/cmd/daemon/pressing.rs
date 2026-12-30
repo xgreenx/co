@@ -114,6 +114,11 @@ use co_review::{
         MergeLines,
     },
     company::Company,
+    fresh::{
+        Over,
+        TookRow,
+        TookSeat,
+    },
     holds::{
         HeadLints,
         Holds,
@@ -125,7 +130,10 @@ use co_review::{
 use co_store::{
     action::Action,
     called::called,
-    roster::Session,
+    roster::{
+        Roster,
+        Session,
+    },
     settings::{
         Settings,
         SettingsSet,
@@ -139,6 +147,10 @@ use co_watch::{
         ApprovalNews,
         Looked as Approved,
         Rounds,
+    },
+    calls::{
+        CallBoard,
+        SeatMove,
     },
     event::GitHubEvent,
     leftapprovals::LeftApprovalsDuty,
@@ -212,6 +224,26 @@ pub struct LiveLooks {
     home: Home,
 }
 
+/// What a chat goes on with in another conversation than it runs.
+#[derive(Clone, Debug)]
+pub enum GoesOnWith {
+    /// A row that its member took.
+    Row(TookRow),
+    /// A review that its member has.
+    Seat(SeatMove),
+}
+
+impl From<GoesOnWith> for Over {
+    fn from(ahead: GoesOnWith) -> Over {
+        match ahead {
+            GoesOnWith::Row(took) => Over::Took(took),
+            GoesOnWith::Seat(SeatMove { change, at, .. }) => {
+                Over::Seat(TookSeat { change, at })
+            }
+        }
+    }
+}
+
 /// The daemon's own reads of how far the rows are, once it has made them.
 #[derive(Clone, Default)]
 pub struct LiveStages(Arc<OnceLock<Arc<StageReads<Gh>>>>);
@@ -272,6 +304,29 @@ impl LiveLooks {
     /// The settings for one look.
     pub fn settings(&self) -> Arc<SettingsSet> {
         self.settings.now()
+    }
+
+    /// What each chat of `roster` that leaves its conversation goes on with, by session; that of `one` alone, where this names
+    /// a session. A row that its member took goes before any review: once another conversation began, nothing tells that the
+    /// row was to have its own.
+    pub fn ahead(
+        &self,
+        board: &CallBoard,
+        roster: &Roster,
+        one: Option<&str>,
+    ) -> Result<BTreeMap<String, GoesOnWith>, Refusal> {
+        let set = self.settings();
+        let rows = self.company(&set).due_fresh(roster, one)?;
+        let seats = board.moving(&set, roster)?.into_iter();
+        let seats = seats.filter(|(session, _)| one.is_none_or(|one| one == session));
+        let mut ahead: BTreeMap<String, GoesOnWith> = seats
+            .map(|(session, seat)| (session, GoesOnWith::Seat(seat)))
+            .collect();
+        ahead.extend(
+            rows.into_iter()
+                .map(|(session, row)| (session, GoesOnWith::Row(row))),
+        );
+        Ok(ahead)
     }
 
     /// The messages that the member of `session` read since `at`.

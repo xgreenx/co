@@ -68,7 +68,6 @@ programs = ["cargo test"]
 unseen = ["private-", "fix-sec"]
 front = ["next", "pin"]
 threads = 4
-pins = ["pnpm-lock.yaml"]
 "#;
 pub(crate) const TEST: [&str; 6] =
     ["cargo", "test", "--workspace", "--test", "cli", "layers"];
@@ -1883,9 +1882,7 @@ fn a_test_that_starts_a_sandbox_is_known_by_its_module_or_a_word() -> Outcome {
 /// Break: refuse the table that a company wrote for a version which had GitHub's Mac run such tests.
 #[test]
 fn a_table_of_an_earlier_version_reads() -> Outcome {
-    let gone = "repositories = [\"acme/tool\"]\nunpushed = [\"acme/tool\"]\nguarded = { roles = [\"reviewer\"], repositories = [] }\n";
-    let earlier =
-        format!("{gone}{HOSTED}branch = \"macos/\"\njobs = [\"Tests on macOS\"]\n");
+    let earlier = format!("{HOSTED}branch = \"macos/\"\njobs = [\"Tests on macOS\"]\n");
     let bench = Bench::with(&format!("{SETTINGS}{earlier}"))?;
     let leaves = bench.lanes.leaving().ok_or("nothing leaves")?;
     assert!(leaves.hosted(&"acme/tool".parse()?).is_some());

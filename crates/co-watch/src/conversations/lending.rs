@@ -350,7 +350,7 @@ impl<C: Chats> Exchange<C> {
                 // Nobody wakes a member at rest.
                 if !free.contains(session)
                     || roster.rest_of(&member.name).is_some()
-                    || !set.serves(member)
+                    || !set.may_keep(member)
                     || moves(session)
                     || loans.contains_key(session)
                     || self.is_kept(session)?

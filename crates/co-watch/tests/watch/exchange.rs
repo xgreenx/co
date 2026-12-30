@@ -102,7 +102,7 @@ const BEGINS: &str =
 /// The folder that the worker's process was started in.
 const FOLDER: &str = "/work/dev-1";
 const NOW: &str = "2026-12-17T12:10:00Z";
-/// What the worker read since its last summary.
+/// What the worker read since its take.
 const MESSAGE: &str = "M-0007";
 
 /// The chats as a test sets them.
@@ -343,12 +343,12 @@ impl Case {
     }
 
     /// Whether the exchange of the worker's chat began and does not end.
-    fn is_stuck(&self) -> Outcome<bool> {
+    fn is_under_way(&self) -> Outcome<bool> {
         let home = Home::at(self.home.path());
         let id = StoreId::of(self.home.path())?;
         let conversations = Conversations::of(&home, &id, &Build::at(self.build.path()))?;
         let roster = self.folder.store().reading().roster()?;
-        Ok(conversations.is_stuck(&roster, WORKER.session)?)
+        Ok(conversations.is_under_way(&roster, WORKER.session)?)
     }
 
     /// What the worker's conversation knows by the staff log.
@@ -628,7 +628,7 @@ fn a_stop_between_two_steps_loses_nothing() -> Outcome {
     let tells = case.pass(NOW)?;
     assert!(tells[0].address == "team-lead" && tells[0].text.contains("it runs still"));
     assert!(
-        case.is_stuck()?,
+        case.is_under_way()?,
         "it began, and the chat runs what it was to leave"
     );
     assert_eq!(found(&case.file())?, talk);
@@ -794,11 +794,11 @@ fn a_beginning_that_no_chat_reads_leaves_the_chat_as_it_is() -> Outcome {
         assert!(tells[0].text.starts_with("The chat of dev-1 "), "{tells:?}");
         assert_eq!(found(&case.file())?, talk);
         assert!(case.chats.0.lock().expect("no panic").up);
-        assert!(!case.is_stuck()?, "it did not begin");
+        assert!(!case.is_under_way()?, "it did not begin");
     }
     fs::write(&begins, BEGINS)?;
     assert_eq!(case.pass(NOW)?[0].address, WORKER.session);
-    assert!(!case.is_stuck()?, "it came there");
+    assert!(!case.is_under_way()?, "it came there");
     Ok(())
 }
 
@@ -846,8 +846,9 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
 }
 
 /// The member takes its next row, and its process ends before the next pass; at first the process of another chat still runs the
-/// conversation. Breaks: ask a process that is gone what it ran, and the member stands still until somebody writes to it; or go
-/// by the staff log alone, and the other chat loses what it runs. Or go by the folder that a conversation of another member
+/// conversation, and the lead hears of it once. Breaks: ask a process that is gone what it ran, and the member stands still until
+/// somebody writes to it; tell the lead at each pass, or nobody; or go by the staff log alone, and the other chat loses what it
+/// runs. Or go by the folder that a conversation of another member
 /// names, and the chat works there.
 #[test]
 fn a_chat_whose_process_is_gone_goes_on_all_the_same() -> Outcome {
@@ -862,14 +863,22 @@ fn a_chat_whose_process_is_gone_goes_on_all_the_same() -> Outcome {
         state.up = false;
         state.others = vec![WORKER.conversation.to_owned()];
     });
-    case.pass(NOW)?;
+    let tells = case.pass(NOW)?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert_eq!(tell.address, TEAM_LEAD);
+    assert!(
+        tell.text.contains("no process of the chat runs"),
+        "{tell:?}"
+    );
+    assert_eq!(case.pass("2026-12-17T12:11:00Z")?, [], "the lead knows");
+    assert!(case.duty.waits, "it is tried again in a minute");
     assert_eq!(
         fs::read_to_string(case.file())?,
         talk,
         "another chat runs it"
     );
-    let awaited = case.chats.0.lock().expect("no panic").awaited.clone();
-    assert_eq!(awaited, [WORKER.session]);
     case.set(|state| state.others.clear());
     let tells = case.pass("2026-12-17T12:21:00Z")?;
     let [tell] = &tells[..] else {
@@ -1343,97 +1352,6 @@ fn a_row_goes_on_in_the_conversation_that_was_begun_for_it() -> Outcome {
     case.next(WORKER.action)?;
     assert_eq!(case.pass("2026-12-17T12:30:00Z")?.len(), 1);
     assert!(found(&case.file())? == talk, "it lost its own conversation");
-    Ok(())
-}
-
-/// A version before stored the conversation of a review by the row that was taken in it, and the row's own one stepped aside. Breaks:
-/// leave either there; lose one, or what the hooks know of it; go on past a stop between the two from the start; or look again
-/// later, and take a row's own one for that of the review.
-#[test]
-fn a_conversation_under_the_name_of_another_action_is_put_right_once() -> Outcome {
-    for is_stopped in [false, true] {
-        let mut case = Case::open()?;
-        let (row, review) = (case.stored(BELL)?, case.stored(READS)?);
-        let aside = row.with_extension("1798638514767.jsonl");
-        let older = row.with_extension("1798638000000.jsonl");
-        let mixed = holds_line(READER.session, "c-x", &[READS, BELL])?;
-        case.logs(&[
-            holds_line(READER.session, "c-x", &[BELL])?,
-            holds_line(READER.session, "c-x", &[READS])?,
-            mixed.clone(),
-            holds_line(READER.session, "c-x", &["developer/work/T-0001/Shelf"])?,
-        ])?;
-        fs::create_dir_all(row.parent().ok_or("a folder")?)?;
-        for (file, text) in [(&older, "older"), (&aside, "the row")] {
-            fs::write(file, text)?;
-        }
-        fs::write(aside.with_extension("co-seen"), "seen of the row")?;
-        match is_stopped {
-            false => fs::write(&row, "the review")?,
-            true => {
-                fs::create_dir_all(review.parent().ok_or("a folder")?)?;
-                fs::write(&review, "the review")?;
-                let stored = row.ancestors().nth(4).ok_or("the store's folder")?;
-                let one = |from: &Path, to: &Path| {
-                    format!(r#"{{"from":"{}","to":"{}"}}"#, from.display(), to.display())
-                };
-                let renames = [one(&row, &review), one(&aside, &row)].join(",");
-                fs::write(stored.join(".renames.json"), format!("[{renames}]"))?;
-            }
-        }
-        let is_right = || -> Outcome {
-            assert_eq!(fs::read_to_string(&review)?, "the review", "{is_stopped}");
-            assert_eq!(fs::read_to_string(&row)?, "the row", "{is_stopped}");
-            let seen = fs::read_to_string(row.with_extension("co-seen"))?;
-            assert_eq!(seen, "seen of the row", "{is_stopped}");
-            assert_eq!(fs::read_to_string(&older)?, "older", "{is_stopped}");
-            assert!(!aside.exists(), "{is_stopped}");
-            Ok(())
-        };
-        assert_eq!(case.pass(NOW)?, []);
-        is_right()?;
-        // The review goes on in a chat, and its place in the store is empty.
-        let gone = review.with_extension("in-a-chat");
-        fs::rename(&review, &gone)?;
-        case.logs(&[holds_line(READER.session, "c-x", &[BELL])?, mixed])?;
-        case.pass("2026-12-17T12:11:00Z")?;
-        fs::rename(&gone, &review)?;
-        is_right()?;
-    }
-    Ok(())
-}
-
-/// Two members each took a row in the conversation of one review. Break: choose a name by the disk alone, and both conversations
-/// of the review get the same one: the second stays under its row, whose own is not found again.
-#[test]
-fn two_conversations_of_one_review_are_each_put_right() -> Outcome {
-    const ROOF: &str = "developer/work/T-0001/Roof";
-    let mut case = Case::open()?;
-    for (session, conversation, row) in
-        [(READER.session, "c-x", BELL), (WORKER.session, "c-y", ROOF)]
-    {
-        case.logs(&[
-            holds_line(session, conversation, &[row])?,
-            holds_line(session, conversation, &[READS])?,
-            holds_line(session, conversation, &[READS, row])?,
-            holds_line(session, conversation, &["developer/work/T-0001/Shelf"])?,
-        ])?;
-        let stored = case.stored(row)?;
-        fs::create_dir_all(stored.parent().ok_or("a folder")?)?;
-        fs::write(&stored, format!("the review beside {row}"))?;
-        fs::write(stored.with_extension("1798638514767.jsonl"), row)?;
-    }
-    case.pass(NOW)?;
-    for row in [BELL, ROOF] {
-        assert_eq!(fs::read_to_string(case.stored(row)?)?, row);
-    }
-    let review = case.stored(READS)?;
-    let mut kept = BTreeSet::new();
-    for file in fs::read_dir(review.parent().ok_or("a folder")?)? {
-        kept.insert(fs::read_to_string(file?.path())?);
-    }
-    let both = [BELL, ROOF].map(|row| format!("the review beside {row}"));
-    assert_eq!(kept, both.into());
     Ok(())
 }
 

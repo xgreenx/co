@@ -224,8 +224,8 @@ struct Roster {
     cleared: BTreeMap<String, String>,
     /// By session, the folder that its chat runs in, where the daemon laid a conversation there.
     folders: BTreeMap<String, PathBuf>,
-    /// The sessions that begin an empty conversation before anything new.
-    awaiting: BTreeSet<String>,
+    /// The sessions whose chats the daemon exchanges right now.
+    exchanging: Mutex<BTreeSet<String>>,
     hold: Mutex<bool>,
     unread: Mutex<bool>,
     ticks: AtomicUsize,
@@ -273,8 +273,8 @@ impl Staffed for &Roster {
         self.is_member(session) && !self.resting.contains(session.as_str())
     }
 
-    fn begins_empty(&self, session: &CompanySession) -> bool {
-        self.awaiting.contains(session.as_str())
+    fn is_exchanging(&self, session: &CompanySession) -> bool {
+        self.exchanging.lock().unwrap().contains(session.as_str())
     }
 
     fn held(&self) -> Option<bool> {
@@ -925,22 +925,27 @@ fn a_member_wakes_in_the_folder_of_its_own_chat() {
     assert_eq!(folders, [own]);
 }
 
-/// Break: resume it all the same, and a member that ended a row takes the next one with the memory of the last.
+/// A member has a taken row, no process and an unread message while the daemon brings its chat to the conversation of the row.
+/// Breaks: wake it before that is there, and the turn keeps the chat in the one that it leaves; or wake it in an empty one, or
+/// not at all, afterwards.
 #[test]
-fn a_member_that_begins_anew_is_woken_in_an_empty_conversation() {
-    let mut bench = Bench::peer();
-    Arc::get_mut(&mut bench.staff)
-        .unwrap()
-        .awaiting
-        .insert(PEER.into());
+fn a_member_whose_chat_is_exchanged_is_woken_once_its_next_conversation_is_there() {
+    let bench = Bench::peer();
     let ringer = bench.ringer();
+    let exchanging = |are: &[&str]| {
+        let are = are.iter().map(|one| (*one).to_owned()).collect();
+        *bench.staff.exchanging.lock().unwrap() = are;
+    };
+    exchanging(&[PEER]);
     bench.mail.owes("peer", &[("M-200001", false)]);
+    assert_eq!(bench.tick(&ringer).len(), 0, "its exchange is under way");
+    exchanging(&[]);
     let woken: Vec<_> = bench
         .tick(&ringer)
         .into_iter()
         .map(|(wake, _)| wake.empty)
         .collect();
-    assert_eq!(woken, [true]);
+    assert_eq!(woken, [false]);
 }
 
 /// A member whose conversation nothing names is woken by nobody, and named stranded once.

@@ -101,13 +101,13 @@ use co_store::{
 };
 use co_sys::Used;
 use co_watch::{
+    attendance::Attendance,
     duty::Passed,
     rowfree::{
         Limits,
         Rowfree,
         TakesBack,
     },
-    unbegun::Attendance,
 };
 use jiff::{
     SignedDuration,

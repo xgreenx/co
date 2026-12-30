@@ -15,8 +15,6 @@ use co_core::{
     Build,
     CompanySession,
     Config,
-    Every,
-    ForWhom,
     HookRoom,
     ReposAdded,
     StaffLimits,
@@ -286,8 +284,7 @@ impl Company {
             build.path().join(Exchanges::FILE),
             "for = \"all\"\nbegins = \"begins.jsonl\"\n",
         )?;
-        let mut config = Config::load(&compiled)?;
-        config.routing.fresh_start = ForWhom::Every(Every::All);
+        let config = Config::load(&compiled)?;
         Ok(Settings::from(SettingsSet {
             build,
             config,

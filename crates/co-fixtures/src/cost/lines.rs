@@ -355,11 +355,6 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
-        of: "unbegun",
-        first: &[LOG, STAMP],
-        again: &[],
-    },
-    Line {
         of: "run-ends",
         first: &[LOG, STAMP],
         again: &[],

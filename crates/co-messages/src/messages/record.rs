@@ -190,7 +190,7 @@ pub struct Sent {
     /// A notice asks no answer, so it never keeps its recipient busy.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub notice: bool,
-    /// A review for a busy reviewer that may go to a free performance engineer.
+    /// A review for a busy reviewer that might go to a free performance engineer, as versions before this one let it.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub no_deadline: bool,
     /// An answer to the recipient's own ask: unless it asks one back, it summons no harness turn.

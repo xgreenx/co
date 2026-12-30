@@ -319,7 +319,7 @@ pub(crate) struct Behind<'a> {
 impl Behind<'_> {
     /// Whether the chat goes on in another conversation, which reads every message that comes from now on.
     pub(crate) fn moves(&self) -> bool {
-        self.due.is_some_and(|due| due.moves() && due.is_summed())
+        self.due.is_some_and(Due::moves)
     }
 
     /// How long the next ask of the daemon waits.
@@ -347,7 +347,7 @@ trait TakesAlong {
 impl TakesAlong for Due {
     fn takes_along(&self, item: &Item) -> bool {
         match (item, &self.over) {
-            (Item::Unread { .. }, _) => self.is_summed(),
+            (Item::Unread { .. }, _) => true,
             (
                 Item::Ask {
                     review: Some(asked),
@@ -501,7 +501,6 @@ impl StopHook {
                         .as_deref()
                         .and_then(|id| id.parse().ok()),
                     room,
-                    requests: BTreeSet::new(),
                     runs: BTreeSet::new(),
                     settings: SettingsStamp::in_env(ctx.company.env()),
                 };
@@ -593,8 +592,8 @@ impl StopHook {
 impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
     /// row, which comes first; then the news of the tasks it runs that the owner has not been told. A member that is
-    /// `due` an empty conversation gets no piece. One whose next piece goes on in another conversation is asked once a turn how
-    /// far its rows are and told what keeps its chat, and nothing else: it would begin the piece here.
+    /// `due` an empty conversation gets no piece. One whose next piece goes on in another conversation is told what
+    /// keeps its chat, and nothing else: it would begin the piece here.
     fn goes_on(
         &self,
         ctx: &Context<'_>,
@@ -602,10 +601,9 @@ impl StopInput {
         due: Option<&Due>,
         by: EndsBy<'_>,
     ) -> Vec<String> {
-        if let Some(due) = due.filter(|due| due.moves()) {
-            let summary = (!due.is_summed()).then(|| due.asks_summary());
+        if due.is_some_and(Due::moves) {
             let keeps = KeepsChat::told_by(daemon, by.deadline());
-            return summary.into_iter().chain(keeps).collect();
+            return keeps.into_iter().collect();
         }
         let rest = ask::<RestRoute>(daemon, &(), by.deadline())
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: what the caller left with nobody was not read"))

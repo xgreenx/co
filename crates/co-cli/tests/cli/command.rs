@@ -1282,7 +1282,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg hand M-0001 dev-2 --body-file -",
                 "msg park M-0001 --until M-0002 --reason later",
                 "msg taken M-0001",
-                "msg move M-0001",
                 "slack say S-0007 --body-file -",
                 "slack done S-0007",
                 "slack drop S-0007",

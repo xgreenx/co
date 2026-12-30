@@ -144,7 +144,6 @@ impl Way {
             staff: Arc::clone(staff) as _,
             hearing: hearing.clone(),
             deliveries: Arc::clone(&deliveries),
-            begun: Arc::default(),
             decisions: Arc::new(decisions),
             starts: Arc::new(Untold),
             stamps: Arc::new(Stamps::of(home.path().join("settings.json"))),

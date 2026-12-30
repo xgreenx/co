@@ -110,9 +110,6 @@ pub(crate) struct Holdings {
     /// All that each content knows, by the one of its actions that it is kept by. Of two that are kept by the same one the
     /// newer counts.
     contents: BTreeMap<Action, Vec<Action>>,
-    /// The first row of each content that was begun for something else, with what that was; none whose row has a newer one of its
-    /// own under it.
-    rows: BTreeMap<Action, Action>,
     /// Those of them that the daemon began, as their newest lines say.
     begun: BTreeSet<Action>,
     /// When the content that each action keeps began empty; none for one from before the log told it.
@@ -139,12 +136,6 @@ impl Holdings {
             self.contents.insert(keeper.clone(), holds.actions.clone());
             if is_new {
                 self.began.insert(keeper.clone(), holds.at);
-            }
-            let mut rows = holds.actions.iter();
-            match rows.find(|one| matches!(one.act, Act::Work(_))) {
-                Some(row) if row == keeper => _ = self.rows.remove(row),
-                Some(row) => _ = self.rows.insert(row.clone(), keeper.clone()),
-                None => {}
             }
             match holds.begun {
                 true => self.begun.insert(keeper.clone()),
@@ -275,12 +266,6 @@ impl Roster {
         let contents = self.holdings.contents.iter();
         let know = contents.filter(move |(_, known)| known.contains(action));
         know.map(|(keeper, _)| keeper)
-    }
-
-    /// The contents that versions before this one kept by a row though they were begun for something else: the row, with what each
-    /// is kept by now.
-    pub fn kept_by_rows(&self) -> impl Iterator<Item = (&Action, &Action)> {
-        self.holdings.rows.iter()
     }
 
     /// All that the content knows which `keeper` keeps, and whether the daemon began it.

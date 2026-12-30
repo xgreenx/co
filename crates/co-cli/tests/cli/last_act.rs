@@ -37,10 +37,7 @@ use co_messages::{
         PostRoute,
         StandsRoute,
     },
-    messages::{
-        left_open::LeftOpen,
-        record::Wake,
-    },
+    messages::record::Wake,
     queue::{
         Item,
         OpenRoute,
@@ -52,7 +49,6 @@ use co_review::fresh::{
     Over,
     TookRow,
 };
-use co_store::order::Subtask;
 use co_watch::calls::HearRoute;
 use jiff::Timestamp;
 use serde::{
@@ -173,19 +169,13 @@ impl Desk {
         Ok(lines.note_last(&conversation, Timestamp::now() - ago)?)
     }
 
-    /// The chat goes on with a row in another conversation, once `unsummed` have their summaries.
-    fn moves(&self, unsummed: Vec<Subtask>) -> Outcome {
-        *self.due.lock().expect("what is due") = Some(Due {
-            over: Over::Took(TookRow {
-                row: "T-0001/Page".parse()?,
-                at: Timestamp::UNIX_EPOCH.into(),
-            }),
-            unsummed,
-            summed: None,
-            open: Vec::new(),
-            read: Vec::new(),
-            left_open: LeftOpen::default(),
+    /// The chat goes on with a row in another conversation.
+    fn moves(&self) -> Outcome {
+        let took = Over::Took(TookRow {
+            row: "T-0001/Page".parse()?,
+            at: Timestamp::UNIX_EPOCH.into(),
         });
+        *self.due.lock().expect("what is due") = Some(took.into());
         Ok(())
     }
 
@@ -362,26 +352,23 @@ fn unread(wake: Wake, landed: bool) -> Outcome<Item> {
 }
 
 /// The next conversation reads what comes from now on. Breaks: ask for `--last`; post a message to the conversation that is left, or
-/// go on over one; or end the turn over a message that a call beside the take brought, over a summary that is due, or where the
-/// chat stays.
+/// go on over one; or end the turn over a message that a call beside the take brought, or where the chat stays.
 #[test]
 fn a_take_that_moves_the_chat_ends_the_turn_by_itself() -> Outcome {
-    let row: Subtask = "T-0001/Menu".parse()?;
-    for (take, landed, unsummed, ends) in [
-        ("co take T-0001 Page", false, Some(Vec::new()), true),
-        ("co pr take acme/shop#8", false, Some(Vec::new()), true),
-        ("co take T-0001 Page", true, Some(Vec::new()), false),
-        ("co take T-0001 Page", false, Some(vec![row]), false),
-        ("co take T-0001 Page", false, None, false),
+    for (take, landed, moves, ends) in [
+        ("co take T-0001 Page", false, true, true),
+        ("co pr take acme/shop#8", false, true, true),
+        ("co take T-0001 Page", true, true, false),
+        ("co take T-0001 Page", false, false, false),
     ] {
         let desk = Desk::open(Some(vec![unread(Wake::Now, landed)?]))?;
-        if let Some(unsummed) = unsummed.clone() {
-            desk.moves(unsummed)?;
+        if moves {
+            desk.moves()?;
         }
         assert!(desk.goes_on(take, None)?, "{take}: it was refused");
         desk.asked();
         desk.went_through(Duration::ZERO)?;
-        let case = format!("{take}, landed: {landed}, {unsummed:?}");
+        let case = format!("{take}, landed: {landed}, moves: {moves}");
         assert_eq!(desk.goes_on(take, None)?, !ends, "{case}");
         let asked = desk.asked();
         let posts = asked.iter().any(|route| route == PostRoute::NAME);

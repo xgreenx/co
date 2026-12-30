@@ -210,7 +210,6 @@ impl FailedHook {
                 let asked = PostAsk {
                     conversation: conversation.as_str().parse().ok(),
                     room,
-                    requests: BTreeSet::new(),
                     runs: BTreeSet::new(),
                     settings: SettingsStamp::in_env(ctx.company.env()),
                 };

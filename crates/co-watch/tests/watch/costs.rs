@@ -96,10 +96,7 @@ use co_messages::{
         MergeLine,
         Record,
     },
-    msg::{
-        begun::Begun,
-        merge::Whose,
-    },
+    msg::merge::Whose,
     question::Asking,
     send::Sending,
 };
@@ -118,6 +115,7 @@ use co_watch::{
         Rounds,
     },
     approved::Approved,
+    attendance::Attendance,
     authorless::Authorless,
     calls::{
         CallBoard,
@@ -186,11 +184,6 @@ use co_watch::{
     },
     storelink::StoreLink,
     turns::TurnServed,
-    unbegun::{
-        Attendance,
-        Clocks,
-        Unbegun,
-    },
     unjudged::Unjudged,
     weekly::WeeklyRuns,
 };
@@ -812,16 +805,6 @@ impl Company {
         }
     }
 
-    fn unbegun(&self) -> Unbegun<AtRest> {
-        Unbegun {
-            sends: self.desk.duties.sends.clone(),
-            begun: Arc::new(Begun::default()),
-            staff: self.staff(),
-            attendance: self.at_rest(),
-            clocks: Clocks::default(),
-        }
-    }
-
     fn store_link(&self) -> StoreLink {
         StoreLink {
             store: Arc::clone(self.desk.store.reading()),
@@ -1075,7 +1058,6 @@ fn a_duty_over_approved_requests_asks_once_for_all_of_them() {
         .hold(Company::gripes)
         .hold(Company::unjudged)
         .hold(Company::acted)
-        .hold(Company::unbegun)
         .hold(Company::store_link)
         .hold(Company::run_ends)
         .hold(Company::app_approvals)

@@ -19,7 +19,6 @@ use std::{
 use co_core::{
     At,
     Build,
-    ForWhom,
     Home,
     Presence,
     Refusal,
@@ -214,8 +213,7 @@ impl Case {
         fs::write(build.path().join("exchange.toml"), set)?;
         fs::write(build.path().join("begins.jsonl"), BEGINS)?;
         let before = seats.duty.settings.now();
-        let mut config = before.config.clone();
-        config.routing.fresh_start = ForWhom::Members(vec!["developer".to_owned()]);
+        let config = before.config.clone();
         let set = SettingsSet {
             build: Build::at(build.path()),
             config,

@@ -41,6 +41,7 @@ use serde::{
 };
 
 use crate::{
+    attendance::Attendance,
     duty::{
         Duty,
         News,
@@ -48,7 +49,6 @@ use crate::{
         news::CountNews,
     },
     safeguards::Staffed,
-    unbegun::Attendance,
 };
 
 /// How long a question stands before anybody hears of it: a person at the window answers most within that.

@@ -19,7 +19,10 @@ use std::{
 
 use super::{
     hearing::StoreHearing,
-    pressing::LiveLooks,
+    pressing::{
+        GoesOnWith,
+        LiveLooks,
+    },
 };
 use crate::cmd::hook::longrun::{
     InBackground,
@@ -38,7 +41,6 @@ use co_messages::{
     messages::record::MessageId,
     msg::held::Present as _,
 };
-use co_review::fresh::Over;
 use co_store::{
     action::{
         Act,
@@ -245,40 +247,35 @@ impl Chats for LiveChats {
         let set = self.looks.settings();
         let company = self.looks.company(&set);
         let roster = company.store.reading().roster()?;
-        let due = company.due_fresh(&roster, None)?;
         let mut next = Vec::new();
-        for (session, took) in self.board.moving(&set, &roster)? {
-            // Also while a turn runs there, which keeps the chat: the exchange looks again soon only for one that is named.
-            // A row that it took goes before any review: once another conversation began, nothing tells that the row was to
-            // have its own.
-            if !due.contains_key(&session) {
-                next.push(Next {
+        for (session, ahead) in self.looks.ahead(&self.board, &roster, None)? {
+            match ahead {
+                // Also while a turn runs there, which keeps the chat: the exchange looks again soon only for one that is named.
+                GoesOnWith::Seat(took) => next.push(Next {
                     session,
                     action: took.action,
                     apart: took.apart,
                     // What it read stays with the conversation, which it goes back to.
                     read: Vec::new(),
-                });
+                }),
+                GoesOnWith::Row(took) => {
+                    let Some(member) = roster.by_session(&session) else {
+                        continue;
+                    };
+                    // The exchange starts the chat again, and nobody wakes a member at rest.
+                    if roster.rest_of(&member.name).is_some() {
+                        continue;
+                    }
+                    let role = CompanyRoles::position_of(&member.role);
+                    next.push(Next {
+                        action: Action::work(role, took.row),
+                        apart: false,
+                        read: self.looks.read_since(&session, took.at),
+                        session,
+                    });
+                }
             }
         }
-        let rows = due.into_iter().filter_map(|(session, due)| {
-            let member = roster.by_session(&session)?;
-            // The exchange starts the chat again, and nobody wakes a member at rest.
-            if roster.rest_of(&member.name).is_some() {
-                return None;
-            }
-            let role = CompanyRoles::position_of(&member.role);
-            match &due.over {
-                Over::Took(took) if due.is_summed() => Some(Next {
-                    action: Action::work(role, took.row.clone()),
-                    apart: false,
-                    read: self.looks.read_since(&session, due.unsaid_since()),
-                    session,
-                }),
-                _ => None,
-            }
-        });
-        next.extend(rows);
         let waiting = self.looks.unrun_research();
         // Before the seats are read a chat may have one that nobody sees, and go off to a question.
         if !waiting.is_empty() && self.board.taken().is_some() {

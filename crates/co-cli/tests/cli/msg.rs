@@ -499,7 +499,6 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         to: "developer".to_owned(),
         body_file: body("send", "the text\n"),
         notice: true,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: Vec::new(),
@@ -566,7 +565,6 @@ fn a_send_to_a_piece_of_work_says_who_works_on_it_or_that_nobody_does() {
             to: "T-0001/Menu".to_owned(),
             body_file: body("send-piece", "the text\n"),
             notice: true,
-            no_deadline: false,
             re: None,
             ask: false,
             verdict: Vec::new(),
@@ -610,7 +608,6 @@ fn a_sender_is_told_that_the_request_is_a_draft() {
             "Please review https://github.com/ada/company/pull/9.\n",
         ),
         notice: false,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: vec![
@@ -657,7 +654,6 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         to: "dev-3".to_owned(),
         body_file: body("send-citing", "as M-74001 and M-74002 say\n"),
         notice: true,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: Vec::new(),
@@ -744,7 +740,6 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         to: "manager".to_owned(),
         body_file: body("merge", "What: parcels arrive on Sundays.\n"),
         notice: false,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: Vec::new(),
@@ -814,7 +809,6 @@ impl<'a> Merging<'a> {
             to: "manager".to_owned(),
             body_file: body(self.name, self.text),
             notice: false,
-            no_deadline: false,
             re: None,
             file: Vec::new(),
             ask: false,
@@ -1025,7 +1019,6 @@ fn a_line_that_waits_for_its_own_merge_is_not_sent() {
         to: "manager".to_owned(),
         body_file: body("own-merge", "Reviewed.\n"),
         notice: false,
-        no_deadline: false,
         re: None,
         file: Vec::new(),
         ask: false,
@@ -1058,7 +1051,6 @@ fn a_send_that_says_no_answer_is_refused_with_each_call_to_type() {
         to: "dev-2".to_owned(),
         body_file: file.clone(),
         notice: false,
-        no_deadline: false,
         re: None,
         file: Vec::new(),
         ask: false,
@@ -1429,7 +1421,6 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
         to: "manager".to_owned(),
         body_file: body("merge-unpushed", "Checks pass.\n"),
         notice: false,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: Vec::new(),
@@ -1484,7 +1475,6 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         to: "developer".to_owned(),
         body_file: body("send-deaf", "T-0001/Menu is yours\n"),
         notice: false,
-        no_deadline: false,
         re: None,
         ask: true,
         verdict: Vec::new(),
@@ -1519,7 +1509,6 @@ fn a_send_whose_body_file_is_missing_refuses_before_asking() {
         to: "manager".to_owned(),
         body_file: missing,
         notice: false,
-        no_deadline: false,
         re: None,
         ask: false,
         verdict: Vec::new(),
@@ -2261,7 +2250,6 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
         to: "dev-99".to_owned(),
         body_file: body("refused", "x"),
         notice: false,
-        no_deadline: false,
         re: None,
         ask: true,
         verdict: Vec::new(),
@@ -2285,33 +2273,6 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
     );
 }
 
-#[test]
-fn a_send_with_no_deadline_asks_with_it() {
-    let sent = sent_to("M-74009", "perf-1");
-    let member = Member::with(Scripted::new().then(&sent));
-    let send = Send {
-        to: "reviewer".to_owned(),
-        body_file: body("no-deadline", "review this"),
-        notice: false,
-        no_deadline: true,
-        re: None,
-        ask: true,
-        verdict: Vec::new(),
-        link: Vec::new(),
-        take: Vec::new(),
-        end: Vec::new(),
-        merge: None,
-        sha: None,
-        by_itself: false,
-        after: Vec::new(),
-        file: Vec::new(),
-        row: None,
-    };
-    member.run(Msg::Send(send)).expect("the send answers");
-    let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
-    assert!(outgoing.no_deadline);
-}
-
 /// Breaks, each in turn: read only the body's first line, empty or not; take any first word for `merge`; read a text
 /// that goes with `--merge`.
 #[test]
@@ -2328,7 +2289,6 @@ fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_
             to: "manager".to_owned(),
             body_file: body("send", text),
             notice: !answer,
-            no_deadline: false,
             re,
             ask: false,
             verdict: Vec::new(),
@@ -2608,7 +2568,6 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
         to: "dev-1".to_owned(),
         body_file: body("question", "Yes."),
         notice: false,
-        no_deadline: false,
         re: Some(id("M-0001")),
         ask: false,
         verdict: Vec::new(),
@@ -2655,7 +2614,6 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
         to: "owner".to_owned(),
         body_file: body("answer", "It is. Shall I clean it?"),
         notice: false,
-        no_deadline: false,
         re: Some(id("M-0001")),
         ask: false,
         verdict: Vec::new(),
@@ -2762,7 +2720,6 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
             to: to.to_owned(),
             body_file: body("files", "It is off."),
             notice: false,
-            no_deadline: false,
             re: Some(id("M-0001")),
             ask: false,
             verdict: Vec::new(),
