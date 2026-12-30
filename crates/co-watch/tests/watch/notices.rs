@@ -84,7 +84,11 @@ use co_fixtures::{
         ci_at,
     },
     member_name,
-    settings::configured,
+    settings::{
+        configured,
+        off,
+        settings,
+    },
     staff,
     tasks::{
         AT,
@@ -4816,7 +4820,29 @@ fn a_notice_at_no_single_piece_goes_to_the_lead_of_its_task() {
     let lead = HashSet::from(["local_team-lead".to_owned()]);
     assert_eq!(notices.told().expect("the notices told")[text], lead);
     let places = notices.places("local_developer", &on).expect("a place");
-    assert_eq!(places, lead);
+    assert!(places.is_superset(&lead), "{places:?}");
+}
+
+/// Break: look for it with the lead alone, and a daemon that starts anew tells the manager again.
+#[test]
+fn a_notice_for_a_lead_that_is_off_is_found_with_the_manager() {
+    let desk = Desk::new();
+    let two = [
+        ("developer/work/T-0001/Menu", "local_developer"),
+        ("developer/work/T-0001/Till", "local_developer"),
+    ];
+    desk.works(&two, &two);
+    let mut notices = desk.duties.sends.clone();
+    notices.settings = settings(off("dry-team-lead"));
+    let text = "T-0001/Menu and T-0001/Till: their run failed.";
+    let on = Named::in_text(text);
+    notices
+        .notify(("local_developer", &on), text, Wake::Ride)
+        .expect("a notice");
+    let told = notices.told().expect("the notices told")[text].clone();
+    assert_eq!(told, HashSet::from(["local_manager".to_owned()]));
+    let places = notices.places("local_developer", &on).expect("a place");
+    assert!(!told.is_disjoint(&places), "{places:?}");
 }
 
 #[test]

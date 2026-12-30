@@ -3,6 +3,7 @@
 use co_core::{
     At,
     Clock,
+    MANAGER,
     PrState,
     PullRequestRef,
     Refusal,
@@ -302,7 +303,13 @@ impl Notify for WatcherSends {
             GoesTo::Action(action) => HashSet::from([action.to_string()]),
             GoesTo::Address(address) => {
                 let directory = self.staff.reach()?.directory;
-                directory.resolve(&address)?.into_iter().collect()
+                let to = |address: &str| directory.resolve(address).unwrap_or_default();
+                // The managers hear what is for a lead that the company has not, or that is off.
+                let managers = match address == member {
+                    true => Vec::new(),
+                    false => to(MANAGER),
+                };
+                to(&address).into_iter().chain(managers).collect()
             }
         })
     }
