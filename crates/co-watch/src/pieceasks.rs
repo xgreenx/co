@@ -63,7 +63,10 @@ use crate::{
         Duty,
         News,
         Tell,
-        news::CountNews,
+        news::{
+            Bell,
+            CountNews,
+        },
     },
     unbegun::Attendance,
 };
@@ -84,6 +87,8 @@ pub struct PieceAsks<A> {
     pub tasks: Arc<dyn Owing>,
     /// What each member does now.
     pub attendance: A,
+    /// Rings where something waits at a research that nobody works on: a free chat goes on with it.
+    pub offers: Bell,
     /// When the next message waits long or a member may be at rest, as the last pass saw it.
     pub next: Option<Timestamp>,
 }
@@ -222,6 +227,12 @@ impl<A: Attendance> Duty for PieceAsks<A> {
             unrun.map(|(action, sent)| (action, sent.clone())).collect()
         };
         let lie = self.sends.room.read(unrun);
+        if lie
+            .iter()
+            .any(|(action, _)| matches!(action.act, Act::Research(_)))
+        {
+            self.offers.ring();
+        }
         for heard in [&mut *told, &mut *rung] {
             heard.retain(|id| lie.iter().any(|(_, sent)| sent.id == *id));
         }

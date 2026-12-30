@@ -84,6 +84,7 @@ use tempfile::TempDir;
 
 mod lending;
 mod old;
+mod research;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 

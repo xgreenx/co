@@ -302,10 +302,12 @@ impl Sending {
             .as_ref()
             .and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
+        let mut asleep = Vec::new();
         let (address, to) = match answers {
             Some(session) => (ask.address, vec![session]),
             None if let Some(typed) = typed => {
                 let action = self.open_action(typed)?;
+                asleep = reach.asleep_for(&action)?;
                 let member = asking.member.as_str();
                 if self
                     .room
@@ -425,7 +427,7 @@ impl Sending {
                         let Dispatched { to, passed_over } = match Sent::waits_at(&to) {
                             true => Dispatched {
                                 to,
-                                passed_over: Vec::new(),
+                                passed_over: asleep,
                             },
                             false => {
                                 reach.recipients(&draft, to, mailroom, &set.limits)?
@@ -548,12 +550,13 @@ impl Sending {
             | Act::Review { .. }
             | Act::Cover(_)
             | Act::Draft { .. }
-            | Act::Look(_) => true,
-            Act::Agree(_) | Act::Ask(_) | Act::Other { .. } => false,
+            | Act::Look(_)
+            | Act::Research(_) => true,
+            Act::Agree(_) | Act::Other { .. } => false,
         };
         if !waits {
             return Err(Refusal::new(format!(
-                "a message waits at a row, at a draft of its design, at a look at it or at a review of a request, and {typed} is \
+                "a message waits at a row, at a research beside it, at a draft of its design, at a look at it or at a review of a request, and {typed} is \
                  none: write to a member by name"
             )));
         }
@@ -689,6 +692,28 @@ impl Reach {
                 })
             })
             .collect()
+    }
+
+    /// The members that a question at `action`, a research, waits for because all of its role are at rest; none for any other
+    /// action. Refused where the staff has nobody of that role, who would never read it.
+    fn asleep_for(&self, action: &Action) -> Result<Vec<PassedOver>, Refusal> {
+        if !matches!(action.act, Act::Research(_)) {
+            return Ok(Vec::new());
+        }
+        let staff = self.directory.staff.iter();
+        let of_role = staff
+            .filter(|(_, role)| CompanyRoles::position_of(role) == action.role.as_str());
+        let mut members = of_role.map(|(member, _)| member).peekable();
+        if members.peek().is_none() {
+            return Err(Refusal::new(format!(
+                "the staff has no {}, so nobody would read {action}",
+                called(action.role.as_str())
+            )));
+        }
+        let asleep: Option<Vec<PassedOver>> = members
+            .map(|member| self.directory.resting(member))
+            .collect();
+        Ok(asleep.unwrap_or_default())
     }
 
     /// The recipients of `draft`'s address, which names the members `to`: a role with standing members takes its work

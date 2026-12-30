@@ -48,7 +48,10 @@ use co_staff::{
     },
     architect::Architect,
 };
-use co_store::roster::Roster;
+use co_store::{
+    action::Action,
+    order::Subtask,
+};
 
 use crate::{
     Checked,
@@ -103,8 +106,9 @@ struct AskArgs {
     /// The shape in words, before the code; - reads standard input.
     #[arg(long, value_name = "path")]
     body_file: Option<BodyFile>,
-    /// An architect that the shape goes to with the answer below it, as one message that asks for a yes.
-    #[arg(long, value_name = "member", requires = "body_file")]
+    /// `architect`: the shape goes with the answer below it, as one message that asks for a yes, to the questions about this
+    /// row, which a free architect answers in a conversation of their own.
+    #[arg(long, value_name = "role", requires = "body_file")]
     to: Option<String>,
     /// The request whose code it reads, checked out here at its head.
     #[arg(long, value_name = "url")]
@@ -255,14 +259,10 @@ impl Command for ShapeArgs {
                     },
                     None => Looked::Words(words.as_deref().unwrap_or_default()),
                 };
-                if let Some(to) = &ask.to {
-                    let staff = Roster::of(&**place.reader()?)?;
-                    let member = staff.member(to).or_else(|| staff.by_session(to));
-                    if to != ARCHITECT
-                        && member.is_none_or(|member| member.role != ARCHITECT)
-                    {
-                        return Err(Refusal::new(format!("{to} is no architect.")));
-                    }
+                if ask.to.as_ref().is_some_and(|to| to != ARCHITECT) {
+                    return Err(Refusal::new(
+                        "a shape goes to no member by name: `--to architect` has a free architect answer it.",
+                    ));
                 }
                 let posed = co.pose(&settings, id, row, looked)?;
                 let ended = FreshArchitect {
@@ -278,6 +278,7 @@ impl Command for ShapeArgs {
                         tracing::warn!(%error, "co shape: `co usage` does not count this job");
                     }
                 }
+                let asked_of = posed.row.clone();
                 let asked = ShapeAsked {
                     row: posed.row,
                     pr: ask.code.clone().map(|code| ChangeName::from(code).into()),
@@ -295,7 +296,12 @@ impl Command for ShapeArgs {
                 .to_string();
                 out.print(&told)?;
                 co.note_shape(id, asked)?;
-                if let Some((to, shape)) = ask.to.as_deref().zip(words) {
+                if let Some(shape) = words.filter(|_| ask.to.is_some()) {
+                    let on = Subtask {
+                        task: id.clone(),
+                        row: asked_of,
+                    };
+                    let to = &Action::research(ARCHITECT, on).to_string();
                     let text = format!("{}\n\n---\n\n{told}", shape.trim_end());
                     let sent = place.tell(to, text, Kind::Ask(AnsweredBy::Words)).map_err(|why| {
                         Refusal::new(format!(

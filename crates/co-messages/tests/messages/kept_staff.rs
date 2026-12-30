@@ -758,6 +758,38 @@ fn an_action_is_run_by_the_chat_that_has_its_conversation_open() {
     assert_eq!(runs(), [review], "its chat runs another conversation");
 }
 
+/// Breaks: go by a line that a member writes of its own chat; have a chat that went on to other work read what is asked there;
+/// or give it to a member of another role.
+#[test]
+fn a_research_is_run_by_the_chat_whose_conversation_was_begun_for_it() {
+    const RESEARCH: &str = "developer/research/T-0001/Held";
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_dev", "dev");
+    logs.plans(&[("Held", TAKEN)]);
+    logs.began("local_dev", "one");
+    logs.holds("local_dev", "one", RESEARCH);
+    assert_eq!(logs.runs(&[]), [], "only its member says so");
+    let begun = |actions: &[&str]| {
+        let actions = actions.iter().map(|one| one.parse().expect("an action"));
+        let holds = Change::Holds(Holds {
+            at: AT.parse().expect("a moment"),
+            session: "local_dev".to_owned(),
+            conversation: "one".to_owned(),
+            actions: actions.collect(),
+            begun: true,
+            given: Vec::new(),
+        });
+        logs.append("staff", &serde_json::to_string(&holds).expect("a line"));
+    };
+    begun(&[RESEARCH]);
+    assert_eq!(logs.runs(&[]), [run_by(RESEARCH, "local_dev")]);
+    begun(&[RESEARCH, "developer/work/T-0001/Oven"]);
+    assert_eq!(logs.runs(&[]), []);
+    begun(&["architect/research/T-0001/Held"]);
+    assert_eq!(logs.runs(&[]), []);
+}
+
 /// Breaks: count a chat that is on its way to a piece as there, and the conversation that it leaves reads what waits at the piece;
 /// or go by the name of the conversation, which stays the same, and nobody reads it there.
 #[test]

@@ -74,6 +74,7 @@ const OVER: &str = "developer/work/T-0001/Old";
 const LINK: &str = "https://github.com/ada/company/pull/12";
 const REVIEW: &str = "developer/review/ada/company#12";
 const DRAFT: &str = "architect/draft/T-0001/Menu/1";
+const RESEARCH: &str = "developer/research/T-0001/Menu";
 
 /// The staff of a desk, with [`OVER`] ended, no row called `Nowhere`, and every other action open. A lead has the row
 /// `Led`, and `other` gave the last verdict of [`REVIEW`].
@@ -592,6 +593,26 @@ fn a_message_where_nobody_will_read_it_is_refused_with_whom_to_write_to() {
     let lead = "team-lead/review/ada/company#12";
     desk.room.runs_beside(&[], &[lead]);
     desk.to(ME, lead, words()).expect_err("a lead has a name");
+}
+
+/// Breaks: refuse a question where nobody works on it yet; ring somebody at other work for it; keep it from who comes to it;
+/// or let one wait for a role that nobody has.
+#[test]
+fn a_question_waits_for_its_role_in_a_place_of_its_own() {
+    let desk = desk();
+    desk.room.runs(&[(ROW, ME)]);
+    let sent = desk.to(LEAD, RESEARCH, words()).expect("a question");
+    assert!(sent.to.is_empty() && sent.passed_over.is_empty());
+    assert_eq!(desk.unread(ME), []);
+    let waits = |desk: &Desk| desk.room.read(Mailroom::unrun_research);
+    desk.to(LEAD, RESEARCH, words()).expect("another one");
+    assert_eq!(waits(&desk), [action_of(RESEARCH)]);
+    desk.room.runs(&[(RESEARCH, OTHER)]);
+    assert_eq!(waits(&desk), []);
+    assert!(desk.unread(OTHER).contains(&sent.id));
+    let refused = desk.to(LEAD, "baker/research/T-0001/Menu", words());
+    let refused = refused.expect_err("nobody has the role");
+    assert!(refused.contains("the staff has no baker"), "{refused}");
 }
 
 /// Break: let whoever read it end it, and the one who has the row now loses it.

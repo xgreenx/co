@@ -1234,6 +1234,11 @@ impl<C: Chats> Exchange<C> {
                     ),
                 }
             }
+            Act::Research(on) => format!(
+                "The questions that wait there come to you as messages: answer each with `co msg send <who asks> --re <id>`. \
+                 `co summary {} {}` prints how far the row of that name is, where the plan has one",
+                on.task, on.row
+            ),
             _ => format!("`co action {action}` prints where it stands"),
         };
         let read = self.read_last(session, &one.read);
@@ -1320,7 +1325,10 @@ impl<C: Chats> Duty for Exchange<C> {
                 } = &next;
                 let member = roster.by_session(session);
                 let served = member.is_some_and(|member| set.serves(member));
-                if !served || moves.contains_key(session) {
+                // Another chat that is on its way to a research answers there.
+                let is_taken = matches!(action.act, Act::Research(_))
+                    && moves.values().any(|one| one.action == *action);
+                if !served || is_taken || moves.contains_key(session) {
                     continue;
                 }
                 // Its own conversation comes back first, and the one that it goes on in to the store.

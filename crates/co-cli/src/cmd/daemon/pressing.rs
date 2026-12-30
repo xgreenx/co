@@ -288,6 +288,16 @@ impl LiveLooks {
         self.room.received(ids, &self.staff.reach()?.directory)
     }
 
+    /// Each research that something waits at and nobody works on, the one that waits longest first.
+    pub fn unrun_research(&self) -> Vec<Action> {
+        self.room.read(Mailroom::unrun_research)
+    }
+
+    /// Each action that something waits at, whoever works on it.
+    pub fn waited_at(&self) -> BTreeSet<Action> {
+        self.room.read(Mailroom::waited_at)
+    }
+
     /// The company over the daemon's own mailroom, by the settings `set`.
     pub fn company<'a>(&'a self, set: &'a SettingsSet) -> Company<'a> {
         Company {
