@@ -641,7 +641,7 @@ impl<G: GitHub> Costs<G> {
             served,
             whole,
             Work::take(),
-            self.ran.take(&self.serving.version)?,
+            self.ran.take(&self.serving.version),
         );
         (self.until, self.spent, self.used) = (now, own, asked);
         file.save(&stretch)?;

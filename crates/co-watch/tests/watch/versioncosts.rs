@@ -4,7 +4,10 @@
 use std::{
     collections::BTreeMap,
     fs,
-    os::unix::fs::MetadataExt as _,
+    os::unix::fs::{
+        MetadataExt as _,
+        symlink,
+    },
     path::PathBuf,
     process,
     sync::{
@@ -480,6 +483,71 @@ fn a_stretch_goes_on_after_a_restart_until_it_is_full() {
         kitchen.stretches().len(),
         1,
         "stretches older than 30 days go"
+    );
+    drop(meter);
+}
+
+/// Any member's command may write where the times lie. Breaks: read the lines as UTF-8 alone; read them through a link; wait
+/// on a pipe; read a file to its end; count a line that the bound cut; leave what does not read where it lies.
+#[test]
+fn what_does_not_read_as_times_stops_no_later_pass() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    let mut told = CostsTold::default();
+    let ran = kitchen.ran();
+    let mut duty = kitchen.duty("1.0", at(0));
+    let mut now = at(0);
+    let mut pass = || {
+        now += Duration::from_secs(10);
+        assert_eq!(duty.pass(&mut told, now).expect("a pass"), []);
+    };
+    pass();
+    let costs = kitchen.home().members_dir(&kitchen.id).join("costs");
+    let lines = costs.join("commands.log");
+    let time = |ms| {
+        ran.note("1.0", "next", Duration::from_millis(ms), true)
+            .expect("a time");
+    };
+
+    fs::write(&lines, b"\xff\n").expect("a byte that is no text");
+    time(30);
+    pass();
+    pass();
+
+    symlink("/dev/zero", &lines).expect("a link");
+    ran.note("1.0", "next", MINUTE, true)
+        .expect_err("no link is written through");
+    pass();
+    pass();
+
+    let pipe = ["/usr/bin/mkfifo", lines.to_str().expect("a path")].map(str::to_owned);
+    System::default()
+        .run(&Command::new(pipe, MINUTE))
+        .expect("a pipe");
+    ran.note("1.0", "next", MINUTE, true)
+        .expect_err("no pipe is waited on");
+    pass();
+    pass();
+
+    // The bound of 4 MiB falls behind the first digit of the time.
+    let cut = "1.0\tnext\t7";
+    let mut long = "\n".repeat(4 * 1024 * 1024 - cut.len());
+    long.push_str(cut);
+    long.push_str("77\n");
+    fs::write(&lines, long).expect("a long file");
+    pass();
+    pass();
+
+    time(40);
+    pass();
+    pass();
+    let stretches = kitchen.stretches();
+    let [stretch] = stretches.as_slice() else {
+        panic!("{stretches:?}");
+    };
+    assert_eq!(
+        stretch.commands,
+        BTreeMap::from([("next".to_owned(), vec![30, 40])])
     );
     drop(meter);
 }
