@@ -149,7 +149,7 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
 #[test]
 fn whose_chats_are_exchanged_is_read_at_each_look() -> Result<(), Box<dyn Error>> {
     let folder = TaskFolder::open();
-    let task = folder.staffed();
+    let task = folder.create("Shop", &session("local_manager"));
     let began = Change::Began(Began {
         at: "2026-12-17T00:00:00+00:00".parse()?,
         session: "local_peer".to_owned(),

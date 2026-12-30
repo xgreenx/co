@@ -70,7 +70,6 @@ use co_messages::{
     question::RaisedRoute,
 };
 use co_review::{
-    self,
     allowance::Bounds,
     fresh::{
         FreshStart,
