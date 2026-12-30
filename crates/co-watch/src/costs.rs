@@ -36,6 +36,7 @@ use co_github::{
 };
 use co_messages::members::KeptStaff;
 use co_sys::{
+    OwnFolder as _,
     Process,
     Spent,
     Used,
@@ -562,14 +563,14 @@ impl<G: GitHub> Costs<G> {
         if own.try_exists()? || !told.knows(&self.shared.kept()?) {
             return Ok(());
         }
-        fs::create_dir_all(own.parent().unwrap_or(own))?;
+        own.parent().unwrap_or(own).make_own()?;
         fs::rename(&self.shared.folder, own)?;
         Ok(Ran::clear(own)?)
     }
 
     /// The stretch that goes on, or a new one from `until`; of the earlier ones what is older than [`KEPT`] goes.
     fn open(&self) -> Result<StateFile<Stretch>, CostsError> {
-        fs::create_dir_all(&self.stretches.folder)?;
+        self.stretches.folder.make_own()?;
         self.ran.open()?;
         let mut kept = self.stretches.kept()?;
         let newest = kept.pop();

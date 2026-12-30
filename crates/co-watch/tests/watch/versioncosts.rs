@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeMap,
     fs,
+    os::unix::fs::MetadataExt as _,
     path::PathBuf,
     process,
     sync::{
@@ -486,7 +487,8 @@ fn a_stretch_goes_on_after_a_restart_until_it_is_full() {
     drop(meter);
 }
 
-/// Breaks: keep the stretches, or the commands' times, in one folder for all companies of a home.
+/// Breaks: keep the stretches, or the commands' times, in one folder for all companies of a home; let other users into the
+/// members' folder.
 #[test]
 fn each_company_hears_of_its_own_costs_alone() {
     let meter = meter();
@@ -520,6 +522,9 @@ fn each_company_hears_of_its_own_costs_alone() {
         stretches.last().expect("the one that goes on").runs()
     });
     assert_eq!(runs, [0, 1]);
+    let members = theirs.home().members_dir(&theirs.id);
+    let mode = fs::metadata(members).expect("the folder").mode();
+    assert_eq!(mode & 0o777, 0o700);
     drop(meter);
 }
 

@@ -23,6 +23,7 @@ use co_core::{
     IfThere as _,
     daemon::StoreId,
 };
+use co_sys::OwnFolder as _;
 
 use super::FOLDER;
 
@@ -59,7 +60,7 @@ impl Ran {
 
     /// Makes the folder, from when on commands add to it.
     pub(crate) fn open(&self) -> io::Result<()> {
-        fs::create_dir_all(&self.folder)
+        self.folder.make_own()
     }
 
     /// Removes the lines in `folder`, which no command adds to any more.
