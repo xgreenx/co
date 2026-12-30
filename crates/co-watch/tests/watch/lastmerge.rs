@@ -805,3 +805,20 @@ fn a_pass_with_nothing_to_say_reads_no_steps() {
     let (told, cost) = Cost::of(&FakeGitHub::new(), || case.told());
     assert_eq!((told, cost.used.files), (vec![], 0));
 }
+
+/// Break: leave the question at the row, and it ends with no word of a builder that is on another one.
+#[test]
+fn a_builder_on_another_row_hears_the_question() {
+    let mut case = Case::merged();
+    case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
+    let menu = "developer/work/T-0001/Menu";
+    let till = "developer/work/T-0001/Till";
+    case.desk
+        .works(&[(menu, PEER), (till, PEER)], &[(till, PEER)]);
+    assert_eq!(case.told().len(), 1);
+    let unread = case
+        .desk
+        .room
+        .read(|room| room.inbox(PEER).unread().count());
+    assert_eq!(unread, 1);
+}
