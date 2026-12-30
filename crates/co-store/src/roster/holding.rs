@@ -94,6 +94,12 @@ impl Known {
     fn last(&self) -> Option<(At, usize)> {
         self.since.values().max().copied()
     }
+
+    /// When it was given `action`, where nothing was given to it after that.
+    fn gave_last(&self, action: &Action) -> Option<(At, usize)> {
+        self.last()
+            .filter(|last| self.since.get(action) == Some(last))
+    }
 }
 
 /// What the log says of the conversations that were given an action.
@@ -213,11 +219,10 @@ impl Roster {
     ) -> bool {
         let known = self.holdings.known.get(conversation);
         let known = known.filter(|one| one.holds.session == session);
-        known.is_some_and(|known| {
-            let since = known.since.get(action);
+        let since = known.and_then(|known| known.gave_last(action));
+        since.is_some_and(|since| {
             let mut all = self.holdings.known.values();
-            since.is_some_and(|since| known.last() == Some(*since))
-                && all.all(|one| one.since.get(action) <= since)
+            all.all(|one| one.since.get(action) <= Some(&since))
         })
     }
 
@@ -233,10 +238,7 @@ impl Roster {
             .runs(&member.session)
             .and_then(|runs| self.holdings.known.get(runs));
         let known = known.filter(|one| one.holds.session == member.session);
-        known.is_some_and(|known| {
-            let since = known.since.get(&work);
-            since.is_some_and(|since| known.last() == Some(*since))
-        })
+        known.is_some_and(|known| known.gave_last(&work).is_some())
     }
 
     /// Every action that a conversation was given. Some may be over: their tasks tell.
