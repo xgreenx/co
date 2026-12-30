@@ -19,11 +19,13 @@ use regex::bytes::{
 };
 
 /// Where an object begins, by its number.
-static OBJECT: LazyLock<Regex> = pattern!(bytes r"(?-u)\b(\d{1,10})\s+\d{1,5}\s+obj\b");
-/// The top of the tree, as a catalog names it.
-static TOP: LazyLock<Regex> = pattern!(bytes r"(?-u)/Pages\s+(\d{1,10})\s+\d{1,5}\s+R\b");
+static OBJECT: LazyLock<Regex> = pattern!(bytes r"(?-u)\b(\d+)\s+\d+\s+obj\b");
+/// The top of the tree, as a catalog names it, or the type of a branch, which is written alike.
+static TOP: LazyLock<Regex> =
+    pattern!(bytes r"(?-u)(/Type\s*)?/Pages\b(?:\s+(\d+)\s+\d+\s+R\b)?");
 static KIDS: LazyLock<Regex> = pattern!(bytes r"(?-u)/Kids\b(?:\s*\[([^\]]*)\])?");
-static KID: LazyLock<Regex> = pattern!(bytes r"(?-u)\b(\d{1,10})\s+\d{1,5}\s+R\b");
+/// The next of the kids.
+static KID: LazyLock<Regex> = pattern!(bytes r"(?-u)^\s*(\d+)\s+\d+\s+R\b");
 static PAGE: LazyLock<Regex> = pattern!(bytes r"(?-u)/Type\s*/Page\b");
 /// A stream that holds objects.
 static PACKED: LazyLock<Regex> = pattern!(bytes r"(?-u)/Type\s*/ObjStm\b");
@@ -190,7 +192,7 @@ impl Tree {
             let Words { words, stream } = Words::of(rest, next.is_none())?;
             let words = &*Words::spelled(&words);
             match PACKED.is_match(words) {
-                false => tree.add(own, words),
+                false => tree.add(own, words)?,
                 true => {
                     let mut unpacked = Vec::new();
                     let mut packed = ZlibDecoder::new(stream).take(room);
@@ -204,25 +206,41 @@ impl Tree {
     }
 
     /// Adds the object `own`, which says `words`, where it is of the tree. A reader takes an object for what it is used as,
-    /// whatever type it gives itself: one that names a top is a catalog, and one with kids a branch.
-    fn add(&mut self, own: u32, words: &[u8]) {
-        let tops = TOP.find_iter(words);
-        self.tops
-            .extend(tops.filter_map(|top| TOP.number::<u32>(top.as_bytes())));
+    /// whatever type it gives itself: one that names a top is a catalog, and one with kids a branch. None where it names
+    /// a top in a form that is not read.
+    fn add(&mut self, own: u32, words: &[u8]) -> Option<()> {
+        for top in TOP.captures_iter(words) {
+            match (top.get(1), top.get(2)) {
+                (_, Some(top)) => {
+                    let top = str::from_utf8(top.as_bytes()).ok()?;
+                    self.tops.push(top.parse().ok()?);
+                }
+                (Some(_), None) => {}
+                (None, None) => return None,
+            }
+        }
         let mut kids = KIDS.captures_iter(words).peekable();
         let node = if kids.peek().is_some() {
-            let kids = kids.map(|kids| {
-                let kids = KID.find_iter(kids.get(1)?.as_bytes());
-                kids.map(|kid| KID.number::<u32>(kid.as_bytes()))
-                    .collect::<Option<Vec<_>>>()
-            });
+            let kids = kids.map(|kids| Tree::kids(kids.get(1)?.as_bytes()));
             Node::Branch(kids.collect::<Option<Vec<_>>>().map(|kids| kids.concat()))
         } else if PAGE.is_match(words) {
             Node::Page
         } else {
-            return;
+            return Some(());
         };
         self.nodes.entry(own).or_default().push(node);
+        Some(())
+    }
+
+    /// The numbers of the kids that `list` names; none where anything else stands in it.
+    fn kids(mut list: &[u8]) -> Option<Vec<u32>> {
+        let mut kids = Vec::new();
+        while !list.trim_ascii().is_empty() {
+            let kid = KID.find(list)?;
+            kids.push(KID.number(kid.as_bytes())?);
+            list = &list[kid.end()..];
+        }
+        Some(kids)
     }
 
     /// Adds the objects in `unpacked`, a stream that `words` describe: first the number and the place of each, then they.
@@ -238,7 +256,7 @@ impl Tree {
         let ends = ends.chain([objects.len()]);
         for (&[own, place], end) in places.iter().zip(ends) {
             let Words { words, .. } = Words::of(objects.get(place as usize..end)?, true)?;
-            self.add(own, &Words::spelled(&words));
+            self.add(own, &Words::spelled(&words))?;
         }
         Some(())
     }

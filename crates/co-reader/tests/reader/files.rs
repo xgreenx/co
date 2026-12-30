@@ -326,7 +326,7 @@ struct Hidden {
 }
 
 /// Breaks: read what a comment or a string says as the object's own words, or end the object with them; or go by the type that
-/// an object gives itself.
+/// an object gives itself; or pass over a page that is named in an unusual form.
 #[test]
 fn a_pdf_that_hides_its_pages_is_left_out() {
     const CATALOG: &str = "901 0 obj <</Type/Catalog/Pages 902 0 R>> endobj\n902 0 obj <</Type/Pages/Kids[903 0 R]>> \
@@ -380,6 +380,8 @@ fn a_pdf_that_hides_its_pages_is_left_out() {
             "/Type\0/Catalog",
             CATALOG,
         ),
+        hidden("a long generation", 1, "3 0 R", "3 000000 R", ""),
+        hidden("a top's long generation", 0, "2 0 R", "2 000000 R", CATALOG),
         hidden("a branch without a type", 1, "/Type /Pages ", "", TOP),
         hidden(
             "a catalog without a type",
@@ -433,6 +435,9 @@ fn a_pdf_whose_pages_cannot_be_told_is_left_out() {
     for more in [
         "2 0 obj <</Type/Pages/Kids[77 0 R]>> endobj",
         "2 0 obj <</Type/Pages/Kids 77 0 R>> endobj",
+        "2 0 obj <</Type/Pages/Kids[3 0 R +3 0 R]>> endobj",
+        "9 0 obj <</Type/Catalog/Pages 99999999999 0 R>> endobj",
+        "9 0 obj <</Type/Catalog/Pages +2 0 R>> endobj",
         "9 0 obj <</Type/Catalog/Pages 77 0 R>> endobj",
         "9 0 obj <</Type/ObjStm/N 1/First 4/Filter/LZWDecode>>stream\nabc\nendstream endobj",
         "9 0 obj <</Type/ObjStm/N 1/Filter/FlateDecode>>stream\nabc\nendstream endobj",
