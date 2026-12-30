@@ -125,8 +125,8 @@ impl FailedHook {
     }
 
     /// Answers the PostToolUseFailure input on standard input: the lines of the trigger rules the call fires, one that its
-    /// output may lack its end, and the member's unread messages; else nothing. An input that does not read gets one line on standard error, as the
-    /// member's call never waits on the hook.
+    /// output may lack its end, and the member's unread messages; else nothing. An input that does not read gets one line on
+    /// standard error, as the member's call never waits on the hook.
     pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let mut text = String::new();
         let read = io::stdin()
