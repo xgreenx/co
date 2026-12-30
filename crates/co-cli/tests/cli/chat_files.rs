@@ -135,7 +135,7 @@ fn a_task_s_message_says_where_its_files_lie_and_why_one_is_not_there() -> Outco
         ..file(2, b"")
     };
     let handed = office.tasks.hand(&task(1, vec![file(1, LOG), unread]))?;
-    assert_eq!(handed, Handover::Taken);
+    assert_eq!(handed, Some(Handover::Taken));
     let lies = office.lies(LOG)?;
     let [path] = &lies[..] else {
         return Err(format!("{lies:?}").into());
@@ -162,7 +162,7 @@ fn a_file_is_looked_at_again_before_it_is_kept() -> Outcome {
         file(2, b"PK\x03\x04"),
         file(3, LOG),
     ];
-    assert_eq!(office.tasks.hand(&task(1, files))?, Handover::Taken);
+    assert_eq!(office.tasks.hand(&task(1, files))?, Some(Handover::Taken));
     assert!(office.lies(secret.as_bytes())?.is_empty());
     let got = office.got(MANAGER)?;
     for line in [
@@ -175,14 +175,17 @@ fn a_file_is_looked_at_again_before_it_is_kept() -> Outcome {
         name: secret.into(),
         ..file(1, OTHER)
     };
-    assert_eq!(office.tasks.hand(&task(4, vec![named]))?, Handover::Taken);
+    assert_eq!(
+        office.tasks.hand(&task(4, vec![named]))?,
+        Some(Handover::Taken)
+    );
     let got = office.got(MANAGER)?;
     assert!(!got[1].text.contains("ghp_"), "{}", got[1].text);
     let refused = ChatTask {
         files: vec![file(1, OTHER)],
         ..words(BEN, 2, 2, "Mend it")
     };
-    assert_eq!(office.tasks.hand(&refused)?, Handover::NoRight);
+    assert_eq!(office.tasks.hand(&refused)?, Some(Handover::NoRight));
     assert!(office.lies(OTHER)?.is_empty());
     Ok(())
 }
@@ -231,7 +234,7 @@ fn a_file_from_before_a_question_goes_with_a_message_of_its_thread() -> Outcome 
         ..file(2, OTHER)
     };
     ask.files = vec![file(1, LOG), earlier];
-    assert_eq!(office.tasks.ask(&ask)?, Asked::Taken);
+    assert_eq!(office.tasks.ask(&ask)?, Some(Asked::Taken));
     let got = office.got(MANAGER)?;
     assert!(
         got[0]
@@ -279,7 +282,7 @@ fn files_of_the_full_size_reach_the_daemon() -> Outcome {
     let log = b"It is stuck.\n".repeat(most / 13 + 1);
     let handed = task(1, vec![file(1, &log[..most])]);
     let taken = ask::<HandRoute>(&door, &handed, Duration::from_secs(60))?;
-    assert_eq!(taken, Handover::Taken);
+    assert_eq!(taken, Some(Handover::Taken));
     assert_eq!(office.lies(&log[..most])?.len(), 1);
     Ok(())
 }

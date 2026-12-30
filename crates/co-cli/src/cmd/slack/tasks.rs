@@ -128,8 +128,8 @@ impl Letter {
 }
 
 impl ChatTasks {
-    /// Takes `task` in, or says why not. The same message has the same answer each time, until it is forgotten.
-    pub fn hand(&self, task: &ChatTask) -> Result<Handover, Refusal> {
+    /// Takes `task` in, or says why not. The same message has the same answer each time, and none once it is forgotten.
+    pub fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, Refusal> {
         let settings = self.settings.now()?.value;
         let opened = Self::opened(&self.now.staff)?;
         let now = self.clock.now().into();
@@ -143,9 +143,9 @@ impl ChatTasks {
         Ok(answer)
     }
 
-    /// Takes the question `ask` in, or says why not. The same message has the same answer each time, until it is
-    /// forgotten.
-    pub fn ask(&self, ask: &TeamQuestion) -> Result<Asked, Refusal> {
+    /// Takes the question `ask` in, or says why not. The same message has the same answer each time, and none once
+    /// it is forgotten.
+    pub fn ask(&self, ask: &TeamQuestion) -> Result<Option<Asked>, Refusal> {
         let settings = self.settings.now()?.value;
         let now = self.clock.now().into();
         let set = self.tables.now();
@@ -431,7 +431,6 @@ impl ChatTasks {
             }
             Handover::Taken
             | Handover::TooMany
-            | Handover::Forgotten
             | Handover::Over
             | Handover::NoRight
             | Handover::Credential
@@ -682,7 +681,7 @@ impl Serves for TakesTasks {
     type Route = HandRoute;
     type Error = Refusal;
 
-    fn serve(&self, task: ChatTask) -> Result<Handover, Refusal> {
+    fn serve(&self, task: ChatTask) -> Result<Option<Handover>, Refusal> {
         self.0.hand(&task)
     }
 }
@@ -694,7 +693,7 @@ impl Serves for TakesQuestions {
     type Route = AskRoute;
     type Error = Refusal;
 
-    fn serve(&self, ask: TeamQuestion) -> Result<Asked, Refusal> {
+    fn serve(&self, ask: TeamQuestion) -> Result<Option<Asked>, Refusal> {
         self.0.ask(&ask)
     }
 }

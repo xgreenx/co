@@ -403,9 +403,9 @@ fn a_reply_in_a_tasks_thread_goes_to_that_task() {
         .attendant(&office)
         .settle_at(&task, 1)
         .expect("settled");
-    office.handover = Handover::Added {
+    office.handover = Some(Handover::Added {
         id: Some("T-0071".parse().expect("a task")),
-    };
+    });
     let reply = Heard {
         thread: task.time,
         ..heard("U0ADA", "In blue, please", 2)
@@ -804,25 +804,31 @@ fn an_unclear_message_without_an_answer_stays_with_the_application() {
     assert_eq!(office.did(), [Did::Sorted { in_task: false }, Did::Replied]);
 }
 
-/// The team lets a message go before the application hears of it. Break: say that it was taken.
+/// The news that it is forgotten may have come before the message. Break: only stay silent, and its words stay in the record.
 #[test]
-fn a_message_that_the_team_had_forgotten_gets_no_answer() {
+fn a_message_that_the_team_had_forgotten_gets_no_answer_and_leaves_no_word() {
     for ask in [Ask::Task, Ask::Question] {
         let slack = slack(&[]);
         let mut office = Office::that_reads(ask);
         office.knows = false;
-        office.handover = Handover::Forgotten;
-        office.asked = Asked::Forgotten;
-        slack
-            .attendant(&office)
-            .settle_at(&heard("U0ADA", "Please paint the door", 0), 1)
-            .expect("settled");
+        (office.handover, office.asked) = (None, None);
+        let attendant = slack.attendant(&office);
+        let message = heard("U0ADA", "Please paint the door", 0);
+        attendant
+            .tell(&message.forgotten(), at(1))
+            .expect("forgotten");
+        attendant.settle_at(&message, 2).expect("settled");
         assert!(
             matches!(office.did().last(), Some(Did::Handed(_) | Did::Asked(_))),
             "{:?}",
             office.did()
         );
         assert_eq!(slack.said(), [""; 0]);
+        let steps = attendant.book().steps(&message.message()).to_vec();
+        assert!(
+            matches!(steps.as_slice(), [only] if only.step == ChatStep::Forgotten),
+            "{steps:?}"
+        );
     }
 }
 
@@ -846,7 +852,7 @@ fn whoever_asked_hears_what_the_team_did_with_the_question() {
     ] {
         let slack = slack(&[]);
         let mut office = Office::that_does_not_know();
-        office.asked = asked;
+        office.asked = Some(asked);
         slack
             .attendant(&office)
             .settle_at(&heard("U0CAT", "When is it shut?", 0), 1)
@@ -1125,7 +1131,6 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
         Handover::Added { id: None },
         Handover::Credential,
         Handover::TooLong { most: 9 },
-        Handover::Forgotten,
     ] {
         assert_eq!(
             serde_json::from_str::<Handover>(&serde_json::to_string(&handover)?)?,
@@ -1191,7 +1196,7 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
         serde_json::from_str::<TeamQuestion>(&serde_json::to_string(&question)?)?,
         question
     );
-    for asked in [Asked::Taken, Asked::TooLong { most: 9 }, Asked::Forgotten] {
+    for asked in [Asked::Taken, Asked::TooLong { most: 9 }] {
         assert_eq!(
             serde_json::from_str::<Asked>(&serde_json::to_string(&asked)?)?,
             asked
