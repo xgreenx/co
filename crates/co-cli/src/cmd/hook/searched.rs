@@ -185,7 +185,7 @@ impl Lines {
             true => None,
             false => {
                 let folder = call.works_in(cwd, home)?;
-                let indexed = Indexed::at(&folder, company, |_| None)
+                let indexed = Indexed::at(&folder, None, company, |_| None)
                     .inspect_err(|error| {
                         tracing::debug!(%error, "co hook: no index tells the searched names");
                     })

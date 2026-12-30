@@ -81,6 +81,7 @@ pub use by_name::{
     Listed,
     Meant,
     NearTests,
+    OnLines,
     What,
 };
 pub use co_facts::Find;
