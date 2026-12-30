@@ -611,6 +611,7 @@ impl Logs {
             session: session.to_owned(),
             conversation: conversation.to_owned(),
             actions: vec![action.parse().expect("an action")],
+            given: Vec::new(),
         });
         self.append("staff", &serde_json::to_string(&holds).expect("a line"));
     }
