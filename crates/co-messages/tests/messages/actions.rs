@@ -933,7 +933,7 @@ fn an_earlier_word_of_the_duty_that_is_read_later_is_named() {
 /// by the text of a duty that says itself whom its word is for.
 #[test]
 fn what_the_watcher_says_of_a_piece_lies_at_that_piece() {
-    let desk = desk();
+    let desk = desk().of_workers();
     desk.room.has(&[(ROW, ME), (SECOND, ME)], &[(SECOND, ME)]);
     let at = |text: &str, on: &[&str]| desk.told_me(text, on, &[]).to.concat();
     assert_eq!(
@@ -1013,7 +1013,7 @@ fn before_it_is_known_who_works_on_what_the_member_itself_hears() {
 /// request the calls into its work.
 #[test]
 fn an_ask_for_a_verdict_lies_at_the_review_wherever_its_reader_works() {
-    let desk = desk();
+    let desk = desk().of_workers();
     let pr: PullRequestRef = LINK.parse().expect("a request");
     let acts = [AskedAct::Verdict(pr.into())];
     let text = format!("{LINK} waits for your review.");
