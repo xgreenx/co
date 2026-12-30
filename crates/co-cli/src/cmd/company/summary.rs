@@ -13,6 +13,9 @@ use co_core::{
 use co_messages::queue::QueueCheck;
 use co_review::summary::SummaryOf;
 use co_store::action::{
+    Act,
+    Action,
+    Endings,
     NamedAction,
     NamedActionError,
 };
@@ -89,15 +92,18 @@ impl SummaryArgs {
         named: NamedAction,
         body: Option<BodyFile>,
     ) -> Result<(), Refusal> {
-        if let NamedAction::Row(row) = &named {
-            return SummaryArgs::of_row(ctx, checked, (&row.task, &row.row), body);
-        }
         let place = &ctx.company;
         let reader = place.reader()?;
-        let unnamed = named.to_string();
-        let action = named.key(reader, &*reader.roster()?)?;
-        let action =
-            action.ok_or_else(|| Refusal::new(format!("{unnamed} names no action.")))?;
+        let action = match named {
+            NamedAction::Key(Action {
+                act: Act::Work(row),
+                ..
+            })
+            | NamedAction::Row(row) => {
+                return SummaryArgs::of_row(ctx, checked, (&row.task, &row.row), body);
+            }
+            NamedAction::Key(action) => Endings::of(reader).shown(&action)?,
+        };
         let Some(body) = body else {
             if let Some(task) = action.task(reader)? {
                 place.lets_read("co summary", &task.id.parse()?)?;

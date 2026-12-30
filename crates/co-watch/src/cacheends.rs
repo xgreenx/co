@@ -128,16 +128,14 @@ impl Running {
         let mut running: BTreeMap<String, Running> = BTreeMap::new();
         for held in open {
             let HeldAction {
-                action,
-                over,
-                known_by,
+                action, known_by, ..
             } = held;
             // Any other act has no end that the tasks tell, or is not for others to read.
             let lasts = matches!(
                 action.act,
                 Act::Work(_) | Act::Review { .. } | Act::Cover(_)
             );
-            if !lasts || over != Some(false) {
+            if !lasts {
                 continue;
             }
             if let Some(KnownBy {

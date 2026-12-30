@@ -13,7 +13,6 @@ use std::{
 use clap::Args;
 use co_core::{
     ChangeName,
-    CompanyRoles,
     PullRequestRef,
     Refusal,
     ReviewLength,
@@ -39,10 +38,7 @@ use co_review::{
     },
     summary::SummaryOf,
 };
-use co_store::{
-    action::Action,
-    roster::Session,
-};
+use co_store::roster::Session;
 use co_watch::calls::{
     LeaveRoute,
     TakeRoute,
@@ -352,20 +348,20 @@ impl Command for SeatArgs {
             change,
             said,
             reads,
+            action,
         } = ask::<TakeRoute>(place.daemon()?, &self.url, ANSWER)?;
-        let own = &place.session()?.id;
-        let mut summary = None;
-        if let Some(member) = store.reading().roster()?.by_session(own) {
-            let role = CompanyRoles::position_of(&member.role);
-            let review = Action::review(role, change.clone());
-            // The seat is taken by now, and the review can go on without it.
-            summary = SummaryOf::of_action(store.reading(), &review)
-                .inspect_err(|error| {
-                    tracing::warn!(%error, "how far a review was does not read");
-                })
-                .unwrap_or_default();
-            place.given(store, [review]);
-        }
+        // The seat is taken by now, and the review can go on without it.
+        let summary = action
+            .as_ref()
+            .and_then(|review| {
+                SummaryOf::of_action(store.reading(), review)
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, "how far a review was does not read");
+                    })
+                    .ok()
+            })
+            .flatten();
+        place.given(store, action);
         let ChangeName::PullRequest(pr) = &change else {
             ctx.out.print(format_args!("{said}\n"))?;
             return Ok(ExitCode::SUCCESS);

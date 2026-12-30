@@ -7,7 +7,6 @@
 use std::{
     collections::BTreeSet,
     fmt,
-    sync::Arc,
 };
 
 use co_core::{
@@ -39,7 +38,11 @@ use co_ledger::{
 use co_messages::answer::Asking;
 use co_store::{
     Row,
-    action::Action,
+    action::{
+        Action,
+        Endings,
+        NamedAction,
+    },
     log::LogRow as _,
     order::{
         self,
@@ -48,7 +51,6 @@ use co_store::{
     roster::{
         self,
         Directory,
-        Roster,
         Session,
     },
     steps::StepRow,
@@ -455,13 +457,15 @@ impl Giver<'_> {
                 may => may?,
             },
             Body::Summed(summed) => {
-                let roster = self.roster(path)?;
                 let row = task.parse().map(|task| Subtask {
                     task,
                     row: summed.row.clone(),
                 });
-                let own = self.asking.member.as_str();
-                if !row.is_ok_and(|row| roster.has_row_last(own, &row)) {
+                let has = match row {
+                    Ok(row) => self.has_last(path, &NamedAction::Row(row))?,
+                    Err(_) => false,
+                };
+                if !has {
                     self.may_end(task, path, &summed.row)?;
                 }
             }
@@ -540,9 +544,13 @@ impl Giver<'_> {
         }
     }
 
-    fn roster(&self, path: &str) -> Result<Arc<Roster>, NotHanded> {
+    /// Whether what `named` names was given to this member's chat last.
+    fn has_last(&self, path: &str, named: &NamedAction) -> Result<bool, NotHanded> {
         let roster = self.store.roster();
-        roster.map_err(|error| NotHanded::unread(path, error))
+        let roster = roster.map_err(|error| NotHanded::unread(path, error))?;
+        let own = self.asking.member.as_str();
+        let has = Endings::of(self.store).has_last(&roster, own, named);
+        has.map_err(|error| NotHanded::unread(path, error))
     }
 
     /// Refused where `action` was given to another chat last, or another task holds what is said of it.
@@ -552,8 +560,7 @@ impl Giver<'_> {
             .map_err(|error| NotHanded::unread(path, error))?;
         let of = action.task(self.store);
         let of = of.map_err(|error| NotHanded::unread(path, error))?;
-        let roster = self.roster(path)?;
-        let has = roster.has_last(self.asking.member.as_str(), &action);
+        let has = self.has_last(path, &NamedAction::Key(action.clone()))?;
         if has && of.is_some_and(|of| of.id == task) {
             return Ok(());
         }

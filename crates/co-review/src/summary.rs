@@ -13,9 +13,10 @@ use co_store::{
     action::{
         Act,
         Action,
+        Endings,
+        NamedAction,
     },
     order::Subtask,
-    roster::Roster,
     store::ReadStore,
     task::{
         Summary,
@@ -109,6 +110,8 @@ impl Company<'_> {
         self.clean(text)?;
         let words: Vec<&str> = named.split_whitespace().collect();
         let store = self.store;
+        let roster = store.reading().roster()?;
+        let own = self.session.id.clone();
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
@@ -116,8 +119,9 @@ impl Company<'_> {
                 task: task_id.clone(),
                 row: row.id().to_owned(),
             };
-            let roster: Roster = Roster::of(write)?;
-            if !roster.has_row_last(&self.session.id, &of) {
+            let named = NamedAction::Row(of.clone());
+            let mut endings = Endings::of(store.reading());
+            if !endings.has_last(&roster, &own, &named)? {
                 self.its_builder(&task, &row)?;
             }
             let summed = Summed {
@@ -149,14 +153,16 @@ impl Company<'_> {
                 "no task holds {action}, so nothing keeps a summary of it."
             ))
         })?;
+        let roster = store.reading().roster()?;
+        let named = NamedAction::Key(action.clone());
+        let mut endings = Endings::of(store.reading());
+        if !endings.has_last(&roster, &self.session.id, &named)? {
+            return Err(Refusal::new(format!(
+                "{action} was not given to you last: only who has it says how far it is."
+            ))
+            .into());
+        }
         store.write(|write| {
-            let roster: Roster = Roster::of(write)?;
-            if !roster.has_last(&self.session.id, action) {
-                return Err(Refusal::new(format!(
-                    "{action} was not given to you last: only who has it says how far it is."
-                ))
-                .into());
-            }
             let summed: Body = ActionSummed {
                 action: action.to_string(),
                 text: text.to_owned(),

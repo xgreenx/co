@@ -1658,11 +1658,28 @@ impl Task {
         })
     }
 
+    /// `action` with its change named by the request that shows it, where one does.
+    fn shown_action(&self, action: &Action) -> Action {
+        let mut shown = action.clone();
+        if let Act::Review { change, .. } | Act::Cover(change) = &mut shown.act
+            && let Some(link) = self.shown_by(change)
+        {
+            *change = link.clone().into();
+        }
+        shown
+    }
+
     /// The newest summary of `action`: of the work on a row that of the row.
     pub fn summary_of(&self, action: &Action) -> Option<&Summary> {
         match &action.act {
             Act::Work(row) => self.summaries.get(&row.row),
-            _ => self.action_summaries.get(action),
+            _ => {
+                let action = self.shown_action(action);
+                let all = self.action_summaries.iter();
+                let own = all.filter(|(of, _)| self.shown_action(of) == action);
+                own.map(|(_, summary)| summary)
+                    .max_by_key(|summary| summary.at)
+            }
         }
     }
 
