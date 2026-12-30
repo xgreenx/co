@@ -178,7 +178,7 @@ impl Duty for LookTells {
                 let word = format!(
                     "**Members found done rows that do not work.** Their lead is asked how each goes on.{rows}"
                 );
-                tells.push(Tell::notice(MANAGER, word, Wake::Now));
+                tells.push(Tell::notice(MANAGER, word, Wake::Ride));
             }
         }
         told.failed = stand;

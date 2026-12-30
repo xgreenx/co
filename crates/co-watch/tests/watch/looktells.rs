@@ -91,7 +91,7 @@ impl Desk {
         }
     }
 
-    /// What a turn at `now` tells: to whom, whether as a notice, and the words.
+    /// What a turn at `now` tells: to whom, whether it wakes them, and the words.
     fn hears(&self, now: &str) -> Vec<(String, bool, String)> {
         self.at(now);
         let turn = self.duties.turn(&mut self.look_tells());
@@ -99,12 +99,12 @@ impl Desk {
             panic!("the turn did not run")
         };
         let sent = ids.into_iter().map(|id| self.room.logged(id));
-        sent.map(|sent| (sent.to.join(" "), sent.notice, sent.text.clone()))
+        sent.map(|sent| (sent.to.join(" "), sent.prompts(), sent.text.clone()))
             .collect()
     }
 }
 
-/// Breaks: tell the lead or the manager alone; leave out what was seen or who takes the row; tell it at each pass; or no
+/// Breaks: tell the lead or the manager alone; wake the manager, who has nothing to do; leave out what was seen or who takes the row; tell it at each pass; or no
 /// second failure of the same row.
 #[test]
 fn a_row_that_does_not_work_is_told_to_the_lead_and_the_manager_once() {
@@ -112,11 +112,8 @@ fn a_row_that_does_not_work_is_told_to_the_lead_and_the_manager_once() {
     assert_eq!(desk.hears("2026-12-17T10:01:00Z"), []);
     desk.fails("the second dish is missing");
     let told = desk.hears("2026-12-17T10:02:00Z");
-    let to: Vec<_> = told
-        .iter()
-        .map(|(to, notice, _)| (&**to, *notice))
-        .collect();
-    assert_eq!(to, [(LEAD, false), (MANAGER, true)]);
+    let to: Vec<_> = told.iter().map(|(to, wakes, _)| (&**to, *wakes)).collect();
+    assert_eq!(to, [(LEAD, true), (MANAGER, false)]);
     for (_, _, text) in &told {
         for part in [
             "**T-0001/Menu** does not work, as dry-peer saw",
@@ -140,7 +137,7 @@ fn a_failed_row_of_a_task_without_a_lead_is_told_once() {
     desk.leaderless();
     desk.fails("the second dish is missing");
     let told = desk.hears("2026-12-17T10:02:00Z");
-    let [(to, false, text)] = told.as_slice() else {
+    let [(to, true, text)] = told.as_slice() else {
         panic!("{told:?}")
     };
     assert_eq!(to, "local_manager-2");

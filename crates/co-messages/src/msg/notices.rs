@@ -268,7 +268,7 @@ impl WakeNotices {
             limit: ask.limit,
         }
         .to_string();
-        let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
+        let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Ride)?;
         self.post(&reach, notice)
     }
 
