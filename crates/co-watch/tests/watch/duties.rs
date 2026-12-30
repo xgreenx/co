@@ -1450,8 +1450,8 @@ fn a_duty_says_whether_its_word_is_for_the_piece_or_the_member() {
     assert_eq!(to, [row, "local_developer"]);
 }
 
-/// Breaks: leave the word that starts a chat with its member, whose next chat reads it at other work; or lay it at an action
-/// that the member's chat does not read, and nobody is started.
+/// Breaks: leave the word that starts a chat with its member, whose next chat reads it at other work; lay it at an action that
+/// the member's chat does not read, and nobody is started; or ring that chat under the member's own name.
 #[test]
 fn a_word_of_an_action_lies_there_once_the_members_chat_reads_it() {
     let desk = Desk::new();
@@ -1471,7 +1471,8 @@ fn a_word_of_an_action_lies_there_once_the_members_chat_reads_it() {
         let Passed::Told(ids) = desk.duties.turn(&mut Words(vec![word])) else {
             panic!("the turn did not run");
         };
-        assert_eq!(desk.room.logged(ids[0]).to, [to]);
+        let sent = desk.room.logged(ids[0]);
+        assert_eq!((sent.to, sent.address.as_str()), (vec![to.to_owned()], key));
     }
 }
 

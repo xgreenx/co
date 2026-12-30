@@ -184,6 +184,7 @@ use co_messages::{
             DecisionsAsk,
             DecisionsRoute,
         },
+        notices::About,
         runs::OwedAtRoute,
         taken::{
             Marked,
@@ -527,6 +528,13 @@ impl Offers {
 
     /// `tells`, each with its member's key or its address.
     fn by_key(tells: Vec<Tell>) -> Vec<(String, String)> {
+        for tell in &tells {
+            assert!(
+                !tell.text.contains("Not for you: `")
+                    || matches!(tell.on, About::Action(_)),
+                "an offer names its row, not its reader: {tell:?}"
+            );
+        }
         let key = |address: String| {
             address
                 .strip_prefix("local_")
@@ -956,7 +964,7 @@ impl Case {
             false => String::new(),
         };
         format!(
-            "You are free: you have nothing open.\n{task} row {id} is free for a developer: run `{co} take {task} {id}`.\n\
+            "{task} row {id} is free for a developer: run `{co} take {task} {id}`.\n\
              {line}{all}\nNot for you: `{co} take {task} {id} --not \"<why>\"`. {SENT_BACK}",
             co = co.display(),
             task = self.task

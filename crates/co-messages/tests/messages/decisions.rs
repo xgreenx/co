@@ -41,6 +41,7 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
         record::{
             Record,
@@ -51,6 +52,7 @@ use co_messages::{
     },
     msg::decisions::{
         Decisions as _,
+        LogEnd,
         StoreDecisions,
     },
 };
@@ -335,6 +337,28 @@ fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outco
     for key in ["developer", "architect"] {
         assert_eq!(daemon.new_for(key)?, [""; 0], "once, after a restart too");
     }
+    Ok(())
+}
+
+/// A new decision goes into the conversation of the piece that its reader works on. Break: address it to the member, and it
+/// belongs to no piece.
+#[test]
+fn a_new_decision_lies_at_the_piece_that_its_reader_works_on() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    let daemon = company.daemon()?;
+    let row = format!("developer/work/{}/A", company.task);
+    let mut runners = Runners::default();
+    runners.runs(row.parse()?, "local_developer");
+    let staff = LogEnd {
+        file: company.folder.root().join("staff/events.jsonl"),
+        end: 0,
+    };
+    daemon.room.run(runners, Some(staff));
+    let told = daemon.told("developer")?.ok_or("nothing was told")?;
+    assert_eq!((told.to, told.address), (vec![row.clone()], row));
+    assert_eq!(settled(&told.text), ["the page is blue"]);
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "it is told once");
     Ok(())
 }
 

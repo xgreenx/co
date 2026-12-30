@@ -171,6 +171,15 @@ impl WatcherNotice {
         }
     }
 
+    /// This one, lying at `action` for whoever works on that.
+    pub(crate) fn at_piece(self, action: &Action) -> WatcherNotice {
+        WatcherNotice {
+            address: action.to_string(),
+            to: vec![action.to_string()],
+            ..self
+        }
+    }
+
     /// One to every manager in `directory`.
     pub(crate) fn to_managers(
         directory: &Directory,
