@@ -153,7 +153,7 @@ impl Case {
     }
 }
 
-/// Breaks: print the change into the conversation that its reader leaves; or write down that this one was given the review.
+/// Breaks: print the change, or the asks at its review, into the conversation that its reader leaves; or write down that this one was given the review.
 #[test]
 fn a_review_that_goes_on_elsewhere_ends_the_turn() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -161,9 +161,13 @@ fn a_review_that_goes_on_elsewhere_ends_the_turn() -> Result<(), Box<dyn Error>>
     case.moves.store(true, Ordering::Relaxed);
     let checkout = Checkout::on(BRANCH);
     checkout.commit("a.txt", "one\n");
-    let told = case.takes(&checkout.path());
+    let ran = case.co("peer", &["pr", "take", NEW], &checkout.path());
+    let told = ran.out;
+    assert_eq!(ran.code, Some(0), "{told}{}", ran.err);
     assert!(told.contains("End your turn now"), "{told}");
-    assert!(!told.contains("review's form"), "{told}");
+    for later in ["review's form", "Asks at "] {
+        assert!(!told.contains(later), "{told}");
+    }
     let roster = case.folder.store().reading().roster()?;
     assert_eq!(roster.given(), BTreeSet::new());
     Ok(())

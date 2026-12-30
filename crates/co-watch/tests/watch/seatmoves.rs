@@ -71,7 +71,7 @@ const TALKS: [(&str, &str, &str); 2] = [
     (FIRST, "7d0c1f9e-5b2a-4c3d-8e4f-000000000002", "another row"),
 ];
 
-/// Chats at rest without a process, which go on as the seats say.
+/// Chats at rest, each with its conversation of [`TALKS`], which go on as the seats say.
 struct AtRest {
     board: CallBoard,
     staff: Arc<KeptStaff>,
@@ -95,8 +95,9 @@ impl Chats for AtRest {
         Ok(None)
     }
 
-    fn conversation(&self, _: &str) -> Result<Option<String>, Refusal> {
-        Ok(None)
+    fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
+        let own = TALKS.iter().find(|one| one.0 == session);
+        Ok(own.map(|(_, conversation, _)| (*conversation).to_owned()))
     }
 
     fn runs(&self, _: &str) -> Result<bool, Refusal> {
