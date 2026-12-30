@@ -20,7 +20,10 @@ use std::{
     },
     process::ExitCode,
     str::FromStr,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use clap::Args;
@@ -65,6 +68,8 @@ use crate::{
     Context,
     cmd::{
         hook::{
+            After,
+            StopHook,
             call::ToolCall,
             lines::Lines,
             long::{
@@ -93,6 +98,9 @@ use crate::{
 
 /// How long the ask of the daemon waits: a tool's result waits on it.
 const DEADLINE: Duration = Duration::from_secs(2);
+/// How long the questions behind a turn's last act take at most, all together: Claude Code ends the hook after 10 s, and what
+/// the daemon named by then would reach nobody.
+const LAST_ACT: Duration = Duration::from_secs(6);
 /// The folder in the home's cache of one file per Claude conversation: how the daemon's message log stood at its last ask.
 const CURSORS: &str = "co/post";
 /// What separates the parts of one hook's text.
@@ -225,6 +233,12 @@ impl PostInput {
     /// The tool call's id.
     pub(crate) fn call(&self) -> Option<&ToolUseId> {
         self.tool_use_id.as_ref()
+    }
+
+    /// When the call began, as far as its hook can tell at `now`; none where Claude Code does not say how long it took.
+    fn began(&self, now: Timestamp) -> Option<Timestamp> {
+        let took = Duration::from_millis(self.duration_ms?);
+        now.checked_sub(took).ok()
     }
 
     /// The step the input is, `call` the tool call it holds: that call, or the prompt.
@@ -440,6 +454,12 @@ pub enum Skipped {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Output {
+    /// `false` where the turn ends with this call; Claude Code runs no Stop hook then.
+    #[serde(rename = "continue", skip_serializing_if = "Option::is_none")]
+    goes_on: Option<bool>,
+    /// What the person reads of that end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_reason: Option<&'static str>,
     hook_specific_output: Added,
 }
 
@@ -447,6 +467,8 @@ impl Output {
     /// `text` for the prompt or the tool call the hook event `event` reports.
     pub(crate) fn of(event: Event, text: String) -> Output {
         Output {
+            goes_on: None,
+            stop_reason: None,
             hook_specific_output: Added {
                 hook_event_name: event,
                 additional_context: Some(text).filter(|text| !text.is_empty()),
@@ -461,6 +483,13 @@ impl Output {
         self
     }
 
+    /// The same, where `ends` says that the turn ends with this call.
+    fn ending(mut self, ends: bool) -> Output {
+        self.goes_on = ends.then_some(false);
+        self.stop_reason = ends.then_some("The turn ends with its last act.");
+        self
+    }
+
     /// Whether it says nothing.
     fn is_empty(&self) -> bool {
         let Added {
@@ -468,7 +497,9 @@ impl Output {
             updated_tool_output,
             ..
         } = &self.hook_specific_output;
-        additional_context.is_none() && updated_tool_output.is_none()
+        self.goes_on.is_none()
+            && additional_context.is_none()
+            && updated_tool_output.is_none()
     }
 
     /// Prints it as the hook's answer.
@@ -510,11 +541,13 @@ impl PostHook {
     /// Prints what to add to the prompt or tool result for the hook's input `text`: where the messages the call read
     /// are when its output went to a file, the line of the trigger rule it fires, the messages with the line of the rule
     /// they fire, then the note the step needs; or nothing. With them goes what the conversation reads in place of a long
-    /// output. A part that fails adds nothing, with one line on standard
+    /// output. A turn whose last act this call was ends with it, where nothing was added and `co hook stop` would let it end;
+    /// else what that would say is added. A part that fails adds nothing, with one line on standard
     /// error, so the hook never holds a prompt or a tool's result.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
         let mut added = Vec::new();
         let mut event = Event::default();
+        let mut ends = false;
         // The tool part reads apart from the input's routing fields, so a tool's own shape never holds the messages; a
         // call it does not fit fires no rule.
         let mut call = serde_json::from_str::<ToolCall>(text).ok();
@@ -593,7 +626,21 @@ impl PostHook {
                         .unwrap_or_default(),
                     settings: SettingsStamp::in_env(ctx.company.env()),
                 };
-                match self.post(ctx, &conversation, &home, &asked) {
+                // A call that runs beside the last act can end behind it: what is told here then, nobody reads.
+                let began = input.began(ctx.company.now());
+                let is_over = began.is_some_and(|began| {
+                    lines
+                        .ended_since(&conversation, began)
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(%error, "co hook post: whether the turn ended is not known");
+                            false
+                        })
+                });
+                let posted = match is_over {
+                    true => Ok(Shown::default()),
+                    false => self.post(ctx, &conversation, &home, &asked),
+                };
+                match posted {
                     Ok(shown) => {
                         steps.extend(
                             shown
@@ -622,17 +669,59 @@ impl PostHook {
                         .ok();
                     }
                 }
-                additions.add_note(&steps, &mut added);
+                // Taken also where something was added: the note is of this call alone.
+                let went_through = began.is_some_and(|began| {
+                    call.as_ref().is_some_and(ToolCall::is_last)
+                        && lines.take_last(&conversation, began).unwrap_or_else(|error| {
+                            tracing::warn!(%error, "co hook post: whether the last act went through is not known");
+                            false
+                        })
+                });
+                if went_through && added.is_empty() {
+                    match self.ends(ctx, (&lines, &conversation), text) {
+                        Ok(After::Ends) => ends = true,
+                        Ok(After::GoesOn(reason)) => added.extend(reason),
+                        Err(why) => {
+                            writeln!(
+                                io::stderr(),
+                                "co hook post: {why}; the turn goes on"
+                            )
+                            .ok();
+                        }
+                    }
+                }
+                if !ends {
+                    additions.add_note(&steps, &mut added);
+                }
             }
             Err(skipped) => {
                 writeln!(io::stderr(), "co hook post: {skipped}; nothing is added").ok();
             }
         }
-        let output = Output::of(event, added.join(GAP)).with(answered);
+        let output = Output::of(event, added.join(GAP))
+            .with(answered)
+            .ending(ends);
         if !output.is_empty() {
             output.print(ctx)?;
         }
         Ok(ExitCode::SUCCESS)
+    }
+
+    /// What comes behind the last act of the turn whose hook input is `text`. From the first question on, a call beside the act
+    /// is told no message, so that none comes between the questions and the end.
+    fn ends(
+        &self,
+        ctx: &Context<'_>,
+        (lines, conversation): (&Lines, &Conversation),
+        text: &str,
+    ) -> Result<After, Refusal> {
+        lines.note_end(conversation, ctx.company.now())?;
+        let until = Instant::now() + LAST_ACT;
+        let after = (StopHook {}).behind_last_act(ctx, text, until);
+        if !matches!(after, Ok(After::Ends)) {
+            lines.end_no_turn(conversation)?;
+        }
+        after.map_err(Refusal::of)
     }
 
     /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,

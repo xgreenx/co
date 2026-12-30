@@ -62,7 +62,8 @@ impl LastTurn {
                 .map(|running| running.ended.clone())
                 .unwrap_or_default();
             // A chat whose process does not say what it runs names nothing to end.
-            let commands = LongRuns::of_chat(&home, &live, &left)?.unwrap_or_default();
+            let commands =
+                LongRuns::of_chat(&home, (session, &live), &left)?.unwrap_or_default();
             if !commands.is_empty() {
                 last_turns.push(LastTurn {
                     name: member.name.clone(),

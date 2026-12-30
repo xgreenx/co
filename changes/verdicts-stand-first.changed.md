@@ -1,0 +1,1 @@
+- The line of a member's own request, at the start of a session, tells the verdicts before the merge and the checks, those that ask for changes first, so that long names of checks push none of them out. The heading above names `co pr state <link>` for the rest of a line that is cut.

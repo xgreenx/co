@@ -210,6 +210,11 @@ impl Shown {
         format!("{}{}", Shown::AGAIN, Entries(self))
     }
 
+    /// The messages alone, each after a blank line, for a text that says itself whose words they are.
+    pub fn entries(&self) -> String {
+        Entries(self).to_string()
+    }
+
     /// The messages it carries, whole or named.
     pub fn ids(&self) -> impl Iterator<Item = MessageId> {
         self.whole

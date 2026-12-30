@@ -41,7 +41,10 @@ use co_fixtures::{
         staff_log,
     },
 };
-use co_messages::messages::record::MessageId;
+use co_messages::{
+    envelope::Received,
+    messages::record::MessageId,
+};
 use co_store::{
     action::Action,
     exchanges::Exchanges,
@@ -142,6 +145,10 @@ impl Chats for Fake {
 
     fn read_since(&self, _: &str, _: At) -> Result<Vec<MessageId>, Refusal> {
         Ok(self.0.lock().expect("no panic").read.clone())
+    }
+
+    fn messages(&self, _: &[MessageId]) -> Result<Vec<Received>, Refusal> {
+        Ok(Vec::new())
     }
 
     fn runs(&self, _: &str) -> Result<bool, Refusal> {

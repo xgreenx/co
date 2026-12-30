@@ -38,6 +38,7 @@ use co_messages::{
 };
 use co_sys::OwnFolder as _;
 use co_watch::power::PowerTold;
+use jiff::Timestamp;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -85,6 +86,10 @@ const HEADED: &str = "messages.headed";
 const READ_MAIL: &str = "messages.read";
 /// The mark that a call of the conversation started a workflow by our gh, until the hook of a call takes it.
 const STARTS: &str = "workflow.started";
+/// The file that holds when the turn's last act went through, until the hook of its call takes it.
+const LAST: &str = "last.act";
+/// The file that holds when a turn ended with its last act.
+const ENDED: &str = "turn.ended";
 /// The folder in the home's cache where the lines added to each conversation are marked: a folder per conversation.
 pub(crate) const TOLD: &str = "co/lines";
 
@@ -468,6 +473,68 @@ impl Lines {
             true => runs,
             false => BTreeSet::new(),
         }
+    }
+
+    /// Notes that the last act of `conversation`'s turn went through at `now`, for the hook that hears of the call's end.
+    pub fn note_last(
+        &self,
+        conversation: &Conversation,
+        now: Timestamp,
+    ) -> Result<(), LinesError> {
+        self.stamp(conversation, LAST, now)
+    }
+
+    /// Whether the last act of `conversation`'s turn went through since `began`, taken once. The note of an earlier call, whose
+    /// hook did not take it, goes too and tells nothing.
+    pub fn take_last(
+        &self,
+        conversation: &Conversation,
+        began: Timestamp,
+    ) -> Result<bool, LinesError> {
+        let at = self.taken(conversation, LAST)?;
+        Ok(at.is_some_and(|at| at.parse().is_ok_and(|at: Timestamp| at >= began)))
+    }
+
+    /// Notes that `conversation`'s turn ends with its last act at `now`.
+    pub(crate) fn note_end(
+        &self,
+        conversation: &Conversation,
+        now: Timestamp,
+    ) -> Result<(), LinesError> {
+        self.stamp(conversation, ENDED, now)
+    }
+
+    /// Notes that the turn goes on after all.
+    pub(crate) fn end_no_turn(
+        &self,
+        conversation: &Conversation,
+    ) -> Result<(), LinesError> {
+        self.clear(conversation, ENDED).map(drop)
+    }
+
+    /// Whether `conversation`'s turn ended with its last act since `began`: the model reads nothing more of a call that began
+    /// before that end.
+    pub(crate) fn ended_since(
+        &self,
+        conversation: &Conversation,
+        began: Timestamp,
+    ) -> Result<bool, LinesError> {
+        let path = self.folder(conversation).join(ENDED);
+        let at = fs::read_to_string(&path)
+            .if_there()
+            .map_err(LinesError::at(&path))?;
+        Ok(at.is_some_and(|at| at.parse().is_ok_and(|at: Timestamp| at >= began)))
+    }
+
+    /// Writes `now` as `conversation`'s file `name`, in place of an earlier one.
+    fn stamp(
+        &self,
+        conversation: &Conversation,
+        name: &str,
+        now: Timestamp,
+    ) -> Result<(), LinesError> {
+        self.clear(conversation, name)?;
+        self.write(conversation, name, &now.to_string()).map(drop)
     }
 
     /// Notes that a call of `conversation` marked `ids` read, for the hook that hears of the call's end.

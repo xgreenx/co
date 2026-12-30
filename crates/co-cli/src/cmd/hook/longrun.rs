@@ -25,6 +25,7 @@ use co_core::{
     HookRoom,
     IfThere as _,
     OneLine as _,
+    Own,
     Pid,
     Proc,
     Refusal,
@@ -51,21 +52,24 @@ use serde::{
     Serialize,
 };
 
-use crate::cmd::hook::{
-    call::{
-        ToolCall,
-        ToolInput,
+use crate::cmd::{
+    hook::{
+        call::{
+            ToolCall,
+            ToolInput,
+        },
+        post::{
+            Conversation,
+            GAP,
+            Kept,
+        },
+        triggers::{
+            LongRun,
+            Table,
+        },
+        write::at,
     },
-    post::{
-        Conversation,
-        GAP,
-        Kept,
-    },
-    triggers::{
-        LongRun,
-        Table,
-    },
-    write::at,
+    msg::Wait,
 };
 
 /// The folder in the home's cache of the commands in the background: a folder per conversation, a file per call.
@@ -248,11 +252,6 @@ impl Behind {
         (start - EARLIER..=start + LATER).contains(&process.since)
     }
 
-    /// Its line in the arguments of the shell that runs it: Claude Code hands it to `eval` in single quotes.
-    fn evaluated(&self) -> String {
-        format!("eval '{}'", self.command.replace('\'', r#"'"'"'"#))
-    }
-
     /// The line `command` as a member reads it: without the step into a folder, by its beginning.
     fn named(command: &str) -> String {
         MOVE.replace(command, "").one_line().beginning(NAMED)
@@ -340,13 +339,14 @@ impl LongRuns {
         }
     }
 
-    /// Those of a chat, whose processes are `live` and which `left` other conversations for an empty one; none where a process
-    /// does not say what it runs.
+    /// Those of the chat of `session`, whose processes are `live` and which `left` other conversations for an empty one; none
+    /// where a process does not say what it runs.
     pub(crate) fn of_chat(
         home: &Home,
-        live: &[SessionRecord],
+        (session, live): (&str, &[SessionRecord]),
         left: &BTreeSet<String>,
     ) -> Result<Option<Vec<InBackground>>, Refusal> {
+        let wait = Wait::own(home, session);
         let mut behind = Vec::new();
         for record in live {
             let (Some(_), Some(pid)) = (&record.session_id, record.pid) else {
@@ -359,19 +359,20 @@ impl LongRuns {
                 .map(str::parse)
                 .collect::<Result<_, _>>()
                 .map_err(Refusal::of)?;
-            behind.extend(LongRuns::running(home, &ran, Pid(pid))?);
+            behind.extend(LongRuns::running(home, &ran, Pid(pid), &wait)?);
         }
         Ok(Some(behind))
     }
 
     /// Those that run below a chat's process `claude`, by the records under `home` of each of its `conversations`: a `/clear` ends
     /// none. The process alone tells the end of one: the transcript names none that a member stopped. A wait for messages is
-    /// none: the chat has nothing under way in it, and starts it anew. Its process, known by its arguments, stands for no command
-    /// that began beside it.
+    /// none: the chat has nothing under way in it, and starts it anew. The process of the one that `wait` records, or the shell
+    /// above it, stands for no command that began beside it.
     fn running(
         home: &Home,
         conversations: &HashSet<SessionId>,
         claude: Pid,
+        wait: &Own,
     ) -> Result<Vec<InBackground>, Refusal> {
         let mut kept = Vec::new();
         let mut waits = Vec::new();
@@ -387,7 +388,7 @@ impl LongRuns {
                 let behind: Behind =
                     serde_json::from_slice(&text).map_err(Refusal::of)?;
                 match behind.is_message_wait() {
-                    true => waits.push(behind.evaluated()),
+                    true => waits.push(behind),
                     false => kept.push(behind),
                 }
             }
@@ -395,11 +396,14 @@ impl LongRuns {
         if kept.is_empty() {
             return Ok(Vec::new());
         }
-        let every = Proc::every().into_iter();
+        let wait = wait.running().map_err(Refusal::of)?;
+        let above = wait.map(Pid::ancestors).unwrap_or_default();
+        // The recorded wait may be a part of a command that does more, whose process counts.
         let is_wait = |process: &Proc| {
-            let mut words = process.argv.iter();
-            words.any(|word| waits.iter().any(|wait| word.contains(wait)))
+            above.iter().any(|one| one.pid == process.pid)
+                && waits.iter().any(|wait| wait.is_run_by(process))
         };
+        let every = Proc::every().into_iter();
         let below: Vec<Proc> = every
             .filter(|process| process.ppid == claude && !is_wait(process))
             .collect();

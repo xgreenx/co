@@ -589,7 +589,7 @@ impl Seats {
     }
 
     /// What gives the seats.
-    fn takes(&self) -> SeatTakes {
+    pub(crate) fn takes(&self) -> SeatTakes {
         SeatTakes {
             board: self.duty.board.clone(),
             sends: WatcherSends {
@@ -738,7 +738,12 @@ impl Seats {
     }
 
     /// What the author is answered who sends `to` the words `text` as `kind`.
-    fn sends(&self, to: &str, text: &str, kind: Kind) -> Result<SentTo, Refusal> {
+    pub(crate) fn sends(
+        &self,
+        to: &str,
+        text: &str,
+        kind: Kind,
+    ) -> Result<SentTo, Refusal> {
         let sends = &self.desk.duties.sends;
         let called = CalledSends {
             sending: Sending {
@@ -764,7 +769,7 @@ impl Seats {
 }
 
 /// An ask that words answer.
-fn asks() -> Kind {
+pub(crate) fn asks() -> Kind {
     Kind::Ask(AnsweredBy::Words)
 }
 
@@ -3122,7 +3127,11 @@ fn whoever_takes_a_review_has_its_ask_a_lead_too() {
         let action = taken.action.expect("an action");
         assert_eq!(action.role.as_str(), role);
         let session = Some(member.to_owned());
-        let runners = seats.desk.staff.runs(Some(&[Sits { action, session }]));
+        let runners = seats.desk.staff.runs(Some(&[Sits {
+            action,
+            session,
+            ahead: false,
+        }]));
         seats.desk.knows(runners.expect("who runs what"));
         assert_eq!(seats.open(member), 1, "{role}");
     }

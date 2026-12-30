@@ -52,6 +52,7 @@ mod hook_notes;
 mod idlelints;
 mod init;
 mod knowledge;
+mod last_act;
 mod ledger;
 mod lines;
 mod lints;

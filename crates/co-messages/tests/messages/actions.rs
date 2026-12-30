@@ -905,3 +905,30 @@ fn an_ask_at_a_piece_is_neither_handed_on_nor_parked() {
     }
     assert_eq!(desk.queue(ME), [item]);
 }
+
+/// Breaks: call a reader that is on its way to a review by name; or not find that call at the review, and call the next one.
+#[test]
+fn a_call_for_a_review_lies_there_while_its_reader_is_on_the_way() {
+    let desk = desk();
+    let review = action_of(REVIEW);
+    let mut runners = Runners::default();
+    runners.has(review.clone(), ME);
+    runners.comes(&review, ME);
+    let file = PathBuf::from("staff/events.jsonl");
+    desk.room.run(runners, Some(LogEnd { file, end: 0 }));
+    let pr: PullRequestRef = LINK.parse().expect("a request");
+    let acts = [AskedAct::Verdict(pr.into())];
+    let text = format!("{LINK} waits for your review.");
+    let sent = desk.sends().ask(ME, &text, &acts, Wake::Now);
+    let sent = desk.room.logged(sent.expect("a call"));
+    assert_eq!(sent.to, [REVIEW]);
+    assert_eq!(desk.unread(ME), [], "it is not there yet");
+    let called = |who: &str| {
+        desk.room.read(|mailroom| {
+            let ask = mailroom.called(who, Some(&review), &[&text]);
+            ask.map(|sent| sent.id)
+        })
+    };
+    assert_eq!(called(ME), Some(sent.id));
+    assert_eq!(called(OTHER), None);
+}

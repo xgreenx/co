@@ -217,6 +217,20 @@ pub(crate) struct Said {
     /// `1=once <why it was a single case>`.
     #[arg(long = "met", value_name = "number=note|fault what|once why")]
     pub met: Vec<MetAnswer>,
+    /// End your turn with this call once the verdict is recorded: write nothing after it, and call nothing beside it. The turn
+    /// goes on where something still waits for you. What you wrote before the call is not looked through for questions to the
+    /// owner.
+    #[arg(long)]
+    pub last: bool,
+}
+
+/// What a verdict leaves to its giver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leaves {
+    /// It is recorded, and its giver has nothing more to say.
+    Nothing,
+    /// What was printed asks for more.
+    More,
 }
 
 impl Command for VerdictArgs {
@@ -254,7 +268,10 @@ impl Command for VerdictArgs {
         let store = ctx.company.store(&checked)?;
         match self.judged(&ctx.company, store)? {
             Judged::Form(form) => ctx.run(*form),
-            given @ Judged::Given(_) => given.on_github(ctx, &checked),
+            given @ Judged::Given(_) => {
+                given.on_github(ctx, &checked)?;
+                Ok(ExitCode::SUCCESS)
+            }
         }
     }
 }
@@ -273,16 +290,28 @@ impl Judged {
         self,
         ctx: &mut Context<'_>,
         checked: &Checked<C>,
-    ) -> Result<ExitCode, Refusal> {
+    ) -> Result<Leaves, Refusal> {
         let place = &ctx.company;
+        let is_last = self.is_last();
         let github = place.github()?.with_reserve();
         let reads = VerdictReads {
             github: &github,
             carry: Box::new(place.carry()?.map(Lent::lenient)),
             source: Source::github(place.build().fetches_as()),
         };
-        self.record(place, place.store(checked)?, reads, &mut *ctx.out)?;
-        Ok(ExitCode::SUCCESS)
+        let leaves = self.record(place, place.store(checked)?, reads, &mut *ctx.out)?;
+        if is_last && leaves == Leaves::Nothing {
+            place.note_last_act();
+        }
+        Ok(leaves)
+    }
+
+    /// Whether its giver's turn ends with it.
+    fn is_last(&self) -> bool {
+        match self {
+            Judged::Given(given) => given.said.last,
+            Judged::Form(form) => form.said.last,
+        }
     }
 
     /// Records the verdict through `store` as `place`'s session, and prints then what the member's earlier reviews missed,
@@ -293,16 +322,21 @@ impl Judged {
         store: &Store,
         reads: VerdictReads<'_, impl GitHub>,
         out: &mut dyn Write,
-    ) -> Result<(), Refusal> {
-        match self {
+    ) -> Result<Leaves, Refusal> {
+        let leaves = match self {
             Judged::Given(given) => given.write(place, store, reads, out)?,
             Judged::Form(form) => form.record(place, store, reads, out)?,
-        }
+        };
         // The verdict is recorded: a question that can't be read holds nothing up.
-        if let Ok(overlooked) = place.acting(store)?.overlooked() {
-            out.print(overlooked)?;
-        }
-        Ok(())
+        let Ok(overlooked) = place.acting(store)?.overlooked() else {
+            return Ok(leaves);
+        };
+        let asked = overlooked.to_string();
+        out.print(&asked)?;
+        Ok(match asked.is_empty() {
+            true => leaves,
+            false => Leaves::More,
+        })
     }
 }
 
@@ -703,7 +737,7 @@ impl Given {
         store: &Store,
         reads: VerdictReads<'_, impl GitHub>,
         out: &mut dyn Write,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Leaves, Refusal> {
         let VerdictReads {
             github,
             carry,
@@ -743,7 +777,8 @@ impl Given {
             && self.said.checks.0.is_empty()
             && let Some(asked) = self.before(place, store, (github, &source), pr)?
         {
-            return out.print(asked);
+            out.print(asked)?;
+            return Ok(Leaves::More);
         }
         let mut words = Vec::new();
         for id in typed.iter().flat_map(Findings::words) {
@@ -930,13 +965,15 @@ impl Given {
         }
         out.print(Recorded(&task, recorded.body))?;
         out.print(&weighed.said)?;
+        let mut leaves = Leaves::Nothing;
         if let Some(word) = unsaid {
+            leaves = Leaves::More;
             out.print(format_args!(
                 "This approve says no word on the owner's decision, so the request still waits for yours: {word}\n"
             ))?;
         }
         let Some(change) = &change else {
-            return Ok(());
+            return Ok(leaves);
         };
         // Whoever is no standing member has no forms.
         if let Some(pr) = pr
@@ -955,7 +992,7 @@ impl Given {
             }
         }
         if !task.is_held_change(&self.subject) {
-            return Ok(());
+            return Ok(leaves);
         }
         let roster = Roster::of(store)?;
         let gone = roster.gone(&place.build().limits().map_err(Refusal::of)?);
@@ -975,6 +1012,7 @@ impl Given {
             && let Some((pr, head)) = pr.zip(head)
             && let Some(asked) = co.decision_to_name(&task, (pr, member), &head.files)
         {
+            leaves = Leaves::More;
             out.print(format_args!("{asked}\n"))?;
         }
         let mut post = Post { place, out };
@@ -1009,7 +1047,7 @@ impl Given {
         }
         let round = written.round(co.carry.as_mut(), &mut post);
         Post::landed(round, format!("telling whose move {change} is"));
-        Ok(())
+        Ok(leaves)
     }
 }
 

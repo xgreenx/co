@@ -291,6 +291,15 @@ pub struct SeatMove {
     pub at: At,
 }
 
+/// A seat whose reader's chat has yet to go to the conversation of the review.
+struct Ahead {
+    /// What the seat says that the reader does.
+    act: Act,
+    /// The reader's session.
+    reader: String,
+    goes: SeatMove,
+}
+
 /// How a reader has a seat.
 #[derive(Clone, Copy, Debug)]
 struct HasSeat {
@@ -481,8 +490,20 @@ impl CallBoard {
         set: &SettingsSet,
         roster: &Roster,
     ) -> Result<BTreeMap<String, SeatMove>, Refusal> {
-        let chats = Exchanges::chats(set, roster).map_err(Refusal::of)?;
         let mut moves: BTreeMap<String, SeatMove> = BTreeMap::new();
+        for Ahead { reader, goes, .. } in self.ahead(set, roster)? {
+            let last = moves.get(&reader).map(|last| last.at);
+            if last.is_none_or(|last| last < goes.at) {
+                moves.insert(reader, goes);
+            }
+        }
+        Ok(moves)
+    }
+
+    /// Each of them: a reader may have several.
+    fn ahead(&self, set: &SettingsSet, roster: &Roster) -> Result<Vec<Ahead>, Refusal> {
+        let chats = Exchanges::chats(set, roster).map_err(Refusal::of)?;
+        let mut moves = Vec::new();
         for (change, followed) in self.taken().unwrap_or_default() {
             for seat in &followed.seats {
                 let member = seat.to.as_ref().filter(|to| chats.contains(*to));
@@ -492,7 +513,7 @@ impl CallBoard {
                 };
                 let action = Action {
                     role: CompanyRoles::position_of(&member.role).into(),
-                    act,
+                    act: act.clone(),
                 };
                 let has = HasSeat {
                     wrote: seat.wrote.contains(&member.session),
@@ -501,15 +522,15 @@ impl CallBoard {
                 let names = followed.names(&change);
                 let (action, moves_there) =
                     has.place(roster, &member.session, (&names, action));
-                let last = moves.get(&member.session).map(|last| last.at);
-                if moves_there && last.is_none_or(|last| last < has.took) {
-                    let one = SeatMove {
+                if moves_there {
+                    let goes = SeatMove {
                         change: change.clone(),
                         action,
                         apart: has.wrote,
                         at: has.took,
                     };
-                    moves.insert(member.session.clone(), one);
+                    let reader = member.session.clone();
+                    moves.push(Ahead { act, reader, goes });
                 }
             }
         }
@@ -1003,17 +1024,25 @@ impl Handler for ServedTakes {
 impl Sitting for SeatTakes {
     fn sits(&self) -> Option<Vec<Sits>> {
         let seats = self.board.open()?;
+        let ahead = self.ahead().unwrap_or_else(|error| {
+            tracing::warn!(%error, "which reviews go on in another conversation is not known");
+            BTreeSet::new()
+        });
         let sits = seats
             .into_iter()
             .flat_map(|seat| match (seat.act, seat.to) {
                 (None, _) => Vec::new(),
-                (act, Some(member)) => {
-                    let action = self.action(&member, act);
-                    let session = Some(member);
-                    action
-                        .map(|action| Sits { action, session })
-                        .into_iter()
-                        .collect()
+                (Some(act), Some(member)) => {
+                    let action = self.action(&member, Some(act.clone()));
+                    let one = (act, member);
+                    let ahead = ahead.contains(&one);
+                    let session = Some(one.1);
+                    let sits = action.map(|action| Sits {
+                        action,
+                        session,
+                        ahead,
+                    });
+                    sits.into_iter().collect()
                 }
                 (Some(act), None) => {
                     let roles = seat.group.iter().map(|role| Sits {
@@ -1022,6 +1051,7 @@ impl Sitting for SeatTakes {
                             act: act.clone(),
                         },
                         session: None,
+                        ahead: false,
                     });
                     roles.collect()
                 }
@@ -1031,6 +1061,13 @@ impl Sitting for SeatTakes {
 }
 
 impl SeatTakes {
+    /// The reviews that a chat has yet to go on with in the conversation of each, with the session of the reader.
+    fn ahead(&self) -> Result<BTreeSet<(Act, String)>, Refusal> {
+        let roster = self.staff.members()?.roster;
+        let ahead = self.board.ahead(&self.sends.settings.now(), &roster)?;
+        Ok(ahead.into_iter().map(|one| (one.act, one.reader)).collect())
+    }
+
     /// `act` as `member` does it, in the position that its verdict counts for.
     fn action(&self, member: &str, act: Option<Act>) -> Option<Action> {
         let reach = self.sends.staff.reach().inspect_err(|error| {

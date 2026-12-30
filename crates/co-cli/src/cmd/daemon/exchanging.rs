@@ -31,6 +31,7 @@ use co_core::{
     SessionRecords,
 };
 use co_messages::{
+    envelope::Received,
     messages::record::MessageId,
     msg::held::Present as _,
 };
@@ -138,7 +139,7 @@ impl ChatProcesses {
         session: &str,
         live: &[SessionRecord],
     ) -> Result<Option<Vec<InBackground>>, Refusal> {
-        LongRuns::of_chat(&self.home, live, &self.hearing.left(session)?)
+        LongRuns::of_chat(&self.home, (session, live), &self.hearing.left(session)?)
     }
 
     /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.
@@ -296,6 +297,10 @@ impl Chats for LiveChats {
     fn read_since(&self, session: &str, at: At) -> Result<Vec<MessageId>, Refusal> {
         self.looks
             .read_beside(Exchange::<LiveChats>::NAME, session, at)
+    }
+
+    fn messages(&self, ids: &[MessageId]) -> Result<Vec<Received>, Refusal> {
+        self.looks.received(ids)
     }
 
     fn runs(&self, session: &str) -> Result<bool, Refusal> {

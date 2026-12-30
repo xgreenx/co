@@ -47,10 +47,14 @@ use co_cli::cmd::{
         Reached,
         ReviewsIn,
     },
-    hook::longrun::{
-        BehindRoute,
-        InBackground,
-        KeepsChat,
+    hook::{
+        lines::Lines,
+        longrun::{
+            BehindRoute,
+            InBackground,
+            KeepsChat,
+        },
+        post::Conversation,
     },
     run::start::QUEUED,
 };
@@ -3950,6 +3954,32 @@ impl Unshown<'_> {
         let told = sent.iter().filter(|outgoing| outgoing.text == in_now);
         told.map(|outgoing| outgoing.address.clone()).collect()
     }
+}
+
+/// Breaks: end the turn with a verdict that was refused, or let it go on after one that was recorded; or end it without the
+/// option.
+#[test]
+fn a_verdict_that_is_recorded_can_end_the_turn() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    let change = case.unshown();
+    let conversation: Conversation = "claude-developer".parse()?;
+    let lines = Lines::of(&Home::at(case.home.path()));
+    let is_last = || lines.take_last(&conversation, Timestamp::UNIX_EPOCH);
+    let at = change.checkout.path();
+    let verdict = |sha: &str, more: &[&str]| {
+        let review = ["--findings", &change.review];
+        let words = ["verdict", &case.task, "C-0001", "--sha", sha];
+        case.co("developer", &[&words, &review[..], more].concat(), &at)
+    };
+    let refused = verdict(&"b".repeat(40), &["--last"]);
+    assert_ne!(refused.code, Some(0), "{}", refused.out);
+    assert!(!is_last()?, "it was refused");
+    let recorded = verdict(&change.head, &["--last"]);
+    assert_eq!(recorded.code, Some(0), "{}{}", recorded.out, recorded.err);
+    assert!(is_last()?, "it is recorded: {}", recorded.out);
+    let recorded = verdict(&change.head, &[]);
+    assert!(!is_last()?, "{}{}", recorded.out, recorded.err);
+    Ok(())
 }
 
 /// Break: tell the author at each approve, complete or not.
