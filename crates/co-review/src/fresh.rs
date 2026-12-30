@@ -638,6 +638,23 @@ impl FreshStart<'_> {
         self.is_exchanged(member) && self.roster.is_stored(&work)
     }
 
+    /// Whether `event` of `task` only says that more is to come in a row whose own conversation is stored: the one in which its
+    /// member says so knows no more of the row by that.
+    fn reopens_stored(&self, task: &Task, event: &Event) -> bool {
+        let Body::LookLater(later) = &event.body else {
+            return false;
+        };
+        let member = self.roster.by_session(&event.session);
+        let (Some(member), Ok(id)) = (member, task.id.parse()) else {
+            return false;
+        };
+        let row = Subtask {
+            task: id,
+            row: later.row.clone(),
+        };
+        self.is_kept(member, &row)
+    }
+
     /// The conversation that `member`, who did what `worked` tells in it, leaves as it takes `row` again, which it has still and
     /// whose own [is stored](FreshStart::is_kept). None where the one that it runs knows the row, or is left for another.
     pub(crate) fn goes_back(
@@ -690,7 +707,10 @@ impl FreshStart<'_> {
         let mut own: BTreeMap<&str, Vec<(&Task, &Event)>> = BTreeMap::new();
         self.told(
             (tasks, one),
-            |task, event| Some((event.session.as_str(), (task, event))),
+            |task, event| {
+                let knows = !self.reopens_stored(task, event);
+                knows.then_some((event.session.as_str(), (task, event)))
+            },
             |session, told| own.entry(session).or_default().push(told),
         );
         let mut since = self.since();

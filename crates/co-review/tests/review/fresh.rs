@@ -1,7 +1,10 @@
 //! When a member goes on in the conversation that it has, and when it begins an empty one.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     time::Duration,
 };
@@ -14,6 +17,7 @@ use co_core::{
     Finished,
     ForWhom,
     Left,
+    LookLater,
     MANAGER,
     PrRow,
     PrSettled,
@@ -495,6 +499,49 @@ fn a_row_taken_again_goes_on_in_the_conversation_that_knows_it() -> Outcome {
     desk.gives("dev-row", &["A", "B"])?;
     assert!(!desk.begins_anew("A")?);
     assert_eq!(desk.over()?, [""; 0]);
+    Ok(())
+}
+
+/// Dev-row says from a conversation of row C that more is to come in row A, and goes on with that. Breaks: take the word for work
+/// on A, and nobody goes back to the stored conversation that knows it; or pass over the word where none is stored, and the
+/// next conversation begins with nothing.
+#[test]
+fn a_row_reopened_from_another_conversation_goes_on_in_its_own() -> Outcome {
+    let set = "for = \"all\"\nbegins = \"exchange-begins.jsonl\"\n";
+    let (free, taken) = ("free (developer)", "dev-row (took; was free (developer))");
+    for (owner, stored) in [(free, true), (free, false), (taken, true)] {
+        let build = tempfile::tempdir()?;
+        let desk = desk(ForWhom::Every(Every::All))?;
+        let desk = desk.with_settings(build.path(), "exchange.toml", set)?;
+        desk.plan(&[("A", owner, "any", "open"), ("C", taken, "any", "done")])?;
+        if owner == taken {
+            desk.write_as("dev-row", takes("A"))?;
+        }
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        if stored {
+            desk.gives("dev-row", &["A"])?;
+        }
+        desk.begins("dev-row", "c-2", HEARD, true)?;
+        let desk = desk.later();
+        desk.gives("dev-row", &["C"])?;
+        let later = LookLater {
+            row: "A".to_owned(),
+            requests: BTreeSet::new().into(),
+            comes: "The second half.".to_owned(),
+        };
+        desk.write_as("dev-row", later)?;
+        let anew = match owner == free {
+            true => desk.begins_anew("A")?,
+            false => {
+                let took = desk.co("dev-row").has_taken(desk.id(), "A")?;
+                took.ok_or("it is taken")?.anew
+            }
+        };
+        assert_eq!(anew, stored, "{owner}, stored: {stored}");
+        let took = [format!("took row `A` of {}", desk.task)];
+        let took = if stored { &took[..] } else { &[] };
+        assert_eq!(desk.over()?, took, "{owner}, stored: {stored}");
+    }
     Ok(())
 }
 
