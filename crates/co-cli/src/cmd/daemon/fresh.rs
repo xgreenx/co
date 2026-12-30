@@ -180,20 +180,14 @@ impl Freshness {
         let store = self.store.reading();
         let roster = store.roster()?;
         let conversations = self.conversations(&set.build)?;
+        let mut endings = Endings::of(store);
         let actions = match asked {
             Which::Open => return Ok(conversations.open(store, &roster)?),
-            Which::Own => roster.actions_of(session.as_str()).to_vec(),
-            Which::Named(named) => {
-                let typed = named.to_string();
-                let key = named.key(store, &roster)?;
-                vec![key.ok_or_else(|| {
-                    Refusal::new(format!(
-                        "nobody has {typed}, and it is free for no role: type `<role>/work/{typed}`"
-                    ))
-                })?]
+            Which::Own(conversation) => {
+                roster.known_to(session.as_str(), &conversation).to_vec()
             }
+            Which::Named(named) => named.all(&mut endings, &roster)?,
         };
-        let mut endings = Endings::of(store);
         let held = actions
             .iter()
             .map(|action| conversations.held(&roster, &mut endings, action));
