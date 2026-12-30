@@ -64,7 +64,7 @@ fn the_cells_of_one_row_change_and_every_other_line_stays() {
 }
 
 /// Breaks: say nothing in the task's log of a row that was over and is open again; or say it of one that was open, or that
-/// ends.
+/// ends, or of one whose id an open row had too.
 #[test]
 fn a_row_opened_by_hand_is_told_in_the_log() {
     for over in ["done", "dropped"] {
@@ -78,6 +78,11 @@ fn a_row_opened_by_hand_is_told_in_the_log() {
         assert_eq!(sets("Fee", "state=open"), None);
         assert_eq!(desk.0.opened_rows(), ["Fee"], "{over}");
     }
+    let desk = TwoRows::new();
+    let twice = [HEAD, &FEE.replace("open", "done"), FEE, PAGE, TAIL].concat();
+    desk.0.plans(&twice);
+    assert_eq!(desk.row("team-lead", "Page", &["--set", "points=1"]), None);
+    assert_eq!(desk.0.opened_rows(), [""; 0], "one id twice");
 }
 
 /// Breaks: write the row at the end; leave its state empty; or take a name the plan has.

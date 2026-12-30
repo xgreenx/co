@@ -17,6 +17,8 @@ bench = false
 [dependencies]
 # base64: the bytes of a file that a session is given, and that go from one program of ours to the other.
 base64.workspace = true
+# co-command: a call of curl, which counts the tokens of a file at the API.
+co-command.workspace = true
 co-core.workspace = true
 co-github.workspace = true
 # co-ledger: the owner's decisions, which a note is held against.
@@ -49,7 +51,6 @@ unicode-normalization.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
-flate2.workspace = true
 tempfile.workspace = true
 
 [lints]

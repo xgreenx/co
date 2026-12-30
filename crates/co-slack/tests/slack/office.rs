@@ -192,6 +192,8 @@ pub struct Office {
     pub full: Mutex<u32>,
     /// The numbers of the files that show a credential.
     pub credentials: Vec<u32>,
+    /// The numbers of the files that cost too much to read.
+    pub heavy: Vec<u32>,
     /// The files that each question came with, as the model got them.
     read: Mutex<Vec<Vec<GivenFile>>>,
     did: Mutex<Vec<Did>>,
@@ -222,6 +224,7 @@ impl Office {
             shut: Mutex::default(),
             full: Mutex::default(),
             credentials: Vec::new(),
+            heavy: Vec::new(),
             read: Mutex::default(),
             did: Mutex::default(),
             looks: Mutex::default(),
@@ -331,6 +334,14 @@ impl Mind for &Office {
             },
             spent: Default::default(),
         })
+    }
+
+    fn weigh(&self, files: &mut [GivenFile], _: &SlackSettings) {
+        for file in files {
+            if self.heavy.contains(&file.number) {
+                file.content = FileContent::Left(LeftOut::Heavy);
+            }
+        }
     }
 
     fn clean(&self, files: &mut [GivenFile], _: &SlackSettings) {

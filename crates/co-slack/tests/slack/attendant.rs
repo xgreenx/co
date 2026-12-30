@@ -332,7 +332,7 @@ fn a_message_forgotten_while_its_answer_is_written_gets_none() {
         assert!(
             attendant
                 .book()
-                .forget(&question.message())
+                .forget(&question.message(), at(2))
                 .expect("forgotten")
         );
         go.send(()).expect("the reply waits");

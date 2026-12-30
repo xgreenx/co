@@ -66,7 +66,7 @@ pub enum ChatStep {
         /// The answer's own message.
         answer: ChatMessage,
     },
-    /// Somebody had it forgotten. It stands alone, so that the message is not heard anew from its chat.
+    /// Somebody had it forgotten, maybe before it was heard. It stands alone, so that the message is not heard anew from its chat.
     Forgotten,
 }
 

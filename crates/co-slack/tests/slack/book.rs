@@ -136,7 +136,7 @@ fn a_forgotten_message_leaves_no_word_and_is_not_heard_anew() {
     let message = heard("1760000000.000100");
     let mut book = folder.book(MAY);
     book.take(&message, at(MAY)).expect("written");
-    assert!(book.forget(&message.message()).expect("written"));
+    assert!(book.forget(&message.message(), at(MAY)).expect("written"));
     drop(book);
 
     let mut book = folder.book("2026-05-20T08:15:00+00:00");
@@ -145,7 +145,11 @@ fn a_forgotten_message_leaves_no_word_and_is_not_heard_anew() {
     let answered =
         book.step(&message.message(), ChatStep::Done { answer: None }, at(MAY));
     assert!(matches!(answered, Err(BookError::Unheard)), "{answered:?}");
-    assert!(!book.forget(&message.message()).expect("nothing to write"));
+    assert!(
+        !book
+            .forget(&message.message(), at(MAY))
+            .expect("nothing to write")
+    );
     let written =
         || fs::read_to_string(folder.path().join("record.jsonl")).expect("the file");
     for gone in ["U0ADA", "Why", "thread"] {
@@ -155,6 +159,18 @@ fn a_forgotten_message_leaves_no_word_and_is_not_heard_anew() {
     drop(book);
     drop(folder.book("2026-06-03T08:15:00+00:00"));
     assert_eq!(written(), "");
+}
+
+/// Break: write nothing of a message that was not heard yet, and it is read and kept once it comes.
+#[test]
+fn a_message_forgotten_before_it_is_heard_is_never_heard() {
+    let folder = TempDir::new().expect("a folder");
+    let message = heard("1760000000.000100");
+    let forgotten = folder.book(MAY).forget(&message.message(), at(MAY));
+    assert!(!forgotten.expect("written"));
+    let mut book = folder.book("2026-05-20T08:15:00+00:00");
+    assert!(!book.take(&message, at(MAY)).expect("read").is_fresh());
+    assert_eq!(book.unfinished().count(), 0);
 }
 
 /// Break: change what is held before the file stands, and the second asking says that nothing was there.
@@ -168,14 +184,14 @@ fn a_deletion_the_disk_refuses_is_refused_each_time() {
     let taken = folder.path().join("record.new");
     fs::create_dir_all(taken.join("in-it")).expect("a folder");
     for _ in 0..2 {
-        let refused = book.forget(&message.message());
+        let refused = book.forget(&message.message(), at(MAY));
         assert!(
             matches!(refused, Err(BookError::Disk { .. })),
             "{refused:?}"
         );
     }
     fs::remove_dir_all(&taken).expect("gone");
-    assert!(book.forget(&message.message()).expect("written"));
+    assert!(book.forget(&message.message(), at(MAY)).expect("written"));
 }
 
 #[test]

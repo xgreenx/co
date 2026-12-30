@@ -153,6 +153,11 @@ impl ApiKey {
         folder.join(API_KEY).replace_with(self.0.as_bytes())
     }
 
+    /// The header that a call of the API carries it in.
+    pub(crate) fn header(&self) -> String {
+        format!("x-api-key: {}", self.0)
+    }
+
     /// The environment of a session this key pays for: [`Bare::bare`] of `caller`, at home in `home`, a folder without a
     /// sign-in, so that a refused key ends the session. It writes nowhere else, and claude leaves out the
     /// calls that no answer needs: telemetry, error reports and the look for a newer version. [`Headless`] leaves these on
@@ -182,6 +187,8 @@ pub enum Payer {
         key: ApiKey,
         /// The sessions' home, which holds no sign-in.
         home: PathBuf,
+        /// The curl that asks the API for what no session is needed for.
+        curl: PathBuf,
     },
     /// Whoever calls, by their own sign-in to Claude.
     Caller,
@@ -199,7 +206,7 @@ impl Payer {
     /// The environment of a session it pays for, out of `caller`'s.
     pub(crate) fn session(&self, caller: &Env) -> Env {
         match self {
-            Payer::Key { key, home } => key.session(caller, home),
+            Payer::Key { key, home, .. } => key.session(caller, home),
             Payer::Caller => caller.bare().signed_in(),
         }
     }
@@ -217,6 +224,23 @@ pub(crate) enum Block<'b> {
     Image { source: Source<'b> },
     Document { source: Source<'b> },
     Text { text: String },
+}
+
+/// A message to a model.
+#[derive(Serialize)]
+pub(crate) struct Said<'b> {
+    role: &'static str,
+    content: &'b [Block<'b>],
+}
+
+impl<'b> Said<'b> {
+    /// That of a user, who gives `blocks`.
+    pub(crate) fn by_user(blocks: &'b [Block<'b>]) -> Said<'b> {
+        Said {
+            role: "user",
+            content: blocks,
+        }
+    }
 }
 
 /// The bytes of a [`Block`].
@@ -253,17 +277,9 @@ impl<'b> Block<'b> {
             r#type: &'static str,
             message: Said<'l>,
         }
-        #[derive(Serialize)]
-        struct Said<'l> {
-            role: &'static str,
-            content: &'l [Block<'l>],
-        }
         let line = Line {
             r#type: "user",
-            message: Said {
-                role: "user",
-                content: blocks,
-            },
+            message: Said::by_user(blocks),
         };
         Ok(serde_json::to_string(&line)? + "\n")
     }
