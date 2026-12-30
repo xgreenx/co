@@ -1,6 +1,24 @@
 //! `co verdict … changes`: what is recorded, and what its writer reads of who hears it.
 
+use std::error::Error;
+
+use co_core::MANAGER;
+use co_fixtures::staff::{
+    NOON,
+    hired,
+    nobody_at_work,
+};
+
 use super::*;
+
+impl Desk {
+    /// The author left the staff, and the team lead and the manager of the task rest.
+    fn is_left_alone(&self) -> Result<(), Box<dyn Error>> {
+        let store = self.case.folder.store();
+        store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(nobody_at_work()))?;
+        Ok(())
+    }
+}
 
 /// Breaks: print no `thread:` line, and the writer cannot name the thread it wrote; print no word of when the developer
 /// hears, or ask the writer to wake it, and the same findings reach it twice; or send them before the round is over.
@@ -78,6 +96,37 @@ fn the_authors_own_changes_message_nobody() {
         "{out}"
     );
     assert_eq!(desk.sent.waiting(), 0);
+}
+
+/// Break: name nobody, and the reviewer does not learn who hears.
+#[test]
+fn the_managers_hear_of_a_changes_while_nobody_of_the_task_is_at_work()
+-> Result<(), Box<dyn Error>> {
+    let desk = Desk::new();
+    desk.is_left_alone()?;
+    let out = desk.judge("peer", &["changes", "--note", "a race"]);
+    let hears = format!("\n{MANAGER} hears of your changes by itself: once every seat");
+    assert!(out.contains(&hears), "{out}");
+    Ok(())
+}
+
+/// Break: print nothing, and the reviewer does not learn that nobody heard.
+#[test]
+fn a_changes_beside_the_seats_names_the_managers_to_write_to_while_nobody_of_the_task_is_at_work()
+-> Result<(), Box<dyn Error>> {
+    let desk = Desk::new();
+    desk.is_left_alone()?;
+    // The shipped limits keep this member from every review seat.
+    let store = desk.case.folder.store();
+    let peer = hired(NOON, "local_peer", "dev-7", "developer");
+    store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![peer.clone()]))?;
+    let out = desk.judge("peer", &["changes", "--note", "a race"]);
+    let untold = format!(
+        "\n{MANAGER} was not told of your changes: write to it with `co msg send {MANAGER} --ask --body-file -`\n"
+    );
+    assert!(out.contains(&untold), "{out}");
+    assert_eq!(desk.sent.waiting(), 0);
+    Ok(())
 }
 
 /// Break: read no settle of the PR, and the reviewer reads that the developer of a merged one hears.

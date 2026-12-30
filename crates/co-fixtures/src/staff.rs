@@ -44,6 +44,21 @@ pub fn fired(at: &str, name: &str) -> String {
     .written()
 }
 
+/// The staff of [`crate::tasks::TaskFolder::staffed`]'s task with nobody left at work who may lead it: its developer left,
+/// and its team lead and its manager rest.
+pub fn nobody_at_work() -> Vec<String> {
+    let mut staff = vec![
+        hired(NOON, "local_developer", "dry-developer", "developer"),
+        fired(NOON, "dry-developer"),
+    ];
+    for role in ["team-lead", "manager"] {
+        let name = format!("dry-{role}");
+        staff.push(hired(NOON, &format!("local_{role}"), &name, role));
+        staff.push(Change::Rest(rest(&name, NOON)).written());
+    }
+    staff
+}
+
 /// The owner's stop of all work at `at`, which its prompt `entry` says in `words`.
 pub fn held(at: &str, entry: &str, words: &str) -> String {
     Change::Held {

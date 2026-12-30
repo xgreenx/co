@@ -45,6 +45,7 @@ use co_cli::cmd::{
     company::{
         MergeArgs,
         Reached,
+        ReviewsIn,
     },
     run::start::QUEUED,
 };
@@ -96,6 +97,7 @@ use co_fixtures::{
         NOON,
         fired,
         hired,
+        nobody_at_work,
         rest,
     },
     store::{
@@ -193,6 +195,7 @@ use co_store::{
         Change,
         FOLDER,
         Holds,
+        Roster,
     },
     spec::FeatureName,
     store::{
@@ -3947,19 +3950,54 @@ fn the_managers_hear_of_the_last_review_while_nobody_of_the_task_is_at_work()
     let change = case.unshown();
     change.heard_after("developer");
     change.heard_after("team-lead");
-    let mut staff = vec![
-        hired(NOON, "local_developer", "dry-developer", "developer"),
-        fired(NOON, "dry-developer"),
-    ];
-    for role in ["team-lead", "manager"] {
-        let name = format!("dry-{role}");
-        staff.push(hired(NOON, &format!("local_{role}"), &name, role));
-        staff.push(Change::Rest(rest(&name, NOON)).line()?);
-    }
-    case.folder
-        .store()
-        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(staff.clone()))?;
+    case.folder.store().log(
+        FOLDER,
+        "staff",
+        |_| Ok::<_, StoreError>(nobody_at_work()),
+    )?;
     assert_eq!(change.heard_after("peer"), [MANAGER]);
+    Ok(())
+}
+
+/// Breaks: tell a manager outside the task of the command alone, which refuses them; or name one who left the staff.
+#[test]
+fn a_manager_outside_the_task_reads_who_merges_its_change() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    let id = &case.task;
+    let store = case.folder.store();
+    let staff = [
+        hired(NOON, "local_manager", "dry-manager", "manager"),
+        fired(NOON, "dry-manager"),
+        hired(NOON, "local_team-lead", "dry-team-lead", "team-lead"),
+        Change::Rest(rest("dry-team-lead", NOON)).line()?,
+    ];
+    store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(staff.to_vec()))?;
+    let (task, roster) = (store.load(id)?, Roster::of(&store)?);
+    let gone = roster.gone(&Build::compiled().limits()?);
+    let change = "C-0001".parse()?;
+    let told = |to| {
+        let told = ReviewsIn {
+            task: &task,
+            change: &change,
+            to,
+            merges_here: true,
+            roster: &roster,
+            gone: &gone,
+        };
+        told.to_string()
+    };
+    let merges =
+        format!("{id}: every review of C-0001 is in. `co change merge C-0001` merges it");
+    assert_eq!(told("local_developer"), format!("{merges}."));
+    assert_eq!(
+        told(MANAGER),
+        format!(
+            "{merges}, for a member of {id} alone, and nobody who leads {id} is at work. `co staff rest dry-team-lead --end` \
+             brings dry-team-lead back: then ask dry-team-lead to merge it. A manager joins {id} by taking a row that is \
+             free for one: `co take {id} <row>`."
+        )
+    );
     Ok(())
 }
 
