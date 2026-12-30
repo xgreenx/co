@@ -1,6 +1,6 @@
 //! The act that a member ends its turn with. A command called with `--last` notes for its conversation that it went through
 //! whole, and `co hook post` takes the note with the call's result: the turn ends there, without closing words, where
-//! `co hook stop` would let it end.
+//! `co hook stop` would let it end. A take whose piece goes on in another conversation notes the same without the option.
 
 use co_store::roster::Session;
 
@@ -14,6 +14,8 @@ use crate::{
 
 /// The option that says that a call is the turn's last.
 const OPTION: &str = "--last";
+/// The word of each command that can move a chat: `co take` and `co pr take`.
+const TAKE: &str = "take";
 
 impl Company<'_> {
     /// Notes that the last act of the calling conversation's turn went through. Outside of a conversation no hook takes a note;
@@ -35,5 +37,10 @@ impl ToolCall {
     /// conversation's note.
     pub(crate) fn is_last(&self) -> bool {
         self.tool_input.typed().any(|word| word == OPTION)
+    }
+
+    /// Whether its command line can leave that note: one that calls itself the last act, or a take.
+    pub(crate) fn may_be_last(&self) -> bool {
+        self.is_last() || self.tool_input.typed().any(|word| word == TAKE)
     }
 }
