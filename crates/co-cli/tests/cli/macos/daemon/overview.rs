@@ -74,6 +74,7 @@ fn the_overview_tells_each_part_once() -> Result<(), Box<dyn Error>> {
         r#"{{"{OVEN}":{{"text":"a check failed","mover":{{"author":"mend"}},"at":"2026-01-02T03:04:05+00:00"}}}}"#
     );
     fs::write(state.join("merge-looks.json"), judged)?;
+    lab.opens("The tray", "")?;
     let serving = lab.serving_by_home();
     let ask = lab.home.path().join("ask.md");
     fs::write(&ask, "which tray?\n")?;

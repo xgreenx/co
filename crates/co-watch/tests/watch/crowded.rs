@@ -391,6 +391,18 @@ impl Crowding {
         }
     }
 
+    /// Notes that the request `n` is for `row`.
+    fn is_for(&self, n: u64, row: &str) {
+        let joined = PrJoined {
+            url: open(n, "").pr.into(),
+            rows: vec![row.to_owned()],
+        };
+        let tasks = &self.desk.tasks;
+        tasks
+            .append(TASK, &session(LEAD), joined.into(), None)
+            .expect("the row");
+    }
+
     /// The GitHub that shows `requests`.
     fn github(requests: Vec<OpenPull>) -> FakeGitHub {
         let mut github = FakeGitHub::default();
@@ -3251,16 +3263,8 @@ fn two_drafts_whose_rows_have_an_order_stay_apart() {
         ..open(n, file)
     };
     let drafts = [draft(20, "c.rs"), draft(21, "d.rs")];
-    for (one, row) in drafts.iter().zip(["Oven", "Door"]) {
-        let joined = PrJoined {
-            url: one.pr.clone().into(),
-            rows: vec![row.to_owned()],
-        };
-        let tasks = &crowding.desk.tasks;
-        tasks
-            .append(TASK, &session(LEAD), joined.into(), None)
-            .expect("the rows");
-    }
+    crowding.is_for(20, "Oven");
+    crowding.is_for(21, "Door");
     let [oven, door] = drafts;
     crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), oven, door]);
     for branch in ["change-20", "change-21"] {
@@ -4106,8 +4110,9 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
     );
     assert_eq!(why, Some(says));
     let others = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    others.is_for(5, "Oven");
     let why = others.judge.refused(None, &["a.rs"], "");
-    let first = "ask dry-team-lead first, by `co msg send dry-team-lead --ask --body-file -`: a yes, or why not, comes within \
+    let first = "ask dry-team-lead first, by `co msg send T-0001/Oven --ask --body-file -`: a yes, or why not, comes within \
                  minutes. Then `co pr join";
     assert!(
         why.as_ref().is_some_and(|why| why.contains(first)),
@@ -4152,6 +4157,9 @@ fn each_open_request_says_what_it_needs() {
     ];
     let link = |n: u64| open(n, "").pr.to_string();
     let mut crowding = Crowding::new(requests.clone());
+    for n in [3, 4, 5] {
+        crowding.is_for(n, "Oven");
+    }
     let mut github = Crowding::github(requests);
     for (n, state) in [
         (3, RollupState::Success),
@@ -4188,8 +4196,7 @@ fn each_open_request_says_what_it_needs() {
     crowding.judge = Judge::over(&crowding.desk, crowding.github.clone(), board);
     crowding.looks();
 
-    let offer =
-        "`co msg send dry-team-lead --ask --body-file -`, and push it on the yes.";
+    let offer = "`co msg send T-0001/Oven --ask --body-file -`, and push it on the yes.";
     let into = "It takes your change in, and changes";
     let one = |n: u64, says: &str| format!("{}, dry-team-lead's, {says}", link(n));
     assert_eq!(

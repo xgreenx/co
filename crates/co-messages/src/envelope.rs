@@ -311,7 +311,7 @@ impl Received {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Outgoing {
-    /// A name, a role, a session or an action.
+    /// An action, or a team lead or the manager by name, role or session.
     pub address: String,
     /// What it says.
     pub text: String,

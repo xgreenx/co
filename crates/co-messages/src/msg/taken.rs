@@ -210,7 +210,7 @@ impl WatcherSends {
                     (_, true) => (
                         &sent.sender,
                         format!(
-                            "nobody answered {id} there. Do you still need it? Then ask a member by name."
+                            "nobody answered {id} there. Do you still need it? Then ask the team lead of its task."
                         ),
                     ),
                     (Some(asker), false) => (
@@ -222,7 +222,7 @@ impl WatcherSends {
                     (None, false) => (
                         &sent.sender,
                         format!(
-                            "nobody read {id} there. Does it still count? Then send it to a member by name."
+                            "nobody read {id} there. Does it still count? Then send it to the team lead of its task."
                         ),
                     ),
                 };

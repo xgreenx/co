@@ -1066,6 +1066,7 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
         return Asker { home, socket }.sends(text);
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let daemon = lab.daemon();
     let log = daemon.folder().join("events.jsonl");
 
@@ -1245,6 +1246,7 @@ fn a_file_told_to_the_owner_is_the_daemon_s_and_nothing_stays_of_the_member_s()
 #[test]
 fn a_daemon_started_with_few_open_files_allowed_raises_its_limit() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let _serving = Serving::spawn(
         Command::new("/bin/sh")
             .args([
@@ -1328,6 +1330,7 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
             .serve_here();
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let id = StoreId::of(lab.store.root()).unwrap_or_else(|e| panic!("{e}"));
     let user = Home::of_user().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
@@ -1351,6 +1354,7 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
 #[test]
 fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Error>> {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let line = |id: &str, text: &str| -> Result<String, Box<dyn Error>> {
         let said = Said {
             id: id.parse()?,
@@ -1409,6 +1413,7 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
         return Asker { home, socket }.delivers(&step);
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let step = |session: &str, step: &str| {
         lab.asker(session, DELIVERS)
             .env(DELIVER, step)
@@ -1449,6 +1454,7 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
 #[test]
 fn a_message_printed_to_the_errors_alone_stays_unread() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let sent = lab.send("the oven is cold");
     let errors = lab.home.path().join("errors.txt");
@@ -1477,6 +1483,7 @@ fn a_forward_step_runs_only_once_its_caller_read_its_messages() {
         return Asker { home, socket }.runs(tasks, args);
     }
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let co = |args: &[&str]| lab.run(args);
     let forward = ["remind", "done", "R-9999"];
@@ -1567,6 +1574,7 @@ struct AddedContext {
 #[test]
 fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     let lab = Lab::open();
+    lab.opens("The oven", "").unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
     let hook = |stdin: &str| lab.run_fed(stdin, &["hook", "stop"]);
@@ -1730,6 +1738,7 @@ fn the_stop_hook_counts_a_normal_turn_end_for_the_ringer() {
 #[test]
 fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_parked() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
     let body = lab.home.path().join("body.md");
@@ -1898,6 +1907,7 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
 #[test]
 fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let hook = |stdin: &str| lab.run_fed(stdin, &["hook", "post"]);
     let silent = |stdin: &str| {
@@ -2017,6 +2027,7 @@ fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted()
 #[test]
 fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let hook = |stdin: &str, args: &[&str]| {
         let ran = lab.run_fed(stdin, args);
@@ -2113,6 +2124,7 @@ fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next
     )
     .unwrap_or_else(|e| panic!("{e}"));
     fs::write(&rules, "- No `unwrap`.\n".repeat(400)).unwrap_or_else(|e| panic!("{e}"));
+    lab.opens("The oven", "").unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     let start = r#"{"session_id": "5f1c-a7"}"#;
     let rust = r#"{"session_id": "5f1c-a7", "tool_name": "Read", "tool_input": {"file_path": "/w/a.rs"}}"#;
@@ -2192,6 +2204,7 @@ struct Attachment<'a> {
 #[test]
 fn a_forward_step_runs_once_the_transcript_holds_the_message_a_hook_added() {
     let lab = Lab::open();
+    lab.leads().unwrap_or_else(|e| panic!("{e}"));
     let conversation = "5f1c0a7e-0000-4000-8000-000000000001";
     let project = lab.home.path().join(".claude").join("projects").join("-w");
     fs::create_dir_all(&project).unwrap_or_else(|e| panic!("{e}"));
@@ -2869,6 +2882,17 @@ impl Lab {
             .write(|write| write.add_rows(slice::from_ref(&change), "staff"))?)
     }
 
+    /// Makes dev-2 a team lead, whom a member writes to by name.
+    fn leads(&self) -> Result<(), Box<dyn Error>> {
+        self.staff(Change::Hired {
+            at: "2026-12-17T10:34:00+00:00".parse()?,
+            session: "local_peer".to_owned(),
+            name: "dev-2".to_owned(),
+            role: TEAM_LEAD.to_owned(),
+            harness: "claude".to_owned(),
+        })
+    }
+
     /// The last call of dev-2's conversation read `tokens`, `minutes` ago.
     fn called(&self, tokens: u64, minutes: i64) -> Result<(), Box<dyn Error>> {
         let project = Home::at(self.home.path()).claude_projects().join("project");
@@ -3165,6 +3189,7 @@ fn a_chat_that_is_exchanged_is_not_cleared_at_its_next_piece()
 fn a_member_that_took_its_next_row_begins_an_empty_conversation_and_loses_no_message()
 -> Result<(), Box<dyn Error>> {
     let lab = Lab::installed()?;
+    lab.opens("The tray", "")?;
     let serving = lab.serving_by_home();
     let hook = |input: String, args: &[&str]| {
         let ran = lab.run_fed(&input, args);

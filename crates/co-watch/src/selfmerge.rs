@@ -39,11 +39,14 @@ use co_messages::{
         },
         self_merges::StartedMerge,
     },
-    msg::self_merge::{
-        Complete,
-        MergeEnd,
-        NotStarted,
-        Standing,
+    msg::{
+        acted::AskedAct,
+        self_merge::{
+            Complete,
+            MergeEnd,
+            NotStarted,
+            Standing,
+        },
     },
     send::Sending,
 };
@@ -544,9 +547,10 @@ where
         let stands = |pr: &PullRequestRef| lines.iter().any(|(line, _)| line.pr == *pr);
         self.judged.reads.retain(|pr, _| stands(pr));
         told.retain(|pr, _| stands(pr));
-        let mut left: BTreeMap<String, Vec<(PullRequestRef, String)>> = BTreeMap::new();
+        // By whom it goes to and its request, at which it lies.
+        let mut left: BTreeMap<(String, PullRequestRef), Vec<String>> = BTreeMap::new();
         // What a reviewer has to compare again.
-        let mut again: BTreeMap<String, Vec<(PullRequestRef, String)>> = BTreeMap::new();
+        let mut again: BTreeMap<(String, PullRequestRef), Vec<String>> = BTreeMap::new();
         let is_due = |(line, subject): &(MergeLine, Subject)| {
             let read = self.judged.reads.get(&line.pr);
             read.is_none_or(|read| read.is_due(&line.pr, subject, &named, now))
@@ -593,15 +597,14 @@ where
                 let why = why.trim_end().replace('\n', "\n  ");
                 let said = format!("- {} at {}: {why}", line.pr, line.sha);
                 if let Some(reader) = reader {
-                    let again = again.entry(reader.clone()).or_default();
-                    again.push((line.pr.clone(), said.clone()));
+                    let again = again.entry((reader.clone(), line.pr.clone()));
+                    again.or_default().push(said.clone());
                 }
-                let left = left.entry(line.by.clone()).or_default();
-                left.push((line.pr.clone(), said));
+                let left = left.entry((line.by.clone(), line.pr.clone()));
+                left.or_default().push(said);
             }
         }
-        let tell = |(sender, left): (String, Vec<(PullRequestRef, String)>)| {
-            let (prs, left): (Vec<_>, Vec<_>) = left.into_iter().unzip();
+        let tell = |((sender, pr), left): ((String, PullRequestRef), Vec<String>)| {
             let (to, whose) = match sender.as_str() {
                 // Nobody reads what goes to the daemon.
                 WATCHER => (TEAM_LEAD.to_owned(), "The daemon's"),
@@ -611,12 +614,13 @@ where
                 "{whose} merge line does not merge by itself:\n{}\n{BY_HAND}",
                 left.join("\n")
             );
-            Tell::notice(To::piece(to, prs), text, Wake::Now)
+            Tell::notice(To::piece(to, [pr]), text, Wake::Now)
         };
-        let compare = |(reader, again): (String, Vec<(PullRequestRef, String)>)| {
-            let (prs, again): (Vec<_>, Vec<_>) = again.into_iter().unzip();
+        let compare = |((reader, pr), again): ((String, PullRequestRef), Vec<String>)| {
             let text = format!("{MOVED}\n{}", again.join("\n"));
-            Tell::notice(To::piece(reader, prs), text, Wake::Now)
+            // A verdict answers it, so it never goes to the work of the request's author.
+            let acts = [AskedAct::Verdict(pr.clone().into())];
+            Tell::notice(To::piece(reader, [pr]), text, Wake::Now).answered_by(&acts)
         };
         let compare = again.into_iter().map(compare);
         Ok(left.into_iter().map(tell).chain(compare).collect())

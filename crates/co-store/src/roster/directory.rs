@@ -68,6 +68,8 @@ pub struct Directory {
     pub staff: BTreeMap<String, String>,
     /// The standing members put to rest, each with its rest, as [`Roster::rest_of`] tells of each.
     pub rests: BTreeMap<String, Rest>,
+    /// The standing members, by session, in another vendor's program, whose chat `co` never exchanges.
+    pub launched: BTreeSet<String>,
     /// The sessions that left the staff, as [`Roster::left`] tells of each.
     pub former: BTreeMap<String, Former>,
     /// What the company calls its roles.
@@ -172,6 +174,9 @@ impl Directory {
             directory
                 .staff
                 .insert(member.session.clone(), member.role.clone());
+            if member.is_launched() {
+                directory.launched.insert(member.session.clone());
+            }
             if let Some(rest) = roster.rest_of(&member.name) {
                 directory.rests.insert(member.session.clone(), rest.clone());
             }

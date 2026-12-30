@@ -56,6 +56,8 @@ use crate::duties::Desk;
 
 const TASK: &str = "T-0001";
 const COOK: &str = "local_cook";
+/// A team lead, who gets asks by name.
+const CHEF: &str = "local_chef";
 /// The request of the row.
 const URL: &str = "https://github.com/acme/shop/pull/12";
 
@@ -127,9 +129,14 @@ impl Desk {
 
     /// What a pass at `clock` asked the cook, where one point has 15 minutes and three have 40.
     fn asks(&self, clock: &str) -> Vec<String> {
+        self.asks_of(COOK, clock)
+    }
+
+    /// The same of `member`, and of nobody else.
+    fn asks_of(&self, member: &str, clock: &str) -> Vec<String> {
         let sent = self.sends(clock).into_iter();
         sent.map(|(to, _, text)| {
-            assert_eq!(to, [COOK]);
+            assert_eq!(to, [member]);
             text
         })
         .collect()
@@ -211,11 +218,11 @@ impl Desk {
         id
     }
 
-    /// The cook parks the ask `id` until run 128.
+    /// The chef parks the ask `id` until run 128.
     fn waits_for_a_run(&self, clock: &str, id: MessageId) {
         let parked = Parked {
             id,
-            by: COOK.to_owned(),
+            by: CHEF.to_owned(),
             at: Desk::moment(clock),
             until: "run 128".parse().unwrap(),
             reason: "It weighs the flour.".to_owned(),
@@ -228,16 +235,19 @@ impl Desk {
     }
 }
 
-/// Breaks: ask at each pass; count from when it was sent; ask of one that is parked, or of one whose member left; or count the time before the park's
+/// Breaks: ask at each pass; count from when it was sent; ask of one that is parked, that a
+/// worker has from before or whose member left; or count the time before the park's
 /// end.
 #[test]
 fn an_ask_has_the_time_of_one_point_from_its_read_or_the_end_of_its_park() {
     let desk = Desk::kitchen(&[]);
+    desk.hire(CHEF, "chef", "team-lead");
     let [first, second] = [("10:00", "M-200101"), ("10:04", "M-200102")]
-        .map(|(clock, id)| desk.hands(COOK, clock, id));
+        .map(|(clock, id)| desk.hands(CHEF, clock, id));
     desk.hands("local_gone", "10:00", "M-200103");
+    desk.hands(COOK, "10:00", "M-200104");
     desk.waits_for_a_run("10:05", second);
-    assert_eq!(desk.asks("10:14"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "10:14"), [""; 0]);
     let question = |ask: MessageId, used: &str| {
         format!(
             "The time of these asks is over, 15 min each. What holds them up?\n- {ask} from baker, {used} with you\nAnswer \
@@ -245,26 +255,26 @@ fn an_ask_has_the_time_of_one_point_from_its_read_or_the_end_of_its_park() {
              Work that is larger gets a row of a plan, and the ask an answer that names it."
         )
     };
-    assert_eq!(desk.asks("10:15"), [question(first, "15 min")]);
-    assert_eq!(desk.asks("10:40"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "10:15"), [question(first, "15 min")]);
+    assert_eq!(desk.asks_of(CHEF, "10:40"), [""; 0]);
 
     let over = Needed {
         need: Need::of("run 128"),
         stands: Stands::Done,
     };
     desk.room.meet(&[over], Desk::moment("11:00")).unwrap();
-    assert_eq!(desk.asks("11:14"), [""; 0]);
-    assert_eq!(desk.asks("11:16"), [question(second, "16 min")]);
+    assert_eq!(desk.asks_of(CHEF, "11:14"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "11:16"), [question(second, "16 min")]);
 }
 
 /// Break: ask at the first pass of asks that lay there before it.
 #[test]
 fn the_first_pass_asks_of_no_ask() {
     let desk = Desk::new();
-    desk.hire(COOK, "cook", "developer");
-    desk.hands(COOK, "10:00", "M-200101");
-    assert_eq!(desk.asks("12:00"), [""; 0]);
-    assert_eq!(desk.asks("12:05"), [""; 0]);
+    desk.hire(CHEF, "chef", "team-lead");
+    desk.hands(CHEF, "10:00", "M-200101");
+    assert_eq!(desk.asks_of(CHEF, "12:00"), [""; 0]);
+    assert_eq!(desk.asks_of(CHEF, "12:05"), [""; 0]);
 }
 
 const OVEN: &str =
@@ -530,4 +540,18 @@ fn who_left_a_row_for_another_piece_is_asked_once_it_goes_on_there() {
     let sent = desk.sends("10:21");
     let to: Vec<_> = sent.into_iter().flat_map(|(to, ..)| to).collect();
     assert_eq!(to, [oven], "it lies at the row");
+}
+
+/// Break: name both rows, and the question about a piece of two lies at neither.
+#[test]
+fn the_question_about_rows_taken_together_lies_at_the_first() {
+    let desk = Desk::kitchen(&[OVEN, DOOR]);
+    desk.takes("10:00", "Oven");
+    desk.takes("10:00", "Door");
+    let [oven, door] = ["developer/work/T-0001/Oven", "developer/work/T-0001/Door"];
+    let both = [(oven, COOK), (door, COOK)];
+    desk.works(&both, &both);
+    let sent = desk.sends("10:40").into_iter();
+    let to: Vec<_> = sent.flat_map(|(to, ..)| to).collect();
+    assert_eq!(to, [oven]);
 }

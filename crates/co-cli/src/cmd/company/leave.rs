@@ -48,9 +48,13 @@ use co_store::{
     },
     roster::Roster,
     store::Store,
+    task::Tasks as _,
 };
 
-use super::Post;
+use super::{
+    Post,
+    Rows,
+};
 use crate::{
     Checked,
     Command,
@@ -264,6 +268,7 @@ impl BackArgs {
             None => leaving,
         };
         let (_, row) = co.leave(&id, &row.to_string(), leaving)?;
+        let task = co.store.load(id.as_str())?;
         let next = match row.free_for() {
             Some(_) => "it is offered now".to_owned(),
             None => format!("its owner cell reads '{}' again", row.owner),
@@ -277,11 +282,19 @@ impl BackArgs {
                 row: row.to_owned(),
             });
             let text = format!(
-                "{id} row {row} was given back: {why}\nYou were named to go on with its open request: `co take {id} {row}` \
+                "{id} row {row} was given back: {why}\n{member} is named to go on with its open request: `co take {id} {row}` \
                  makes the row and that request yours."
             );
             Post::landed(
-                post.tell(&member, text, Kind::Ask(AnsweredBy::Acts(vec![taken]))),
+                post.tell_piece(
+                    &co,
+                    Rows {
+                        task: &task,
+                        rows: &[row.to_owned()],
+                    },
+                    text,
+                    Kind::Ask(AnsweredBy::Acts(vec![taken])),
+                ),
                 format!("the message to {member} that it goes on with {id} row {row}"),
             );
         }

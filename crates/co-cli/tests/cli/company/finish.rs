@@ -1,6 +1,10 @@
 //! `co finish`: a row that ends, what it asks and what it frees.
 
 use super::*;
+use co_store::roster::{
+    Began,
+    Holds,
+};
 use std::io;
 
 /// An output that lets nobody write `log` any more once something is printed.
@@ -19,38 +23,9 @@ impl Write for Shuts {
 
 impl Output for Shuts {}
 
-/// A member whose last row ends is woken with the rows it can take next. Breaks: send it as a notice, and the member
-/// sleeps on; send it to one with a row left, and a member at work is woken.
+/// Breaks: ask its owner by name, in whatever work their chat is at by then; offer them the free rows; or tell nobody.
 #[test]
-fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
-    let case = Case::new();
-    let post = case.daemon();
-    case.hire("dev-ring", "developer");
-    case.plan(
-        "| task | owner | points | state |\n|---|---|---|---|\n| C. ring | free (developer) | 1 | open |\n| A. lock | dev-ring \
-         | 1 | open |\n| B. bell | dev-ring | 1 | open |\n",
-    );
-    post.mail("dev-ring");
-    let list = format!(
-        "Free for you, the one to take first at the top:\n- `co take {} C`: Ring",
-        case.task
-    );
-    let heard = |row: &str| {
-        let ran = case.finished("manager", row);
-        assert_eq!(ran.code, Some(0), "{}", ran.err);
-        let mail = post.mail("dev-ring").into_iter();
-        let ended = mail.filter(|(_, text)| text.contains(" done. Did you learn"));
-        ended
-            .map(|(kind, text)| (kind, text.ends_with(&list)))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(heard("A"), [(Kind::Notice, false)], "B is left");
-    assert_eq!(heard("B"), [(Kind::Offer, true)], "none is left");
-}
-
-/// Break: name the free rows to every member whose last row ends, and one put to rest is woken with work.
-#[test]
-fn a_member_put_to_rest_hears_of_its_ended_row_alone() {
+fn a_row_that_another_ends_is_told_to_the_lead_alone() {
     let case = Case::new();
     let post = case.daemon();
     case.hire("dev-ring", "developer");
@@ -58,24 +33,18 @@ fn a_member_put_to_rest_hears_of_its_ended_row_alone() {
         "| task | owner | points | state |\n|---|---|---|---|\n| C. ring | free (developer) | 1 | open |\n| A. lock | dev-ring \
          | 1 | open |\n",
     );
-    let rests = case.co(
-        "manager",
-        &["staff", "rest", "dev-ring", "--because", "a test"],
-        "",
-    );
-    assert_eq!(rests.code, Some(0), "{}", rests.err);
-    post.mail("dev-ring");
+    post.mail("team-lead");
     let ran = case.finished("manager", "A");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    let mail = post.mail("dev-ring");
-    let ended = mail
-        .iter()
-        .filter(|(_, text)| text.contains(" done. Did you learn"));
+    let mail = post.mail("team-lead");
+    let start = format!("dev-ring's {} row A done.", case.task);
+    let ended = mail.iter().filter(|(_, text)| text.starts_with(&start));
     let ended: Vec<_> = ended.collect();
     let [(Kind::Notice, text)] = ended[..] else {
         panic!("{mail:?}");
     };
     assert!(!text.contains("co take"), "{text}");
+    assert_eq!(post.mail("dev-ring"), []);
 }
 
 /// The conversation of a chat whose member is put to rest.
@@ -121,6 +90,31 @@ impl Drop for Behind {
     }
 }
 
+impl Case {
+    /// The chat of the member `key` runs [`CHAT`], begun for questions on a subject that is called as they are.
+    fn begins(&self, key: &str) {
+        let (at, session) = (At::from(Timestamp::UNIX_EPOCH), format!("local_{key}"));
+        self.staff(Change::Began(Began {
+            at,
+            session: session.clone(),
+            conversation: CHAT.to_owned(),
+            empty: true,
+        }));
+        self.staff(Change::Holds(Holds {
+            at,
+            conversation: CHAT.to_owned(),
+            session,
+            actions: vec![
+                format!("developer/research/{}/{key}", self.task)
+                    .parse()
+                    .expect("an action"),
+            ],
+            begun: true,
+            given: Vec::new(),
+        }));
+    }
+}
+
 /// Breaks: say nothing of what the chat runs; wake a member whose chat runs nothing; ask one at rest, which reads it once the
 /// rest ended; or print a credential that a command holds.
 #[test]
@@ -134,10 +128,14 @@ fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
         let args = ["staff", "rest", key, "--because", "a test"];
         let ran = case.co("manager", &args, "");
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-        (ran.out, post.mail(key))
+        (
+            ran.out,
+            post.mail(&format!("developer/research/{}/{key}", case.task)),
+        )
     };
     let command = "cd /w && sleep 900; make count";
     let running = Behind::of(&case, "dev-ring", command);
+    case.begins("dev-ring");
     let (out, mail) = rests("dev-bell");
     assert!(
         !out.contains("background") && mail.is_empty(),
@@ -206,6 +204,7 @@ fn no_rest_begins_before_the_ask_to_end_its_commands_went_out() {
         case.hire(key, "developer");
     }
     let _running = Behind::of(&case, "dev-ring", "make count");
+    case.begins("dev-ring");
     for args in [
         &["staff", "rest", "dev-ring", "--because", "a test"][..],
         &["staff", "size", "small", "--keep", "dev-bell"],
@@ -217,9 +216,9 @@ fn no_rest_begins_before_the_ask_to_end_its_commands_went_out() {
     }
 }
 
-/// Break: end the messages with the failure, and the member whose row ended hears neither that nor what is free.
+/// Break: end the messages with the failure, and nobody hears that the row ended.
 #[test]
-fn a_record_that_cannot_be_written_keeps_nothing_from_the_member() {
+fn a_record_that_cannot_be_written_keeps_nothing_from_the_lead() {
     let desk = Desk::answering(None);
     let case = &desk.case;
     case.hire("dev-ring", "developer");
@@ -227,7 +226,7 @@ fn a_record_that_cannot_be_written_keeps_nothing_from_the_member() {
         "| task | owner | points | state |\n|---|---|---|---|\n| C. ring | free (developer) | 1 | open |\n| A. lock | dev-ring \
          | 1 | open |\n",
     );
-    desk.sent.mail("dev-ring");
+    desk.sent.mail("team-lead");
     let log = case.folder.root().join(&case.task).join("events.jsonl");
     let args = [&["finish", case.task.as_str(), "A"][..], &LEFT].concat();
     desk.runs_into(&mut Shuts(log), "manager", &args)
@@ -236,15 +235,11 @@ fn a_record_that_cannot_be_written_keeps_nothing_from_the_member() {
         !case.file("events.jsonl").contains(r#""kind":"last-rows""#),
         "the record is not written"
     );
-    let heard = desk.sent.mail("dev-ring");
-    let free = format!("- `co take {} C`: Ring", case.task);
-    let [(Kind::Offer, text)] = heard.as_slice() else {
+    let heard = desk.sent.mail("team-lead");
+    let [(Kind::Notice, text)] = heard.as_slice() else {
         panic!("{heard:?}");
     };
-    assert!(
-        text.contains(" done. Did you learn") && text.ends_with(&free),
-        "{text}"
-    );
+    assert!(text.contains(" row A done."), "{text}");
 }
 
 /// Breaks: leave the learned question to a plan that somebody writes, and a member that ends its row is asked nothing; run
@@ -432,7 +427,7 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
 /// Breaks: drop the ask from `co finish`, and nobody hears that its row is done; send the writer's to its inbox, and it
 /// reads its own write as a message; or tell the lead that a member has no row left.
 #[test]
-fn a_row_the_lead_ends_asks_its_owner_and_prints_the_leads_own() {
+fn a_row_the_lead_ends_is_printed_to_the_lead_and_sent_to_nobody() {
     let case = Case::new();
     let post = case.daemon();
     case.hire("dev-ring", "developer");
@@ -462,12 +457,9 @@ fn a_row_the_lead_ends_asks_its_owner_and_prints_the_leads_own() {
         "{}",
         ran.out
     );
-    let mail = post.mail("dev-ring");
-    let asked = format!("{} row A done. Did you learn", case.task);
-    let asks = mail
-        .iter()
-        .filter(|(kind, text)| *kind == Kind::Notice && text.starts_with(&asked));
-    assert_eq!(asks.count(), 1, "{mail:?}");
+    let others = format!("dev-ring's {} row A done.", case.task);
+    assert!(other.out.contains(&others), "{}", other.out);
+    assert_eq!(post.mail("dev-ring"), []);
     assert_eq!(post.waiting(), 0, "{}", ran.out);
     let said = [other.out, ran.out].concat();
     assert!(!said.contains("dev-ring owns"), "{said}");

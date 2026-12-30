@@ -35,10 +35,7 @@ use co_github::{
         JOINED,
     },
 };
-use co_messages::{
-    envelope::Kind,
-    queue::QueueCheck,
-};
+use co_messages::queue::QueueCheck;
 use co_review::{
     company::Company,
     pr_row::{
@@ -372,7 +369,7 @@ impl Command for JoinArgs {
         );
         if author != co.session.id {
             Post::landed(
-                post.tell(&author, piece.told(&url), Kind::Prompt),
+                post.tell_author(&co, &url, piece.told(&url)),
                 format!("the notice to the author of {url}"),
             );
         }

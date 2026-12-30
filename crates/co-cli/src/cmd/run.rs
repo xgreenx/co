@@ -1490,6 +1490,11 @@ impl AddArgs {
             .roster()?
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
+        let row = self.task.as_ref().zip(self.row.as_deref());
+        let action = store
+            .roster()?
+            .started_from(&owner, row)
+            .map(ToString::to_string);
         // The clone may stand on another branch by now than the one that its push sends.
         let pushed = self.push.as_ref().and_then(|push| push.branch.clone());
         let branch = pushed.or_else(|| files.branch());
@@ -1497,6 +1502,7 @@ impl AddArgs {
             owner,
             task: self.task,
             row: self.row,
+            action,
             repo: files.repo,
             clone: files.clone,
             folder: files.folder,

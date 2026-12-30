@@ -474,7 +474,7 @@ pub struct Sits {
 }
 
 /// The plan of a task as it tells who works on a row.
-trait Holding {
+pub trait Holding {
     /// Who has `row`: who took it, else the first member that it is meant for.
     fn holder<'r>(&self, row: &Row, roster: &'r Roster) -> Option<&'r Member>;
 
