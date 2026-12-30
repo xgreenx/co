@@ -13,6 +13,7 @@ const WRITTEN: &str = r#"
             "first":2,
             "last":5,
             "is_type":false,
+            "is_value":true,
             "test":false,
             "entry":["command","lamp on"],
             "off":true,

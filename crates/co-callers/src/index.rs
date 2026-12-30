@@ -43,7 +43,8 @@ pub const MAKER: &str = env!("CO_CALLERS_CODE");
 pub(crate) const FORM: u32 = 9;
 
 /// Who calls whom at one commit. Whoever renames, removes or adds a field here or in a type that it holds, or gives one
-/// another sense, raises [`FORM`]: else an older file reads as if it held nothing there.
+/// another sense, raises [`FORM`]: else an older file reads as if it held nothing there. [`Item::is_value`] did not: an
+/// older file tells each constant as a function, so whoever reads one stands among the callers until the new file is there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     /// The commit.
