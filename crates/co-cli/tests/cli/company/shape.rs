@@ -7,7 +7,10 @@ use std::{
 };
 
 use co_cli::cmd::{
-    company::LookTurns,
+    company::{
+        LookTurns,
+        Today,
+    },
     daemon::designs::{
         FreshAsks,
         ToldDesigns,
@@ -525,5 +528,39 @@ fn the_daemon_keeps_an_answer_without_its_credential() {
     assert!(
         kept.contains("The answer held a credential") && !kept.contains(&token),
         "{kept}"
+    );
+}
+
+/// Breaks: lay two repositories into one folder; or leave out one that did not fetch without a word, and the architect reads less
+/// than the question says.
+#[test]
+fn several_repositories_lie_apart_and_the_question_names_the_missing_one() {
+    let home = tempfile::tempdir().expect("a folder");
+    let origins = home.path().join("origin");
+    for repo in ["acme/station", "acme/track"] {
+        let origin = origins.join(format!("{repo}.git"));
+        fs::create_dir_all(&origin).expect("a folder");
+        origin.init("main");
+        fs::write(origin.join("about"), repo).expect("written");
+        origin.commit_all("start");
+    }
+    let repos = ["acme/station", "acme/gone", "acme/track"]
+        .map(|repo| repo.parse().expect("a repository"));
+    let today = Today {
+        source: Source {
+            address: format!("file://{}/", origins.display()),
+            protocol: "file",
+            login: FetchLogin::Nobody,
+            checkouts: Default::default(),
+        },
+    };
+    let laid = today.laid(&repos).expect("two of them fetch");
+    for repo in ["acme/station", "acme/track"] {
+        let about = laid.folder.path().join(repo).join("about");
+        assert_eq!(fs::read_to_string(about).expect("its file"), repo);
+    }
+    assert_eq!(
+        laid.told(),
+        "\nThe files of acme/gone are missing: they did not fetch.\n"
     );
 }

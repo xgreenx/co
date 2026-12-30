@@ -219,9 +219,29 @@ impl LookTurns {
 }
 
 /// The newest files of the repositories that a shape in words is for.
-struct Today {
+pub struct Today {
     /// Where they are fetched from.
-    source: Source,
+    pub source: Source,
+}
+
+/// The files of several repositories in one folder.
+pub struct Laid {
+    /// The folder, which goes with this.
+    pub folder: TempDir,
+    /// Those whose files did not fetch, and why.
+    missing: Vec<(Repo, Refusal)>,
+}
+
+impl Laid {
+    /// What the question says of those that did not fetch, a line each.
+    pub fn told(&self) -> String {
+        let missing = self.missing.iter();
+        missing
+            .map(|(repo, _)| {
+                format!("\nThe files of {repo} are missing: they did not fetch.\n")
+            })
+            .collect()
+    }
 }
 
 impl Today {
@@ -240,8 +260,8 @@ impl Today {
     }
 
     /// Lays the files of `repos` into a folder of their own: one repository's at its root, those of several each below its
-    /// full name. With it come those of several that did not fetch, and why; refused where none did.
-    fn laid(self, repos: &[Repo]) -> Result<(TempDir, Vec<(Repo, Refusal)>), Refusal> {
+    /// full name. Refused where none of them fetched.
+    pub fn laid(self, repos: &[Repo]) -> Result<Laid, Refusal> {
         let made =
             |error: io::Error| Refusal::new(format!("no folder for the files: {error}"));
         let folder = tempfile::tempdir().map_err(made)?;
@@ -281,7 +301,7 @@ impl Today {
             true => Err(missing
                 .pop()
                 .map_or_else(|| Refusal::new("no repository to read"), |(_, why)| why)),
-            false => Ok((folder, missing)),
+            false => Ok(Laid { folder, missing }),
         }
     }
 }
@@ -460,14 +480,12 @@ impl Command for ShapeArgs {
                 let today = match &repos[..] {
                     [] => None,
                     repos => {
-                        let (folder, missing) = Today::of(place, &main)?.laid(repos)?;
-                        for (repo, why) in missing {
+                        let laid = Today::of(place, &main)?.laid(repos)?;
+                        for (repo, why) in &laid.missing {
                             tracing::warn!(%repo, %why, "co shape: the architect does not get its files");
-                            posed.text.push_str(&format!(
-                                "\nThe files of {repo} are missing: they did not fetch.\n"
-                            ));
                         }
-                        Some(folder)
+                        posed.text.push_str(&laid.told());
+                        Some(laid.folder)
                     }
                 };
                 let ended = FreshArchitect {

@@ -188,6 +188,7 @@ pub use seat::{
 pub use shape::{
     LookTurns,
     ShapeArgs,
+    Today,
 };
 pub use state::StateArgs;
 pub use step::StepArgs;
