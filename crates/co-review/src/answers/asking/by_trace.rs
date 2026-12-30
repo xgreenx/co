@@ -111,7 +111,7 @@ impl fmt::Display for Traces<'_> {
 }
 
 impl Company<'_, Store> {
-    /// The traces of the change at `texts` that this session has to answer about as `asker`: those put to it at this head,
+    /// The traces of the change at `texts` that this session has to answer about as `asker`: those put to it so at this head,
     /// else its pick of them, recorded. None where nobody is asked about traces, and where the change can't be followed.
     pub(crate) fn put_traces<'q, G: GitHub>(
         &self,
@@ -122,9 +122,9 @@ impl Company<'_, Store> {
         let Some(asked) = questions.traces() else {
             return Ok(None);
         };
-        let at = texts.at;
+        let (at, who) = (texts.at, self.answerer(asker.act));
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        if log.traced(&self.session.id, at.sha).is_none() {
+        if log.traced(who, at.sha).is_none() {
             let Some(reaches) = texts.reaches(questions) else {
                 return Ok(None);
             };
@@ -137,18 +137,14 @@ impl Company<'_, Store> {
                 let log = AnswerLog::of(&*write, at.task_id, at.pr)?;
                 let put = RowBody::TracesPut {
                     role: asker.role.clone(),
-                    traced: all.clone().pick(
-                        &log.0,
-                        self.answerer(asker.act),
-                        at.sha,
-                        asked.most,
-                    ),
+                    traced: all.clone().pick(&log.0, who, at.sha, asked.most),
                 };
-                write.add_answers(at.task_id, &[self.row(at, put)], "traces-put")
+                let row = self.answer_row(at, asker, put);
+                write.add_answers(at.task_id, &[row], "traces-put")
             })?;
         }
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        Ok(log.traced(&self.session.id, at.sha).map(|traced| Traces {
+        Ok(log.traced(who, at.sha).map(|traced| Traces {
             answered: self.answered_traces(&log, at, (traced, asker.act)),
             traced: traced.clone(),
             text: &asked.question.text,
@@ -187,9 +183,10 @@ impl Company<'_, Store> {
         let (at, mut part) = (texts.at, Part::default());
         let given = asked.typed.map_or(&[][..], |typed| typed.traces());
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let (Some(settings), Some(traced)) =
-            (questions.traces(), log.traced(&self.session.id, at.sha))
-        else {
+        let (Some(settings), Some(traced)) = (
+            questions.traces(),
+            log.traced(self.answerer(asker.act), at.sha),
+        ) else {
             if !given.is_empty() {
                 part.said = "no trace was put to you at this head, so no answer about one is recorded\n".to_owned();
             }

@@ -48,21 +48,21 @@ use crate::{
 /// A push as git's words say it: the folder it runs in, the remote it names, and the branches it sends, each by its
 /// name, or none for the folder's own branch.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Push {
+struct Push {
     folder: PathBuf,
     remote: Option<String>,
     branches: Vec<Option<String>>,
 }
 
-impl Push {
-    /// The repositories of GitHub that it goes to, and whether each of its addresses is one.
-    pub(crate) fn repos(
+impl Company<'_> {
+    /// The repositories of GitHub that a push from `folder` to `remote`, or to its default one, goes to, and whether each
+    /// of its addresses is one.
+    pub(crate) fn push_repos(
         &self,
-        company: &Company<'_>,
+        folder: &Path,
+        remote: Option<&str>,
     ) -> Result<(Vec<Repo>, bool), Refusal> {
-        let addresses = company
-            .git()?
-            .push_addresses(&self.folder, self.remote.as_deref())?;
+        let addresses = self.git()?.push_addresses(folder, remote)?;
         let repos: Vec<Repo> = addresses
             .iter()
             .filter_map(|address| Repo::of_remote(address))
@@ -70,9 +70,11 @@ impl Push {
         let known = repos.len() == addresses.len();
         Ok((repos, known))
     }
+}
 
+impl Push {
     /// The names of the branches it sends; an empty one for a folder on no branch.
-    pub(crate) fn names(&self, company: &Company<'_>) -> Result<Vec<String>, Refusal> {
+    fn names(&self, company: &Company<'_>) -> Result<Vec<String>, Refusal> {
         let own = match self.branches.contains(&None) {
             true => company.git()?.current_branch(&self.folder)?,
             false => String::new(),
@@ -85,7 +87,7 @@ impl Push {
 
 /// What git's words are, as a push.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Words {
+enum Words {
     /// No push, or one that deletes or sends tags alone.
     Other,
     /// A push of named branches.
@@ -96,7 +98,7 @@ pub(crate) enum Words {
 
 impl Words {
     /// What `call` is, run in `cwd`.
-    pub(crate) fn of(call: &GitCall, cwd: &Path) -> Words {
+    fn of(call: &GitCall, cwd: &Path) -> Words {
         let Some(words) = PushWords::of(call) else {
             return Words::Other;
         };
@@ -108,6 +110,12 @@ impl Words {
         }
         let text = |word: &OsString| word.to_string_lossy().into_owned();
         let refspecs: Vec<String> = words.refspecs.iter().map(text).collect();
+        if refspecs
+            .iter()
+            .any(|refspec| [":", "+:"].contains(&refspec.as_str()))
+        {
+            return Words::Unplaced("it sends each branch that both sides have");
+        }
         let branches = match refspecs.is_empty() {
             true => vec![None],
             false => refspecs
@@ -125,7 +133,7 @@ impl Words {
         }
     }
 
-    /// The branch `refspec` sends to: the folder's own for `HEAD`; nothing for a tag or a deletion.
+    /// The branch `refspec` sends to: the folder's own for `HEAD` or `@`; nothing for a tag or a deletion.
     fn branch(refspec: &str) -> Option<Option<String>> {
         let refspec = refspec.trim_start_matches('+');
         let to = refspec.rsplit_once(':').map_or(refspec, |(from, to)| {
@@ -137,8 +145,9 @@ impl Words {
         if to.is_empty() || to.starts_with("refs/tags/") {
             return None;
         }
-        let to = to.strip_prefix("refs/heads/").unwrap_or(to);
-        Some((to != "HEAD").then(|| to.to_owned()))
+        let whole = to.strip_prefix("refs/heads/");
+        let to = whole.or_else(|| to.strip_prefix("heads/")).unwrap_or(to);
+        Some((!["HEAD", "@"].contains(&to)).then(|| to.to_owned()))
     }
 }
 
@@ -296,7 +305,7 @@ impl Held {
         let Some(stopped) = Stopped::standing(store, &pusher.name)? else {
             return Ok(None);
         };
-        let (repos, known) = push.repos(company)?;
+        let (repos, known) = company.push_repos(&push.folder, push.remote.as_deref())?;
         let unknown =
             || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
         let (mut told, mut failed) = ((!known).then(unknown), None);

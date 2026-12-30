@@ -135,7 +135,7 @@ impl Case {
         let heads = (&old.head, &self.head);
         let co = self.desk.co(key);
         let to_answer =
-            co.numbered_before(to_answer, (&fresh.task, &fresh.request), heads)?;
+            co.numbered_before(to_answer, (&fresh.task, &fresh.request), heads, None)?;
         let kept = fresh.keeping(old.clone(), &to_answer, Some(&files(file)))?;
         let path =
             ReviewForm::path(&self.desk.store().root().join("new"), &kept.request, None);

@@ -201,16 +201,19 @@ pub(crate) struct Asker {
 
 impl Company<'_, Store> {
     /// `to_answer`, what this session is asked about `pr` at the head `now`, with the number that each trace and each other
-    /// side had at the head `earlier`, where it is the same there.
+    /// side had at the head `earlier`, where it is the same there. `on_behalf` is as [`Company::reviewer`] takes it.
     pub fn numbered_before(
         &self,
         mut to_answer: ToAnswer,
         (task_id, pr): (&TaskId, &PullRequestRef),
         (earlier, now): (&Sha, &Sha),
+        on_behalf: Option<&str>,
     ) -> Result<ToAnswer, CompanyError> {
         let log = AnswerLog::of(self.store, task_id.as_str(), pr)?;
         let of = &self.session.id;
-        if let (Some(then), Some(now)) = (log.traced(of, earlier), log.traced(of, now)) {
+        let who = self.answerer(self.reviewer(pr, on_behalf)?.act);
+        if let (Some(then), Some(now)) = (log.traced(who, earlier), log.traced(who, now))
+        {
             for put in &mut to_answer.traces {
                 put.before = now.before(put.number, then);
             }

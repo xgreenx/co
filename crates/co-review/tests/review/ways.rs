@@ -746,3 +746,30 @@ fn a_trace_answered_from_the_work_is_open_in_the_review_apart() -> Outcome {
     assert!(review.refused.is_none(), "{review:?}");
     Ok(())
 }
+
+/// Break: put the traces to a session whatever act it reads by, and the review apart at a later head finds the list that
+/// what the work answered made shorter.
+#[test]
+fn a_trace_answered_from_the_work_before_a_push_is_put_to_the_review_apart() -> Outcome {
+    let mut case = Case::of_traces()?;
+    let pr = pull(URL);
+    let index = reaches(&[("rule::typed", &[way("co one", 10, &[])])]);
+    let answer = TraceEntry {
+        trace: Number::One(1),
+        cannot: "it hands down nothing",
+    };
+    case.desk.writes_a_part("peer", &pr)?;
+    case.before_by("peer", &index)?;
+    let work = case.traces_weighed("peer", &[], &[], &[answer])?;
+    assert!(work.refused.is_none(), "{work:?}");
+    case.push(LATER, FILE);
+    let left = case.before_by("peer", &index)?.unwrap_or_default();
+    assert_eq!(places(&left), [""; 0], "the work answered it");
+
+    case.desk.begins_review("peer", "developer", &pr)?;
+    let put = case.before_by("peer", &index)?.ok_or("asked nothing")?;
+    assert_eq!(places(&put), ["1. command `co one` at src/cmd.rs:10"]);
+    let open = case.traces_weighed("peer", &[], &[], &[])?.refused;
+    assert!(open.is_some(), "it went through with no trace answered");
+    Ok(())
+}
