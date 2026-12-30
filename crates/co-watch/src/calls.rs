@@ -147,6 +147,7 @@ pub use board::{
     NotTaken,
     OpenSeat,
     ReadingRoute,
+    SeatMove,
     SeatTakes,
     TakeRoute,
     Taken,
@@ -154,6 +155,7 @@ pub use board::{
 };
 
 use crate::{
+    conversations::exchange::Exchanges,
     designdrafts::{
         DraftBox,
         DraftText,
@@ -702,6 +704,8 @@ pub(crate) struct Round<'a> {
     design: &'a Design,
     /// The sessions that worked on it beside its author.
     helpers: BTreeSet<String>,
+    /// The sessions of those whose chats go on with a review in the conversation of that review.
+    chats: &'a BTreeSet<String>,
     /// How long each call waits.
     times: &'a Waits,
 }
@@ -732,6 +736,8 @@ struct Sitters {
     free: BTreeSet<String>,
     /// Those of them at work.
     working: BTreeSet<String>,
+    /// Those who wrote a part of it, and may read it apart from the work where nobody else of the role is free.
+    wrote: BTreeSet<String>,
     /// Whether none of them is at work or at rest.
     nobody: bool,
 }
@@ -964,9 +970,12 @@ impl Round<'_> {
         self.open.is_by(session) || self.helpers.contains(session)
     }
 
-    /// Whether the conversation of `session` was begun for the review that fills `vacant`: who wrote a part of the request
-    /// may give it then.
+    /// Whether `session` can give the review that fills `vacant` in a conversation begun for that alone, as who wrote a part of
+    /// the request may: its chat runs that one, or goes on in one once it takes the seat.
     fn reviews_apart(&self, session: &str, vacant: &Vacant) -> bool {
+        if self.calling == Calling::Reviews && self.chats.contains(session) {
+            return true;
+        }
         let begun = self.members.roster.begun_for(session);
         let number = self.open.number.map(ChangeName::Number);
         let names = [self.open.change.clone()].into_iter().chain(number);
@@ -1486,7 +1495,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         };
         // Whoever wrote a part of it reads it only while nobody else of the role is free.
         if !able.iter().any(|session| rests(&session)) {
-            able.extend(wrote);
+            able.extend(wrote.iter().cloned());
         }
         let here = |session: &String| {
             round
@@ -1498,6 +1507,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             working: able.iter().filter(works).cloned().collect(),
             nobody: !able.iter().any(here),
             able,
+            wrote,
         }
     }
 
@@ -1690,6 +1700,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             group: group.clone(),
             readers: round.readers(vacant),
             able: sitters.able,
+            wrote: sitters.wrote,
             name: call
                 .to
                 .as_deref()
@@ -1875,6 +1886,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         self.look(&open, now)?;
         let (vacant, unknown) = self.stand(&open, &set, now);
 
+        let chats = Exchanges::chats(&set, &members.roster).unwrap_or_else(|error| {
+            tracing::warn!(%error, "whose chats go on in the conversation of a review does not read");
+            BTreeSet::new()
+        });
         let stop = members.roster.hold.clone();
         let mut rows = None;
         let (mut calls, mut shown, mut tells) =
@@ -1966,6 +1981,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 brief,
                 design: designs.get(&one.change).unwrap_or(&Design::Unasked),
                 helpers: self.helpers(one, &members.roster),
+                chats: &chats,
                 times: &times,
             };
             let (mut out, mut seen): (Vec<Call>, Vec<OpenSeat>) =

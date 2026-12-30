@@ -268,6 +268,7 @@ fn an_author_hands_no_work_in_from_its_review() -> Result<(), Box<dyn Error>> {
             conversation: "claude-developer".to_owned(),
             actions,
             begun,
+            given: Vec::new(),
         })
     };
     writes(Change::Began(Began {

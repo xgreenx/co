@@ -186,6 +186,7 @@ impl Common<'_> {
             identify: identify.clone(),
             home: self.daemon.home.clone(),
             id: self.daemon.id.clone(),
+            board: self.board.clone(),
             next: self.next.clone(),
         };
         let nexts = self.nexts();

@@ -22,6 +22,11 @@ pub use endings::Endings;
 
 use crate::order::Subtask;
 
+/// The folder of the daemon's own in which a conversation lies that no chat holds, by the key of its action.
+pub const STORED: &str = "conversations";
+/// The folder in that one of the conversations that were given no action, by the session of the chat that ran them.
+pub const UNNAMED: &str = ".unnamed";
+
 /// The key that a conversation, a message and a chat are kept by: `<role>/<act>/<what it is done on>`, such as
 /// `developer/work/T-0001/Menu`, `security-auditor/review/acme/shop#7` or `developer/review/C-0001`. Each has one text.
 #[derive(

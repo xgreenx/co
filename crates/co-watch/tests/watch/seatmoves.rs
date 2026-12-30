@@ -1,0 +1,331 @@
+//! A review that is taken goes on in its own conversation, over the seats, the staff log and the files of the chats.
+
+use std::{
+    error::Error,
+    fs,
+    path::PathBuf,
+    sync::Arc,
+};
+
+use co_core::{
+    At,
+    Build,
+    ForWhom,
+    Home,
+    Presence,
+    Refusal,
+    Scope,
+    daemon::StoreId,
+};
+use co_fixtures::tasks::{
+    URL,
+    pull,
+};
+use co_messages::members::KeptStaff;
+use co_store::{
+    action::Action,
+    roster::{
+        Began,
+        Change,
+        Holds,
+        Roster,
+    },
+    settings::SettingsSet,
+};
+use co_watch::{
+    calls::CallBoard,
+    conversations::{
+        Conversations,
+        exchange::{
+            Chats,
+            Exchange,
+            Next,
+            Told,
+        },
+    },
+    duty::{
+        Duty as _,
+        Tell,
+        news::Bell,
+    },
+};
+use tempfile::TempDir;
+
+use crate::calls::{
+    AUTHOR,
+    FIRST,
+    NOW,
+    READY,
+    Seats,
+};
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// What a new conversation begins as.
+const BEGINS: &str = r#"{"type":"user","sessionId":"{conversation}","timestamp":"{at}"}"#;
+/// The work of the author.
+const WORK: &str = "developer/work/T-0001/Menu";
+/// What the author's conversation and the peer's hold at first.
+const TALKS: [(&str, &str, &str); 2] = [
+    (AUTHOR, "7d0c1f9e-5b2a-4c3d-8e4f-000000000001", "the work"),
+    (FIRST, "7d0c1f9e-5b2a-4c3d-8e4f-000000000002", "another row"),
+];
+
+/// Chats at rest without a process, which go on as the seats say.
+struct AtRest {
+    board: CallBoard,
+    staff: Arc<KeptStaff>,
+    /// Who took a row.
+    row: Option<Next>,
+}
+
+impl Chats for AtRest {
+    fn next(&self) -> Result<Vec<Next>, Refusal> {
+        let moving = self.board.moving(&self.staff.members()?.roster).into_iter();
+        let next = moving.map(|(session, took)| Next {
+            session,
+            action: took.action,
+            apart: took.apart,
+        });
+        Ok(next.chain(self.row.clone()).collect())
+    }
+
+    fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
+
+    fn runs(&self, _: &str) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+
+    fn end(&self, _: &str) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+/// The seats of a request, and the chats of its author and of a peer.
+struct Case {
+    seats: Seats,
+    home: TempDir,
+    build: TempDir,
+    duty: Exchange<AtRest>,
+    told: Told,
+}
+
+impl Case {
+    fn open() -> Outcome<Case> {
+        let mut seats = Seats::of(READY);
+        let (home, build) = (TempDir::new()?, TempDir::new()?);
+        let set = "for = [\"developer\"]\nbegins = \"begins.jsonl\"\n";
+        fs::write(build.path().join("exchange.toml"), set)?;
+        fs::write(build.path().join("begins.jsonl"), BEGINS)?;
+        let before = seats.duty.settings.now();
+        let mut config = before.config.clone();
+        config.routing.fresh_start = ForWhom::Members(vec!["developer".to_owned()]);
+        let set = SettingsSet {
+            build: Build::at(build.path()),
+            config,
+            limits: before.limits.clone(),
+        };
+        seats.duty.settings = set.into();
+        let duty = Exchange {
+            store: Arc::clone(&seats.desk.store),
+            home: Home::at(home.path()),
+            id: StoreId::of(home.path())?,
+            build: Build::at(build.path()),
+            chats: AtRest {
+                board: seats.duty.board.clone(),
+                staff: Arc::clone(&seats.duty.staff),
+                row: None,
+            },
+            noted: Vec::new(),
+            rung: Bell::hung().1,
+            waits: false,
+        };
+        let case = Case {
+            seats,
+            home,
+            build,
+            duty,
+            told: Told::default(),
+        };
+        let at: At = "2026-12-17T09:30:00+00:00".parse()?;
+        for (session, conversation, talk) in TALKS {
+            let file = case.file(session)?;
+            fs::create_dir_all(file.parent().ok_or("a folder")?)?;
+            fs::write(file, talk)?;
+            let began = Began {
+                at,
+                session: session.to_owned(),
+                conversation: conversation.to_owned(),
+                empty: true,
+            };
+            case.seats.desk.roster(Change::Began(began), "began");
+        }
+        let holds = Holds {
+            at,
+            session: AUTHOR.to_owned(),
+            conversation: TALKS[0].1.to_owned(),
+            actions: vec![WORK.parse()?],
+            begun: false,
+            given: Vec::new(),
+        };
+        case.seats.desk.roster(Change::Holds(holds), "holds");
+        Ok(case)
+    }
+
+    /// Where the chat of `session` reads its conversation.
+    fn file(&self, session: &str) -> Outcome<PathBuf> {
+        let mut talks = TALKS.iter();
+        let (_, name, _) = talks.find(|one| one.0 == session).ok_or("a chat")?;
+        let projects = Home::at(self.home.path()).claude_projects();
+        Ok(projects.join("-dev").join(format!("{name}.jsonl")))
+    }
+
+    fn talk(&self, session: &str) -> Outcome<String> {
+        Ok(fs::read_to_string(self.file(session)?)?)
+    }
+
+    fn stored(&self, action: &Action) -> Outcome<PathBuf> {
+        let (home, build) = (Home::at(self.home.path()), Build::at(self.build.path()));
+        let id = StoreId::of(self.home.path())?;
+        Ok(Conversations::of(&home, &id, &build)?.stored(action))
+    }
+
+    fn roster(&self) -> Outcome<Arc<Roster>> {
+        Ok(self.seats.duty.staff.members()?.roster)
+    }
+
+    /// The chat of `next` goes on with its row, which it took.
+    fn goes_on(&mut self, next: Next, minutes: i64) -> Outcome {
+        self.duty.chats.row = Some(next);
+        let tells = self.pass(minutes)?;
+        self.duty.chats.row = None;
+        assert_eq!(tells.len(), 1, "{tells:?}");
+        assert_eq!(self.pass(minutes + 1)?, []);
+        Ok(())
+    }
+
+    /// One pass of the exchange, `minutes` after the seats' own time.
+    fn pass(&mut self, minutes: i64) -> Outcome<Vec<Tell>> {
+        let now: jiff::Timestamp = NOW.parse()?;
+        let now = now + jiff::SignedDuration::from_mins(minutes);
+        Ok(self.duty.pass(&mut self.told, now)?)
+    }
+}
+
+/// The author of a request reviews it while no peer is free, and a peer goes on with that review. Breaks: offer the author no
+/// seat before a conversation was begun for it; print the review into the conversation of the work; have the author review
+/// where the work is known; count the take that reads the change as an ask for more time; or begin the peer's look anew where
+/// the review has a conversation.
+#[test]
+fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
+    let mut case = Case::open()?;
+    let review = Action::review("developer", pull(URL).into());
+    case.seats.is(AUTHOR, "developer", Presence::Idle);
+    case.seats.is(FIRST, "developer", Presence::Working);
+    assert!(case.seats.called().contains(&AUTHOR.to_owned()));
+    let took = case.seats.taken(AUTHOR, Some(URL))?;
+    assert!(took.moves);
+    assert_eq!(took.action, Some(review.clone()));
+    let again = case.seats.taken(AUTHOR, Some(URL))?;
+    assert!(again.moves, "it is not there yet");
+
+    let tells = case.pass(1)?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert_eq!(tell.address, AUTHOR);
+    let take = format!("`co pr take {URL}` prints");
+    assert!(tell.text.contains(&take), "{}", tell.text);
+    assert_eq!(
+        fs::read_to_string(case.stored(&WORK.parse()?)?)?,
+        TALKS[0].2
+    );
+    let begun = case.talk(AUTHOR)?;
+    assert!(begun.contains(TALKS[0].1) && !begun.contains(TALKS[0].2));
+    assert_eq!(case.roster()?.begun_for(AUTHOR), Some(&review));
+    assert_eq!(case.pass(2)?, [], "it is there");
+
+    let reads = case.seats.taken(AUTHOR, Some(URL))?;
+    assert!(!reads.moves);
+    assert_eq!((&reads.said, reads.reads), (&took.said, Scope::Whole));
+    let longer = case.seats.taken(AUTHOR, Some(URL))?;
+    assert!(longer.said.ends_with(" stays yours."), "{}", longer.said);
+    assert!(
+        case.seats.taken(AUTHOR, Some(URL)).is_err(),
+        "it is asked once"
+    );
+
+    // The author goes back to the work, and a peer goes on with the review.
+    let back = Next {
+        session: AUTHOR.to_owned(),
+        action: WORK.parse()?,
+        apart: false,
+    };
+    case.seats.leave(AUTHOR, URL)?;
+    case.goes_on(back, 3)?;
+    assert_eq!(case.talk(AUTHOR)?, TALKS[0].2);
+    assert_eq!(fs::read_to_string(case.stored(&review)?)?, begun);
+    case.seats.is(FIRST, "developer", Presence::Idle);
+    case.seats.called();
+    assert!(case.seats.taken(FIRST, Some(URL))?.moves);
+    assert_eq!(case.pass(5)?.len(), 1);
+    assert_eq!(case.talk(FIRST)?, begun);
+    assert!(!case.stored(&review)?.exists());
+    assert!(!case.seats.taken(FIRST, Some(URL))?.moves);
+    Ok(())
+}
+
+/// Breaks: let the author review in a conversation that knows more than the review; or lose that one.
+#[test]
+fn an_author_goes_on_in_no_review_that_knows_other_things() -> Outcome {
+    let mut case = Case::open()?;
+    let review = Action::review("developer", pull(URL).into());
+    let holds = Holds {
+        at: "2026-12-17T09:40:00+00:00".parse()?,
+        session: FIRST.to_owned(),
+        conversation: TALKS[1].1.to_owned(),
+        actions: vec![review.clone(), "developer/work/T-0009/Roof".parse()?],
+        begun: false,
+        given: Vec::new(),
+    };
+    case.seats.desk.roster(Change::Holds(holds), "holds");
+    let other = Next {
+        session: FIRST.to_owned(),
+        action: "developer/work/T-0009/Wall".parse()?,
+        apart: false,
+    };
+    case.goes_on(other, 1)?;
+    let stored = case.stored(&review)?;
+    assert_eq!(fs::read_to_string(&stored)?, TALKS[1].2);
+
+    case.seats.is(AUTHOR, "developer", Presence::Idle);
+    case.seats.is(FIRST, "developer", Presence::Working);
+    case.seats.called();
+    assert!(case.seats.taken(AUTHOR, Some(URL))?.moves);
+    assert_eq!(case.pass(3)?.len(), 1);
+    assert!(!case.talk(AUTHOR)?.contains(TALKS[1].2));
+    assert_eq!(case.roster()?.begun_for(AUTHOR), Some(&review));
+    let beside = fs::read_dir(stored.parent().ok_or("a folder")?)?;
+    let mut beside = beside.collect::<Result<Vec<_>, _>>()?.into_iter();
+    let is_kept =
+        |path: PathBuf| fs::read_to_string(path).is_ok_and(|talk| talk == TALKS[1].2);
+    assert!(beside.any(|file| is_kept(file.path())));
+    Ok(())
+}
+
+/// Break: end the turn of a member whose chats are not exchanged, and it waits for a message that never comes.
+#[test]
+fn without_the_exchange_a_review_is_read_where_it_is_taken() -> Outcome {
+    let mut case = Case::open()?;
+    fs::remove_file(case.build.path().join("exchange.toml"))?;
+    case.seats.is(AUTHOR, "developer", Presence::Idle);
+    case.seats.is(FIRST, "developer", Presence::Working);
+    assert!(!case.seats.called().contains(&AUTHOR.to_owned()));
+    case.seats.is(FIRST, "developer", Presence::Idle);
+    case.seats.called();
+    assert!(!case.seats.taken(FIRST, Some(URL))?.moves);
+    assert_eq!(case.pass(1)?, []);
+    Ok(())
+}

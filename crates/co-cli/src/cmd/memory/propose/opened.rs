@@ -137,8 +137,7 @@ impl Opening<'_> {
     }
 
     fn opened(&self, what: &str, place: &Place) -> io::Result<Opened> {
-        let around =
-            Around::entry(&self.transcripts.projects, &place.session, &place.entry)?;
+        let around = Around::entry(self.transcripts, &place.session, &place.entry)?;
         let left_out = around
             .as_ref()
             .and_then(|around| around.left_out(&self.screen));

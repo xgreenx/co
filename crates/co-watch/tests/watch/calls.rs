@@ -126,7 +126,10 @@ use co_messages::{
         room::Part,
         taken::Taken as Marked,
     },
-    msg::acted::AskedAct,
+    msg::{
+        acted::AskedAct,
+        notices::WatcherSends,
+    },
     send::Sending,
 };
 use co_store::{
@@ -198,7 +201,7 @@ fn found() -> Tags {
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose developer linked PR 9 on the 17th at 10:00.
 const TASK: &str = "T-0001";
 const LINKED: &str = "2026-12-17T10:00:00Z";
-const NOW: &str = "2026-12-17T10:05:00Z";
+pub(crate) const NOW: &str = "2026-12-17T10:05:00Z";
 pub(crate) const AUTHOR: &str = "local_developer";
 pub(crate) const FIRST: &str = "local_peer";
 pub(crate) const SECOND: &str = "local_second";
@@ -563,9 +566,13 @@ impl Seats {
     fn takes(&self) -> SeatTakes {
         SeatTakes {
             board: self.duty.board.clone(),
-            sends: self.desk.duties.sends.clone(),
+            sends: WatcherSends {
+                settings: self.duty.settings.clone(),
+                ..self.desk.duties.sends.clone()
+            },
             news: self.duty.news.clone(),
             movers: self.movers.clone(),
+            staff: Arc::clone(&self.duty.staff),
         }
     }
 
@@ -575,7 +582,11 @@ impl Seats {
     }
 
     /// The same, with how much of the change the member reads.
-    fn taken(&self, member: &str, url: Option<&str>) -> Result<TakenSeat, String> {
+    pub(crate) fn taken(
+        &self,
+        member: &str,
+        url: Option<&str>,
+    ) -> Result<TakenSeat, String> {
         let taken = Answer::<TakeRoute>::answer(
             &self.takes(),
             &asking(member),
@@ -585,7 +596,7 @@ impl Seats {
     }
 
     /// `member` gives its seat of `url` back.
-    fn leave(&self, member: &str, url: &str) -> Result<String, String> {
+    pub(crate) fn leave(&self, member: &str, url: &str) -> Result<String, String> {
         let url = url.parse().unwrap();
         let left = Answer::<LeaveRoute>::answer(&self.takes(), &asking(member), url);
         left.map_err(|refusal| refusal.to_string())

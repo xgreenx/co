@@ -25,6 +25,7 @@ use co_review::fresh::{
     FreshAsk,
     FreshRoute,
     Over,
+    TookSeat,
 };
 use co_store::{
     action::Endings,
@@ -39,6 +40,10 @@ use co_store::{
     store::Store,
 };
 use co_watch::{
+    calls::{
+        CallBoard,
+        SeatMove,
+    },
     conversations::{
         ActionRoute,
         Conversations,
@@ -67,6 +72,8 @@ pub struct Freshness {
     pub home: Home,
     /// The store's id, which names the folder of the conversations that no chat holds.
     pub id: StoreId,
+    /// The review seats, which tell whose chat goes on with a review in the conversation of that review.
+    pub board: CallBoard,
     /// Rings when a chat's next piece begins whose conversation is exchanged.
     pub next: Bell,
 }
@@ -114,6 +121,15 @@ impl Freshness {
                 );
             }
             return Ok(None);
+        }
+        // The chat keeps the name of its conversation, so nothing is cleared.
+        if let Some(took) = self.board.moving(&roster).remove(session) {
+            if clears {
+                self.next.ring();
+                return Ok(None);
+            }
+            let SeatMove { change, at, .. } = took;
+            return Ok(Some(TookSeat { change, at }.into()));
         }
         let left_open = self.room.read(|mailroom| mailroom.left_open(session));
         // A review under way that keeps the memory of the others says nothing of a conversation at rest.

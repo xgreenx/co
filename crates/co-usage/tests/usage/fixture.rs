@@ -527,6 +527,7 @@ impl Company {
         let root = self.root();
         Places {
             projects: root.join("projects"),
+            stored: root.join("conversations"),
             sessions: SessionRecords(root.join("sessions")),
             harness: root.join("co-harness"),
             jobs: Jobs::of(&root.join("members"), root),

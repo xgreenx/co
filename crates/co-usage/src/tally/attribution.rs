@@ -75,7 +75,7 @@ impl Tally {
         let mut ledger = Ledger::new(self.places.briefed(ask), ask.since);
         let mut live = IndexMap::new();
         let mut merged = IndexMap::new();
-        for member in Member::all(ask, &inner.tied()) {
+        for member in Member::all(ask, &inner.tied(&self.places.stored)) {
             live.insert(
                 member.key.clone(),
                 Walk::of(&answering, &member).charge(&mut ledger),
@@ -124,8 +124,8 @@ impl Tally {
         for (path, held) in &inner.logs {
             match &held.log.cursor {
                 Cursor::Session { .. } => {
-                    if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
-                        sessions.entry(stem).or_default().push(path);
+                    if let Some(id) = held.session(path, &self.places.stored) {
+                        sessions.entry(id).or_default().push(path);
                     }
                 }
                 // A subagent the first pass has not reached counts nothing yet, not even as an agent.
@@ -188,13 +188,16 @@ impl Places {
 impl Inner {
     /// Claude ids by the app id they belong to: those its process records showed, and those `co`'s log ties to it. A
     /// transcript goes to the app id most of its sends and reads name, when it outnumbers all others together; a read
-    /// counts only for a message one app id read.
-    fn tied(&self) -> BTreeMap<String, BTreeSet<String>> {
+    /// counts only for a message one app id read. The id of one that a process record showed stays with that app id alone,
+    /// whoever wrote in the transcript before: it would count twice. `stored` holds the transcripts that no chat does.
+    fn tied(&self, stored: &Path) -> BTreeMap<String, BTreeSet<String>> {
+        let shown: BTreeSet<&String> = self.seen.values().flatten().collect();
         let mut found = self.seen.clone();
         for (path, held) in &self.logs {
-            if held.log.cursor.kind() != Kind::Session {
+            let id = held.session(path, stored).map(str::to_owned);
+            let Some(id) = id.filter(|id| !shown.contains(id)) else {
                 continue;
-            }
+            };
             let named: Vec<&str> = held
                 .log
                 .sent
@@ -215,13 +218,8 @@ impl Inner {
             else {
                 continue;
             };
-            if 2 * count > named.len()
-                && let Some(stem) = path.file_stem().and_then(|stem| stem.to_str())
-            {
-                found
-                    .entry(app.to_owned())
-                    .or_default()
-                    .insert(stem.to_owned());
+            if 2 * count > named.len() {
+                found.entry(app.to_owned()).or_default().insert(id);
             }
         }
         found

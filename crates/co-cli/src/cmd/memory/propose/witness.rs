@@ -18,10 +18,7 @@ use co_ledger::notes::{
     Shown,
 };
 use co_reader::Screen;
-use co_session::{
-    session::SessionId,
-    transcript::Transcript,
-};
+use co_session::session::SessionId;
 
 use super::answers::{
     Field,
@@ -31,6 +28,7 @@ use super::answers::{
 use crate::cmd::hook::heard::{
     Missed,
     Step,
+    Transcripts,
 };
 
 /// Stands in the command that proposes a note, whose text holds every line the note quotes.
@@ -182,21 +180,28 @@ impl Witness {
 }
 
 impl Around {
-    /// The step at `entry` of `session`, whose transcript is under `projects`; none when no such step is kept.
+    /// The step at `entry` of `session` in its conversation, which lies among `transcripts`; none when no such step is kept.
     pub fn entry(
-        projects: &Path,
+        transcripts: &Transcripts,
         session: &str,
         entry: &str,
     ) -> io::Result<Option<Around>> {
         let Ok(id) = session.parse::<SessionId>() else {
             return Ok(None);
         };
-        let Some(transcript) = Transcript::of_session(projects, &id)? else {
-            return Ok(None);
-        };
+        for path in transcripts.of_step(&id, entry)? {
+            if let Some(around) = Around::read(&path, entry)? {
+                return Ok(Some(around));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The step at `entry` of the `transcript`; none when it holds no such step.
+    fn read(transcript: &Path, entry: &str) -> io::Result<Option<Around>> {
         let mut around = Around::default();
         let mut passed = false;
-        Step::each(transcript.path(), |step| {
+        Step::each(transcript, |step| {
             if step.entry == entry {
                 // An entry holds the answer of each call made at once.
                 around.step.extend(step.said);

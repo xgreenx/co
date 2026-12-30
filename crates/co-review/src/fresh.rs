@@ -146,6 +146,15 @@ impl fmt::Display for TookRow {
     }
 }
 
+/// A review that a member took while its conversation is of something else.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TookSeat {
+    /// The change.
+    pub change: ChangeName,
+    /// When.
+    pub at: At,
+}
+
 /// What a member did for rows in its conversation.
 #[derive(Debug, Default)]
 pub(crate) struct WorkedOn {
@@ -319,6 +328,8 @@ pub struct Long {
 pub enum Over {
     /// It worked on one piece and took the next, which goes into another request.
     Took(TookRow),
+    /// It took a review, which its chat goes on with in the conversation of that review.
+    Seat(TookSeat),
     /// It ended a row of its own.
     Row(EndedRow),
     /// It judged as many requests as the company says.
@@ -334,6 +345,7 @@ impl Over {
     pub fn at(&self) -> At {
         match self {
             Over::Took(took) => took.at,
+            Over::Seat(took) => took.at,
             Over::Row(ended) => ended.at,
             Over::Reviews(reviewed) => reviewed.at,
             Over::Rested(rested) => rested.since,
@@ -346,6 +358,7 @@ impl fmt::Display for Over {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Over::Took(took) => write!(f, "took {took}"),
+            Over::Seat(took) => write!(f, "took the review of {}", took.change),
             Over::Row(ended) => write!(f, "ended {ended}"),
             Over::Reviews(Reviewed { requests: 1, .. }) => {
                 f.write_str("reviewed a request")
@@ -485,6 +498,20 @@ pub struct Due {
     pub left_open: LeftOpen,
 }
 
+impl From<TookSeat> for Due {
+    /// Its conversation is kept as it is, so it owes no summary.
+    fn from(took: TookSeat) -> Due {
+        Due {
+            over: Over::Seat(took),
+            unsummed: Vec::new(),
+            summed: None,
+            open: Vec::new(),
+            read: Vec::new(),
+            left_open: LeftOpen::default(),
+        }
+    }
+}
+
 impl Due {
     /// `member` with the conversation that it runs since `since`, whose last call was `last`, by the rule of `leads`; none
     /// for one that is no team lead, and while the conversation is short.
@@ -544,6 +571,7 @@ impl Due {
             Over::Took(_) => {
                 "which begins in an empty conversation: do nothing for it in this one"
             }
+            Over::Seat(_) => "which goes on in a conversation of its own",
             Over::Row(_) => "so your next work begins in an empty conversation",
             Over::Reviews(_) => "so your next review begins in an empty conversation",
             Over::Rested(_) | Over::Long(_) => {
@@ -595,9 +623,11 @@ impl Due {
                 row = took.row.row,
                 task = took.row.task
             ),
-            Over::Row(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
-                String::new()
-            }
+            Over::Seat(_)
+            | Over::Row(_)
+            | Over::Reviews(_)
+            | Over::Rested(_)
+            | Over::Long(_) => String::new(),
         };
         let open = self.open.iter().map(|open| match over {
             // Its take prints how far it is.
@@ -829,7 +859,11 @@ impl FreshStart<'_> {
         let unneeded = self.unneeded(store, over, tells, bounds)?.into_iter();
         let rows = unneeded.filter_map(|(session, due)| match due.over {
             Over::Row(row) => Some((session, row)),
-            Over::Took(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => None,
+            Over::Took(_)
+            | Over::Seat(_)
+            | Over::Reviews(_)
+            | Over::Rested(_)
+            | Over::Long(_) => None,
         });
         Ok(rows.collect())
     }
@@ -875,7 +909,7 @@ impl FreshStart<'_> {
             let own = own.unwrap_or_default();
             let keeps = match &over {
                 // Its take said that no row before it was in work.
-                Over::Took(_) => false,
+                Over::Took(_) | Over::Seat(_) => false,
                 Over::Row(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
                     self.keeps_memory(&board, &own, &session)
                 }

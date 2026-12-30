@@ -31,6 +31,7 @@ use co_review::fresh::Over;
 use co_session::transcript::Transcript;
 use co_store::action::Action;
 use co_watch::{
+    calls::CallBoard,
     conversations::exchange::{
         Chats,
         Next,
@@ -45,8 +46,6 @@ use rustix::process::{
     kill_process,
 };
 
-/// How the app names the chats it starts: a message starts no other session again.
-const OF_THE_APP: &str = "local_";
 /// How long after a person's words to a chat it keeps its conversation.
 const TYPED: Duration = Duration::from_secs(10 * 60);
 /// How long a process has to end.
@@ -56,6 +55,8 @@ const END: Duration = Duration::from_secs(20);
 pub struct LiveChats {
     /// The company over the daemon's mailroom.
     pub looks: LiveLooks,
+    /// The review seats, which tell whose chat goes on with a review.
+    pub board: CallBoard,
     /// Their processes.
     pub processes: ChatProcesses,
 }
@@ -78,13 +79,21 @@ impl ChatProcesses {
             .collect())
     }
 
+    /// Whether a turn runs in one of `live`, or may.
+    fn work(live: &[SessionRecord]) -> bool {
+        let mut states = live.iter().map(|record| record.status.as_deref());
+        states.any(|state| state != Some("idle"))
+    }
+
+    /// Whether the chat of `session` is at rest: no turn runs in it.
+    pub fn rests(&self, session: &str) -> Result<bool, Refusal> {
+        Ok(!ChatProcesses::work(&self.live(session)?))
+    }
+
     /// What keeps the chat of `session` as it is now; none where nothing does.
     pub fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         let live = self.live(session)?;
-        if live
-            .iter()
-            .any(|record| record.status.as_deref() != Some("idle"))
-        {
+        if ChatProcesses::work(&live) {
             return Ok(Some("a turn runs in it".to_owned()));
         }
         if self.hearing.wakes()?.contains(session) {
@@ -182,20 +191,33 @@ impl Chats for LiveChats {
         let company = self.looks.company(&set);
         let roster = company.store.reading().roster()?;
         let due = company.due_fresh(&roster, None)?;
-        let next = due.into_iter().filter_map(|(session, due)| {
+        let mut next = Vec::new();
+        for (session, took) in self.board.moving(&roster) {
+            // Its turn may give the review back still.
+            if self.processes.rests(&session)? {
+                next.push(Next {
+                    session,
+                    action: took.action,
+                    apart: took.apart,
+                });
+            }
+        }
+        let rows = due.into_iter().filter_map(|(session, due)| {
             let member = roster.by_session(&session)?;
             let role = CompanyRoles::position_of(&member.role);
             match &due.over {
-                Over::Took(took) if due.clears() && session.starts_with(OF_THE_APP) => {
+                Over::Took(took) if due.clears() && Next::starts(&session) => {
                     Some(Next {
                         action: Action::work(role, took.row.clone()),
                         session,
+                        apart: false,
                     })
                 }
                 _ => None,
             }
         });
-        Ok(next.collect())
+        next.extend(rows);
+        Ok(next)
     }
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {

@@ -24,6 +24,7 @@ use co_usage::{
     },
 };
 use jiff::Timestamp;
+use serde::Serialize;
 
 use crate::fixture::{
     Company,
@@ -209,6 +210,62 @@ fn another_file_under_the_same_name_is_another_transcript() {
     again.first_pass();
     assert_eq!(inputs(&again), other);
     assert_eq!(inputs(&first), other);
+}
+
+/// A line as `session` wrote it.
+#[derive(Serialize)]
+struct Written {
+    #[serde(rename = "sessionId")]
+    session: &'static str,
+    #[serde(flatten)]
+    line: Line,
+}
+
+/// A prompt on `task` and an answer of `tokens` tokens, by `session`.
+fn told(session: &'static str, task: &str, tokens: u64) -> [Written; 2] {
+    let id = format!("{session}{task}{tokens}");
+    let lines = [
+        Line::user(task, "12:00"),
+        Line::assistant(&id, tokens, vec![], ""),
+    ];
+    lines.map(|line| Written { session, line })
+}
+
+/// Breaks: leave a conversation out while no chat holds it; count it twice as it moves; or give a member that of another whose
+/// row has the same name.
+#[test]
+fn a_conversation_that_no_chat_holds_is_counted_once() {
+    let company = Company::new();
+    let ask = developer();
+    let first = company.tally();
+    let transcript = company.transcript("d");
+    transcript.write(&told("d", "T-0001", 3));
+    first.first_pass();
+    let holds = |tasks: &[(&str, u64)]| {
+        let again = company.tally();
+        again.first_pass();
+        let tasks: Vec<_> = tasks.iter().map(|(id, n)| ((*id).to_owned(), *n)).collect();
+        for tally in [&first, &again] {
+            assert_eq!(tally.answer(&ask, Timestamp::UNIX_EPOCH).inputs(), tasks);
+        }
+    };
+    holds(&[("T-0001", 3)]);
+
+    let stored = company.places().stored;
+    let row = Log(stored.join("developer/work/T-0001/Menu.jsonl"));
+    fs::create_dir_all(row.0.parent().expect("a folder")).expect("made");
+    fs::rename(&transcript.0, &row.0).expect("moved");
+    holds(&[("T-0001", 3)]);
+    transcript.write(&told("d", "T-0002", 5));
+    holds(&[("T-0001", 3), ("T-0002", 5)]);
+
+    Log(stored.join("architect/work/T-0002/Menu.jsonl")).write(&told("x", "T-0002", 11));
+    Log(stored.join(".unnamed/local_d/1.jsonl")).write(&told("d", "T-0002", 20));
+    holds(&[("T-0001", 3), ("T-0002", 25)]);
+
+    // The same file is found in both places by a look that a move comes in between of.
+    fs::hard_link(&row.0, company.transcript("e").0).expect("linked");
+    holds(&[("T-0001", 3), ("T-0002", 25)]);
 }
 
 #[test]

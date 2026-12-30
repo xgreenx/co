@@ -299,6 +299,8 @@ pub(crate) struct Case {
     put: Arc<Mutex<Vec<question::Change>>>,
     /// Whether the daemon hands out a token of the App, and reads GitHub for what takes the owner's login.
     hands: Arc<AtomicBool>,
+    /// Whether the chat of who takes a review goes on with it in another conversation.
+    moves: Arc<AtomicBool>,
 }
 
 /// The id of the message that the stand-in daemon took after `at` others.
@@ -353,6 +355,7 @@ impl Case {
             sent: Arc::default(),
             put: Arc::default(),
             hands: Arc::default(),
+            moves: Arc::default(),
         }
     }
 
@@ -371,6 +374,7 @@ impl Case {
             tasks: self.folder.root(),
         };
         let (sent, hands) = (Arc::clone(&self.sent), Arc::clone(&self.hands));
+        let moves = Arc::clone(&self.moves);
         let gh = self.tools.path().join("gh");
         let put = Arc::clone(&self.put);
         stand_in.serve(move |asked: Request<Box<RawValue>>| {
@@ -413,6 +417,7 @@ impl Case {
                     // Whoever has nothing of the change gets it whole all the same.
                     reads: Scope::Since,
                     action: Some(Action::review("developer", pull(NEW).into())),
+                    moves: moves.load(Ordering::Relaxed),
                 });
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {

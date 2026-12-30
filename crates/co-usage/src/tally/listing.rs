@@ -18,6 +18,7 @@ use std::{
 };
 
 use co_core::LastChange as _;
+use co_store::action::UNNAMED;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -178,6 +179,9 @@ impl Listing {
                 }
             }
         }
+        for folder in [places.stored.clone(), places.stored.join(UNNAMED)] {
+            listing.stored(&folder);
+        }
         for folder in listing.entries(&places.harness).iter() {
             let launcher = Launcher::at(folder.clone());
             listing.log(launcher.spends(), Kind::Spends);
@@ -201,6 +205,24 @@ impl Listing {
         }
         *folders = mem::take(&mut listing.listed);
         listing
+    }
+
+    /// Notes every transcript below `folder`, at any depth, but one that was listed in its chat before it moved here.
+    fn stored(&mut self, folder: &Path) {
+        for entry in self.entries(folder).iter() {
+            if !entry.ends_in(".jsonl") {
+                self.stored(entry);
+                continue;
+            }
+            let listed = self.found.len();
+            self.log(entry.clone(), Kind::Session);
+            if let [before @ .., last] = &self.found[..]
+                && before.len() == listed
+                && before.iter().any(|one| one.file == last.file)
+            {
+                self.found.pop();
+            }
+        }
     }
 
     /// The entries of `folder` as [`Listing::read`] gives them, those of the listing before where it stands as it did.

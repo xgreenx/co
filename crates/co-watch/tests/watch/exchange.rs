@@ -174,6 +174,7 @@ impl Case {
             state.next = vec![Next {
                 session: chat.session.to_owned(),
                 action,
+                apart: false,
             }];
         });
         Ok(())

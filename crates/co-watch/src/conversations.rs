@@ -31,6 +31,7 @@ use co_store::{
         Action,
         Endings,
         NamedAction,
+        STORED,
     },
     fresh_reviews::{
         Cache,
@@ -56,9 +57,6 @@ use serde::{
 use crate::pace::Budget;
 
 pub mod exchange;
-
-/// The folder of the daemon's own in which a conversation lies that no chat holds, by the key of its action.
-const STORED: &str = "conversations";
 
 /// `action.held`: what is known of actions.
 pub struct ActionRoute;

@@ -30,6 +30,7 @@ use std::{
 };
 
 use co_core::{
+    IfThere as _,
     Refusal,
     SessionRecords,
 };
@@ -38,7 +39,12 @@ use co_ledger::notes::{
     Event,
     On,
 };
+use co_session::{
+    session::SessionId,
+    transcript::Transcript,
+};
 use co_store::{
+    action::STORED,
     roster::Directory,
     store::ReadStore,
 };
@@ -463,6 +469,8 @@ pub(crate) struct Tail {
 pub struct Transcripts {
     /// Claude Code's folder of transcripts.
     pub projects: PathBuf,
+    /// The folder of the conversations that no chat holds, by the key of the action of each.
+    pub stored: PathBuf,
     /// The members' conversations.
     pub members: BTreeSet<String>,
 }
@@ -478,8 +486,50 @@ impl Transcripts {
             .map_err(|e| Refusal::new(format!("the members: {e}")))?;
         Ok(Transcripts {
             projects: home.claude_projects(),
+            stored: company.state_dir()?.join(STORED),
             members: directory.conversations(&SessionRecords(home.claude_sessions()))?,
         })
+    }
+
+    /// The transcripts that may hold the step `entry` of `session`: its own, then each that no chat holds and that names the
+    /// step. The conversation of a chat goes there once the chat goes on with something else, under the same name.
+    pub(crate) fn of_step(
+        &self,
+        session: &SessionId,
+        entry: &str,
+    ) -> io::Result<Vec<PathBuf>> {
+        let own = Transcript::of_session(&self.projects, session)?;
+        let mut found: Vec<PathBuf> =
+            own.map(|own| own.path().to_owned()).into_iter().collect();
+        let mut folders = vec![self.stored.clone()];
+        while let Some(folder) = folders.pop() {
+            for file in fs::read_dir(&folder).if_there()?.into_iter().flatten() {
+                let file = file?;
+                let path = file.path();
+                if file.file_type()?.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|kind| kind == "jsonl")
+                    && Transcripts::names(&path, entry)?
+                {
+                    found.push(path);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Whether a line of the file at `path` holds `entry`.
+    fn names(path: &Path, entry: &str) -> io::Result<bool> {
+        // It may have gone back to a chat meanwhile.
+        let Some(file) = File::open(path).if_there()? else {
+            return Ok(false);
+        };
+        for line in BufReader::with_capacity(1 << 20, file).lines() {
+            if line?.contains(entry) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether `path` is a member's transcript.

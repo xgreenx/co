@@ -97,6 +97,7 @@ mod runqueue;
 mod runs;
 mod runsover;
 mod safeguards;
+mod seatmoves;
 mod selfmerge;
 mod stages;
 mod state;
