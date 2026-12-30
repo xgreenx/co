@@ -48,18 +48,13 @@ impl Command for ActionArgs {
         QueueCheck::Read
     }
 
-    fn run(
-        self,
-        ctx: &mut Context<'_>,
-        checked: Checked<Self>,
-    ) -> Result<ExitCode, Refusal> {
+    fn run(self, ctx: &mut Context<'_>, _: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let which = match self.action {
             _ if self.all => Which::Open,
             Some(named) => Which::Named(named),
             None => {
-                let store = place.store(&checked)?;
-                let own = place.conversation(store.reading())?;
+                let own = place.conversation(place.reader()?)?;
                 Which::Own(own.ok_or_else(|| {
                     Refusal::new(
                         "no conversation runs this command: name an action, or say --all",
