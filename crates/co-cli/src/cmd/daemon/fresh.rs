@@ -151,6 +151,14 @@ impl Freshness {
             let SeatMove { change, at, .. } = took;
             return Ok(Some(TookSeat { change, at }.into()));
         }
+        // Whoever takes the review that it gave back waits for the conversation.
+        if ended.is_none() && clears {
+            let now = self.store.reading().now();
+            if self.board.opens_left(&roster, now).contains(session) {
+                self.next.ring();
+                return Ok(None);
+            }
+        }
         let left_open = self.room.read(|mailroom| mailroom.left_open(session));
         let due = match ended {
             Some(due) => Some(due),

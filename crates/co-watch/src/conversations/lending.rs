@@ -458,7 +458,7 @@ impl<C: Chats> Exchange<C> {
                     }
                     tell
                 }
-                Err(why) => self.stays(roster, told, (session, &loan.keeper), &why),
+                Err(why) => self.stays(roster, told, (session, Some(&loan.keeper)), &why),
             });
         }
         tells

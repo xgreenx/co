@@ -19,6 +19,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    Clock,
     ForWhom,
     Home,
     Presence,
@@ -120,6 +121,7 @@ struct AtRest {
     board: CallBoard,
     staff: Arc<KeptStaff>,
     settings: Arc<SettingsSet>,
+    clock: Arc<dyn Clock + Send + Sync>,
     /// Who took a row.
     row: Option<Next>,
 }
@@ -135,11 +137,21 @@ impl Chats for AtRest {
             .moving(&self.settings, &self.staff.members()?.roster)?;
         let next = moving.into_iter().map(|(session, took)| Next {
             session,
-            action: took.action,
+            action: Some(took.action),
             apart: took.apart,
             read: Vec::new(),
         });
-        Ok(next.chain(self.row.clone()).collect())
+        let mut next: Vec<Next> = next.chain(self.row.clone()).collect();
+        let roster = self.staff.members()?.roster;
+        let mut leaving = self.board.opens_left(&roster, self.clock.now());
+        leaving.retain(|session| next.iter().all(|one| one.session != *session));
+        next.extend(leaving.into_iter().map(|session| Next {
+            session,
+            action: None,
+            apart: false,
+            read: Vec::new(),
+        }));
+        Ok(next)
     }
 
     fn awaits(&self, _: &str) -> Result<(), Refusal> {
@@ -231,6 +243,7 @@ impl Case {
                 board: seats.duty.board.clone(),
                 staff: Arc::clone(&seats.duty.staff),
                 settings: seats.duty.settings.now(),
+                clock: Arc::clone(&seats.desk.duties.sends.clock),
                 row: None,
             },
             opens: Box::new(Unopened),
@@ -271,6 +284,20 @@ impl Case {
             case.seats.desk.roster(Change::Holds(holds), "holds");
         }
         Ok(case)
+    }
+
+    /// The author took the review and read it in its conversation, which is given too.
+    fn read_by_the_author() -> Outcome<(Case, String)> {
+        let mut case = Case::open()?;
+        case.seats.is(AUTHOR, "developer", Presence::Idle);
+        case.seats.is(FIRST, "developer", Presence::Working);
+        case.seats.called();
+        assert!(case.takes(AUTHOR)?.moves);
+        assert_eq!(case.pass(1)?.len(), 1);
+        assert_eq!(case.pass(2)?, []);
+        let read = format!("{}\n{{\"text\":\"what was read\"}}", case.talk(AUTHOR)?);
+        fs::write(case.file(AUTHOR)?, &read)?;
+        Ok((case, read))
     }
 
     /// Where the chat of `session` reads its conversation.
@@ -414,7 +441,7 @@ fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
     // The author goes back to the work, and a peer goes on with the review.
     let back = Next {
         session: AUTHOR.to_owned(),
-        action: WORK.parse()?,
+        action: Some(WORK.parse()?),
         apart: false,
         read: Vec::new(),
     };
@@ -429,6 +456,52 @@ fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
     assert_eq!(case.talk(FIRST)?, begun);
     assert!(!case.stored(&review)?.exists());
     assert!(!case.takes(FIRST)?.moves);
+    Ok(())
+}
+
+/// The reader of a review gives it back and has nothing else to do, and a peer who asks in the same turn goes on in its conversation.
+/// Breaks: give the seat away while the chat runs the review, and the peer reads all of it anew; call the role before it can take
+/// the seat; leave the conversation in a chat that goes on with nothing; or start that chat for it.
+#[test]
+fn a_review_given_back_opens_once_its_conversation_is_stored() -> Outcome {
+    let (mut case, read) = Case::read_by_the_author()?;
+    let review = Action::review("developer", pull(URL).into());
+    case.seats.is(FIRST, "developer", Presence::Idle);
+    let said = case.seats.leave(AUTHOR, URL)?;
+    assert!(said.contains("once your turn is over"), "{said}");
+    let early = case.takes(FIRST).expect_err("the chat runs it still");
+    assert!(early.contains("has left the chat"), "{early}");
+    assert_eq!(case.seats.called(), [""; 0]);
+    assert!(case.takes(FIRST).is_err(), "nor after a pass");
+
+    assert_eq!(case.pass(3)?, [], "nothing starts the chat");
+    assert_eq!(fs::read_to_string(case.stored(&review)?)?, read);
+    assert!(!case.talk(AUTHOR)?.contains("what was read"));
+    assert_eq!(case.pass(4)?, []);
+    assert_eq!(case.seats.called(), [FIRST]);
+    assert!(case.takes(FIRST)?.moves);
+    assert_eq!(case.pass(5)?.len(), 1);
+    assert_eq!(case.talk(FIRST)?, read);
+    Ok(())
+}
+
+/// Breaks: let a seat wait for good for a chat that never leaves its review; or forget at a start of the daemon that it waits.
+#[test]
+fn a_review_given_back_opens_after_the_time_of_a_seat_at_the_latest() -> Outcome {
+    let (mut case, _) = Case::read_by_the_author()?;
+    case.seats.called();
+    case.seats.is(FIRST, "developer", Presence::Idle);
+    case.seats.leave(AUTHOR, URL)?;
+    assert_eq!(case.seats.called(), [""; 0]);
+    case.seats.duty.board = CallBoard::of(Waits::default().into());
+    let now: jiff::Timestamp = NOW.parse()?;
+    for (minutes, opens) in [(14, false), (16, true)] {
+        let now = now + jiff::SignedDuration::from_mins(minutes);
+        case.seats.desk.at(&now.to_string());
+        let called = case.seats.called().contains(&FIRST.to_owned());
+        assert_eq!(called, opens, "{minutes} minutes");
+        assert_eq!(case.takes(FIRST).is_ok(), opens, "{minutes} minutes");
+    }
     Ok(())
 }
 
@@ -471,7 +544,7 @@ fn an_author_goes_on_in_no_review_that_knows_other_things() -> Outcome {
     case.seats.desk.roster(Change::Holds(holds), "holds");
     let other = Next {
         session: FIRST.to_owned(),
-        action: OTHER.parse()?,
+        action: Some(OTHER.parse()?),
         apart: false,
         read: Vec::new(),
     };
@@ -614,7 +687,7 @@ fn a_review_taken_again_from_the_row_comes_back_to_its_own_conversation() -> Out
         };
         let back = Next {
             session: key.to_owned(),
-            action: row.parse()?,
+            action: Some(row.parse()?),
             apart: false,
             read: Vec::new(),
         };
@@ -656,7 +729,7 @@ fn a_chat_that_just_came_to_a_review_is_there_while_others_read_the_staff() -> O
 
     let back = Next {
         session: FIRST.to_owned(),
-        action: OTHER.parse()?,
+        action: Some(OTHER.parse()?),
         apart: false,
         read: Vec::new(),
     };

@@ -120,11 +120,15 @@ use co_watch::{
         CallBoard,
         CallNews,
         Followed,
+        Leaving,
         OpenSeat,
         SeatTakes,
     },
     conversations::{
-        exchange::Chats as _,
+        exchange::{
+            Chats as _,
+            Next,
+        },
         stirs::Stirs,
     },
     crowded::OpenPulls,
@@ -709,7 +713,7 @@ fn a_question_goes_to_the_chat_that_is_free_for_it() -> Outcome {
     let next = || -> Outcome<Vec<(String, String)>> {
         let next = case.chats().next(&BTreeMap::new(), &|_| true)?.into_iter();
         Ok(next
-            .map(|next| (next.session, next.action.to_string()))
+            .filter_map(|next| Some((next.session, next.action?.to_string())))
             .collect())
     };
     runs(Runners::default());
@@ -760,6 +764,48 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
         let is_kept = chats.keeps(DEV)?.is_some();
         assert_eq!(is_kept, status == "busy", "{status}");
     }
+    Ok(())
+}
+
+/// The member gave a review back that its chat still runs. Breaks: leave the conversation there, and who takes the review next waits
+/// for it; tell nobody as the turn ends; or put the conversation of a row away.
+#[test]
+fn a_chat_leaves_the_review_that_its_member_gave_back() -> Outcome {
+    let case = Case::open()?;
+    let now: At = jiff::Timestamp::now().into();
+    case.runs()?;
+    case.has_seats("local_peer", &[now])?;
+    let change = ChangeName::from(pull(URL));
+    let mut followed = case.board.seats(&change).ok_or("the seat")?;
+    for seat in &mut followed.seats {
+        seat.to = None;
+        seat.leaving = Some(Leaving {
+            member: DEV.to_owned(),
+            at: now,
+        });
+    }
+    let shown = BTreeMap::from([(change.clone(), followed)]);
+    case.board.show(shown.clone(), BTreeMap::new());
+    case.records(process::id(), (DEV, RUNS), "idle")?;
+    let next = || case.chats().next(&BTreeMap::new(), &|_| true);
+    assert_eq!(next()?, [], "it runs the conversation of a row");
+
+    case.logs(Change::Holds(Holds {
+        at: BEGAN.parse()?,
+        session: DEV.to_owned(),
+        conversation: RUNS.to_owned(),
+        actions: vec![Action::review("developer", change)],
+        begun: true,
+        given: Vec::new(),
+    }))?;
+    case.board.show(shown, BTreeMap::new());
+    let leaves = Next {
+        session: DEV.to_owned(),
+        action: None,
+        apart: false,
+        read: Vec::new(),
+    };
+    assert_eq!(next()?, [leaves]);
     Ok(())
 }
 

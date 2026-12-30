@@ -246,6 +246,13 @@ impl Chats for LiveChats {
         let company = self.looks.company(&set);
         let roster = company.store.reading().roster()?;
         let due = company.due_fresh(&roster, None)?;
+        let now = company.store.reading().now();
+        let mut leaving = self.board.opens_left(&roster, now);
+        // One that took a row goes on with that.
+        leaving.retain(|session| {
+            let due = due.get(session);
+            due.is_none_or(|due| !matches!(due.over, Over::Took(_)))
+        });
         let mut next = Vec::new();
         for (session, took) in self.board.moving(&set, &roster)? {
             // Also while a turn runs there, which keeps the chat: the exchange looks again soon only for one that is named.
@@ -254,7 +261,7 @@ impl Chats for LiveChats {
             if !due.contains_key(&session) {
                 next.push(Next {
                     session,
-                    action: took.action,
+                    action: Some(took.action),
                     apart: took.apart,
                     // What it read stays with the conversation, which it goes back to.
                     read: Vec::new(),
@@ -270,7 +277,7 @@ impl Chats for LiveChats {
             let role = CompanyRoles::position_of(&member.role);
             match &due.over {
                 Over::Took(took) if due.is_summed() => Some(Next {
-                    action: Action::work(role, took.row.clone()),
+                    action: Some(Action::work(role, took.row.clone())),
                     apart: false,
                     read: self.looks.read_since(&session, due.unsaid_since()),
                     session,
@@ -297,6 +304,13 @@ impl Chats for LiveChats {
             let keeps = |session: &str| Ok(self.keeps(session)?.is_some());
             next.extend(offers.next(keeps, begins)?);
         }
+        leaving.retain(|session| next.iter().all(|one| one.session != *session));
+        next.extend(leaving.into_iter().map(|session| Next {
+            session,
+            action: None,
+            apart: false,
+            read: Vec::new(),
+        }));
         Ok(next)
     }
 

@@ -48,7 +48,9 @@ impl Offers<'_> {
         let run: BTreeSet<&Action> = begun.collect();
         let mut next: Vec<Next> = Vec::new();
         for AskedResearch { action, askers } in &self.waiting {
-            if run.contains(action) || next.iter().any(|one| one.action == *action) {
+            if run.contains(action)
+                || next.iter().any(|one| one.action.as_ref() == Some(action))
+            {
                 continue;
             }
             let going = self.going.iter().find(|(_, on)| *on == action);
@@ -89,7 +91,7 @@ impl Offers<'_> {
                 self.free.remove(session);
                 next.push(Next {
                     session: session.clone(),
-                    action: action.clone(),
+                    action: Some(action.clone()),
                     // One that knows more is the chat's own work.
                     apart: true,
                     read: Vec::new(),

@@ -1158,7 +1158,7 @@ fn the_ringer_finds_the_folder_of_a_chat_that_was_exchanged() -> Result<(), Box<
             },
             next: vec![Next {
                 session: DEV.to_owned(),
-                action: "developer/work/T-0001/Menu".parse()?,
+                action: Some("developer/work/T-0001/Menu".parse()?),
                 apart: false,
                 read: Vec::new(),
             }],

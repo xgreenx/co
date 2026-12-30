@@ -147,6 +147,7 @@ pub use board::{
     Followed,
     HearRoute,
     LeaveRoute,
+    Leaving,
     NotLeft,
     NotTaken,
     OpenSeat,
@@ -460,6 +461,9 @@ pub(crate) struct Call {
     /// Who gave the seat back, with the commit at which none of them hears of it again.
     #[serde(default)]
     left: BTreeMap<String, Sha>,
+    /// Whose chat has the conversation of the review still, having given the seat back.
+    #[serde(default)]
+    leaving: Option<Leaving>,
     /// How it stands open at the newest commit; none while somebody has it.
     #[serde(default)]
     lonely: Option<Lonely>,
@@ -1630,6 +1634,16 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             && last.is_none()
             && vacant.last.is_none()
             && vacant.is_architects();
+        let number = round.open.number.map(ChangeName::Number);
+        let names = number.into_iter().chain([pr.clone()]).collect();
+        let leaving = self
+            .board
+            .leaving(pr, group)
+            .or_else(|| last.and_then(|last| last.leaving.clone()))
+            .filter(|leaving| {
+                let by = (now, round.times.seat);
+                leaving.lasts(&round.members.roster, (&names, group), by)
+            });
         let reading = self.reading(round, vacant, &words, last);
         let mut late = last.map(|last| last.late.clone()).unwrap_or_default();
         let had = reading.as_ref().and_then(|reading| reading.to.clone());
@@ -1648,6 +1662,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             asked: None,
             late: BTreeSet::new(),
             left: BTreeMap::new(),
+            leaving: None,
             lonely: None,
         };
         if let Some(reading) =
@@ -1697,7 +1712,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let waits = call
                 .asked
                 .is_some_and(|asked| now < Timestamp::from(asked) + next);
-            if !(waits && may_take) {
+            // Whoever took it now would read anew what lies in that chat.
+            if leaving.is_none() && !(waits && may_take) {
                 // A turn can last for hours, and the seat would wait for its end.
                 let rides = sitters.free.is_empty();
                 let mut next = if rides {
@@ -1731,6 +1747,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         }
         call.late = late;
         call.left = left;
+        call.leaving = leaving.filter(|_| call.to.is_none());
+        if let Some(leaving) = &call.leaving {
+            self.wake(leaving.until(round.times.seat));
+        }
         let shows = OpenSeat {
             group: group.clone(),
             readers: round.readers(vacant),
@@ -1749,6 +1769,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             heard: call.heard.clone(),
             asked: call.asked,
             left: BTreeSet::new(),
+            leaving: call.leaving.clone(),
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             waits: waits && call.to.is_none() && !call.nobody,
             nobody: call.nobody,
@@ -1846,6 +1867,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             asked: None,
             late: BTreeSet::new(),
             left: BTreeMap::new(),
+            leaving: None,
             lonely: None,
         })
     }

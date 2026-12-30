@@ -168,6 +168,9 @@ pub struct OpenSeat {
     /// The sessions of those who gave it back since the duty's last pass.
     #[serde(skip)]
     pub left: BTreeSet<String>,
+    /// Whose chat has the conversation of the review still, having given it back.
+    #[serde(skip)]
+    pub leaving: Option<Leaving>,
     /// The session of who gave the last verdict for it.
     #[serde(skip)]
     pub last: Option<String>,
@@ -192,7 +195,10 @@ pub struct OpenSeat {
 impl OpenSeat {
     /// Whether `member` may take it now.
     pub(crate) fn free_for(&self, member: &str) -> bool {
-        self.to.is_none() && self.able.contains(member)
+        let leaving = self.leaving.as_ref();
+        self.to.is_none()
+            && self.able.contains(member)
+            && leaving.is_none_or(|leaving| leaving.member == member)
     }
 
     /// When who reads took it last.
@@ -204,6 +210,40 @@ impl OpenSeat {
     fn next_hears(&self, now: Timestamp, time: Minutes) -> bool {
         let over = |asked| Timestamp::from(asked) + SignedDuration::from(time) <= now;
         !self.waits && self.asked.is_none_or(over)
+    }
+}
+
+/// A seat that was given back while the chat of who did so ran the conversation of its review: whoever takes it next goes on in
+/// that one, so it opens to nobody else before that lies in the store.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Leaving {
+    /// The session of who gave it back.
+    pub member: String,
+    /// When.
+    pub at: At,
+}
+
+impl Leaving {
+    /// When the seat opens all the same, `time` being how long a seat is kept.
+    pub(crate) fn until(&self, time: Minutes) -> Timestamp {
+        Timestamp::from(self.at) + SignedDuration::from(time)
+    }
+
+    /// Whether the chat still runs, by `roster`, the conversation that was begun for the review of the change with `names` by
+    /// one of `group`, and `time` is not over at `now`.
+    pub(crate) fn lasts(
+        &self,
+        roster: &Roster,
+        (names, group): (&BTreeSet<ChangeName>, &Group),
+        (now, time): (Timestamp, Minutes),
+    ) -> bool {
+        let member = roster.by_session(&self.member);
+        let running = member.and_then(|_| roster.running.get(&self.member));
+        let keeper = running.and_then(|running| {
+            Action::keeper(roster.known_to(&self.member, &running.conversation))
+        });
+        let role = keeper.and_then(|keeper| keeper.reviews(names));
+        now < self.until(time) && role.is_some_and(|role| role.is_in(group))
     }
 }
 
@@ -226,7 +266,7 @@ pub struct Followed {
 
 impl Followed {
     /// The names of it, which its request has as `change`.
-    fn names(&self, change: &ChangeName) -> BTreeSet<ChangeName> {
+    pub(crate) fn names(&self, change: &ChangeName) -> BTreeSet<ChangeName> {
         let number = self.number.map(ChangeName::Number);
         number.into_iter().chain([change.clone()]).collect()
     }
@@ -606,6 +646,30 @@ impl CallBoard {
         self.of_seat(change, group, |seat| (seat.left.clone(), Some(seat.since)))
     }
 
+    /// Whose chat has the conversation of the review still, having given back the seat of `group` on `change`.
+    pub(crate) fn leaving(&self, change: &ChangeName, group: &Group) -> Option<Leaving> {
+        self.of_seat(change, group, |seat| seat.leaving.clone())?
+    }
+
+    /// Opens to its role each seat that was given back whose conversation has left the chat by `roster`, or did not for as long
+    /// as a seat is kept, and gives the sessions of the chats that the others wait for.
+    pub fn opens_left(&self, roster: &Roster, now: Timestamp) -> BTreeSet<String> {
+        let time = self.times().seat;
+        let mut waited = BTreeSet::new();
+        let mut followed = self.followed.lock().whole();
+        for (change, one) in followed.iter_mut() {
+            let names = one.names(change);
+            for seat in &mut one.seats {
+                let leaving = seat.leaving.take();
+                seat.leaving = leaving.filter(|leaving| {
+                    leaving.lasts(roster, (&names, &seat.group), (now, time))
+                });
+                waited.extend(seat.leaving.iter().map(|leaving| leaving.member.clone()));
+            }
+        }
+        waited
+    }
+
     /// What `read` makes of the seat of `group` on `change`.
     fn of_seat<T>(
         &self,
@@ -749,6 +813,12 @@ impl fmt::Display for OpenSeat {
             None if self.waits => write!(
                 f,
                 "{positions}: open to that role since {}, and called once the question about its design is answered",
+                self.since
+            ),
+            None if self.leaving.is_some() => write!(
+                f,
+                "{positions}: given back at {}, and open to that role once the conversation of the review has left the chat of \
+                 who did",
                 self.since
             ),
             None => write!(f, "{positions}: open to that role since {}", self.since),
@@ -1137,6 +1207,40 @@ impl SeatTakes {
         Ok(chats.map_err(Refusal::of)?.contains(member))
     }
 
+    /// Opens the seats that were given back whose conversations have left the chats of who did.
+    fn opens_left(&self) {
+        match self.staff.members_now() {
+            Ok(staff) => {
+                let now = self.sends.clock.now();
+                self.board.opens_left(&staff.roster, now);
+            }
+            Err(error) => {
+                tracing::warn!(%error, "whether a review that was given back left its chat is not known");
+            }
+        }
+    }
+
+    /// What the seat of `group` on `change`, which `member` gives back at `at`, waits for; none where their chat does not run
+    /// the conversation of that review, or keeps its own for all it does.
+    fn leaving(
+        &self,
+        member: &str,
+        (change, group): (&ChangeName, &Group),
+        at: At,
+    ) -> Result<Option<Leaving>, Refusal> {
+        let roster = self.staff.members_now()?.roster;
+        let chats = Exchanges::chats(&self.sends.settings.now(), &roster);
+        let is_exchanged = chats.map_err(Refusal::of)?.contains(member);
+        let names = self.board.seats(change).unwrap_or_default().names(change);
+        let leaving = Leaving {
+            member: member.to_owned(),
+            at,
+        };
+        let by = (at.into(), self.board.times().seat);
+        let lasts = is_exchanged && leaving.lasts(&roster, (&names, group), by);
+        Ok(lasts.then_some(leaving))
+    }
+
     /// Whether the chat of `member`, who has a seat since `since`, came to its conversation after that; told once of each.
     fn arrived(&self, member: &str, since: At) -> bool {
         let staff = self.staff.members_now().inspect_err(|error| {
@@ -1217,6 +1321,7 @@ impl SeatTakes {
                 moves,
             });
         }
+        self.opens_left();
         let begun = self.reviews_apart(member, runs)?;
         let lets = |one: &ChangeName, seat: &OpenSeat| {
             let of_seat = |(change, role): &(ChangeName, RoleKey)| {
@@ -1281,6 +1386,7 @@ impl SeatTakes {
             seat.again = None;
             seat.text = text.clone();
             seat.left.remove(member);
+            seat.leaving = None;
         });
         let has = HasSeat { wrote, took: since };
         let (action, moves) = self.goes_on(member, &taken, (act, has), goes_there);
@@ -1295,14 +1401,16 @@ impl SeatTakes {
         })
     }
 
-    /// Opens the seat of `change` that `member` has to its role again, without the ask of it.
+    /// Opens the seat of `change` that `member` has to its role again, without the ask of it: at once, or as the conversation of
+    /// the review has left their chat.
     fn leave(&self, member: &str, change: ChangeName) -> Result<String, NotLeft> {
         let turn = self.board.turn();
         let change = self.board.listed(change);
         let held = self.board.own(&change, member, |seat| {
-            (seat.alone, seat.text.clone(), seat.readers.clone())
+            let readers = seat.readers.clone();
+            (seat.alone, seat.text.clone(), readers, seat.group.clone())
         });
-        let Some((alone, text, readers)) = held else {
+        let Some((alone, text, readers, group)) = held else {
             return Err(NotLeft::NoSeat(change));
         };
         // An ask that its member had not begun may have moved on since the last pass, and the seat with it.
@@ -1318,7 +1426,14 @@ impl SeatTakes {
         }
         self.sends.take_back(&text)?;
         let now = self.sends.clock.now().into();
+        let leaving = self.leaving(member, (&change, &group), now);
+        let leaving = leaving.unwrap_or_else(|error| {
+            tracing::warn!(%error, member, "whether a chat runs the review that it gives back is not known");
+            None
+        });
+        let waits = leaving.is_some();
         self.board.own(&change, member, |seat| {
+            seat.leaving = leaving;
             seat.to = None;
             seat.name = None;
             seat.since = now;
@@ -1332,7 +1447,12 @@ impl SeatTakes {
         self.sends.room.moved(Part::Seats);
         // The role hears of it by a pass.
         self.news.all();
-        Ok(format!("{change} is open to its role again."))
+        Ok(match waits {
+            true => format!(
+                "{change} opens to its role again once your turn is over: whoever takes it goes on in this conversation."
+            ),
+            false => format!("{change} is open to its role again."),
+        })
     }
 }
 
@@ -1354,6 +1474,7 @@ impl Answer<HearRoute> for SeatTakes {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Option<String>, Refusal> {
         let member = asking.member.as_str();
         let turn = self.board.turn();
+        self.opens_left();
         let now = self.sends.clock.now();
         let time = self.board.times().next;
         let new = |_: &ChangeName, seat: &OpenSeat| {

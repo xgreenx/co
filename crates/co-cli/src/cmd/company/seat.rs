@@ -613,7 +613,7 @@ impl Command for SeatArgs {
     }
 }
 
-/// Give back a review that you took: its seat is open to your role again at once, and at this commit you hear no more of it.
+/// Give back a review that you took: its seat opens to your role again as your turn ends, and at this commit you hear no more of it.
 #[derive(Debug, Args)]
 pub struct SeatLeaveArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>, or the number of a change, `C-0001`

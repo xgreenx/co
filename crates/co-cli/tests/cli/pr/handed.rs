@@ -1380,7 +1380,7 @@ impl Daemon {
             chats: Chats {
                 next: Next {
                     session: chat.session(),
-                    action: action.clone(),
+                    action: Some(action.clone()),
                     apart: false,
                     read: Vec::new(),
                 },
