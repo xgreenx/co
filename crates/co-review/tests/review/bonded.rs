@@ -728,6 +728,12 @@ fn a_side_compared_from_the_work_is_open_in_the_review_apart() -> Outcome {
     std::fs::write(case.desk.path("plan.md"), plan)?;
     let pr = pull(URL);
     case.desk.writes_a_part("peer", &pr)?;
+    let rows = PrRow {
+        url: pr.clone().into(),
+        row: "Stream".to_owned(),
+        beside: vec!["Part".to_owned()],
+    };
+    case.desk.write_as("local_developer", rows)?;
     case.before("peer")?;
     let work = case.verdict("peer", BESIDE)?;
     assert!(work.is_err(), "the second side is open: {work:?}");
