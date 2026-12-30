@@ -41,6 +41,7 @@ use co_messages::{
         OpenRoute,
     },
 };
+use co_watch::calls::HearRoute;
 use jiff::Timestamp;
 use serde::{
     Deserialize,
@@ -89,9 +90,17 @@ struct Desk {
     asked: Arc<Mutex<Vec<String>>>,
 }
 
+/// What the daemon says of a review that is open to the member.
+const REVIEW: &str = "A review waits for you: https://github.com/acme/shop/pull/8";
+
 impl Desk {
     /// The desk whose daemon names `open` as the member's queue; without a daemon where it is none.
     fn open(open: Option<Vec<Item>>) -> Outcome<Desk> {
+        Desk::with(open, None)
+    }
+
+    /// The same, whose daemon offers `review` to the member.
+    fn with(open: Option<Vec<Item>>, review: Option<&'static str>) -> Outcome<Desk> {
         let desk = Desk {
             home: short_home(),
             tasks: tempfile::tempdir()?,
@@ -109,6 +118,7 @@ impl Desk {
                     OpenRoute::NAME => Answer::of(&open),
                     StandsRoute::NAME => Answer::of(&None::<String>),
                     EndedRoute::NAME => Answer::of(&()),
+                    HearRoute::NAME => Answer::of(&review),
                     _ => Answer::refused("no such route"),
                 };
                 asked.lock().expect("the routes").push(request.route);
@@ -194,16 +204,29 @@ fn a_note_that_no_hook_took_ends_no_later_turn() -> Outcome {
 /// word of it; or end it where nobody can say what that is.
 #[test]
 fn a_last_act_ends_no_turn_that_the_stop_hook_would_hold() -> Outcome {
+    let ask = Item::Ask {
+        id: "M-0001".parse()?,
+        from: member_name("dev-2"),
+        at: "2026-12-17T18:00:00+00:00".parse()?,
+        review: None,
+        left: Vec::new(),
+    };
     let task: TaskId = "T-0001".parse()?;
-    let desk = Desk::open(Some(vec![Item::Learned { task }]))?;
-    desk.went_through(Duration::ZERO)?;
-    let said = desk.says("post", LAST, None)?;
-    assert_eq!(said.goes_on, None);
-    let added = said
-        .hook_specific_output
-        .and_then(|said| said.additional_context);
-    let added = added.ok_or("it says nothing of what is open")?;
-    assert!(added.contains("T-0001"), "{added}");
+    for (open, review, named) in [
+        (vec![Item::Learned { task }], None, "T-0001"),
+        (vec![ask], None, "M-0001"),
+        (Vec::new(), Some(REVIEW), REVIEW),
+    ] {
+        let desk = Desk::with(Some(open), review)?;
+        desk.went_through(Duration::ZERO)?;
+        let said = desk.says("post", LAST, None)?;
+        assert_eq!(said.goes_on, None, "{named}");
+        let added = said
+            .hook_specific_output
+            .and_then(|said| said.additional_context);
+        let added = added.ok_or("it says nothing of what is open")?;
+        assert!(added.contains(named), "{added}");
+    }
 
     let down = Desk::open(None)?;
     down.went_through(Duration::ZERO)?;
