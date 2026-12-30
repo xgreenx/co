@@ -16,3 +16,5 @@
   that an open row names, whose row is open, that a run of the queue reads, or that a program uses. The owner of
   unsaved ones is asked once, of the biggest first: an empty file `.co-done` in it lets it go, a line in its file
   `.co-keep` says why it stays.
+
+  Without `[finished]`, `co settings check` asks an entry in `unreleased.toml` for `finished` of `disk.toml`.

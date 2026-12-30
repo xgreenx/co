@@ -1641,7 +1641,7 @@ fn a_name_of_the_base_stops_only_what_github_shows() {
     let shown = finds(&same, Readers::Anybody).expect("a find");
     assert!(shown.contains("notes.md:1: Lovelace"), "{shown}");
     let stays = finds(&new, Readers::Machine).expect("a find");
-    assert!(stays.ends_with("notes.md:1: LovelaceNew\n"), "{stays}");
+    assert!(stays.ends_with("notes.md:1: LovelaceNew"), "{stays}");
 }
 
 /// Break: say that the run waits before the line on GitHub, and who reads the last line alone takes it for refused.

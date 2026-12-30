@@ -2956,6 +2956,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     let missing = faults()?;
     let off = [
         "`by_itself` of disk.toml",
+        "`finished` of disk.toml",
         "`only_way` of memory.toml",
         "`only_read_by` of second-look.toml",
         "`asks_split` of routing.toml",
@@ -2988,6 +2989,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     };
     let all = [
         ("disk.toml", "by_itself"),
+        ("disk.toml", "finished"),
         ("memory.toml", "only_way"),
         ("lanes.toml", "programs_need_gb"),
         ("lanes.toml", "silent"),
