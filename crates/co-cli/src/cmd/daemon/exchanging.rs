@@ -21,9 +21,12 @@ use super::{
     hearing::StoreHearing,
     pressing::LiveLooks,
 };
-use crate::cmd::hook::longrun::{
-    InBackground,
-    LongRuns,
+use crate::cmd::{
+    hook::longrun::{
+        InBackground,
+        LongRuns,
+    },
+    msg::Wait,
 };
 use co_core::{
     At,
@@ -145,6 +148,7 @@ impl ChatProcesses {
         live: &[SessionRecord],
     ) -> Result<Option<Vec<InBackground>>, Refusal> {
         let left = self.hearing.left(session)?;
+        let wait = Wait::own(&self.home, session);
         let mut behind = Vec::new();
         for record in live {
             let (Some(_), Some(pid)) = (&record.session_id, record.pid) else {
@@ -157,7 +161,7 @@ impl ChatProcesses {
                 .map(str::parse)
                 .collect::<Result<_, _>>()
                 .map_err(Refusal::of)?;
-            behind.extend(LongRuns::running(&self.home, &ran, OwnPid(pid))?);
+            behind.extend(LongRuns::running(&self.home, &ran, OwnPid(pid), &wait)?);
         }
         Ok(Some(behind))
     }

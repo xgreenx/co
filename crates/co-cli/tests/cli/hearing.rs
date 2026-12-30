@@ -68,6 +68,7 @@ use co_core::{
     FormerName,
     Home,
     Joined,
+    Own,
     Pid,
     Refusal,
     SessionRecord,
@@ -173,8 +174,12 @@ const ASLEEP: &str = "hearing::a_claude_asleep";
 const RUNS: &str = "co-hearing-test: runs";
 /// The line that has it start a command.
 const STARTS: &str = "start";
-/// Before the line of a command that it starts by a shell, as Claude Code does.
+/// Before the line of a command that it starts by a shell, as Claude Code does; the command says [`RUNS`] itself.
 const EVALS: &str = "eval ";
+/// The test that runs as a wait for messages: [`a_wait_recorded`].
+const WAITING: &str = "hearing::a_wait_recorded";
+/// The variable that names the record of [`a_wait_recorded`].
+const RECORD: &str = "CO_HEARING_TEST_RECORD";
 /// A line of an ordinary turn, which holds no marker.
 const TURN: &str = r#"{"type":"user","uuid":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e","timestamp":"2026-12-17T10:45:00.000Z","isSidechain":false,"message":{"content":[{"type":"text","text":"go on"}]}}"#;
 static HIRED: LazyLock<[String; 2]> = LazyLock::new(|| {
@@ -782,17 +787,35 @@ fn a_claude_asleep() {
             let begun = cat.stdin(Stdio::piped()).stdout(Stdio::null()).spawn();
             command = Some(Running::of(begun.unwrap_or_else(|e| panic!("{e}"))));
         } else if let Some(ran) = line.strip_prefix(EVALS) {
-            // The shell waits for its input, and that ends before the command would begin.
             let ran = ran.replace('\'', r#"'"'"'"#);
             let mut shell = Command::new("sh");
-            shell.args(["-c", &format!("read -r line && eval '{ran}' < /dev/null")]);
-            let begun = shell.stdin(Stdio::piped()).stdout(Stdio::null()).spawn();
-            command = Some(Running::of(begun.unwrap_or_else(|e| panic!("{e}"))));
-        } else {
-            drop(command.take());
+            shell.args(["-c", &format!("eval '{ran}' && pwd")]);
+            let begun = shell.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn();
+            let mut begun = begun.unwrap_or_else(|e| panic!("{e}"));
+            let said = begun.stdout.take().map(BufReader::new);
+            let mut shell = Running(begun, said);
+            shell.says_so();
+            command = Some(shell);
+        } else if let Some(mut ends) = command.take() {
+            // What a shell started lives until its input closes, and has its output open until then.
+            drop(ends.0.stdin.take());
+            if let Some(said) = &mut ends.1 {
+                io::copy(said, &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
+            }
         }
         println!("{RUNS}");
     }
+}
+
+/// A wait for messages as `co msg wait` stands: it records itself at [`RECORD`] and runs until its input closes.
+#[test]
+#[ignore = "a_claude_asleep runs it, with the record its test names"]
+fn a_wait_recorded() {
+    let record = std::env::var(RECORD).unwrap_or_else(|e| panic!("{e}"));
+    let held = Own::new(record).hold().unwrap_or_else(|e| panic!("{e}"));
+    println!("{RUNS}");
+    io::copy(&mut io::stdin(), &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
+    drop(held);
 }
 
 /// Breaks: end a chat in which a turn or a command of its own runs, or a person typed or stopped it a moment ago; keep one for
@@ -938,35 +961,56 @@ fn what_runs_in_the_background_of_a_chat_is_named_until_it_ends()
     Ok(())
 }
 
-/// Breaks: take the process of a wait for messages for a command that began beside it and was stopped; or take that of the
-/// command for the wait's, and end the chat over it.
+/// Breaks: take the process of a wait for messages for a command that began beside it and was stopped, also where the wait took
+/// its shell's place; or take that of the command for the wait's, and end the chat over it; or over a command that holds
+/// the wait and does more.
 #[test]
 fn a_wait_for_messages_stands_for_no_command_that_began_beside_it()
 -> Result<(), Box<dyn Error>> {
     const MAKE: &str = "make all && echo 'co msg wait'";
+    const MORE: &str = "co msg wait && make all";
     let company = Company::new();
     let chat = ChatProcesses {
         hearing: Arc::new(company.hearing()),
         home: Home::at(company.home.path()),
     };
-    let mut running = company.claude(&[]);
+    let record = company.path(&format!(".cache/co-inbox/{DEV}.msg-wait.json"));
+    let mut running = company.claude(&[(RECORD, &record.to_string_lossy())]);
     let named = || -> Result<Vec<String>, Refusal> {
         let behind = chat.behind(DEV)?.unwrap_or_default();
         Ok(behind.into_iter().map(|one| one.command).collect())
     };
-    for wait in ["/c/bin/co msg wait", "cd '/c' && bin/co msg wait"] {
-        for (runs, keeps) in [(wait, None), (MAKE, Some(MAKE))] {
-            running.told(&format!("{EVALS}{runs}"));
-            let began = Timestamp::now();
-            for (call, command) in [("toolu_1", MAKE), ("toolu_2", wait)] {
-                let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/{call}"));
-                let text = format!(
-                    r#"{{"command":"{command}","folder":"/w","start":"{began}"}}"#
-                );
-                Company::write(&kept, &text);
-            }
-            assert_eq!(named()?, Vec::from_iter(keeps), "{wait}: {runs} runs");
+    let program = std::env::current_exe()?;
+    let waits = format!(
+        "'{}' {WAITING} --exact --ignored --nocapture",
+        program.display()
+    );
+    let makes = format!("echo '{RUNS}'; read -r line");
+    for (wait, runs, keeps) in [
+        ("exec /c/bin/co msg wait", format!("exec {waits}"), None),
+        ("/c/bin/co msg wait", waits.clone(), None),
+        (
+            "cd '/' && c/bin/co msg wait",
+            format!("cd '/' && {waits}"),
+            None,
+        ),
+        ("exec /c/bin/co msg wait", makes, Some(MAKE)),
+        (MORE, waits, Some(MORE)),
+    ] {
+        running.told("end");
+        running.told(&format!("{EVALS}{runs}"));
+        let began = Timestamp::now();
+        // A command that holds the wait began alone.
+        let beside = if wait == MORE { MORE } else { MAKE };
+        for (call, command) in [("toolu_1", beside), ("toolu_2", wait)] {
+            let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/{call}"));
+            let text =
+                format!(r#"{{"command":"{command}","folder":"/w","start":"{began}"}}"#);
+            Company::write(&kept, &text);
         }
+        let mut named = named()?;
+        named.dedup();
+        assert_eq!(named, Vec::from_iter(keeps), "{wait}: {runs} runs");
     }
     Ok(())
 }
