@@ -214,9 +214,11 @@ impl Sends<'_> {
         let opened = opened.unwrap_or_else(|| machine.call())?;
         let runner = &*self.runner;
         let git = Git::of(clone, runner);
+        let joined = self.away().joined();
         let files = Files {
             clone,
             tree: &job.tree,
+            joined: &joined,
             runner,
         };
         let whats: Vec<&What> = runs.iter().map(|run| run.what).collect();

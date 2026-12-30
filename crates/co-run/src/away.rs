@@ -608,6 +608,11 @@ impl Away<'_> {
         self.searched(git, base, &git.commit(base, tree)?, Readers::Within)
     }
 
+    /// The folder that keeps the trees with the files of submodules in them.
+    pub(crate) fn joined(&self) -> PathBuf {
+        self.searched.join("joined")
+    }
+
     /// Passes `commit` on `base`, which stand for all of `whole`: once found clean it is not searched again.
     fn searched_once(
         &self,

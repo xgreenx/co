@@ -30,6 +30,7 @@ use std::{
 
 use co_callers::{
     Asked,
+    Files,
     Index,
     NoIndex,
     ReadBy,
@@ -989,12 +990,35 @@ impl<G: GitHub> CallersIndex<G> {
         })
     }
 
-    /// Keeps what the settings say now of the indexes of each of `repos`, for the builds that follow.
+    /// Keeps what the settings say now of the indexes of each of `repos`, for the builds that follow. No other machine reads a
+    /// repository with submodules.
     fn keep_settings(&self, repos: &BTreeSet<Repo>) -> Result<(), CallersIndexError> {
-        for (repo, read_by) in self.compiler.settings(repos) {
-            Shelf::of(&self.state, &repo).keep_settings(&read_by)?;
+        for (repo, mut read_by) in self.compiler.settings(repos) {
+            let shelf = Shelf::of(&self.state, &repo);
+            if read_by.target.is_some() {
+                match self.has_submodule(&repo) {
+                    Some(true) => read_by.target = None,
+                    Some(false) => {}
+                    // The first look after a start tells of its main branch.
+                    None if shelf.is_new()? => {}
+                    None => read_by.target.clone_from(&shelf.read_by().target),
+                }
+            }
+            shelf.keep_settings(&read_by)?;
         }
         Ok(())
+    }
+
+    /// Whether the newest commit of main that the copy of `repo` holds has a submodule; none where that is not known.
+    fn has_submodule(&self, repo: &Repo) -> Option<bool> {
+        let copy = self.mirrors.of(repo);
+        let newest = copy.base(self.mains.last(repo)?).ok()?;
+        let files = Files {
+            clone: copy.git_dir(),
+            commit: &newest,
+            runner: &System::default(),
+        };
+        files.has_submodule().ok()
     }
 
     /// The repositories in work: those with an open request, and those of `named` that `turns` say somebody works in, once the
@@ -1235,8 +1259,10 @@ impl<G: GitHub> CallersIndex<G> {
             return Ok(());
         };
         let since = *self.waits.entry(repo.clone()).or_insert(now);
+        // Another machine builds beside this one's runs.
+        let builds_here = self.watched(repo).shelf().read_by().target.is_none();
         // The wait begins anew with each start of the daemon, and a first index comes once.
-        if !is_first && self.compiler.is_busy() && since + WAITS > now {
+        if !is_first && builds_here && self.compiler.is_busy() && since + WAITS > now {
             return Ok(());
         }
         self.waits.remove(repo);

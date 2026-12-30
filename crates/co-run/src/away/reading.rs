@@ -228,9 +228,11 @@ impl Reads<'_> {
             hosted: None,
             runners: self.away.runners.clone(),
         };
+        let joined = self.away.joined();
         let files = Files {
             clone: held.git_dir,
             tree,
+            joined: &joined,
             runner: self.away.runner,
         };
         let folder = TempDir::new()

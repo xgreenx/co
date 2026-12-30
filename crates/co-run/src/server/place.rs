@@ -36,6 +36,9 @@ const SHARES: &str = if cfg!(target_os = "macos") {
 };
 /// How the name of a folder's notes ends, and the file in them that a run writes as it begins.
 const MADE: &str = ".made";
+/// How the names of its lock and of its half copy end.
+const LOCK: &str = ".lock";
+const NEW: &str = ".new";
 const BEGUN: &str = "begun";
 
 /// Where a run works.
@@ -57,13 +60,18 @@ impl Place {
         Place::named(&work.join(order.repo.as_str()), &order.line())
     }
 
+    /// Whether `name` is that of what stands beside a branch's folder.
+    pub(crate) fn is_beside(name: &str) -> bool {
+        [MADE, LOCK, NEW].iter().any(|end| name.ends_with(end))
+    }
+
     fn named(all: &Path, line: &str) -> Place {
         Place {
             all: all.to_owned(),
             top: all.join(line),
             made: all.join(format!("{line}{MADE}")),
-            lock: all.join(format!("{line}.lock")),
-            new: all.join(format!("{line}.new")),
+            lock: all.join(format!("{line}{LOCK}")),
+            new: all.join(format!("{line}{NEW}")),
         }
     }
 

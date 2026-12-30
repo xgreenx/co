@@ -1,7 +1,11 @@
 //! The files of a run on their way from a clone into the folder that builds them: both sides, with real git.
 
 use std::{
-    fs,
+    collections::BTreeSet,
+    fs::{
+        self,
+        File,
+    },
     os::unix::fs::{
         MetadataExt as _,
         PermissionsExt as _,
@@ -12,6 +16,10 @@ use std::{
         PathBuf,
     },
     process::Command,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_core::{
@@ -98,10 +106,26 @@ impl Bench {
         Ok(path)
     }
 
+    /// What a machine that holds `held` lacks of `tree` in the clone `name`.
+    fn pack(&self, name: &str, tree: &Sha, held: Option<&Sha>) -> Result<Pack, Stays> {
+        Pack::of(&self.at(name), tree, held, &self.at("joined"), &self.system)
+    }
+
+    /// The trees that are kept with the files of submodules in them, as files.
+    fn joined(&self) -> Outcome<BTreeSet<PathBuf>> {
+        let mut files = BTreeSet::new();
+        for folder in fs::read_dir(self.at("joined"))? {
+            for file in fs::read_dir(folder?.path())? {
+                files.insert(file?.path());
+            }
+        }
+        Ok(files)
+    }
+
     /// Brings `tree` of the clone into the run folder `name`, and gives the pack that went over.
     fn brings(&self, tree: &Sha, name: &str) -> Outcome<Pack> {
         let mut folder = RunFolder::open(&self.at(name), &self.system)?;
-        let pack = Pack::of(&self.at("clone"), tree, folder.held(), &self.system)?;
+        let pack = self.pack("clone", tree, folder.held())?;
         folder.lay(&pack.tree, pack.bytes.clone())?;
         assert_eq!(folder.held(), Some(&pack.tree));
         let again = RunFolder::open(&self.at(name), &self.system)?;
@@ -137,7 +161,7 @@ fn only_what_differs_goes_over() -> Outcome {
     let second = clone.tree()?;
     assert_eq!(bench.brings(&second, "runs")?.objects(), Some(3));
     let unknown = "1111111111111111111111111111111111111111".parse()?;
-    let whole = Pack::of(&clone, &second, Some(&unknown), &bench.system)?;
+    let whole = bench.pack("clone", &second, Some(&unknown))?;
     assert_eq!(whole.objects(), Some(5));
     Ok(())
 }
@@ -244,7 +268,8 @@ fn no_program_that_a_clone_or_a_run_names_starts() -> Outcome {
     Ok(())
 }
 
-/// Break: send the tree as it is, with a submodule as the name of a commit alone.
+/// Breaks: send the tree as it is, with a submodule as the name of a commit alone; send all of its files after each change; or
+/// keep each tree for good.
 #[test]
 fn the_files_of_submodules_stand_in_the_one_tree() -> Outcome {
     let bench = Bench::new()?;
@@ -273,10 +298,26 @@ fn the_files_of_submodules_stand_in_the_one_tree() -> Outcome {
     ] {
         assert_eq!(fs::read_to_string(runs.join(path))?, text);
     }
+    let first = bench.joined()?;
+    let long_ago = SystemTime::now() - Duration::from_secs(60 * 24 * 60 * 60);
+    for file in &first {
+        File::open(file)?.set_modified(long_ago)?;
+    }
+    clone.put("top.txt", "other\n")?;
+    let tree = clone.tree()?;
+    let pack = bench.brings(&tree, "runs")?;
+    assert_eq!(fs::read_to_string(runs.join("top.txt"))?, "other\n");
+    // The file and the folder that it stands in.
+    assert_eq!(pack.objects(), Some(2));
+    assert!(!bench.joined()?.is_empty());
+    assert!(
+        first.iter().any(|file| !file.exists()),
+        "the old tree stays"
+    );
     fs::remove_file(clone.join("lib/outer/lib/inner/.git"))?;
     let commit = inner.git(&["rev-parse", "HEAD"])?;
     assert_eq!(
-        Pack::of(&clone, &tree, None, &bench.system),
+        bench.pack("clone", &tree, None),
         Err(Stays::Here(format!(
             "the clone lacks {commit} of the submodule lib/outer/lib/inner/"
         )))
@@ -296,7 +337,7 @@ fn a_run_that_was_cut_leaves_a_folder_for_the_next() -> Outcome {
     let second = clone.tree()?;
     let runs = bench.at("runs");
     let mut folder = RunFolder::open(&runs, &bench.system)?;
-    let pack = Pack::of(&clone, &second, folder.held(), &bench.system)?;
+    let pack = bench.pack("clone", &second, folder.held())?;
     let half = pack.bytes[..pack.bytes.len() / 2].to_vec();
     assert!(folder.lay(&pack.tree, half).is_err());
     for lock in ["config.lock", "index.lock", "HEAD.lock"] {
@@ -337,13 +378,13 @@ fn a_bare_clone_and_a_work_tree_give_the_same_pack() -> Outcome {
     let clone = bench.at("clone");
     clone.put("a.txt", "one\n")?;
     let tree = clone.tree()?;
-    let whole = Pack::of(&clone, &tree, None, &bench.system)?;
+    let whole = bench.pack("clone", &tree, None)?;
     let (bare, beside) = (bench.at("bare.git"), bench.at("beside"));
     let words = |path: &Path| path.display().to_string();
     clone.git(&["clone", "--quiet", "--bare", ".", &words(&bare)])?;
     clone.git(&["worktree", "add", "--quiet", "--detach", &words(&beside)])?;
-    for other in [bare, beside] {
-        let pack = Pack::of(&other, &tree, None, &bench.system)?;
+    for other in ["bare.git", "beside"] {
+        let pack = bench.pack(other, &tree, None)?;
         assert_eq!((&pack.tree, pack.objects()), (&tree, whole.objects()));
     }
     Ok(())

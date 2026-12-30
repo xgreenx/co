@@ -276,7 +276,7 @@ fn a_commit_of_ours_is_read_once_and_on_the_other_machine() -> Outcome {
 }
 
 /// Breaks: build here what the other machine does not read for now, or what it says of another commit; or try a commit again
-/// that gives no index.
+/// that gives no index; or leave out that this machine alone has a folder which its build may need.
 #[test]
 fn what_the_other_machine_does_not_read_is_not_built_here() -> Outcome {
     let world = World::new()?;
@@ -292,6 +292,17 @@ fn what_the_other_machine_does_not_read_is_not_built_here() -> Outcome {
     fs::remove_file(world.at("server/lacking"))?;
     world.answers(&Answered::Never("it is cut".to_owned()))?;
     assert_eq!(made()?, Err(Unmade::ByCommit("it is cut".to_owned())));
+    fs::write(
+        world.at("build/projects.toml"),
+        "shop = [\"acme/station\"]\n",
+    )?;
+    let reads = "[reads]\nCIRCUITS = \"~/circuits\"\n";
+    fs::write(world.at("build/compiles.toml"), reads)?;
+    let lacks = made()?;
+    assert!(
+        matches!(&lacks, Err(Unmade::ByCommit(why)) if why.starts_with("it is cut.") && why.contains("belongs in `here`")),
+        "{lacks:?}"
+    );
     fs::write(world.at("server/answer"), "no answer")?;
     let garbled = made()?;
     assert!(
