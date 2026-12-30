@@ -37,7 +37,10 @@ use co_store::{
     Mover,
     board::TellsCarried,
     settings::Settings,
-    task::Turn,
+    task::{
+        Task,
+        Turn,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -72,6 +75,25 @@ pub struct LacksReviews {
     pub groups: Vec<Group>,
 }
 
+impl LacksReviews {
+    /// What the thread of `pr` of `task` says that it lacks at `now`; none where the next move is no reviewer's.
+    fn told(
+        task: &Task,
+        pr: &PullRequestRef,
+        (mut told, now): (AsTold<'_>, Timestamp),
+    ) -> Option<LacksReviews> {
+        let Ok(turn) = task.turns(&mut told).turn(pr);
+        let turn = turn?;
+        let Some(Mover::Reviewers(groups)) = turn.mover(now.into()) else {
+            return None;
+        };
+        Some(LacksReviews {
+            head: turn.sha,
+            groups,
+        })
+    }
+}
+
 /// Tells which reviews each request lacks, as `co pr state` judges it.
 pub trait TellsLacks: Send + Sync {
     /// Those of each request that was judged; none for one whose judgement is old or failed.
@@ -96,7 +118,8 @@ pub struct Unseated {
     pub next: Option<Timestamp>,
 }
 
-/// The requests that lack a seat without a reason, as the last pass over the known seats found them.
+/// The requests that lack a seat without a reason, as the last pass over the known seats found them. The
+/// version that serves reads this of the next one in its trial.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnseatedTold {
     /// How many open requests that pass went through; none before the first one.
@@ -137,23 +160,24 @@ struct Open {
 
 impl Unseated {
     /// The open requests of the open tasks, but for those that several of these link: no seat opens for one, which its take
-    /// says.
-    fn open(&self, now: Timestamp) -> Result<Vec<Open>, PassError> {
+    /// says. The thread is read of those alone that are not among `judged`.
+    fn open(
+        &self,
+        judged: &BTreeMap<PullRequestRef, Option<LacksReviews>>,
+        now: Timestamp,
+    ) -> Result<Vec<Open>, PassError> {
         let limits = &self.settings.now().limits;
         let carried = (self.carried)();
+        let told = AsTold((*carried).as_ref());
         Ok(self.staff.read(|index, roster| {
             let gone = roster.gone(limits);
             let unsettled = index.unsettled().filter(|one| one.task.open());
             let open = unsettled.filter_map(|one| {
                 let pr = one.pr()?;
-                let Ok(turn) = one.task.turns(&mut AsTold((*carried).as_ref())).turn(pr);
-                let thread = turn.and_then(|turn| {
-                    let Some(Mover::Reviewers(groups)) = turn.mover(now.into()) else {
-                        return None;
-                    };
-                    let head = turn.sha;
-                    Some(LacksReviews { head, groups })
-                });
+                let thread = match judged.contains_key(pr) {
+                    true => None,
+                    false => LacksReviews::told(one.task, pr, (told, now)),
+                };
                 Some(Open {
                     pr: pr.clone(),
                     lead: one.task.lead(&gone).unwrap_or(MANAGER).to_owned(),
@@ -216,7 +240,7 @@ impl Duty for Unseated {
         let mut judged = self.lacks.lacks();
         let mut before = mem::take(&mut told.requests);
         let mut tells = Vec::new();
-        let open = self.open(now)?;
+        let open = self.open(&judged, now)?;
         told.looked = Some(open.len());
         for Open { pr, lead, thread } in open {
             let lacks = match judged.remove(&pr) {

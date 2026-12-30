@@ -1,9 +1,6 @@
 //! Whether a member begins a new conversation now, as the daemon answers it.
 
-use std::{
-    collections::BTreeSet,
-    sync::Arc,
-};
+use std::sync::Arc;
 
 use co_core::{
     Build,

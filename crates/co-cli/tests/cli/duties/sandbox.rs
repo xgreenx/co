@@ -212,7 +212,7 @@ fn a_version_goes_through_the_open_requests_of_the_store() {
         looked: 1,
         unseated: Vec::new(),
     };
-    assert_eq!(seats.expect("it looked"), found);
+    assert_eq!(seats.expect("it ran"), Some(found));
     assert!(!folder.exists());
 }
 

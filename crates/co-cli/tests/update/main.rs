@@ -5922,7 +5922,10 @@ impl Tries for Versions {
         }
         match self.faulty {
             true => Err(Refusal::new("gate: a take is not refused")),
-            false => Ok(Passed::Read(3)),
+            false => Ok(Passed::Read {
+                records: 3,
+                seats: None,
+            }),
         }
     }
 }

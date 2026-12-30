@@ -45,7 +45,7 @@ use crate::calls::{
 
 /// What the merge judge says that the request lacks; none where it never judged it.
 #[derive(Clone, Default)]
-struct Judged(Arc<Mutex<Option<Option<LacksReviews>>>>);
+pub(crate) struct Judged(Arc<Mutex<Option<Option<LacksReviews>>>>);
 
 impl Judged {
     /// It lacks the approve of `roles` at `sha` from now on.

@@ -187,7 +187,7 @@ const NOT_OF_THE_VERSION: [&str; 2] = [diskspace::NAME, LeftFree::NAME];
 const AT_REST: u32 = 5;
 
 /// What was wrong in a rehearsal.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
     /// The daemon ended before its time; its log says why.
     Stopped,
@@ -204,8 +204,6 @@ pub enum Fault {
     Restless(u32),
     /// The watch over the runs left no record.
     NoRuns,
-    /// These requests lack a review, and there is neither a seat for it nor a reason why none is open.
-    Unseated(Vec<PullRequestRef>),
 }
 
 impl fmt::Display for Fault {
@@ -235,15 +233,6 @@ impl fmt::Display for Fault {
                 f,
                 "the watch over the runs left no record: its duty did not begin"
             ),
-            Fault::Unseated(requests) => {
-                let requests: Vec<String> =
-                    requests.iter().map(ToString::to_string).collect();
-                write!(
-                    f,
-                    "nobody was called for the review of {}, and nothing says why",
-                    requests.join(", ")
-                )
-            }
         }
     }
 }
@@ -253,6 +242,8 @@ impl fmt::Display for Fault {
 pub struct Rehearsed {
     /// What was wrong.
     pub faults: Vec<Fault>,
+    /// What it found of the reviews of the open requests; none where it never got to them.
+    pub seats: Option<Seats>,
     /// Whether a day began meanwhile: what the watcher says by the day is then among its messages.
     midnight: bool,
     /// What the watcher said, or why its daemon ended.
@@ -266,6 +257,9 @@ impl fmt::Display for Rehearsed {
         f.write_str("the rehearsal of its duties found:")?;
         for fault in &self.faults {
             write!(f, "\n- {fault}")?;
+        }
+        if let Some(seats) = &self.seats {
+            write!(f, "\nIt {seats}.")?;
         }
         if self.midnight {
             f.write_str("\nA day began meanwhile, so what comes by the day is among the messages.")?;
@@ -289,7 +283,7 @@ pub struct Company<'a> {
     pub pace: Pace,
 }
 
-/// What a program under trial found of the reviews of the company's open requests.
+/// What the daemon of a version found of the reviews of the company's open requests.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seats {
     /// How many open requests it went through.
@@ -299,32 +293,45 @@ pub struct Seats {
 }
 
 impl Seats {
-    /// As the duty that looks for them left it in `records`. Refused where it never looked: that nothing was found says
+    /// As the duty that looks for them left it in `records`; none where it never looked: that nothing was found says
     /// nothing then.
-    fn read(records: &Records) -> Result<Seats, Refusal> {
+    fn read(records: &Records) -> Result<Option<Seats>, Refusal> {
         let told = records.told::<Unseated>().map_err(Refusal::of)?;
-        let looked = told.looked().ok_or_else(|| {
-            Refusal::new(
-                "which requests lack a seat for their review is not known: the duty that looks for them did not get to \
-                 it, and the daemon's log says why",
-            )
-        })?;
-        Ok(Seats {
+        Ok(told.looked().map(|looked| Seats {
             looked,
             unseated: told.requests().cloned().collect(),
-        })
+        }))
+    }
+}
+
+impl fmt::Display for Seats {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Seats { looked, unseated } = self;
+        if unseated.is_empty() {
+            return write!(
+                f,
+                "found a seat, or why there is none, for each review that {looked} open requests lack"
+            );
+        }
+        let unseated: Vec<String> = unseated.iter().map(ToString::to_string).collect();
+        write!(
+            f,
+            "found that nobody was called for a review of {}, and nothing says why",
+            unseated.join(", ")
+        )
     }
 }
 
 impl Company<'_> {
     /// Has the daemon of `program` go over the reviews of the open requests for `time`, in a copy in `folder`, which goes
-    /// but where that fails. GitHub answers nothing there: what the store alone tells is looked at.
+    /// but where that fails; none where it never got to them. GitHub answers nothing there: what the store alone tells is
+    /// looked at.
     pub fn seats(
         &self,
         program: &Path,
         folder: &Path,
         time: Duration,
-    ) -> Result<Seats, Refusal> {
+    ) -> Result<Option<Seats>, Refusal> {
         let copy = Copy::lay(self, program, &tables(program), folder)?;
         copy.turns(time)?;
         let seats = Seats::read(&Records::of(&copy.home(), &copy.id))?;
@@ -343,11 +350,18 @@ impl Company<'_> {
             .join(process::id().to_string());
         let today = || Zoned::now().date();
         let began = today();
-        let (faults, said) = match Copy::lay(self, program, &tables(program), &folder)?
-            .faults(self.pace)
+        let (faults, said, seats) = match Copy::lay(
+            self,
+            program,
+            &tables(program),
+            &folder,
+        )?
+        .faults(self.pace)
         {
-            Ok((faults, said)) => (faults, format!("What the watcher said:\n{said}")),
-            Err(Broken::Daemon(why)) => (vec![Fault::Stopped], why.to_string()),
+            Ok((faults, said, seats)) => {
+                (faults, format!("What the watcher said:\n{said}"), seats)
+            }
+            Err(Broken::Daemon(why)) => (vec![Fault::Stopped], why.to_string(), None),
             Err(Broken::Rehearsal(why)) => return Err(why),
         };
         if faults.is_empty() {
@@ -356,6 +370,7 @@ impl Company<'_> {
         }
         Ok(Rehearsed {
             faults,
+            seats,
             midnight: today() != began,
             said,
             folder,
@@ -746,9 +761,9 @@ impl Copy {
         })
     }
 
-    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
-    /// what it said.
-    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said), Broken> {
+    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong,
+    /// what it said, and what its daemon found of the reviews.
+    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said, Option<Seats>), Broken> {
         let log = Messages::of(&self.state())?;
         let mut daemon = self.daemon()?;
         let served = self.serves(&mut daemon, &log, pace);
@@ -770,11 +785,8 @@ impl Copy {
         if watched && !records.folder.join("runs.json").exists() {
             faults.push(Fault::NoRuns);
         }
-        let unseated = Seats::read(&records)?.unseated;
-        if !unseated.is_empty() {
-            faults.push(Fault::Unseated(unseated));
-        }
-        Ok((faults, said))
+        let seats = Seats::read(&records)?;
+        Ok((faults, said, seats))
     }
 
     /// The ask of the first team lead to the first developer, once the daemon has read the messages.

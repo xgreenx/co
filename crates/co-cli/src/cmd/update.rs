@@ -418,10 +418,14 @@ impl Only {
                 };
                 let rehearsed = company.rehearse(&program)?;
                 match rehearsed.faults.as_slice() {
-                    [] => Ok(format!(
-                        "{} passed the rehearsal of its duties\n",
-                        program.display()
-                    )),
+                    [] => {
+                        let seats = rehearsed.seats.map(|seats| format!(" and {seats}"));
+                        Ok(format!(
+                            "{} passed the rehearsal of its duties{}\n",
+                            program.display(),
+                            seats.unwrap_or_default()
+                        ))
+                    }
                     _ => Err(Refusal::of(rehearsed)),
                 }
             }

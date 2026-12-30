@@ -3,7 +3,10 @@
 //! [`line`] gives what each may ask for.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     fs,
     path::Path,
@@ -56,6 +59,7 @@ use co_fixtures::{
         ci_at,
         open_state,
     },
+    movers::none_carried,
     pr,
     settings::{
         configured,
@@ -185,6 +189,7 @@ use co_watch::{
     storelink::StoreLink,
     turns::TurnServed,
     unjudged::Unjudged,
+    unseated::Unseated,
     weekly::WeeklyRuns,
 };
 
@@ -205,6 +210,7 @@ use crate::{
     resolved::AtWork,
     rounds::Hands,
     selfmerge::Unknown,
+    unseated::Judged,
 };
 
 const NOW: &str = "2026-12-17T10:05:00Z";
@@ -798,6 +804,21 @@ impl Company {
         }
     }
 
+    /// Its board is known, and none of its requests was judged.
+    fn unseated(&self) -> Unseated {
+        let board = CallBoard::of(Live::default());
+        board.show(BTreeMap::new(), BTreeMap::new());
+        Unseated {
+            staff: self.staff(),
+            sends: self.desk.duties.sends.clone(),
+            settings: settings(StaffLimits::default()),
+            board,
+            lacks: Arc::new(Judged::default()),
+            carried: none_carried(),
+            next: None,
+        }
+    }
+
     fn acted(&self) -> Acted {
         Acted {
             sends: self.desk.duties.sends.clone(),
@@ -1057,6 +1078,7 @@ fn a_duty_over_approved_requests_asks_once_for_all_of_them() {
         .hold(Company::rowfree)
         .hold(Company::gripes)
         .hold(Company::unjudged)
+        .hold(Company::unseated)
         .hold(Company::acted)
         .hold(Company::store_link)
         .hold(Company::run_ends)

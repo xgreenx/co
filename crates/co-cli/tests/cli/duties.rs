@@ -17,6 +17,7 @@ use co_cli::cmd::{
         Fault,
         OldRehearsals,
         Said,
+        Seats,
         Worked,
     },
 };
@@ -232,4 +233,23 @@ fn the_folder_of_a_failed_rehearsal_goes_after_a_week() {
     };
 
     assert_eq!([6, 8].map(&mut stands_after), [true, false]);
+}
+
+/// Break: say that all is well where a request waits for nobody.
+#[test]
+fn a_request_that_nobody_was_called_for_is_named_with_the_version() {
+    let link = "https://github.com/ada/company/pull/9";
+    let seats = |unseated: &[&str]| {
+        let unseated = unseated.iter().map(|link| link.parse().expect("a link"));
+        let unseated = unseated.collect();
+        Seats {
+            looked: 2,
+            unseated,
+        }
+        .to_string()
+    };
+    assert!(
+        seats(&[link]).contains(&format!("nobody was called for a review of {link}"))
+    );
+    assert!(seats(&[]).contains("each review that 2 open requests lack"));
 }
