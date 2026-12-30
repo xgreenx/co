@@ -368,20 +368,18 @@ impl OwnersDisk for DiskLooks {
     fn free(&self, marks: &[Mark]) -> Result<At, Refusal> {
         let looker = &self.0.looker;
         let looks = self.0.looks();
-        match looks.freeing {
-            Some(going) => match going.cause {
-                Cause::Press => return Ok(going.began),
-                Cause::Command => {
-                    return Err(Refusal::new(
-                        "the manager frees the disk right now. Choose again once it is done",
-                    ));
-                }
-                Cause::Itself => {
-                    return Err(Refusal::new(
-                        "co frees the disk by itself right now. Choose again once it is done",
-                    ));
-                }
-            },
+        match looks.freeing.map(|going| (going.cause, going.began)) {
+            Some((Cause::Press, began)) => return Ok(began),
+            Some((Cause::Command, _)) => {
+                return Err(Refusal::new(
+                    "the manager frees the disk right now. Choose again once it is done",
+                ));
+            }
+            Some((Cause::Itself, _)) => {
+                return Err(Refusal::new(
+                    "co frees the disk by itself right now. Choose again once it is done",
+                ));
+            }
             None => {}
         }
         let chosen = looks.chosen(marks)?;
