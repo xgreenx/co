@@ -2091,7 +2091,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             let mut holds = holds.into_iter().flatten();
             let found = holds.find(|hold| hold.finder.is_some());
             let is_open = found.is_none();
-            shut.extend(found.map(|hold| (open.change.clone(), Shut::Held(hold))));
+            shut.extend(
+                found.map(|hold| (open.change.clone(), Shut::Held(Box::new(hold)))),
+            );
             is_open
         });
         open.iter_mut().for_each(|one| self.weigh(one));

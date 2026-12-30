@@ -17,7 +17,7 @@ pub enum Shut {
     /// An open blocker or blocking question of its task links it.
     Blocked,
     /// This hold stands for a finding.
-    Held(HeldPr),
+    Held(Box<HeldPr>),
     /// It is a draft.
     Draft,
     /// The work of its task is stopped.
