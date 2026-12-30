@@ -11,6 +11,8 @@
 - **A row's conversation is that of who took it last:** one that another member ran before is not kept for it, and a line that
   tells what a conversation knows is taken from that conversation alone, for rows that its member took last. A conversation in
   the folder of another chat stays there.
+- **A conversation that knows a row is kept as that row's,** also where it began with a review: two members who reviewed one
+  request each find their own again.
 - **A member who is woken without a window works in the folder of its own chat,** also in a conversation that another member
   began.
 - **A person's stop ends with the conversation it was given in:** one from before the daemon laid the conversation in the

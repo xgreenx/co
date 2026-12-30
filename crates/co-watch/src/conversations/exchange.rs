@@ -140,16 +140,16 @@ struct Move {
 }
 
 impl Move {
-    /// Whether the chat can go on in the content that `first` keeps.
-    fn fits(&self, roster: &Roster, first: &Action) -> bool {
-        let (known, begun) = roster.content(first);
+    /// Whether the chat can go on in the content that `keeper` keeps.
+    fn fits(&self, roster: &Roster, keeper: &Action) -> bool {
+        let (known, begun) = roster.content(keeper);
         !self.apart || (begun && known == slice::from_ref(&self.action))
     }
 
-    /// The first of what the chat's conversation has `known`, where the chat goes on in that one.
+    /// What keeps the chat's conversation, which has all this `known`, where the chat goes on in that one.
     fn stays<'k>(&self, roster: &Roster, known: &'k [Action]) -> Option<&'k Action> {
-        let first = known.first().filter(|_| known.contains(&self.action))?;
-        self.fits(roster, first).then_some(first)
+        let keeper = Action::keeper(known).filter(|_| known.contains(&self.action))?;
+        self.fits(roster, keeper).then_some(keeper)
     }
 
     /// Whether the conversation that the chat ran lies there still, and no other one that came up there.
@@ -382,10 +382,17 @@ impl Conversations {
             .max_by_key(|(_, stored)| {
                 fs::metadata(stored).and_then(|file| file.modified()).ok()
             });
-        // By its own key first, where it can stay under the one that it has no more.
+        // By its own key first, where it can stay under the one that it has no more. The row that keeps the chat's conversation
+        // is left to that one.
         let under_own = |known: &[Action]| -> Vec<Action> {
-            let others = known.iter().filter(|one| *one != action).cloned();
-            [action.clone()].into_iter().chain(others).collect()
+            let taken = one.kept_by.as_ref();
+            let others = known.iter().filter(|one| *one != action);
+            let own = [action].into_iter().chain(others).cloned();
+            let mut own: Vec<Action> = own.collect();
+            if taken != Some(action) && Action::keeper(&own) == taken {
+                own.retain(|one| Some(one) != taken);
+            }
+            own
         };
         let own = self.stored(action);
         let mut found = Found {
@@ -530,13 +537,14 @@ impl<C: Chats> Exchange<C> {
         roster: &'r Roster,
         (session, one): (&str, &Move),
     ) -> Result<Option<Holding<'r>>, Refusal> {
-        let known =
-            |left: &Holding<'_>| roster.known_to(left.session, left.conversation).first();
+        let keeper = |left: &Holding<'_>| {
+            Action::keeper(roster.known_to(left.session, left.conversation))
+        };
         for left in roster.holding(&one.action) {
             if !left.runs
                 && !Self::is_of_other(roster, session, left.conversation)
                 && !self.chats.is_live(left.conversation)?
-                && known(&left).is_some_and(|first| one.fits(roster, first))
+                && keeper(&left).is_some_and(|keeper| one.fits(roster, keeper))
                 && self.is_at_home(&left, (session, one))?
             {
                 return Ok(Some(left));
@@ -658,7 +666,7 @@ impl<C: Chats> Exchange<C> {
                     Refusal::new(format!("{path} does not read: {error}"))
                 })?
                 .ino(),
-            kept_by: known.first().cloned(),
+            kept_by: Action::keeper(&known).cloned(),
             action: next.action.clone(),
             apart: next.apart,
             read: next.read.clone(),
@@ -720,7 +728,8 @@ impl<C: Chats> Exchange<C> {
             conversations.write_move(session, one)?;
             self.chats.end(session)?;
         }
-        let place = conversations.stored(found.knows.first().unwrap_or(&one.action));
+        let place =
+            conversations.stored(Action::keeper(&found.knows).unwrap_or(&one.action));
         match &found.lies {
             Some(lies) if *lies != place => {
                 // An older one may be kept by the same action.
@@ -805,13 +814,13 @@ impl<C: Chats> Exchange<C> {
         let written = one.is_written(session, &roster);
         let kept_by = if written {
             let known = roster.known_to(session, &one.conversation);
-            known.first().cloned()
+            Action::keeper(known).cloned()
         } else {
             let put = self.put_away(conversations, &roster, (session, one), now)?;
             let Some(written) = put else {
                 return Ok(None);
             };
-            let kept_by = written.knows.first().cloned();
+            let kept_by = Action::keeper(&written.knows).cloned();
             self.write_down(session, one, written)?;
             kept_by
         };

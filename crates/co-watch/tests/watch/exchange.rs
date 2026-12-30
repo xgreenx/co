@@ -961,3 +961,65 @@ fn an_older_stored_one_makes_room_for_the_next() -> Outcome {
     assert!(texts.into_iter().any(|text| text == "alone"), "it is kept");
     Ok(())
 }
+
+/// Two members of one role reviewed the same request before their rows. Breaks: keep both conversations by that review, and the
+/// second one takes the place of the first, whose member finds its own row no more.
+#[test]
+fn two_that_reviewed_one_request_each_keep_the_conversation_of_their_row() -> Outcome {
+    const ROOF: &str = "developer/work/T-0001/Roof";
+    let mut case = Case::open()?;
+    case.folder.create("Shop", &session("local_manager"));
+    let talk = found(&case.file())?;
+    case.takes(&WORKER, "Menu")?;
+    case.takes(&READER, "Roof")?;
+    case.logs(&[
+        holds_line(
+            WORKER.session,
+            WORKER.conversation,
+            &[READER.action, WORKER.action],
+        )?,
+        holds_line(READER.session, READER.conversation, &[READER.action, ROOF])?,
+    ])?;
+    case.next(BELL)?;
+    assert_eq!(case.pass(NOW)?.len(), 1);
+    case.pass("2026-12-17T12:11:00Z")?;
+    case.next_of(&READER, "developer/work/T-0001/Shelf")?;
+    assert_eq!(case.pass("2026-12-17T12:20:00Z")?.len(), 1);
+    case.pass("2026-12-17T12:21:00Z")?;
+    case.next(WORKER.action)?;
+    assert_eq!(case.pass("2026-12-17T12:30:00Z")?.len(), 1);
+    assert!(
+        found(&case.file())? == talk,
+        "the worker lost its own row's conversation"
+    );
+    Ok(())
+}
+
+/// The worker's earlier conversation knows its row and a review, and the one that it runs the row alone. Break: keep the earlier
+/// one by the row still as it goes on with the review, and it lies where that of the row goes.
+#[test]
+fn a_review_goes_on_beside_the_row_that_both_conversations_know() -> Outcome {
+    const EARLIER: &str = "7d0c1f9e-5b2a-4c3d-8e4f-0000000000e1";
+    let mut case = Case::open()?;
+    let talk = fs::read_to_string(case.file())?;
+    fs::write(
+        case.file().with_file_name(format!("{EARLIER}.jsonl")),
+        "the review",
+    )?;
+    case.logs(&[
+        holds_line(WORKER.session, EARLIER, &[WORKER.action, READER.action])?,
+        holds_line(WORKER.session, WORKER.conversation, &[WORKER.action])?,
+    ])?;
+    case.next(READER.action)?;
+    assert_eq!(case.pass(NOW)?.len(), 1);
+    assert_eq!(fs::read_to_string(case.file())?, "the review");
+    case.pass("2026-12-17T12:11:00Z")?;
+    case.next(WORKER.action)?;
+    assert_eq!(case.pass("2026-12-17T12:21:00Z")?.len(), 1);
+    assert_eq!(fs::read_to_string(case.file())?, talk);
+    assert_eq!(
+        fs::read_to_string(case.stored(READER.action)?)?,
+        "the review"
+    );
+    Ok(())
+}

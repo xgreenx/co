@@ -317,7 +317,7 @@ fn an_author_goes_on_in_no_review_that_knows_other_things() -> Outcome {
         at: "2026-12-17T09:40:00+00:00".parse()?,
         session: FIRST.to_owned(),
         conversation: TALKS[1].1.to_owned(),
-        actions: vec![review.clone(), "developer/work/T-0009/Roof".parse()?],
+        actions: vec![review.clone(), "developer/review/acme/roof#9".parse()?],
         begun: false,
         given: Vec::new(),
     };
