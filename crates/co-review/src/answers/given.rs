@@ -360,12 +360,22 @@ impl GivenGrounds {
     }
 
     /// Whether each word of `text` is a `file:line`, a path, a number, a range of them or one of
-    /// [`GivenGrounds::BESIDE_PLACES`], also in brackets or where a space stands beside a colon.
+    /// [`GivenGrounds::BESIDE_PLACES`], also in brackets or where a space stands beside a colon. A bracket inside a word
+    /// belongs to its path, as in `app/(marketing)/page.tsx`.
     fn names_places_alone(text: &str) -> bool {
-        let bare = text.replace(GivenGrounds::BRACKETS, " ");
-        let parts: Vec<&str> = bare.split(':').map(str::trim).collect();
-        parts.join(":").split_whitespace().all(|word| {
-            let word = word.trim_end_matches([',', ';', '.']);
+        let is_bracket = |letter: char| GivenGrounds::BRACKETS.contains(&letter);
+        let is_edge = |letter: char| letter.is_whitespace() || is_bracket(letter);
+        let parts: Vec<&str> = text
+            .split(':')
+            .map(|part| part.trim_matches(is_edge))
+            .collect();
+        let joined = parts.join(":");
+        let mut words =
+            joined.split(|letter: char| letter.is_whitespace() || ",;".contains(letter));
+        words.all(|word| {
+            let word = word
+                .trim_start_matches(is_bracket)
+                .trim_end_matches(|letter| is_bracket(letter) || letter == '.');
             GivenGrounds::place(word).is_some()
                 || word.contains(['/', '.'])
                 || word

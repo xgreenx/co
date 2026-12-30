@@ -338,6 +338,11 @@ fn places_alone_are_no_reason() -> Outcome {
         ".gitignore (88)",
         "Makefile: (88)",
         "Makefile (:88)",
+        "Makefile: (88), (90)",
+        "Makefile: (88),(90)",
+        "app/(marketing)/page.tsx:12, src/net.rs:3",
+        "site/src/pages/[favicon].svg.js: 88",
+        "(site/src/pages/[favicon].svg.js:88), app/(marketing)/page.tsx (:12)",
     ] {
         let refused = says(places)?.filled().err().ok_or(places)?.to_string();
         assert_eq!(
