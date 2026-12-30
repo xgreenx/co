@@ -2582,9 +2582,10 @@ fn a_pass_ends_no_seat_of_a_request_that_it_did_not_judge() {
 #[test]
 fn a_seat_whose_roles_changed_stays_with_its_reader() {
     let mut seats = Seats::of(READY);
+    seats.found(FIRST, "developer", Decision::Changes, vec![found()]);
+    seats.github(Told { sha: NEXT, ..READY });
     seats.called();
-    seats.take(FIRST, Some(URL)).unwrap();
-    seats.called();
+    assert_eq!(seats.reader().as_deref(), Some(FIRST));
     let before = seats.duty.settings.now();
     let mut config = before.config.clone();
     let roles = ["developer", "security-auditor"];
