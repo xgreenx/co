@@ -30,10 +30,7 @@ use co_review::fresh::{
 use co_store::{
     action::Endings,
     exchanges::Exchanges,
-    fresh_reviews::{
-        FreshRest,
-        FreshReviews,
-    },
+    fresh_reviews::FreshReviews,
     roster::{
         Began,
         Change,
@@ -54,7 +51,6 @@ use co_watch::{
     },
     duty::news::Bell,
 };
-use jiff::Timestamp;
 use serde_json::value::RawValue;
 
 use super::{
@@ -146,36 +142,18 @@ impl Freshness {
             return Ok(Some(TookSeat { change, at }.into()));
         }
         let left_open = self.room.read(|mailroom| mailroom.left_open(session));
-        // A review under way that keeps the memory of the others says nothing of a conversation at rest.
-        let ended = ended.and_then(|due| due.leaving(left_open.clone()));
         let due = match ended {
             Some(due) => Some(due),
-            None => {
-                let rule = FreshReviews::of(company.build)?;
-                let (rest, leads) =
-                    rule.map_or((None, None), |rule| (rule.rest, rule.leads));
+            None if member.role == TEAM_LEAD => {
+                let leads = FreshReviews::of(company.build)?.and_then(|rule| rule.leads);
+                let done = || self.room.read(|mailroom| mailroom.has_done(session));
                 let conversations = self.conversations(company.build)?;
-                let last = || conversations.last_call(&conversation);
-                if member.role == TEAM_LEAD {
-                    let done = || self.room.read(|mailroom| mailroom.has_done(session));
-                    leads.filter(|_| done()).and_then(|rule| {
-                        Due::of_lead(rule, member, running.since, last()?)
-                    })
-                } else {
-                    let now = self.store.reading().now();
-                    let rests = |rule: &FreshRest| {
-                        let since =
-                            now.checked_sub(rule.cached).unwrap_or(Timestamp::MIN);
-                        self.room
-                            .read(|mailroom| mailroom.at_rest(session, since.into()))
-                    };
-                    let cold =
-                        rest.filter(rests).and_then(|rule| rule.cold(last()?, now));
-                    cold.map(|cold| company.due_at_rest(&roster, session, cold))
-                        .transpose()?
-                        .flatten()
-                }
+                leads.filter(|_| done()).and_then(|rule| {
+                    let last = conversations.last_call(&conversation)?;
+                    Due::of_lead(rule, member, running.since, last)
+                })
             }
+            None => None,
         };
         let Some(mut due) = due.and_then(|due| due.leaving(left_open)) else {
             return Ok(None);
@@ -184,7 +162,7 @@ impl Freshness {
         if !due.is_summed() && roster.rest_of(&member.name).is_some() {
             return Ok(None);
         }
-        if clears && due.clears() && matches!(due.over, Over::Took(_)) {
+        if clears && due.is_summed() && matches!(due.over, Over::Took(_)) {
             let exchanges = Exchanges::of(company.build)?;
             if exchanges.is_some_and(|set| set.serves(member)) {
                 // The chat keeps the name of its conversation: a clear would give it another.
@@ -192,7 +170,7 @@ impl Freshness {
                 return Ok(None);
             }
         }
-        if !matches!(due.over, Over::Rested(_) | Over::Long(_)) || due.summed.is_some() {
+        if !matches!(due.over, Over::Long(_)) {
             let since = due.unsaid_since();
             due.read = self
                 .room

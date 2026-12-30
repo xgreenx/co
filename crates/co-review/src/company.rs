@@ -1115,7 +1115,6 @@ impl Company<'_> {
             let fresh = FreshStart {
                 served: &served,
                 roster: &roster,
-                reviews: None,
                 exchanges: exchanges.as_ref(),
             };
             let worked = fresh
@@ -1503,7 +1502,6 @@ impl Company<'_> {
         let fresh = FreshStart {
             served: &served,
             roster: &roster,
-            reviews: None,
             exchanges: exchanges.as_ref(),
         };
         let session = self.session.id.clone();

@@ -1552,7 +1552,6 @@ impl StartInput {
             let fresh = FreshStart {
                 served,
                 roster: &roster,
-                reviews: None,
                 exchanges: None,
             };
             let Some(began) = self.began(&fresh, session, company.now().into()) else {

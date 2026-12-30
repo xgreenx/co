@@ -70,19 +70,13 @@ use co_messages::{
     question::RaisedRoute,
 };
 use co_review::{
+    self,
     allowance::Bounds,
-    at_rest::{
-        EachMoves,
-        EachMovesRoute,
-    },
     fresh::{
         FreshStart,
         Tells,
     },
-    holds::{
-        TellsMoves,
-        TellsStages,
-    },
+    holds::TellsStages,
 };
 use co_session::{
     conversation::Reads,
@@ -97,8 +91,6 @@ use co_staff::{
     wake::Resume,
 };
 use co_store::{
-    exchanges::Exchanges,
-    fresh_reviews::FreshReviews,
     raised::{
         TaskQuestions,
         TellsQuestions,
@@ -201,14 +193,11 @@ impl Ring {
             kept: kept.clone(),
             limits,
             fresh_start: routing.fresh_start,
-            fresh_reviews: FreshReviews::of(build).map_err(|e| refused(&e))?,
-            build: build.clone(),
             bounds: Bounds {
                 allowance: routing.allowance,
             },
             questions: Box::new(Asked(daemon.clone())),
             stages: Box::new(Asked(daemon.clone())),
-            moves: Box::new(Asked(daemon.clone())),
         };
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
@@ -271,21 +260,15 @@ pub struct Company {
     pub limits: StaffLimits,
     /// Whose sessions begin an empty conversation for a row that the present one does not know.
     pub fresh_start: ForWhom,
-    /// For whom reviews end one too, and how many.
-    pub fresh_reviews: Option<FreshReviews>,
-    /// The settings that are read again at each look: whose chats change their conversation for the one that knows their row.
-    pub build: Build,
     /// What a member may hold.
     pub bounds: Bounds,
     /// The questions that rows wait for.
     pub questions: Box<dyn TellsQuestions + Send + Sync>,
     /// How far the open rows are.
     pub stages: Box<dyn TellsStages + Send + Sync>,
-    /// What moves the members' rows on beside their own work.
-    pub moves: Box<dyn TellsMoves + Send + Sync>,
 }
 
-/// The questions, the stages and the moves as the daemon at the socket tells them.
+/// The questions and the stages as the daemon at the socket tells them.
 struct Asked(Arc<Socket>);
 
 impl TellsQuestions for Asked {
@@ -303,14 +286,6 @@ impl TellsStages for Asked {
         asked
             .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: how far the rows are did not read"))
             .ok()
-    }
-}
-
-impl TellsMoves for Asked {
-    fn moves(&self) -> EachMoves {
-        ask::<EachMovesRoute>(&*self.0, &(), ANSWER)
-            .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: whose rows wait for an answer or a run did not read"))
-            .unwrap_or_default()
     }
 }
 
@@ -354,8 +329,8 @@ struct Read<'c> {
 }
 
 impl Read<'_> {
-    /// The sessions that begin an empty conversation before anything new; none where the roster, the tasks or
-    /// `exchange.toml` do not read.
+    /// The sessions that begin an empty conversation before anything new; none where the roster or the tasks do
+    /// not read.
     fn awaiting(&self) -> BTreeSet<String> {
         let Some(roster) = &self.roster else {
             return BTreeSet::new();
@@ -364,30 +339,18 @@ impl Read<'_> {
             store,
             questions,
             stages,
-            moves,
             bounds,
             fresh_start: served,
-            fresh_reviews: reviews,
-            build,
             ..
         } = &self.company;
-        let exchanges = match Exchanges::of(build) {
-            Ok(exchanges) => exchanges,
-            Err(error) => {
-                tracing::warn!(%error, "co_cli::cmd::msg::ring: whose chats are exchanged did not read; nobody begins anew");
-                return BTreeSet::new();
-            }
-        };
         let fresh = FreshStart {
             served,
             roster,
-            reviews: reviews.as_ref(),
-            exchanges: exchanges.as_ref(),
+            exchanges: None,
         };
         let tells = Tells {
             questions: &**questions,
             stages: &**stages,
-            moves: &**moves,
         };
         let due = fresh.due(store, tells, *bounds, None);
         due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))

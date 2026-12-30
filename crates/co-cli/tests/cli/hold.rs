@@ -288,12 +288,9 @@ impl Case {
             kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
-            fresh_reviews: None,
-            build: Build::compiled(),
             bounds: Bounds { allowance: 5 },
             questions: Box::new(Untold),
             stages: Box::new(Untold),
-            moves: Box::new(Untold),
         }
         .read()
         .held()

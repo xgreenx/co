@@ -9,7 +9,6 @@ use std::{
 use co_cli::cmd::msg::ring::Company;
 use co_core::{
     At,
-    Build,
     ForWhom,
     StaffLimits,
     Way,
@@ -352,12 +351,9 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
             kept,
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
-            fresh_reviews: None,
-            build: Build::compiled(),
             bounds: Bounds { allowance: 5 },
             questions: Box::new(Untold),
             stages: Box::new(Untold),
-            moves: Box::new(Untold),
         };
         company.read().held()
     };

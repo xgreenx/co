@@ -51,7 +51,6 @@ use co_store::{
         UNNAMED,
     },
     exchanges::Exchanges,
-    fresh_reviews::Cache,
     roster::{
         Began,
         Change,
@@ -272,10 +271,8 @@ struct Found {
     knows: Vec<Action>,
     /// Whether the daemon began it.
     begun: bool,
-    /// Where it lies; a new one begins where none lies, or one that the cache holds no more.
+    /// Where it lies; a new one begins where none lies.
     lies: Option<PathBuf>,
-    /// The one in the store that a new one begins in the place of.
-    past: Option<PathBuf>,
 }
 
 /// What the staff log has to say of a chat's conversation.
@@ -343,11 +340,6 @@ impl Moves for Path {
 }
 
 impl Conversations {
-    /// Whether `path` lies in the store.
-    fn keeps(&self, path: &Path) -> bool {
-        path.starts_with(&self.stored)
-    }
-
     /// What is under way by the files of `folder`, beside the conversations, by session.
     pub(crate) fn under_way<T: DeserializeOwned>(
         &self,
@@ -427,15 +419,6 @@ impl Conversations {
         }
     }
 
-    /// Whether the cache holds the long conversation in `transcript` no more, so that a new one costs less.
-    fn is_past(&self, transcript: &Transcript, now: Timestamp) -> bool {
-        let known = self.rest.zip(self.last_call_in(transcript));
-        known.is_some_and(|(rule, last)| {
-            let gone = matches!(rule.cache(last), Cache::Until(end) if Timestamp::from(end) <= now);
-            gone && last.tokens > rule.over
-        })
-    }
-
     /// The conversation that `one` goes on in: one in the store, else the one that a chat `left` under its former name, else a new
     /// one. The one of the chat goes to `away`, or lies there already where `is_away` says so.
     fn finds(
@@ -443,7 +426,6 @@ impl Conversations {
         roster: &Roster,
         (one, left): (&Move, Option<Holding<'_>>),
         (away, is_away): (&Path, bool),
-        now: Timestamp,
     ) -> Result<Found, Refusal> {
         let action = &one.action;
         // An action may stand in several: the one that was laid there last goes on.
@@ -473,7 +455,6 @@ impl Conversations {
             begun: false,
             lies: (own.is_file() && one.fits(roster.content(action)))
                 .then(|| own.clone()),
-            past: None,
         };
         if let Some((first, stored)) = kept {
             let (known, begun) = roster.content(first);
@@ -494,8 +475,6 @@ impl Conversations {
             found.knows = under_own(known);
             found.begun = begun && found.knows == known;
         }
-        let past = |lies: &mut PathBuf| self.is_past(&Transcript::at(lies.clone()), now);
-        found.past = found.lies.take_if(past);
         if found.lies.is_none() {
             (found.knows, found.begun) = (vec![action.clone()], true);
         }
@@ -840,7 +819,7 @@ impl<C: Chats> Exchange<C> {
             one.is_clear()?;
         }
         let left = self.left(roster, (session, one))?;
-        let found = conversations.finds(roster, (one, left), (&away, !lies), now)?;
+        let found = conversations.finds(roster, (one, left), (&away, !lies))?;
         if lies {
             if self.is_kept(session)? {
                 return Ok(None);
@@ -857,13 +836,8 @@ impl<C: Chats> Exchange<C> {
                 self.carry(lies, &place)?;
             }
             Some(_) => {}
-            // Nothing may lie where a new one begins; one under a former name of a chat stays there.
-            None => {
-                let past = found.past.filter(|past| conversations.keeps(past));
-                for old in past.iter().chain([&place]) {
-                    self.step_aside(old, now)?;
-                }
-            }
+            // Nothing may lie where a new one begins.
+            None => self.step_aside(&place, now)?,
         }
         if lies {
             let away = if away == place {

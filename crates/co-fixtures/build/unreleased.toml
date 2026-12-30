@@ -151,18 +151,10 @@ by = "manager"
 switch = { file = "page.toml", key = "stumbles" }
 
 [[feature]]
-name = "an empty conversation after a rest"
-does = "begins an empty conversation for a member at rest whose long one the cache holds no more"
-why = "a new company does not know yet what its long conversations cost"
-needs = "`co usage` over some weeks, then the tokens above which it pays"
-by = "manager"
-switch = { file = "fresh.toml", key = "rest" }
-
-[[feature]]
 name = "a summary before the cache ends"
 does = "asks an idle chat how far its unfinished work and reviews are, shortly before the cache of its conversation ends"
 why = "a new company does not know yet what its long conversations cost"
-needs = "`[rest]`, then how long before the end it asks, less than `cached`"
+needs = "`[rest]` with `cached`, then how long before the end it asks, less than that"
 by = "manager"
 switch = { file = "fresh.toml", key = "rest.summed_before" }
 

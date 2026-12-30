@@ -249,7 +249,7 @@ impl Chats for LiveChats {
             let member = roster.by_session(&session)?;
             let role = CompanyRoles::position_of(&member.role);
             match &due.over {
-                Over::Took(took) if due.clears() => Some(Next {
+                Over::Took(took) if due.is_summed() => Some(Next {
                     action: Action::work(role, took.row.clone()),
                     apart: false,
                     read: self.looks.read_since(&session, due.unsaid_since()),
