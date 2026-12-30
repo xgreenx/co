@@ -1112,6 +1112,7 @@ impl Task {
             | Body::ReviewsJudged(_)
             | Body::LookOpened(_)
             | Body::LookLater(_)
+            | Body::RowOpened(_)
             | Body::WentBack(_)
             | Body::LookTaken(_)
             | Body::LookGiven(_)

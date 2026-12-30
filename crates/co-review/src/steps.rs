@@ -5,6 +5,7 @@ use std::fmt;
 use co_core::{
     At,
     Refusal,
+    RowOpened,
     TEAM_LEAD,
     TaskId,
 };
@@ -161,6 +162,10 @@ impl Company<'_> {
             let reopened = look && RowState::ended(&stands) == Some(RowState::Done);
             if reopened {
                 self.write_state(write, &row.task, &stands, "open")?;
+                let opened = RowOpened {
+                    row: row.row.clone(),
+                };
+                self.append(write, row.task.as_str(), opened.into(), None)?;
             }
             Ok(Stepped {
                 steps: self.add_steps(write, row, &[line])?,

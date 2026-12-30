@@ -52,6 +52,7 @@ use co_fixtures::{
         TaskFolder,
         session,
         step,
+        takes,
     },
 };
 use co_messages::{
@@ -656,7 +657,8 @@ fn whoever_leads_an_open_task_hears_that_it_is_cancelled() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask for the end of a task that was there before the message; or for that of a row that has ended.
+/// Breaks: ask for the end of a task that was there before the message; for that of a row that has ended; or
+/// for none of one that somebody took again since.
 #[test]
 fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
     let filed = |row: Option<&str>| -> Outcome<(Office, String)> {
@@ -681,12 +683,14 @@ fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
         let last = office.got(MANAGER)?.pop().ok_or("no message")?;
         Ok((last.text, last.notice))
     };
+    let whole_of_row = |id: &str| {
+        format!(
+            "Ada cancels {id}/Door over Slack. Please give that up alone, with `co finish {id} Door --drop --because \
+             \"<why>\"`: {id} does other work too and stays open."
+        )
+    };
     let (office, id) = filed(Some("Door"))?;
-    let whole = format!(
-        "Ada cancels {id}/Door over Slack. Please give that up alone, with `co finish {id} Door --drop --because \
-         \"<why>\"`: {id} does other work too and stays open."
-    );
-    assert_eq!(asked(&office)?, (whole, false));
+    assert_eq!(asked(&office)?, (whole_of_row(&id), false));
     let (office, id) = filed(None)?;
     let whole = format!(
         "Ada cancels over Slack what a message gave to {id}. {id} was there before the message and stays open. Where a \
@@ -707,6 +711,8 @@ fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
     let before = office.got(MANAGER)?.len();
     assert_eq!(office.tasks.cancel(&wish(ADA, 1))?, Cancelled::Ended);
     assert_eq!(office.got(MANAGER)?.len(), before);
+    office.writes(&id, takes("Door"))?;
+    assert_eq!(asked(&office)?, (whole_of_row(&id), false), "taken again");
     Ok(())
 }
 

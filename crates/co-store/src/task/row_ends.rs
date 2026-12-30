@@ -34,6 +34,9 @@ impl<'t> RowEnds<'t> {
             ),
             Body::LookEnded(look) if look.found.fails() => (&look.row, None),
             Body::LookLater(later) => (&later.row, None),
+            Body::RowOpened(opened) => (&opened.row, None),
+            // A lead opens a row in the plan by hand too, which no event tells before somebody takes it.
+            Body::Taken(taken) => (&taken.row, None),
             _ => return,
         };
         let row = Row::id_of(row);

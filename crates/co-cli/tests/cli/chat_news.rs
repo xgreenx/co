@@ -30,6 +30,7 @@ use co_core::{
     PullRequestRef,
     Released,
     RowCancelled,
+    RowOpened,
     RowsDesigned,
     TaskId,
     WordId,
@@ -40,6 +41,7 @@ use co_fixtures::tasks::{
     numbered,
     session,
     step,
+    takes,
 };
 use co_messages::messages::room::Part;
 use co_slack::{
@@ -276,8 +278,14 @@ fn a_row_that_opens_again_is_heard_of_to_its_next_end() -> Outcome {
         comes: "the handle".to_owned(),
     }
     .into();
+    let opened: Body = RowOpened {
+        row: "Door".to_owned(),
+    }
+    .into();
     let done = || Body::from(ends("Door", None));
     let ways = [
+        (done(), takes("Door"), TaskNewsKind::Done),
+        (done(), opened, TaskNewsKind::Done),
         (done(), fails, TaskNewsKind::Done),
         (done(), later, TaskNewsKind::Done),
         (
