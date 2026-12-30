@@ -1,0 +1,311 @@
+//! `action.held`: where the conversation of an action lies, how long it is, and until when the cache holds it.
+
+use std::{
+    fmt,
+    path::PathBuf,
+};
+
+use co_core::{
+    At,
+    Build,
+    ConfigError,
+    Home,
+    daemon::{
+        Route,
+        StoreId,
+    },
+};
+use co_session::{
+    session::SessionId,
+    transcript::Transcript,
+};
+use co_store::{
+    action::{
+        Action,
+        Endings,
+        NamedAction,
+    },
+    fresh_reviews::{
+        Cache,
+        FreshRest,
+        FreshReviews,
+        LastCall,
+    },
+    roster::{
+        Holding,
+        Roster,
+    },
+    store::{
+        ReadStore,
+        StoreError,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use crate::pace::Budget;
+
+/// The folder of the daemon's own in which a conversation lies that no chat holds, by the key of its action.
+const STORED: &str = "conversations";
+
+/// `action.held`: what is known of actions.
+pub struct ActionRoute;
+
+impl Route for ActionRoute {
+    const NAME: &'static str = "action.held";
+    type Ask = Which;
+    type Answer = Vec<HeldAction>;
+    const WRITES: bool = false;
+}
+
+/// Of which actions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Which {
+    /// Those that the caller's conversation knows.
+    Own,
+    /// The one named.
+    Named(NamedAction),
+    /// All that a conversation was given and that are not over.
+    Open,
+}
+
+/// An action, with the conversations that know it, the one that it was given to last first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldAction {
+    /// The action.
+    pub action: Action,
+    /// Whether it is over; none where no task tells.
+    pub over: Option<bool>,
+    /// The conversations.
+    pub known_by: Vec<KnownBy>,
+}
+
+/// A conversation that knows an action.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownBy {
+    /// Where it lies.
+    pub place: Place,
+    /// Its last call; none before the first, and where its transcript does not read.
+    pub last: Option<LastRead>,
+}
+
+/// Where a conversation lies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    /// In the store of conversations, by the key of this action.
+    Store(Action),
+    /// In a chat.
+    Chat {
+        /// The conversation's name.
+        conversation: String,
+        /// The chat that ran it last, by its member's session.
+        session: String,
+        /// The member's name; none for one that left the staff.
+        name: Option<String>,
+        /// Since when the chat has the action in it.
+        since: At,
+        /// Whether the chat runs it now.
+        runs: bool,
+    },
+}
+
+/// What the last call of the model in a conversation tells of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastRead {
+    /// The tokens that the model read in it.
+    pub tokens: u64,
+    /// When it answered.
+    pub at: At,
+    /// How long the cache holds the conversation; none where the company does not say.
+    pub cache: Option<Cache>,
+}
+
+/// The conversations of members: those in Claude Code's own folder, and those that no chat holds.
+#[derive(Clone, Debug)]
+pub struct Conversations {
+    home: Home,
+    /// The folder of those that no chat holds.
+    stored: PathBuf,
+    budget: Budget,
+    rest: Option<FreshRest>,
+}
+
+impl Conversations {
+    /// Those below `home`, for the store `id`, by the settings in `build`.
+    pub fn of(
+        home: &Home,
+        id: &StoreId,
+        build: &Build,
+    ) -> Result<Conversations, ConfigError> {
+        Ok(Conversations {
+            home: home.clone(),
+            stored: home.state_dir(id).join(STORED),
+            budget: Budget::of(build)?,
+            rest: FreshReviews::of(build)?.and_then(|rule| rule.rest),
+        })
+    }
+
+    /// Where the conversation that is kept by `action` lies while no chat holds it.
+    pub fn stored(&self, action: &Action) -> PathBuf {
+        self.stored.join(format!("{action}.jsonl"))
+    }
+
+    /// The last call of the model in the conversation of that name; none before the first, or where its transcript does not
+    /// read.
+    pub fn last_call(&self, conversation: &str) -> Option<LastCall> {
+        let id: SessionId = conversation.parse().ok()?;
+        let found = Transcript::of_session(&self.home.claude_projects(), &id);
+        let found = found.inspect_err(|error| {
+            tracing::warn!(%error, conversation, "the transcript of a conversation was not found");
+        });
+        self.last_call_in(&found.ok()??)
+    }
+
+    fn last_call_in(&self, transcript: &Transcript) -> Option<LastCall> {
+        let call = transcript.last_call();
+        let call = call.inspect_err(|error| {
+            let path = transcript.path().display();
+            tracing::warn!(%error, %path, "the last call of a conversation was not read");
+        });
+        let call = call.ok().flatten()?;
+        let at = call.at?;
+        let limited = self.budget.limited_since(&self.home, at);
+        let limited = limited.inspect_err(|error| {
+            tracing::warn!(%error, "whether an account reached its limit was not read");
+        });
+        Some(LastCall {
+            tokens: call.tokens,
+            at,
+            limited: limited.unwrap_or_default(),
+        })
+    }
+
+    fn read(&self, last: LastCall) -> LastRead {
+        LastRead {
+            tokens: last.tokens,
+            at: last.at.into(),
+            cache: self.rest.map(|rule| rule.cache(last)),
+        }
+    }
+
+    /// What is known of `action`, where `roster` tells who was given it.
+    pub fn held(
+        &self,
+        roster: &Roster,
+        endings: &mut Endings<'_>,
+        action: &Action,
+    ) -> Result<HeldAction, StoreError> {
+        let kept_by = roster.given().get(action).unwrap_or(action);
+        let stored = Transcript::at(self.stored(kept_by));
+        let stored = stored.path().is_file().then(|| KnownBy {
+            place: Place::Store(kept_by.clone()),
+            last: self.last_call_in(&stored).map(|last| self.read(last)),
+        });
+        let in_chats = roster.holding(action).into_iter().map(|one| {
+            let Holding {
+                session,
+                conversation,
+                since,
+                runs,
+            } = one;
+            KnownBy {
+                place: Place::Chat {
+                    conversation: conversation.to_owned(),
+                    session: session.to_owned(),
+                    name: roster.by_session(session).map(|member| member.name.clone()),
+                    since,
+                    runs,
+                },
+                last: self.last_call(conversation).map(|last| self.read(last)),
+            }
+        });
+        Ok(HeldAction {
+            action: action.clone(),
+            over: endings.is_over(action)?,
+            known_by: stored.into_iter().chain(in_chats).collect(),
+        })
+    }
+
+    /// All actions that a conversation was given and that are not over, in the order of their keys.
+    pub fn open(
+        &self,
+        store: &ReadStore,
+        roster: &Roster,
+    ) -> Result<Vec<HeldAction>, StoreError> {
+        let mut endings = Endings::of(store);
+        let mut open = Vec::new();
+        for action in roster.given().keys() {
+            // The transcripts of those that are over are not read.
+            if endings.is_over(action)? != Some(true) {
+                open.push(self.held(roster, &mut endings, action)?);
+            }
+        }
+        Ok(open)
+    }
+}
+
+impl fmt::Display for HeldAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let HeldAction {
+            action,
+            over,
+            known_by,
+        } = self;
+        let over = if *over == Some(true) {
+            ", which is over"
+        } else {
+            ""
+        };
+        if known_by.is_empty() {
+            return write!(f, "{action}{over}: no conversation knows it");
+        }
+        write!(f, "{action}{over}:")?;
+        known_by.iter().try_for_each(|one| write!(f, "\n- {one}"))
+    }
+}
+
+impl fmt::Display for KnownBy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.place)?;
+        let Some(LastRead { tokens, at, cache }) = &self.last else {
+            return f.write_str("; its last call is not known");
+        };
+        write!(f, "; its last call read {tokens} tokens at {at}")?;
+        match cache {
+            Some(Cache::Until(end)) => write!(f, ", and the cache holds it until {end}"),
+            Some(Cache::Limited) => f.write_str(
+                ", and an account reached its limit since, so no cache may hold it",
+            ),
+            None => Ok(()),
+        }
+    }
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Place::Store(action) => write!(f, "in no chat, kept as {action}"),
+            Place::Chat {
+                conversation,
+                session,
+                name,
+                since,
+                runs,
+            } => {
+                let name = name.as_deref().unwrap_or(session);
+                let runs = match runs {
+                    true => "which runs it now",
+                    false => "which runs another one now",
+                };
+                write!(
+                    f,
+                    "conversation {conversation}, in the chat of {name} since {since}, {runs}"
+                )
+            }
+        }
+    }
+}

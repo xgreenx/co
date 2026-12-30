@@ -49,6 +49,7 @@ use co_fixtures::{
 };
 use co_session::prompt::Prompted;
 use co_store::{
+    action::Action,
     log::LogRow as _,
     roster::{
         Began,
@@ -57,6 +58,8 @@ use co_store::{
         FOLDER,
         Hire,
         Hold,
+        Holding,
+        Holds,
         Left,
         Member,
         Proof,
@@ -81,7 +84,7 @@ const PAUSES: [&str; 2] = [
 ];
 
 /// One line of each kind as the staff log holds it: a member's change in ASCII, the owner's words as said.
-const WRITTEN: [&str; 13] = [
+const WRITTEN: [&str; 14] = [
     r#"{"v": 1, "kind": "rest", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "local_m", "why": "a pause"}"#,
     r#"{"v": 1, "kind": "rest-end", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "local_m"}"#,
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "name": "dev-9", "role": "developer"}"#,
@@ -95,6 +98,7 @@ const WRITTEN: [&str; 13] = [
     r#"{"v": 1, "kind": "quiet", "at": "2026-12-17T10:33:00+00:00", "on": true, "by": "manager"}"#,
     r#"{"v": 1, "kind": "quiet", "at": "2026-12-17T10:33:00+00:00", "on": false, "by": "owner", "word": "W-0001"}"#,
     r#"{"v": 1, "kind": "began", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "conversation": "c-1", "empty": true}"#,
+    r#"{"v": 1, "kind": "holds", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "conversation": "c-1", "actions": ["developer/work/T-0001/Menu"]}"#,
 ];
 
 /// When each change in these tests was made, but where a test needs its own.
@@ -253,6 +257,75 @@ fn a_session_runs_its_newest_conversation_since_its_last_empty_one() {
         running("c-2", cleared, &[]),
         "a person went back to it"
     );
+}
+
+/// Breaks: leave the actions of a content that went for another's with the chat; say that a chat runs what it left; keep a
+/// conversation with the chat that ran it before; hide an earlier conversation behind a take in another chat; or forget by
+/// which action a content is kept once it lies in no chat.
+#[test]
+fn a_conversation_knows_what_its_newest_line_says() {
+    let hour = |hour: u32| at(&format!("2026-12-17T{hour}:00:00+00:00"));
+    let action = |row: &str| -> Action {
+        let key = format!("developer/work/T-0001/{row}");
+        key.parse().expect("an action")
+    };
+    let began = |when: u32, chat: &str, conversation: &str, empty: bool| {
+        Change::Began(Began {
+            at: hour(when),
+            session: chat.to_owned(),
+            conversation: conversation.to_owned(),
+            empty,
+        })
+    };
+    let holds = |when: u32, chat: &str, conversation: &str, rows: &[&str]| {
+        Change::Holds(Holds {
+            at: hour(when),
+            session: chat.to_owned(),
+            conversation: conversation.to_owned(),
+            actions: rows.iter().map(|row| action(row)).collect(),
+        })
+    };
+    let in_chat =
+        |session: &'static str, conversation: &'static str, runs, when| Holding {
+            session,
+            conversation,
+            since: hour(when),
+            runs,
+        };
+    let [menu, bell, fee] = ["Menu", "Bell", "Fee"].map(action);
+
+    // A chat whose conversations nobody follows runs the last one that was given something.
+    let mut log = vec![
+        holds(10, "chat-1", "c-0", &["Fee"]),
+        holds(10, "chat-1", "c-1", &["Menu", "Bell"]),
+    ];
+    let roster = log.roster();
+    assert_eq!(roster.holding(&bell), [in_chat("chat-1", "c-1", true, 10)]);
+    assert_eq!(roster.holding(&fee), [in_chat("chat-1", "c-0", false, 10)]);
+    assert_eq!(roster.actions_of("chat-1"), [menu.clone(), bell.clone()]);
+
+    log.push(began(11, "chat-1", "c-2", true));
+    let roster = log.roster();
+    assert_eq!(roster.holding(&menu), [in_chat("chat-1", "c-1", false, 10)]);
+    assert!(roster.actions_of("chat-1").is_empty());
+
+    // Another chat takes the row before it has the conversation, then goes on in it.
+    log.push(holds(12, "chat-2", "c-3", &["Menu"]));
+    let taken = [
+        in_chat("chat-2", "c-3", true, 12),
+        in_chat("chat-1", "c-1", false, 10),
+    ];
+    assert_eq!(log.roster().holding(&menu), taken);
+    log.push(began(13, "chat-2", "c-1", false));
+    let roster = log.roster();
+    assert_eq!(roster.holding(&bell), [in_chat("chat-2", "c-1", true, 13)]);
+
+    // Its content went for that of another action, under the same name.
+    log.push(holds(14, "chat-2", "c-1", &["Fee"]));
+    let roster = log.roster();
+    assert!(roster.holding(&bell).is_empty());
+    assert_eq!(roster.actions_of("chat-2"), [fee]);
+    assert_eq!(roster.given().get(&bell), Some(&menu));
 }
 
 /// A cleared session keeps the flags it started with, and only its record names the new conversation. Breaks: take the

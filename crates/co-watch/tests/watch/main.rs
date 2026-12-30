@@ -16,6 +16,7 @@ mod checks;
 mod clonetexts;
 mod conflicts;
 mod contracts;
+mod conversations;
 mod costs;
 mod covers;
 mod crowded;

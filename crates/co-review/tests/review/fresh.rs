@@ -56,18 +56,19 @@ use co_review::{
         Over,
         Tells,
     },
-    fresh_reviews::{
-        FreshLeads,
-        FreshRest,
-        FreshReviews,
-        LastCall,
-    },
     next_piece::PieceAsk::Ended,
     summary::SummaryOf,
     wanted::Wanted,
 };
 use co_store::{
     Next,
+    fresh_reviews::{
+        Cache,
+        FreshLeads,
+        FreshRest,
+        FreshReviews,
+        LastCall,
+    },
     raised::Stands,
     roster::{
         Began,
@@ -1007,6 +1008,8 @@ fn a_long_conversation_at_rest_ends_once_its_cache_does() -> Outcome {
         Ok(due("dev-row", last)?.map(|due| due.clears()))
     };
     let cold = ago(60, 100_001, false);
+    assert_eq!(REST.cache(cold), Cache::Until(now.into()));
+    assert_eq!(REST.cache(ago(1, 1, true)), Cache::Limited);
     assert_eq!(
         due("dev-row", ago(60, 100_000, false))?,
         None,
@@ -1060,7 +1063,7 @@ fn a_team_leads_long_conversation_ends_without_a_note() -> Outcome {
             limited: false,
         };
         let rule = FreshLeads { over: 200_000 };
-        Ok(rule.due(member, HEARD.parse()?, last))
+        Ok(Due::of_lead(rule, member, HEARD.parse()?, last))
     };
     assert_eq!(due(TEAM_LEAD, 200_000)?, None);
     assert_eq!(due("dev-row", 200_001)?, None);

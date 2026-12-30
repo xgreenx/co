@@ -4,6 +4,7 @@
 #[macro_use]
 mod handed;
 
+mod action;
 mod apart;
 mod assign;
 pub mod design;
@@ -146,6 +147,7 @@ use co_store::{
 };
 use co_watch::event::ApprovedRoute;
 
+pub use action::ActionArgs;
 pub use apart::ApartArgs;
 pub use assign::AssignArgs;
 pub use design::DesignArgs;
@@ -254,8 +256,9 @@ impl Keys {
 }
 
 handed! {
-    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `summary` and `step`: forward steps on a task.
+    /// `action`, `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `summary` and `step`: forward steps on a task.
     pub enum ForwardArgs {
+        Action(ActionArgs),
         Assign(AssignArgs),
         Take(TakeArgs),
         Finish(FinishArgs),

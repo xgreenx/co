@@ -1,0 +1,277 @@
+//! What a member does in one conversation: the act of a role on one thing.
+
+use std::{
+    fmt,
+    num::NonZeroU8,
+    str::FromStr,
+};
+
+use co_core::{
+    ChangeName,
+    PullRequestRef,
+    Refuses,
+    RoleKey,
+    TaskId,
+};
+use thiserror::Error;
+
+mod endings;
+
+pub use endings::Endings;
+
+use crate::order::Subtask;
+
+/// The key that a conversation, a message and a chat are kept by: `<role>/<act>/<what it is done on>`, such as
+/// `developer/work/T-0001/Menu`, `security-auditor/review/acme/shop#7` or `developer/review/C-0001`. Each has one text.
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(try_from = "String", into = "String")]
+pub struct Action {
+    /// The role whose act it is: of a review the one that it counts for.
+    pub role: RoleKey,
+    /// The act.
+    pub act: Act,
+}
+
+/// An act with what it is done on.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Act {
+    /// The work on a row and on its request, its mends among it. A piece of several rows goes under its first one.
+    Work(Subtask),
+    /// The review of a change.
+    Review {
+        /// The change, by its request where one shows it.
+        change: ChangeName,
+        /// Which seat, where the role has several on the change: none for the first.
+        seat: Option<NonZeroU8>,
+    },
+    /// Whether a decision of the owner's covers a change.
+    Cover(ChangeName),
+    /// A draft of the design of a row, made before its author sees another's.
+    Draft {
+        /// The row.
+        row: Subtask,
+        /// Which of its drafts, from 1.
+        seat: NonZeroU8,
+    },
+    /// The agreement of a role to the plan of a task.
+    Agree(TaskId),
+    /// The last look at what a row built, where it is live.
+    Look(Subtask),
+    /// An answer that a role owes: by the first message of its thread, or by the duty that asks and what it asks about.
+    Ask(String),
+    /// An act that this version does not know, kept as it is written.
+    Other {
+        /// Its name.
+        kind: String,
+        /// What it is done on.
+        on: String,
+    },
+}
+
+/// A text that names no action.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error(
+    "{0:?} names no action: work on a row is `developer/work/T-0001/Menu`, a review `developer/review/acme/shop#7`"
+)]
+pub struct ActionError(String);
+
+impl Refuses for ActionError {}
+
+/// How a change is written in a key: its request as `acme/shop#7`, without a link's own slashes.
+struct Short<'c>(&'c ChangeName);
+
+impl Short<'_> {
+    fn read(text: &str) -> Option<ChangeName> {
+        Some(match text.split_once('#') {
+            Some((repo, number)) => ChangeName::from(PullRequestRef {
+                repo: repo.parse().ok()?,
+                number: number.parse().ok()?,
+            }),
+            None => ChangeName::Number(text.parse().ok()?),
+        })
+    }
+}
+
+impl fmt::Display for Short<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            ChangeName::Number(number) => number.fmt(f),
+            ChangeName::PullRequest(pr) => write!(f, "{}#{}", pr.repo, pr.number),
+        }
+    }
+}
+
+impl Act {
+    /// The one of `kind` that is done `on` that.
+    fn read(kind: &str, on: &str) -> Option<Act> {
+        Some(match kind {
+            "work" => Act::Work(on.parse().ok()?),
+            "review" => {
+                let number = on.find('#').unwrap_or_default();
+                let (change, seat) = match on[number..].split_once('/') {
+                    Some((count, seat)) => {
+                        (&on[..number + count.len()], Some(seat.parse().ok()?))
+                    }
+                    None => (on, None),
+                };
+                // The first one has one text, without a number.
+                seat.is_none_or(|seat| seat > NonZeroU8::MIN)
+                    .then_some(())?;
+                Act::Review {
+                    change: Short::read(change)?,
+                    seat,
+                }
+            }
+            "cover" => Act::Cover(Short::read(on)?),
+            "draft" => {
+                let (row, seat) = on.rsplit_once('/')?;
+                Act::Draft {
+                    row: row.parse().ok()?,
+                    seat: seat.parse().ok()?,
+                }
+            }
+            "agree" => Act::Agree(on.parse().ok()?),
+            "look" => Act::Look(on.parse().ok()?),
+            "ask" => Act::Ask(on.to_owned()),
+            kind => Act::Other {
+                kind: kind.to_owned(),
+                on: on.to_owned(),
+            },
+        })
+    }
+}
+
+impl fmt::Display for Act {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Act::Work(row) => write!(f, "work/{row}"),
+            Act::Review { change, seat } => {
+                write!(f, "review/{}", Short(change))?;
+                seat.map_or(Ok(()), |seat| write!(f, "/{seat}"))
+            }
+            Act::Cover(change) => write!(f, "cover/{}", Short(change)),
+            Act::Draft { row, seat } => write!(f, "draft/{row}/{seat}"),
+            Act::Agree(task) => write!(f, "agree/{task}"),
+            Act::Look(row) => write!(f, "look/{row}"),
+            Act::Ask(about) => write!(f, "ask/{about}"),
+            Act::Other { kind, on } => write!(f, "{kind}/{on}"),
+        }
+    }
+}
+
+impl Action {
+    /// The work of `role` on `row`.
+    pub fn work(role: impl Into<RoleKey>, row: Subtask) -> Action {
+        Action {
+            role: role.into(),
+            act: Act::Work(row),
+        }
+    }
+
+    /// The review of `change` in the first seat of `role`.
+    pub fn review(role: impl Into<RoleKey>, change: ChangeName) -> Action {
+        Action {
+            role: role.into(),
+            act: Act::Review { change, seat: None },
+        }
+    }
+}
+
+impl FromStr for Action {
+    type Err = ActionError;
+
+    fn from_str(text: &str) -> Result<Action, ActionError> {
+        let is_word = |word: &str| {
+            let is_sign =
+                |sign: char| sign.is_ascii_alphanumeric() || "-_".contains(sign);
+            !word.is_empty() && word.chars().all(is_sign)
+        };
+        // It names a file too, so no part of it leads out of its folder.
+        let is_part = |part: &str| {
+            let is_sign = |sign: char| sign.is_ascii_graphic() && sign != '\\';
+            !part.starts_with('.') && !part.is_empty() && part.chars().all(is_sign)
+        };
+        let read = || {
+            let (role, act) = text.split_once('/')?;
+            let (kind, on) = act.split_once('/')?;
+            let is_kind = |kind: &str| kind.chars().all(|sign| sign.is_ascii_lowercase());
+            (is_word(role) && is_word(kind) && is_kind(kind)).then_some(())?;
+            on.split('/').all(is_part).then_some(())?;
+            Some(Action {
+                role: role.into(),
+                act: Act::read(kind, on)?,
+            })
+        };
+        let read = read();
+        // A number with a nought before it, or a name in capitals, would be a second text of the same one.
+        read.filter(|read| read.to_string() == text)
+            .ok_or_else(|| ActionError(text.to_owned()))
+    }
+}
+
+co_core::as_text!(Action);
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.role, self.act)
+    }
+}
+
+/// An action as a person types it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum NamedAction {
+    /// By its key, or by the link of a request with the role behind a `#`.
+    Key(Action),
+    /// By a row alone: the work on it, in the role of whoever has it.
+    Row(Subtask),
+}
+
+/// A text that a person typed for an action, and that names none.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error(
+    "{0:?} names no action: type a row, `T-0001/Menu`, or a request with the role, \
+     `https://github.com/acme/shop/pull/7#developer`"
+)]
+pub struct NamedActionError(String);
+
+impl Refuses for NamedActionError {}
+
+impl FromStr for NamedAction {
+    type Err = NamedActionError;
+
+    fn from_str(text: &str) -> Result<NamedAction, NamedActionError> {
+        if let Ok(row) = text.parse() {
+            return Ok(NamedAction::Row(row));
+        }
+        let by_link = || {
+            let (change, role) = text.split_once('#')?;
+            let action = Action::review(role, change.parse().ok()?);
+            action.to_string().parse().ok()
+        };
+        let key = text.parse().ok().or_else(by_link);
+        key.map(NamedAction::Key)
+            .ok_or_else(|| NamedActionError(text.to_owned()))
+    }
+}
+
+co_core::as_text!(NamedAction);
+
+impl fmt::Display for NamedAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NamedAction::Key(action) => action.fmt(f),
+            NamedAction::Row(row) => row.fmt(f),
+        }
+    }
+}

@@ -1,0 +1,144 @@
+//! What an action is stored as, how a person types it, and whether it is over.
+
+use std::{
+    error::Error,
+    fs,
+};
+
+use co_core::{
+    PrSettled,
+    PrState,
+};
+use co_fixtures::tasks::{
+    TaskFolder,
+    URL,
+    pull,
+    session,
+    takes,
+};
+use co_store::{
+    action::{
+        Action,
+        Endings,
+        NamedAction,
+    },
+    roster::Roster,
+};
+
+/// Breaks: give an action two texts, and what is kept by one is not found by the other; store it in another form than it is
+/// told in; drop an act of a later version; or let a key lead out of the folder of the file that it names.
+#[test]
+fn an_action_has_one_text() {
+    for text in [
+        "developer/work/T-0001/Menu",
+        "security-auditor/review/acme/shop#7",
+        "developer/review/acme/shop#7/2",
+        "developer/review/C-0001",
+        "developer/review/C-0001/2",
+        "architect/cover/acme/shop#7",
+        "architect/draft/T-0001/Menu/1",
+        "security-auditor/agree/T-0001",
+        "developer/look/T-0001/Menu",
+        "architect/ask/M-0001",
+        "developer/ask/costs/0a1b2c",
+        "developer/bake/T-0001/Menu",
+    ] {
+        let action: Action = text.parse().expect(text);
+        assert_eq!(action.to_string(), text);
+        let stored = serde_json::to_string(&action).expect("JSON");
+        assert_eq!(stored, format!("{text:?}"));
+        let read: Action = serde_json::from_str(&stored).expect("an action");
+        assert_eq!(read, action);
+    }
+    for text in [
+        "T-0001/Menu",
+        "work/T-0001/Menu",
+        "developer/T-0001/Menu",
+        "developer/work/Menu",
+        "developer/draft/T-0001/Menu",
+        "developer/ask/../../keys",
+        "developer/ask/a word",
+        "/work/T-0001/Menu",
+        "a developer/work/T-0001/Menu",
+        "developer/review/acme/shop",
+        "developer/review/Acme/shop#7",
+        "developer/review/acme/shop#07",
+        "developer/review/acme/shop#7/1",
+        "developer/review/acme/shop#7/0",
+        "developer/review/acme/shop#7/2/3",
+        "developer/review/https://github.com/acme/shop/pull/7",
+    ] {
+        let refused = text.parse::<Action>().expect_err(text);
+        assert!(refused.to_string().contains("names no action"), "{refused}");
+    }
+}
+
+/// Breaks: take a link without a role, since then nobody knows whose review; or tell apart two ways to type one action.
+#[test]
+fn a_person_types_a_row_or_a_link_with_a_role() {
+    let typed = |text: &str| text.parse::<NamedAction>();
+    let row = typed("T-0001/Menu").expect("a row");
+    assert_eq!(row, NamedAction::Row("T-0001/Menu".parse().expect("a row")));
+    let key = "developer/review/acme/shop#7";
+    let link = typed("https://github.com/acme/shop/pull/7#developer").expect("a link");
+    assert_eq!(link.to_string(), key);
+    assert_eq!(typed(key).expect("a key"), link);
+    let change = typed("C-0001#architect").expect("a change");
+    assert_eq!(change.to_string(), "architect/review/C-0001");
+    for text in [
+        "T-0001",
+        "https://github.com/acme/shop/pull/7",
+        "https://github.com/acme/shop/pull/7#",
+        "https://github.com/acme/shop/pull/7#a developer",
+        "https://github.com/acme/shop/issues/7#developer",
+    ] {
+        let refused = typed(text).expect_err(text).to_string();
+        assert!(refused.contains("names no action"), "{refused}");
+    }
+}
+
+/// Breaks: name a row's action by who asks instead of who has the row, and the work is looked for under two keys; leave a
+/// change by its number where its request is known; or call over what has more to do.
+#[test]
+fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let plan = "| task | owner | state |\n|---|---|---|\n| Menu. it | dry-developer | open |\n\
+        | Bell. it | free (architect) | open |\n| Fee. it | dry-developer | done |\n| Oven. it | some-one | open |\n";
+    fs::write(folder.root().join(&task).join("plan.md"), plan)?;
+    folder.append(&task, &session("local_developer"), takes("Menu"), None)?;
+    folder.numbers(&task, "local_developer");
+    let staff = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_developer", "name": "dry-developer", "role": "developer"}"#;
+    let roster: Roster = staff.parse()?;
+    let store = folder.store().reading();
+    let key = |typed: &str| -> Result<Option<String>, Box<dyn Error>> {
+        let named: NamedAction = typed.parse()?;
+        Ok(named.key(store, &roster)?.map(|key| key.to_string()))
+    };
+    let work = |role: &str, row: &str| format!("{role}/work/{task}/{row}");
+    let menu = key(&format!("{task}/Menu"))?;
+    assert_eq!(menu, Some(work("developer", "Menu")));
+    let bell = key(&format!("{task}/Bell"))?;
+    assert_eq!(bell, Some(work("architect", "Bell")));
+    assert_eq!(key(&format!("{task}/Oven"))?, None);
+    let request = Action::review("architect", pull(URL).into());
+    assert_eq!(key("C-0001#architect")?, Some(request.to_string()));
+
+    let mut endings = Endings::of(store);
+    let mut over = |action: &str| -> Result<Option<bool>, Box<dyn Error>> {
+        Ok(endings.is_over(&action.parse()?)?)
+    };
+    assert_eq!(over(&work("developer", "Menu"))?, Some(false));
+    assert_eq!(over(&work("developer", "Fee"))?, Some(true));
+    assert_eq!(over(&work("developer", "Gone"))?, None);
+    assert_eq!(over(&request.to_string())?, Some(false));
+    assert_eq!(over("developer/ask/M-1")?, None);
+    let settled = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    folder.append(&task, &session("local_manager"), settled.into(), None)?;
+    let mut endings = Endings::of(store);
+    assert_eq!(endings.is_over(&request)?, Some(true));
+    Ok(())
+}

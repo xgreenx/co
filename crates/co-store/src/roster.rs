@@ -49,6 +49,7 @@ use crate::{
         Tasks,
     },
 };
+use holding::Holdings;
 use proof::{
     Proven,
     Unlifted,
@@ -57,6 +58,7 @@ use proof::{
 mod callers;
 mod directory;
 mod hire;
+mod holding;
 mod in_hand;
 mod proof;
 mod rest;
@@ -73,6 +75,10 @@ pub use directory::{
     Former,
 };
 pub use hire::Hire;
+pub use holding::{
+    Holding,
+    Holds,
+};
 pub use in_hand::{
     InHand,
     Nearness,
@@ -194,6 +200,8 @@ pub enum Change {
     Agreed(Agreed),
     /// A member's session runs another conversation since.
     Began(Began),
+    /// Which actions the conversation of a chat knows.
+    Holds(Holds),
     /// A lead or the manager put a member to rest. An older co passes it over and goes on offering it work.
     Rest(Rest),
     /// The rest of a member ended.
@@ -516,7 +524,7 @@ impl fmt::Display for Left<'_> {
 /// Who is on the staff now: each hire, less each fire, in the order hired; the sessions that left it and were not hired
 /// again; the name each session was last hired under; the hold that stands; the prompts that lifted a hold or a stop; by
 /// session, when the owner last said that its stop is lifted; when the latest hold began, lifted or not, and what each
-/// was said with; how this machine's builds go; the conversation each session runs; and each revoke the watcher read in a member's conversation.
+/// was said with; how this machine's builds go; the conversation each session runs; which actions each conversation knows; and each revoke the watcher read in a member's conversation.
 #[derive(Clone, Default, PartialEq)]
 pub struct Roster {
     members: Vec<Member>,
@@ -538,6 +546,8 @@ pub struct Roster {
     pub agreed: BTreeMap<(String, usize), Agreed>,
     /// By session, the conversation it runs; none for a session whose conversations `co` never heard of.
     pub running: BTreeMap<String, Running>,
+    /// Which actions each conversation knows.
+    holdings: Holdings,
     /// The prompts that lifted a hold or a stop.
     pub lifts: BTreeSet<String>,
     /// The prompts and words that let rows go on under a hold: none of them lifts the hold itself.
@@ -714,6 +724,7 @@ impl Roster {
                 conversation,
                 empty,
             }) => {
+                self.holdings.runs(&conversation, &session, at);
                 let running = self.running.entry(session).or_insert_with(|| Running {
                     conversation: conversation.clone(),
                     since: at,
@@ -726,6 +737,7 @@ impl Roster {
                 }
                 running.ended.remove(&running.conversation);
             }
+            Change::Holds(holds) => self.holdings.add(holds),
             Change::Revoked { at, entry, words } => {
                 let revoke = Prompted {
                     uuid: entry,

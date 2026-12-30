@@ -231,6 +231,7 @@ use co_store::{
         FOLDER,
         InHand,
         Rest,
+        Roster,
     },
     store::{
         Store,
@@ -940,6 +941,12 @@ fn a_note_s_file_comes_from_the_member_s_folder_and_needs_room() {
     case.plan("| task | owner | state |\n|---|---|---|\n| A. the oven | free (developer) | open |\n");
     let took = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(took.code, Some(0), "{}", took.err);
+    let roster = Roster::of(case.folder.store()).expect("the staff");
+    let row = format!("developer/work/{}/A", case.task);
+    let row = row.parse().expect("an action");
+    let holding = roster.holding(&row);
+    let told: Vec<&str> = holding.iter().map(|one| one.conversation).collect();
+    assert_eq!(told, ["claude-dev-9"]);
     let own = Home::at(case.home.path()).work().join("dev-9");
     fs::create_dir_all(&own).expect("its folder");
     let picture = own.join("oven.png");
