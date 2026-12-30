@@ -163,6 +163,10 @@ impl Running {
                     },
                 last: Some(last),
             }) = known_by.into_iter().next()
+                // Nobody asks a member at rest for a summary.
+                && !roster
+                    .by_session(&session)
+                    .is_some_and(|member| roster.rest_of(&member.name).is_some())
                 // Another conversation lies there for now.
                 && !roster.lent.contains_key(&session)
                 && let Some(task) = action.task(store)?
