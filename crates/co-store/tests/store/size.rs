@@ -172,9 +172,13 @@ fn who_has_work_in_hand_stays_before_who_has_not() -> Outcome {
 #[test]
 fn a_larger_size_brings_back_everybody_that_a_size_put_to_rest() -> Outcome {
     let mut staff = Staff::new();
-    let by_hand = staff
-        .roster()?
-        .put_to_rest("dev-1", BY, "a pause", NOW.parse()?)?;
+    let by_hand = staff.roster()?.put_to_rest(
+        "dev-1",
+        BY,
+        "a pause",
+        NOW.parse()?,
+        &staff.limits,
+    )?;
     staff.log += &(by_hand.line()? + "\n");
     let small = staff.sized("small", &[])?;
     let told = small.to_string();
@@ -214,14 +218,14 @@ fn who_sets_the_size_stays_and_then_who_was_hired_first() -> Outcome {
     Ok(())
 }
 
-/// Breaks: put the last manager at work to rest; or set a size at which each manager rests.
+/// Breaks: put the last manager at work to rest, or count one whom the limits keep off as at work; or set a size at which each manager rests.
 #[test]
 fn a_manager_is_always_at_work() -> Outcome {
     let mut staff = Staff::new();
     let rest = |staff: &Staff, name: &str| -> Outcome<_> {
         Ok(staff
             .roster()?
-            .put_to_rest(name, BY, "a pause", NOW.parse()?))
+            .put_to_rest(name, BY, "a pause", NOW.parse()?, &staff.limits))
     };
     let refused = rest(&staff, "mia")?.err().map(|why| why.to_string());
     assert_eq!(
@@ -240,6 +244,10 @@ fn a_manager_is_always_at_work() -> Outcome {
         never: Never::Anything,
         reason: "a test".into(),
     }];
+    let mut alone = Staff::new();
+    alone.log += &(hired("2026-12-17T10:00:00+00:00", session, "max", "manager") + "\n");
+    alone.limits = staff.limits.clone();
+    assert!(rest(&alone, "mia")?.is_err(), "max is kept off");
     let refused = staff.sized("small", &[]).err().map(|why| why.to_string());
     assert_eq!(
         refused.as_deref(),

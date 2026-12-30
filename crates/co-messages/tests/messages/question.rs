@@ -74,7 +74,10 @@ use co_store::{
         Stands,
         TaskQuestions,
     },
-    roster::Change,
+    roster::{
+        Change,
+        RestEnd,
+    },
     store::CURRENT,
     task::Tasks as _,
 };
@@ -388,34 +391,59 @@ fn an_answer_for_a_role_passes_over_a_standing_member_of_another_role() {
     assert_eq!(kitchen.unread(operator), []);
 }
 
-/// Breaks: ask the task's own lead though it rests; refuse the question where each lead rests; or take from a lead at rest
-/// the answer to a question that it had before.
+/// Breaks: ask the task's own lead though it rests; refuse the question where each lead rests; take the answer to a question
+/// from a lead that got it, once it rests or the task's own lead is back; or show a lead of the staff what it was not asked.
 #[test]
-fn a_question_goes_to_somebody_at_work_and_a_lead_at_rest_ends_its_own() {
+fn a_question_goes_to_somebody_at_work_and_whoever_got_it_ends_it() {
     let other = "local_other-lead";
     let kitchen = Kitchen::new();
     let staff = kitchen.folder.root().join("staff");
     fs::create_dir_all(&staff).expect("the staff's folder");
     let log = staff.join("events.jsonl");
-    let rested = |name: &str| Change::Rest(rest(name, AT)).line().expect("a line");
+    let rests = |name: &str| Some(Change::Rest(rest(name, AT)));
+    let works = |name: &str| {
+        Some(Change::RestEnd(RestEnd {
+            at: AT.parse().expect("a moment"),
+            name: name.to_owned(),
+            by: MANAGER.to_owned(),
+        }))
+    };
     let mut lines = vec![
         hired(AT, LEAD, "lead-1", "team-lead"),
         hired(AT, other, "lead-2", "team-lead"),
     ];
-    let mut asked = |line: Option<&str>| {
-        lines.extend(line.map(rested));
+    let mut asked = |change: Option<Change>| {
+        lines.extend(change.map(|change| change.line().expect("a line")));
         fs::write(&log, lines.join("\n") + "\n").expect("the staff");
         let placed = kitchen.ask(DEVELOPER, &kitchen.question());
         let to = [LEAD, other, MANAGER].map(|member| kitchen.unread(member).len());
         (placed.expect("a question").id, to)
     };
+    let shown = |member: &str| -> Vec<QuestionId> {
+        let waiting = kitchen.questioning.waiting(member);
+        waiting.iter().map(|question| question.id).collect()
+    };
     let (first, to) = asked(None);
     assert_eq!(to, [1, 0, 0]);
-    assert_eq!(asked(Some("lead-1")).1, [1, 1, 0]);
-    assert_eq!(asked(Some("lead-2")).1, [1, 1, 1]);
+    assert_eq!(shown(other), []);
+    let (second, to) = asked(rests("lead-1"));
+    assert_eq!(to, [1, 1, 0]);
+    let (third, to) = asked(works("lead-1"));
+    assert_eq!(to, [2, 1, 0]);
+    assert_eq!(shown(other), [second]);
     kitchen
-        .act(LEAD, first, answer("no"))
-        .expect("its own question");
+        .act(other, second, answer("no"))
+        .expect("what it got while the task's lead rested");
+    let (fourth, _) = asked(rests("lead-1"));
+    assert_eq!(asked(rests("lead-2")).1[2], 1);
+    kitchen
+        .act(other, fourth, answer("no"))
+        .expect("what it got before its rest");
+    for own in [first, third] {
+        kitchen
+            .act(LEAD, own, answer("no"))
+            .expect("its own question");
+    }
 }
 
 /// Break: let the limits that keep a message from its member keep the answer from its asker too.

@@ -6,6 +6,7 @@ use co_core::{
     At,
     MANAGER,
     Refusal,
+    StaffLimits,
 };
 use jiff::Timestamp;
 use serde::{
@@ -60,13 +61,15 @@ impl Roster {
         self.rests.get(name)
     }
 
-    /// The line at `now` by which `by` puts the member `name` to rest.
+    /// The line at `now` by which `by` puts the member `name` to rest; refused where no manager would be at work, whom `limits`
+    /// keeps off left out.
     pub fn put_to_rest(
         &self,
         name: &str,
         by: &str,
         why: &str,
         now: Timestamp,
+        limits: &StaffLimits,
     ) -> Result<Change, Refusal> {
         let member = self.on_staff(name)?;
         let why = why.trim();
@@ -77,6 +80,7 @@ impl Roster {
             other.role == MANAGER
                 && other.name != member.name
                 && self.rest_of(&other.name).is_none()
+                && limits.off(&other.name).is_none()
         };
         if member.role == MANAGER && !self.members().iter().any(|other| manages(&other)) {
             return Err(Refusal::new(format!(

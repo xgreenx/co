@@ -20,6 +20,7 @@ use co_core::{
     PrRow,
     PrState,
     RowMoved,
+    StaffLimits,
     TakeSaid,
 };
 use co_fixtures::{
@@ -236,8 +237,13 @@ fn who_was_put_to_rest_is_named_no_piece() -> Outcome {
     let desk = desk()?;
     desk.plan(&[("A", "free (developer)", "any", "open")])?;
     let now = desk.store().now();
-    let rest =
-        Roster::of(desk.store())?.put_to_rest("dev-row", "local_lead", "a test", now)?;
+    let rest = Roster::of(desk.store())?.put_to_rest(
+        "dev-row",
+        "local_lead",
+        "a test",
+        now,
+        &StaffLimits::default(),
+    )?;
     desk.staff(rest)?;
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     let called = Roster::of(desk.store())?.call("dev-row", "local_lead", now)?;
