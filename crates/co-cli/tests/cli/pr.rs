@@ -410,7 +410,8 @@ impl Case {
                 return Answer::of(&Taken {
                     change: pull(NEW).into(),
                     said: TAKEN.to_owned(),
-                    reads: Scope::Whole,
+                    // Whoever has nothing of the change gets it whole all the same.
+                    reads: Scope::Since,
                     action: Some(Action::review("developer", pull(NEW).into())),
                 });
             }
