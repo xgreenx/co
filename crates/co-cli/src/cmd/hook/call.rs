@@ -339,7 +339,7 @@ impl ToolCall {
         }
     }
 
-    /// Whether the output was too long for the conversation, which holds its start alone.
+    /// Whether the output was too long for the conversation, which holds its start alone or its two ends.
     pub fn went_to_a_file(&self) -> bool {
         let response = self.tool_response.as_ref();
         response.is_some_and(|response| response.persisted_output_path.is_some())

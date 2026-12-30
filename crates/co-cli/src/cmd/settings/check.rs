@@ -59,6 +59,7 @@ use co_memory::{
     SearchFiles,
 };
 use co_reader::ReaderToml;
+use co_review::reading::Printed as Shown;
 use co_roles::roles::Templates;
 use co_run::{
     Lanes,
@@ -631,6 +632,7 @@ impl Found {
                 .push(format!("{SETTINGS}: `disableAllHooks` turns each hook off"));
         }
         self.compactions(build, &hooks);
+        self.output(&hooks);
         let printed = Printed::of(build, &company.checkout);
         let Some(printed) = self.hold("build/roles.toml", printed) else {
             return;
@@ -664,6 +666,19 @@ impl Found {
                 "{SETTINGS}: `{name}` is \"{stamp}\" and has to be \"{fits}\": `co settings stamp`, run in this checkout, writes it"
             )),
             Some(_) => {}
+        }
+    }
+
+    /// No text that co prints for a session is longer than the session shows: the rest of it would go to a file.
+    fn output(&mut self, standings: &Standings) {
+        let said = standings.env.shown.as_deref();
+        if Shown::said(said).is_past(standings.output) {
+            let least = Shown::LEAST;
+            self.wrong.push(format!(
+                "{SETTINGS}: a session shows less of an output than co prints at once: `bashOutputMaxChars`, {least} where it \
+                 is missing, has to be at least the `{}` of `env`, {least} where that is missing",
+                Shown::VARIABLE
+            ));
         }
     }
 

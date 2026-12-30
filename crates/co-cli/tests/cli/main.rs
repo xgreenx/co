@@ -55,6 +55,7 @@ mod ledger;
 mod lines;
 mod lints;
 mod listening;
+mod long_output;
 mod long_run;
 mod look;
 #[cfg(target_os = "macos")]

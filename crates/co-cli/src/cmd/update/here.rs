@@ -32,8 +32,8 @@ const GIT: Duration = Duration::from_secs(60);
 const CLIPPY: [&str; 2] = ["clippy", "crates/co-facts"];
 /// The most memory that a build takes: with ten processors it holds 7 GB, and more with more of them.
 const MEMORY: Bytes = Bytes(24 * Bytes::GB);
-/// The most that a build's folder holds. A build from nothing leaves 5 GB and each version after it adds about half a GB, so
-/// some thirty versions begin with what was compiled before.
+/// The most that a build's folder holds. A build from nothing leaves about 5 GB, estimated from the newest copy of each part,
+/// and each version after it adds about half a GB, so some thirty versions begin with what was compiled before.
 const FOLDER: Bytes = Bytes(30 * Bytes::GB);
 
 /// What builds a version here.
