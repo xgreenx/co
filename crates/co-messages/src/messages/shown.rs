@@ -1,10 +1,13 @@
 //! How far each member was shown the owner's decisions.
 
+use std::collections::HashMap;
+
 use co_core::At;
 use co_ledger::decisions::{
     OwnRows,
     Since,
 };
+use co_store::action::Action;
 use serde::{
     Deserialize,
     Serialize,
@@ -23,6 +26,9 @@ pub struct DecisionsShown {
     /// ever did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wide: Option<u64>,
+    /// The action that its chat ran, whose conversation holds what it was shown; none while it ran none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<Action>,
     /// When.
     pub at: At,
 }
@@ -34,5 +40,43 @@ impl DecisionsShown {
             up_to: self.up_to,
             rows: &self.rows,
         }
+    }
+}
+
+/// How far each member was shown them, by its lines.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ShownTo(HashMap<String, Marks>);
+
+/// How far one member was shown them.
+#[derive(Clone, Debug)]
+struct Marks {
+    /// Its last line.
+    last: DecisionsShown,
+    /// How far the conversation of each action holds those wider than for one task, by the action's place.
+    wide: HashMap<String, Option<u64>>,
+}
+
+impl ShownTo {
+    /// Takes a line of the log.
+    pub(crate) fn take(&mut self, shown: &DecisionsShown) {
+        let marks = self.0.entry(shown.member.clone()).or_insert_with(|| Marks {
+            last: shown.clone(),
+            wide: HashMap::new(),
+        });
+        marks.last = shown.clone();
+        if let Some(action) = &shown.action {
+            marks.wide.insert(action.place(), shown.wide);
+        }
+    }
+
+    /// The last line of `member`.
+    pub(crate) fn last(&self, member: &str) -> Option<&DecisionsShown> {
+        self.0.get(member).map(|marks| &marks.last)
+    }
+
+    /// How far the conversation of `action` holds those wider than for one task, as `member` was shown them; none where no
+    /// line names it.
+    pub(crate) fn wide_at(&self, member: &str, action: &Action) -> Option<Option<u64>> {
+        self.0.get(member)?.wide.get(&action.place()).copied()
     }
 }
