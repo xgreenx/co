@@ -274,6 +274,10 @@ impl<C: Idling> Duty for CacheEnds<C> {
         asked.retain(|name, _| running.contains_key(name));
         // A call from now on keeps its conversation in the cache for longer than that.
         let mut next = now + rest.cached.saturating_sub(before).max(LOOK);
+        if !roster.lent.is_empty() {
+            // The own conversation of such a chat is back in a moment, and its cache may end soon.
+            next = next.min(now + LOOK);
+        }
         let mut due = Vec::new();
         for (name, one) in &running {
             let Some(Cache::Until(end)) = one.pause.last.cache else {

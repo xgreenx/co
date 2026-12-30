@@ -43,6 +43,7 @@ use co_store::{
     roster::{
         Change,
         Holds,
+        Lent,
     },
 };
 use co_watch::{
@@ -410,5 +411,36 @@ fn a_call_behind_the_last_summary_brings_no_further_ask() -> Outcome {
         }
     }
     assert_eq!(asked, [1, 0, 0, 0]);
+    Ok(())
+}
+
+/// Breaks: leave the own conversation of a chat that has a lent one unasked, as nobody looks again until long after its cache
+/// ended.
+#[test]
+fn a_chat_with_a_lent_conversation_is_looked_at_again_in_time() -> Outcome {
+    let case = Case::open()?;
+    let lent = |actions: Vec<Action>| -> Outcome {
+        let lent = Change::Lent(Lent {
+            at: "2026-12-17T09:51:00+00:00".parse()?,
+            session: DEVELOPER.to_owned(),
+            folder: "/dev".to_owned(),
+            actions,
+        });
+        case.desk.roster(lent, "lent");
+        Ok(())
+    };
+    lent(vec!["developer/work/T-0002/B".parse()?])?;
+    let (told, sleeps) = case.pass("09:51:30", true)?;
+    assert_eq!(
+        told,
+        Vec::<String>::new(),
+        "another conversation lies there"
+    );
+    lent(Vec::new())?;
+    assert!(
+        sleeps < Duration::from_secs(8 * 60 + 30),
+        "its own cache ends at 10:00, and the next look is in {sleeps:?}"
+    );
+    assert_eq!(case.pass("09:54:00", true)?.0.len(), 1);
     Ok(())
 }
