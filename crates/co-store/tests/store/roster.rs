@@ -294,7 +294,7 @@ fn a_conversation_knows_what_its_newest_line_says() {
         };
     let [menu, bell, fee] = ["Menu", "Bell", "Fee"].map(action);
     let hired = |chat: &str| Change::Hired {
-        at: hour(9),
+        at: hour(10),
         session: chat.to_owned(),
         name: chat.to_owned(),
         role: "developer".into(),
@@ -337,7 +337,9 @@ fn a_conversation_knows_what_its_newest_line_says() {
     let roster = log.roster();
     assert!(roster.holding(&bell).is_empty());
     assert_eq!(roster.known_to("chat-2", "c-1"), [fee]);
-    assert!(roster.kept_by(&bell).eq([&menu]));
+    // Of the two contents that begin with it the newer counts, which never knew the other row.
+    assert!(roster.kept_by(&menu).eq([&menu]));
+    assert_eq!(roster.kept_by(&bell).count(), 0);
 }
 
 /// Breaks: count from the newest line of a conversation, and each later take in it moves all that it knows; forget where a

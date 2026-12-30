@@ -939,6 +939,12 @@ fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
 #[test]
 fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
     let mut seats = Seats::of(DRAFT);
+    let row = PrRow {
+        url: pull(URL).into(),
+        row: "Menu".to_owned(),
+        beside: Vec::new(),
+    };
+    seats.write(AUTHOR, row);
     seats.calls_designers();
     let calls = seats.turn();
     let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
@@ -950,11 +956,10 @@ fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
     let taken = seats.taken(ARCHITECT, Some(URL)).unwrap();
     let action = |taken: &TakenSeat| taken.action.as_ref().map(ToString::to_string);
     let draft = action(&taken).unwrap();
-    assert!(draft.starts_with("architect/draft/T-0001/"), "{draft}");
-    assert!(draft.ends_with("/1"), "{draft}");
+    assert_eq!(draft, "architect/draft/T-0001/Menu/1");
     let ask = taken.said;
     assert!(ask.contains("waits for your design"), "{ask}");
-    assert!(ask.contains("What [] of T-0001 is for."), "{ask}");
+    assert!(ask.contains("What [\"Menu\"] of T-0001 is for."), "{ask}");
     assert!(ask.contains("co pr propose"), "{ask}");
     assert!(!ask.contains("co verdict"), "{ask}");
     assert_eq!(seats.called(), Vec::<String>::new(), "each hears once");

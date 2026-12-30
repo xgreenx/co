@@ -745,8 +745,8 @@ impl SeatTakes {
         let reach = self.sends.staff.reach().inspect_err(|error| {
             tracing::warn!(%error, member, "the role of who took a review is not known");
         });
-        let role =
-            CompanyRoles::position_of(reach.ok()?.directory.role_of(member)?).into();
+        let role = reach.ok()?.directory.staff.get(member).cloned()?;
+        let role = CompanyRoles::position_of(&role).into();
         let act = act?;
         Some(Action { role, act })
     }
