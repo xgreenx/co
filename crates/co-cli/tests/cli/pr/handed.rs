@@ -722,6 +722,21 @@ impl<'c> Heard<'c> {
         Ok(())
     }
 
+    /// It begins empty at `at`, as the staff log has it.
+    fn begins(&self, at: &str) -> Result<(), Box<dyn Error>> {
+        self.goes_on("{}")?;
+        let began = Change::Began(Began {
+            at: at.parse()?,
+            session: self.session(),
+            conversation: self.conversation.to_owned(),
+            empty: true,
+        });
+        let line = began.line()?;
+        let store = self.case.folder.store();
+        store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
+        Ok(())
+    }
+
     /// Its transcript goes on with `line`.
     fn goes_on(&self, line: &str) -> Result<(), Box<dyn Error>> {
         let path = self.transcript();
@@ -1070,16 +1085,7 @@ fn what_a_conversation_read_goes_with_it_into_another_chat() -> Result<(), Box<d
         ..peer
     };
     for chat in [&peer, &second] {
-        chat.goes_on("{}")?;
-        let began = Change::Began(Began {
-            at: "2026-12-17T10:00:00+00:00".parse()?,
-            session: chat.session(),
-            conversation: chat.conversation.to_owned(),
-            empty: true,
-        });
-        let line = began.line()?;
-        let store = case.folder.store();
-        store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
+        chat.begins("2026-12-17T10:00:00+00:00")?;
     }
     let review = Action::review("developer", pull(NEW).into());
     let row = Action::work("developer", format!("{}/Bell", case.task).parse()?);
@@ -1117,5 +1123,86 @@ fn what_a_conversation_read_goes_with_it_into_another_chat() -> Result<(), Box<d
         "{told}"
     );
     assert!(told.contains("+first\n"), "{told}");
+    Ok(())
+}
+
+/// The author of a part reviews the request in a conversation that was begun for that alone, and a peer goes on in it. Break:
+/// name the look by what its reader is to the request, and the peer gets the whole change again.
+#[test]
+fn an_authors_look_goes_with_its_review_to_a_peer() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let first = checkout.commit("a.txt", "first\n");
+    case.gh(&first, &base);
+    case.linked(NEW);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let peer = Heard::peer(&case);
+    let author = Heard {
+        key: "developer",
+        conversation: "7d0c1f9e-5b2a-4c3d-8e4f-00000000000c",
+        ..peer
+    };
+    for chat in [&peer, &author] {
+        chat.begins("2026-12-17T10:00:00+00:00")?;
+    }
+    let review = Action::review("developer", pull(NEW).into());
+    let row = Action::work("developer", format!("{}/Bell", case.task).parse()?);
+    let mut daemon = Daemon::open()?;
+
+    daemon.exchanges([&author, &peer], &review, "2126-12-17T12:00:00Z")?;
+    author.hears(&author.takes(&checkout.path()))?;
+    daemon.exchanges([&author, &peer], &row, "2126-12-17T12:10:00Z")?;
+    case.gh(&checkout.commit("a.txt", "first\nsecond\n"), &base);
+    daemon.exchanges([&peer, &author], &review, "2126-12-17T12:20:00Z")?;
+    let told = peer.takes(&checkout.path());
+    assert!(
+        told.contains(&format!("Since your look at {first}: ")),
+        "{told}"
+    );
+    Ok(())
+}
+
+/// A chat left the conversation of its review for an empty one, and goes back to it. Break: look for what the hooks know of it
+/// beside its transcript alone, and the whole change is printed again.
+#[test]
+fn a_look_comes_back_with_a_conversation_that_its_chat_left() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let first = checkout.commit("a.txt", "first\n");
+    case.gh(&first, &base);
+    case.linked(NEW);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let before = Heard::peer(&case);
+    let now = Heard {
+        conversation: "7d0c1f9e-5b2a-4c3d-8e4f-00000000000d",
+        ..before
+    };
+    let other = Heard {
+        key: "developer",
+        conversation: "7d0c1f9e-5b2a-4c3d-8e4f-00000000000c",
+        ..before
+    };
+    before.begins("2026-12-17T10:00:00+00:00")?;
+    before.hears(&before.takes(&checkout.path()))?;
+    now.begins("2126-12-17T11:00:00+00:00")?;
+    let review = Action::review("developer", pull(NEW).into());
+    Daemon::open()?.exchanges([&now, &other], &review, "2126-12-17T12:00:00Z")?;
+    assert!(
+        !before.transcript().exists(),
+        "it goes on in the one it left"
+    );
+    case.gh(&checkout.commit("a.txt", "first\nsecond\n"), &base);
+    let told = now.takes(&checkout.path());
+    assert!(
+        told.contains(&format!("Since your look at {first}: ")),
+        "{told}"
+    );
     Ok(())
 }

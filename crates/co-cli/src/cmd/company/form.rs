@@ -188,14 +188,14 @@ impl<'p> Forms<'p> {
         ReviewForm::text(&self.path(pr))
     }
 
-    /// The file that holds what `conversation` has read of `pr`, named as the form is.
+    /// The file that holds what `conversation` has read of `pr`: one for whoever runs it, its author or a peer.
     pub fn kept(
         &self,
         pr: &PullRequestRef,
         conversation: &Conversation,
     ) -> Result<PathBuf, Refusal> {
         let looks = self.place.home()?.cache(LOOKS).join(conversation.as_str());
-        Ok(match self.path(pr).file_name() {
+        Ok(match ReviewForm::path(&self.folder, pr, None).file_name() {
             Some(name) => looks.join(name),
             None => looks,
         })
