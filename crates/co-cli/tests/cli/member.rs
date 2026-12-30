@@ -120,6 +120,7 @@ impl Takes for TaskFolder {
             repos: Vec::new(),
             word: None,
             goes_on: false,
+            leaves: None,
             said: TakeSaid::default(),
         };
         self.append(&task, &session("local_developer"), taken.into(), None)?;

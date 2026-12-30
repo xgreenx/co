@@ -127,7 +127,6 @@ pub mod unjudged;
 pub mod unnamed;
 pub mod unreleased;
 pub mod unsaid;
-pub mod waitends;
 pub mod waiting;
 pub mod watched;
 pub mod watcher;

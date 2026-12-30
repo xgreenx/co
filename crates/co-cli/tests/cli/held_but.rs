@@ -22,7 +22,6 @@ use co_fixtures::{
     member_name,
     tasks::TaskFolder,
 };
-use co_ledger::gripes::Minutes;
 use co_messages::{
     envelope::{
         HeldRoute,
@@ -353,10 +352,7 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
             limits: StaffLimits::default(),
             fresh_start: ForWhom::default(),
             fresh_reviews: None,
-            bounds: Bounds {
-                allowance: 5,
-                stuck: Minutes(15),
-            },
+            bounds: Bounds { allowance: 5 },
             questions: Box::new(Untold),
             stages: Box::new(Untold),
             moves: Box::new(Untold),
