@@ -351,6 +351,23 @@ impl Partly {
 }
 
 impl Partly {
+    /// How `pr`, which waits for `next`, stands in a line, with the time of each of the `old` reads.
+    pub fn brief(
+        &self,
+        pr: &PullRequestRef,
+        old: &OldReads,
+        next: Option<LastMover>,
+    ) -> Brief {
+        let ci = &self.state.standing.ci;
+        Brief {
+            pr: pr.clone(),
+            head: ci.head.clone(),
+            draft: ci.draft,
+            next,
+            stands: self.for_its_author(old),
+        }
+    }
+
     /// How it stands for whoever goes on with it, on one line: its head, each verdict that counts, those that ask for
     /// changes first, and [`Partly::in_short`], whose names of checks can be long: the line may be cut at its end.
     pub fn for_its_author(&self, old: &OldReads) -> String {
@@ -374,11 +391,7 @@ impl Partly {
             true => "none".to_owned(),
             false => given.join(", "),
         };
-        format!(
-            "at {}; verdicts: {verdicts}; {}",
-            head.short_sha(),
-            self.in_short(old)
-        )
+        format!("at {}; verdicts: {verdicts}; {}", head, self.in_short(old))
     }
 }
 
@@ -390,6 +403,42 @@ impl Route for StateRoute {
     type Ask = PullRequestRef;
     type Answer = Option<Remembered>;
     const WRITES: bool = false;
+}
+
+/// `pr.brief`: how each of some pull requests stands in a line, by what the daemon keeps of it; one that it does not keep is
+/// left out.
+pub struct BriefsRoute;
+
+impl Route for BriefsRoute {
+    const NAME: &'static str = "pr.brief";
+    type Ask = Vec<PullRequestRef>;
+    type Answer = Vec<Brief>;
+    const WRITES: bool = false;
+}
+
+/// How a pull request stands, in a line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Brief {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// The head it is told at.
+    pub head: Sha,
+    /// Whether it is told as a draft.
+    pub draft: bool,
+    /// Whose move it waits for; none where nobody looked yet.
+    pub next: Option<LastMover>,
+    /// [`Partly::for_its_author`].
+    pub stands: String,
+}
+
+impl fmt::Display for Brief {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: ", self.pr)?;
+        if let Some(next) = &self.next {
+            write!(f, "waits for {next}; ")?;
+        }
+        f.write_str(&self.stands)
+    }
 }
 
 /// `pr.open`: how far each of some requests is, by what the daemon keeps of it; one that it does not follow, or knows as

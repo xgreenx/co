@@ -301,8 +301,13 @@ impl Command for VerdictArgs {
         let store = ctx.company.store(&checked)?;
         match self.judged(&ctx.company, store)? {
             Judged::Form(form) => ctx.run(*form),
-            given @ Judged::Given(_) => {
-                given.on_github(ctx, &checked)?;
+            Judged::Given(given) => {
+                let request = given.subject.pull_request().cloned();
+                let judged = request.zip(given.said.sha.clone());
+                Judged::Given(given).on_github(ctx, &checked)?;
+                if let Some((pr, head)) = &judged {
+                    ctx.tells_brief(pr, head);
+                }
                 Ok(ExitCode::SUCCESS)
             }
         }

@@ -7,6 +7,7 @@ mod handed;
 mod action;
 mod apart;
 mod assign;
+pub(crate) mod brief;
 pub mod design;
 mod diff;
 mod finish;

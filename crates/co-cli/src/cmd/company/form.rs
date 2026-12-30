@@ -352,7 +352,9 @@ impl Command for HandIn {
         ctx: &mut Context<'_>,
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
+        let (pr, head) = (self.form.request.clone(), self.form.head.clone());
         Judged::Form(Box::new(self)).on_github(ctx, &checked)?;
+        ctx.tells_brief(&pr, &head);
         Ok(ExitCode::SUCCESS)
     }
 }
