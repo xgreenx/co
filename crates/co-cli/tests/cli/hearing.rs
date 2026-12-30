@@ -750,7 +750,7 @@ fn a_claude_asleep() {
 }
 
 /// Breaks: end a chat in which a turn or a command of its own runs, or a person typed or stopped it a moment ago; keep one for
-/// good that nothing goes on in; or say that an ended one is gone while its process runs.
+/// good that nothing goes on in, or that waits for its messages alone; or say that an ended one is gone while its process runs.
 #[test]
 fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<dyn Error>>
 {
@@ -798,17 +798,36 @@ fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<d
     assert_ne!(keeps()?, "", "a person's stop");
     fs::write(&transcript, typed(11))?;
 
-    let started = |call: &str, ago: i64| {
+    let started = |call: &str, command: &str, ago: i64| {
         let at = minutes(ago);
         let kept = company.path(&format!(".cache/co/long-run/{CLAUDE}/{call}"));
         Company::write(
             &kept,
-            &format!(r#"{{"command":"make all","folder":"/w","start":"{at}"}}"#),
+            &format!(r#"{{"command":"{command}","folder":"/w","start":"{at}"}}"#),
         );
     };
-    started("toolu_before", 60);
+    started("toolu_before", "make all", 60);
     assert_eq!(keeps()?, "", "an earlier process of the chat started it");
-    started("toolu_now", -1);
+    for wait in [
+        "/c/bin/co msg wait",
+        "cd /c && bin/co msg wait < /dev/null",
+        "cd /c; bin/co msg wait --stop; exec bin/co msg wait",
+    ] {
+        started("toolu_wait", wait, -1);
+        assert_eq!(keeps()?, "", "{wait}");
+    }
+    for more in [
+        "make all; co msg wait",
+        "co msg wait && make all",
+        "co msg wait --stop",
+        "co msg send dev-2 wait",
+        "sh co msg wait",
+    ] {
+        started("toolu_more", more, -1);
+        assert_eq!(keeps()?, "a command runs in its background", "{more}");
+    }
+    fs::remove_file(company.path(&format!(".cache/co/long-run/{CLAUDE}/toolu_more")))?;
+    started("toolu_now", "make all", -1);
     assert_eq!(keeps()?, "a command runs in its background");
     let ended = r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-17T10:50:00.000Z","content":"<tool-use-id>toolu_now</tool-use-id>\n<status>completed</status>"}"#;
     fs::write(&transcript, format!("{}{ended}\n", typed(11)))?;

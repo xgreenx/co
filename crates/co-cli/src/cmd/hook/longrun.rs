@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     fs::{
         self,
         File,
@@ -44,7 +45,10 @@ use serde::{
 };
 
 use crate::cmd::hook::{
-    call::ToolCall,
+    call::{
+        ToolCall,
+        ToolInput,
+    },
     post::{
         Conversation,
         GAP,
@@ -136,6 +140,31 @@ struct Behind {
 }
 
 impl Behind {
+    /// Whether it does nothing but wait for the member's messages: `co msg wait`, whatever folder it goes into first.
+    fn is_message_wait(&self) -> bool {
+        let mut waits = false;
+        for part in self.command.split([';', '|', '&', '\n']) {
+            let words: Vec<&str> = ToolInput::split(part)
+                .filter(|word| !word.is_empty())
+                .collect();
+            let words = words.strip_prefix(&["exec"]).unwrap_or(&words);
+            match words {
+                [] | ["cd", _] => {}
+                [program, "msg", "wait", rest @ ..]
+                    if Path::new(program).file_name() == Some(OsStr::new("co")) =>
+                {
+                    match rest {
+                        [] | ["/dev/null"] => waits = true,
+                        ["--stop"] => {}
+                        _ => return false,
+                    }
+                }
+                _ => return false,
+            }
+        }
+        waits
+    }
+
     /// Whether it waits, or may: its own words or those of a script it names say so, or a script that it starts is no
     /// longer there to read.
     fn waits(&self, home: &Path) -> bool {
@@ -194,6 +223,7 @@ impl LongRuns {
     }
 
     /// Whether one that `conversation` started since `since` runs under `home`: its end stands in no line of `transcript`.
+    /// A wait for messages is none: the chat has nothing under way in it, and starts it anew.
     pub(crate) fn any_of(
         home: &Home,
         conversation: &str,
@@ -212,7 +242,7 @@ impl LongRuns {
             };
             let behind: Behind = serde_json::from_slice(&text)?;
             // What an earlier process of the chat started ended with that.
-            if behind.start >= since {
+            if behind.start >= since && !behind.is_message_wait() {
                 running.insert(entry.file_name().to_string_lossy().into_owned());
             }
         }
