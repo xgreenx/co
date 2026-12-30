@@ -40,6 +40,17 @@ pub(crate) struct Within {
     pub(crate) places: Vec<String>,
     /// The files of the tree that these hold.
     pub(crate) files: BTreeSet<String>,
+    /// Those of the files that git does not track, which are code.
+    untracked: BTreeSet<String>,
+}
+
+/// The files of a tree.
+#[derive(Default)]
+struct Files {
+    /// Those of a commit, or of a folder those that git tracks.
+    tracked: BTreeSet<String>,
+    /// Those of a folder that git does not track, where they are code: any other may hold a secret.
+    untracked: BTreeSet<String>,
 }
 
 /// A line that holds a text.
@@ -195,11 +206,17 @@ impl<'t> Source<'t> {
         if places.is_empty() {
             return Ok(None);
         }
-        let listed = self.listed()?;
+        let Files { tracked, untracked } = self.listed()?;
+        let listed = &tracked | &untracked;
         let below = from.strip_prefix(self.top).unwrap_or(Path::new(""));
         let mut files = BTreeSet::new();
         for place in places {
-            let held = Source::held(&listed, self.below_top(place), below)?;
+            // A whole path is told from the top, wherever it is typed.
+            let whole = Path::new(place).strip_prefix(self.top).ok();
+            let held = match whole.and_then(Path::to_str) {
+                Some(place) => Source::held(&listed, place, Path::new(""))?,
+                None => Source::held(&listed, place, below)?,
+            };
             if held.is_empty() {
                 return Err(Refusal::new(format!(
                     "co code: `--in {place}` holds no file here: it takes a file, the end of its path, a folder, or a pattern such as \
@@ -210,14 +227,9 @@ impl<'t> Source<'t> {
         }
         Ok(Some(Within {
             places: places.to_vec(),
+            untracked: &files & &untracked,
             files,
         }))
-    }
-
-    /// `path` from the top of the clone on, where it begins with that.
-    fn below_top<'p>(&self, path: &'p str) -> &'p str {
-        let below = Path::new(path).strip_prefix(self.top).ok();
-        below.and_then(Path::to_str).unwrap_or(path)
     }
 
     /// Those of the files `listed` that `place` holds, as it is typed in the folder `below` the top: one by its path, all of a
@@ -262,40 +274,35 @@ impl<'t> Source<'t> {
         Ok(all().filter(is_held).collect())
     }
 
-    /// The files of the tree: of a folder those that git tracks, and others only where they are code.
-    fn listed(&self) -> Result<BTreeSet<String>, Refusal> {
+    /// The files of the tree.
+    fn listed(&self) -> Result<Files, Refusal> {
+        if let Tree::Commit(at) = self.tree {
+            let form = ["ls-tree", "-r", "-z", "--name-only", "--full-tree"];
+            return Ok(Files {
+                tracked: self.names(&[&form[..], &[at.as_str()]].concat())?,
+                ..Files::default()
+            });
+        }
         let code = self.code();
-        let mut asked: Vec<Vec<&str>> = Vec::new();
-        match self.tree {
-            Tree::Commit(at) => {
-                asked.push(vec![
-                    "ls-tree",
-                    "-r",
-                    "-z",
-                    "--name-only",
-                    "--full-tree",
-                    at.as_str(),
-                ]);
-            }
-            Tree::Folder => {
-                asked.push(vec!["ls-files", "-z", "--cached"]);
-                if !code.is_empty() {
-                    let mut others =
-                        vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
-                    others.extend(code.iter().map(String::as_str));
-                    asked.push(others);
-                }
-            }
-        }
-        let mut listed = BTreeSet::new();
-        for words in asked {
-            let done = self.lent.git(&words).map_err(Refusal::of)?;
-            let done = done.checked().map_err(Refusal::of)?;
-            let files = String::from_utf8_lossy(&done.stdout);
-            let files = files.split('\0').filter(|file| !file.is_empty());
-            listed.extend(files.map(str::to_owned));
-        }
-        Ok(listed)
+        let mut others = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
+        others.extend(code.iter().map(String::as_str));
+        Ok(Files {
+            tracked: self.names(&["ls-files", "-z", "--cached"])?,
+            // With no pattern git would name each file.
+            untracked: match code.is_empty() {
+                true => BTreeSet::new(),
+                false => self.names(&others)?,
+            },
+        })
+    }
+
+    /// The files that git names for `asked`.
+    fn names(&self, asked: &[&str]) -> Result<BTreeSet<String>, Refusal> {
+        let done = self.lent.git(asked).map_err(Refusal::of)?;
+        let done = done.checked().map_err(Refusal::of)?;
+        let files = String::from_utf8_lossy(&done.stdout);
+        let files = files.split('\0').filter(|file| !file.is_empty());
+        Ok(files.map(str::to_owned).collect())
     }
 
     /// The patterns of the files with code.
@@ -310,21 +317,28 @@ impl<'t> Source<'t> {
         words: &[&str],
         within: Option<&Within>,
     ) -> Result<Vec<Hit>, Refusal> {
-        if let Some(Within { files, .. }) = within {
+        if let Some(Within {
+            files, untracked, ..
+        }) = within
+        {
             // Git reads a pattern or the end of a path otherwise, so it gets each file by its name.
-            let files: Vec<String> = files
-                .iter()
-                .map(|file| format!(":(literal){file}"))
-                .collect();
+            let named = |files: &mut dyn Iterator<Item = &String>| -> Vec<String> {
+                files.map(|file| format!(":(literal){file}")).collect()
+            };
             let mut hits = Vec::new();
-            for files in files.chunks(NAMED) {
+            for files in named(&mut files.difference(untracked)).chunks(NAMED) {
                 hits.extend(match self.tree {
                     Tree::Commit(at) => {
                         self.grep(words, &[at.as_str()], files, Some(at))?
                     }
-                    Tree::Folder => self.grep(words, &["--untracked"], files, None)?,
+                    Tree::Folder => self.grep(words, &[], files, None)?,
                 });
             }
+            for files in named(&mut untracked.iter()).chunks(NAMED) {
+                hits.extend(self.grep(words, &["--untracked"], files, None)?);
+            }
+            // A name also means all below a folder that has it now.
+            hits.retain(|hit| files.contains(&hit.file));
             return Ok(hits);
         }
         let code = self.code();

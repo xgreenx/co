@@ -1436,3 +1436,145 @@ fn a_function_stands_alone_with_the_places_that_call_it() -> Outcome {
     assert!(stop.contains("`--around` adds the types"), "{stop}");
     Ok(())
 }
+
+/// Break: let the many that implement a function of a trait take the room of who calls it.
+#[test]
+fn a_function_of_many_implementers_is_told_with_its_callers() -> Outcome {
+    let long = "x".repeat(60);
+    let one = |nth: usize| format!("fn runs() {{}} // {nth} {long}\n");
+    let main = "fn runs();\nfn calls() { runs(); }\n".to_owned()
+        + &(0..150).map(one).collect::<String>();
+    let world = World::with(&main)?;
+    let names: Vec<String> = (0..150).map(|nth| format!("One{nth}::runs")).collect();
+    let calls = [(1, 2, "Named")];
+    let by_trait = [(0, 1, "Trait")];
+    let first = [
+        Of("Runs::runs", "src/main.rs", [1, 1, 1], false, false, &calls),
+        Of("calls", "src/main.rs", [2, 2, 2], false, false, &[]),
+    ];
+    let others = (3..)
+        .zip(&names)
+        .map(|(line, name)| Of(name, "src/main.rs", [line; 3], false, false, &by_trait));
+    world.keeps(&first.into_iter().chain(others).collect::<Vec<_>>())?;
+    let told = world.code(&["src/main.rs:1"])?.stdout;
+    assert!(told.contains("### What implements it: 150\n"), "{told}");
+    let caller = "### Who calls it: 1\n- `calls` src/main.rs:2: fn calls() { runs(); }\n";
+    assert!(told.contains(caller), "{told}");
+    assert!(!told.contains("Further up"), "{told}");
+    let named = told.matches("\n- `One").count();
+    let rest = format!(
+        "`co code src/main.rs:{}-152` prints those of one file.",
+        named + 3
+    );
+    assert!(told.contains(&rest), "{rest}: {told}");
+    Ok(())
+}
+
+/// Break: name for the uses of a type that have no room a command that prints the type and the same ones again.
+#[test]
+fn the_uses_of_a_type_past_the_room_are_named_by_their_lines() -> Outcome {
+    let long = "x".repeat(60);
+    let one = |nth: usize| format!("fn uses{nth}(_: Kept) {{}} // {long}\n");
+    let main = "struct Kept;\n".to_owned() + &(0..100).map(one).collect::<String>();
+    let world = World::with(&main)?;
+    let names: Vec<String> = (0..100).map(|nth| format!("uses{nth}")).collect();
+    let calls: Vec<(u32, u32, &str)> = (1..=100).map(|by| (by, by + 1, "Type")).collect();
+    let kept = Of("Kept", "src/main.rs", [1, 1, 1], true, false, &calls);
+    let users = (2..)
+        .zip(&names)
+        .map(|(line, name)| Of(name, "src/main.rs", [line; 3], false, false, &[]));
+    world.keeps(&[kept].into_iter().chain(users).collect::<Vec<_>>())?;
+    let told = world.code(&["Kept"])?.stdout;
+    let named = told.matches("\n- `uses").count();
+    let rest = format!("src/main.rs:{}-101", named + 2);
+    assert!(
+        told.contains(&format!("`co code {rest}` prints those")),
+        "{told}"
+    );
+    let others = world.code(&[&rest])?.stdout;
+    assert_eq!(others.matches("(_: Kept)").count(), 100 - named, "{others}");
+    Ok(())
+}
+
+/// Breaks: read a whole path from the folder that it is typed in, and another folder of that name is meant; or pass over the
+/// folder where a part of a path is typed in it.
+#[test]
+fn a_place_is_the_same_wherever_its_whole_path_is_typed() -> Outcome {
+    let world = of_places()?;
+    fs::create_dir_all(world.clone.join("parts/src"))?;
+    fs::write(
+        world.clone.join("parts/src/near.rs"),
+        "fn near() { let near = 3; }\n",
+    )?;
+    let top = world.clone.canonicalize()?;
+    let ask = |place: &str| {
+        let mut command = world.command(&["code", "--in", place, "let "]);
+        Done::of(command.current_dir(top.join("parts")).output()?)
+    };
+    let whole = ask(top.join("src").to_str().ok_or("a path of letters")?)?;
+    assert!(whole.stdout.contains("let one = 1;"), "{whole}");
+    assert!(!whole.stdout.contains("let near"), "{whole}");
+    let all = ask(top.to_str().ok_or("a path of letters")?)?;
+    for told in ["let one = 1;", "let two = 2;", "let near = 3;"] {
+        assert!(all.stdout.contains(told), "{told}: {all}");
+    }
+    let near = ask("src")?;
+    assert!(near.stdout.contains("let near = 3;"), "{near}");
+    assert!(!near.stdout.contains("let one"), "{near}");
+    Ok(())
+}
+
+/// Breaks: print what git does not track from a folder that has the name of a file now; or pass over a file that git tracks
+/// and is told to ignore.
+#[test]
+fn a_text_in_a_place_is_read_from_its_own_files() -> Outcome {
+    let world = of_places()?;
+    fs::write(world.clone.join("conf"), "key = 1\n")?;
+    fs::write(world.clone.join(".gitignore"), "kept.toml\n")?;
+    fs::write(world.clone.join("kept.toml"), "key = 2\n")?;
+    world.clone.run(&["add", "-f", "conf", "kept.toml"]);
+    let kept = world.code(&["--in", "kept.toml", "key ="])?;
+    assert!(kept.stdout.contains("key = 2\n"), "{kept}");
+    fs::remove_file(world.clone.join("conf"))?;
+    fs::create_dir(world.clone.join("conf"))?;
+    fs::write(world.clone.join("conf/secret.env"), "key = hidden\n")?;
+    let secret = world.code(&["--in", "conf", "key ="])?;
+    assert!(!secret.stdout.contains("hidden"), "{secret}");
+    Ok(())
+}
+
+/// Break: search the callers two steps up by the name of the item, which they do not call.
+#[test]
+fn callers_further_up_past_the_room_are_named_by_their_lines() -> Outcome {
+    let long = "x".repeat(60);
+    let one = |nth: usize| format!("fn top{nth}() {{ mid(); }} // {long}\n");
+    let main = "fn base() {}\nfn mid() { base(); }\n".to_owned()
+        + &(0..100).map(one).collect::<String>();
+    let world = World::with(&main)?;
+    let names: Vec<String> = (0..100).map(|nth| format!("top{nth}")).collect();
+    let calls: Vec<(u32, u32, &str)> = (2..102).map(|by| (by, by + 1, "Named")).collect();
+    let below = [
+        Of(
+            "base",
+            "src/main.rs",
+            [1, 1, 1],
+            false,
+            false,
+            &[(1, 2, "Named")],
+        ),
+        Of("mid", "src/main.rs", [2, 2, 2], false, false, &calls),
+    ];
+    let tops = (3..)
+        .zip(&names)
+        .map(|(line, name)| Of(name, "src/main.rs", [line; 3], false, false, &[]));
+    world.keeps(&below.into_iter().chain(tops).collect::<Vec<_>>())?;
+    let told = world.code(&["--callers", "1", "base"])?.stdout;
+    assert!(told.contains("fn mid() { base(); }"), "{told}");
+    let named = told.matches("\n- `top").count();
+    let rest = format!(
+        "`co code src/main.rs:{}-102` prints those of one file.",
+        named + 3
+    );
+    assert!(told.contains(&rest), "{rest}: {told}");
+    Ok(())
+}

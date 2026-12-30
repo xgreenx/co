@@ -95,18 +95,29 @@ impl Wanted {
         format!("{} {}", self.command, self.place)
     }
 
-    /// The command that prints the lines of the file of `next` that name it, whose `group` has no room for more.
-    fn others(&self, group: &Group<'_>, next: &Piece<'_>) -> Option<String> {
-        let name = &self.around.reaches.changed.first()?.name;
-        let name = name.rsplit("::").next()?;
-        // The bare name of a function would mean the item itself in its own file.
-        let word = match group.step {
-            Some(_) => format!("{name}("),
-            None => name.to_owned(),
-        };
-        let file = shlex::try_quote(&next.at.file).ok()?;
-        let word = shlex::try_quote(&word).ok()?.into_owned();
-        Some(format!("{} --in {file} -- {word}", self.command))
+    /// The command that prints what `group` has in the file of the first piece that is not among its `told` ones; none where all
+    /// are.
+    fn others(&self, group: &Group<'_>, told: usize) -> Option<String> {
+        let left = group.pieces.get(told..)?;
+        let next = left.first()?.at;
+        if group.step == Some(OfStep::Callers(1)) {
+            let name = &self.around.reaches.changed.first()?.name;
+            let file = shlex::try_quote(&next.file).ok()?;
+            let word = format!("{}(", name.rsplit("::").next()?);
+            let word = shlex::try_quote(&word).ok()?;
+            return Some(format!("{} --in {file} -- {word}", self.command));
+        }
+        // By its bare name a type would mean itself in its own file, and the same list would come again. A caller further up
+        // does not name the item.
+        let there = left.iter().filter(|piece| piece.at.file == next.file);
+        let lines = there.map(|piece| piece.at.line);
+        let (first, last) = (lines.clone().min()?, lines.max()?);
+        let place = format!("{}:{first}-{last}", next.file);
+        Some(format!(
+            "{} {}",
+            self.command,
+            shlex::try_quote(&place).ok()?
+        ))
     }
 }
 
@@ -317,8 +328,8 @@ impl<'a> ByName<'a> {
             false => left.min(PLACES),
         };
         let mut unnamed = 0;
-        for group in &lists {
-            if room == 0 && group.step.is_some() {
+        for (nth, group) in lists.iter().enumerate() {
+            if self.level.around && room == 0 && group.step.is_some() {
                 unnamed += group.pieces.len();
                 continue;
             }
@@ -326,15 +337,23 @@ impl<'a> ByName<'a> {
                 title: group.title.clone(),
                 head: group.head(),
                 count: group.pieces.len(),
-                lines: self.lines(group, room),
+                lines: self.lines(
+                    group,
+                    match self.level.around {
+                        true => room,
+                        // Each kind has its share, so that many of one leave the callers theirs.
+                        false => room / (lists.len() - nth),
+                    },
+                ),
             };
             let is_whole = list.lines.len() == list.count;
-            let next = group.pieces.get(list.lines.len());
-            let others = next.filter(|_| !self.level.around);
-            let others = others.and_then(|next| asked.wanted.others(group, next));
+            let others = match self.level.around {
+                true => None,
+                false => asked.wanted.others(group, list.lines.len()),
+            };
             let list = shown.printing.list(above, item_at, list);
-            // Where one of them has no line, none behind it has.
-            room = if is_whole {
+            // Beside all that stands around an item, where one of them has no line, none behind it has.
+            room = if is_whole || !self.level.around {
                 room.saturating_sub(list.len())
             } else {
                 0
