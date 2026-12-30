@@ -24,7 +24,6 @@ use co_store::{
         Act,
         Action,
         Endings,
-        NamedAction,
     },
     fresh_reviews::{
         Cache,
@@ -166,7 +165,7 @@ impl Running {
                 && endings.lets_sum_up(
                     (roster, (&session, &conversation)),
                     &task,
-                    &NamedAction::Key(action.clone()),
+                    &action,
                 )?
             {
                 let one = running.entry(conversation).or_insert_with(|| Running {
@@ -221,7 +220,6 @@ impl Running {
         let left_out = |action: &Action| {
             asked.is_some_and(|asked| {
                 asked.actions.contains(action)
-                    && summed.get(action).is_none_or(|at| *at < asked.at)
                     // The ask itself is a prompt.
                     && after(&begun.prompts, asked.at) <= 1
                     && Timestamp::from(self.last.at) <= asked.at + before
