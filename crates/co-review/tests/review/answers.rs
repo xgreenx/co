@@ -768,7 +768,7 @@ fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> O
         .to_string();
     assert_eq!(places(&why), [first], "{why}");
     let rung = waits.rings.ok_or("nobody is rung")?;
-    assert_eq!(rung.member, "local_developer");
+    assert!(rung.contains("waits for its author's answers"), "{rung}");
 
     let done = case.link("developer", Some(&ANSWERS))?;
     assert_eq!(done, format!("each question on {URL} is answered.\n"));

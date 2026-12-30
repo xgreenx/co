@@ -1192,7 +1192,7 @@ fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
     let plan = case.folder.root().join(&case.task).join("plan.md");
     let told = |cell: &str| {
         let text = format!(
-            "{}: your rows of {} changed:\n{cell}\n",
+            "{}: your row of {} changed:\n{cell}\n",
             case.task,
             plan.display()
         );
@@ -1208,8 +1208,10 @@ fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
         0,
         "how much work it is says nothing of what to build"
     );
-    case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
+    let out = case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
     assert_eq!(post.mail("team-lead"), told("A, state: dropped"));
+    let untold = format!("dry-developer was not told that {}/A is over", case.task);
+    assert!(out.contains(&untold), "{out}");
     case.plan(&POINTED.replace("open", "dropped"));
     assert_eq!(
         post.waiting(),
