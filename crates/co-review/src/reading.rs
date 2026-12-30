@@ -26,6 +26,7 @@ use std::{
 
 use co_callers::{
     Answer,
+    Changed,
     Files,
     Named,
     Namer,
@@ -61,6 +62,11 @@ use crate::{
     },
 };
 
+/// The title of the callers that changed too and stand in the change.
+const IN_CHANGE: &str = "Callers that changed too, whose code stands above in the change";
+/// The title of the callers in changed files whose code the change leaves out.
+const NOT_SHOWN: &str =
+    "Callers in a renamed or a generated file, whose code the change does not show";
 /// The most bytes that stand here of a line longer than a part.
 const LINE: usize = 4000;
 /// What the name of each part ends with, behind its number.
@@ -398,11 +404,47 @@ impl<'d> OfFile<'d> {
         let has = Patch::path(self.text).is_some()
             && self.text.contains("\n@@ ")
             && matches!(self.shown(), Cow::Borrowed(_));
-        has.then(|| Patch {
+        has.then(|| self.patch())
+    }
+
+    fn patch(&self) -> Patch<'d> {
+        Patch {
             path: self.path,
             head: self.head(),
             text: self.text,
-        })
+        }
+    }
+}
+
+/// The changed functions whose code stands in the patches of a change.
+struct Patched<'d> {
+    /// The files whose patches show each function that changed.
+    files: HashSet<&'d str>,
+    /// What the patches of renamed files show. To the index each function there is changed, also one that the rename leaves as
+    /// it was.
+    renamed: Lines,
+}
+
+impl<'d> Patched<'d> {
+    fn of(changed: &[OfFile<'d>]) -> Patched<'d> {
+        let (renamed, files): (Vec<_>, Vec<_>) =
+            changed.iter().partition(|file| file.says("rename from "));
+        let mut known = Known::default();
+        renamed.iter().for_each(|file| known.shows(file.patch()));
+        Patched {
+            files: files.iter().map(|file| file.path).collect(),
+            renamed: known.lines,
+        }
+    }
+
+    fn shows(&self, one: &Changed) -> bool {
+        let file = one.at.file.as_str();
+        let mut lines = one.body.clone();
+        let is_whole = !lines.is_empty()
+            && lines.all(|line| {
+                usize::try_from(line).is_ok_and(|line| self.renamed.has(file, line))
+            });
+        is_whole || self.files.contains(file)
     }
 }
 
@@ -703,15 +745,26 @@ impl Head<'_> {
             users.iter().map(|group| group.unnamed(free / LINES)).sum();
         let users = Group::all_in_lines(users.as_slice(), free / LINES);
         // The index knows the callers in generated files too, which `diff` leaves out.
-        let files: HashSet<&str> = changed.iter().map(|file| file.path).collect();
-        let changed_callers = reaches.map(|reaches| reaches.changed_callers(&files));
-        let changed_callers = changed_callers.unwrap_or_default();
-        let changed_callers = Group::changed_callers(&changed_callers);
-        let changed_callers =
-            Group::all_in_lines(changed_callers.as_slice(), free / LINES);
+        let patched = Patched::of(&changed);
+        let changed_callers = |shown: bool| {
+            let callers = reaches.map(|reaches| {
+                reaches.changed_callers(|one| patched.shows(one) == shown)
+            });
+            callers.unwrap_or_default()
+        };
+        let (not_shown, in_change) = (changed_callers(false), changed_callers(true));
+        let not_shown = Group::changed_callers(NOT_SHOWN, &not_shown);
+        unnamed += not_shown
+            .iter()
+            .map(|group| group.unnamed(free / LINES))
+            .sum::<usize>();
+        let in_change = Group::changed_callers(IN_CHANGE, &in_change);
+        let changed_callers: Vec<Group<'_>> =
+            not_shown.into_iter().chain(in_change).collect();
+        let changed_callers = Group::all_in_lines(&changed_callers, free / LINES);
         let complete = |with_near| {
             let left = free / LINES;
-            reaches.and_then(|reaches| Head::complete(reaches, &files, with_near, left))
+            reaches.and_then(|reaches| Head::complete(reaches, &patched, with_near, left))
         };
         let taken = users
             .iter()
@@ -859,15 +912,15 @@ impl Head<'_> {
         told
     }
 
-    /// Which changed names have all their callers here, in the changed `files` or, where `with_near`, one step up, as many
-    /// as `left` bytes take; none where there is no such name or no room.
+    /// Which changed names have all their callers here, in what is `patched` or, where `with_near`, one step up, as many as
+    /// `left` bytes take; none where there is no such name or no room.
     fn complete(
         reaches: &Reaches,
-        files: &HashSet<&str>,
+        patched: &Patched<'_>,
         with_near: bool,
         mut left: usize,
     ) -> Option<String> {
-        let all = reaches.with_all_callers(files, with_near);
+        let all = reaches.with_all_callers(|one| patched.shows(one), with_near);
         let names = all.iter().map_while(|one| {
             let name = format!("`{}`", one.name);
             left = left.checked_sub(name.len() + 2)?;
@@ -1232,12 +1285,11 @@ impl<'a> Group<'a> {
         })
     }
 
-    /// The `callers` that changed too: their code is in the change. None where there are none.
-    fn changed_callers(callers: &'a [Namer]) -> Option<Group<'a>> {
+    /// The `callers` that changed too, under `title`; none where there are none.
+    fn changed_callers(title: &str, callers: &'a [Namer]) -> Option<Group<'a>> {
         (!callers.is_empty()).then(|| Group {
             section: Section::Callers,
-            title: "Callers that changed too, whose code stands above in the change"
-                .to_owned(),
+            title: title.to_owned(),
             step: None,
             pieces: callers.iter().map(Piece::namer).collect(),
         })

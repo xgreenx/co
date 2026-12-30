@@ -682,8 +682,8 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
 }
 
 /// Breaks: leave a caller that changed too untold, or call a function its own caller; say that all callers of a name are here
-/// where one is not, where they are not known, or where the change leaves out the file of one, as it does a generated one;
-/// know a renamed file by another name than its new one; or hide in the first lines that callers are left out, how many, or what prints them.
+/// where one is not, where they are not known, or where the change leaves out the file of one, as it does a generated one; or
+/// hide in the first lines that callers are left out, how many, or what prints them.
 #[test]
 fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
     let long = |line: usize| format!("step({line});{}\n", "x".repeat(2000));
@@ -725,11 +725,6 @@ fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
     assert!(!callers.contains("above in the change"), "{callers}");
     let told = without.callers_here;
     assert!(told.contains("search for none: `asks`.\n"), "{told}");
-
-    let renamed = "diff --git a/old.rs b/a.rs\nsimilarity index 90%\nrename from old.rs\nrename to a.rs\n\
-                   --- a/old.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\n";
-    let callers = beside(renamed, of.clone(), 100_000)?.callers.concat();
-    assert!(callers.contains("above in the change: 1\n"), "{callers}");
 
     let beside = shown(of.clone(), 100_000)?;
     let callers = beside.callers.concat();
@@ -834,5 +829,81 @@ fn no_line_of_a_file_reads_as_a_head_of_the_text() -> Outcome {
     assert!(text.contains(&format!("     2  {head}\n")), "{text}");
     let heads = |start: &str| text.lines().filter(|line| line.starts_with(start)).count();
     assert_eq!((heads(head), heads("### src/other.rs")), (1, 0), "{text}");
+    Ok(())
+}
+
+/// To the index each function of a renamed file is changed, and its patch shows those alone whose lines changed. Breaks: say of
+/// a caller there that its code stands in the change where it does not, or leave it untold; or know the file by its old name.
+#[test]
+fn a_caller_that_a_rename_leaves_as_it_was_is_not_called_shown() -> Outcome {
+    let of =
+        |name: &str| format!("fn {name}() {{\n{}}}\n\n", lines(10).replace("step", name));
+    let code = ["asks", "inner", "last"].map(of).concat();
+    let suite = Suite::open()?;
+    let path = suite.root().join("clone");
+    fs::create_dir(&path)?;
+    path.run(&["init", "-q", "-b", "main"]);
+    path.put("old.rs", &code)?;
+    let base = path.commit_all("the base");
+    fs::remove_file(path.join("old.rs"))?;
+    let renamed = code.replace("inner(5)", "other(5)");
+    path.put("a.rs", &renamed.replace("last(5)", "other(5)"))?;
+    let head = path.commit_all("the head");
+    let clone = Checkout::at(&*path);
+    let diff = clone.clone().by_function().tree_diff(&base, &head)?;
+    let diff = String::from_utf8(diff)?;
+    assert!(diff.contains("\nrename to a.rs\n"), "{diff}");
+
+    let changed = |name: &str, line: u32, callers: &[(&str, u32)]| Changed {
+        name: name.to_owned(),
+        new: false,
+        off: false,
+        at: at(line),
+        body: line..line + 12,
+        callers: callers
+            .iter()
+            .map(|(name, line)| Caller {
+                step: Step {
+                    body: *line..line + 12,
+                    ..namer(name, *line, &[]).step
+                },
+                way: None,
+            })
+            .collect(),
+        above: 0,
+        ways: Vec::new(),
+    };
+    let reaches = Reaches {
+        changed: vec![
+            changed("asks", 1, &[("last", 27)]),
+            changed("inner", 14, &[("asks", 1), ("last", 27)]),
+            changed("last", 27, &[]),
+        ],
+        steps: Vec::new(),
+        gaps: Vec::new(),
+        ..reached()?
+    };
+    let head = Head {
+        clone: &clone,
+        commit: &commit_id(&head),
+        pr: &"https://github.com/acme/shop/pull/7".parse()?,
+    };
+    let beside = head.beside(&diff, Some(&Answer::Reaches(reaches)), room(0), None)?;
+    let text = Reading::of("", &diff, &beside, whole()).parts().concat();
+    assert!(
+        text.contains("last(9)") && !text.contains("asks(9)"),
+        "{text}"
+    );
+    assert!(text.contains("search for none: `asks`.\n"), "{text}");
+    assert!(
+        text.contains(
+            "whose code the change does not show: 1\n- `asks` a.rs:2 uses `inner`\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("above in the change: 1\n- `last` a.rs:28 uses `asks`, `inner`\n"),
+        "{text}"
+    );
     Ok(())
 }
