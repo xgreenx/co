@@ -401,6 +401,26 @@ fn a_later_look_at_the_change_alone_says_nothing_of_what_is_around_it() -> Outco
     Ok(())
 }
 
+/// Break: follow nothing where the change is looked at alone, and its reader approves it though a part of it went.
+#[test]
+fn a_part_of_a_lone_change_taken_back_is_told() -> Outcome {
+    let (first, second) = (function("first"), function("second"));
+    let mut case = Case::of(&[("a.rs", &(first.clone() + &second))])?;
+    case.callers = None;
+    let first = first.replace("first(5)", "other(5)");
+    let both = first.clone() + &second.replace("second(5)", "steals(5)");
+    let head = case.commit(&[("a.rs", &both)])?;
+    let (_, look) = case.reads(&head, Vec::new(), None)?;
+    let next = case.commit(&[("a.rs", &(first + &second))])?;
+    let (told, _) = case.reads(&next, Vec::new(), Some(&look))?;
+    assert!(
+        told.contains("-    steals(5);") && told.contains("+    second(5);"),
+        "{told}"
+    );
+    assert!(!told.contains("other(5)"), "{told}");
+    Ok(())
+}
+
 /// As after a push that rewrites the branch, once git has thrown the old commit away. Breaks: take git's silence for a
 /// change of nothing.
 #[test]

@@ -761,10 +761,10 @@ impl<'h> Since<'h> {
 
     /// What became of the functions and types that its reader had and that no text above tells: the lines that changed, and
     /// the names of those that went, that stand around the change no longer, or that moved. `view` has those that stand around
-    /// the change, `texts` the files that changed.
+    /// the change, none where nobody looked at that, `texts` the files that changed.
     pub(crate) fn follows(
         &mut self,
-        view: &[KnownPiece],
+        view: Option<&[KnownPiece]>,
         texts: &BTreeMap<String, String>,
         shown: &mut Lines,
     ) -> Vec<String> {
@@ -782,7 +782,8 @@ impl<'h> Since<'h> {
                 gone.push(format!("`{name}` {file}"));
                 continue;
             };
-            let is_here = view.iter().any(|one| one.meets(file, &now));
+            let is_here =
+                view.is_none_or(|view| view.iter().any(|one| one.meets(file, &now)));
             let is_above = shown.has(file, now.start);
             let text = texts.get(file).filter(|_| !held.hunks(file).is_empty());
             let new = text.and_then(|text| self.tells((file, text), now.clone(), shown));
