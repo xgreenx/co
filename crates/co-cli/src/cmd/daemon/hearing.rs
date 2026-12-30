@@ -27,6 +27,7 @@ use co_core::{
     CompanySession,
     Home,
     MANAGER,
+    Presence,
     Refusal,
     SessionRecord,
     SessionRecords,
@@ -469,14 +470,13 @@ impl Present for StoreHearing {
 
 impl Idling for StoreHearing {
     fn idle(&self, sessions: &BTreeSet<&str>) -> Result<BTreeSet<String>, Refusal> {
-        let state = RingState::read(&self.ringer)?;
         let records = self.records.all()?;
         let look = self.look();
         let idles = |session: &str| {
-            let resumed = StoreHearing::resumed(&state, session);
-            let (mine, _) = records.of(session, resumed.as_deref(), None);
-            let mut running = mine.into_iter().filter(|one| one.busy() || one.stuck());
-            let works = running.any(SessionRecord::alive);
+            let works = matches!(
+                records.presence(session, SessionRecord::alive, false),
+                Presence::Working | Presence::Stuck
+            );
             let member = session.parse::<CompanySession>();
             !works && member.is_ok_and(|member| !look.kept(&member))
         };

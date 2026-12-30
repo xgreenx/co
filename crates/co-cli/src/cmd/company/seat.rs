@@ -358,7 +358,12 @@ impl Command for SeatArgs {
         if let Some(member) = store.reading().roster()?.by_session(own) {
             let role = CompanyRoles::position_of(&member.role);
             let review = Action::review(role, change.clone());
-            summary = SummaryOf::of_action(store.reading(), &review)?;
+            // The seat is taken by now, and the review can go on without it.
+            summary = SummaryOf::of_action(store.reading(), &review)
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "how far a review was does not read");
+                })
+                .unwrap_or_default();
             place.given(store, [review]);
         }
         let ChangeName::PullRequest(pr) = &change else {
