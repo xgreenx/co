@@ -584,6 +584,12 @@ pub struct Prompt {
     pub clear: Option<String>,
 }
 
+/// What stands between the number of a prompt's messages and their names.
+const NAMES: &str = " company messages for you: ";
+/// What stands behind their names.
+const BESIDE: &str =
+    ". Their text is beside this prompt, or comes with your next tool call.";
+
 /// The prompt as the mod reads it, its fields in the order the mod was written for.
 #[derive(Serialize)]
 struct PromptLine<'a> {
@@ -604,12 +610,26 @@ impl Prompt {
         Self {
             ids: envelopes().map(|envelope| envelope.id).collect(),
             wait: Duration::ZERO,
-            reminder: format!(
-                "{} company messages for you: {}. Their text is beside this prompt, or comes with your next tool call.",
-                named.len(),
-                named.join(", ")
-            ),
+            reminder: format!("{}{NAMES}{}{BESIDE}", named.len(), named.join(", ")),
             clear: None,
+        }
+    }
+
+    /// The messages that `prompt` names, where it is one that [`Prompt::naming`] made; none for any other.
+    pub fn named_in(prompt: &str) -> Vec<MessageId> {
+        let named = prompt.split_once(NAMES).and_then(|(count, rest)| {
+            Some((count.parse::<usize>().ok()?, rest.strip_suffix(BESIDE)?))
+        });
+        let Some((count, named)) = named else {
+            return Vec::new();
+        };
+        let ids: Vec<MessageId> = named
+            .split(", ")
+            .filter_map(|one| one.split_once(" from ")?.0.parse().ok())
+            .collect();
+        match ids.len() == count {
+            true => ids,
+            false => Vec::new(),
         }
     }
 

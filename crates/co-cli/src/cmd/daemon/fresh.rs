@@ -158,8 +158,8 @@ impl Freshness {
         let Some(mut due) = due.and_then(|due| due.leaving(left_open)) else {
             return Ok(None);
         };
-        // One at rest is asked how far its rows are once its rest ended.
-        if !due.is_summed() && roster.rest_of(&member.name).is_some() {
+        // One at rest goes on with its next piece, and is asked how far its rows are, once its rest ended.
+        if (due.moves() || !due.is_summed()) && roster.rest_of(&member.name).is_some() {
             return Ok(None);
         }
         if clears && due.is_summed() && matches!(due.over, Over::Took(_)) {

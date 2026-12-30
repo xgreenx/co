@@ -247,6 +247,10 @@ impl Chats for LiveChats {
         }
         let rows = due.into_iter().filter_map(|(session, due)| {
             let member = roster.by_session(&session)?;
+            // The exchange starts the chat again, and nobody wakes a member at rest.
+            if roster.rest_of(&member.name).is_some() {
+                return None;
+            }
             let role = CompanyRoles::position_of(&member.role);
             match &due.over {
                 Over::Took(took) if due.is_summed() => Some(Next {

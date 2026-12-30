@@ -91,6 +91,7 @@ use co_staff::{
     wake::Resume,
 };
 use co_store::{
+    exchanges::Exchanges,
     raised::{
         TaskQuestions,
         TellsQuestions,
@@ -193,6 +194,7 @@ impl Ring {
             kept: kept.clone(),
             limits,
             fresh_start: routing.fresh_start,
+            build: build.clone(),
             bounds: Bounds {
                 allowance: routing.allowance,
             },
@@ -260,6 +262,8 @@ pub struct Company {
     pub limits: StaffLimits,
     /// Whose sessions begin an empty conversation for a row that the present one does not know.
     pub fresh_start: ForWhom,
+    /// The settings that are read again at each look: whose chats are exchanged, and so owe no summary before they go on.
+    pub build: Build,
     /// What a member may hold.
     pub bounds: Bounds,
     /// The questions that rows wait for.
@@ -329,8 +333,8 @@ struct Read<'c> {
 }
 
 impl Read<'_> {
-    /// The sessions that begin an empty conversation before anything new; none where the roster or the tasks do
-    /// not read.
+    /// The sessions that begin an empty conversation before anything new; none where the roster, the tasks or
+    /// `exchange.toml` do not read.
     fn awaiting(&self) -> BTreeSet<String> {
         let Some(roster) = &self.roster else {
             return BTreeSet::new();
@@ -341,12 +345,20 @@ impl Read<'_> {
             stages,
             bounds,
             fresh_start: served,
+            build,
             ..
         } = &self.company;
+        let exchanges = match Exchanges::of(build) {
+            Ok(exchanges) => exchanges,
+            Err(error) => {
+                tracing::warn!(%error, "co_cli::cmd::msg::ring: whose chats are exchanged did not read; nobody begins anew");
+                return BTreeSet::new();
+            }
+        };
         let fresh = FreshStart {
             served,
             roster,
-            exchanges: None,
+            exchanges: exchanges.as_ref(),
         };
         let tells = Tells {
             questions: &**questions,

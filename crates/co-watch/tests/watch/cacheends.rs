@@ -21,10 +21,12 @@ use co_core::{
     Build,
     Event,
     Home,
+    Left,
     PrLinked,
     PrSettled,
     PrState,
     Refusal,
+    Stored,
     Summed,
     TakeSaid,
     Taken,
@@ -335,6 +337,35 @@ fn nobody_is_asked_for_what_needs_no_summary() -> Outcome {
         &[WORK, &REVIEW],
     )?;
     assert_eq!(given_on.pass("09:51:00", true)?.0.len(), 0);
+    Ok(())
+}
+
+/// Who let a row go says nothing of how far it is, so the ask reaches its chat still. Breaks: ask only who has the row; or ask who
+/// gave it back as it is.
+#[test]
+fn a_row_let_go_until_an_answer_is_asked_about_still() -> Outcome {
+    for (back, asked) in [(None, true), (Some("Not mine."), false)] {
+        let case = Case::open()?;
+        let left = Left {
+            name: "dry-developer".to_owned(),
+            row: "A".to_owned(),
+            waits: vec!["Q-0001".to_owned()],
+            branch: None,
+            done: String::new(),
+            left: String::new(),
+            tried: String::new(),
+            known: String::new(),
+            changes: String::new(),
+            because: None,
+            back: back.map(str::to_owned),
+            handed_on: Stored::default(),
+        };
+        case.writes("08:59:30", left.into())?;
+        case.desk
+            .plan(&[("A. Check the alert", "free (developer)", "open")]);
+        let (told, _) = case.pass("09:51:00", true)?;
+        assert_eq!(told.concat().contains(WORK), asked, "{back:?}: {told:?}");
+    }
     Ok(())
 }
 

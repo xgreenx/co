@@ -69,6 +69,7 @@ use co_review::{
         Due,
         FreshAsk,
         FreshRoute,
+        Over,
     },
     news::NewsRoute,
     next_piece::{
@@ -297,21 +298,62 @@ pub enum Allowed {
 
 /// What ends a turn.
 #[derive(Clone, Copy, Debug)]
-enum EndsBy {
+enum EndsBy<'a> {
     /// The model's last words.
     Words,
-    /// The turn's last act; no question of the daemon waits past `until`.
-    Act { until: Instant },
+    /// The turn's last act.
+    Act(Behind<'a>),
 }
 
-impl EndsBy {
+/// What is known behind the last act of a turn.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Behind<'a> {
+    /// What leaves the conversation to nobody.
+    pub(crate) due: Option<&'a Due>,
+    /// No question of the daemon waits longer.
+    pub(crate) until: Instant,
+}
+
+impl Behind<'_> {
+    /// Whether the chat goes on in another conversation, which reads every message that comes from now on.
+    pub(crate) fn moves(&self) -> bool {
+        self.due.is_some_and(|due| due.moves() && due.is_summed())
+    }
+
+    /// How long the next ask of the daemon waits.
+    fn deadline(&self) -> Duration {
+        DEADLINE.min(self.until.saturating_duration_since(Instant::now()))
+    }
+}
+
+impl EndsBy<'_> {
     /// How long the next ask of the daemon waits.
     fn deadline(self) -> Duration {
         match self {
             EndsBy::Words => DEADLINE,
-            EndsBy::Act { until } => {
-                DEADLINE.min(until.saturating_duration_since(Instant::now()))
-            }
+            EndsBy::Act(behind) => behind.deadline(),
+        }
+    }
+}
+
+/// What a chat that is due another conversation leaves to that one.
+trait TakesAlong {
+    /// Whether `item` holds no turn here: the next conversation reads it, or it asks for the review that the chat goes on with.
+    fn takes_along(&self, item: &Item) -> bool;
+}
+
+impl TakesAlong for Due {
+    fn takes_along(&self, item: &Item) -> bool {
+        match (item, &self.over) {
+            (Item::Unread { .. }, _) => self.is_summed(),
+            (
+                Item::Ask {
+                    review: Some(asked),
+                    ..
+                },
+                Over::Seat(seat),
+            ) => seat.change.pull_request() == Some(&asked.pr),
+            (Item::Ask { .. } | Item::Learned { .. }, _) => false,
         }
     }
 }
@@ -379,7 +421,7 @@ impl StopHook {
         &self,
         ctx: &Context<'_>,
         text: &str,
-        by: EndsBy,
+        by: EndsBy<'_>,
     ) -> Result<Option<String>, Allowed> {
         let input: StopInput = serde_json::from_str(text).map_err(Allowed::Garbled)?;
         if input.session_id.is_some() {
@@ -404,7 +446,10 @@ impl StopHook {
         {
             return Ok(None);
         }
-        let due = input.due(&daemon, by);
+        let due = match by {
+            EndsBy::Words => input.due(&daemon, by.deadline()),
+            EndsBy::Act(behind) => behind.due.cloned(),
+        };
         let moves = due.as_ref().is_some_and(Due::moves);
         if moves && input.stop_hook_active {
             return Ok(None);
@@ -421,9 +466,8 @@ impl StopHook {
         }
         let mut open =
             ask::<OpenRoute>(&daemon, &(), by.deadline()).map_err(Allowed::Unanswered)?;
-        if due.as_ref().is_some_and(Due::is_summed) {
-            // The empty conversation reads them.
-            open.retain(|item| !matches!(item, Item::Unread { .. }));
+        if let Some(due) = &due {
+            open.retain(|item| !due.takes_along(item));
         }
         // A notice or an offer alone waits for the next wake; once another item blocks, the block carries it too.
         if !open.iter().any(Item::holds_a_turn) {
@@ -478,21 +522,39 @@ impl StopHook {
         Ok(Some(parts.join(GAP)))
     }
 
-    /// What comes behind the last act of a turn, whose hook input is `text`: the turn ends where [`StopHook::decide`] would let it
-    /// end and every message is read. One that a call beside the act brought is not, though the transcript holds it: the model
-    /// answered nothing since. The questions end at `until`.
-    pub(crate) fn behind_last_act(
+    /// What leaves the conversation of the turn whose hook input is `text` to nobody, asked behind an act that may have moved the
+    /// chat; none where the daemon does not say.
+    pub(crate) fn due(
         &self,
         ctx: &Context<'_>,
         text: &str,
         until: Instant,
+    ) -> Option<Due> {
+        let input: StopInput = serde_json::from_str(text).ok()?;
+        let desk = Desk::of(ctx.company.env(), ctx.company.build()).ok()?;
+        let daemon = desk.daemon().ok()?.restarting_within(Duration::ZERO);
+        input.due(&daemon, Behind { due: None, until }.deadline())
+    }
+
+    /// What comes behind the last act of a turn, whose hook input is `text`: the turn ends where [`StopHook::decide`] would let
+    /// it end and every message is read. One that a call beside the act brought is not, though the transcript holds it: the model
+    /// answered nothing since. Those that no transcript holds yet are read where a chat that moves goes on.
+    pub(crate) fn behind_last_act(
+        &self,
+        ctx: &Context<'_>,
+        text: &str,
+        behind: Behind<'_>,
     ) -> Result<After, Allowed> {
-        let by = EndsBy::Act { until };
+        let by = EndsBy::Act(behind);
         let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
         let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
         let open =
             ask::<OpenRoute>(&daemon, &(), by.deadline()).map_err(Allowed::Unanswered)?;
-        if open.iter().any(|item| matches!(item, Item::Unread { .. })) {
+        let is_read_first = |item: &Item| match item {
+            Item::Unread { landed, .. } => !behind.moves() || landed.is_some(),
+            Item::Ask { .. } | Item::Learned { .. } => false,
+        };
+        if open.iter().any(is_read_first) {
             return Ok(After::GoesOn(None));
         }
         let reason = self.decide(ctx, text, by)?;
@@ -525,7 +587,7 @@ impl StopInput {
         ctx: &Context<'_>,
         daemon: &impl Daemon,
         due: Option<&Due>,
-        by: EndsBy,
+        by: EndsBy<'_>,
     ) -> Vec<String> {
         if let Some(due) = due.filter(|due| due.moves()) {
             let summary = (!due.is_summed()).then(|| due.asks_summary());
@@ -551,17 +613,17 @@ impl StopInput {
             .into_iter()
             .chain(piece)
             .chain(news)
-            .chain(KeepsChat::told_at_rest(daemon, DEADLINE))
+            .chain(KeepsChat::told_at_rest(daemon, by.deadline()))
             .collect()
     }
 
     /// What leaves the caller's conversation to nobody; none where its memory is needed still.
-    fn due(&self, daemon: &impl Daemon, by: EndsBy) -> Option<Due> {
+    fn due(&self, daemon: &impl Daemon, within: Duration) -> Option<Due> {
         let asked = FreshAsk {
             conversation: self.session_id.clone()?,
             clears: false,
         };
-        ask::<FreshRoute>(daemon, &asked, by.deadline())
+        ask::<FreshRoute>(daemon, &asked, within)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: whether a new conversation is due was not read"))
             .ok()
             .flatten()
@@ -574,7 +636,7 @@ impl StopInput {
         &self,
         ctx: &Context<'_>,
         daemon: &impl Daemon,
-        by: EndsBy,
+        by: EndsBy<'_>,
     ) -> Option<String> {
         let full = self.is_nearly_full(ctx).unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook stop: how full the conversation is was not read");

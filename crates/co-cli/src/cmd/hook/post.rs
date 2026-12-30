@@ -47,9 +47,14 @@ use co_messages::{
         PostRoute,
         Posted,
     },
+    messages::Prompt,
     msg::{
         shown::Shown,
         stamps::PATIENCE,
+    },
+    queue::{
+        Item,
+        OpenRoute,
     },
 };
 use co_sys::{
@@ -69,6 +74,8 @@ use crate::{
     cmd::{
         hook::{
             After,
+            Behind,
+            Block,
             StopHook,
             call::ToolCall,
             lines::Lines,
@@ -571,6 +578,11 @@ impl PostHook {
             });
         match placed {
             Ok(None) => {}
+            Ok(Some((_, input, _))) if self.is_stale(ctx, &input) => {
+                Block::of("Every message that this prompt names is read.".to_owned())
+                    .print(ctx)?;
+                return Ok(ExitCode::SUCCESS);
+            }
             Ok(Some((conversation, input, home))) => {
                 let seen = Seen::of(&home, &conversation);
                 for part in SeenPart::all(text) {
@@ -616,7 +628,7 @@ impl PostHook {
                     input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
                 let requests = call.as_ref().map(ToolCall::requests).unwrap_or_default();
-                let asked = PostAsk {
+                let mut asked = PostAsk {
                     conversation: conversation.0.parse().ok(),
                     room,
                     requests,
@@ -636,7 +648,31 @@ impl PostHook {
                             false
                         })
                 });
-                let posted = match is_over {
+                // Taken also where something was added: the note is of this call alone.
+                let went_through = began.is_some_and(|began| {
+                    call.as_ref().is_some_and(ToolCall::may_be_last)
+                        && lines.take_last(&conversation, began).unwrap_or_else(|error| {
+                            tracing::warn!(%error, "co hook post: whether the last act went through is not known");
+                            false
+                        })
+                });
+                let until = Instant::now() + LAST_ACT;
+                let due = match went_through {
+                    true => StopHook {}.due(ctx, text, until),
+                    false => None,
+                };
+                let behind = Behind {
+                    due: due.as_ref(),
+                    until,
+                };
+                let moves = behind.moves();
+                // The conversation that the chat moves to reads the messages.
+                let is_left = is_over || moves;
+                if is_left {
+                    asked.room = HookRoom::none();
+                }
+                // Whoever started a run is known from this call alone.
+                let posted = match is_left && asked.runs.is_empty() {
                     true => Ok(Shown::default()),
                     false => self.post(ctx, &conversation, &home, &asked),
                 };
@@ -669,16 +705,10 @@ impl PostHook {
                         .ok();
                     }
                 }
-                // Taken also where something was added: the note is of this call alone.
-                let went_through = began.is_some_and(|began| {
-                    call.as_ref().is_some_and(ToolCall::is_last)
-                        && lines.take_last(&conversation, began).unwrap_or_else(|error| {
-                            tracing::warn!(%error, "co hook post: whether the last act went through is not known");
-                            false
-                        })
-                });
-                if went_through && added.is_empty() {
-                    match self.ends(ctx, (&lines, &conversation), text) {
+                // What was added waits for a chat that moves until it comes back.
+                let is_said = call.as_ref().is_some_and(ToolCall::is_last);
+                if went_through && (moves || is_said && added.is_empty()) {
+                    match self.ends(ctx, (&lines, &conversation), (behind, text)) {
                         Ok(After::Ends) => ends = true,
                         Ok(After::GoesOn(reason)) => added.extend(reason),
                         Err(why) => {
@@ -707,17 +737,43 @@ impl PostHook {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// What comes behind the last act of the turn whose hook input is `text`. From the first question on, a call beside the act
+    /// Whether `input` is a prompt of the mod's that waited behind a turn which read all that it names, and nothing else that
+    /// begins a turn came since. Where the daemon does not say, the prompt goes on.
+    fn is_stale(&self, ctx: &Context<'_>, input: &PostInput) -> bool {
+        let prompt = input.prompt.as_deref();
+        let named = prompt.map(Prompt::named_in).unwrap_or_default();
+        if input.hook_event_name != Event::UserPromptSubmit || named.is_empty() {
+            return false;
+        }
+        let open = Desk::of(ctx.company.env(), ctx.company.build())
+            .and_then(|desk| Ok(desk.daemon()?.restarting_within(Duration::ZERO)))
+            .map_err(Skipped::from)
+            .and_then(|daemon| {
+                ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Skipped::Unanswered)
+            });
+        match open {
+            Ok(open) => !open.iter().any(|item| match item {
+                Item::Unread { id, .. } => named.contains(id) || item.holds_a_turn(),
+                Item::Ask { id, .. } => named.contains(id),
+                Item::Learned { .. } => false,
+            }),
+            Err(error) => {
+                tracing::warn!(%error, "co hook prompt: whether the messages it names are read is not known");
+                false
+            }
+        }
+    }
+
+    /// What comes `behind` the last act of the turn whose hook input is `text`. From the first question on, a call beside the act
     /// is told no message, so that none comes between the questions and the end.
     fn ends(
         &self,
         ctx: &Context<'_>,
         (lines, conversation): (&Lines, &Conversation),
-        text: &str,
+        (behind, text): (Behind<'_>, &str),
     ) -> Result<After, Refusal> {
         lines.note_end(conversation, ctx.company.now())?;
-        let until = Instant::now() + LAST_ACT;
-        let after = (StopHook {}).behind_last_act(ctx, text, until);
+        let after = (StopHook {}).behind_last_act(ctx, text, behind);
         if !matches!(after, Ok(After::Ends)) {
             lines.end_no_turn(conversation)?;
         }

@@ -343,36 +343,59 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
     Ok(())
 }
 
-/// The member worked on a row, took the next one and has a review too. Break: answer the review first, which asks for no
-/// summary: the row waits for one, the review for the row, and nothing starts the chat again. Or ask a member at rest for one.
+/// The member worked on a row, took the next one and has a review too. Breaks: answer the review first, and nothing starts the
+/// chat again; ask for a summary of the row whose conversation is stored, or a member at rest for one; wake a member at rest
+/// for its next piece; or ask for none where nobody exchanges the chat and its conversation is lost.
 #[test]
-fn a_next_row_is_summed_up_for_before_a_review_goes_on() -> Outcome {
-    let case = Case::open()?;
-    let plan = "| row | owner | state |\n|---|---|---|\n\
+fn a_next_row_goes_on_before_a_review_and_asks_for_no_summary() -> Outcome {
+    for is_exchanged in [true, false] {
+        let case = Case::open()?;
+        if !is_exchanged {
+            let exchange = case.folder.suite().root().join("settings/exchange.toml");
+            fs::write(exchange, "for = []\nbegins = \"begins.jsonl\"\n")?;
+        }
+        let plan = "| row | owner | state |\n|---|---|---|\n\
                 | **Page. one** | dry-developer (took; was free (developer)) | open |\n\
                 | **Wire. two** | dry-developer (took; was free (developer)) | open |\n";
-    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
-    case.runs()?;
-    let Body::Taken(next) = takes("Wire") else {
-        return Err("a take".into());
-    };
-    let next = Taken {
-        leaves: Some(RUNS.to_owned()),
-        ..*next
-    };
-    for body in [takes("Page"), next.into()] {
-        case.folder.append(&case.task, &session(DEV), body, None)?;
+        fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+        case.runs()?;
+        let Body::Taken(next) = takes("Wire") else {
+            return Err("a take".into());
+        };
+        let next = Taken {
+            leaves: Some(RUNS.to_owned()),
+            ..*next
+        };
+        for body in [takes("Page"), next.into()] {
+            case.folder.append(&case.task, &session(DEV), body, None)?;
+        }
+        case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
+        let due = case.due(RUNS, false)?.ok_or("nothing is due")?;
+        assert!(matches!(due.over, Over::Took(_)), "{:?}", due.over);
+        let unsummed: Vec<String> =
+            due.unsummed.iter().map(|row| row.row.clone()).collect();
+        let expected: &[&str] = match is_exchanged {
+            true => &[],
+            false => &["Page"],
+        };
+        assert_eq!(unsummed, expected);
+        assert_eq!(due.is_summed(), is_exchanged);
+        let moves = || -> Outcome<Vec<String>> {
+            let next = case.chats().next()?.into_iter();
+            Ok(next.map(|next| next.session).collect())
+        };
+        let moving: &[&str] = match is_exchanged {
+            true => &[DEV],
+            false => &[],
+        };
+        assert_eq!(moves()?, moving);
+        let roster = case.roster()?;
+        let now = jiff::Timestamp::now();
+        let rest = (now, &StaffLimits::default());
+        case.logs(roster.put_to_rest("dry-developer", "local_lead", "a test", rest)?)?;
+        assert_eq!(case.due(RUNS, false)?, None, "one at rest is asked nothing");
+        assert_eq!(moves()?, [""; 0], "nobody wakes one at rest");
     }
-    case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
-    let due = case.due(RUNS, false)?.ok_or("nothing is due")?;
-    assert!(matches!(due.over, Over::Took(_)), "{:?}", due.over);
-    let unsummed: Vec<String> = due.unsummed.iter().map(|row| row.row.clone()).collect();
-    assert_eq!(unsummed, ["Page"]);
-    let roster = case.roster()?;
-    let now = jiff::Timestamp::now();
-    let rest = (now, &StaffLimits::default());
-    case.logs(roster.put_to_rest("dry-developer", "local_lead", "a test", rest)?)?;
-    assert_eq!(case.due(RUNS, false)?, None, "one at rest is asked nothing");
     Ok(())
 }
 

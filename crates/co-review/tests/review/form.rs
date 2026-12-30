@@ -22,6 +22,7 @@ use co_review::{
         NoCallers,
     },
     form::{
+        Approves,
         DraftWords,
         Form as _,
         FormAt,
@@ -220,9 +221,11 @@ fn a_changes_leaves_blank_what_waits_for_an_approve() -> Outcome {
         let filled = [
             (r#""decision": """#, format!(r#""decision": "{decision}""#)),
             (r#""read": """#, r#""read": "whole""#.to_owned()),
+            (r#""components": []"#, HELD.to_owned()),
+            // The empty `shown` beside a reason may stay.
             (
                 r#"limit?","shown":"""#,
-                r#"limit?","cannot":"it has none""#.to_owned(),
+                r#"limit?","shown":"","cannot":"it has none""#.to_owned(),
             ),
         ];
         let filled = filled
@@ -238,6 +241,80 @@ fn a_changes_leaves_blank_what_waits_for_an_approve() -> Outcome {
         "the question of an approve alone: {gaps}"
     );
     assert!(gaps.to_string().contains(".own["), "{gaps}");
+    Ok(())
+}
+
+/// Breaks: leave a question out of the line, or ask there for what is answered; lose what a refused line said; fill in by the
+/// numbers of another commit, or by none; take an answer to what nobody asks; or judge a finding otherwise than as mended.
+#[test]
+fn a_plain_approve_is_said_in_one_line() -> Outcome {
+    let case = Case::of_traces()?;
+    let ways = [way("co one", 10, &[]), way("co two", 20, &[])];
+    let index = reaches(&[("rule::typed", &ways)]);
+    let mut form = case.form("peer", &index)?;
+    form.gives(Scope::Whole)?;
+    let blank = form.line();
+    let all = format!(
+        "co verdict {URL} approve --sha {} --held \"<what the change can affect>: <why it holds> (<path:line>)\" --says \"trace \
+         1,2=<one file:line, or a reason in words>\"",
+        case.head
+    );
+    assert_eq!(blank, all);
+
+    let says = |held: &[&str], says: &[&str], sha: bool| -> Outcome<Approves> {
+        Ok(Approves {
+            holds: held
+                .iter()
+                .map(|one| one.parse())
+                .collect::<Result<_, _>>()?,
+            says: says
+                .iter()
+                .map(|one| one.parse())
+                .collect::<Result<_, _>>()?,
+            sha: sha.then(|| case.head.clone()),
+            ..Approves::default()
+        })
+    };
+    let first = "trace 1=it reads nothing";
+    for (line, why) in [
+        (says(&[], &[first], false)?, "hold at one commit"),
+        (
+            says(&[], &["trace 7=it reads nothing"], true)?,
+            "`trace 7` names no",
+        ),
+        (says(&[], &["reads=it is stored"], true)?, "asks no `reads`"),
+        (
+            says(&[], &["finding 1=open"], true)?,
+            "`finding <number>=fixed` alone",
+        ),
+        (
+            Approves {
+                sha: Some("c".repeat(40).parse()?),
+                ..Approves::default()
+            },
+            "hold at one commit",
+        ),
+    ] {
+        let refused = form.clone().approves(&line);
+        let refused = refused.err().ok_or(why)?.to_string();
+        assert!(refused.contains(why), "{why}: {refused}");
+    }
+
+    form.approves(&says(&[], &[first], true)?)?;
+    assert_eq!(form.decision(), Some(Decision::Approve));
+    let gaps = form.filled().err().ok_or("two gaps")?.to_string();
+    assert_eq!(gaps.lines().count(), 2, "{gaps}");
+    let left = form.line();
+    assert!(
+        left.contains("trace 2=") && left.contains("--held"),
+        "{left}"
+    );
+    let held = "the call: it has a limit (src/net.rs:3, src/net.rs:4)";
+    form.approves(&says(&[held], &["trace 2=src/net.rs:1"], true)?)?;
+    assert!(!form.line().contains(" --says ") && !form.line().contains(" --held "));
+    let filled = form.filled()?;
+    let weighed = case.weighed_typed("peer", &filled.findings, &filled.checks)?;
+    assert!(weighed.refused.is_none(), "{weighed:?}");
     Ok(())
 }
 

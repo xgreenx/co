@@ -117,7 +117,11 @@ impl Company<'_> {
                 row: row.id().to_owned(),
             };
             let session = self.caller().0;
-            if !self.staff()?.has_lent(session, &task.id, row.id()) {
+            let staff = self.staff()?;
+            let (_, name) = self.looker(&task, &staff);
+            if !staff.has_lent(session, &task.id, row.id())
+                && !task.is_let_go_by(row.id(), &name)
+            {
                 self.its_builder(&task, &row)?;
             }
             let summed = Summed {

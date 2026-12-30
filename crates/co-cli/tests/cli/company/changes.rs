@@ -110,7 +110,8 @@ fn the_managers_hear_of_a_changes_while_nobody_of_the_task_is_at_work()
     Ok(())
 }
 
-/// Break: print nothing, and the reviewer does not learn that nobody heard.
+/// Breaks: print nothing, and the reviewer does not learn that nobody heard; or say that it leaves nothing, and `--last` ends the
+/// turn before the reviewer writes.
 #[test]
 fn a_changes_beside_the_seats_names_the_managers_to_write_to_while_nobody_of_the_task_is_at_work()
 -> Result<(), Box<dyn Error>> {
@@ -120,11 +121,15 @@ fn a_changes_beside_the_seats_names_the_managers_to_write_to_while_nobody_of_the
     let store = desk.case.folder.store();
     let peer = hired(NOON, "local_peer", "dev-7", "developer");
     store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![peer.clone()]))?;
-    let out = desk.judge("peer", &["changes", "--note", "a race"]);
+    let mut out = Vec::new();
+    let line = [URL, "changes", "--note", "a race", "--sha", HEAD];
+    let leaves = desk.verdict_into(&mut out, "peer", &line)?;
+    let out = String::from_utf8(out)?;
     let untold = format!(
         "\n{MANAGER} was not told of your changes: write to it with `co msg send {MANAGER} --ask --body-file -`\n"
     );
     assert!(out.contains(&untold), "{out}");
+    assert_eq!(leaves, Leaves::More, "a message is owed");
     assert_eq!(desk.sent.waiting(), 0);
     Ok(())
 }

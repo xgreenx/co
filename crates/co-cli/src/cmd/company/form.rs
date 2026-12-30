@@ -34,6 +34,7 @@ use co_messages::queue::{
 use co_review::{
     answers::ToReview,
     form::{
+        Approves,
         DraftWords,
         Filled,
         Form as _,
@@ -98,6 +99,11 @@ impl Written {
     pub fn gives(&mut self, scope: Scope) -> Result<(), Refusal> {
         self.form.gives(scope)?;
         Ok(self.form.write(&self.path)?)
+    }
+
+    /// The line that approves the request without an edit of the form.
+    pub fn line(&self) -> String {
+        self.form.line()
     }
 
     /// A line for each finding whose file a push changed since the form was written.
@@ -314,6 +320,18 @@ impl HandIn {
         let form = ReviewForm::of(&path, pr)?;
         Ok(HandIn { path, form, said })
     }
+
+    /// The same, with what `line` says written into its file first: a refusal, a draft and a push leave it there.
+    pub(crate) fn approving(
+        forms: &Forms<'_>,
+        pr: &PullRequestRef,
+        (line, said): (Approves, Said),
+    ) -> Result<HandIn, Refusal> {
+        let mut form = HandIn::of(forms, pr, said)?;
+        form.form.approves(&line)?;
+        form.form.write(&form.path)?;
+        Ok(form)
+    }
 }
 
 impl Command for HandIn {
@@ -395,26 +413,48 @@ impl HandIn {
             critical,
             met,
         } = form.filled().map_err(|gaps| {
+            let line = match form.decision() {
+                Some(Decision::Changes) => String::new(),
+                Some(Decision::Approve) | None => {
+                    format!("\nTo approve, say what is left in one line instead:\n{}", form.line())
+                }
+            };
             Refusal::new(format!(
-                "no verdict is recorded: fill in what {} lacks, then `co verdict {}` again.\n{gaps}",
+                "no verdict is recorded: fill in what {} lacks, then `co verdict {}` again.\n{gaps}{line}",
                 path.display(),
                 form.request
             ))
         })?;
+        // One that the line named stands in the form too.
+        let mut checks = checks;
+        for check in said.checks.0 {
+            if !checks.contains(&check) {
+                checks.push(check);
+            }
+        }
         let verdict = Given {
             id: form.task,
             subject: Subject::PullRequest(form.request),
             typed: Some(findings),
             said: Said {
                 sha: Some(form.head),
-                checks: Keys([checks, said.checks.0].concat()),
+                checks: Keys(checks),
                 critical: said.critical.or(critical),
                 clone: said.clone.or(form.clone),
                 met: [met, said.met].concat(),
                 ..said
             },
         };
-        let leaves = verdict.write(place, store, reads, out)?;
+        // What refuses it there speaks to who hands in a findings file.
+        let mend = format!(
+            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}`, or \
+             say it anew with `co verdict {link} approve --sha {} --says …`.",
+            path.display(),
+            now.head_sha
+        );
+        let leaves = verdict
+            .write(place, store, reads, out)
+            .map_err(|why| why.and(Refusal::new(mend)))?;
         // The verdict is recorded, and a form that stays would hand it in twice.
         fs::remove_file(&path).if_there().map_err(|e| {
             Refusal::new(format!(

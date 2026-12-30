@@ -238,11 +238,15 @@ impl Command for TakeArgs {
             if let Some(due) = co.due_fresh(&roster, Some(session))?.remove(session) {
                 out.print(format_args!("{}\n", due.asks_summary()))?;
             }
-            if let Some(keeps) = KeepsChat::told_by(place.daemon()?, ANSWER) {
+            let keeps = KeepsChat::told_by(place.daemon()?, ANSWER);
+            if let Some(keeps) = &keeps {
                 out.print(format_args!("{keeps}\n"))?;
             }
             if !again {
                 Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+            }
+            if keeps.is_none() {
+                place.note_last_act();
             }
             return Ok(ExitCode::SUCCESS);
         }
