@@ -284,7 +284,8 @@ impl Case {
     /// What waits at the review and the chat of the peer would read now.
     fn reads_at_review(&self) -> Outcome<Vec<String>> {
         let sits = self.seats.takes().sits();
-        let runners = self.seats.duty.staff.runs(sits.as_deref())?;
+        let set = self.seats.desk.duties.sends.settings.now();
+        let runners = self.seats.duty.staff.runs(sits.as_deref(), &set)?;
         self.seats.desk.knows(runners);
         Ok(self.seats.desk.room.read(|mailroom| {
             let unread = mailroom.inbox(FIRST).unread();
