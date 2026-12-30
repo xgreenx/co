@@ -826,35 +826,43 @@ fn each_row_of_the_next_piece_begins_anew() -> Outcome {
 }
 
 /// The author of a change reviews it from a conversation begun for that, and takes the next row. Break: go by the rows alone that
-/// the conversation was given, and the next one begins over the memory of the review.
+/// the conversation was given, or pass the review over where nothing says what it was given, and the next one begins over the
+/// memory of the review.
 #[test]
 fn the_next_row_after_an_authors_review_begins_anew() -> Outcome {
     let url = "https://github.com/acme/shop/pull/12";
-    let desk = desk(ForWhom::Every(Every::All))?;
-    desk.plan(&[
-        ("A", "dev-row (took; was free (developer))", "any", "open"),
-        ("C", "free (developer)", "any", "open"),
-    ])?;
-    desk.write_as("dev-row", takes("A"))?;
-    desk.write_as("dev-row", linked(url))?;
-    let row = PrRow {
-        url: pull(url).into(),
-        row: "A".to_owned(),
-        beside: Vec::new(),
-    };
-    desk.write_as("dev-row", row)?;
-    desk.begins("dev-row", "c-1", HEARD, true)?;
-    let desk = desk.later();
-    desk.gives_actions("dev-row", vec!["developer/review/acme/shop#12".parse()?])?;
-    let verdict = Verdict {
-        subject: subject(url).into(),
-        sha: Some(commit_id(&"a".repeat(40))),
-        act: Some(VerdictAct::Review),
-        ..verdict_of("developer", Decision::Approve)
-    };
-    desk.write_as("dev-row", verdict)?;
-    desk.stand(&["A"], &Next::Approve(Vec::new()))?;
-    assert!(desk.begins_anew("C")?);
+    for given in [true, false] {
+        let desk = desk(ForWhom::Every(Every::All))?;
+        desk.plan(&[
+            ("A", "dev-row (took; was free (developer))", "any", "open"),
+            ("C", "free (developer)", "any", "open"),
+        ])?;
+        desk.write_as("dev-row", takes("A"))?;
+        desk.write_as("dev-row", linked(url))?;
+        let row = PrRow {
+            url: pull(url).into(),
+            row: "A".to_owned(),
+            beside: Vec::new(),
+        };
+        desk.write_as("dev-row", row)?;
+        desk.begins("dev-row", "c-1", HEARD, true)?;
+        let desk = desk.later();
+        if given {
+            desk.gives_actions(
+                "dev-row",
+                vec!["developer/review/acme/shop#12".parse()?],
+            )?;
+        }
+        let verdict = Verdict {
+            subject: subject(url).into(),
+            sha: Some(commit_id(&"a".repeat(40))),
+            act: Some(VerdictAct::Review),
+            ..verdict_of("developer", Decision::Approve)
+        };
+        desk.write_as("dev-row", verdict)?;
+        desk.stand(&["A"], &Next::Approve(Vec::new()))?;
+        assert!(desk.begins_anew("C")?, "given: {given}");
+    }
     Ok(())
 }
 

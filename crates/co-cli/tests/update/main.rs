@@ -411,6 +411,22 @@ struct Heard {
     serving: Option<Serving>,
     /// Why it lets no draft be opened.
     full: Option<Full>,
+    /// What comes to main as it is asked whether a draft may be opened.
+    lands: Option<Lands>,
+}
+
+/// A commit that comes to the main of the company's repository while a call goes on.
+#[derive(Clone)]
+struct Lands {
+    origin: PathBuf,
+    commit: String,
+}
+
+impl Lands {
+    fn now(&self) {
+        self.origin
+            .run(&["update-ref", "refs/heads/main", &self.commit]);
+    }
 }
 
 /// Why no draft is opened, from the first ask that finds no place.
@@ -432,6 +448,9 @@ impl Full {
 
 impl Tell for Heard {
     fn no_draft(&self, _: &Repo) -> Result<Option<String>, Refusal> {
+        if let Some(lands) = &self.lands {
+            lands.now();
+        }
         match self.deaf {
             true => Err(Refusal::new("co daemon not answering")),
             false => Ok(self.full.as_ref().and_then(Full::answers)),
@@ -788,6 +807,7 @@ impl Checkout {
             took: None,
             serving: None,
             full: None,
+            lands: None,
         };
         self.update_by(&env, &heard, min_free, github)
     }
@@ -821,6 +841,7 @@ impl Checkout {
             took: None,
             serving: None,
             full: None,
+            lands: None,
         };
         self.update_by(&self.env, &heard, 0, github)
     }
@@ -924,6 +945,7 @@ impl Checkout {
             took,
             serving: None,
             full: None,
+            lands: None,
         };
         self.update_by(&env, &heard, 0, &FakeGitHub::new())
     }
@@ -942,6 +964,7 @@ impl Checkout {
             took: None,
             serving: None,
             full: None,
+            lands: None,
         };
         self.update_by(&env, &heard, min_free, &FakeGitHub::new())
     }
@@ -955,6 +978,7 @@ impl Checkout {
             took: None,
             serving: Some(serving),
             full: None,
+            lands: None,
         };
         self.update_by(&self.env, &heard, 0, &FakeGitHub::new())
     }
@@ -2463,6 +2487,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 took: None,
                 serving: None,
                 full: None,
+                lands: None,
             };
             let update = Update {
                 checkout: checkout.root.clone(),
@@ -4070,6 +4095,7 @@ impl Paged {
             took: None,
             serving: None,
             full: None,
+            lands: None,
         };
         checkout.update_by(&env, &heard, 0, github)
     }
@@ -5299,6 +5325,10 @@ struct Versions {
     works_within: Duration,
     /// The runs of other workflows than the checks.
     beside: Vec<ActionsRun>,
+    /// What comes to main before a trial begins.
+    before_trial: Option<Lands>,
+    /// What comes to main during a trial.
+    in_trial: Option<Lands>,
 }
 
 /// The commits after the first version of which GitHub has no program, and the builds of them on this machine.
@@ -5478,6 +5508,8 @@ impl Versions {
             here: ByMachine::default(),
             works_within: AGAIN,
             beside: Vec::new(),
+            before_trial: None,
+            in_trial: None,
         }
     }
 
@@ -5749,6 +5781,7 @@ impl Versions {
                 why,
                 places: AtomicUsize::new(self.places),
             }),
+            lands: self.before_trial.clone(),
         };
         let work = self.checkout._folder.path();
         let way = Way {
@@ -5884,6 +5917,9 @@ impl Tries for Versions {
     /// Notes the program, and passes unless the trial is to fail.
     fn run(&self, program: &Path) -> Result<Passed, Refusal> {
         self.tried.lock().whole().push(program.to_owned());
+        if let Some(lands) = &self.in_trial {
+            lands.now();
+        }
         match self.faulty {
             true => Err(Refusal::new("gate: a take is not refused")),
             false => Ok(Passed::Read(3)),
@@ -7009,6 +7045,158 @@ fn next_ends_the_open_request_before_a_newer_version_begins() {
         format!("nothing newer than {} is out\n", own(&versions.commits[1]))
     );
     assert_eq!(versions.requests.lock().whole().len(), 1);
+}
+
+impl Versions {
+    /// A company that tried 0.4.0, whose request 1 is not merged yet and whose commit is told beside it; 0.3.0 is the newest
+    /// version that GitHub shows from here on.
+    fn with_newer_tried() -> (Versions, String) {
+        let mut versions = Versions::open(BY_DAEMON);
+        let answers = [&[WRONG][..], &[RELEASED], &[WRONG; 4]].concat();
+        versions.server =
+            Releases::open(answers.into_iter().map(Releases::holds).collect());
+        versions.approved = true;
+        versions.go("0.4.0").expect("a request");
+        let head = versions.origin.run(&["rev-parse", "co-0.4.0"]);
+        (versions, head.trim().to_owned())
+    }
+
+    /// A company whose main came to name 0.4.0 while the request of 0.3.0 stood open, which is request 2.
+    fn with_older_open() -> Versions {
+        let (versions, _) = Versions::with_newer_tried();
+        versions.go("0.3.0").expect("a request");
+        versions.merged(1);
+        versions
+    }
+
+    /// Whether the merge of `head`, a request of the company's own repository, is let through.
+    fn lets_merge(
+        &self,
+        head: &str,
+        reverts: Option<PullRequestRef>,
+    ) -> Result<(), String> {
+        let (_, env) = self.world();
+        let builds = self.checkout._folder.path().join("co-update");
+        let request = MergeRequest {
+            pr: Origin::link(2),
+            reverts,
+            ..Versions::merge_of(head)
+        };
+        let asked = MergeNotes::of((&self.checkout.root, &env, &builds), None)
+            .lets(&request)
+            .map_err(|why| why.to_string())?;
+        assert_eq!(asked, None);
+        Ok(())
+    }
+}
+
+/// The request of a newer version merges after a call read main and before it looks for open requests, or during the trial.
+/// Breaks: try the older version though main moved before; open its request though main moved during its trial.
+#[test]
+fn a_version_gets_no_request_once_main_names_a_newer_one() {
+    for (in_trial, tried) in [(false, 1), (true, 2)] {
+        let (mut versions, commit) = Versions::with_newer_tried();
+        // It merged: GitHub shows its request as open no more.
+        versions.requests.lock().whole()[0].0.clear();
+        if !in_trial {
+            versions.server = Releases::open(vec![Releases::holds(WRONG); 4]);
+        }
+        let lands = Some(Lands {
+            origin: versions.origin.clone(),
+            commit,
+        });
+        match in_trial {
+            true => versions.in_trial = lands,
+            false => versions.before_trial = lands,
+        }
+        versions.by_itself = true;
+
+        let end = versions.once();
+
+        assert_eq!(end, End::Live, "in the trial: {in_trial}");
+        assert_eq!(versions.requests.lock().whole().len(), 1);
+        assert_eq!(versions.tried.lock().whole().len(), tried);
+        assert!(!versions.branches().contains("co-0.3.0"));
+    }
+}
+
+/// Breaks: try the older version anew over the newer one, which has it merge; leave its request open; take the closed request
+/// for somebody's no.
+#[test]
+fn an_open_request_that_lies_behind_main_is_closed() {
+    let mut versions = Versions::with_older_open();
+    let tried = versions.tried.lock().whole().len();
+    versions.by_itself = true;
+
+    let live = versions.once();
+    let newest = versions.once();
+
+    assert_eq!((live, newest), (End::Live, End::Newest));
+    assert_eq!(versions.tried.lock().whole().len(), tried);
+    let ended = versions.ended.lock().whole().clone();
+    let [(pr, why)] = &ended[..] else {
+        panic!("{ended:?}");
+    };
+    assert_eq!(*pr, Origin::link(2));
+    let [older, newer] = [1, 2].map(|at| own(&versions.commits[at]));
+    assert_eq!(
+        *why,
+        format!(
+            "Main names {newer} by now, which is newer than {older} and holds all of it."
+        )
+    );
+}
+
+/// Breaks: bring an older version by its number; let a merge by hand or the daemon's own take main back; refuse the request of
+/// `co version back`, one that takes a named merge back, or a branch that began before main's last move.
+#[test]
+fn only_a_way_back_takes_main_to_an_older_version() {
+    let versions = Versions::with_older_open();
+    let began_before = versions.origin.run(&["rev-parse", "main~1"]);
+    let refused = versions.go("0.3.0").expect_err("it is older").to_string();
+    // Its pin over what main names now, as another trial would leave it.
+    versions.origin.run(&["checkout", "-q", "main"]);
+    versions
+        .origin
+        .run(&["checkout", "-q", "co-0.3.0", "--", "build/co/Cargo.toml"]);
+    versions.origin.run(&["checkout", "-q", "--detach"]);
+    let head = versions.origin.commit_all("older");
+    let tried = versions
+        .checkout
+        ._folder
+        .path()
+        .join("co-update/versions")
+        .join(&versions.commits[1])
+        .join("tried.json");
+    fs::write(&tried, format!("{{\"head\":\"{head}\",\"back\":false}}"))
+        .expect("its trial");
+
+    let by_hand = versions.lets_merge(&head, None).expect_err("it is older");
+    let by_itself = versions.merges(&head).expect_err("it is older").to_string();
+    versions
+        .lets_merge(&head, Some(Origin::link(1)))
+        .expect("the owner's yes");
+    versions
+        .lets_merge(began_before.trim(), None)
+        .expect("it moves no pin");
+    versions.go("0.4.0").expect("live");
+    versions.go("back").expect("a request");
+    let back = versions
+        .branches()
+        .lines()
+        .find(|branch| branch.starts_with("co-back-"))
+        .map(|branch| versions.origin.run(&["rev-parse", branch]))
+        .expect("its branch");
+    versions.lets_merge(back.trim(), None).expect("a way back");
+
+    let [older, newer] = [1, 2].map(|at| own(&versions.commits[at]));
+    let behind = format!("{older} lies behind {newer}, which main names");
+    for why in [refused, by_hand, by_itself] {
+        assert!(
+            why.contains(&behind) && why.contains("`co version back`"),
+            "{why}"
+        );
+    }
 }
 
 /// Break: take a version that serves for one that passed its look.
