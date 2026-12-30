@@ -21,6 +21,10 @@ use co_messages::answer::{
 };
 use co_review::free::FreeRoute;
 use co_store::{
+    action::{
+        ChatsRoute,
+        InChat,
+    },
     roster::Session,
     task::Tasks as _,
 };
@@ -78,6 +82,24 @@ impl Serves for EachDoing {
         let roster = company.store.reading().roster()?;
         let each = company.each_now(&roster)?.into_iter();
         Ok(each.map(|(session, now)| (session, now.doing())).collect())
+    }
+}
+
+/// What the chat of each member of the staff holds.
+pub struct EachChat {
+    /// The company over the daemon's mailroom.
+    pub looks: LiveLooks,
+}
+
+impl Serves for EachChat {
+    type Route = ChatsRoute;
+    type Error = Refusal;
+
+    fn serve(&self, (): ()) -> Result<BTreeMap<String, InChat>, Refusal> {
+        let set = self.looks.settings();
+        let company = self.looks.company(&set);
+        let roster = company.store.reading().roster()?;
+        Ok(company.chats(&roster)?)
     }
 }
 

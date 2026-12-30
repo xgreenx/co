@@ -26,6 +26,7 @@ pub mod block;
 pub mod bonds;
 pub mod by_itself;
 pub mod change;
+pub mod chats;
 pub mod company;
 pub mod crew_now;
 pub mod crowd;

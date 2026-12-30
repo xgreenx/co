@@ -9,6 +9,7 @@ use co_core::Doing;
 use co_store::{
     Stage,
     Wait,
+    order::Subtask,
     roster::Rest,
 };
 
@@ -94,6 +95,14 @@ impl OwnRow {
     /// Whether its member can work on it now.
     pub(crate) fn ready(&self) -> bool {
         self.waits.is_none() && !self.held
+    }
+
+    /// What stops it, in words; none for one that its member can work on now.
+    pub(crate) fn stopped_by(&self) -> Option<String> {
+        match self.held {
+            true => Some("the end of the stop".to_owned()),
+            false => self.waits.as_ref().map(ToString::to_string),
+        }
     }
 }
 
@@ -200,15 +209,31 @@ impl MemberNow {
     /// Its open pieces that leave it nothing to write, each with what it waits for.
     pub fn at_rest(&self) -> AtRest {
         let rows = self.tasks.iter().flat_map(|own| &own.rows);
-        let waits = rows.filter_map(|own| {
-            let waits = match (&own.waits, own.held) {
-                (_, true) => "the end of the stop".to_owned(),
-                (Some(waits), false) => waits.to_string(),
-                (None, false) => return None,
-            };
-            Some((own.row.row.id().to_owned(), waits))
-        });
+        let waits =
+            rows.filter_map(|own| Some((own.row.row.id().to_owned(), own.stopped_by()?)));
         AtRest(waits.collect())
+    }
+
+    /// What `row` of its own waits for before the member goes on; none where the move is the member's, and for a row that it
+    /// does not have.
+    pub(crate) fn waits_for(&self, row: &Subtask) -> Option<String> {
+        let own = self.own(row)?;
+        let is_own_move = !own.held && own.waits == Some(WaitsFor::Ready);
+        own.stopped_by().filter(|_| !is_own_move)
+    }
+
+    /// Whether `row` is an unfinished one of its own.
+    pub(crate) fn has(&self, row: &Subtask) -> bool {
+        self.own(row).is_some()
+    }
+
+    fn own(&self, row: &Subtask) -> Option<&OwnRow> {
+        let own = self
+            .tasks
+            .iter()
+            .filter(|own| own.task == row.task.as_str());
+        let mut rows = own.flat_map(|own| &own.rows);
+        rows.find(|own| own.row.row.id() == row.row)
     }
 
     /// The points of its unfinished rows, those that wait too.

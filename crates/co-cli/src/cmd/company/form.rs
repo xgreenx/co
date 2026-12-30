@@ -215,6 +215,7 @@ impl<'p> Forms<'p> {
                     asked.to_answer,
                     (&fresh.task, pr),
                     (&old.head, &read.head_sha),
+                    self.on_behalf.as_deref(),
                 )?;
                 let form = fresh.keeping(old, &asked.to_answer, moved.as_ref())?;
                 (form, findings.unwrap_or_default())

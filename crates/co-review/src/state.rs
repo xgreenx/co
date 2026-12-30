@@ -6,6 +6,7 @@ use std::{
     borrow::Borrow,
     cell::RefCell,
     fmt,
+    ptr,
     slice,
     sync::OnceLock,
     thread,
@@ -553,9 +554,13 @@ impl Approved {
         let missing = turns.missing(pr, head, &own)?;
         let author = task.self_reviewer(pr);
         let reviews = turns.reviews(pr, Some(head)).map_err(MissingError::Carry)?;
-        // The author's own stands only where the table lets it; another's while the last review of its role approves.
-        let counts = |voice: Voice<'_>, role: &str| match voice.is_authors(author) {
-            true => own.allowed,
+        let word = turns.own(pr, Some(head)).map_err(MissingError::Carry)?;
+        // The author's own stands only where the table lets it, and none that they gave as a peer before the request was
+        // theirs; another's while the last review of its role approves.
+        let counts = |voice: Voice<'_>, role: &str, given: &Verdict| match voice
+            .is_authors(author)
+        {
+            true => own.allowed && word.is_some_and(|word| ptr::eq(word, given)),
             false => reviews
                 .get(role)
                 .is_some_and(|last| last.decision == Decision::Approve),
@@ -566,7 +571,7 @@ impl Approved {
         let by: IndexSet<&str> = ballots
             .iter()
             .filter(|((voice, role), verdict)| {
-                verdict.decision == Decision::Approve && counts(*voice, role)
+                verdict.decision == Decision::Approve && counts(*voice, role, verdict)
             })
             .map(|((voice, _), verdict)| task.reviewer(voice.member, verdict))
             .collect();

@@ -361,6 +361,7 @@ impl Common<'_> {
         };
         Crews {
             staff: standings(),
+            chats: Box::new(self.chats()),
             screens: self.screens.clone(),
             limits: Arc::new(RestingAtLimits::of(limits)),
             kept: Arc::clone(&self.staff),
