@@ -627,8 +627,9 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         }
     }
 
-    /// `talk` beside `heard` as a model may read it. Once an earlier message of it is forgotten, which Slack may still show,
-    /// nothing said before `heard` is left: what was said after that message may repeat it.
+    /// `talk` beside `heard` as a model may read it. Once an earlier message of it is forgotten, nothing said before `heard`
+    /// is left: what was said after that message may repeat it. This holds while Slack still shows the forgotten message.
+    /// Once it is deleted there too, `talk` does not name it, and what was said after it stays.
     fn readable(&self, heard: &Heard, talk: &Talk) -> Result<Talk, TeamShut> {
         let is_here = |remark: &Remark| remark.time == heard.time;
         let earlier = talk.before.iter().filter(|remark| !is_here(remark));
@@ -849,7 +850,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             before.iter().map(|remark| heard.at(remark.time)).collect();
         // What is attached to a message has its time.
         after.dedup();
-        // Slack still shows a message that was forgotten here alone, and what was said after it may repeat it.
+        // Slack still shows a message that was forgotten here alone, and what was said after it may repeat it. One that is
+        // deleted there too is not in `after`, so what was said after it goes to the team.
         if after.iter().any(|message| self.book().forgot(message)) {
             return Ok(ChatContext {
                 seen: Seen::Forgotten,
