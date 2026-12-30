@@ -436,13 +436,13 @@ fn namer(name: &str, line: u32, uses: &[&str]) -> Namer {
 }
 
 /// Something of three lines from `line` on that the change leaves as it is.
-fn named(name: &str, line: u32, added: bool, is_type: bool) -> Named {
+fn named(name: &str, line: u32) -> Named {
     Named {
         name: name.to_owned(),
         at: at(line),
         body: line..line + 3,
-        added,
-        is_type,
+        added: false,
+        is_type: false,
     }
 }
 
@@ -471,20 +471,39 @@ fn reached() -> Outcome<Reaches> {
             changed("alone", 5..6, Vec::new()),
         ],
         named: vec![
-            named("Kind", 21, true, true),
-            named("Other", 25, false, true),
-            named("used", 31, true, false),
-            named("guard", 41, false, false),
+            Named {
+                added: true,
+                is_type: true,
+                ..named("Kind", 21)
+            },
+            Named {
+                is_type: true,
+                ..named("Other", 25)
+            },
+            Named {
+                added: true,
+                ..named("used", 31)
+            },
+            named("guard", 41),
         ],
-        types: vec![named("OfCalled", 51, false, true)],
+        types: vec![Named {
+            is_type: true,
+            ..named("OfCalled", 51)
+        }],
         steps: vec![
             Upward {
                 callers: vec![near, namer("by_trait", 15, &["called"])],
-                types: vec![named("OfNear", 61, false, true)],
+                types: vec![Named {
+                    is_type: true,
+                    ..named("OfNear", 61)
+                }],
             },
             Upward {
                 callers: vec![namer("far", 71, &["near", "by_trait"])],
-                types: vec![named("OfFar", 81, false, true)],
+                types: vec![Named {
+                    is_type: true,
+                    ..named("OfFar", 81)
+                }],
             },
         ],
         users: vec![namer("reader", 91, &["Kept"])],
