@@ -633,6 +633,11 @@ impl Lines {
         self.write(conversation, what, "")
     }
 
+    /// Whether `conversation` has the mark `what`.
+    pub(crate) fn is_marked(&self, conversation: &Conversation, what: &str) -> bool {
+        self.folder(conversation).join(what).exists()
+    }
+
     /// Writes `text` as `conversation`'s new file `name`, a `0600` file in its `0700` folder: false when it is there.
     fn write(
         &self,

@@ -21,6 +21,7 @@ mod checked_push;
 mod claude;
 mod cli;
 mod closedplaces;
+mod code;
 mod command;
 mod commit_format;
 mod company;

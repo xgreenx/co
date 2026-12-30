@@ -15,6 +15,7 @@ mod alone;
 mod answered;
 mod arguments;
 mod build;
+mod by_name;
 mod cases;
 mod change;
 mod checkout;
@@ -75,6 +76,13 @@ pub use answered::{
     Question,
 };
 pub use build::BuildError;
+pub use by_name::{
+    Around,
+    Listed,
+    Meant,
+    NearTests,
+    What,
+};
 pub use co_facts::Find;
 pub use compiled::{
     Build,
