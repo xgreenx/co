@@ -4,4 +4,5 @@
   once as `BASH_MAX_OUTPUT_LENGTH` says that the session shows, up to 128,000 characters; what is longer comes by `co pr
   take <link> --part <n>`, whose commands the first part names. The form names each part that was not printed, and a
   second take at the same commit prints the ask and the form alone. A reviewer asked again gets the whole change where
-  another's `changes` stand.
+  another's `changes` stand. Of the decisions it lists those of the row, and counts the others with the commands that
+  print them.
