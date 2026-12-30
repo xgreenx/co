@@ -16,6 +16,7 @@ use std::{
 };
 
 use co_core::{
+    PullRequestRef,
     Replace as _,
     Sha,
 };
@@ -108,6 +109,13 @@ pub(crate) struct KnownPiece {
     pub(crate) in_view: bool,
 }
 
+impl KnownPiece {
+    /// Whether it has one of the `lines` of the file at `path`.
+    fn meets(&self, path: &str, lines: &Range<usize>) -> bool {
+        self.lines.start < lines.end && lines.start < self.lines.end && self.file == path
+    }
+}
+
 /// What a text showed of a commit, together with what its reader had of it before.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Known {
@@ -118,8 +126,42 @@ pub struct Known {
     /// The lines that the change takes away, by their numbers where it began.
     pub(crate) removed: Lines,
     pub(crate) pieces: Vec<KnownPiece>,
-    /// The marks of what it told beside code, without the numbers of lines.
+    /// The marks of what it told beside code.
     pub(crate) told: BTreeSet<String>,
+    /// The marks of what it told of a line of a file, by the path of each.
+    pub(crate) placed: BTreeMap<String, BTreeSet<String>>,
+    /// The files that the change touches, those too whose lines it does not tell.
+    pub(crate) changed: BTreeSet<String>,
+}
+
+/// What a text tells of a line of a file.
+#[derive(Clone, Debug)]
+pub(crate) struct Said<'a> {
+    pub(crate) path: &'a str,
+    pub(crate) line: usize,
+    /// What it tells, without the number of the line: that moves, and functions of one name stand at others.
+    pub(crate) said: String,
+}
+
+impl Said<'_> {
+    /// The mark of it where it stands at `line`.
+    fn mark_at(&self, line: usize) -> String {
+        mark(&format!("{line}\n{}", self.said))
+    }
+}
+
+/// A text beside code.
+#[derive(Clone, Debug)]
+pub(crate) struct Text<'a> {
+    pub(crate) text: String,
+    /// The line of a file that it is of; none where it is of none.
+    pub(crate) of: Option<Said<'a>>,
+}
+
+impl From<String> for Text<'_> {
+    fn from(text: String) -> Self {
+        Text { text, of: None }
+    }
 }
 
 /// A look at a change.
@@ -159,7 +201,7 @@ impl Look {
 pub struct Kept {
     /// The conversation that has them.
     pub conversation: String,
-    /// The one that `last` rests on, all of which was read.
+    /// The last one of which all was read when `last` was printed.
     pub before: Option<Look>,
     /// The last one that was printed. Some of its parts may not be read.
     pub last: Look,
@@ -319,11 +361,17 @@ impl Patch<'_> {
 
     /// The mark of what it `said` of its file.
     fn key(&self, said: &str) -> String {
-        Since::key(&format!("{}\n{said}", self.path))
+        mark(&format!("{}\n{said}", self.path))
     }
 }
 
 impl Known {
+    /// Adds what a text tells `of` a line.
+    pub(crate) fn tells_of(&mut self, of: &Said<'_>) {
+        let told = self.placed.entry(of.path.to_owned()).or_default();
+        told.insert(of.mark_at(of.line));
+    }
+
     /// Adds what `patch` shows, each chunk as a piece.
     pub(crate) fn shows(&mut self, patch: Patch<'_>) {
         let path = patch.path;
@@ -363,6 +411,8 @@ pub struct Held {
     same_base: bool,
     /// The lines of that look that still stand, each by its number now.
     pub(crate) lines: Lines,
+    /// Those of them that the change added then.
+    added: Lines,
     /// What changed since in each file.
     hunks: BTreeMap<String, Vec<Chunk>>,
     /// The files that changed in a way that has no lines: nothing of them is known.
@@ -379,7 +429,8 @@ impl Held {
         diff: &str,
     ) -> Result<Held, NotCarried> {
         let known = &look.known;
-        let known = known.lines.0.keys().chain(known.removed.0.keys());
+        let lines = known.lines.0.keys().chain(known.removed.0.keys());
+        let known = lines.chain(known.placed.keys());
         let changed = OfFile::all(diff).into_iter();
         let changed = changed.filter_map(|file| Patch::path(file.text));
         let paths: BTreeSet<&str> = known.map(String::as_str).chain(changed).collect();
@@ -404,15 +455,22 @@ impl Held {
             known: look.known.clone(),
             same_base: look.base == *base,
             lines: Lines::default(),
+            added: Lines::default(),
             hunks,
             lost,
         };
-        let lines = held.known.lines.0.iter().map(|(file, Numbers(lines))| {
-            let now = lines.iter().filter_map(|line| held.now(file, *line));
+        held.lines = held.carried(&held.known.lines);
+        held.added = held.carried(&held.known.added);
+        Ok(held)
+    }
+
+    /// Those of `lines` that still stand, each by its number now.
+    fn carried(&self, lines: &Lines) -> Lines {
+        let lines = lines.0.iter().map(|(file, Numbers(lines))| {
+            let now = lines.iter().filter_map(|line| self.now(file, *line));
             (file.clone(), Numbers(now.collect()))
         });
-        held.lines = Lines(lines.collect());
-        Ok(held)
+        Lines(lines.collect())
     }
 
     /// What changed since in the file at `path`.
@@ -428,6 +486,16 @@ impl Held {
         }
         let before = hunks.iter().rev().find(|hunk| hunk.old.end <= line);
         Some(before.map_or(line, |hunk| line - hunk.old.end + hunk.new.end))
+    }
+
+    /// The number that the line `line` of the file at `path` had then; none where it came since.
+    fn then(&self, path: &str, line: usize) -> Option<usize> {
+        if self.lost.contains(path) || self.came(path, line) {
+            return None;
+        }
+        let hunks = self.hunks(path).iter().rev();
+        let before = hunks.clone().find(|hunk| hunk.new.end <= line);
+        Some(before.map_or(line, |hunk| line - hunk.new.end + hunk.old.end))
     }
 
     /// Whether the line `line` of the file at `path` came since.
@@ -521,20 +589,17 @@ impl<'h> Since<'h> {
         self.held
     }
 
-    /// Whether its reader was told `text`, whatever the numbers of lines in it were.
+    /// Whether its reader was told `text`.
     pub(crate) fn knows(&self, text: &str) -> bool {
-        self.held.known.told.contains(&Since::key(text))
+        self.held.known.told.contains(&mark(text))
     }
 
-    /// The mark of `text` without the numbers behind its colons, which are those of lines.
-    pub(crate) fn key(text: &str) -> String {
-        let mut words = text.split(':');
-        let mut left = words.next().unwrap_or_default().to_owned();
-        for word in words {
-            left.push(':');
-            left.push_str(word.trim_start_matches(|sign: char| sign.is_ascii_digit()));
-        }
-        mark(&left)
+    /// Whether its reader was told `of` its place, wherever that stood then.
+    pub(crate) fn knows_of(&self, of: &Said<'_>) -> bool {
+        let then = self.held.then(of.path, of.line);
+        let told = self.held.known.placed.get(of.path);
+        then.zip(told)
+            .is_some_and(|(then, told)| told.contains(&of.mark_at(then)))
     }
 
     /// Tells the lines that went from before the line `at` of the file at `path` and that its reader had, where nothing
@@ -619,8 +684,10 @@ impl<'h> Since<'h> {
             }
             self.tells_gone(path, (number, first), &mut told);
             first = false;
-            if !held.lines.has(path, number) {
-                let came = held.came(path, number);
+            // The base may have taken out a line that the change keeps, which adds it now.
+            let adds = sign == '+' && !held.same_base && !held.added.has(path, number);
+            if adds || !held.lines.has(path, number) {
+                let came = adds || held.came(path, number);
                 told.stands(number, if came { '+' } else { ' ' }, line);
                 self.came += 1;
             }
@@ -661,8 +728,7 @@ impl<'h> Since<'h> {
 
     /// The files that the change touched then and that are none of the `changed` ones now.
     pub(crate) fn taken_back(&self, changed: &BTreeSet<&str>) -> Option<String> {
-        let known = &self.held.known;
-        let files = known.added.0.keys().chain(known.removed.0.keys());
+        let files = self.held.known.changed.iter();
         let files: BTreeSet<&str> = files.map(String::as_str).collect();
         let back: Vec<&str> = files.difference(changed).copied().collect();
         (!back.is_empty()).then(|| {
@@ -674,13 +740,17 @@ impl<'h> Since<'h> {
     }
 
     /// Those of `texts` that its reader was not told, each head only where one of them stands below it.
-    pub(crate) fn untold(&self, texts: Vec<String>) -> Vec<String> {
+    pub(crate) fn untold(&self, texts: Vec<Text<'_>>) -> Vec<String> {
         let mut head = None;
         let mut left = Vec::new();
-        for text in texts {
+        for Text { text, of } in texts {
+            let knows = match &of {
+                Some(of) => self.knows_of(of),
+                None => self.knows(&text),
+            };
             if text.starts_with("\n### ") {
                 head = Some(text);
-            } else if !self.knows(&text) {
+            } else if !knows {
                 left.extend(head.take());
                 left.push(text);
             }
@@ -689,11 +759,11 @@ impl<'h> Since<'h> {
     }
 
     /// What became of the functions and types that its reader had and that no text above tells: the lines that changed, and
-    /// the names of those that went, that stand around the change no longer, or that moved. `view` has the file and the name
-    /// of each that stands around the change, `texts` the files that changed.
+    /// the names of those that went, that stand around the change no longer, or that moved. `view` has those that stand around
+    /// the change, `texts` the files that changed.
     pub(crate) fn follows(
         &mut self,
-        view: &BTreeSet<(&str, &str)>,
+        view: &[KnownPiece],
         texts: &BTreeMap<String, String>,
         shown: &mut Lines,
     ) -> Vec<String> {
@@ -707,13 +777,11 @@ impl<'h> Since<'h> {
                 lines,
                 in_view,
             } = piece;
-            let is_here = view.contains(&(file.as_str(), name.as_str()));
             let Some(now) = held.place(piece) else {
-                if !is_here {
-                    gone.push(format!("`{name}` {file}"));
-                }
+                gone.push(format!("`{name}` {file}"));
                 continue;
             };
+            let is_here = view.iter().any(|one| one.meets(file, &now));
             let is_above = shown.has(file, now.start);
             let text = texts.get(file).filter(|_| !held.hunks(file).is_empty());
             let new = text.and_then(|text| self.tells((file, text), now.clone(), shown));
@@ -749,7 +817,7 @@ impl<'h> Since<'h> {
     /// The functions and types that its reader has now beside those `told` them with this text.
     pub(crate) fn pieces(
         &self,
-        view: &BTreeSet<(&str, &str)>,
+        view: &[KnownPiece],
         mut told: Vec<KnownPiece>,
     ) -> Vec<KnownPiece> {
         let places: BTreeSet<(String, usize)> = told
@@ -759,7 +827,7 @@ impl<'h> Since<'h> {
         let before = self.held.known.pieces.iter().filter_map(|piece| {
             let lines = self.held.place(piece)?;
             Some(KnownPiece {
-                in_view: view.contains(&(piece.file.as_str(), piece.name.as_str())),
+                in_view: view.iter().any(|one| one.meets(&piece.file, &lines)),
                 lines,
                 ..piece.clone()
             })
@@ -770,11 +838,13 @@ impl<'h> Since<'h> {
         told
     }
 
-    /// The first words of the text: since when it tells, how much, and how it is read.
-    pub(crate) fn begins(&self) -> String {
+    /// The first words of the text of `pr`: since when it tells, how much, how it is read, and what a reader does who has not
+    /// read that look. A subagent has the conversation of its session, though it read nothing of it.
+    pub(crate) fn begins(&self, pr: &PullRequestRef) -> String {
         format!(
             "Since your look at {}: only what is new to you stands here, {} lines, and {} that went. All else is as you read it. \
-             `+` came since, `-` went, by its number then, and a line without a sign you had not read yet.\n\n",
+             `+` came since, `-` went, by its number then, and a line without a sign you had not read yet. Did you not read that \
+             look yourself, as a subagent that was handed this one? `co pr take {pr} --whole` prints all of the change.\n\n",
             self.held.from, self.came, self.went
         )
     }

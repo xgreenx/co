@@ -368,3 +368,110 @@ fn a_file_with_an_odd_name_hides_no_change() -> Outcome {
     assert_eq!(told.matches("steal();").count(), 2, "{told}");
     Ok(())
 }
+
+/// Breaks: say nothing where a push takes back a change whose lines were not told.
+#[test]
+fn a_change_without_lines_taken_back_is_told() -> Outcome {
+    let long: String = (0..9000).map(|line| format!("line {line};\n")).collect();
+    let case = Case::of(&[
+        ("a.rs", "one\n"),
+        ("long.rs", &long),
+        ("picture.bin", "\0one\n"),
+    ])?;
+    fs::remove_file(case.path.join("long.rs"))?;
+    let head = case.commit(&[("a.rs", "two\n"), ("picture.bin", "\0two\n")])?;
+    let (first, look) = case.reads(&head, Vec::new(), None)?;
+    assert!(
+        first.contains("the file goes, and its 9000 lines"),
+        "{first}"
+    );
+    assert!(first.contains("a binary file"), "{first}");
+    let next = case.commit(&[("long.rs", &long), ("picture.bin", "\0one\n")])?;
+    let (told, _) = case.reads(&next, Vec::new(), Some(&look))?;
+    assert!(
+        told.contains("long.rs") && told.contains("picture.bin"),
+        "{told}"
+    );
+    Ok(())
+}
+
+/// The base took a line out that the change keeps, so the change adds it now. Breaks: go by the lines that its reader has alone,
+/// and a removal of the base is undone by no word.
+#[test]
+fn a_line_that_the_base_took_out_is_told() -> Outcome {
+    let text = function("one");
+    let mut case = Case::of(&[("a.rs", &text)])?;
+    let changed = text.replace("one(4)", "changed(4)");
+    let head = case.commit(&[("a.rs", &changed)])?;
+    let (first, look) = case.reads(&head, Vec::new(), None)?;
+    assert!(first.contains("one(7)"), "{first}");
+    // Main removes `one(7)`; the branch takes main in and keeps the line.
+    case.base = case.commit(&[("a.rs", &text.replace("    one(7);\n", ""))])?;
+    let next = case.commit(&[("a.rs", &changed), ("c.rs", "c\n")])?;
+    let (whole, _) = case.reads(&next, Vec::new(), None)?;
+    assert!(whole.contains("+    one(7);"), "{whole}");
+    let (told, _) = case.reads(&next, Vec::new(), Some(&look))?;
+    assert!(told.contains("one(7)"), "{told}");
+    Ok(())
+}
+
+/// A `.gitmodules` of the change says that git ignores the submodule. Breaks: let the checkout say what git tells of it.
+#[test]
+fn a_submodule_that_moves_is_told() -> Outcome {
+    let case = Case::of(&[("a.rs", "one\n")])?;
+    let modules = "[submodule \"dep\"]\n\tpath = dep\n\turl = https://example.com/dep\n\tignore = all\n";
+    fs::create_dir(case.path.join("dep"))?;
+    let at = |digit: &str| {
+        let link = format!("160000,{},dep", digit.repeat(40));
+        case.path
+            .run(&["update-index", "--add", "--cacheinfo", &link]);
+        case.path.run(&["commit", "-q", "-m", "moves"]);
+        commit_id(case.path.run(&["rev-parse", "HEAD"]).trim())
+    };
+    case.commit(&[(".gitmodules", modules)])?;
+    let head = at("a");
+    let (first, look) = case.reads(&head, Vec::new(), None)?;
+    assert!(first.contains(&"a".repeat(40)), "{first}");
+    let next = at("c");
+    let (whole, _) = case.reads(&next, Vec::new(), None)?;
+    assert!(whole.contains(&"c".repeat(40)), "{whole}");
+    let (told, _) = case.reads(&next, Vec::new(), Some(&look))?;
+    assert!(told.contains(&"c".repeat(40)), "{told}");
+    Ok(())
+}
+
+/// Two functions of one name in a file, of which the first is told by a line, and then the other in its place or beside it.
+/// Breaks: tell them apart by their name alone, and nobody hears of the second; or name none of the two where one is deleted.
+#[test]
+fn another_function_of_the_same_name_is_told() -> Outcome {
+    let twins = function("fmt") + &function("fmt");
+    let case = Case::of(&[("a.rs", "one\n"), ("b.rs", &twins)])?;
+    let head = case.commit(&[("a.rs", "two\n")])?;
+    let next =
+        case.commit(&[("a.rs", "three\n"), ("b.rs", &("\n".to_owned() + &twins))])?;
+    // Of a function whose lines are not known a line stands there.
+    let by_a_line = |lines: &[u32]| -> Vec<Namer> {
+        let named = lines.iter().map(|line| caller("fmt", "b.rs", *line));
+        named
+            .map(|mut one| {
+                one.step.body = 0..0;
+                one
+            })
+            .collect()
+    };
+    let (_, look) = case.reads(&head, by_a_line(&[1]), None)?;
+    let (told, _) = case.reads(&next, by_a_line(&[2]), Some(&look))?;
+    assert!(!told.contains("`fmt`"), "{told}");
+    for joined in [&[2, 15][..], &[15]] {
+        let (told, _) = case.reads(&next, by_a_line(joined), Some(&look))?;
+        assert!(told.contains("`fmt` b.rs:15 "), "{told}");
+        assert!(!told.contains("`fmt` b.rs:2 "), "{told}");
+    }
+
+    let both = vec![caller("fmt", "b.rs", 1), caller("fmt", "b.rs", 14)];
+    let (_, look) = case.reads(&head, both, None)?;
+    let last = case.commit(&[("b.rs", &function("fmt"))])?;
+    let (told, _) = case.reads(&last, vec![caller("fmt", "b.rs", 1)], Some(&look))?;
+    assert!(told.contains("Gone from the code: `fmt` b.rs"), "{told}");
+    Ok(())
+}

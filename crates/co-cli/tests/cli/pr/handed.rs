@@ -573,7 +573,7 @@ impl Heard<'_> {
 const COMPACTED: &str = r#"{"type":"system","subtype":"compact_boundary"}"#;
 
 /// Breaks: take what was printed for read, where it went through a pipe or into a file; tell the whole to who has the look
-/// before; count that look as a read of a step alone; or tell only what is new to a conversation that was compacted since or
+/// before; leave a subagent without a way to the whole, or take what it read for read by its session; count that look as a read of a step alone; or tell only what is new to a conversation that was compacted since or
 /// that is another one, or fail where git lost the commit, and not say why the whole stands there.
 #[test]
 fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn Error>> {
@@ -630,6 +630,16 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
     assert!(told.contains("     4 +third\n"), "{told}");
     assert!(!told.contains("second\n"), "{told}");
     assert!(told.contains(r#""read": "whole""#), "{told}");
+
+    // A subagent has the conversation of its session and none of its reading.
+    let whole = format!("co pr take {NEW} --whole");
+    assert!(told.contains(&format!("`{whole}` prints all")), "{told}");
+    let again = case.takes(&checkout.path());
+    assert!(again.contains(&format!("`{whole}` all of")), "{again}");
+    let words = ["pr", "take", NEW, "--whole"];
+    let told = case.co("peer", &words, &checkout.path()).out;
+    assert!(!told.contains("your look at"), "{told}");
+    assert!(told.contains("+first\n+0\n+second\n+third\n"), "{told}");
 
     // It was not read, so the look before it still counts.
     push("fourth\n");
@@ -709,7 +719,8 @@ fn a_compaction_between_two_parts_ends_the_look() -> Result<(), Box<dyn Error>> 
         }
         Ok(())
     };
-    reads(COMPACTED)?;
+    // Where the old results of tools alone are cleared, the review goes too.
+    reads(&COMPACTED.replace("compact_", "microcompact_"))?;
     let head = checkout.commit("a.txt", &(long.clone() + "more\n"));
     case.gh(&head, &base);
     let told = case.takes(&checkout.path());

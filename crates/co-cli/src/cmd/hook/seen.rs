@@ -33,8 +33,12 @@ use crate::cmd::hook::post::{
 
 /// The folder in the home's cache of one file per Claude conversation: the parts that it has.
 const SEEN: &str = "co/seen";
-/// What the line of a transcript holds that tells of a compaction. A text that quotes it has its quotes escaped.
-const COMPACTED: &str = r#""subtype":"compact_boundary""#;
+/// What the line of a transcript holds that tells of a compaction, of all or of the old results of tools alone. A text that
+/// quotes it has its quotes escaped.
+const COMPACTED: [&str; 2] = [
+    r#""subtype":"compact_boundary""#,
+    r#""subtype":"microcompact_boundary""#,
+];
 
 /// A part of a review that stood whole in a conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,7 +115,9 @@ impl Seen {
         file.seek(SeekFrom::Start(length))?;
         let mut lines = BufReader::new(file).split(b'\n');
         lines.try_fold(false, |found, line| {
-            Ok(found || String::from_utf8_lossy(&line?).contains(COMPACTED))
+            let line = line?;
+            let line = String::from_utf8_lossy(&line);
+            Ok(found || COMPACTED.iter().any(|mark| line.contains(mark)))
         })
     }
 }

@@ -592,7 +592,7 @@ impl Checkout {
     }
 
     /// The changed lines alone of each of `paths` that differs between the commits `from` and `to`. A file that git takes for
-    /// a binary one has its lines too.
+    /// a binary one has its lines too, and a submodule its commits, whatever the settings or a `.gitmodules` say.
     pub(crate) fn lines_between(
         &self,
         from: &Sha,
@@ -600,6 +600,7 @@ impl Checkout {
         paths: &BTreeSet<&str>,
     ) -> Result<String, ChangeError> {
         let fixed = [
+            "--no-replace-objects",
             "-c",
             "core.quotePath=false",
             "--literal-pathspecs",
@@ -608,6 +609,8 @@ impl Checkout {
             "-p",
             "-U0",
             "--inter-hunk-context=0",
+            "--ignore-submodules=none",
+            "--submodule=short",
             "--text",
             "--no-color",
             "--no-ext-diff",
@@ -620,8 +623,8 @@ impl Checkout {
             "--",
         ];
         let args: Vec<&str> = fixed.into_iter().chain(paths.iter().copied()).collect();
-        let done = self.git(&args, Checkout::literal())?.checked()?;
-        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+        let patch = self.plain(&args, Vec::new())?;
+        Ok(String::from_utf8_lossy(&patch).into_owned())
     }
 
     /// Whether it is a clone of `repo`, by its origin.

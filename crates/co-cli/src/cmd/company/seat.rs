@@ -16,6 +16,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     ReviewLength,
+    Scope,
     daemon::ask,
 };
 use co_github::{
@@ -89,6 +90,10 @@ pub struct SeatArgs {
     /// Print this part of what the take of the pull request had to say, from 2 on, or one again: it takes nothing.
     #[arg(long, value_name = "n", requires = "url")]
     part: Option<NonZeroUsize>,
+    /// Print all of the change, whatever this conversation read of it: for a subagent, which read nothing of what its session
+    /// did.
+    #[arg(long, requires = "url", conflicts_with = "part")]
+    whole: bool,
 }
 
 /// The head of the form in what a take says.
@@ -148,6 +153,8 @@ struct Earlier {
     look: Option<Look>,
     /// That the whole is told though there was a look, and why; else empty.
     lost: String,
+    /// Whether the reader asks for the whole all the same.
+    aside: bool,
 }
 
 impl Earlier {
@@ -161,6 +168,7 @@ impl Earlier {
             conversation,
             look: None,
             lost: String::new(),
+            aside: false,
         };
         let Some(Kept {
             conversation: of,
@@ -192,15 +200,21 @@ impl Earlier {
         Ok(earlier)
     }
 
+    /// What the text rests on.
+    fn base(&self) -> Option<&Look> {
+        self.look.as_ref().filter(|_| !self.aside)
+    }
+
     /// Writes to the file at `path` that the conversation is given `look`, which `rests` on the earlier one or stands alone.
+    /// The earlier one stays beside one that was asked for whole: a subagent may read that, of which its session has nothing.
     fn keeps(self, path: &Path, look: Look, rests: bool) -> io::Result<()> {
         let Some(conversation) = self.conversation else {
             return Ok(());
         };
-        let before = self.look.filter(|_| rests);
+        let before = self.look.filter(|_| rests || self.aside);
         let last = match &before {
-            Some(before) => look.resting_on(before),
-            None => look,
+            Some(before) if rests => look.resting_on(before),
+            _ => look,
         };
         Kept {
             conversation: conversation.as_str().to_owned(),
@@ -352,15 +366,22 @@ impl Command for SeatArgs {
         };
         let folder = forms.text(pr);
         let first = Reading::part(&folder, NonZeroUsize::MIN).map_err(Refusal::of)?;
-        if form.again && first.is_some() {
+        if form.again && first.is_some() && !self.whole {
             let last = SeatArgs::form(&form, pr)?;
             ctx.out.print(format_args!(
-                "{said}\nThe change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again.\n{last}"
+                "{said}\nThe change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
             ))?;
             return Ok(ExitCode::SUCCESS);
         }
         let kept = forms.kept(pr);
-        let earlier = Earlier::of(place, &kept)?;
+        let earlier = Earlier {
+            aside: self.whole,
+            ..Earlier::of(place, &kept)?
+        };
+        let reads = match self.whole {
+            true => Scope::Whole,
+            false => reads,
+        };
         let said = format!("{}{said}\n\n", earlier.lost);
         let follows = SeatArgs::form(&form, pr)?.len();
         let text = DiffArgs::to_read(
@@ -368,7 +389,7 @@ impl Command for SeatArgs {
             pull,
             (&said, reads),
             (printed, follows),
-            earlier.look.as_ref(),
+            earlier.base(),
         );
         let (text, given) = match text {
             Ok(ToRead {

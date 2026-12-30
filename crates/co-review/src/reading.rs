@@ -54,7 +54,10 @@ use crate::{
         KnownPiece,
         Lines,
         Patch,
+        Said,
         Since,
+        Text,
+        mark,
     },
 };
 
@@ -691,7 +694,10 @@ impl Head<'_> {
             let left = free / LINES;
             reaches.and_then(|reaches| Head::complete(reaches, &files, with_near, left))
         };
-        let taken = users.iter().chain(&changed_callers).map(String::len);
+        let taken = users
+            .iter()
+            .chain(&changed_callers)
+            .map(|one| one.text.len());
         let taken = taken.sum::<usize>() + complete(true).map_or(0, |told| told.len());
         let left = free.saturating_sub(taken);
         let (whole, short) = shown.whole(groups, &texts, left);
@@ -717,7 +723,7 @@ impl Head<'_> {
             match file.lines() {
                 Some(patch) => known.shows(patch),
                 None => {
-                    known.told.insert(Since::key(&file.shown()));
+                    known.told.insert(mark(&file.shown()));
                 }
             }
         }
@@ -730,7 +736,7 @@ impl Head<'_> {
             told.collect()
         };
         let called = of(Section::Called, &mut shown);
-        let mut callers = match (answer, reaches) {
+        let callers = match (answer, reaches) {
             (_, Some(reaches)) => Head::unknown(reaches),
             (Some(Answer::NoIndex { why: Some(why), .. }), None) => {
                 vec![self.untold(why)]
@@ -740,8 +746,8 @@ impl Head<'_> {
             }
             (None, None) => vec![self.untold(&"nobody follows this repository's code")],
         };
-        callers.extend(changed_callers);
-        let mut callers = shown.untold(&mut known, callers);
+        let callers = callers.into_iter().map(Text::from);
+        let mut callers = shown.untold(callers.chain(changed_callers));
         callers.extend(of(Section::Callers, &mut shown));
         let types = of(Section::Types, &mut shown);
         let named = named.into_iter().filter_map(|path| {
@@ -764,12 +770,14 @@ impl Head<'_> {
                 room.length.tokens_in(most),
                 from.unwrap_or_default(),
                 self.pr
-            ));
+            )
+            .into());
             lines.extend(Group::all_in_lines(&short, left / LINES));
         }
-        let lines = shown.untold(&mut known, lines);
-        let callers_here = shown.untold(&mut known, callers_here).concat();
-        let left_out = shown.untold(&mut known, left_out).concat();
+        let lines = shown.untold(lines);
+        let callers_here = shown.untold(callers_here.into_iter().map(Text::from));
+        let callers_here = callers_here.concat();
+        let left_out = shown.untold(left_out.into_iter().map(Text::from)).concat();
 
         let pieces = |groups: &[Group<'_>]| -> Vec<KnownPiece> {
             let pieces = groups.iter().flat_map(|group| &group.pieces);
@@ -777,13 +785,11 @@ impl Head<'_> {
             placed.map(KnownPiece::from).collect()
         };
         let whole_pieces = pieces(&whole);
-        let all = [whole_pieces.clone(), pieces(&short)].concat();
-        let view: BTreeSet<(&str, &str)> = all
-            .iter()
-            .map(|piece| (piece.file.as_str(), piece.name.as_str()))
-            .collect();
+        let view = [whole_pieces.clone(), pieces(&short)].concat();
         known.pieces.extend(whole_pieces);
-        known.told.extend(shown.told);
+        known.told.extend(shown.known.told);
+        known.placed = shown.known.placed;
+        known.changed = changed.iter().map(|file| file.path.to_owned()).collect();
         let mut begins = String::new();
         if let Some(mut since) = shown.since {
             callers.extend(since.follows(&view, &texts, &mut shown.lines));
@@ -795,7 +801,7 @@ impl Head<'_> {
                     shown.lines.add(path, *line);
                 }
             }
-            begins = since.begins();
+            begins = since.begins(self.pr);
         }
         known.lines = shown.lines;
         Ok(Beside {
@@ -909,8 +915,8 @@ impl Head<'_> {
 struct Shown<'h> {
     /// The lines of its files.
     lines: Lines,
-    /// The marks of the heads of its functions and types.
-    told: BTreeSet<String>,
+    /// What it told beside code.
+    known: Known,
     /// What its reader holds of an earlier look.
     since: Option<Since<'h>>,
 }
@@ -923,25 +929,37 @@ impl<'h> Shown<'h> {
         patches.for_each(|patch| known.shows(patch));
         Shown {
             lines: known.lines,
-            told: BTreeSet::new(),
+            known: Known::default(),
             since: None,
         }
     }
 
-    /// Those of `texts` that its reader was not told at an earlier look. All are `known` to them now.
-    fn untold(&self, known: &mut Known, texts: Vec<String>) -> Vec<String> {
-        known.told.extend(texts.iter().map(|text| Since::key(text)));
+    /// Those of `texts` that its reader was not told at an earlier look. They have all of them now.
+    fn untold<'t>(&mut self, texts: impl IntoIterator<Item = Text<'t>>) -> Vec<String> {
+        let texts: Vec<Text<'t>> = texts.into_iter().collect();
+        for Text { text, of } in &texts {
+            match of {
+                Some(of) => self.known.tells_of(of),
+                None => {
+                    self.known.told.insert(mark(text));
+                }
+            }
+        }
         match &self.since {
             Some(since) => since.untold(texts),
-            None => texts,
+            None => texts.into_iter().map(|text| text.text).collect(),
         }
     }
 
     /// Whether its reader was told the head of `piece` in `section` at an earlier look. They are now.
     fn tells_again(&mut self, section: Section, piece: &Piece<'_>) -> bool {
-        let head = format!("{section}\n{piece}");
-        let again = self.since.as_ref().is_some_and(|since| since.knows(&head));
-        self.told.insert(Since::key(&head));
+        let mut head = piece.said();
+        head.said.insert_str(0, &format!("{section}\n"));
+        let again = self
+            .since
+            .as_ref()
+            .is_some_and(|since| since.knows_of(&head));
+        self.known.tells_of(&head);
         again
     }
 
@@ -1056,6 +1074,15 @@ impl<'a> Piece<'a> {
             at: &one.step.at,
             body: &one.step.body,
             uses: format!(" uses {}{more}{unsure}", names.join(", ")),
+        }
+    }
+
+    /// Its head without the number of its line.
+    fn said(&self) -> Said<'a> {
+        Said {
+            path: &self.at.file,
+            line: usize::try_from(self.at.line).unwrap_or_default(),
+            said: format!("`{}`{}", self.name, self.uses),
         }
     }
 
@@ -1243,31 +1270,34 @@ impl<'a> Group<'a> {
     }
 
     /// Those of `groups`, one behind the other, within `left` bytes.
-    fn all_in_lines(groups: &[Group<'_>], mut left: usize) -> Vec<String> {
+    fn all_in_lines(groups: &[Group<'a>], mut left: usize) -> Vec<Text<'a>> {
         let each = groups.iter().flat_map(|group| {
             let told = group.in_lines(left);
-            left = left.saturating_sub(told.iter().map(String::len).sum());
+            left = left.saturating_sub(told.iter().map(|one| one.text.len()).sum());
             told
         });
         each.collect()
     }
 
     /// A line for each piece, and how many further ones there are where they would take more than `left` bytes.
-    fn in_lines(&self, left: usize) -> Vec<String> {
-        let mut told = vec![self.head()];
+    fn in_lines(&self, left: usize) -> Vec<Text<'a>> {
+        let mut told = vec![Text::from(self.head())];
         told.extend(self.lines(left));
         let more = self.unnamed(left);
         if more > 0 {
-            told.push(format!("- {more} more\n"));
+            told.push(format!("- {more} more\n").into());
         }
         told
     }
 
     /// A line for each piece, as many as `left` bytes take.
-    fn lines(&self, mut left: usize) -> impl Iterator<Item = String> {
-        let lines = self.pieces.iter().map(|piece| format!("- {piece}\n"));
+    fn lines(&self, mut left: usize) -> impl Iterator<Item = Text<'a>> {
+        let lines = self.pieces.iter().map(|piece| Text {
+            text: format!("- {piece}\n"),
+            of: Some(piece.said()),
+        });
         lines.map_while(move |line| {
-            left = left.checked_sub(line.len())?;
+            left = left.checked_sub(line.text.len())?;
             Some(line)
         })
     }
