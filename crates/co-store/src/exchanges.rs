@@ -124,13 +124,20 @@ impl Exchanges {
             return Ok(BTreeSet::new());
         };
         let fresh = &set.config.routing.fresh_start;
-        let served = roster.members().iter().filter(|member| {
-            exchanges.serves(member)
-                && fresh.serves(&member.name, &member.role)
-                && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
-                && roster.running.contains_key(&member.session)
-        });
+        let served = roster
+            .members()
+            .iter()
+            .filter(|member| exchanges.keeps(member, fresh, roster));
         Ok(served.map(|member| member.session.clone()).collect())
+    }
+
+    /// Whether the conversation that `member` of `roster` runs is stored and comes back with its piece of work, where `fresh`
+    /// are those who begin anew at all.
+    pub fn keeps(&self, member: &Member, fresh: &ForWhom, roster: &Roster) -> bool {
+        self.serves(member)
+            && fresh.serves(&member.name, &member.role)
+            && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
+            && roster.running.contains_key(&member.session)
     }
 
     /// Whether the chat of `member` is one of them: a message starts no session again but the app's own.

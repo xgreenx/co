@@ -18,6 +18,7 @@ pub mod cmd {
     pub mod callers;
     pub(crate) mod changed;
     pub mod claude;
+    pub mod code;
     pub mod company;
     pub mod compiles;
     mod counted;
@@ -132,6 +133,7 @@ use cmd::{
     aws::AwsArgs,
     callers::CallersArgs,
     claude::ClaudeArgs,
+    code::CodeArgs,
     company::CompanyArgs,
     daemon::{
         DaemonArgs,
@@ -967,6 +969,8 @@ pub enum Area {
     /// Who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
     #[command(subcommand)]
     Callers(CallersArgs),
+    /// Code by its name: a function, a type or a constant whole, with who calls it, its types and its tests.
+    Code(CodeArgs),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
     /// It deletes nothing.
     Disk(DiskArgs),
@@ -1035,6 +1039,7 @@ impl Command for Area {
             Area::Prs(args) => args.queue(),
             Area::SelfMerge(args) => args.queue(),
             Area::Callers(args) => args.queue(),
+            Area::Code(args) => args.queue(),
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
@@ -1113,6 +1118,7 @@ impl Command for Area {
             Area::Prs(args) => checked.hand(ctx, args),
             Area::SelfMerge(args) => checked.hand(ctx, args),
             Area::Callers(args) => checked.hand(ctx, args),
+            Area::Code(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),

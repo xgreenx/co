@@ -493,11 +493,8 @@ fn an_act_that_finds_its_row_itself_is_refused_in_another_chat()
 -> Result<(), Box<dyn Error>> {
     let case = Case::new();
     case.hires_developers()?;
-    case.tells_of_a_draft()?;
-    let plan =
-        "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";
-    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
-    *case.strange.lock().expect("the row") = Some("A".to_owned());
+    case.plans_a_lock()?;
+    *case.strange.lock().expect("the row") = Some("Lock".to_owned());
     let checkout = Checkout::on("main");
     checkout.commit("a.txt", "one\n");
     let at = checkout.path();
@@ -507,6 +504,7 @@ fn an_act_that_finds_its_row_itself_is_refused_in_another_chat()
     at.holds_origins("main", "main");
     let head = checkout.commit("b.txt", "two\n");
     case.gh(&head, &"b".repeat(40));
+    case.tells_of_a_draft()?;
     let said = case.tools.path().join("text.md");
     fs::write(&said, "The brakes hold on a wet road.\n")?;
     let said = said.display().to_string();
@@ -518,7 +516,7 @@ fn an_act_that_finds_its_row_itself_is_refused_in_another_chat()
         let before = case.task();
         let ran = case.co("developer", words, &at);
         assert_eq!(ran.code, Some(1), "{words:?}: {}", ran.out);
-        let take = format!("`co take {} A`", case.task);
+        let take = format!("`co take {} Lock`", case.task);
         assert!(ran.err.contains(&take), "{words:?}: {}", ran.err);
         let after = case.task();
         assert_eq!(after.prs, before.prs, "{words:?}");

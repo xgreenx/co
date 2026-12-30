@@ -111,6 +111,21 @@ impl<'i> Graph<'i> {
         }
     }
 
+    /// The code of `index` around `starts`, items that somebody asks for. `none` is a change of nothing.
+    pub(crate) fn from(
+        index: &'i Index,
+        none: &'i Change<'i>,
+        starts: BTreeSet<u32>,
+    ) -> Graph<'i> {
+        Graph {
+            index,
+            change: none,
+            starts,
+            new: BTreeSet::new(),
+            beside: Vec::new(),
+        }
+    }
+
     /// The numbers of all that the change changes or adds.
     pub(crate) fn starts(&self) -> impl Iterator<Item = u32> {
         self.starts.iter().copied()
@@ -238,15 +253,23 @@ impl<'i> Graph<'i> {
 
     /// Who names the item, tests left out.
     pub(crate) fn callers(&self, number: u32) -> impl Iterator<Item = Names> {
+        self.all_callers(number)
+            .filter(|names| self.item(names.by).is_some_and(|by| !by.test))
+    }
+
+    /// Who names the item, tests too.
+    pub(crate) fn all_callers(&self, number: u32) -> impl Iterator<Item = Names> {
         let calls = self.item(number).map_or(&[][..], |item| &item.callers);
-        let calls = calls
-            .iter()
-            .filter(|call| self.item(call.by).is_some_and(|by| !by.test));
-        calls.map(|call| Names {
+        calls.iter().map(|call| Names {
             by: call.by,
             line: call.line,
             how: call.how,
         })
+    }
+
+    /// Whether the item is a test, or serves tests alone.
+    pub(crate) fn is_test(&self, number: u32) -> bool {
+        self.item(number).is_some_and(|item| item.test)
     }
 }
 

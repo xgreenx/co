@@ -186,7 +186,10 @@ pub use seat::{
     SeatArgs,
     SeatLeaveArgs,
 };
-pub use shape::ShapeArgs;
+pub use shape::{
+    LookTurns,
+    ShapeArgs,
+};
 pub use state::StateArgs;
 pub use step::StepArgs;
 pub use summary::SummaryArgs;
