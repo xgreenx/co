@@ -207,6 +207,30 @@ impl<G: GitHub> OpenPulls<G> {
     }
 }
 
+/// Tells which open request a branch has.
+pub trait OfBranch: Send + Sync {
+    /// The open request of `branch` in `repo` at `now`, that of a fork aside; none where it has none.
+    fn on_branch(
+        &self,
+        of: (&Repo, &str),
+        now: Timestamp,
+    ) -> Result<Option<PullRequestRef>, GitHubError>;
+}
+
+impl<G: GitHub + Send + Sync> OfBranch for OpenPulls<G> {
+    fn on_branch(
+        &self,
+        (repo, branch): (&Repo, &str),
+        now: Timestamp,
+    ) -> Result<Option<PullRequestRef>, GitHubError> {
+        let open = self.at(repo, now)?;
+        let mut own = open.iter().filter(|one| !one.fork);
+        Ok(own
+            .find(|one| one.branch == branch)
+            .map(|one| one.pr.clone()))
+    }
+}
+
 impl<G: GitHub + Send + Sync> Hears for OpenPulls<G> {
     /// A run that goes on changes nothing: its end has an event of its own.
     fn hear(&self, event: &GitHubEvent) {

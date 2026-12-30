@@ -117,6 +117,7 @@ impl GitArgs {
         if let Some(refusal) = company.pushes_apart(git, (&call, &cwd))? {
             return Err(refusal);
         }
+        company.pushes_strange(git, (&call, &cwd))?;
         let pushing = Pushing {
             company,
             git,

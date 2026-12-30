@@ -46,6 +46,7 @@ use co_review::{
         LookWords,
         OneLine,
     },
+    pr_row::OpenRow,
 };
 
 use super::Post;
@@ -62,6 +63,7 @@ use crate::{
         },
     },
 };
+use co_review::own_piece::ActOn;
 
 /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
 /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -215,6 +217,11 @@ impl Command for LinkArgs {
         )
     }
 
+    fn acts_on(&self) -> Option<ActOn> {
+        let work = ActOn::work().rows(&self.id, &self.row);
+        Some(work.change(self.url.clone().into()))
+    }
+
     fn run(
         self,
         ctx: &mut Context<'_>,
@@ -292,6 +299,9 @@ impl Command for LinkArgs {
             Some(_) => rows,
             None => co.rows_answered(&id, Some(&url.name()), rows, &points)?,
         };
+        if row.is_empty() {
+            place.in_chat_of((&id, rows.iter().map(OpenRow::id)), Some(url.name()))?;
+        }
         let linking = co.may_link(id.as_str(), &url)?;
         if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {
             post.out

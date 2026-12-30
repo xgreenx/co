@@ -14,6 +14,7 @@ use std::{
 
 use co_callers::{
     Index,
+    MOST_TEXT,
     Shelf,
 };
 use co_cli::cmd::hook::{
@@ -340,6 +341,20 @@ fn the_settings_of_a_folder_change_nothing_of_what_is_told() -> Outcome {
     assert!(stop.stdout.contains(&told), "{stop}");
     let after = fs::read(world.clone.join(".git/index"))?;
     assert!(index == after, "git wrote its index");
+    Ok(())
+}
+
+/// Breaks: hold all that git writes of the folder, whatever it takes.
+#[test]
+fn a_folder_that_changed_past_the_limit_is_refused() -> Outcome {
+    let world = World::new()?;
+    let line = "// a line of a file that a program wrote anew, and that git knows\n";
+    let lines = usize::try_from(MOST_TEXT)? / line.len() + 1;
+    fs::write(world.clone.join("tests/all.rs"), line.repeat(lines))?;
+    let done = world.code(&["last"])?;
+    let told = "the lines that changed in this folder take more than 64 MB";
+    assert!(done.stderr.contains(told), "{done}");
+    assert_eq!(done.code, Some(1), "{done}");
     Ok(())
 }
 

@@ -59,6 +59,7 @@ mod opened;
 mod order;
 mod outside;
 mod overlooked;
+mod own_piece;
 mod owners_yes;
 mod picks;
 mod pins;

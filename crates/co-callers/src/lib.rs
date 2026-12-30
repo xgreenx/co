@@ -201,7 +201,10 @@ pub use tests::{
     Picked,
     Test,
 };
-pub use texts::Files;
+pub use texts::{
+    Files,
+    MOST_TEXT,
+};
 pub use toolchain::{
     CLIPPY,
     Compiler,

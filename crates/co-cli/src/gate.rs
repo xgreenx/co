@@ -145,6 +145,9 @@ impl Context<'_> {
                 return Err(Refusal::of(self.held(open)));
             }
         }
+        if let Some(on) = command.acts_on() {
+            self.company.in_its_chat(&on)?;
+        }
         command.run(self, Checked::at(level))
     }
 

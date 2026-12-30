@@ -14,6 +14,7 @@ use clap::Args;
 use co_callers::{
     Index,
     Listed,
+    MOST_TEXT,
     Meant,
     Shelf,
 };
@@ -107,7 +108,9 @@ impl Indexed {
         };
         let lent = LentRepo::empty(&runner, GIT).map_err(Refusal::of)?;
         let (lent, _) = lent.borrows_of(&here.clone).map_err(Refusal::of)?;
-        let lent = lent.over(&here.clone);
+        let lent = lent
+            .over(&here.clone)
+            .at_most("the lines that changed in this folder", MOST_TEXT);
         let (index, differ) = index
             .laid_on(|words| lent.git(words))
             .map_err(Refusal::of)?;
