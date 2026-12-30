@@ -53,7 +53,10 @@ use co_messages::{
         Prompting,
         Seq,
     },
-    members::Reach,
+    members::{
+        Reach,
+        Staff,
+    },
     messages::{
         WATCHER,
         mailroom::{
@@ -61,9 +64,11 @@ use co_messages::{
             Mailroom,
         },
         record::{
+            EXCHANGE,
             Read,
             Record,
             Sent,
+            Teller,
             Wake,
         },
         room::{
@@ -448,6 +453,59 @@ fn a_member_at_rest_is_awake_until_it_answered_the_ask_in_its_hands() {
     };
     add(&desk, Record::Read(read));
     assert_eq!(desk.now().0, [GONE, "me"], "it owes an answer");
+}
+
+/// Those of [`directory`], of whom some hold a lent conversation.
+struct Lends(BTreeMap<String, At>);
+
+impl Staff for Lends {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        Ok(Reach {
+            directory: Arc::new(directory()),
+        })
+    }
+
+    fn lent(&self) -> Result<BTreeMap<String, At>, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
+/// Breaks: ring a chat with a lent conversation for a message or an old notice of its member's own, and the ringer counts them as
+/// heard once that one is back; keep from it what the lent one is asked; or look again only at the next record.
+#[test]
+fn a_lent_chat_is_due_what_it_is_asked_alone() {
+    let asks = Sent {
+        teller: Some(Teller {
+            duty: EXCHANGE.to_owned(),
+            of: None,
+        }),
+        ..sent(1, WATCHER, ME)
+    };
+    let notice = Sent {
+        notice: true,
+        ..sent(3, LEAD, ME)
+    };
+    let desk = Desk::of(vec![asks, sent(2, LEAD, ME), notice]);
+    let served = |lent: &[&str]| {
+        let lent = lent.iter().map(|one| ((*one).to_owned(), at()));
+        let ringing = Ringing {
+            staff: Arc::new(Lends(lent.collect())),
+            ..(*desk.ringing).clone()
+        };
+        let answer = ringing.served(&DueAsk {
+            after: Seq::default(),
+            served: 0,
+            until: SystemClock.now() + LONG,
+        });
+        let ids = answer.due.iter().flat_map(|due| &due.ids);
+        let ids: Vec<_> = ids.map(|one| one.id).collect();
+        let looks = answer
+            .opens
+            .is_some_and(|at| at <= SystemClock.now() + LONG);
+        (ids, answer.overdue.len(), looks)
+    };
+    assert_eq!(served(&[ME]), (vec![id(1)], 0, true));
+    assert_eq!(served(&[]), (vec![id(1), id(2)], 1, false));
 }
 
 /// Breaks: read the plans at each look, though nothing moved; or keep what was read past a move of the store or of the log.

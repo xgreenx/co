@@ -122,10 +122,10 @@ pub trait Staff: Send + Sync {
         Ok(None)
     }
 
-    /// Since when the chat of `member` holds a conversation that is lent to it for a summary. A staff that reads no roster knows
-    /// none.
-    fn lent(&self, _member: &CompanySession) -> Result<Option<At>, Refusal> {
-        Ok(None)
+    /// The members whose chats hold a conversation that is lent to them for a summary, by session, each since when. A staff that
+    /// reads no roster knows none.
+    fn lent(&self) -> Result<BTreeMap<String, At>, Refusal> {
+        Ok(BTreeMap::new())
     }
 
     /// How `action` stands now. A staff that reads no tasks knows none.
@@ -420,9 +420,12 @@ impl Staff for KeptStaff {
         Ok(plan.rows().iter().map(|row| row.id().to_owned()).collect())
     }
 
-    fn lent(&self, member: &CompanySession) -> Result<Option<At>, Refusal> {
+    fn lent(&self) -> Result<BTreeMap<String, At>, Refusal> {
         let roster = self.members()?.roster;
-        Ok(roster.lent.get(member.as_str()).map(|lent| lent.at))
+        let lent = roster.lent.iter();
+        Ok(lent
+            .map(|(session, lent)| (session.clone(), lent.at))
+            .collect())
     }
 
     /// The work on a row is in the role of whoever has it, whichever one is typed; a change stands under its one name.

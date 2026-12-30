@@ -3,6 +3,7 @@
 //! happened.
 
 use std::{
+    collections::BTreeMap,
     sync::Arc,
     time::{
         Duration,
@@ -40,6 +41,7 @@ use crate::{
     },
     msg::{
         asleep::Sleepers,
+        wait::LOOK,
         window::Window,
     },
 };
@@ -63,7 +65,8 @@ impl Ringing {
     /// `ask.served`, else at `ask.until`, waiting no longer than
     /// [`WaitRoute::POLL`]. An `until` already past answers at once. A member is due once its quiet window
     /// ([`Window`]) ends, and a notice once it lay unread for [`OVERDUE`]; `opens` is when the next of these comes. A
-    /// member that sleeps ([`Sleepers`]) is due nothing. A
+    /// member that sleeps ([`Sleepers`]) is due nothing, and one whose chat holds a lent conversation only what reaches that:
+    /// a ring for all else would count as heard. A
     /// recipient keyed by no session, as the log's rows from before members had ids are, has no member to ring and is
     /// left out.
     pub fn due(&self, ask: DueAsk) -> Result<DueSet, Refusal> {
@@ -74,14 +77,16 @@ impl Ringing {
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let room = &self.room;
-        let (seq, mut windows) = room
-            .wait(Instant::now() + wait, |mailroom| {
-                (mailroom.seq() > ask.after || room.served() > ask.served)
-                    .then(|| (mailroom.seq(), Self::windows(mailroom, directory)))
-            })
-            .unwrap_or_else(|| {
-                room.read(|mailroom| (mailroom.seq(), Self::windows(mailroom, directory)))
-            });
+        room.wait(Instant::now() + wait, |mailroom| {
+            (mailroom.seq() > ask.after || room.served() > ask.served).then_some(())
+        });
+        // A chat may have been lent meanwhile.
+        let lent = self.staff.lent()?;
+        let now = self.clock.now();
+        let (seq, mut windows) = room.read(|mailroom| {
+            let windows = Self::windows(mailroom, directory, (&lent, now));
+            (mailroom.seq(), windows)
+        });
         let members = windows.iter().map(|unread| unread.session.as_str());
         let asleep = self.sleepers.among(directory, members);
         windows.retain(|unread| !asleep.contains(unread.session.as_str()));
@@ -106,7 +111,12 @@ impl Ringing {
     }
 
     /// The unread messages of each member keyed by a session, but for one that only closed tasks name: nothing rings it.
-    fn windows(mailroom: &Mailroom, directory: &Directory) -> Vec<Unread> {
+    /// Of those whose chats are `lent`, what reaches these at `now`.
+    fn windows(
+        mailroom: &Mailroom,
+        directory: &Directory,
+        (lent, now): (&BTreeMap<String, At>, Timestamp),
+    ) -> Vec<Unread> {
         mailroom
             .unread()
             .into_iter()
@@ -116,12 +126,26 @@ impl Ringing {
                     quiet: directory.quiet(key),
                     rushes: |sent: &Sent| sent.rushes(directory),
                 };
+                let since = lent.get(key);
+                let reaches =
+                    |sent: &&Sent| since.is_none_or(|since| sent.reaches_lent(*since));
+                let withheld: Vec<MessageId> = inbox
+                    .unread()
+                    .filter(|sent| !reaches(sent))
+                    .map(|sent| sent.id)
+                    .collect();
                 Some(Unread {
                     session: key.parse().ok()?,
-                    prompting: inbox.prompting().collect(),
-                    ends: window.due(inbox.unread()),
+                    prompting: inbox
+                        .prompting()
+                        .filter(|one| !withheld.contains(&one.id))
+                        .collect(),
+                    ends: window.due(inbox.unread().filter(reaches)),
+                    // No record of the mailroom tells the end of the loan.
+                    again: (!withheld.is_empty()).then(|| At::from(now + LOOK)),
                     notices: inbox
                         .notices()
+                        .filter(reaches)
                         .map(|sent| (sent.id, sent.at + OVERDUE))
                         .collect(),
                 })
@@ -137,6 +161,8 @@ struct Unread {
     prompting: Vec<Prompting>,
     /// When that window ends; none where nothing prompts it.
     ends: Option<At>,
+    /// When a chat with a lent conversation is looked at again for what waits for its own one.
+    again: Option<At>,
     /// The notices that somebody sent it, each with when it is overdue.
     notices: Vec<(MessageId, At)>,
 }
@@ -147,6 +173,7 @@ impl Unread {
         let notices = self.notices.iter().map(|(_, overdue)| *overdue);
         self.ends
             .into_iter()
+            .chain(self.again)
             .chain(notices)
             .filter(move |at| *at > now)
     }

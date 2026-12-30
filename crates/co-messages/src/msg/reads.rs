@@ -313,7 +313,7 @@ impl Answer<StandingLinesRoute> for Reading {
 
 impl Answer<LentRoute> for Reading {
     fn answer(&self, asking: &Asking, (): ()) -> Result<bool, Refusal> {
-        Ok(self.staff.lent(&asking.member)?.is_some())
+        Ok(self.staff.lent()?.contains_key(asking.member.as_str()))
     }
 }
 
@@ -341,7 +341,7 @@ impl Answer<OpenRoute> for Reading {
                     .filter(|_| looked.landed.contains(&sent.id)),
             })
         };
-        if let Some(since) = self.staff.lent(&asking.member)? {
+        if let Some(&since) = self.staff.lent()?.get(asking.member.as_str()) {
             return Ok(self.room.read(|mailroom| {
                 let inbox = mailroom.inbox(asking.member.as_str());
                 let asked = inbox.unread().filter(|sent| sent.reaches_lent(since));
