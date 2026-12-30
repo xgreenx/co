@@ -408,23 +408,29 @@ fn what_the_lead_answers_to_an_action_that_is_over_goes_to_who_asked() {
     assert_eq!(desk.unread(ME), [answer.id]);
 }
 
-/// Break: take the only action that its sender works on for what every ask of theirs is about, and an answer about something
-/// else goes to whoever reviews next.
+/// Breaks: answer the member by name where their words name no action, and it comes into whatever they work on next; or guess
+/// one of several.
 #[test]
-fn an_answer_to_an_ask_that_names_no_action_goes_to_who_asked() {
+fn an_answer_to_an_ask_that_names_no_action_goes_to_the_one_that_its_chat_ran() {
     let desk = desk();
+    let asks = |text| desk.says(ME, "other", words(), text).expect("an ask").id;
+    desk.room.runs(&[(ROW, ME)]);
+    let ask = asks("May the baker go on?");
     desk.room.runs(&[(REVIEW, ME)]);
-    let ask = desk.says(ME, "other", words(), "May T-0009/Other go on?");
-    let ask = ask.expect("an ask").id;
-    desk.room.runs(&[(REVIEW, LEAD)]);
     let answer = desk.resolved(OTHER, re(ask, "me"));
-    assert_eq!(desk.unread(ME), [answer.id]);
-    assert_eq!(desk.unread(LEAD), []);
+    assert_eq!(answer.action, Some(action_of(ROW)));
+    assert_eq!(desk.unread(ME), []);
+
+    desk.room.runs(&[(ROW, ME), (REVIEW, ME)]);
+    let read = desk.unread(ME);
+    let ask = asks("May the miller go on?");
+    let answer = desk.resolved(OTHER, re(ask, "me"));
+    assert_eq!((answer.action, read.len()), (None, 1));
 }
 
-/// Break: leave it at the review, which nobody takes up again after the verdict.
+/// Breaks: leave it at the review, which nobody takes up again after the verdict; or write to its reader by name.
 #[test]
-fn a_reader_reads_the_answer_after_its_verdict() {
+fn the_lead_reads_the_answer_to_a_review_after_its_verdict() {
     let desk = desk();
     let asks = |text: &str| {
         desk.room.runs(&[(REVIEW, ME)]);
@@ -433,8 +439,8 @@ fn a_reader_reads_the_answer_after_its_verdict() {
     };
     let ask = asks("Who calls");
     desk.room.runs(&[]);
-    let answer = desk.resolved(OTHER, re(ask, "me")).id;
-    assert_eq!(desk.unread(ME), [answer]);
+    let answer = desk.resolved(OTHER, re(ask, "me"));
+    assert_eq!(answer.names(), ["lead-1"]);
 
     let ask = asks("Who tests");
     desk.room.runs_beside(&[], &[REVIEW]);
@@ -444,7 +450,7 @@ fn a_reader_reads_the_answer_after_its_verdict() {
         Some(action_of(REVIEW)),
         "somebody reads it next"
     );
-    assert_eq!(desk.unread(ME), [answer]);
+    assert_eq!(desk.unread(ME), []);
 }
 
 /// Break: know the row as an address only for an open ask, and a word about a notice from it is refused.
@@ -459,6 +465,7 @@ fn a_word_about_any_message_from_a_piece_goes_to_that_piece() {
     assert_eq!(word.action, Some(action_of(ROW)));
     assert_eq!(desk.unread(ME), [word.id]);
 
+    desk.room.runs(&[(ROW, ME), (REVIEW, ME)]);
     let ask = desk
         .says(ME, "other", words(), "Which day?")
         .expect("an ask");
@@ -586,8 +593,9 @@ fn a_draft_of_a_design_has_its_mail_while_somebody_writes_it() {
     desk.room.runs(&[]);
     let refused = desk.to(LEAD, DRAFT, words()).expect_err("it is in");
     assert!(refused.contains("nobody reads"), "{refused}");
-    let answer = desk.resolved(OTHER, re(ask, "me")).id;
-    assert_eq!(desk.unread(ME), [answer]);
+    let answer = desk.resolved(OTHER, re(ask, "me"));
+    assert_eq!(answer.names(), ["lead-1"]);
+    assert_eq!(desk.unread(ME), []);
 }
 
 /// Break: let it wait, and nobody reads it before the next push, which its author holds back for the answer.

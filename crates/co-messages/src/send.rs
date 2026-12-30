@@ -693,8 +693,8 @@ impl Sending {
     }
 
     /// Where the answer that `by` gives to `asked` goes, which its sender asked from an action: there, while somebody goes on
-    /// with it, and once it is over to the lead of its task. None where the message names no action, where its review or draft
-    /// has neither a member nor an open seat, and where `by` would read it alone: then to its sender.
+    /// with it, and to the lead of its task once it is over or its review or draft has neither a member nor an open seat. None
+    /// where the message was asked from no action, and where `by` would read it alone: then to its sender.
     pub(crate) fn answers_at(
         &self,
         asked: &Sent,
@@ -708,11 +708,17 @@ impl Sending {
         };
         let Told { standing, lead, .. } = self.staff.told(&action)?;
         let goes_on = |mailroom: &Mailroom| {
-            mailroom.goes_on(&action) && !mailroom.is_run_by(&action, by)
+            mailroom
+                .goes_on(&action)
+                .then(|| !mailroom.is_run_by(&action, by))
         };
+        let lead = || lead.filter(|lead| lead != by);
         Ok(match standing {
-            Standing::Open => self.room.read(goes_on).then(|| action.to_string()),
-            Standing::Over => lead.filter(|lead| lead != by),
+            Standing::Open => match self.room.read(goes_on) {
+                Some(others) => others.then(|| action.to_string()),
+                None => lead(),
+            },
+            Standing::Over => lead(),
             Standing::Unknown => None,
         })
     }

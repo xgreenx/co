@@ -195,7 +195,7 @@ impl Mailroom {
     }
 
     /// The action that `member` asks from: the one its chat runs of the row `about`, else the only one whose row or change
-    /// `text` names. None where the message names none: it may be about anything.
+    /// `text` names, else the only one that it runs: that conversation asked. None where it runs several and names none.
     pub(crate) fn asks_from(
         &self,
         member: &str,
@@ -217,9 +217,12 @@ impl Mailroom {
             Act::Agree(_) | Act::Look(_) | Act::Other { .. } => false,
         };
         let own = self.runners.all().filter(|(_, one)| *one == member);
-        let mut own = own.map(|(action, _)| action).filter(is_named);
-        let only = own.next()?;
-        own.next().is_none().then(|| only.clone())
+        let own: Vec<&Action> = own.map(|(action, _)| action).collect();
+        let named: Vec<&Action> = own.iter().copied().filter(is_named).collect();
+        match (named.as_slice(), own.as_slice()) {
+            ([only], _) | ([], [only]) => Some((*only).clone()),
+            _ => None,
+        }
     }
 
     /// The piece of `member`'s that `sent`, one of the watcher's to them, is about, and where it waits for whoever works on
