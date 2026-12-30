@@ -268,13 +268,8 @@ enum Reads {
     Chat,
 }
 
-/// What a take gave.
-enum Gave {
-    /// The change or its form could not be printed.
-    Nothing,
-    /// The text, with what is written down once a chat holds it.
-    Text(Option<Keeps>),
-}
+/// The text that a take gave, with what is written down once a chat holds it.
+struct Gave(Option<Keeps>);
 
 /// What a take prints for a chat.
 pub(crate) struct Prints {
@@ -375,13 +370,14 @@ impl SeatArgs {
     }
 
     /// Prints what the member of `place` reads of the review that it `taken` has, with the asks `owed` at it: of a pull request
-    /// the first part. What a chat is given is written down by whoever lays it there.
+    /// the first part. What a chat is given is written down by whoever lays it there. None where the change or its form could not
+    /// be printed.
     fn tells(
         (place, store): (&Company<'_>, &Store),
         out: &mut dyn Output,
         (taken, owed): (Taken, &str),
         by: Reads,
-    ) -> Result<Gave, Refusal> {
+    ) -> Result<Option<Gave>, Refusal> {
         let whole = matches!(by, Reads::Member { whole: true });
         let Taken {
             change,
@@ -404,7 +400,7 @@ impl SeatArgs {
         let said = format!("{said}\n{owed}").trim_end().to_owned();
         let ChangeName::PullRequest(pr) = &change else {
             out.print(format_args!("{said}\n"))?;
-            return Ok(Gave::Text(None));
+            return Ok(Some(Gave(None)));
         };
         // The seat is taken: without a text or a form its review is given all the same.
         let printed = Printed::of(place.env());
@@ -424,7 +420,7 @@ impl SeatArgs {
                     "{said}\nThe change and its form are not here: {why}\n`co pr take {pr}` tries again, and `co pr diff {pr}` \
                      prints the change.\n"
                 ))?;
-                return Ok(Gave::Nothing);
+                return Ok(None);
             }
         };
         let folder = forms.text(pr);
@@ -443,7 +439,7 @@ impl SeatArgs {
             out.print(format_args!(
                 "{said}\nThe change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
             ))?;
-            return Ok(Gave::Text(None));
+            return Ok(Some(Gave(None)));
         }
         // A conversation without an earlier look has nothing that a change since its member's verdict could rest on.
         let anew = earlier.kept.is_some() && earlier.look.is_none();
@@ -486,10 +482,7 @@ impl SeatArgs {
         let text = text.ending(&SeatArgs::form(&form, pr)?, printed);
         text.write(&folder).map_err(Refusal::of)?;
         let length = place.build().review_length()?;
-        let mut gave = match given {
-            Some(_) => Gave::Text(None),
-            None => Gave::Nothing,
-        };
+        let mut gave = given.is_some().then_some(Gave(None));
         if let Some((_, look, rests)) = given {
             let look = Look {
                 parts: SeatArgs::marks(pr, &forms, length).map_err(Refusal::of)?,
@@ -497,7 +490,7 @@ impl SeatArgs {
             };
             let keeps = earlier.keeps(look, rests);
             match by {
-                Reads::Chat => gave = Gave::Text(keeps),
+                Reads::Chat => gave = Some(Gave(keeps)),
                 Reads::Member { .. } => {
                     // Without it the next take prints the whole.
                     if let Some(Err(error)) = keeps.map(|keeps| keeps.write()) {
@@ -524,7 +517,7 @@ impl SeatArgs {
         let command = format!("co {kind} take {change}");
         let mut out = Vec::new();
         let gave = SeatArgs::tells((place, store), &mut out, (taken, owed), Reads::Chat)?;
-        let Gave::Text(keeps) = gave else {
+        let Some(Gave(keeps)) = gave else {
             return Ok(Prints {
                 calls: Vec::new(),
                 keeps: None,
