@@ -4,6 +4,7 @@ use co_core::{
     Decision,
     PrLinked,
     Verdict,
+    VerdictAct,
 };
 use co_fixtures::tasks::{
     URL,
@@ -40,30 +41,59 @@ fn told(action: &str, waits: Option<&str>) -> Option<(String, Option<String>)> {
     Some((action.to_owned(), waits.map(str::to_owned)))
 }
 
-/// Breaks: name the first action that the conversation was given; go on naming a row that is done; name what an earlier
-/// conversation of the chat was given; or leave out what the row waits for.
+/// Breaks: name the first action that the conversation was given; go on naming a row that is done or let go; name what an
+/// earlier conversation of the chat was given; leave out what the row waits for; or name a row that waits before one that its
+/// member can go on with.
 #[test]
 fn a_chat_holds_the_last_action_that_is_not_over() -> Outcome {
     let desk = Desk::open()?;
     desk.hire("dev-row", "developer", "claude")?;
-    let plan = |b: &str| {
-        desk.plan(&[("A", "dev-row", "any", "open"), ("B", "dev-row", "any", b)])
+    let plan = |desk: &Desk, a: &str, b: &str| {
+        desk.plan(&[("A", a, "any", "open"), ("B", "dev-row", "any", b)])
     };
-    plan("open")?;
+    plan(&desk, "dev-row", "open")?;
     assert_eq!(desk.chat()?, None);
     desk.co("dev-row").given_to("c-1", [desk.work("A")?])?;
     assert_eq!(desk.chat()?, told("A", None));
     let desk = desk.later();
     desk.co("dev-row").given_to("c-1", [desk.work("B")?])?;
+    assert_eq!(desk.chat()?, told("B", None));
     desk.stand(&["B"], &Next::Approve(Vec::new()))?;
+    assert_eq!(desk.chat()?, told("A", None));
+    plan(&desk, "free (developer)", "open")?;
     assert_eq!(desk.chat()?, told("B", Some("its review")));
-    desk.plan(&[
-        ("A", "dev-row", "any", "open"),
-        ("B", "dev-row", "any", "done"),
-    ])?;
+    plan(&desk, "dev-row", "done")?;
     assert_eq!(desk.chat()?, told("A", None));
     desk.begins("dev-row", "c-2", "2026-12-17T12:00:00+00:00", true)?;
     assert_eq!(desk.chat()?, None);
+    Ok(())
+}
+
+/// Breaks: name the last row of a take that gives several, whose piece goes under its first; or stay with a review whose verdict
+/// is in while its reader has a row to go on with.
+#[test]
+fn a_piece_that_its_member_goes_on_with_is_named_by_its_first_row() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-row", "developer", "claude")?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "open"),
+        ("B", "dev-row", "any", "open"),
+    ])?;
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    desk.write_as("developer", linked)?;
+    desk.co("dev-row")
+        .given_to("c-1", [desk.work("A")?, desk.work("B")?])?;
+    assert_eq!(desk.chat()?, told("A", None));
+    let desk = desk.later();
+    let review = Action::review("developer", pull(URL).into());
+    let name = review.act.short();
+    desk.co("dev-row").given_to("c-1", [review])?;
+    assert_eq!(desk.chat()?, told(&name, None));
+    desk.write_as("dev-row", approve(URL, "developer", &[]))?;
+    assert_eq!(desk.chat()?, told("A", None));
     Ok(())
 }
 
@@ -83,6 +113,12 @@ fn a_review_waits_for_whose_move_its_verdict_makes_it() -> Outcome {
     desk.co("dev-row").given_to("c-1", [review])?;
     assert_eq!(desk.chat()?, told(&name, None));
     let verdict = approve(URL, "developer", &[]);
+    let own_work = Verdict {
+        act: Some(VerdictAct::Work),
+        ..verdict.clone()
+    };
+    desk.write_as("dev-row", own_work)?;
+    assert_eq!(desk.chat()?, told(&name, None), "a word on the work");
     for (decision, waits) in [
         (Decision::Changes, "its author"),
         (Decision::Approve, "its merge"),

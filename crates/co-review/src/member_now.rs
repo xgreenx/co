@@ -258,14 +258,23 @@ impl MemberNow {
     /// What `row` of its own waits for before the member goes on; none where the move is the member's, and for a row that it
     /// does not have.
     pub(crate) fn waits_for(&self, row: &Subtask) -> Option<String> {
+        let own = self.own(row)?;
+        let is_own_move = !own.held && own.waits == Some(WaitsFor::Ready);
+        own.stopped_by().filter(|_| !is_own_move)
+    }
+
+    /// Whether `row` is an unfinished one of its own.
+    pub(crate) fn has(&self, row: &Subtask) -> bool {
+        self.own(row).is_some()
+    }
+
+    fn own(&self, row: &Subtask) -> Option<&OwnRow> {
         let own = self
             .tasks
             .iter()
             .filter(|own| own.task == row.task.as_str());
         let mut rows = own.flat_map(|own| &own.rows);
-        let own = rows.find(|own| own.row.row.id() == row.row)?;
-        let is_own_move = !own.held && own.waits == Some(WaitsFor::Ready);
-        own.stopped_by().filter(|_| !is_own_move)
+        rows.find(|own| own.row.row.id() == row.row)
     }
 
     /// The points of its unfinished rows, those that wait too.

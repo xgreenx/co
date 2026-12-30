@@ -222,9 +222,10 @@ fn no_list_no_members() {
 #[test]
 fn a_member_shows_what_its_chat_holds() {
     let page = Page::open();
-    let shown = |action: &str, waits: Option<&str>| {
+    let shown = |(action, task): (&str, &str), waits: Option<&str>| {
         let chat = InChat {
             action: action.parse().expect("an action"),
+            task: Some(task.parse().expect("a task")),
             waits: waits.map(str::to_owned),
         };
         let now = Now {
@@ -235,8 +236,8 @@ fn a_member_shows_what_its_chat_holds() {
         let crew = page.crews(now).serve(()).expect("an answer");
         crew.members.into_iter().next().expect("dev-1").holds
     };
-    let told = |action: &str, waits| {
-        let held = shown(action, waits)?;
+    let told = |action: &str, task: &str, waits| {
+        let held = shown((action, task), waits)?;
         let text = |line: Line| line.as_str().to_owned();
         Some((
             text(held.action),
@@ -247,7 +248,7 @@ fn a_member_shows_what_its_chat_holds() {
     };
     let own = |text: &str| Some(text.to_owned());
     assert_eq!(
-        told("developer/work/T-0001/Cart", Some("its review")),
+        told("developer/work/T-0001/Cart", "T-0001", Some("its review")),
         Some((
             "Cart".into(),
             "T-0001".into(),
@@ -258,14 +259,15 @@ fn a_member_shows_what_its_chat_holds() {
     page.log("T-0001", 1, "local_dev", linked(OPEN));
     let review = Action::review("developer", pull(OPEN).into());
     assert_eq!(
-        told(&review.to_string(), None),
+        told(&review.to_string(), "T-0001", None),
         Some((review.act.short(), "T-0001".into(), None, None))
     );
-    for hidden in [
-        "developer/work/T-0008/Cart".to_owned(),
-        Action::review("developer", pull(HIDDEN).into()).to_string(),
-        "developer/work/T-0404/Cart".to_owned(),
+    let secret = Action::review("developer", pull(HIDDEN).into()).to_string();
+    for (hidden, task) in [
+        ("developer/work/T-0008/Cart", "T-0008"),
+        (secret.as_str(), "T-0001"),
+        ("developer/work/T-0404/Cart", "T-0404"),
     ] {
-        assert_eq!(told(&hidden, None), None, "{hidden}");
+        assert_eq!(told(hidden, task, None), None, "{hidden}");
     }
 }

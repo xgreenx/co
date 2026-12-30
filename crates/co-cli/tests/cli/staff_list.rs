@@ -52,6 +52,7 @@ fn row(session: &str, name: &str) -> StaffRow {
 fn the_list_says_what_each_chat_holds() -> Result<(), Box<dyn Error>> {
     let chat = InChat {
         action: "developer/work/T-0001/Menu".parse()?,
+        task: Some("T-0001".parse()?),
         waits: Some("its review".to_owned()),
     };
     let chats = BTreeMap::from([("local_a".to_owned(), chat)]);

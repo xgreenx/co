@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 
 use co_core::{
-    At,
     ChangeName,
     Decision,
     NamesChange as _,
@@ -56,48 +55,62 @@ impl Reviewing<'_> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What the conversation that each member of `roster` runs now was given last and is not over, by the member's session,
-    /// with what it waits for.
+    /// with what it waits for. One whose move is the member's goes before any that waits, and a row that the member let go is
+    /// none of its.
     pub fn chats(
         &self,
         roster: &Roster,
     ) -> Result<BTreeMap<String, InChat>, CompanyError> {
         let store = self.store.as_ref();
         let mut endings = Endings::of(store);
-        let mut last: BTreeMap<&str, (At, Action)> = BTreeMap::new();
-        for name in roster.given() {
-            let running = roster.holding(name).into_iter().filter(|one| one.runs);
-            for one in running {
-                let newer = last
-                    .get(one.session)
-                    .is_none_or(|(since, _)| *since <= one.since);
-                if newer && !endings.is_over(name)? {
-                    last.insert(one.session, (one.since, endings.shown(name)?));
+        let mut open: Vec<(&str, Vec<Action>)> = Vec::new();
+        for (session, given) in roster.in_chats() {
+            let mut actions = Vec::new();
+            for action in given {
+                if !endings.is_over(action)? {
+                    actions.push(endings.shown(action)?);
                 }
             }
+            if !actions.is_empty() {
+                open.push((session, actions));
+            }
         }
-        if last.is_empty() {
+        if open.is_empty() {
             return Ok(BTreeMap::new());
         }
         let now = self.each_now(roster)?;
         let tasks = store.tasks()?;
-        let chats = last.into_iter().map(|(session, (_, action))| {
-            let waits = match &action.act {
-                Act::Work(row) => now.get(session).and_then(|now| now.waits_for(row)),
-                Act::Review { change, .. } => {
-                    let task = tasks.task_of(&change.subject());
-                    let review = task.map(|task| Reviewing {
-                        task,
-                        change,
-                        session,
-                        role: &action.role,
-                    });
-                    review
-                        .and_then(|review| review.waits_for())
-                        .map(str::to_owned)
-                }
-                _ => None,
+        let chats = open.into_iter().filter_map(|(session, actions)| {
+            let now = now.get(session);
+            let has = |action: &Action| match &action.act {
+                Act::Work(row) => now.is_some_and(|now| now.has(row)),
+                _ => true,
             };
-            (session.to_owned(), InChat { action, waits })
+            let held = actions.into_iter().filter(has).map(|action| {
+                let task = action.act.task_in(&tasks);
+                let waits = match &action.act {
+                    Act::Work(row) => now.and_then(|now| now.waits_for(row)),
+                    Act::Review { change, .. } => {
+                        let review = task.map(|task| Reviewing {
+                            task,
+                            change,
+                            session: task.member_id(session),
+                            role: &action.role,
+                        });
+                        let waits = review.and_then(|review| review.waits_for());
+                        waits.map(str::to_owned)
+                    }
+                    _ => None,
+                };
+                InChat {
+                    task: task.and_then(|task| task.id.parse().ok()),
+                    action,
+                    waits,
+                }
+            });
+            // The first of equals stands, which was given last.
+            let chat = held.min_by_key(|chat| chat.waits.is_some())?;
+            Some((session.to_owned(), chat))
         });
         Ok(chats.collect())
     }

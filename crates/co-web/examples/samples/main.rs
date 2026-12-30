@@ -932,6 +932,7 @@ impl Company {
         let holds = |member: &str, action: &str, waits: Option<&str>| {
             let chat = InChat {
                 action: action.parse()?,
+                task: Some("T-0001".parse()?),
                 waits: waits.map(str::to_owned),
             };
             Ok::<_, Box<dyn Error>>((format!("local_{member}"), chat))

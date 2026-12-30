@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use co_core::{
     ChangeName,
     NamesChange as _,
+    TaskId,
     daemon::Route,
 };
 use serde::{
@@ -16,7 +17,10 @@ use super::{
     Act,
     Action,
 };
-use crate::task::Task;
+use crate::task::{
+    Listing,
+    Task,
+};
 
 /// `staff.chats`: what the chat of each member holds, by the member's session. Each chat's title reads it, so it names no
 /// caller.
@@ -32,25 +36,27 @@ impl Route for ChatsRoute {
 /// What a chat holds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InChat {
-    /// The action that its conversation was given last, of those that are not over.
+    /// Of the actions that its conversation was given and that are not over, the last one whose move is the member's, else the
+    /// last one.
     pub action: Action,
+    /// The task that it is part of; none for an answer, and where no task holds it.
+    pub task: Option<TaskId>,
     /// What that waits for before its member goes on, such as `its review`; none where the move is the member's.
     pub waits: Option<String>,
 }
 
 impl Act {
-    /// Whether it is done on something of `task`; an answer names no task.
-    pub fn is_of(&self, task: &Task) -> bool {
-        match self {
-            Act::Work(row) | Act::Look(row) | Act::Draft { row, .. } => {
-                row.task.as_str() == task.id
-            }
-            Act::Agree(of) => of.as_str() == task.id,
+    /// The one of `tasks` that it is part of; none for an answer, and where none of them holds it.
+    pub fn task_in<'t>(&self, tasks: &'t Listing) -> Option<&'t Task> {
+        let id = match self {
+            Act::Work(row) | Act::Look(row) | Act::Draft { row, .. } => &row.task,
+            Act::Agree(task) => task,
             Act::Review { change, .. } | Act::Cover(change) => {
-                task.holds(&change.subject())
+                return tasks.task_of(&change.subject());
             }
-            Act::Ask(_) | Act::Other { .. } => false,
-        }
+            Act::Ask(_) | Act::Other { .. } => return None,
+        };
+        tasks.iter().find(|task| task.id == id.as_str())
     }
 
     /// It in the few words that a chat's title has room for: `Menu`, `review of shop#7`.
