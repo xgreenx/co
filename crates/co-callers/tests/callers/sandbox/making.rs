@@ -308,7 +308,7 @@ fn a_build_begins_anew_once_its_folder_nears_the_bound() -> Outcome {
         program.put(package, "a package")?;
         program.put("compiler", Compiler::SERVES.version())?;
         fs::create_dir_all(program.join("target"))?;
-        fs::write(program.join(compiled), vec![1; usize::try_from(holds)?])?;
+        fs::write(program.join(compiled), vec![1_u8; usize::try_from(holds)?])?;
 
         version.made_within(bounds, &System::default())??;
 
