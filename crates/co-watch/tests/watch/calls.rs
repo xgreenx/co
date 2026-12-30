@@ -144,6 +144,7 @@ use co_store::{
         Began,
         Change,
         Holds,
+        Roster,
         SeatOf,
     },
 };
@@ -156,7 +157,9 @@ use co_watch::{
         Calls,
         Design,
         HearRoute,
+        Idle,
         KnowsDesigns,
+        KnowsIdle,
         KnowsSides,
         KnowsSizes,
         LeaveRoute,
@@ -169,6 +172,7 @@ use co_watch::{
     duty::{
         Duty as _,
         Passed,
+        news::Bell,
     },
     event::GitHubEvent,
     headchecks::HeadChecks,
@@ -409,6 +413,8 @@ impl Seats {
             yes: Arc::new(Asks::of(false)),
             drafts,
             sizes: Arc::new(Sizes::default()),
+            idle: Arc::new(Idling::default()),
+            exchange: Bell::hung().0,
             seed: 0,
             looked: Looked::default(),
         };
@@ -597,6 +603,8 @@ impl Seats {
             movers: self.movers.clone(),
             staff: Arc::clone(&self.duty.staff),
             store: Arc::clone(&self.desk.store),
+            idle: Arc::clone(&self.duty.idle),
+            exchange: self.duty.exchange.clone(),
         }
     }
 
@@ -639,7 +647,7 @@ impl Seats {
     }
 
     /// Who has the developer's seat of the request by the logs.
-    fn reader(&self) -> Option<String> {
+    pub(crate) fn reader(&self) -> Option<String> {
         self.reader_of(&["developer"])
     }
 
@@ -736,7 +744,7 @@ impl Seats {
     }
 
     /// How many messages wait for `member` to read them.
-    fn unread(&self, member: &str) -> usize {
+    pub(crate) fn unread(&self, member: &str) -> usize {
         self.desk
             .room
             .read(|mailroom| mailroom.inbox(member).unread().count())
@@ -2770,6 +2778,23 @@ impl Sizes {
             .iter()
             .map(|(member, size)| ((*member).to_owned(), *size));
         Sizes(sizes.collect())
+    }
+}
+
+/// Those who have nothing in hand, whether or not a turn of theirs runs still.
+#[derive(Default)]
+pub(crate) struct Idling(pub(crate) BTreeSet<String>);
+
+impl KnowsIdle for Idling {
+    fn idle(&self, _: &Roster) -> Result<Idle, Refusal> {
+        Ok(Idle {
+            free: self.0.clone(),
+            kept: false,
+        })
+    }
+
+    fn ends(&self, _: &Roster, session: &str) -> Result<bool, Refusal> {
+        Ok(self.0.contains(session))
     }
 }
 

@@ -48,7 +48,11 @@ use co_store::{
     roster::Roster,
 };
 use co_watch::{
-    calls::CallBoard,
+    calls::{
+        CallBoard,
+        Idle,
+        KnowsIdle,
+    },
     conversations::{
         exchange::{
             Chats,
@@ -114,9 +118,18 @@ impl ChatProcesses {
     /// What keeps the chat of `session` as it is now; none where nothing does.
     pub fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         let live = self.live(session)?;
-        if ChatProcesses::work(&live) {
-            return Ok(Some("a turn runs in it".to_owned()));
+        match ChatProcesses::work(&live) {
+            true => Ok(Some("a turn runs in it".to_owned())),
+            false => self.keeps_past_turn(session, &live),
         }
+    }
+
+    /// The same of what outlasts a turn of its processes `live`.
+    fn keeps_past_turn(
+        &self,
+        session: &str,
+        live: &[SessionRecord],
+    ) -> Result<Option<String>, Refusal> {
         if self.hearing.wakes()?.contains(session) {
             return Ok(Some("its member was woken without a window".to_owned()));
         }
@@ -134,7 +147,7 @@ impl ChatProcesses {
         if typed {
             return Ok(Some("a person typed in it a moment ago".to_owned()));
         }
-        let why = match self.behind_of(session, &live)? {
+        let why = match self.behind_of(session, live)? {
             None => "its process does not say what it runs",
             Some(behind) if !behind.is_empty() => "a command runs in its background",
             Some(_) => return Ok(None),
@@ -235,6 +248,77 @@ impl ChatProcesses {
             true => Err(stays(&"another one came up")),
             false => Ok(()),
         }
+    }
+}
+
+/// The chats that a review is opened in, for the members with nothing in hand.
+pub struct IdleChats {
+    /// The company over the daemon's mailroom.
+    pub looks: LiveLooks,
+    /// Their processes.
+    pub processes: ChatProcesses,
+    /// What has the calls look again once one of them rests.
+    pub stirs: Stirs,
+}
+
+impl IdleChats {
+    /// Those of `roster` whose members have nothing in hand, whatever keeps the chats, and with which an exchange can begin.
+    fn unbusy(&self, roster: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        let set = self.looks.settings();
+        let chats = Exchanges::chats(&set, roster).map_err(Refusal::of)?;
+        let mut idle = self
+            .looks
+            .company(&set)
+            .with_nothing_in_hand(roster)
+            .map_err(Refusal::of)?;
+        let have = self.looks.assignments(roster)?;
+        let asked = self.looks.waited_at();
+        idle.retain(|session| {
+            let begun = roster.begun_for(session);
+            let answers = begun.is_some_and(|begun| {
+                matches!(begun.act, Act::Research(_)) && asked.contains(begun)
+            });
+            chats.contains(session)
+                && !answers
+                && !have.reads(session)
+                && have.next(session).is_none()
+                && !roster.lent.contains_key(session)
+        });
+        let mut can = BTreeSet::new();
+        for session in idle {
+            // One whose processes name another conversation, or none, is not exchanged.
+            let runs = self.processes.conversation(&session)?;
+            let running = roster.running.get(&session).map(|one| &one.conversation);
+            if runs.is_some() && runs.as_ref() == running {
+                can.insert(session);
+            }
+        }
+        Ok(can)
+    }
+}
+
+impl KnowsIdle for IdleChats {
+    fn idle(&self, roster: &Roster) -> Result<Idle, Refusal> {
+        let mut idle = Idle::default();
+        for session in self.unbusy(roster)? {
+            if self.processes.keeps(&session)?.is_none() {
+                idle.free.insert(session);
+                continue;
+            }
+            idle.kept = true;
+            for record in self.processes.live(&session)? {
+                self.stirs.awaits(record);
+            }
+        }
+        Ok(idle)
+    }
+
+    fn ends(&self, roster: &Roster, session: &str) -> Result<bool, Refusal> {
+        if !self.unbusy(roster)?.contains(session) {
+            return Ok(false);
+        }
+        let live = self.processes.live(session)?;
+        Ok(self.processes.keeps_past_turn(session, &live)?.is_none())
     }
 }
 

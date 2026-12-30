@@ -266,10 +266,10 @@ struct HasSeat {
 
 impl HasSeat {
     /// The review `action` of the change that has `names`, by the name under which a conversation was given it, and how the chat of
-    /// `member` gets to it: it needs a conversation that knows the review, or for who wrote a part of the change one that knows
-    /// nothing else. One that knows nothing yet does for a review that no stored one knows, but for who wrote a part: only the
-    /// daemon's word tells that theirs was begun for the review. A conversation that began since the seat was taken last is the
-    /// one that the chat came to, or that its member chose.
+    /// `member` gets to it: one that ran its conversation before the seat was taken last goes on in one that knows the review, or
+    /// for who wrote a part of the change in one that knows nothing else, and has the review laid there. An exchange dates the
+    /// conversation anew, also where the chat stays in its own. One that began since is the one that the chat came to, or that its
+    /// member chose.
     fn place<'a>(
         &self,
         roster: &'a Roster,
@@ -289,19 +289,13 @@ impl HasSeat {
         let known = running.map(|running| roster.known_to(member, &running.conversation));
         let all = known.unwrap_or_default();
         let known = all.iter().find(is_it);
-        let knows = match self.wrote {
-            true => roster.begun_for(member).is_some_and(|one| is_it(&one)),
-            false => known.is_some(),
-        };
         let given = roster.given();
         let given = match given.contains(action) {
             true => None,
             false => given.into_iter().find(is_it),
         };
         let kept_by = known.or(given).unwrap_or(action);
-        let is_new = !self.wrote && all.is_empty() && !roster.is_stored(kept_by);
-        let is_before = running.is_some_and(|running| running.since < self.took);
-        let goes = !knows && !is_new && is_before;
+        let goes = running.is_some_and(|running| running.since < self.took);
         (kept_by, goes.then_some(Goes::Itself { apart: self.wrote }))
     }
 }

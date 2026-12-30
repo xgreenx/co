@@ -48,7 +48,8 @@ impl Starting<'_> {
             return Ok(());
         }
         let records = SessionRecords(daemon.home.claude_sessions());
-        let stirs = Stirs::of(records, next.clone()).map_err(|error| {
+        let rings = next.clone();
+        let stirs = Stirs::of(records, move || rings.ring()).map_err(|error| {
             Refusal::new(format!(
                 "co daemon: nothing tells of a chat's rest: {error}"
             ))

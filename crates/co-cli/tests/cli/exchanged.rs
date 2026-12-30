@@ -22,6 +22,7 @@ use co_cli::cmd::{
         Daemon,
         exchanging::{
             ChatProcesses,
+            IdleChats,
             LiveChats,
         },
         fresh::Freshness,
@@ -128,6 +129,8 @@ use co_watch::{
         CallBoard,
         CallNews,
         Followed,
+        Idle,
+        KnowsIdle,
         OpenSeat,
         SeatTakes,
     },
@@ -180,6 +183,19 @@ impl Identify for Runs {
 
     fn conversation(&self, _: &Caller, _: &Roster) -> Option<String> {
         Some(RUNS.to_owned())
+    }
+}
+
+/// Everybody has something in hand.
+struct NobodyIdle;
+
+impl KnowsIdle for NobodyIdle {
+    fn idle(&self, _: &Roster) -> Result<Idle, Refusal> {
+        Ok(Idle::default())
+    }
+
+    fn ends(&self, _: &Roster, _: &str) -> Result<bool, Refusal> {
+        Ok(false)
     }
 }
 
@@ -338,6 +354,8 @@ impl Case {
             movers: Arc::new(FoundLast::of(None)),
             store: Arc::clone(self.folder.shared()),
             staff: Arc::clone(&self.staff),
+            idle: Arc::new(NobodyIdle),
+            exchange: Bell::hung().0,
         })
     }
 
@@ -423,7 +441,7 @@ impl Case {
             StoreHearing::of(&home, Arc::clone(&self.staff), Arc::new(SystemClock));
         let records = SessionRecords(home.claude_sessions());
         LiveChats {
-            stirs: Stirs::of(records, Bell::hung().0).expect("a listener"),
+            stirs: Stirs::of(records, || ()).expect("a listener"),
             looks: self.looks(),
             board: self.board.clone(),
             processes: ChatProcesses {
@@ -821,6 +839,53 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
         assert_eq!(named, [DEV], "{status}");
         let is_kept = chats.keeps(DEV)?.is_some();
         assert_eq!(is_kept, status == "busy", "{status}");
+    }
+    Ok(())
+}
+
+/// Breaks: open a review in the chat of a member with a row in hand, that is not exchanged or that has a review; take one whose turn
+/// runs for one that can go now, or for none that can go as that ends; or pass over who only waits for others.
+#[test]
+fn a_review_opens_in_the_chat_of_who_has_nothing_in_hand() -> Outcome {
+    let plan = |state: &str| {
+        format!(
+            "| row | owner | after | state |\n|---|---|---|---|\n\
+             | **Page. one** | dry-developer (took; was free (developer)) | {state} |\n\
+             | **Menu. three** | dry-developer (took; was free (developer)) | {state} |\n\
+             | **Wire. two** | free (developer) | | open |\n"
+        )
+    };
+    for (name, row, status, goes_now, goes_then) in [
+        ("it rests", "Wire | open", "idle", true, true),
+        ("its turn runs", "Wire | open", "busy", false, true),
+        ("it has a row in hand", "| open", "idle", false, false),
+    ] {
+        let case = Case::open()?;
+        fs::write(
+            case.folder.root().join(&case.task).join("plan.md"),
+            plan(row),
+        )?;
+        case.runs()?;
+        // Its linked request names no row, and counts for one of them.
+        for row in ["Page", "Menu"] {
+            case.folder
+                .append(&case.task, &session(DEV), takes(row), None)?;
+        }
+        case.records(process::id(), (DEV, RUNS), status)?;
+        let chats = case.chats();
+        let idle = IdleChats {
+            looks: chats.looks,
+            processes: chats.processes,
+            stirs: chats.stirs,
+        };
+        let look = || -> Outcome<(bool, bool)> {
+            let roster = case.roster()?;
+            let now = idle.idle(&roster)?.free.contains(DEV);
+            Ok((now, idle.ends(&roster, DEV)?))
+        };
+        assert_eq!(look()?, (goes_now, goes_then), "{name}");
+        case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
+        assert_eq!(look()?, (false, false), "{name}, and it has a review");
     }
     Ok(())
 }

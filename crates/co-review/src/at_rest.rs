@@ -387,6 +387,21 @@ impl Company<'_> {
         Ok(busy.map(|member| member.session.clone()).collect())
     }
 
+    /// The sessions of those of `roster` with no row that they can go on with now, and none that they stay with. A row that waits
+    /// for others is none.
+    pub fn with_nothing_in_hand(
+        &self,
+        roster: &Roster,
+    ) -> Result<BTreeSet<String>, CompanyError> {
+        let board = self.board(roster)?;
+        let moves = self.moves.moves();
+        let idle = roster
+            .members()
+            .iter()
+            .filter(|member| board.in_hand(member, &moves.of(member)).rows.is_empty());
+        Ok(idle.map(|member| member.session.clone()).collect())
+    }
+
     /// What the plans and the requests say that each member of `roster` has in hand, by its session, and what a plan means
     /// for it.
     pub fn in_hand(

@@ -132,6 +132,7 @@ use co_watch::{
         Duty,
         Passed,
         Tell,
+        news::Bell,
     },
     event::GitHubEvent,
     gripes::TopGripes,
@@ -196,6 +197,7 @@ use co_watch::{
 use crate::{
     appapprovals::Site,
     calls::{
+        Idling,
         NoDesigns,
         Other,
         Seats,
@@ -791,6 +793,8 @@ impl Company {
             yes: Arc::new(Asks::of(false)),
             drafts,
             sizes: Arc::new(Sizes::default()),
+            idle: Arc::new(Idling::default()),
+            exchange: Bell::hung().0,
             seed: 0,
             looked: CallsLooked::default(),
         }

@@ -233,6 +233,17 @@ impl Roster {
         holding.collect()
     }
 
+    /// When `conversation` was last given `action` in the chat of `session`; none where it does not know it there.
+    pub fn given_at(
+        &self,
+        (session, conversation): (&str, &str),
+        action: &Action,
+    ) -> Option<At> {
+        let known = self.holdings.known.get(conversation);
+        let known = known.filter(|one| one.holds.session == session)?;
+        Some(known.since.get(action)?.0)
+    }
+
     /// Whether the last that `conversation` was given in the chat of `session` holds `action`, which no other one was given since.
     pub fn was_given_last(
         &self,
