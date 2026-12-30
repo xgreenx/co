@@ -106,6 +106,9 @@ pub enum NotRead {
     /// One of its numbers leads nowhere.
     #[error("the answer names a piece of code that it does not hold")]
     NoItem,
+    /// One of its pieces of code ends where no line can follow.
+    #[error("the answer names a line that no file has")]
+    NoLine,
     /// Git gave no answer about the commit.
     #[error(transparent)]
     Git(#[from] RunError),
@@ -260,6 +263,9 @@ impl Question {
         }
         if !index.is_closed() {
             return Err(NotRead::NoItem);
+        }
+        if index.items.iter().any(|item| item.last == u32::MAX) {
+            return Err(NotRead::NoLine);
         }
         Ok(index.shown())
     }

@@ -367,7 +367,7 @@ fn no_place_of_an_answer_leads_out_of_the_repository() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take a lint that nobody can ask about, or a number that leads nowhere.
+/// Breaks: take a lint that nobody can ask about, a number that leads nowhere, or a last line that has none after it.
 #[test]
 fn a_lint_and_a_number_of_an_answer_are_known() -> Outcome {
     let asked = Asked::new()?;
@@ -389,6 +389,11 @@ fn a_lint_and_a_number_of_an_answer_are_known() -> Outcome {
         ),
         (r#""uses":[0]"#, r#""uses":[1]"#, "a piece of code"),
         (r#""by_trait":[]"#, r#""by_trait":[7]"#, "a piece of code"),
+        (
+            "\"first\":2,\n            \"last\":5",
+            "\"first\":2,\n            \"last\":4294967295",
+            "a line that no file has",
+        ),
     ] {
         let refused = asked.told(old, new)?.unwrap_err();
         assert!(refused.contains(why), "{refused}");
