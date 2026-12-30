@@ -162,6 +162,30 @@ impl Mailroom {
     }
 }
 
+impl Mailroom {
+    /// What is told at `at` of `sent`, which lies at `action` that is over: its sender hears that nobody answered it, or read it.
+    /// It opens to its sender alone, so a lead of the task who hears it in their place reads its words here.
+    fn unread_there(&self, action: &Action, sent: &Sent, at: At) -> WatcherNotice {
+        let (id, from) = (sent.id, called(sent.sender_name()));
+        let what = match self.is_open(id) {
+            true => format!(
+                "nobody answered {id} from {from} there. Is it still needed? Then ask the team lead of its task."
+            ),
+            false => format!(
+                "nobody read {id} from {from} there. Does it still count? Then send it to the team lead of its task."
+            ),
+        };
+        let text = format!("{action} is over, and {what}");
+        let notice = WatcherNotice::to_member(&sent.sender, text, at, Wake::Now);
+        let mut notice = self.of_asked(notice, sent);
+        let is_lead = |to: &String| *to != sent.sender && self.is_led_by(action, to);
+        if notice.to.iter().all(is_lead) {
+            notice.text += &Owed::from(sent).to_string();
+        }
+        notice
+    }
+}
+
 impl WatcherSends {
     /// Ends what waits at each action of `over`, which nobody works on: its sender hears that nobody answered it, or read it. A
     /// lead who hears so in the place of a worker reads its words there.
@@ -186,27 +210,7 @@ impl WatcherSends {
                 let id = sent.id;
                 let is_ask = mailroom.is_open(id);
                 if sent.sender != WATCHER {
-                    let from = called(sent.sender_name());
-                    let what = match is_ask {
-                        true => format!(
-                            "nobody answered {id} from {from} there. Is it still needed? Then ask the team lead of its task."
-                        ),
-                        false => format!(
-                            "nobody read {id} from {from} there. Does it still count? Then send it to the team lead of its task."
-                        ),
-                    };
-                    let text = format!("{action} is over, and {what}");
-                    let notice =
-                        WatcherNotice::to_member(&sent.sender, text, at, Wake::Now);
-                    let mut notice = mailroom.of_asked(notice, sent);
-                    // The message opens to its sender alone, so a lead of the task in their place reads its words here.
-                    let is_lead = |to: &String| {
-                        *to != sent.sender && mailroom.is_led_by(action, to)
-                    };
-                    if notice.to.iter().all(is_lead) {
-                        notice.text += &Owed::from(sent).to_string();
-                    }
-                    told.push(notice);
+                    told.push(mailroom.unread_there(action, sent, at));
                 }
                 ended.push(match is_ask {
                     true => Record::Taken(Taken {
