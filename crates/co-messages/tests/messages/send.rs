@@ -113,10 +113,13 @@ use co_messages::{
         Server,
     },
 };
-use co_store::roster::{
-    Directory,
-    Former,
-    Session,
+use co_store::{
+    roster::{
+        Directory,
+        Former,
+        Session,
+    },
+    settings::SettingsSet,
 };
 use jiff::{
     SignedDuration,
@@ -129,7 +132,6 @@ use serde_json::value::{
 use tempfile::TempDir;
 
 use crate::reads::Me;
-use co_store::settings::SettingsSet;
 
 const ME: &str = "local_me";
 const DEV_A: &str = "local_dev-a";

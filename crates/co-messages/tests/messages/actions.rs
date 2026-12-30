@@ -2,6 +2,7 @@
 //! from.
 
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     sync::Arc,
 };
