@@ -613,19 +613,19 @@ impl Finished {
     }
 
     /// What names its piece of work: its request, else the first of its rows, which it goes under.
-    fn piece(&self) -> Option<Named> {
+    fn named(&self) -> Option<Named> {
         let request = self.own.clone().map(Named::from);
         request.or_else(|| self.rows.first().map(|row| row.row.clone().into()))
     }
 
     /// Whoever goes on with its work.
     fn its_worker(&self) -> To {
-        To::piece(self.member.clone(), self.piece())
+        To::piece(self.member.clone(), self.named())
     }
 
     /// Whoever goes on with its work, or its lead while nobody does: what it hears ends by itself soon.
     fn its_reader(&self) -> To {
-        To::soon(self.member.clone(), self.piece())
+        To::soon(self.member.clone(), self.named())
     }
 
     /// What its author hears once its draft was marked ready for them.
