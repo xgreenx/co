@@ -127,24 +127,26 @@ when = [{ call = 'co pr take' }]
 say = { live = true, line = "No file." }
 "#;
 
-/// What lies in the chat of the member that comes to `action`, which `calls` open: each command with what it printed. The
-/// chat holds it from then on.
-fn lays(case: &Case, action: &str, calls: &[ShownCall]) -> Outcome<Vec<ShownCall>> {
-    let opens = WithRules {
-        opens: Gives(calls.to_vec()),
-        store: Arc::clone(case.folder.shared()),
-        build: Build::at(case.home.path()),
-        home: Home::at(case.home.path()),
-    };
-    let action: Action = action.parse()?;
-    let Opened { calls, lands } = opens.opens(Came {
-        session: DEV,
-        conversation: RUNS,
-        folder: "/work/dev",
-        action: &action,
-    })?;
-    lands(1)?;
-    Ok(calls)
+impl Case {
+    /// What lies in the chat of the member that comes to `action`, which `calls` open: each command with what it printed. The
+    /// chat holds it from then on.
+    fn lays(&self, action: &str, calls: &[ShownCall]) -> Outcome<Vec<ShownCall>> {
+        let opens = WithRules {
+            opens: Gives(calls.to_vec()),
+            store: Arc::clone(self.folder.shared()),
+            build: Build::at(self.home.path()),
+            home: Home::at(self.home.path()),
+        };
+        let action: Action = action.parse()?;
+        let Opened { calls, lands } = opens.opens(Came {
+            session: DEV,
+            conversation: RUNS,
+            folder: "/work/dev",
+            action: &action,
+        })?;
+        lands(1)?;
+        Ok(calls)
+    }
 }
 
 /// A company whose table is [`RULES`], with their files.
@@ -182,22 +184,22 @@ fn a_review_lies_behind_the_rules_that_its_reader_works_by() -> Outcome {
     let code = shown("co pr take 7", "diff --git a/a.rs b/a.rs\n");
 
     let case = with_rules()?;
-    assert_eq!(lays(&case, review, &[])?, []);
+    assert_eq!(case.lays(review, &[])?, []);
     assert_eq!(
-        lays(&case, review, slice::from_ref(&page))?,
+        case.lays(review, slice::from_ref(&page))?,
         [how.clone(), page.clone()]
     );
     assert_eq!(
-        lays(&case, review, slice::from_ref(&code))?,
+        case.lays(review, slice::from_ref(&code))?,
         [rust.clone(), code.clone()]
     );
     assert_eq!(
-        lays(&case, review, slice::from_ref(&code))?,
+        case.lays(review, slice::from_ref(&code))?,
         slice::from_ref(&code)
     );
     let fresh = with_rules()?;
     assert_eq!(
-        lays(&fresh, review, slice::from_ref(&code))?,
+        fresh.lays(review, slice::from_ref(&code))?,
         [rust, how, code]
     );
     Ok(())
@@ -212,10 +214,10 @@ fn a_row_of_rust_begins_with_its_rules() -> Outcome {
                 | **Core. two** | dry-developer | crates/core/src/** | open |\n";
     fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
     let row = |name: &str| format!("developer/work/{}/{name}", case.task);
-    assert_eq!(lays(&case, &row("Page"), &[])?, []);
+    assert_eq!(case.lays(&row("Page"), &[])?, []);
     let rules = [shown("cat ~/rust/SKILL.md", "No unwrap.\n")];
-    assert_eq!(lays(&case, &row("Core"), &[])?, rules);
-    assert_eq!(lays(&case, &row("Core"), &[])?, []);
+    assert_eq!(case.lays(&row("Core"), &[])?, rules);
+    assert_eq!(case.lays(&row("Core"), &[])?, []);
     Ok(())
 }
 
@@ -224,6 +226,6 @@ fn a_row_of_rust_begins_with_its_rules() -> Outcome {
 fn a_review_is_opened_where_the_rules_do_not_read() -> Outcome {
     let case = Case::open()?;
     let code = [shown("co pr take 7", "diff --git a/a.rs b/a.rs\n")];
-    assert_eq!(lays(&case, "developer/review/xgreenx/co#7", &code)?, code);
+    assert_eq!(case.lays("developer/review/xgreenx/co#7", &code)?, code);
     Ok(())
 }
