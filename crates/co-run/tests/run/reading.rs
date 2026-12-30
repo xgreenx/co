@@ -418,7 +418,7 @@ impl Builds {
     }
 }
 
-/// Breaks: build a version that is there; build all anew for the next one, or take away the source of a clippy that a build brought; let the build raise its limit, or write a program or an
+/// Breaks: build a version that is there; lay one into the folder of an older build that lost its `co`; build all anew for the next one, or take away the source of a clippy that a build brought; let the build raise its limit, or write a program or an
 /// answer; leave a clippy without the digest by which its readings lie, or keep one that the version lacks; or leave half a version where a build failed.
 #[test]
 fn a_version_is_built_there_once_from_the_files_of_its_commit() -> Outcome {
@@ -430,6 +430,11 @@ fn a_version_is_built_there_once_from_the_files_of_its_commit() -> Outcome {
     builds.installs(&first)??;
     builds.installs(&first)??;
     assert_eq!(builds.built()?, 1);
+    assert_eq!(fs::read_to_string(program(&first).join("co"))?, "first\n");
+    // Who cleaned files by their age left the folder.
+    fs::remove_file(program(&first).join("co"))?;
+    builds.installs(&first)??;
+    assert_eq!(builds.built()?, 2);
     assert_eq!(fs::read_to_string(program(&first).join("co"))?, "first\n");
     assert!(program(&first).join("co-clippy-1.2.3").exists());
     let digest = fs::read_to_string(program(&first).join("clippy"))?;

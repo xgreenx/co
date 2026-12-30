@@ -1148,9 +1148,10 @@ impl SeatTakes {
         let turn = self.board.turn();
         let change = self.board.listed(change);
         let held = self.board.own(&change, member, |seat| {
-            (seat.alone, seat.text.clone(), seat.act.clone())
+            let told = (seat.text.clone(), seat.act.clone(), seat.group.clone());
+            (seat.alone, told)
         });
-        let Some((alone, text, Some(act))) = held else {
+        let Some((alone, (text, Some(act), group))) = held else {
             return Err(NotLeft::NoSeat(change));
         };
         if alone {
@@ -1161,6 +1162,7 @@ impl SeatTakes {
             at: now,
             action: self.action(member, act).map_err(NotLeft::Unread)?,
             session: member.to_owned(),
+            group,
             why: Why::GivenBack,
         };
         self.writes(released, "released")?;

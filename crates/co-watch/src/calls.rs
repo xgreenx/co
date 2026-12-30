@@ -1949,7 +1949,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 if let Some(has) =
                     has.filter(|has| call.to.as_ref() != Some(&has.session))
                 {
-                    lines.push(has.released(now, Why::Other).into());
+                    lines.extend(has.released(now, Why::Other).map(Change::from));
                 }
                 let Some(to) = &call.to else {
                     continue;
@@ -2034,7 +2034,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 true => Why::Late,
                 false => Why::TakenBack,
             };
-            released.push(has.released(now.into(), why).into());
+            released.extend(has.released(now.into(), why).map(Change::from));
         }
         released
     }

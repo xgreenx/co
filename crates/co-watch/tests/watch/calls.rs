@@ -640,10 +640,15 @@ impl Seats {
 
     /// Who has the developer's seat of the request by the logs.
     fn reader(&self) -> Option<String> {
+        self.reader_of(&["developer"])
+    }
+
+    /// Who has the seat of `roles` by the logs.
+    fn reader_of(&self, roles: &[&str]) -> Option<String> {
         let have = self.duty.staff.assignments(&self.duty.settings.now());
         let have = have.unwrap();
         let of = SeatOf::Change(pull(URL).into());
-        let has = have.seat(&of, &vec!["developer".to_owned()])?;
+        let has = have.seat(&of, &roles.iter().map(|&role| role.to_owned()).collect())?;
         Some(has.session.clone())
     }
 
@@ -2645,6 +2650,24 @@ fn a_pass_ends_no_seat_of_a_request_that_it_did_not_judge() {
         let reads = (stops || silent).then_some(FIRST);
         assert_eq!(seats.reader().as_deref(), reads, "{stops} {silent}");
     }
+}
+
+/// Break: end each seat that a member has of a request with one of them, and the new one ends with the old.
+#[test]
+fn a_seat_whose_roles_changed_stays_with_its_reader() {
+    let mut seats = Seats::of(READY);
+    seats.found(FIRST, "developer", Decision::Changes, vec![found()]);
+    seats.github(Told { sha: NEXT, ..READY });
+    seats.called();
+    assert_eq!(seats.reader().as_deref(), Some(FIRST));
+    let before = seats.duty.settings.now();
+    let mut config = before.config.clone();
+    let roles = ["developer", "security-auditor"];
+    config.routing.always = vec![roles.map(str::to_owned).into()];
+    seats.duty.settings = configured(config, before.limits.clone());
+    seats.turn();
+    assert_eq!(seats.reader(), None);
+    assert_eq!(seats.reader_of(&roles).as_deref(), Some(FIRST));
 }
 
 /// Break: count the ask of one seat for another that its reader could fill too, and one reader holds both.

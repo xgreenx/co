@@ -10,6 +10,10 @@ use std::{
     },
     io,
     ops::Not,
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
     path::{
         Path,
         PathBuf,
@@ -191,6 +195,17 @@ pub struct Ringer {
     clock: Arc<dyn Clock + Send + Sync>,
     notices: Arc<dyn TellsWakes>,
     kept: Mutex<Kept>,
+}
+
+/// Why a tick did not run to its end.
+#[derive(Debug, thiserror::Error)]
+pub enum TickError {
+    /// Its state did not save.
+    #[error(transparent)]
+    State(#[from] StateError),
+    /// The log says where.
+    #[error("the tick panicked")]
+    Panicked,
 }
 
 /// The ringer's state, saved, and what it keeps for this run alone.
@@ -691,8 +706,21 @@ impl Ringer {
     /// rings no live session. A live session that sits idle on what it was rung for is rung a second time, and then the
     /// messages' senders are told; one idle after a turn its plan's limit ended is told to go on once the plan answers.
     /// Both wait [`IDLE_LIMIT`], which the loop's minute tick finds past. It reads the staff once, and the cuts once a
-    /// member it would wake is down, however many members are due.
-    pub fn tick(&self, due: Option<&DueSet>) -> Result<Tick, StateError> {
+    /// member it would wake is down, however many members are due. One that panics leaves the state as it was saved last, so
+    /// the next one claims anew what it had claimed.
+    pub fn tick(&self, due: Option<&DueSet>) -> Result<Tick, TickError> {
+        let ticked = panic::catch_unwind(AssertUnwindSafe(|| self.ticks(due)));
+        match ticked {
+            Ok(tick) => Ok(tick?),
+            Err(_) => {
+                let mut kept = self.kept();
+                kept.state = kept.file.state().clone();
+                Err(TickError::Panicked)
+            }
+        }
+    }
+
+    fn ticks(&self, due: Option<&DueSet>) -> Result<Tick, StateError> {
         self.kept().ticked = Some(self.clock.now());
         self.settle();
         let staff = self.staff.read();
@@ -878,14 +906,22 @@ impl Ringer {
             return Err(error);
         }
         drop(kept);
-        for ask in unheard {
-            self.tell_senders(&ask);
-        }
-        for (member, since) in stopped {
-            self.go_on(&member, since);
-        }
-        for chat in uncalled {
-            self.tell_uncalled(&chat);
+        let tells = || {
+            for ask in unheard {
+                self.tell_senders(&ask);
+            }
+            for (member, since) in stopped {
+                self.go_on(&member, since);
+            }
+            for chat in uncalled {
+                self.tell_uncalled(&chat);
+            }
+        };
+        // The wakes are claimed and saved: they start whatever becomes of a word to others.
+        if panic::catch_unwind(AssertUnwindSafe(tells)).is_err() {
+            tracing::error!(
+                "co_watch::ring: a notice panicked; a later tick tells what is left"
+            );
         }
         Ok(tick)
     }

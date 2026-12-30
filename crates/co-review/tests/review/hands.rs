@@ -1313,6 +1313,7 @@ fn the_daemon_alone_says_what_it_began_and_who_has_a_review() -> Outcome {
         at: assigned.at,
         action: assigned.action.clone(),
         session: assigned.session.clone(),
+        group: assigned.group.clone(),
         why: Why::GivenBack,
     };
     refuses(&case, &Change::from(released).line()?)?;

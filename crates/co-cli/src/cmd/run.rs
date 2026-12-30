@@ -907,16 +907,17 @@ impl<'c, 'e> Queue<'c, 'e> {
             .filter(|_| lane == Lane::Away)
             .and_then(|repo| lanes.sends(repo))
         {
-            let machine = match (folder, provenance::whole_commit()) {
-                (Some(folder), Some(co)) => match self.company.calls()? {
-                    Some(door) => Ok(Machine::through(door, co)),
-                    None => Machine::of(&self.company.home()?.path().join(folder), &co),
-                },
-                (Some(_), None) => Err(Stays::Here(
-                    "this co is built from no commit, so the other machine has no part of it"
-                        .to_owned(),
-                )),
-                (None, _) => Err(Stays::Here(
+            let machine = match folder {
+                Some(folder) => {
+                    match (self.company.calls()?, provenance::whole_commit()) {
+                        (Some(door), Some(co)) => Ok(Machine::through(door, co)),
+                        (_, co) => {
+                            let folder = self.company.home()?.path().join(folder);
+                            Machine::of(&folder, co.as_ref())
+                        }
+                    }
+                }
+                None => Err(Stays::Here(
                     "`machine` of `[leaves]` names no other machine".to_owned(),
                 )),
             };
@@ -1003,7 +1004,7 @@ impl<'c, 'e> Queue<'c, 'e> {
             Refusal::new("`machine` of `[leaves]` names no other machine")
         })?;
         let folder = self.company.home()?.path().join(folder);
-        let machine = Machine::of(&folder, &args.program)
+        let machine = Machine::of(&folder, Some(&args.program))
             .map_err(|why| Refusal::new(format!("co run call: {why}")))?;
         let caller = io::stdin()
             .as_fd()

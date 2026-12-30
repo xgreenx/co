@@ -30,6 +30,10 @@ use co_github::{
 };
 use co_messages::queue::QueueCheck;
 use co_review::{
+    findings::{
+        COMPONENT,
+        FINDING,
+    },
     kept::{
         Kept,
         Look,
@@ -122,13 +126,22 @@ pub struct SeatArgs {
 
 /// The head of the form in what a take says.
 const FORM: &str = "\n## The form of your review\n\n";
-/// The entries that a reviewer writes itself, each as the form takes it.
-const ENTRIES: &str = r#"What you add to the form:
-- `findings`: {"where": "path:line", "text": "…", "severity": "low|medium|high", "trigger": "realistic|crafted", "fix": "small|costly", "rule": "a rule's id, or none"}
-- `components`: {"name": "…", "held": true, "why": "…", "shown": ["path:line"]}, or {"name": "…", "held": false, "finding": 1}
-- `own`, `traces`: one `file:line` or a reason in words in `shown`; `answers`: `held` true, or `finding` with its number"#;
+/// The other entries that a reviewer fills in.
+const ANSWERS: &str = "- `own`, `traces`: one `file:line` or a reason in words in `shown`; `answers`: `held` true, or `finding` with its number";
 /// How many of the next parts are named by their commands.
 const NAMED: usize = 3;
+
+/// What the writer of a review adds to its form, each entry as the form takes it.
+pub(crate) struct ToAdd;
+
+impl fmt::Display for ToAdd {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "What you add to the form:\n- `findings`: {FINDING}\n- `components`: {COMPONENT}"
+        )
+    }
+}
 
 /// One part of what a take says, as it is printed.
 struct Told<'p> {
@@ -313,7 +326,7 @@ impl SeatArgs {
         });
         Ok(format!(
             "{FORM}Your review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
-             {pr}` hands it in.\n{}{ENTRIES}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\nOther code at this head: `git \
+             {pr}` hands it in.\n{}{ToAdd}\n{ANSWERS}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\nOther code at this head: `git \
              show '{}:<path>'`\n",
             form.look_again(),
             line.unwrap_or_default(),

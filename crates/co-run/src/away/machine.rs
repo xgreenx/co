@@ -160,8 +160,15 @@ impl Machine {
             .map_err(|_| Stays::here("the other machine's address is no IP address"))
     }
 
-    /// The machine whose `address`, host key in `known_hosts` and `run-key` lie in `folder`, with its program built from `co`.
-    pub fn of(folder: &Path, co: &Sha) -> Result<Machine, Stays> {
+    /// The machine whose `address`, host key in `known_hosts` and `run-key` lie in `folder`, with its program built from `co`; none is
+    /// there of a `co` that knows no commit.
+    pub fn of(folder: &Path, co: Option<&Sha>) -> Result<Machine, Stays> {
+        let Some(co) = co else {
+            Machine::address(folder)?;
+            return Err(Stays::here(
+                "this co is built from no commit, so the other machine has no part of it",
+            ));
+        };
         let call = Machine::starts(folder, co)?;
         Ok(Machine::by(Reach::Program(call)))
     }

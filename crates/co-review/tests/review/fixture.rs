@@ -926,6 +926,16 @@ impl Desk {
         self.write_as(key, joined)
     }
 
+    /// The daemon gives `key` the review of `pr` in `role`.
+    pub(crate) fn seats(&self, key: &str, role: &str, pr: &PullRequestRef) -> Outcome {
+        self.staff(Change::Assigned(roster::Assigned {
+            at: "2026-12-17T10:00:00+00:00".parse()?,
+            action: Action::review(role, pr.clone().into()),
+            session: format!("local_{key}"),
+            group: vec![role.to_owned()],
+        }))
+    }
+
     /// The chat of `key` runs a new conversation, which the daemon began for the review of `pr` in `role`.
     pub(crate) fn begins_review(
         &self,

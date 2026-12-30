@@ -244,14 +244,15 @@ impl Assignment {
         })
     }
 
-    /// The line that ends it at `at`, because of `why`.
-    pub fn released(&self, at: At, why: Why) -> Released {
-        Released {
+    /// The line that ends the seat at `at`, because of `why`; none for a row.
+    pub fn released(&self, at: At, why: Why) -> Option<Released> {
+        Some(Released {
             at,
             action: self.action.clone(),
             session: self.session.clone(),
+            group: self.group.clone()?,
             why,
-        }
+        })
     }
 }
 

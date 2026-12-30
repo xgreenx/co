@@ -44,7 +44,6 @@ use sha2::{
 use thiserror::Error;
 
 use super::{
-    COMPONENTS,
     Check,
     Entries,
     Entry as _,
@@ -531,7 +530,7 @@ impl RequestForm {
         let review =
             Filled::of(&mut own, (&self.checks, &[]), &self.critical, &self.review);
         if self.review.components.is_empty() {
-            own.empty(".components", COMPONENTS);
+            own.no_component();
         }
         if let Some(Decision::Changes) = self.review.decision() {
             own.wrong(

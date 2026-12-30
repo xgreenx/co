@@ -50,6 +50,8 @@ pub struct Released {
     pub action: Action,
     /// The member's session, or the manager's role.
     pub session: String,
+    /// The roles that fill the seat.
+    pub group: Group,
     /// Why.
     pub why: Why,
 }
@@ -121,8 +123,9 @@ pub(crate) struct Given {
 pub(crate) struct Seats {
     /// The last member of each.
     given: BTreeMap<(SeatOf, Group), Given>,
-    /// The releases of a seat that was assigned under another name: a change has its number before a request shows it.
-    renamed: Vec<(SeatOf, String, At)>,
+    /// The last release of each from each member. The seat may stand here under another name too: a change has its number before a
+    /// request shows it.
+    released: BTreeMap<(SeatOf, Group, String), At>,
 }
 
 impl Seats {
@@ -150,15 +153,26 @@ impl Seats {
     }
 
     pub(crate) fn release(&mut self, released: Released) {
-        let Some(of) = SeatOf::act(&released.action.act) else {
+        let Released {
+            at,
+            action,
+            session,
+            group,
+            why: _,
+        } = released;
+        let Some(of) = SeatOf::act(&action.act) else {
             return;
         };
-        let before = self.given.len();
-        self.given
-            .retain(|(seat, _), given| *seat != of || given.session != released.session);
-        if self.given.len() == before {
-            self.renamed.push((of, released.session, released.at));
+        let seat = (of, group);
+        if self
+            .given
+            .get(&seat)
+            .is_some_and(|given| given.session == session)
+        {
+            self.given.remove(&seat);
         }
+        let (of, group) = seat;
+        self.released.insert((of, group, session), at);
     }
 
     /// Each with its group, once under the name that `shown` gives what it is of.
@@ -173,10 +187,12 @@ impl Seats {
                 ..given.clone()
             };
             let of = SeatOf::act(&given.action.act);
-            for (seat, session, at) in &self.renamed {
-                if of.as_ref() == Some(seat) && *session == given.session {
-                    given.at.retain(|given| given > at);
-                }
+            let from = of
+                .clone()
+                .map(|of| (of, group.clone(), given.session.clone()));
+            if let Some(at) = from.and_then(|from| self.released.get(&from)) {
+                // Who takes it again at the moment of the release has it.
+                given.at.retain(|given| given >= at);
             }
             let key = (of, group.clone());
             let Some(other) = seats.get_mut(&key) else {

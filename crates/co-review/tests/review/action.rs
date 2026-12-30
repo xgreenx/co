@@ -263,6 +263,7 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
             assert_eq!(handed.is_ok(), may, "{key}: {handed:?}");
         }
     }
+    case.desk.seats("dev-two", "developer", &pull(URL))?;
     let now = case.desk.store().reading().now();
     for (at, may) in [(now, true), (now + Duration::from_secs(60), false)] {
         let holds = Change::Holds(Holds {
@@ -383,6 +384,7 @@ fn nobody_speaks_into_the_review_of_another() -> Outcome {
     desk.hire("dev-two", "developer", "claude")?;
     desk.write_as("developer", linked())?;
     let of = |role: &str| Action::review(role, pull(URL).into());
+    desk.seats("dev-two", "developer", &pull(URL))?;
     let mut case = Case::of(desk)?;
     case.runs = Some("c-1");
     for (role, may) in [("developer", true), ("security-auditor", false)] {

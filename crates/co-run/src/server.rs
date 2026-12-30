@@ -212,8 +212,9 @@ impl Server {
     pub fn here() -> Result<Server, ServerError> {
         let home =
             Home::of_env().map_err(ServerError::at(Path::new("the home folder")))?;
+        let program = env::current_exe();
+        let program = program.map_err(ServerError::at(Path::new("this program")))?;
         let own = Path::new("/proc/self/cgroup");
-        let program = env::current_exe().map_err(ServerError::at(own))?;
         // A system without control groups counts nothing there.
         let groups = fs::read_to_string(own)
             .if_there()

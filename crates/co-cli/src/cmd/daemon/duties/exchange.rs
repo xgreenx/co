@@ -66,7 +66,7 @@ impl Starting<'_> {
                     home: daemon.home.clone(),
                 },
                 stirs,
-                ringer: ringer.as_ref().map(OwnRinger::ringer),
+                ringer: ringer.as_ref().map(OwnRinger::live),
             },
             opens: Box::new(WithRules {
                 store: Arc::clone(&daemon.store),

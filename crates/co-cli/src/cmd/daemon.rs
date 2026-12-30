@@ -970,9 +970,6 @@ impl Daemon {
         let handlers = chat.as_ref().map(|chat| chat.handlers(&common.identify));
         let (server, tended) =
             common.server(arriving, missing, handlers.unwrap_or_default())?;
-        if let Some(ringer) = &common.ringer {
-            ringer.begin();
-        }
         let duties = Starting::over(&common)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?).map_err(|e| {
             Refusal::new(format!(
