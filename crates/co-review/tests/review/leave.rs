@@ -335,8 +335,9 @@ fn a_row_goes_without_a_word_where_its_conversation_is_stored() -> Outcome {
         let desk = desk.with_settings(build.path(), "exchange.toml", &set)?;
         desk.hire("lead-1", "team-lead", "claude")?;
         let plan = desk.file("plan.md");
-        let led = "| C. the roof | lead-1 (took; was free (team-lead)) | open | 1 |\n";
+        let led = "| C. the roof | free (team-lead) | open | 1 |\n";
         fs::write(desk.path("plan.md"), format!("{plan}{led}"))?;
+        desk.co("lead-1").take(desk.id(), also("C"))?;
         if is_known {
             desk.begins(key, "c-1", LATER, false)?;
         }
