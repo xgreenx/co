@@ -1936,7 +1936,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 if let Some(has) =
                     has.filter(|has| call.to.as_ref() != Some(&has.session))
                 {
-                    lines.push(has.released(now, Why::Other).into());
+                    lines.extend(has.released(now, Why::Other).map(Change::from));
                 }
                 let Some(to) = &call.to else {
                     continue;
@@ -2021,7 +2021,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 true => Why::Late,
                 false => Why::TakenBack,
             };
-            released.push(has.released(now.into(), why).into());
+            released.extend(has.released(now.into(), why).map(Change::from));
         }
         released
     }
@@ -2118,7 +2118,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let have = self.staff.seats(&set)?;
         let moved = self.moved(&open, &have)?;
         // What the staff log hears of this pass, and the seats that it judged nothing of.
-        let (mut assigned, mut unjudged) = (Vec::new(), BTreeSet::new());
+        let (mut lines, mut unjudged) = (Vec::new(), BTreeSet::new());
         // What the asks say that stay out.
         let mut stand = BTreeSet::new();
         for one in &open {
@@ -2200,7 +2200,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 }
                 seen.push(seated.shows);
                 tells.extend(seated.tells);
-                assigned.extend(seated.assigned.map(Change::from));
+                lines.extend(seated.assigned.map(Change::from));
             }
             if let ([call], [seat]) = (out.as_mut_slice(), seen.as_slice())
                 && changes.is_empty()
@@ -2222,9 +2222,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             );
             calls.insert(url, out);
         }
-        // A release ends each seat that its member has of the change, so it stands before what this pass gives.
-        let mut lines = Self::released(&have, (&open, &calls), &unjudged, now);
-        lines.extend(assigned);
+        lines.extend(Self::released(&have, (&open, &calls), &unjudged, now));
         let writes = |write: &mut Write<'_>| write.add_rows(&lines, "seats");
         if !lines.is_empty() {
             self.store.write(writes)?;

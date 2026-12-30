@@ -177,11 +177,22 @@ impl Case {
         }))
     }
 
+    /// `session` has the review from the seat of a security auditor too.
+    fn assigns_another(&self, session: &str, name: &str) -> Outcome {
+        self.staff(Change::from(Assigned {
+            at: self.now(),
+            action: Action::review("security-auditor", name.parse::<ChangeName>()?),
+            session: session.to_owned(),
+            group: vec!["security-auditor".to_owned()],
+        }))
+    }
+
     fn releases(&self, session: &str, name: &str) -> Outcome {
         self.staff(Change::from(Released {
             at: self.now(),
             action: self.action(name)?,
             session: session.to_owned(),
+            group: vec!["developer".to_owned()],
             why: Why::GivenBack,
         }))
     }
@@ -248,6 +259,18 @@ fn a_seat_is_whose_the_log_gave_it_last_until_it_ends() -> Outcome {
         },
     )?;
     assert_eq!(case.reads()?, None);
+    Ok(())
+}
+
+/// Break: end each seat that a member has of a change with one of them.
+#[test]
+fn who_lets_one_of_two_seats_go_keeps_the_other() -> Outcome {
+    let case = Case::open()?;
+    case.assigns(READER, URL)?;
+    case.assigns_another(READER, URL)?;
+    case.releases(READER, URL)?;
+    let left = case.reader()?.ok_or("a reader")?;
+    assert_eq!(left.group, Some(vec!["security-auditor".to_owned()]));
     Ok(())
 }
 

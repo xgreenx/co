@@ -704,7 +704,7 @@ impl Giver<'_> {
         let staff = self.store.roster().map_err(|error| unread(&error))?;
         let shown = Endings::of(self.store).shown(action);
         let shown = shown.map_err(|error| unread(&error))?;
-        let have = Assignments::of(self.store, (&staff, &BTreeSet::new()));
+        let have = Assignments::seats(self.store, (&staff, &BTreeSet::new()));
         let have = have.map_err(|error| unread(&error))?;
         let member = self.asking.member.as_str();
         let mut own = have.iter().filter(|one| one.session == member);

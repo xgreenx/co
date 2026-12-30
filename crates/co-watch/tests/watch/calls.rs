@@ -2578,7 +2578,7 @@ fn a_pass_ends_no_seat_of_a_request_that_it_did_not_judge() {
     }
 }
 
-/// Break: write the end of the old seat after the take of the new one, and the log has a request whose reader was asked without one.
+/// Break: end each seat that a member has of a request with one of them, and the new one ends with the old.
 #[test]
 fn a_seat_whose_roles_changed_stays_with_its_reader() {
     let mut seats = Seats::of(READY);
