@@ -16,8 +16,13 @@ use co_core::{
 use thiserror::Error;
 
 mod endings;
+mod in_chat;
 
 pub use endings::Endings;
+pub use in_chat::{
+    ChatsRoute,
+    InChat,
+};
 
 use crate::order::Subtask;
 

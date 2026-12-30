@@ -106,7 +106,13 @@ fn desk(served: ForWhom) -> Outcome<Desk> {
 
 impl Desk {
     /// The session of `key` runs `conversation` since `at`.
-    fn begins(&self, key: &str, conversation: &str, at: &str, empty: bool) -> Outcome {
+    pub(crate) fn begins(
+        &self,
+        key: &str,
+        conversation: &str,
+        at: &str,
+        empty: bool,
+    ) -> Outcome {
         self.staff(Change::Began(Began {
             at: at.parse()?,
             session: format!("local_{key}"),

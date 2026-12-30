@@ -1,6 +1,7 @@
 //! `page.members`: what it says of each member, and what it keeps off the page.
 
 use std::{
+    collections::BTreeMap,
     fs,
     sync::Arc,
 };
@@ -18,7 +19,11 @@ use co_core::{
 };
 use co_fixtures::{
     movers::none_carried,
-    tasks::Stopped,
+    tasks::{
+        Stopped,
+        linked,
+        pull,
+    },
 };
 use co_messages::traffic::{
     Moves,
@@ -40,8 +45,15 @@ use co_page::{
     },
 };
 use co_shown::Line;
+use co_store::action::{
+    Action,
+    ChatsRoute,
+    InChat,
+};
 
 use crate::day::{
+    HIDDEN,
+    OPEN,
     Page,
     at,
 };
@@ -95,6 +107,8 @@ pub(crate) struct Now {
     pub(crate) runs: Vec<QueuedRun>,
     pub(crate) checks: Vec<TestedRequest>,
     pub(crate) asks: Vec<OpenAsk>,
+    /// What each chat holds, by the session of its member.
+    pub(crate) chats: BTreeMap<String, InChat>,
 }
 
 impl Page {
@@ -105,6 +119,7 @@ impl Page {
     ) -> Crews<Staff, Told<RunsRoute>, Told<TrafficRoute>> {
         Crews {
             staff: Staff(now.staff),
+            chats: Box::new(Told::<ChatsRoute>(now.chats)),
             screens: Arc::clone(&self.days.screens),
             limits: Arc::new(now.limits),
             kept: Arc::clone(&self.days.staff),
@@ -167,8 +182,8 @@ fn a_member_shows_its_name_role_and_state_since_when_and_no_more() {
     assert_eq!(
         serde_json::to_string(&crew).expect("a text"),
         concat!(
-            r#"{"members":[{"name":"dev-1","role":"developer","state":"working","since":"2026-12-18T09:30:00+00:00","stands":null},"#,
-            r#"{"name":"lead-1","role":"team-lead","state":"down","since":null,"stands":{"is":"unable","why":"down"}}]}"#
+            r#"{"members":[{"name":"dev-1","role":"developer","state":"working","since":"2026-12-18T09:30:00+00:00","stands":null,"holds":null},"#,
+            r#"{"name":"lead-1","role":"team-lead","state":"down","since":null,"stands":{"is":"unable","why":"down"},"holds":null}]}"#
         )
     );
 }
@@ -199,4 +214,58 @@ fn no_list_no_members() {
     fs::remove_file(page.home.path().join("build/page.toml")).expect("the list goes");
 
     assert!(page.crew(vec![row("dev-1", "developer")]).is_err());
+}
+
+/// Each member shows the action of its chat, in a few words, and what that waits for. One on a task or in a repository that
+/// the page never shows is told as none, and so is one that no task holds. Breaks: judge the row's name without its task;
+/// or answer the action's key.
+#[test]
+fn a_member_shows_what_its_chat_holds() {
+    let page = Page::open();
+    let shown = |action: &str, waits: Option<&str>| {
+        let chat = InChat {
+            action: action.parse().expect("an action"),
+            waits: waits.map(str::to_owned),
+        };
+        let now = Now {
+            staff: vec![row("dev-1", "developer")],
+            chats: BTreeMap::from([("local_0c1d".to_owned(), chat)]),
+            ..Now::default()
+        };
+        let crew = page.crews(now).serve(()).expect("an answer");
+        crew.members.into_iter().next().expect("dev-1").holds
+    };
+    let told = |action: &str, waits| {
+        let held = shown(action, waits)?;
+        let text = |line: Line| line.as_str().to_owned();
+        Some((
+            text(held.action),
+            held.task.to_string(),
+            held.row.map(text),
+            held.waits.map(text),
+        ))
+    };
+    let own = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        told("developer/work/T-0001/Cart", Some("its review")),
+        Some((
+            "Cart".into(),
+            "T-0001".into(),
+            own("Cart"),
+            own("its review")
+        ))
+    );
+    page.log("T-0001", 1, "local_dev", linked(OPEN));
+    let review = Action::review("developer", pull(OPEN).into());
+    assert_eq!(
+        told(&review.to_string(), None),
+        Some((review.act.short(), "T-0001".into(), None, None))
+    );
+    for hidden in [
+        "developer/work/T-0008/Cart".to_owned(),
+        Action::review("developer", pull(HIDDEN).into()).to_string(),
+        "developer/work/T-0404/Cart".to_owned(),
+    ] {
+        assert_eq!(told(&hidden, None), None, "{hidden}");
+    }
 }

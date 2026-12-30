@@ -2,7 +2,10 @@
 
 mod stands;
 
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
 
 use co_core::{
     At,
@@ -12,6 +15,7 @@ use co_core::{
     Refusal,
     StaffRoute,
     StaffRow,
+    TaskId,
     daemon::{
         Route,
         Serves,
@@ -33,6 +37,10 @@ use co_shown::{
 use co_store::{
     Judged,
     Movers,
+    action::{
+        Act,
+        ChatsRoute,
+    },
     board::TellsCarried,
     raised::TellsQuestions,
     store::ReadStore,
@@ -55,7 +63,10 @@ use crate::{
         Reasons,
         Told,
     },
-    reader::Reader,
+    reader::{
+        Links as _,
+        Reader,
+    },
     runs::{
         RunsRoute,
         TestRuns,
@@ -92,6 +103,21 @@ pub struct Member {
     pub since: Option<At>,
     /// Why it stands still; none while it works, and for one that is free.
     pub stands: Option<Stands>,
+    /// What its chat holds; none where that is nothing, and where the page never shows it.
+    pub holds: Option<Held>,
+}
+
+/// What the chat of a member holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    /// The action, in a few words.
+    pub action: Line,
+    /// The task it is part of.
+    pub task: TaskId,
+    /// The row that it works on; none for a review and for anything else that is no work on a row.
+    pub row: Option<Line>,
+    /// What it waits for; none where the move is the member's, and where the page never shows it.
+    pub waits: Option<Line>,
 }
 
 /// Tells which members their plan keeps from work.
@@ -104,6 +130,8 @@ pub trait AtLimit: Send + Sync {
 pub struct Crews<S, R, M> {
     /// Where the staff list comes from.
     pub staff: S,
+    /// Where what each chat holds comes from.
+    pub chats: Box<dyn Serves<Route = ChatsRoute, Error = Refusal>>,
     /// Where each ask gets the judge of what it answers.
     pub screens: Arc<dyn Screens>,
     /// Who stands at its plan's limit.
@@ -138,10 +166,17 @@ where
     fn serve(&self, (): ()) -> Result<Crew, Refusal> {
         let screen = self.screens.screen()?;
         let list = self.staff.serve(()).map_err(Refusal::of)?;
+        let holds = self.holds(&screen);
         let mut members: Vec<Member> = list
             .staff
             .iter()
-            .filter_map(|row| Member::of(row, &screen, &*self.limits))
+            .filter_map(|row| {
+                let member = Member::of(row, &screen, &*self.limits)?;
+                Some(Member {
+                    holds: holds.get(&row.session).cloned(),
+                    ..member
+                })
+            })
             .collect();
         let mut rest = members
             .iter_mut()
@@ -201,6 +236,48 @@ where
         Ok(reasons)
     }
 
+    /// What each chat holds, by its member's session, less what the page never shows. Without an answer no member holds
+    /// anything here.
+    fn holds(&self, screen: &PageScreen) -> BTreeMap<String, Held> {
+        let held = self.chats.serve(()).and_then(|chats| {
+            // The staff is free again before the judge reads: only what it judges is taken out here.
+            let of = self.kept.read(|index, _| {
+                let of = chats.into_iter().filter_map(|(session, chat)| {
+                    let task = index.tasks().find(|task| chat.action.act.is_of(task))?;
+                    let of = (task.id.clone(), task.title.clone(), task.repos());
+                    Some((session, chat, of))
+                });
+                of.collect::<Vec<_>>()
+            })?;
+            let held =
+                of.into_iter()
+                    .filter_map(|(session, chat, (id, title, repos))| {
+                        let key = chat.action.to_string();
+                        if screen
+                            .names([key.as_str(), id.as_str(), title.as_str()], &repos)
+                        {
+                            return None;
+                        }
+                        let line = |text: &str| Line::of(text, screen, &repos).ok();
+                        let held = Held {
+                            action: line(&chat.action.act.short())?,
+                            task: id.parse().ok()?,
+                            row: match &chat.action.act {
+                                Act::Work(row) => line(&row.row),
+                                _ => None,
+                            },
+                            waits: chat.waits.as_deref().and_then(line),
+                        };
+                        Some((session, held))
+                    });
+            Ok(held.collect())
+        });
+        held.unwrap_or_else(|error| {
+            tracing::warn!(%error, "page.members: what the chats hold is not told");
+            BTreeMap::new()
+        })
+    }
+
     /// The open asks between members that the page shows.
     fn asks(&self) -> Vec<OpenAsk> {
         match self.messages.serve(Start::Since(self.clock.now().into())) {
@@ -231,6 +308,7 @@ impl Member {
             state: row.state,
             since: row.since,
             stands: Unable::of(row, limits).map(|why| Stands::Unable { why }),
+            holds: None,
         })
     }
 }

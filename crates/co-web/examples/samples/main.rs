@@ -169,6 +169,10 @@ use co_shown::{
     Stored,
 };
 use co_store::{
+    action::{
+        ChatsRoute,
+        InChat,
+    },
     log::LogRow as _,
     roster::{
         Change,
@@ -924,8 +928,20 @@ impl Company {
 
     /// What `page.members` answers of it.
     fn crew(&self, room: &Arc<Room>) -> Outcome<Crew> {
+        let holds = |member: &str, action: &str, waits: Option<&str>| {
+            let chat = InChat {
+                action: action.parse()?,
+                waits: waits.map(str::to_owned),
+            };
+            Ok::<_, Box<dyn Error>>((format!("local_{member}"), chat))
+        };
+        let chats = [
+            holds("dev-1", "developer/work/T-0001/Calendar", None)?,
+            holds("dev-2", "developer/review/acme/site#12", Some("its merge"))?,
+        ];
         let route = Crews {
             staff: Present,
+            chats: Box::new(Told::<ChatsRoute>(chats.into())),
             screens: self.screens(),
             limits: Arc::new(Present),
             kept: self.staff(),

@@ -1,0 +1,77 @@
+//! `staff.chats`: the action that the chat of each member holds, and what that waits for.
+
+use std::collections::BTreeMap;
+
+use co_core::{
+    ChangeName,
+    NamesChange as _,
+    daemon::Route,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use super::{
+    Act,
+    Action,
+};
+use crate::task::Task;
+
+/// `staff.chats`: what the chat of each member holds, by the member's session. Each chat's title reads it, so it names no
+/// caller.
+pub struct ChatsRoute;
+
+impl Route for ChatsRoute {
+    const NAME: &'static str = "staff.chats";
+    type Ask = ();
+    type Answer = BTreeMap<String, InChat>;
+    const WRITES: bool = false;
+}
+
+/// What a chat holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InChat {
+    /// The action that its conversation was given last, of those that are not over.
+    pub action: Action,
+    /// What that waits for before its member goes on, such as `its review`; none where the move is the member's.
+    pub waits: Option<String>,
+}
+
+impl Act {
+    /// Whether it is done on something of `task`; an answer names no task.
+    pub fn is_of(&self, task: &Task) -> bool {
+        match self {
+            Act::Work(row) | Act::Look(row) | Act::Draft { row, .. } => {
+                row.task.as_str() == task.id
+            }
+            Act::Agree(of) => of.as_str() == task.id,
+            Act::Review { change, .. } | Act::Cover(change) => {
+                task.holds(&change.subject())
+            }
+            Act::Ask(_) | Act::Other { .. } => false,
+        }
+    }
+
+    /// It in the few words that a chat's title has room for: `Menu`, `review of shop#7`.
+    pub fn short(&self) -> String {
+        let change = |change: &ChangeName| match change {
+            ChangeName::Number(number) => number.to_string(),
+            ChangeName::PullRequest(pr) => {
+                let name = pr.repo.as_str();
+                let name = name.split_once('/').map_or(name, |(_, name)| name);
+                format!("{name}#{}", pr.number)
+            }
+        };
+        match self {
+            Act::Work(row) => row.row.clone(),
+            Act::Review { change: on, .. } => format!("review of {}", change(on)),
+            Act::Cover(on) => format!("the owner's word on {}", change(on)),
+            Act::Draft { row, .. } => format!("draft of {}", row.row),
+            Act::Agree(task) => format!("plan of {task}"),
+            Act::Look(row) => format!("look at {}", row.row),
+            Act::Ask(about) => format!("answer to {about}"),
+            Act::Other { kind, on } => format!("{kind} {on}"),
+        }
+    }
+}

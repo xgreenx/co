@@ -106,6 +106,7 @@ mod shims;
 mod slack;
 mod small;
 mod staff;
+mod staff_list;
 mod stand_in;
 mod taking;
 mod task;

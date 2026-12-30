@@ -1,0 +1,95 @@
+//! `co staff list --json`: what it prints of each member's chat beside the staff list.
+
+use std::{
+    collections::BTreeMap,
+    error::Error,
+};
+
+use co_core::{
+    Presence,
+    StaffList,
+    StaffRoute,
+    StaffRow,
+    daemon::{
+        Request,
+        Route as _,
+    },
+};
+use co_fixtures::tasks::TaskFolder;
+use co_store::action::{
+    ChatsRoute,
+    InChat,
+};
+use serde_json::value::RawValue;
+
+use crate::{
+    member::Member,
+    ran::short_home,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
+
+/// The member with `session` and `name`.
+fn row(session: &str, name: &str) -> StaffRow {
+    StaffRow {
+        session: session.to_owned(),
+        name: name.to_owned(),
+        role: "developer".to_owned(),
+        hired: "2026-12-01".to_owned(),
+        state: Presence::Idle,
+        since: None,
+        unread: 0,
+        woke: None,
+        limits: Vec::new(),
+        older_settings: false,
+    }
+}
+
+/// Breaks: print the list without what the chats hold; or fail where a daemon does not tell it.
+#[test]
+fn the_list_says_what_each_chat_holds() -> Result<(), Box<dyn Error>> {
+    let chat = InChat {
+        action: "developer/work/T-0001/Menu".parse()?,
+        waits: Some("its review".to_owned()),
+    };
+    let chats = BTreeMap::from([("local_a".to_owned(), chat)]);
+    let of = |session: &str, name: &str, chat: &str| {
+        format!(
+            r#"{{"session": "{session}", "name": "{name}", "role": "developer", "hired": "2026-12-01", "state": "idle", "unread": 0, "woke": null{chat}}}"#
+        )
+    };
+    let held = r#", "action": "Menu", "waits": "its review""#;
+    for (told, first) in [(Some(chats), held), (None, "")] {
+        let (folder, home) = (TaskFolder::open(), short_home());
+        folder.staffed();
+        let stand_in = StandIn {
+            home: home.path(),
+            tasks: folder.root(),
+        };
+        stand_in.serve(move |request: Request<Box<RawValue>>| {
+            match (request.route.as_str(), &told) {
+                (StaffRoute::NAME, _) => Answer::of(&StaffList {
+                    v: StaffList::VERSION,
+                    staff: vec![row("local_a", "dev-1"), row("local_b", "dev-2")],
+                }),
+                (ChatsRoute::NAME, Some(chats)) => Answer::of(chats),
+                (route, _) => Answer::refused(&format!("no route {route}")),
+            }
+        });
+        let ran = Member {
+            home: home.path(),
+            store: folder.root(),
+            session: "local_manager",
+        }
+        .co("c-1", &["staff", "list", "--json"], "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let rows = [of("local_a", "dev-1", first), of("local_b", "dev-2", "")];
+        assert_eq!(
+            ran.out,
+            format!("{{\"v\": 1, \"staff\": [{}]}}\n", rows.join(", "))
+        );
+    }
+    Ok(())
+}

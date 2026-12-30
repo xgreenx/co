@@ -743,10 +743,7 @@ impl Board<'_> {
                     task: task.id.parse().ok()?,
                     row: id.to_owned(),
                 },
-                waits: match own.held {
-                    true => Some("the end of the stop".to_owned()),
-                    false => own.waits.as_ref().map(ToString::to_string),
-                },
+                waits: own.stopped_by(),
                 requests: requests
                     .filter(|pr| !task.settled.contains_key(*pr))
                     .cloned()

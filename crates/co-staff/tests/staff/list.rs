@@ -24,6 +24,7 @@ use co_core::{
     SettingsStamp,
     StaffLimits,
     StaffList,
+    StoreJson,
     Wakes,
 };
 use co_fixtures::{
@@ -180,7 +181,7 @@ fn the_list_gives_each_member_s_state_and_queue() -> Outcome {
         .woken_at("local_rev-1")
         .map(|at| at.to_string())
         .ok_or("rev-1's wake reads as ended")?;
-    let json = list.to_json()?;
+    let json = StoreJson { ascii: false }.write(&list)?;
     let expected = format!(
         concat!(
             r#"{{"v": 1, "staff": ["#,
