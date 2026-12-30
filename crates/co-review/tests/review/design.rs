@@ -251,6 +251,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
         repos: Vec::new(),
         word: None,
         goes_on: false,
+        leaves: None,
         said: TakeSaid::default(),
     };
     desk.write_as("developer", taken)?;
