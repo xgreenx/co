@@ -1,11 +1,8 @@
-//! What a conversation reads of a long output. The settings may show more of one than [`Printed::LEAST`], for the texts that
-//! `co` prints whole: of any other output past that, its beginning stands there and the path of a file that holds all.
+//! What a conversation reads of a long output. The settings may show more of one than [`Printed::LEAST`], for the review that
+//! `co pr take` prints: of any other output past that, its two ends stand there and the path of a file that holds all.
 
 use std::{
-    borrow::Cow,
     collections::BTreeMap,
-    fmt,
-    ops::Range,
     path::{
         Path,
         PathBuf,
@@ -28,42 +25,12 @@ use crate::cmd::hook::{
     },
 };
 
-/// The characters that stay of a part that is cut, as many as Claude Code leaves of an output that it writes to a file.
-const BEGINNING: usize = 2_000;
-/// What stands in the line before a [`Whole`] text, around the number of its characters.
-const LINE: (&str, &str) = ("co prints the next ", " characters whole");
-
-/// A text of `co` that a conversation reads whole however long it is: a line before a long one tells the hook where it ends.
-pub struct Whole(pub String);
-
-impl fmt::Display for Whole {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let long = self.0.chars().count();
-        if long > Printed::LEAST {
-            writeln!(f, "{}{long}{}", LINE.0, LINE.1)?;
-        }
-        f.write_str(&self.0)
-    }
-}
-
-impl Whole {
-    /// Where the first of them stands in `output`, with its line.
-    fn first(output: &str) -> Option<Range<usize>> {
-        let mut start = 0;
-        for line in output.split_inclusive('\n') {
-            let text = start + line.len();
-            let long = line.trim_end().strip_prefix(LINE.0);
-            let long = long.and_then(|line| line.strip_suffix(LINE.1)?.parse().ok());
-            if let Some(long) = long {
-                let mut rest = output[text..].char_indices();
-                let end = rest.nth(long).map_or(output.len(), |(end, _)| text + end);
-                return Some(start..end);
-            }
-            start = text;
-        }
-        None
-    }
-}
+/// The characters that stay at each end of an output that is cut.
+const END: usize = 2_000;
+/// What joins a command to another, or sends its output elsewhere.
+const JOINS: &str = ";|&<>()`\n";
+/// The programs of co that print a review.
+const PROGRAMS: [&str; 2] = ["co", "co-current"];
 
 /// What a command answered. Whoever replaces it gives each field back, also one that a later Claude Code adds: it takes
 /// no answer of another shape.
@@ -101,10 +68,16 @@ impl LongInput {
         names.then(|| folder.join(format!("{id}.txt")))
     }
 
-    /// Whether the command line starts `co`.
-    fn starts_co(&self) -> bool {
-        let mut words = self.tool_input.typed();
-        words.any(|word| word.rsplit('/').next() == Some("co"))
+    /// Whether the command line is one call of `co pr take` and nothing else, so that all it printed is a review.
+    fn takes_a_review(&self) -> bool {
+        let line = self.tool_input.command.as_deref().unwrap_or_default();
+        let line = line.trim();
+        let mut words = line.split_whitespace();
+        let program = words.next().and_then(|word| word.rsplit('/').next());
+        !line.contains(|one| JOINS.contains(one))
+            && program.is_some_and(|program| PROGRAMS.contains(&program))
+            && words.next() == Some("pr")
+            && words.next() == Some("take")
     }
 }
 
@@ -119,7 +92,7 @@ pub(crate) struct Long {
 
 impl Long {
     /// The long output of the command that the hook's input `text` tells of, once its file holds it; none for a short one,
-    /// for one that Claude Code wrote to a file, and where nothing is written.
+    /// for a review, for one that Claude Code wrote to a file, and where nothing is written.
     pub(crate) fn of(text: &str) -> Option<Long> {
         if text.len() <= Printed::LEAST {
             return None;
@@ -132,13 +105,13 @@ impl Long {
         if input.tool_name != "Bash"
             || input.hook_event_name != Event::PostToolUse
             || is_told
+            || input.takes_a_review()
         {
             return None;
         }
         let file = input.file()?;
         let output = &input.tool_response.stdout;
-        let whole = input.starts_co().then(|| Whole::first(output)).flatten();
-        let cut = Long::cut(output, whole, &file)?;
+        let cut = Long::cut(output, &file)?;
         let written = Kept(&file).replace(output.as_bytes());
         written
             .inspect_err(|error| {
@@ -152,35 +125,20 @@ impl Long {
         })
     }
 
-    /// `output` as the conversation reads it, `whole` as it is and the beginning alone of a long part around it; none where
-    /// all around it is short.
-    fn cut(output: &str, whole: Option<Range<usize>>, file: &Path) -> Option<String> {
-        let whole = whole.unwrap_or(output.len()..output.len());
-        let (before, behind) = (&output[..whole.start], &output[whole.end..]);
-        let around = before.chars().count() + behind.chars().count();
-        if around <= Printed::LEAST {
+    /// The two ends of `output` around the path of its `file`; none where it is short.
+    fn cut(output: &str, file: &Path) -> Option<String> {
+        let characters = output.chars().count();
+        if characters <= Printed::LEAST {
             return None;
         }
-        let beginning = |part: &str| -> String {
-            let cut = part.char_indices().nth(BEGINNING);
-            let (stays, more) = match cut {
-                Some((at, _)) => (
-                    &part[..at],
-                    Cow::Owned(format!(
-                        "\n[… {} more characters]\n",
-                        part[at..].chars().count()
-                    )),
-                ),
-                None => (part, Cow::Borrowed("")),
-            };
-            format!("{stays}{more}")
-        };
+        let (begins, _) = output.char_indices().nth(END)?;
+        let (ends, _) = output.char_indices().nth(characters - END)?;
         Some(format!(
-            "{}{}{}\nThis output is too long to stand here. All of it: {}",
-            beginning(before),
-            &output[whole],
-            beginning(behind),
-            file.display()
+            "{}\n[… {} more characters; all of the output: {}]\n{}",
+            &output[..begins],
+            characters - 2 * END,
+            file.display(),
+            &output[ends..]
         ))
     }
 }

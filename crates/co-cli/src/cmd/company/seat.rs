@@ -49,7 +49,6 @@ use crate::{
     Output,
     cmd::{
         doers::FetchesAs as _,
-        hook::long::Whole,
         msg::{
             ANSWER,
             Print,
@@ -166,7 +165,7 @@ impl SeatArgs {
                 forms.path(pr).display()
             );
         }
-        out.print(Whole(Told { pr, part: &part }.to_string()))?;
+        out.print(Told { pr, part: &part })?;
         Reading::prints(&folder, part.number).map_err(Refusal::of)
     }
 }

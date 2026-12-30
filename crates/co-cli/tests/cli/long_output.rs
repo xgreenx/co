@@ -12,7 +12,6 @@ use std::{
     },
 };
 
-use co_cli::cmd::hook::long::Whole;
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -80,23 +79,32 @@ impl Desk {
     }
 }
 
-/// Breaks: cut a short output; leave a long one whole; lose its end, or a field that Claude Code gave with it, by which it
+/// Breaks: cut a short output; leave a long one whole; lose either end of it, or a field that Claude Code gave with it, by which it
 /// takes no answer; or cut what it wrote to a file itself.
 #[test]
-fn a_long_output_leaves_its_beginning_and_a_file() -> Result<(), Box<dyn Error>> {
+fn a_long_output_leaves_its_ends_and_a_file() -> Result<(), Box<dyn Error>> {
     let desk = Desk(tempfile::tempdir()?);
     let more = r#","isImage":false,"newField":true"#;
     let short = "é".repeat(30_000);
     assert!(desk.reads("toolu_1", "ls", (&short, more))?.is_none());
     assert!(!desk.file("toolu_1").exists());
 
-    let long = "é".repeat(30_001);
+    let long = format!(
+        "{}{}{}",
+        "é".repeat(2_000),
+        "-".repeat(26_001),
+        "ü".repeat(2_000)
+    );
     let read = desk.reads("toolu_2", "ls", (&long, more))?;
     let Answered { stdout, others } = read.ok_or("it stays whole")?;
-    assert!(stdout.starts_with(&"é".repeat(2_000)), "{stdout}");
-    assert!(stdout.contains("[… 28001 more characters]"), "{stdout}");
     let file = desk.file("toolu_2");
-    assert!(stdout.ends_with(&format!("{}", file.display())), "{stdout}");
+    let left = format!(
+        "{}\n[… 26001 more characters; all of the output: {}]\n{}",
+        "é".repeat(2_000),
+        file.display(),
+        "ü".repeat(2_000)
+    );
+    assert_eq!(stdout, left);
     assert_eq!(fs::read_to_string(file)?, long);
     let fields = [("isImage", false), ("newField", true)];
     assert_eq!(
@@ -110,39 +118,39 @@ fn a_long_output_leaves_its_beginning_and_a_file() -> Result<(), Box<dyn Error>>
     Ok(())
 }
 
-/// Breaks: cut a text that `co` prints whole; spare another command's output that stands beside it, or one that shows such a
-/// line itself; or take a line inside of the text for the begin of another.
+/// Breaks: cut a review that `co pr take` prints alone; or spare the output of any command that stands beside it, that takes its
+/// text on, or that only names it.
 #[test]
-fn what_co_prints_whole_stays_and_nothing_beside_it() -> Result<(), Box<dyn Error>> {
+fn a_review_stays_whole_where_its_command_stands_alone() -> Result<(), Box<dyn Error>> {
     let desk = Desk(tempfile::tempdir()?);
-    let forged = "co prints the next 99999 characters whole\n";
-    let text = format!("{}\n{forged}the end\n", "a".repeat(40_000));
-    let whole = Whole(text.clone()).to_string();
-    assert!(
-        whole.ends_with(&text) && whole.len() > text.len(),
-        "{whole}"
-    );
-    let take = "cd /work && /opt/co pr take 7";
-    assert!(desk.reads("toolu_1", take, (&whole, ""))?.is_none());
-
-    let beside = format!("{}\n{whole}{}", "b".repeat(9_000), "c".repeat(40_000));
-    let joined = format!("ls; {take}; cat log");
-    let read = desk.reads("toolu_2", &joined, (&beside, ""))?;
-    let stdout = read.ok_or("all of it stays")?.stdout;
-    assert!(stdout.contains(&whole), "{stdout}");
-    let left = |of: char| stdout.chars().filter(|one| *one == of).count();
-    assert!((2_000..2_100).contains(&left('b')), "{stdout}");
-    assert!(stdout.contains("[… 38000 more characters]"), "{stdout}");
-    assert_eq!(fs::read_to_string(desk.file("toolu_2"))?, beside);
-
-    let read = desk.reads("toolu_3", "git diff", (&whole, ""))?;
-    assert!(read.ok_or("a diff stays")?.stdout.len() < 3_000);
+    let review = "a".repeat(120_000);
+    let link = "https://github.com/acme/shop/pull/7";
+    let alone = [
+        format!("co pr take {link}"),
+        format!("$HOME/shop/bin/co pr take {link} --part 2\n"),
+        format!("/opt/bin/co-current pr take {link}"),
+    ];
+    for command in alone {
+        let read = desk.reads("toolu_1", &command, (&review, ""))?;
+        assert!(read.is_none(), "{command}");
+    }
+    let joined = [
+        format!("cd /work && co pr take {link}"),
+        format!("co pr take {link}; cat log"),
+        format!("co pr take {link} | cat - log"),
+        format!("co pr take {link} & cat log"),
+        format!("co pr take {link}\ncat log"),
+        "co pr take $(cat log)".to_owned(),
+        "co pr take `cat log`".to_owned(),
+        format!("co pr take {link} 2>&1"),
+        format!("echo co pr take {link}"),
+        format!("co pr diff {link}"),
+        format!("disco pr take {link}"),
+    ];
+    for command in joined {
+        let read = desk.reads("toolu_2", &command, (&review, ""))?;
+        let read = read.ok_or_else(|| format!("{command}: all of it stays"))?;
+        assert!(read.stdout.len() < 5_000, "{command}");
+    }
     Ok(())
-}
-
-/// Break: say the length of a text that every session shows.
-#[test]
-fn a_short_text_has_no_line_before_it() {
-    let short = "a".repeat(30_000);
-    assert_eq!(Whole(short.clone()).to_string(), short);
 }
