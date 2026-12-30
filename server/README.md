@@ -56,12 +56,12 @@ A server that has `/home/dev/programs/<commit>/co` for the commit that the calli
 | Order | Files | What it does |
 |---|---|---|
 | `co-lints program <co>` | those of that commit of `xgreenx/co` | builds `co` and its clippy, and keeps both in `/home/dev/programs/<co>` |
-| `co-lints make <co> <commit> [words]` | those of the commit | reads the commit with that `co`; more words go to `co callers make`. A commit that was read before ends the run before it takes files |
-| `co-lints give <co> <commit>` | none | prints the answer's bytes and nothing else, straight from `build-run`; exit code 3 where there is none |
+| `co-lints make <co> <commit> [words]` | those of the commit | reads the commit with that `co`; more words go to `co callers make`. A commit that was read before by the same words ends the run before it takes files |
+| `co-lints give <co> <commit> [words]` | none | prints the answer's bytes and nothing else, straight from `build-run`; exit code 3 where there is none |
 
 - **`<co>` and `<commit>`** are whole commits, `<commit>` the one that the caller knows: the server commits the files anew under another name.
 - **One path for all:** the build is at `/home/dev/reading/build` for each branch, and the program at one path for each clippy. So a new branch compiles no package again that the folder it began with holds.
-- **An answer** lies in `/home/dev/answers/<owner>/<name>/<commit>/`, by the `co` and the system that made it. A run sees the answers and the programs, and can write neither. A build that failed, or that another try may complete, leaves none: its log says why.
+- **An answer** lies in `/home/dev/answers/<owner>/<name>/<commit>/`, by the `co`, the system and the words that made it. A run sees the answers and the programs, and can write neither. A build that failed, or that another try may complete, leaves none: its log says why.
 - **Clean both folders** by the age of their files: nothing here removes any.
 
 ## Setting it up
@@ -69,6 +69,7 @@ A server that has `/home/dev/programs/<commit>/co` for the commit that the calli
 - **A user `dev`** without sudo, whom one key opens. Give it a name and an email in git's settings: each run commits its files. `BUILD_SERVER`, the folder that `send.sh` reads, holds that key as `run-key`, the server's `address` and its `known_hosts`, where the server is named `build-server`.
 - **`run.sh`** as `/usr/local/bin/build-run`, with `bubblewrap`, `git`, `rsync` and systemd 253 or later. `dev` needs a systemd manager of its own, which `dbus-user-session` and `loginctl enable-linger dev` bring; without it each run is refused. Ubuntu keeps `bwrap` from working without root until `kernel.apparmor_restrict_unprivileged_userns` is 0.
 - **`/usr/local/bin/build-repositories <owner>/<name> <command>`**, a script of your own: it sets what a repository needs, such as its version of Node, brings its packages, and starts the command. `MADE` names a folder for its notes, which stays as long as the branch's.
+- **To read commits for the lints**, on x86-64 alone: Rust by `rustup`; `typescript` with a link to `node`, as `npm install --prefix ~/.local/share/co-typescript --ignore-scripts typescript@7.1.2 && ln -sfn "$(command -v node)" ~/.local/share/co-typescript/node` lays them; and by `svm install`, as `dev`, each version of solc that a project names. Without one of them a commit that needs it stays unread. `[reads]` in `compiles.toml` names folders of your own machine, which the server does not get: keep a repository whose build reads one in `here`.
 - **From outside** let in port 22 alone: tests start servers there.
 
 ## Who can read and change what
