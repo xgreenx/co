@@ -743,32 +743,48 @@ fn no_caller_above_the_level_is_left_out() -> Outcome {
 /// how many places have no room.
 #[test]
 fn the_direct_callers_take_their_room_before_the_places_further_up() -> Outcome {
-    let far = |nth: usize| namer(&format!("{}_{nth}", "far".repeat(20)), 71, &["near"]);
+    const EACH: usize = 6000;
     let long = |line: usize| format!("step({line});{}\n", "x".repeat(200_000));
     let codes = [
         (lines(100), true),
         ((0..100).map(long).collect::<String>(), false),
     ];
+    let room = Room {
+        callers: Some(WholeSteps::UpTo(1)),
+        ..room(0)
+    };
+    // What the last place leaves of the room differs with the length of a name, and each step has a head.
+    let cases = [1, 3, 6].map(|above| [60, 64, 67, 72].map(|letters| (above, letters)));
     for (code, fits) in codes {
         let at = Shop::of(&code)?;
-        let mut of = reached()?;
-        of.steps[1].callers = (0..9000).map(far).collect();
-        let room = Room {
-            callers: Some(WholeSteps::UpTo(1)),
-            ..room(0)
-        };
-        let told = at.beside("", Some(&Answer::Reaches(of)), room)?;
-        let direct = steps(&told.callers).len();
-        assert_eq!(direct, if fits { 6 } else { 0 });
-        let lines = told.lines.concat();
-        for name in ["- `near` ", "- `by_trait` "] {
-            assert_eq!(lines.contains(name), !fits, "{name}");
+        for (above, letters) in cases.into_iter().flatten() {
+            let case = format!("{above} steps, names of {letters} letters");
+            let far = |nth: usize| {
+                namer(&format!("{}_{nth}", "f".repeat(letters)), 71, &["near"])
+            };
+            let mut of = reached()?;
+            of.steps.truncate(1);
+            of.steps.extend((0..above).map(|_| Upward {
+                callers: (0..EACH).map(far).collect(),
+                types: Vec::new(),
+            }));
+            let told = at.beside("", Some(&Answer::Reaches(of)), room)?;
+            let direct = steps(&told.callers).len();
+            assert_eq!(direct, if fits { 6 } else { 0 }, "{case}");
+            let lines = told.lines.concat();
+            for name in ["- `near` ", "- `by_trait` "] {
+                assert_eq!(lines.contains(name), !fits, "{case}: {name}");
+            }
+            let places = lines.matches("- `ffff").count();
+            assert!(places > 1000 && places < above * EACH, "{case}: {places}");
+            let more = lines.lines().filter_map(|line| {
+                let count = line.strip_prefix("- ")?.strip_suffix(" more")?;
+                count.parse::<usize>().ok()
+            });
+            assert_eq!(more.sum::<usize>(), above * EACH - places, "{case}");
+            let first = told.callers_here;
+            assert!(!first.contains("not even named"), "{case}: {first}");
         }
-        let places = lines.matches("- `farfar").count();
-        assert!(places > 1000 && places < 9000, "{places}");
-        assert!(lines.contains(&format!("- {} more\n", 9000 - places)));
-        let first = told.callers_here;
-        assert!(!first.contains("not even named"), "{first}");
     }
     Ok(())
 }

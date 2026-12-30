@@ -38,11 +38,11 @@ use co_review::{
         CodeAbove,
         CodeLook,
         Kept,
+        List,
         Look,
     },
     reading::{
         ByName,
-        List,
         Printed,
     },
 };
@@ -83,9 +83,10 @@ const OUTLINE: usize = 400;
 const OTHERS: usize = 8;
 
 /// What stands before code of which some is left out.
-const SPARED: &str = "\nCode that stands in this conversation above is only named here, as `still the same as above`. Of what changed \
-                      since, `+` came, `-` went, by its number then, and a line without a sign you had not read. Did you not read it \
-                      yourself, as a subagent, or does this go into a pipe? `--whole` prints all.\n";
+const SPARED: &str = "\nCode that stands in this conversation above is only named here, as `still the same as above`, and of a list \
+                      only what came and went is told. Of code that changed since, `+` came, `-` went, by its number then, and a line \
+                      without a sign you had not read. Did you not read it yourself, as a subagent, or does this go into a pipe? \
+                      `--whole` prints all.\n";
 
 /// `co code <name>…`
 #[derive(Debug, Args)]
@@ -330,8 +331,9 @@ impl Indexed {
                         let head = format!("\nOthers whose names end with `{word}`:\n");
                         lists.push(List {
                             title: format!("Others whose names end with `{word}`"),
+                            head,
                             count: others.len(),
-                            text: head + &others.listed(OTHERS),
+                            lines: others.listed(OTHERS),
                         });
                     }
                     if !items.contains(&item) {
@@ -345,39 +347,29 @@ impl Indexed {
                     );
                     lists.push(List {
                         title: format!("What has a name that ends with `{word}`"),
+                        head,
                         count: all.len(),
-                        text: head + &all.listed(LISTED),
+                        lines: all.listed(LISTED),
                     });
                 }
                 Meant::File(file, holds) => {
-                    let mut text = format!("\n{file} holds {}:\n", holds.len());
-                    for item in holds.iter().take(OUTLINE) {
-                        writeln!(
-                            text,
-                            "{:>6}  `{}`, {}",
-                            item.at.line, item.name, item.what
-                        )
-                        .ok();
-                    }
-                    if holds.len() > OUTLINE {
-                        writeln!(text, "- {} more", holds.len() - OUTLINE).ok();
-                    }
+                    let lines = holds.iter().take(OUTLINE).map(|item| {
+                        format!("{:>6}  `{}`, {}\n", item.at.line, item.name, item.what)
+                    });
                     lists.push(List {
                         title: format!("What {file} holds"),
+                        head: format!("\n{file} holds {}:\n", holds.len()),
                         count: holds.len(),
-                        text,
+                        lines: lines.collect(),
                     });
                 }
                 Meant::Files(files) => {
-                    let mut text =
-                        format!("\n{} files end with `{word}`:\n", files.len());
-                    for file in files.iter().take(LISTED) {
-                        writeln!(text, "- {file}").ok();
-                    }
+                    let lines = files.iter().take(LISTED);
                     lists.push(List {
                         title: format!("Files that end with `{word}`"),
+                        head: format!("\n{} files end with `{word}`:\n", files.len()),
                         count: files.len(),
-                        text,
+                        lines: lines.map(|file| format!("- {file}\n")).collect(),
                     });
                 }
                 Meant::Nothing => told += &self.lacks(word),
@@ -388,7 +380,8 @@ impl Indexed {
             (head, self.index.around(item))
         });
         let items: Vec<(String, Around)> = items.collect();
-        let taken = told.len() + lists.iter().map(|list| list.text.len()).sum::<usize>();
+        let taken =
+            told.len() + lists.iter().map(|list| list.text().len()).sum::<usize>();
         let code = ByName::of(&self.folder, &items, callers, (printed, taken))?;
         let runner = SteadyGit::default();
         let above = match reader {
@@ -435,21 +428,14 @@ struct Told {
 
 /// Items that are named by a line each.
 trait InLines {
-    /// The first `most` of them, and how many more there are.
-    fn listed(&self, most: usize) -> String;
+    /// The first `most` of them.
+    fn listed(&self, most: usize) -> Vec<String>;
 }
 
 impl InLines for Vec<Listed> {
-    fn listed(&self, most: usize) -> String {
-        let mut told: String = self
-            .iter()
-            .take(most)
-            .map(|item| format!("- {item}\n"))
-            .collect();
-        if self.len() > most {
-            writeln!(told, "- {} more", self.len() - most).ok();
-        }
-        told
+    fn listed(&self, most: usize) -> Vec<String> {
+        let first = self.iter().take(most);
+        first.map(|item| format!("- {item}\n")).collect()
     }
 }
 

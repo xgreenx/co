@@ -37,7 +37,11 @@ use crate::kept::{
     CodeAbove,
     CodeLook,
     Known,
-    code::Printing,
+    code::{
+        ItemAt,
+        List,
+        Printing,
+    },
 };
 
 /// The most bytes that one command prints of code: about 30,000 tokens.
@@ -61,23 +65,12 @@ pub struct ToldCode {
     printing: Printing,
 }
 
-/// A list that an answer holds beside the code.
-pub struct List {
-    /// What names it where it stands above already.
-    pub title: String,
-    /// How many it holds.
-    pub count: usize,
-    /// It under its head.
-    pub text: String,
-}
-
 impl ToldCode {
     /// The `lists` that its reader gets with it, those by name alone that stand in what is `above`.
     pub fn lists(&mut self, above: &CodeAbove, lists: Vec<List>) -> String {
-        let told = lists.into_iter().map(|List { title, count, text }| {
-            self.printing.list(Some(above), (&title, count), text)
-        });
-        told.collect()
+        let told = lists.into_iter();
+        told.map(|list| self.printing.list(Some(above), None, list))
+            .collect()
     }
 
     /// Whether something is left out that stands above, or only told as far as it changed.
@@ -87,7 +80,7 @@ impl ToldCode {
 
     /// What its reader has of the code of `by_name`, which is of `repo`, once they read all of the answer `printed`.
     pub fn look(self, (repo, printed): (&Repo, &str), by_name: &ByName<'_>) -> CodeLook {
-        CodeLook::of((repo, printed), &by_name.texts, self.printing.known)
+        CodeLook::of((repo, printed), &by_name.texts, self.printing)
     }
 }
 
@@ -205,6 +198,16 @@ impl<'a> ByName<'a> {
         }
         let mut told: String = Head::unknown(&around.reaches).concat();
         let lists = Group::in_lines_around(around, self.callers);
+        let item_at = own.iter().flat_map(|group| &group.pieces).next();
+        let item_at = item_at.and_then(|piece| {
+            Some(ItemAt {
+                file: &piece.at.file,
+                text: texts.get(&piece.at.file)?,
+                line: usize::try_from(piece.at.line).ok()?,
+            })
+        });
+        // Of an item whose file does not read nothing says which list above is its own.
+        let above = shown.above.filter(|_| item_at.is_some());
         let mut lines = String::new();
         let mut room = left / LINES;
         let mut unnamed = 0;
@@ -213,14 +216,19 @@ impl<'a> ByName<'a> {
                 unnamed += group.pieces.len();
                 continue;
             }
-            let list = group.in_lines(room);
-            let list: String = list.into_iter().map(|line| line.text).collect();
-            let of = (&*group.title, group.pieces.len());
-            let list = shown.printing.list(shown.above, of, list);
+            let list = List {
+                title: group.title.clone(),
+                head: group.head(),
+                count: group.pieces.len(),
+                lines: group.lines(room).map(|line| line.text).collect(),
+            };
+            let is_whole = list.lines.len() == list.count;
+            let list = shown.printing.list(above, item_at, list);
             // Where one of them has no line, none behind it has.
-            room = match group.unnamed(room) {
-                0 => room.saturating_sub(list.len()),
-                _ => 0,
+            room = if is_whole {
+                room.saturating_sub(list.len())
+            } else {
+                0
             };
             lines += &list;
         }
