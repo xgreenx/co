@@ -117,7 +117,7 @@ enum Kind {
     Trace,
     /// The other sides of its bonds.
     Bond,
-    /// The author's answers, by their places in the form from 1.
+    /// The author's answers.
     Answer,
     /// The reviewer's own earlier findings that are open yet.
     Finding,
@@ -303,8 +303,8 @@ impl ReviewForm {
                 }
                 asked
             }),
-            Kind::Answer => edited(&mut review.answers, |at, said: &mut JudgedAnswer| {
-                let asked = numbers.contains(&at);
+            Kind::Answer => edited(&mut review.answers, |_, said: &mut JudgedAnswer| {
+                let asked = numbers.contains(&said.number);
                 if asked {
                     said.held = Some(true);
                     said.finding = None;
@@ -425,12 +425,11 @@ impl ReviewForm {
                 open.flat_map(|one| numbers(one.bond)).collect()
             }
             Kind::Answer => {
-                let answers = (1..).zip(&review.answers);
-                let open = answers.filter(|(_, raw)| {
-                    let said: Option<JudgedAnswer> = raw.says();
-                    said.is_some_and(|one| one.held.is_none() && one.finding.is_none())
-                });
-                open.map(|(at, _)| at).collect()
+                let answers = review.answers.iter();
+                let answers = answers.filter_map(|raw| raw.says::<JudgedAnswer>());
+                let open =
+                    answers.filter(|one| one.held.is_none() && one.finding.is_none());
+                open.map(|one| one.number).collect()
             }
             Kind::Finding => {
                 let prior = review.prior.iter();

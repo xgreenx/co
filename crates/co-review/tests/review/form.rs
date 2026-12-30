@@ -476,8 +476,8 @@ fn a_form_for_a_position_has_a_file_of_its_own() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave the author's answers out of the form, and an approve is refused a second time for them; or hold a `changes`
-/// up for them.
+/// Breaks: leave the author's answers out of the form, and an approve is refused a second time for them; hold a `changes`
+/// up for them; or show no number by which a call names one.
 #[test]
 fn a_form_asks_its_reviewer_to_judge_the_authors_answers() -> Outcome {
     let case = Case::open("held")?;
@@ -499,6 +499,21 @@ fn a_form_asks_its_reviewer_to_judge_the_authors_answers() -> Outcome {
         None,
     );
     let text = fs::read_to_string(&path)?;
+    let numbers: Vec<String> = (1..=ANSWERS.len()).map(|n| n.to_string()).collect();
+    for number in &numbers {
+        assert!(
+            text.contains(&format!(r#"{{"number":{number},"set""#)),
+            "{text}"
+        );
+    }
+    let mut said = form.clone();
+    let answers = format!("answer {}=held", numbers.join(","));
+    said.approves(&Approves {
+        answers: answers.parse()?,
+        sha: Some(case.head.clone()),
+        ..Approves::default()
+    })?;
+    said.filled()?;
     fs::write(&path, text.replace(r#""held":null"#, r#""held":true"#))?;
     let judged = ReviewForm::read(&path)?;
     let filled = judged.filled()?;
