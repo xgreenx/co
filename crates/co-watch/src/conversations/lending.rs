@@ -22,7 +22,10 @@ use co_messages::messages::record::{
     MessageId,
     Wake,
 };
-use co_session::transcript::Transcript;
+use co_session::{
+    transcript::Transcript,
+    turns::By,
+};
 use co_store::{
     action::{
         Act,
@@ -94,6 +97,9 @@ pub(crate) struct Loan {
     end: At,
     /// Whether it is on its way back.
     back: bool,
+    /// When a person typed into the chat meanwhile: the lent conversation alone holds the words.
+    #[serde(default)]
+    typed: Vec<At>,
 }
 
 /// How far a loan came.
@@ -170,15 +176,44 @@ impl Loan {
         Tell::act(session, text, Wake::Now)
     }
 
-    /// What the chat of `session` is told once its own conversation is back: which messages it `read` meanwhile.
-    fn returns(session: &str, read: &[MessageId]) -> Option<Tell> {
-        let read: Vec<String> = read.iter().map(MessageId::to_string).collect();
+    /// When a person typed into the chat since the loan began.
+    fn typed(&self) -> Result<Vec<At>, Refusal> {
+        let turns = Transcript::at(self.file.clone())
+            .turns(self.at.into(), Timestamp::MAX)
+            .map_err(|error| {
+                Refusal::new(format!("{} does not read: {error}", self.file.display()))
+            })?;
+        let typed = turns.into_iter().filter(|turn| turn.by == By::Person);
+        Ok(typed.map(|turn| turn.at.into()).collect())
+    }
+
+    /// What the chat of `session` is told once its own conversation is back: which messages it `read` meanwhile, and that a
+    /// person typed there, whose words lie with the lent conversation at `stored`.
+    fn returns(&self, session: &str, read: &[MessageId], stored: &Path) -> Option<Tell> {
+        let mut parts = Vec::new();
+        if !read.is_empty() {
+            let read: Vec<String> = read.iter().map(MessageId::to_string).collect();
+            parts.push(format!(
+                "It read {}: `co msg show <id>` prints each.",
+                read.join(", ")
+            ));
+        }
+        if !self.typed.is_empty() {
+            let typed: Vec<String> = self.typed.iter().map(At::to_string).collect();
+            parts.push(format!(
+                "A person typed here at {}. The conversation of `{}` holds the words and the answer, in {} while no chat goes on \
+                 in it: read them before you go on.",
+                typed.join(", "),
+                self.keeper,
+                stored.display()
+            ));
+        }
         let text = format!(
-            "While this chat wrote down how far another piece is, it read {}, which this conversation does not know: \
-             `co msg show <id>` prints each.",
-            read.join(", ")
+            "This chat wrote down how far another piece is, in the conversation of that piece. This one does not know what came \
+             meanwhile.\n{}",
+            parts.join("\n")
         );
-        (!read.is_empty()).then(|| Tell::act(session, text, Wake::Now))
+        (!parts.is_empty()).then(|| Tell::act(session, text, Wake::Now))
     }
 }
 
@@ -379,6 +414,7 @@ impl<C: Chats> Exchange<C> {
             actions: due.unsummed.clone(),
             end: due.end,
             back: false,
+            typed: Vec::new(),
         }))
     }
 
@@ -492,7 +528,7 @@ impl<C: Chats> Exchange<C> {
     fn brings_back(
         &self,
         conversations: &Conversations,
-        (session, loan): (&str, &Loan),
+        (session, loan): (&str, &mut Loan),
         (stored, own): (&Path, &Path),
         now: Timestamp,
     ) -> Result<Step, Refusal> {
@@ -502,6 +538,9 @@ impl<C: Chats> Exchange<C> {
                     return Ok(Step::Waits);
                 }
                 self.chats.end(session)?;
+                // Before it goes to the store, where another chat may take it.
+                loan.typed = loan.typed()?;
+                conversations.write_under_way(LOANS, session, loan)?;
                 // Another one that came there under the same action is older.
                 self.step_aside(stored, now)?;
                 self.notes(&loan.conversation, stored, Way::Away)?;
@@ -517,14 +556,14 @@ impl<C: Chats> Exchange<C> {
             self.notes(&loan.conversation, own, Way::Back)?;
             own.move_to(&loan.file)?;
         }
-        // Once: a person's stop from before the line holds the chat no more.
+        // Once: a pass that tells the message again finds the line written.
         if self.store.reading().roster()?.lent.contains_key(session) {
             let lines = [loan.line(session, now.into(), &[])];
             self.store
                 .write(|write| write.add_rows(&lines, "returned"))?;
         }
         let read = self.chats.read_since(session, loan.at)?;
-        let tell = Loan::returns(session, &read);
+        let tell = loan.returns(session, &read, stored);
         if tell.is_none() {
             conversations.end_loan(session)?;
         }

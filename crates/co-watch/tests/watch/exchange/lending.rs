@@ -410,3 +410,41 @@ fn an_older_one_that_came_meanwhile_makes_room_for_the_lent_one() -> Outcome {
     assert!(texts.any(|text| text == "an older one"));
     Ok(())
 }
+
+/// A person types into the chat while the lent conversation lies there, and what tells of it does not go out at first. Breaks:
+/// bring the chat's own conversation back without a word of it; name what no person typed; or forget it once the lent one lies
+/// in the store, or left it.
+#[test]
+fn what_a_person_typed_meanwhile_is_told_with_its_conversation() -> Outcome {
+    for read in [None, Some(MESSAGE)] {
+        let mut case = Case::left()?;
+        let stored = case.stored(WORKER.action)?;
+        assert_eq!(case.pass(LATE)?.len(), 1);
+        case.turn("12:51:10")?;
+        let mut file = OpenOptions::new().append(true).open(case.reads())?;
+        writeln!(
+            file,
+            r#"{{"type":"user","uuid":"h","timestamp":"2026-12-17T12:52:10Z","origin":{{"kind":"human"}},"message":{{"content":"Salt it less."}}}}"#
+        )?;
+        case.set(|state| state.read = read.iter().flat_map(|id| id.parse()).collect());
+        let told = case.told.clone();
+        let tells = case.pass("2026-12-17T12:53:00Z")?;
+        let [tell] = &tells[..] else {
+            return Err(format!("{tells:?}").into());
+        };
+        assert_eq!(tell.address, READER.session);
+        let place = stored.display().to_string();
+        for named in ["12:52:10", WORKER.action, &place] {
+            assert!(tell.text.contains(named), "{named}: {}", tell.text);
+        }
+        assert!(!tell.text.contains("12:51:10"), "{}", tell.text);
+        assert!(!tell.text.contains("Salt"), "{}", tell.text);
+        assert_eq!(tell.text.contains(MESSAGE), read.is_some());
+
+        fs::remove_file(&stored)?;
+        case.told = told;
+        assert_eq!(case.pass("2026-12-17T12:54:00Z")?, tells);
+        assert_eq!(case.pass("2026-12-17T12:55:00Z")?, []);
+    }
+    Ok(())
+}
