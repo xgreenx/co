@@ -261,6 +261,9 @@ pub enum Read {
     PrStates {
         prs: Vec<PullRequestRef>,
     },
+    Activity {
+        prs: Vec<PullRequestRef>,
+    },
     Looks {
         prs: Vec<PullRequestRef>,
     },
@@ -364,6 +367,7 @@ impl Read {
             | Read::MergeStates { prs }
             | Read::Heads { prs }
             | Read::PrStates { prs }
+            | Read::Activity { prs }
             | Read::Looks { prs }
             | Read::Settlements { prs } => prs.iter().map(|pr| &pr.repo).collect(),
             Read::Touched { pr }
@@ -395,6 +399,7 @@ impl Read {
             Read::MergeStates { prs } => Told::whole(&github.merge_states(prs)?),
             Read::Heads { prs } => Told::whole(&github.heads(prs)?),
             Read::PrStates { prs } => Told::whole(&github.pr_states(prs)?),
+            Read::Activity { prs } => Told::whole(&github.activity(prs)?),
             Read::Looks { prs } => Told::whole(&github.looks(prs)?),
             Read::Settlements { prs } => Told::whole(&github.settlements(prs)?),
             Read::ChangedFiles { pr, head } => {
@@ -732,7 +737,11 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     }
 
     fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>> {
-        self.alone_each(prs, |github, prs| github.activity(prs))
+        self.read_each(
+            prs,
+            |github, prs| github.activity(prs),
+            |prs| Read::Activity { prs },
+        )
     }
 
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {

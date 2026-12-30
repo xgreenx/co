@@ -434,6 +434,7 @@ fn each_read_comes_back_whole_and_starts_no_gh() {
     both.same(|github| github.touched(&pr));
     both.same(|github| github.checks(prs));
     both.same(|github| github.merge_states(prs));
+    both.same(|github| github.activity(prs));
     both.same(|github| github.heads(prs));
     both.same(|github| github.pr_states(prs));
     both.same(|github| github.looks(prs));
