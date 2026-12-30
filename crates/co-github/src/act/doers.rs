@@ -97,6 +97,8 @@ pub struct Doers<'a, S, C> {
     pub locks: PathBuf,
     /// How GitHub is asked again whether a pull request merges, or for a run it has just made.
     pub again: AskAgain,
+    /// How long a merge waits for the end of another act on its pull request.
+    pub waits: Duration,
     /// The time.
     pub clock: C,
 }
@@ -304,6 +306,9 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         };
         let lock = match self.lock(&act.page()) {
             Ok(Some(lock)) => lock,
+            Ok(None) if matches!(act, Act::Merge { .. }) => {
+                return self.after_another(act, on.as_ref(), before);
+            }
             Ok(None) => {
                 return not_done(
                     "an earlier press on it is still running, so nothing was started"
@@ -452,6 +457,33 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             .get(pr)?
             .decision;
         Some(Rules { checks, decision })
+    }
+
+    /// What became of the merge `act`, which is `on`, once the act on its page ended that runs now. It starts nothing itself: what
+    /// was judged before that wait may be old, and whoever pressed it judges it anew.
+    fn after_another(&self, act: &Act, on: &dyn OnGitHub, before: &Before) -> Seen {
+        match FileLock::open_within(&self.lock_file(&act.page()), self.waits) {
+            Ok(Some(ended)) => drop(ended),
+            Ok(None) => {
+                return Seen::Unknown {
+                    why: "an earlier press on it is still running".to_owned(),
+                    until: Some(Self::late(self.clock.now().into())),
+                };
+            }
+            Err(e) => {
+                return Seen::NotDone {
+                    why: format!("the end of an earlier press on it is not known: {e}"),
+                };
+            }
+        }
+        match on.stood(self.github, before, None) {
+            Ok(Stood::Waits(None)) => Seen::NotDone {
+                why: "an earlier press on it ended and did not merge it".to_owned(),
+            },
+            Ok(Stood::Waits(Some(why))) => self.held_back(on, before, why),
+            Ok(stood) => self.told(stood, before),
+            Err(e) => self.unread(&e),
+        }
     }
 
     /// How a start of `on` that did nothing ends, for `why`: it waits where what stopped it can pass.

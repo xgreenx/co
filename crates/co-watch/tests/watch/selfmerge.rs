@@ -706,6 +706,29 @@ fn a_merge_nobody_can_tell_of_yet_keeps_the_others_of_its_repository() {
     desk.shows(done(), done());
     desk.passes(1);
     assert_eq!(desk.started(), [URL, SECOND]);
+    assert!(desk.is_on());
+}
+
+/// A member presses the request by hand in the seconds in which the daemon does: its press waits, and finds the request merged,
+/// or that it is still open. Breaks: turn it off for either; or start the open one again at once.
+#[test]
+fn a_press_by_hand_beside_the_daemons_leaves_it_on() {
+    let mut desk = Desk::open();
+    desk.asks("M-900002", SECOND, LATER);
+    desk.shows(done(), done());
+    desk.is_now(URL, PrState::Merged);
+    desk.passes(0);
+    assert_eq!((desk.is_on(), desk.open_merges()), (true, 0));
+    assert_eq!(desk.started(), [URL, SECOND]);
+
+    let mut desk = Desk::open();
+    desk.shows(not_done(), not_done());
+    desk.passes(0);
+    assert_eq!((desk.is_on(), desk.started().len()), (true, 1));
+    desk.shows(done(), done());
+    desk.passes(1);
+    assert_eq!((desk.is_on(), desk.open_merges()), (true, 0));
+    assert_eq!(desk.notices(), []);
 }
 
 /// Breaks: read the switch, the holds or the line only before the judgement; or take the first judgement for the second.
