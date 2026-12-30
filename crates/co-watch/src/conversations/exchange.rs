@@ -236,6 +236,13 @@ impl Conversations {
         Ok(moves)
     }
 
+    /// Forgets the exchange of the chat of `session`.
+    fn end_move(&self, session: &str) -> Result<(), Refusal> {
+        let path = self.move_of(session);
+        fs::remove_file(&path)
+            .map_err(|error| Refusal::new(format!("{} stays: {error}", path.display())))
+    }
+
     fn write_move(&self, session: &str, one: &Move) -> Result<(), Refusal> {
         let path = self.move_of(session);
         let written = || -> io::Result<()> {
@@ -556,19 +563,30 @@ impl<C: Chats> Duty for Exchange<C> {
         let mut moves = conversations.moves()?;
         for (session, at) in &told.started {
             if moves.get(session).is_some_and(|one| one.at == *at) {
-                let path = conversations.move_of(session);
-                fs::remove_file(&path).map_err(|error| {
-                    Refusal::new(format!("{} stays: {error}", path.display()))
-                })?;
+                conversations.end_move(session)?;
                 moves.remove(session);
             }
         }
         told.started.clear();
+        let roster = self.store.reading().roster()?;
+        // A person cleared the chat while something kept it: it runs another conversation now, and nothing was moved yet.
+        let left: Vec<String> = moves
+            .iter()
+            .filter(|(session, one)| {
+                let running = roster.running.get(*session);
+                one.file.exists()
+                    && running.is_some_and(|now| now.conversation != one.conversation)
+            })
+            .map(|(session, _)| session.clone())
+            .collect();
+        for session in left {
+            conversations.end_move(&session)?;
+            moves.remove(&session);
+        }
         // An exchange under way goes to its end, also once nobody's chats are exchanged any more.
         if let Some(set) = Exchanges::of(&self.build).map_err(Refusal::of)?
             && set.members.is_anybody()
         {
-            let roster = self.store.reading().roster()?;
             for next in self.chats.next()? {
                 let member = roster.by_session(&next.session);
                 let served = member

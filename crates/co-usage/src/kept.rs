@@ -84,6 +84,9 @@ struct CursorFile {
     path: PathBuf,
     /// How far.
     cursor: Cursor,
+    /// The inode of the file that was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<u64>,
     /// The bytes of the entries file that hold its entries.
     entries: u64,
 }
@@ -187,6 +190,7 @@ impl Kept {
         let cursor: CursorFile = serde_json::from_slice(&fs::read(file)?)?;
         let mut log = Log::new(cursor.cursor.kind());
         log.cursor = cursor.cursor;
+        log.file = cursor.file;
         let mut text = Vec::new();
         if cursor.entries > 0 {
             File::open(file.with_extension(ENTRIES))?
@@ -247,6 +251,7 @@ impl Kept {
         let cursor = CursorFile {
             path: path.to_owned(),
             cursor: log.cursor.clone(),
+            file: log.file,
             entries: length,
         };
         name.with_extension(CURSOR)

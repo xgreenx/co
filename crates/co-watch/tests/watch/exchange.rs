@@ -18,11 +18,13 @@ use co_core::{
     Build,
     Home,
     Refusal,
+    TEAM_LEAD,
     daemon::StoreId,
 };
 use co_fixtures::{
     tasks::TaskFolder,
     two_chats::{
+        Chat,
         READER,
         WORKER,
         staff_log,
@@ -160,11 +162,16 @@ impl Case {
 
     /// The worker's chat goes on with `action`, and its process runs.
     fn next(&self, action: &str) -> Outcome {
+        self.next_of(&WORKER, action)
+    }
+
+    /// The same of `chat`.
+    fn next_of(&self, chat: &Chat, action: &str) -> Outcome {
         let action: Action = action.parse()?;
         self.set(|state| {
             state.up = true;
             state.next = vec![Next {
-                session: WORKER.session.to_owned(),
+                session: chat.session.to_owned(),
                 action,
             }];
         });
@@ -174,7 +181,7 @@ impl Case {
     /// One pass at `now`. What was told of is no news any more, as in the members' own store.
     fn pass(&mut self, now: &str) -> Outcome<Vec<Tell>> {
         let tells = self.duty.pass(&mut self.told, now.parse()?)?;
-        if tells.iter().any(|tell| tell.address == WORKER.session) {
+        if tells.iter().any(|tell| tell.address != TEAM_LEAD) {
             self.set(|state| state.next.clear());
         }
         Ok(tells)
@@ -287,8 +294,76 @@ fn a_stop_between_two_steps_loses_nothing() -> Outcome {
     case.told = Told::default();
     let tells = case.pass("2026-12-17T12:15:00Z")?;
     assert_eq!(tells[0].address, WORKER.session);
-    assert!(case.file().exists());
+    let begun = found(&case.file())?;
     assert_eq!(found(&stored)?, talk);
+
+    // Behind the last move: the message that starts the chat is not known to be out.
+    case.told = Told::default();
+    assert_eq!(case.pass("2026-12-17T12:16:00Z")?, tells);
+    assert_eq!((found(&case.file())?, found(&stored)?), (begun, talk));
+    assert_eq!(case.pass("2026-12-17T12:17:00Z")?, []);
+    Ok(())
+}
+
+/// Another member takes the row that the worker left. Breaks: begin a new conversation where one is kept, leave a copy of it, or
+/// lose the one that the other member's chat ran.
+#[test]
+fn another_member_goes_on_in_the_conversation_of_the_row() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = found(&case.file())?;
+    case.next(BELL)?;
+    case.pass(NOW)?;
+    let bell = found(&case.file())?;
+
+    let file = READER.transcript(&Home::at(case.home.path()));
+    let review = found(&file)?;
+    case.next_of(&READER, WORKER.action)?;
+    let tells = case.pass("2026-12-17T12:20:00Z")?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert_eq!(tell.address, READER.session);
+    let who = format!("You are {}, ", READER.name);
+    assert!(tell.text.starts_with(&who), "{}", tell.text);
+    assert_eq!(found(&file)?, talk);
+    assert!(!case.stored(WORKER.action)?.exists());
+    assert_eq!(found(&case.stored(READER.action)?)?, review);
+    assert_eq!(found(&case.file())?, bell);
+    let roster = case.folder.store().reading().roster()?;
+    let known = roster.known_to(READER.session, READER.conversation);
+    assert_eq!(known, [WORKER.action.parse()?]);
+    Ok(())
+}
+
+/// Breaks: go on with the exchange of a conversation that the chat runs no more, whose place under the old name nobody reads.
+#[test]
+fn a_chat_that_was_cleared_meanwhile_is_exchanged_as_it_is_now() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = found(&case.file())?;
+    case.next(BELL)?;
+    case.set(|state| state.keeps = Some("a person typed in it a moment ago".to_owned()));
+    assert_eq!(case.pass(NOW)?, []);
+
+    let cleared = "00000000-0000-4000-8000-00000000c1ea";
+    let began = Change::Began(Began {
+        at: "2026-12-17T12:10:30+00:00".parse()?,
+        session: WORKER.session.to_owned(),
+        conversation: cleared.to_owned(),
+        empty: true,
+    });
+    let line = began.line()?;
+    case.folder
+        .store()
+        .write(|write| write.add_lines("staff", &[line], "staff"))?;
+    fs::write(
+        case.file().with_file_name(format!("{cleared}.jsonl")),
+        "new",
+    )?;
+    case.set(|state| state.keeps = None);
+    assert_eq!(case.pass("2026-12-17T12:21:00Z")?.len(), 1);
+    assert_eq!(found(&case.file())?, talk);
+    let roster = case.folder.store().reading().roster()?;
+    assert_eq!(roster.known_to(WORKER.session, cleared), [BELL.parse()?]);
     Ok(())
 }
 

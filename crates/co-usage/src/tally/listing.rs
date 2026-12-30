@@ -81,6 +81,8 @@ pub(crate) struct Found {
     pub kind: Kind,
     /// Its length.
     pub size: u64,
+    /// Its inode.
+    pub file: u64,
     /// When it last changed; none where the system keeps no time.
     pub changed: Option<Timestamp>,
 }
@@ -262,6 +264,7 @@ impl Listing {
                 path,
                 kind,
                 size: meta.len(),
+                file: meta.ino(),
                 changed: meta.changed(),
             }),
             Ok(_) => {}
