@@ -173,6 +173,35 @@ fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
     assert!(!out.contains(&secret), "{out}");
 }
 
+/// Breaks: refuse a rest over a command's file that does not read, or say nothing of it; or read one that a hook never put in its
+/// place.
+#[test]
+fn a_member_whose_commands_do_not_read_rests_all_the_same() {
+    let case = Case::new();
+    let post = case.daemon();
+    let folder = case.home.path().join(format!(".cache/co/long-run/{CHAT}"));
+    for (key, file, told) in [
+        (
+            "dev-ring",
+            "toolu_2",
+            "what the chat of dev-ring runs in its background is not known",
+        ),
+        ("dev-bell", ".tmp2", "- `make count`, since "),
+    ] {
+        case.hire(key, "developer");
+        let _running = Behind::of(&case, key, "make count");
+        case.begins(key);
+        fs::write(folder.join(file), "{").expect("a file cut short");
+        let args = ["staff", "rest", key, "--because", "a test"];
+        let ran = case.co("manager", &args, "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        assert!(ran.out.contains(told), "{}", ran.out);
+        let asked = post.mail(&format!("developer/research/{}/{key}", case.task));
+        assert_eq!(asked.is_empty(), file == "toolu_2", "{asked:?}");
+        fs::remove_file(folder.join(file)).expect("the file");
+    }
+}
+
 /// Break: say nothing of the rows that nobody goes on with while their member rests.
 #[test]
 fn a_rest_names_the_rows_that_wait_with_the_member() {
