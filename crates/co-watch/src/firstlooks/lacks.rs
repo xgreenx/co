@@ -187,14 +187,14 @@ impl LacksTold {
             }
             if !first && !new.is_empty() {
                 let hearers = Hearers::of(&pr, staff, limits)?;
+                if hearers.let_go {
+                    let untold = new.remove(&Reader::Author).unwrap_or_default();
+                    let untold: BTreeSet<Known> =
+                        untold.into_iter().map(|lack| awaits.known(lack)).collect();
+                    now.retain(|known| !untold.contains(known));
+                }
                 for (reader, new) in new {
                     let to = match reader {
-                        Reader::Author if hearers.let_go => {
-                            for lack in new {
-                                now.remove(&awaits.known(lack));
-                            }
-                            continue;
-                        }
                         Reader::Author => hearers.author.as_deref(),
                         Reader::Merger => Some(hearers.lead.as_str()),
                         Reader::Manager => Some(MANAGER),
