@@ -3182,6 +3182,7 @@ fn a_chat_that_is_exchanged_is_not_cleared_at_its_next_piece()
 fn a_member_that_took_its_next_row_begins_an_empty_conversation_and_loses_no_message()
 -> Result<(), Box<dyn Error>> {
     let lab = Lab::installed()?;
+    lab.opens("The tray", "")?;
     let serving = lab.serving_by_home();
     let hook = |input: String, args: &[&str]| {
         let ran = lab.run_fed(&input, args);
