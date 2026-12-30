@@ -82,6 +82,15 @@ fn astray(
         last: at(last),
         calls,
         before,
+        after_right: false,
+    })
+}
+
+/// `astray`, in a conversation that ran as assigned before.
+fn after_right(astray: Option<Astray>) -> Option<Astray> {
+    astray.map(|astray| Astray {
+        after_right: true,
+        ..astray
     })
 }
 
@@ -97,7 +106,7 @@ fn a_chat_that_a_refusal_moved_is_astray_since_its_next_call() {
     ];
     assert_eq!(
         of(&lines),
-        astray([OTHER, "medium"], [2, 5], 2, Before::Refusal)
+        after_right(astray([OTHER, "medium"], [2, 5], 2, Before::Refusal))
     );
 }
 
@@ -109,7 +118,10 @@ fn a_chat_that_started_anew_on_another_model_names_the_start() {
         answer("b", OTHER, "medium", 2),
     ];
     let before = Before::Start("resume".to_owned());
-    assert_eq!(of(&lines), astray([OTHER, "medium"], [2, 2], 1, before));
+    assert_eq!(
+        of(&lines),
+        after_right(astray([OTHER, "medium"], [2, 2], 1, before))
+    );
 }
 
 #[test]
@@ -132,7 +144,7 @@ fn another_effort_alone_is_astray() {
     ];
     assert_eq!(
         of(&lines),
-        astray([RIGHT, "high"], [2, 2], 1, Before::Nothing)
+        after_right(astray([RIGHT, "high"], [2, 2], 1, Before::Nothing))
     );
 }
 

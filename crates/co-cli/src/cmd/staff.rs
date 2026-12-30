@@ -164,7 +164,10 @@ use crate::{
     Company,
     Context,
     cmd::{
-        daemon::hearing::StoreHearing,
+        daemon::{
+            hearing::StoreHearing,
+            staffed::ByRole,
+        },
         env_file::{
             EnvFile,
             StartLine,
@@ -386,8 +389,8 @@ impl WithChats {
 }
 
 impl Company<'_> {
-    /// The caller's session with what its chat is to run on; none for a caller outside a session, or one that `list` does not hold. A conversation
-    /// without a call yet strays from nothing.
+    /// The caller's session with what its chat is to run on; none for a caller outside a session, one that `list` does not
+    /// hold, and one that [`ByRole::assigned`] gives nothing. A conversation without a call yet strays from nothing.
     fn runs_on(&self, list: &StaffList) -> Result<Option<(String, RunsOn)>, Unknown> {
         let Ok(Session { id: session, .. }) = self.session() else {
             return Ok(None);
@@ -395,12 +398,13 @@ impl Company<'_> {
         let Some(member) = list.staff.iter().find(|row| row.session == *session) else {
             return Ok(None);
         };
-        let settings = self.build().role_settings()?;
-        let Some(settings) = settings.get(&member.role) else {
+        let store = self.reader()?;
+        let roster = store.roster().map_err(Refusal::from)?;
+        let roles = ByRole::of(self.build())?;
+        let Some(assigned) = roles.assigned(&roster, session, &member.role) else {
             return Ok(None);
         };
-        let assigned = Assigned::of(settings);
-        let transcript = match self.conversation(self.reader()?)? {
+        let transcript = match self.conversation(store)? {
             Some(conversation) => {
                 let id: SessionId = conversation.parse()?;
                 let projects = self.home()?.claude_projects();

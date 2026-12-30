@@ -159,9 +159,12 @@ impl Strayed {
         let Some(astray) = transcript.astray(assigned, from)? else {
             return Ok(kept);
         };
-        let (since, before) = kept.map_or((astray.since, astray.before), |kept| {
-            (kept.since, kept.before)
-        });
+        // Only a conversation that never ran right goes on with what strayed before it.
+        let (since, before) = kept
+            .filter(|_| !astray.after_right)
+            .map_or((astray.since, astray.before), |kept| {
+                (kept.since, kept.before)
+            });
         Ok(Some(Strayed {
             on,
             since,
