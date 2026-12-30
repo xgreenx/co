@@ -91,6 +91,7 @@ use co_store::{
         Merger,
         Merges,
         Moves,
+        Of,
         Step,
         Task,
         TaskFile,
@@ -532,6 +533,9 @@ pub struct Next {
     /// Who has a message of its own and says no more to it, of the last while.
     #[serde(default)]
     pub taken: Vec<TakenBy>,
+    /// The open rows that it took and for which no request shows yet that they were begun.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own: Vec<Subtask>,
     /// The rows that others took in the last while on the tasks it leads, or manages where nobody leads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<RowTaken>,
@@ -885,6 +889,7 @@ impl Next {
             .collect();
         let questions = (reads.questions)(ids)?;
         for task in &open {
+            next.own.extend(around.own(task, member)?);
             let rows = around.rows(task, member)?;
             let moves = Moves {
                 gone,
@@ -1022,6 +1027,7 @@ impl fmt::Display for Next {
             && self.questions.is_empty()
             && self.conflicts.is_empty()
             && self.held.is_empty();
+        let none = none && self.own.is_empty();
         let read =
             self.unread.is_empty() && !self.conflicts_unread && self.behind.is_none();
         if none && self.red.is_empty() && read {
@@ -1044,6 +1050,12 @@ impl fmt::Display for Next {
         }
         for ask in &self.asks {
             writeln!(f, "{}", Unanswered(ask))?;
+        }
+        for Subtask { task, row } in &self.own {
+            writeln!(
+                f,
+                "yours: {task}/{row}: `co take {task} {row}` goes on with it"
+            )?;
         }
         for task in &self.learned {
             writeln!(
@@ -1116,6 +1128,28 @@ struct Around<'s> {
 }
 
 impl Around<'_> {
+    /// The open rows of `task` that `member` took and that no request is for.
+    fn own(&self, task: &Task, member: &str) -> Result<Vec<Subtask>, StoreError> {
+        let (Some(member), Ok(id)) =
+            (self.roster.by_session(member), task.id.parse::<TaskId>())
+        else {
+            return Ok(Vec::new());
+        };
+        if task.row_takes.values().all(|take| take.name != member.name) {
+            return Ok(Vec::new());
+        }
+        let rows = self.store.plan(&task.id)?.open_rows();
+        let own = rows.iter().filter(|row| {
+            task.is_taken_by(row, &member.name)
+                && task.requests_of(row.id(), Of::Any).next().is_none()
+        });
+        let own = own.map(|row| Subtask {
+            task: id.clone(),
+            row: row.id().to_owned(),
+        });
+        Ok(own.collect())
+    }
+
     /// The open rows of a task's plan at execution when `member` can receive the idle-rows move; none otherwise.
     fn rows(&self, task: &Task, member: &str) -> Result<Vec<Row>, StoreError> {
         if task.step() != Step::Execution
