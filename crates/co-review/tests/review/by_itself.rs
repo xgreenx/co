@@ -602,6 +602,27 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     Ok(())
 }
 
+/// Breaks, each in turn: have the owner merge what the auditor may still leave to the company; or ask the auditor again who
+/// approved without the word.
+#[test]
+fn a_merge_waits_for_the_auditors_word_before_it_is_the_owners() -> Outcome {
+    let waits_for = |audited: bool| -> Outcome<(bool, bool)> {
+        let mut request = Complete::open()?;
+        request.changes(".github/workflows/ci.yaml");
+        if audited {
+            let audit = approve(URL, "security-auditor", &["security-auditor"]);
+            request.desk.write_as("security-auditor", audit)?;
+        }
+        let lacks = request.tried()?.lacks;
+        let of = |mover: &Mover| lacks.iter().any(|lack| lack.mover == *mover);
+        let auditor = Mover::Reviewers(vec![vec!["security-auditor".to_owned()]]);
+        Ok((of(&auditor), of(&Mover::Owner)))
+    };
+    assert_eq!(waits_for(false)?, (true, false));
+    assert_eq!(waits_for(true)?, (false, true));
+    Ok(())
+}
+
 /// Break: count a merge that the owner decided as one that waits for them, and the managers' list of merges lacks it.
 #[test]
 fn a_merge_that_the_owner_decided_is_handed_to_a_manager_with_the_decision() -> Outcome {
