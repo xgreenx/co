@@ -1,17 +1,23 @@
 //! The rounds of review: when the author of a change hears of the `changes` asked there, and of which.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
 use co_core::{
     Body,
+    ChangeName,
     Decision,
     Group,
     PrRow,
     PrSettled,
     PrState,
+    Refusal,
     Sha,
     StaffLimits,
     Summed,
+    TaskId,
     Verdict,
 };
 use co_fixtures::{
@@ -32,7 +38,10 @@ use co_messages::{
 };
 use co_store::{
     roster::Change,
-    task::Task,
+    task::{
+        HandedOver,
+        Task,
+    },
 };
 use co_watch::{
     duty::{
@@ -40,6 +49,7 @@ use co_watch::{
         Passed,
     },
     rounds::{
+        HandsOver,
         Looked,
         RoundTells,
         RoundsTold,
@@ -64,10 +74,30 @@ const LEAD: (&str, &str) = ("team-lead", "team-lead");
 const AUDITOR: (&str, &str) = ("security-auditor", "security-auditor");
 const ARCHITECT: (&str, &str) = ("architect", "architect");
 
+/// Gives each request that was sent back on as a test says; with its author until then.
+#[derive(Default)]
+pub(crate) struct Hands {
+    handed: Option<HandedOver>,
+    /// What is still to do, as each ask said it.
+    left: Arc<Mutex<Vec<String>>>,
+}
+
+impl HandsOver for Hands {
+    fn hand_over(
+        &self,
+        _: &TaskId,
+        _: &ChangeName,
+        left: &str,
+    ) -> Result<HandedOver, Refusal> {
+        self.left.lock().expect("the asks").push(left.to_owned());
+        Ok(self.handed.unwrap_or(HandedOver::Stays))
+    }
+}
+
 /// The staffed task, whose developer wrote PR 9 that its three other positions read, and the duty over it.
 struct Reviews {
     desk: Desk,
-    duty: RoundTells,
+    duty: RoundTells<Hands>,
 }
 
 impl Reviews {
@@ -79,10 +109,11 @@ impl Reviews {
     }
 
     /// The duty as a daemon starts it.
-    fn started(desk: &Desk) -> RoundTells {
+    fn started(desk: &Desk) -> RoundTells<Hands> {
         let mut github = FakeGitHub::new();
         github.add(URL, HEAD, &[]);
         RoundTells {
+            hands: Hands::default(),
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             room: Arc::clone(&desk.room),
             carry: desk.carry(&Arc::new(github)),
@@ -180,6 +211,39 @@ fn the_changes_of_a_round_come_in_one_message_once_every_seat_answered() {
     assert_eq!(reviews.told(SOON), [reviews.whole(AUTHOR, by)]);
     reviews.approve(&[ARCHITECT, AUDITOR]);
     assert_eq!(reviews.told(OVER), []);
+}
+
+/// Breaks: have an author who is on the next piece fold the changes too; tell them at each later `changes`; or hand on a
+/// request that its author pushed to since.
+#[test]
+fn an_author_on_the_next_piece_hears_that_somebody_else_goes_on() {
+    let sent_back = |handed: HandedOver, pushed: bool| {
+        let mut reviews = Reviews::new();
+        reviews.duty.hands.handed = Some(handed);
+        reviews.approve(&[DEVELOPER, ARCHITECT, AUDITOR]);
+        reviews.changes(PEER);
+        assert_eq!(reviews.told(SOON), []);
+        match pushed {
+            true => reviews.says_at(commit_id(NEXT), DEVELOPER, Decision::Approve),
+            false => reviews.changes(LEAD),
+        }
+        let told = reviews.told(SOON);
+        let left = reviews.duty.hands.left.lock().expect("the asks").clone();
+        (told, left)
+    };
+    let (told, left) = sent_back(HandedOver::Now, false);
+    let [(to, text)] = &told[..] else {
+        panic!("{told:?}")
+    };
+    assert_eq!(to, AUTHOR);
+    assert!(text.contains("whoever is free goes on with it"), "{text}");
+    assert_eq!(left.len(), 1);
+    assert!(left[0].contains("answer the changes"), "{left:?}");
+
+    assert_eq!(sent_back(HandedOver::Before, false).0, []);
+    let (told, left) = sent_back(HandedOver::Now, true);
+    assert!(told[0].1.contains("before the round ended"), "{told:?}");
+    assert_eq!(left, [""; 0]);
 }
 
 /// Break: name no summary, and the author whose conversation holds the row no more looks for how far it was.

@@ -2,7 +2,10 @@
 //! reads free again, and nobody takes it before the answer.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     path::Path,
     time::Duration,
@@ -60,6 +63,7 @@ use co_store::{
         Roster,
     },
     task::{
+        HandedOver,
         Of,
         Task,
         Tasks as _,
@@ -519,6 +523,76 @@ fn a_parked_row_of_one_member_keeps_it_too() -> Outcome {
         assert_eq!(taken(other, 16, false)?, Ok("C".to_owned()), "{other}");
         assert_eq!(taken(other, 1, true)?, Ok("C".to_owned()), "{other}, held");
     }
+    Ok(())
+}
+
+/// A request of dev-9's for the rows A and D, which its reviewers send back. Breaks: hand it on while it is its author's only
+/// piece, and nobody mends it who knows it; give it with one of its rows alone; leave it with its author, who then answers
+/// for what another one pushes; or hand on a row that is one member's alone.
+#[test]
+fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
+    let sent_back = |owner: &str, next: bool| -> Outcome<(Desk, HandedOver)> {
+        let desk = Desk::open()?;
+        let plan = format!(
+            "| row | owner | state | points |\n|---|---|---|---|\n| A. the gate | {owner} | open | 1 |\n\
+             | D. the hinge | {owner} | open | 1 |\n| C. the bell | free (developer) | open | 1 |\n"
+        );
+        fs::write(desk.path("plan.md"), plan)?;
+        desk.hire("dev-9", "developer", "claude")?;
+        desk.hire("dev-10", "developer", "claude")?;
+        let one = |row: &str| Wanted {
+            said: TakeSaid {
+                alone: Some("one at a time".to_owned()),
+                mend: Some("the bell".to_owned()),
+                ..TakeSaid::default()
+            },
+            ..Wanted::from(row)
+        };
+        for row in ["A", "D"] {
+            desk.co("dev-9").take(desk.id(), one(row))?;
+        }
+        let url = pull(pr!(21));
+        let link = PrLinked {
+            url: url.clone().into(),
+            author: String::new(),
+        };
+        desk.write_to(&desk.task, "dev-9", link)?;
+        let rows = PrRow {
+            url: url.into(),
+            row: "A".into(),
+            beside: vec!["D".into()],
+        };
+        desk.write_to(&desk.task, "dev-9", rows)?;
+        if next {
+            desk.co("dev-9").take(desk.id(), one("C"))?;
+        }
+        let change = ChangeName::from(pull(pr!(21)));
+        let handed =
+            desk.co("dev-9")
+                .hand_over(desk.id(), &change, "answer the changes")?;
+        Ok((desk, handed))
+    };
+    let free = "free (developer)";
+    assert_eq!(sent_back(free, false)?.1, HandedOver::Stays);
+    assert_eq!(sent_back("only dev-9", true)?.1, HandedOver::Stays);
+
+    let (desk, handed) = sent_back("dev-9", true)?;
+    assert_eq!(handed, HandedOver::Now);
+    let change = ChangeName::from(pull(pr!(21)));
+    let again = desk.co("dev-9").hand_over(desk.id(), &change, "the same")?;
+    assert_eq!(again, HandedOver::Before);
+    let took = desk.co("dev-10").take(desk.id(), "A")?;
+    let along: Vec<&str> = took.joined.iter().map(Row::id).collect();
+    assert_eq!((took.row.id(), along), ("A", vec!["D"]));
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(task.self_reviewer(&change), Some("local_dev-10"));
+    let rows: BTreeSet<&str> = task
+        .rows_of(&change, Of::Any)
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(rows, ["A", "D"].into());
+    assert_eq!(task.row_lefts["A"].left, "answer the changes");
     Ok(())
 }
 
