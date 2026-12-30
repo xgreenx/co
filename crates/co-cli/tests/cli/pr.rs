@@ -1272,6 +1272,45 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
     Ok(())
 }
 
+/// Break: ask who may name the decision before the link, while another member stands as the author, and the real one is refused.
+#[test]
+fn the_real_author_names_the_decision_in_the_link_that_corrects_another()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let plan = "| task | owner | state |\n|---|---|---|\n\
+                | Lock: one key | dry-developer (took; was free (developer)) | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let member = session("local_developer");
+    let wrong = session("local_architect");
+    let on = |who, body| case.folder.append(&case.task, who, body, None);
+    on(&member, takes("Lock"))?;
+    on(&wrong, linked(NEW))?;
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    case.folder.root().decided_for(vec![("P-0001", company)])?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let words = [
+        "pr",
+        "link",
+        &case.task,
+        NEW,
+        "--row",
+        "Lock",
+        "--decision",
+        "P-0001",
+    ];
+    let ran = case.co("developer", &words, &checkout.path());
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let task = case.task();
+    let author = task.prs.get(&pull(NEW)).map(String::as_str);
+    assert_eq!(author, Some("local_developer"));
+    let named = task.request(&pull(NEW)).and_then(LinkedRequest::decision);
+    assert_eq!(named, Some("P-0001".parse()?));
+    Ok(())
+}
+
 /// Breaks: write the decision before the look, and a look that is refused leaves it; or write the look before it is asked who
 /// may name the decision, and a refused decision leaves the look.
 #[test]
@@ -1518,21 +1557,18 @@ fn a_member_linking_its_own_pr_again_is_told_it_is_linked() {
 }
 
 /// A PR's author links it on the task that names another member as its author: co says whose verdicts no longer count,
-/// and tells that member who is the author now. Breaks: say it to the caller alone, and a member replaced by mistake
-/// reviews its own change; or ask who may name the decision before the link, and the real author is refused.
+/// and tells that member who is the author now. Break: say it to the caller alone, and a member replaced by mistake
+/// reviews its own change.
 #[test]
 fn a_pr_taken_from_a_member_is_told_to_both() {
     let case = Case::new();
-    let company = Reach::of(Level::Company, Ends::Replaced).expect("a reach");
-    let decided = case.folder.root().decided_for(vec![("P-0001", company)]);
-    decided.expect("a decision");
     case.linked(NEW);
     let checkout = Checkout::on(BRANCH);
     let head = checkout.commit("a.txt", "one\n");
     case.gh(&head, &"b".repeat(40));
     let ran = case.co(
         "architect",
-        &["pr", "link", &case.task, NEW, "--decision", "P-0001"],
+        &["pr", "link", &case.task, NEW],
         &checkout.path(),
     );
     let told = format!(
@@ -1546,11 +1582,6 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
         case.task().prs.get(&pull(NEW)).map(String::as_str),
         Some("local_architect")
     );
-    let named = case
-        .task()
-        .request(&pull(NEW))
-        .and_then(LinkedRequest::decision);
-    assert_eq!(named, "P-0001".parse().ok(), "its real author names it");
     let sent = case.sent.lock().expect("the messages");
     let sent: Vec<(&str, Kind, &str)> = sent
         .iter()

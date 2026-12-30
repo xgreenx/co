@@ -762,7 +762,7 @@ fn of_two_spellings_of_a_research_at_once_one_goes_in() {
             Desk::ask::<SendRoute, _>(first.clone(), ME, &wire).expect("the first");
         })),
     });
-    let second = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &to("wire"));
+    let second = Desk::ask::<SendRoute, _>(desk.sending, LEAD, &to("wire"));
     let refused = second.expect_err("the second");
     assert!(refused.contains("T-0001/Wire"), "{refused}");
 }
