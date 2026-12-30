@@ -11,6 +11,7 @@ use std::{
 
 use co_core::{
     ARCHITECT,
+    At,
     Body,
     ChangeName,
     CompanyRoles,
@@ -72,6 +73,7 @@ use co_store::{
         Tasks as _,
     },
 };
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -182,6 +184,14 @@ pub enum NotHanded {
     /// A word that a row does not work which is not whole, or is about a row that can't fail.
     #[error("{0}")]
     Fails(String),
+    /// A line of what a chat was given, dated after now.
+    #[error("a line of {path} is dated {at}, which is still to come")]
+    Ahead {
+        /// The file.
+        path: String,
+        /// Its date.
+        at: At,
+    },
     /// A line that does not read.
     #[error("a line of {path} does not read: {why}")]
     Unread {
@@ -469,23 +479,7 @@ impl Giver<'_> {
                 }
                 may => may?,
             },
-            Body::Summed(summed) => {
-                let row = task.parse().map(|task| Subtask {
-                    task,
-                    row: summed.row.clone(),
-                });
-                let has = match row {
-                    Ok(row) => {
-                        let of = self.store.shared(task);
-                        let of = of.map_err(|error| NotHanded::unread(path, error))?;
-                        self.lets_sum_up(path, &of, &NamedAction::Row(row))?
-                    }
-                    Err(_) => false,
-                };
-                if !has {
-                    self.may_end(task, path, &summed.row)?;
-                }
-            }
+            Body::Summed(summed) => self.may_end(task, path, &summed.row)?,
             Body::ActionSummed(summed) => self.may_sum_up(task, path, &summed.action)?,
             Body::LookOpened(look) => self.may_fail(handed, (task, path), &look.row)?,
             Body::LookTaken(look) => self.may_fail(handed, (task, path), &look.row)?,
@@ -877,6 +871,13 @@ impl Giver<'_> {
                         let mut roles = holds.actions.iter().map(|one| one.role.as_str());
                         if let Some(role) = roles.find(|role| !self.stands_as(role)) {
                             return Err(self.poses(role));
+                        }
+                        // The newest line says who has an action, so one dated ahead would keep it from everybody.
+                        if Timestamp::from(holds.at) > self.store.now() {
+                            return Err(NotHanded::Ahead {
+                                path: path.to_owned(),
+                                at: holds.at,
+                            });
                         }
                     }
                     _ => {}
