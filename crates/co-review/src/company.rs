@@ -1700,7 +1700,7 @@ impl Company<'_> {
                     ))
                     .into());
                 }
-                Company::own_row(&task, chatted, row)?;
+                Company::unshared(&task, chatted, row)?;
             }
             // The thread of a second message without a row would hear nothing, and nobody knew what its cancel ends.
             None if !task.chatted.is_empty() => {
@@ -1717,7 +1717,7 @@ impl Company<'_> {
 
     /// Refuses `row` for `chatted`, a message that `task` takes, where it does the work of another one: a cancel of one would
     /// end both.
-    fn own_row(task: &Task, chatted: &Chatted, row: &str) -> Result<(), Refusal> {
+    fn unshared(task: &Task, chatted: &Chatted, row: &str) -> Result<(), Refusal> {
         let mut others = task
             .chatted
             .iter()
@@ -1762,14 +1762,15 @@ impl Company<'_> {
                     .iter()
                     .find(|of| of.message == *message)
                     .ok_or("did not take that message of the chat."),
-                (None, [only], _) | (None, _, [only]) => Ok(only),
+                (None, [only], _) => Ok(only),
+                (None, _, [only]) => Ok(*only),
                 (None, _, _) => Err(
                     "took several messages of a chat: say with --slack which one's thread is to hear of the row.",
                 ),
             };
             let chatted =
                 chatted.map_err(|why| Refusal::new(format!("{id} {why}")))?;
-            Company::own_row(&task, chatted, row)?;
+            Company::unshared(&task, chatted, row)?;
             let is_open = write.plan(id.as_str())?.open_row(row).is_some();
             if !is_open && task.ended_since(&chatted.message).of(row).is_none() {
                 return Err(Refusal::new(format!(
