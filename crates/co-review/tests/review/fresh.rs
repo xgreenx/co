@@ -1380,12 +1380,7 @@ fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
         let before = takes()?;
         let roster = desk.store().reading().roster()?;
         let member = roster.by_session("local_dev-row").ok_or("no member")?;
-        let row = desk
-            .store()
-            .plan(&desk.task)?
-            .named(&["A"])
-            .remove(0)
-            .clone();
+        let row = desk.store().plan(&desk.task)?.named(&["A"]).remove(0);
         let row = FreeRow::of(&desk.store().load(&desk.task)?, &row);
         let left = desk.co("dev-row").left_by(member, &roster, vec![row])?;
         let (left, take) = (left.to_string(), format!("`co take {} A`", desk.task));

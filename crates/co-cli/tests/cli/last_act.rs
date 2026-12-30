@@ -425,6 +425,9 @@ fn a_prompt_whose_messages_are_read_begins_no_turn() -> Outcome {
             "{case}: {said}"
         );
     }
+    Ok(())
+}
+
 /// The daemon tells the end of a workflow's run to the member whose call started it, and hears of the start here alone. Breaks:
 /// ask nothing behind the last act, and nobody hears of the run's end; or leave room for a message, which nobody reads there.
 #[test]
