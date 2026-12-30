@@ -156,7 +156,7 @@ impl LongInput {
 
 impl SeenPart {
     /// The parts of reviews that stand whole in the answer that the hook's input `text` tells of; none where Claude Code
-    /// wrote the output to a file.
+    /// wrote the output to a file, or where the transcript has no length.
     pub(crate) fn all(text: &str) -> Vec<SeenPart> {
         if !text.contains(LINE.0) {
             return Vec::new();
@@ -172,8 +172,10 @@ impl SeenPart {
             return Vec::new();
         }
         let output = input.tool_response.printed().unwrap_or_default();
-        let length = fs::metadata(&input.transcript_path).map(|of| of.len());
-        let length = length.unwrap_or_default();
+        // Without it the next take would have to read a transcript of any length from its start.
+        let Ok(length) = fs::metadata(&input.transcript_path).map(|of| of.len()) else {
+            return Vec::new();
+        };
         let parts = Whole::all(&output).into_iter().filter_map(|part| {
             let (_, review) = output.get(part)?.split_once('\n')?;
             Some(SeenPart {

@@ -30,9 +30,12 @@ use sha2::{
 };
 use thiserror::Error;
 
-use crate::change::{
-    ChangeError,
-    Checkout,
+use crate::{
+    change::{
+        ChangeError,
+        Checkout,
+    },
+    reading::OfFile,
 };
 
 /// The most lines of a run that went and that its reader had: of a longer one the first stands for all.
@@ -296,6 +299,14 @@ pub(crate) struct Patch<'p> {
 }
 
 impl Patch<'_> {
+    /// The path in the first line of `patch`, `diff --git a/<path> b/<path>`: without renames both are one, and a path may hold
+    /// ` b/` itself. None for one that git writes in quotes.
+    pub(crate) fn path(patch: &str) -> Option<&str> {
+        let both = patch.lines().next()?.strip_prefix("diff --git a/")?;
+        let (path, other) = both.split_at_checked(both.len().checked_sub(3)? / 2)?;
+        (other.strip_prefix(" b/")? == path).then_some(path)
+    }
+
     /// What it says beside lines: of the file, such as that it is new, and behind the last chunk.
     fn says(&self, behind: &str) -> [String; 2] {
         let lines = self.head.split_inclusive('\n').skip(1);
@@ -369,7 +380,8 @@ impl Held {
     ) -> Result<Held, NotCarried> {
         let known = &look.known;
         let known = known.lines.0.keys().chain(known.removed.0.keys());
-        let changed = Held::files(diff).filter_map(|(path, _)| path);
+        let changed = OfFile::all(diff).into_iter();
+        let changed = changed.filter_map(|file| Patch::path(file.text));
         let paths: BTreeSet<&str> = known.map(String::as_str).chain(changed).collect();
         let patch = match look.head == *head || paths.is_empty() {
             true => String::new(),
@@ -377,7 +389,8 @@ impl Held {
         };
         let mut hunks = BTreeMap::new();
         let mut lost = BTreeSet::new();
-        for (path, file) in Held::files(&patch) {
+        for OfFile { text: file, .. } in OfFile::all(&patch) {
+            let path = Patch::path(file);
             let path = path.filter(|path| paths.contains(path));
             let path = path.ok_or(NotCarried::Path)?;
             let (changed, _) = Chunk::all(file);
@@ -400,16 +413,6 @@ impl Held {
         });
         held.lines = Lines(lines.collect());
         Ok(held)
-    }
-
-    /// The patch of each file of `diff` with its path; none for one that is written in quotes.
-    fn files(diff: &str) -> impl Iterator<Item = (Option<&str>, &str)> {
-        let files = diff.split("\ndiff --git ");
-        files.filter(|file| !file.trim().is_empty()).map(|file| {
-            // Without renames both sides have one path: `a/<path> b/<path>`.
-            let line = file.lines().next().unwrap_or_default();
-            (line.rsplit_once(" b/").map(|(_, path)| path), file)
-        })
     }
 
     /// What changed since in the file at `path`.

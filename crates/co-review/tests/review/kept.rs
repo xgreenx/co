@@ -352,3 +352,19 @@ fn a_look_whose_commit_is_gone_says_nothing() -> Outcome {
     assert!(matches!(held, Err(NotCarried::Git(_))), "{held:?}");
     Ok(())
 }
+
+/// Breaks: read the path of a file otherwise than git wrote it, so that git is asked about another one, and what a push changes
+/// in this one counts as read.
+#[test]
+fn a_file_with_an_odd_name_hides_no_change() -> Outcome {
+    let case = Case::of(&[("a.rs", "one\n")])?;
+    fs::create_dir(case.path.join("x b"))?;
+    let names = ["say \"x\".rs", "x b/y.rs"];
+    let files = |text: &'static str| names.map(|name| (name, text));
+    let head = case.commit(&files("one();\ntwo();\n"))?;
+    let (_, look) = case.reads(&head, Vec::new(), None)?;
+    let next = case.commit(&files("one();\nsteal();\n"))?;
+    let (told, _) = case.reads(&next, Vec::new(), Some(&look))?;
+    assert_eq!(told.matches("steal();").count(), 2, "{told}");
+    Ok(())
+}

@@ -264,14 +264,14 @@ impl Parts {
 }
 
 /// The patch of one file.
-struct OfFile<'d> {
+pub(crate) struct OfFile<'d> {
     path: &'d str,
-    text: &'d str,
+    pub(crate) text: &'d str,
 }
 
 impl<'d> OfFile<'d> {
     /// Those of `diff` by folder.
-    fn all(diff: &'d str) -> Vec<OfFile<'d>> {
+    pub(crate) fn all(diff: &'d str) -> Vec<OfFile<'d>> {
         let mut starts: Vec<usize> = diff
             .match_indices("\ndiff --git ")
             .map(|(at, _)| at + 1)
@@ -285,7 +285,7 @@ impl<'d> OfFile<'d> {
         let mut files: Vec<OfFile<'d>> = texts
             .map(|text| {
                 let head = text.lines().next().unwrap_or_default();
-                let path = head.rsplit_once(" b/").map_or(head, |(_, path)| path);
+                let path = Patch::path(text).unwrap_or(head);
                 OfFile { path, text }
             })
             .collect();
@@ -372,7 +372,10 @@ impl<'d> OfFile<'d> {
 
     /// The patch as lines; none for one that is not read line by line, whose text [`OfFile::shown`] gives.
     fn lines(&self) -> Option<Patch<'d>> {
-        let has = self.text.contains("\n@@ ") && matches!(self.shown(), Cow::Borrowed(_));
+        // Git answers nothing about a path that is not read as git has it.
+        let has = Patch::path(self.text).is_some()
+            && self.text.contains("\n@@ ")
+            && matches!(self.shown(), Cow::Borrowed(_));
         has.then(|| Patch {
             path: self.path,
             head: self.head(),

@@ -596,18 +596,28 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
         case: &case,
         transcript: case.tools.path().join("claude-peer.jsonl"),
     };
+    // Without a transcript nothing tells of a compaction, so nothing counts as read.
+    heard.hears(&case.takes(&checkout.path()))?;
+    push("0\n");
+    let told = case.takes(&checkout.path());
+    assert!(told.contains("a part of it never stood whole"), "{told}");
     // A text that quotes such a line is none.
     let quoted = serde_json::to_string(COMPACTED)?;
     heard.goes_on(&format!(r#"{{"type":"user","text":{quoted}}}"#))?;
 
-    let told = case.takes(&checkout.path());
-    assert!(!told.contains("your look at"), "{told}");
+    let told = case
+        .co(
+            "peer",
+            &["pr", "take", NEW, "--part", "1"],
+            &checkout.path(),
+        )
+        .out;
     let half: String = told.chars().take(told.chars().count() / 2).collect();
     heard.hears(&half)?;
     let head = push("second\n");
     let told = case.takes(&checkout.path());
     assert!(told.contains("a part of it never stood whole"), "{told}");
-    assert!(told.contains("+first\n+second\n"), "{told}");
+    assert!(told.contains("+first\n+0\n+second\n"), "{told}");
 
     heard.hears(&told)?;
     heard.goes_on(&format!(r#"{{"type":"user","text":{quoted}}}"#))?;
@@ -617,7 +627,7 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
         told.contains(&format!("Since your look at {head}: ")),
         "{told}"
     );
-    assert!(told.contains("     3 +third\n"), "{told}");
+    assert!(told.contains("     4 +third\n"), "{told}");
     assert!(!told.contains("second\n"), "{told}");
     assert!(told.contains(r#""read": "whole""#), "{told}");
 
@@ -628,7 +638,7 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
         told.contains(&format!("Since your look at {head}: ")),
         "{told}"
     );
-    assert!(told.contains("     3 +third\n     4 +fourth\n"), "{told}");
+    assert!(told.contains("     4 +third\n     5 +fourth\n"), "{told}");
     assert!(!told.contains(&third), "{told}");
 
     heard.hears(&told)?;
