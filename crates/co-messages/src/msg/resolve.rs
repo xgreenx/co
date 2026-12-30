@@ -314,8 +314,8 @@ impl Sending {
     }
 
     /// The caller's ask `item` handed on to the member `to`, with the caller's `text`, as a new ask in `to`'s queue.
-    /// Only one standing member of the staff, by name or session, takes it: never a role, the caller itself or the
-    /// ask's own sender, whom an answer reaches.
+    /// Only one team lead or manager of the staff, by name or session, takes it: never a role, a worker, the caller itself or
+    /// the ask's own sender, whom an answer reaches.
     fn hand(
         &self,
         asking: &Asking,
@@ -339,13 +339,16 @@ impl Sending {
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let named = directory.resolve(to)?;
+        if !directory.is_role(to) {
+            self.to_no_worker(asking, to, &reach)?;
+        }
         let taker = match named.as_slice() {
             [one] if !directory.is_role(to) && directory.staff.contains_key(one) => {
                 one.clone()
             }
             _ => {
                 return Err(Refusal::new(format!(
-                    "{to} names no one member of the staff: hand {item} to a member by name"
+                    "{to} names no one member of the staff: hand {item} to a team lead or the manager by name"
                 )));
             }
         };

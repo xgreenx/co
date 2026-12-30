@@ -722,6 +722,13 @@ fn an_answer_that_answers_nothing_reaches_no_worker_by_name() {
     };
     let refused = desk.resolve(LEAD, rides).expect_err("a worker by name");
     assert!(refused.contains("not to a worker by name"), "{refused}");
+    let handed = Resolve::Hand {
+        item: asked,
+        to: "other".parse().expect("a name"),
+        text: "Yours.".to_owned(),
+    };
+    let refused = desk.resolve(LEAD, handed).expect_err("a worker by name");
+    assert!(refused.contains("not to a worker by name"), "{refused}");
     desk.resolved(LEAD, re(asked, "me"));
 }
 

@@ -404,7 +404,7 @@ impl fmt::Display for Open<'_> {
                     f,
                     "\n- ask {id} from {from} at {at}{}: answer it (co msg send {from} --re {id}); where it came to you \
                      by name, you may also say only that you have it (co msg taken {id}), hand it on (co msg hand {id} \
-                     <member>) or park it (co msg park {id} --until <event> --reason <why>)",
+                     <lead or manager>) or park it (co msg park {id} --until <event> --reason <why>)",
                     LeftOf(left),
                 )?,
                 Item::Unread { id, from, at, .. } => write!(

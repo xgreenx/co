@@ -1,6 +1,10 @@
 //! `co finish`: a row that ends, what it asks and what it frees.
 
 use super::*;
+use co_store::roster::{
+    Began,
+    Holds,
+};
 use std::io;
 
 /// An output that lets nobody write `log` any more once something is printed.

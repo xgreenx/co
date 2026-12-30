@@ -555,8 +555,18 @@ impl Sending {
     ) -> Result<(), Refusal> {
         Reach::reads(address)?;
         let directory = &reach.directory;
-        let Ok(to) = directory.resolve(address) else {
-            return Ok(());
+        let set = self.settings.now();
+        let member = asking.member.as_str();
+        let (address, to) = match directory.resolve(address) {
+            Ok(to) => (address, to),
+            Err(_) => {
+                let holder =
+                    Sending::stand_in(&set.config.roles, directory, member, address);
+                match holder {
+                    Some(holder) => holder,
+                    None => return Ok(()),
+                }
+            }
         };
         let mut workers = to.iter().filter(|member| !directory.leads_work(member));
         let Some(worker) = workers.next() else {
@@ -586,7 +596,7 @@ impl Sending {
             ),
             false => research,
         };
-        let own = worker == asking.member.as_str();
+        let own = worker == member;
         let now = match places.as_slice() {
             _ if own => "That is you.".to_owned(),
             [] => format!("{name} works on none now."),
