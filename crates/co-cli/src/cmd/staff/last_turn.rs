@@ -160,7 +160,7 @@ impl fmt::Display for LastTurn {
         let Some(commands) = &self.commands else {
             return writeln!(
                 f,
-                "what the chat of {} runs in its background is not known: the end of its next turn names it",
+                "what the chat of {} runs in its background is not known, as it does not read: the end of a command there wakes it",
                 self.name
             );
         };
