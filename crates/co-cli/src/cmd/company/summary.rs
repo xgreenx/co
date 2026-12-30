@@ -7,6 +7,7 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    ChangeName,
     Refusal,
     TaskId,
 };
@@ -133,9 +134,22 @@ impl Command for SummaryArgs {
     fn about(&self) -> Option<About> {
         match &self.of {
             Of::Task(id) => Some(About::default().rows(&self.row).within(id)),
-            Of::Action(NamedAction::Row(row)) => {
-                Some(About::default().rows([&row.row]).within(&row.task))
-            }
+            Of::Action(
+                NamedAction::Row(row)
+                | NamedAction::Key(Action {
+                    act: Act::Work(row),
+                    ..
+                }),
+            ) => Some(About::default().rows([&row.row]).within(&row.task)),
+            Of::Action(NamedAction::Key(Action {
+                act:
+                    Act::Review {
+                        change: ChangeName::PullRequest(pr),
+                        ..
+                    }
+                    | Act::Cover(ChangeName::PullRequest(pr)),
+                ..
+            })) => Some(About::requests([pr])),
             Of::Action(NamedAction::Key(_)) => None,
         }
     }

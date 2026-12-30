@@ -111,12 +111,14 @@ impl Case {
             session: session.to_owned(),
             conversation: conversation.to_owned(),
             actions: actions?,
+            given: Vec::new(),
         });
         self.desk.roster(holds, "holds");
         Ok(())
     }
 
-    /// A prompt from the company came at `asked`, and the last call that it led to read `tokens` at `answered`.
+    /// A prompt from the company came at `asked`, and a tool was called at `answered`, where the last call of the model read
+    /// `tokens`.
     fn turn(&self, asked: &str, answered: &str, tokens: u32) -> Outcome {
         let folder = self.home.path().join(".claude/projects/-dev");
         fs::create_dir_all(&folder)?;
@@ -132,9 +134,17 @@ impl Case {
             transcript,
             r#"{{"type":"user","uuid":"r-{asked}","timestamp":"2026-12-17T{answered}Z","message":{{"content":[{{"type":"tool_result","content":"done"}}]}}}}"#
         )?;
+        self.calls(answered, tokens)
+    }
+
+    /// A tool was called at `time`, where the call of the model read `tokens`.
+    fn calls(&self, time: &str, tokens: u32) -> Outcome {
+        let transcript = self.home.path().join(".claude/projects/-dev");
+        let transcript = transcript.join(format!("{NAME}.jsonl"));
+        let mut transcript = OpenOptions::new().append(true).open(transcript)?;
         Ok(writeln!(
             transcript,
-            r#"{{"type":"assistant","uuid":"a-{asked}","timestamp":"2026-12-17T{answered}Z","message":{{"usage":{{"input_tokens":{tokens}}}}}}}"#
+            r#"{{"type":"assistant","uuid":"a-{time}","timestamp":"2026-12-17T{time}Z","message":{{"content":[{{"type":"tool_use"}}],"usage":{{"input_tokens":{tokens}}}}}}}"#
         )?)
     }
 
@@ -234,13 +244,13 @@ fn a_pause_brings_one_ask() -> Outcome {
 #[test]
 fn a_summary_stands_until_the_next_prompt() -> Outcome {
     let whole = Case::open()?;
-    whole.sums_up("08:59:30", true)?;
+    whole.sums_up("09:00:00", true)?;
     assert_eq!(whole.pass("09:51:00", true)?.0.len(), 0);
     let short = Case::open()?;
     short.turn("09:00:10", "09:00:20", 9_000)?;
     assert_eq!(short.pass("09:51:00", true)?.0.len(), 1);
     let half = Case::open()?;
-    half.sums_up("08:59:30", false)?;
+    half.sums_up("09:00:00", false)?;
     assert_eq!(half.pass("09:51:00", true)?.0.len(), 1);
     let old = Case::open()?;
     old.sums_up("08:58:00", true)?;
@@ -248,8 +258,37 @@ fn a_summary_stands_until_the_next_prompt() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask where the company does not say when; ask for
-/// what is over, or for a review that no task keeps; or ask a chat for what another one was given since.
+/// Breaks: count prompts alone, though a message reaches a chat at work beside a tool's result; take the calls that wrote the
+/// summaries for work after them; or let an ask that nobody answered hold for a turn that went on for hours.
+#[test]
+fn work_after_the_summary_in_the_same_turn_makes_it_old() -> Outcome {
+    let own = Case::open()?;
+    own.turn("09:05:00", "11:00:00", 300_000)?;
+    own.sums_up("09:10:00", true)?;
+    assert_eq!(own.pass("11:51:00", true)?.0.len(), 1);
+
+    let asked = Case::open()?;
+    assert_eq!(asked.pass("09:51:00", true)?.0.len(), 1);
+    asked.turn("09:51:01", "09:52:00", 200_000)?;
+    asked.sums_up("09:52:00", false)?;
+    let (told, _) = asked.pass("10:43:00", true)?;
+    assert_eq!(told.len(), 0, "{told:?}");
+    asked.calls("11:00:00", 300_000)?;
+    let (told, _) = asked.pass("11:51:00", true)?;
+    let [text] = &told[..] else {
+        return Err(format!("{told:?}").into());
+    };
+    assert!(text.contains(WORK) && text.contains(&*REVIEW), "{text}");
+
+    let apart = Case::open()?;
+    apart.sums_up("09:00:00", false)?;
+    apart.calls("09:00:10", 200_000)?;
+    apart.sums_up("09:00:11", true)?;
+    assert_eq!(apart.pass("09:51:00", true)?.0.len(), 0);
+    Ok(())
+}
+
+/// Breaks: ask where the company does not say when; ask for what is over, or for a review that no task keeps; or ask a chat for what another one was given since.
 #[test]
 fn nobody_is_asked_for_what_needs_no_summary() -> Outcome {
     let silent = Case::open()?;

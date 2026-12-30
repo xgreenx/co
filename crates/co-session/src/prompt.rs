@@ -284,11 +284,34 @@ enum Block {
     Text {
         text: String,
     },
+    #[serde(rename = "tool_use")]
+    Call,
     #[serde(other)]
     Other,
 }
 
+/// What of a member's work an entry begins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Begins {
+    /// A turn, or it was queued into one: no tool's result, and none of the context that the app adds.
+    Prompt,
+    /// So many calls of tools.
+    Calls(usize),
+    Nothing,
+}
+
 impl Content<Block> {
+    /// How many calls of tools it holds.
+    fn calls(&self) -> usize {
+        match self {
+            Self::Text(_) => 0,
+            Self::Blocks(blocks) => {
+                let calls = blocks.iter().filter(|block| matches!(block, Block::Call));
+                calls.count()
+            }
+        }
+    }
+
     /// Whether the content is one text block whose text is a cut marker.
     fn marks(&self) -> bool {
         match self {
@@ -329,7 +352,7 @@ impl Content<Block> {
                     Block::Text { text } => {
                         Some(REMINDER.replace_all(text, "").into_owned())
                     }
-                    Block::Other => None,
+                    Block::Call | Block::Other => None,
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
@@ -396,21 +419,28 @@ impl Line {
         }
     }
 
-    /// The entry's id and time, and whether it is a prompt of the main conversation that starts a turn or was queued into one:
-    /// no tool's result, and none of the context that the app adds.
-    pub(crate) fn stamped(&self) -> Option<(&str, Timestamp, bool)> {
+    /// The entry's id and time, and what of a member's work it begins in the main conversation.
+    pub(crate) fn begins(&self) -> Option<(&str, Timestamp, Begins)> {
         if let Self::Assistant(answer) = self {
+            let calls = answer.message.as_ref().and_then(|one| one.content.as_ref());
+            let calls = match answer.is_sidechain {
+                Some(true) => 0,
+                _ => calls.map_or(0, Content::calls),
+            };
             let at = answer.timestamp.as_deref()?.parse().ok()?;
-            return Some((answer.uuid.as_deref()?, at, false));
+            return Some((answer.uuid.as_deref()?, at, Begins::Calls(calls)));
         }
         let asked = self.asked()?;
-        let says = asked
-            .content
-            .is_some_and(|content| !content.text().trim().is_empty());
+        let says = |content: &Content<Block>| !content.text().trim().is_empty();
+        let prompts = !asked.meta && !asked.compact && asked.content.is_some_and(says);
         Some((
             asked.uuid?,
             asked.timestamp?.parse().ok()?,
-            says && !asked.meta && !asked.compact,
+            if prompts {
+                Begins::Prompt
+            } else {
+                Begins::Nothing
+            },
         ))
     }
 

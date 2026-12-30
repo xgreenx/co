@@ -215,7 +215,18 @@ fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
             r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T1{at}:00:00+00:00", "session": "local_{at}", "conversation": "c-{at}", "actions": ["{action}"]}}"#
         )
     };
-    let staff = [holds(0, &request.to_string()), holds(1, numbered)].join("\n");
+    let hired = |chat: u8| {
+        format!(
+            r#"{{"v": 1, "kind": "hired", "at": "2026-12-17T09:00:00+00:00", "session": "local_{chat}", "name": "arch-{chat}", "role": "architect"}}"#
+        )
+    };
+    let staff = [
+        hired(0),
+        hired(1),
+        holds(0, &request.to_string()),
+        holds(1, numbered),
+    ];
+    let staff = staff.join("\n");
     let roster: Roster = staff.parse()?;
     for (chat, has) in [("local_0", false), ("local_1", true)] {
         for named in [numbered.to_owned(), format!("{URL}#architect")] {

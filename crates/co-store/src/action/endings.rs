@@ -94,14 +94,18 @@ impl<'s> Endings<'s> {
         Ok(shown)
     }
 
-    /// Whether what `named` names was given to the chat of `session` last, as `roster` tells: of a row the work on it in any
-    /// role.
+    /// Whether what `named` names was given to the chat of `session` last, as `roster` tells, and is an act of its member's
+    /// position: of a row the work on it since its last take, whoever took it.
     pub fn has_last(
         &mut self,
         roster: &Roster,
         session: &str,
         named: &NamedAction,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<bool, LoadError> {
+        let Some(member) = roster.by_session(session) else {
+            return Ok(false);
+        };
+        let position = CompanyRoles::position_of(&member.role);
         let wanted = named.all(self, roster)?;
         let mut last: BTreeMap<Action, Holding<'_>> = BTreeMap::new();
         for name in roster.given() {
@@ -115,7 +119,21 @@ impl<'s> Endings<'s> {
                 last.insert(shown, one);
             }
         }
-        Ok(last.values().any(|one| one.session == session))
+        for (action, one) in last {
+            if one.session != session || action.role.as_str() != position {
+                continue;
+            }
+            let Act::Work(row) = &action.act else {
+                return Ok(true);
+            };
+            // Not every take is written down as given.
+            let task = self.store.shared(row.task.as_str())?;
+            let take = task.row_takes.get(&row.row);
+            if take.is_none_or(|take| take.at <= one.since) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn changes(&mut self) -> Result<&Changes, StoreError> {

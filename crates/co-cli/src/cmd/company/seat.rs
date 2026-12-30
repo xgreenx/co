@@ -401,7 +401,9 @@ impl Command for SeatArgs {
             ))?;
             return Ok(ExitCode::SUCCESS);
         }
-        let reads = match self.whole {
+        // A conversation without an earlier look has nothing that a change since its member's verdict could rest on.
+        let anew = earlier.conversation.is_some() && earlier.look.is_none();
+        let reads = match self.whole || anew {
             true => Scope::Whole,
             false => reads,
         };

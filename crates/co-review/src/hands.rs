@@ -83,6 +83,7 @@ use crate::{
     opened::Opener,
     plan::HandFile,
     step::AUTO,
+    summary,
 };
 
 /// The folder of a task's threads.
@@ -553,16 +554,19 @@ impl Giver<'_> {
         has.map_err(|error| NotHanded::unread(path, error))
     }
 
-    /// Refused where `action` was given to another chat last, or another task holds what is said of it.
+    /// Refused where this member may not say how far `action` is, or another task holds what is said of it.
     fn may_sum_up(&self, task: &str, path: &str, action: &str) -> Result<(), NotHanded> {
         let action: Action = action
             .parse()
             .map_err(|error| NotHanded::unread(path, error))?;
         let of = action.task(self.store);
         let of = of.map_err(|error| NotHanded::unread(path, error))?;
-        let has = self.has_last(path, &NamedAction::Key(action.clone()))?;
-        if has && of.is_some_and(|of| of.id == task) {
-            return Ok(());
+        if let Some(of) = of.filter(|of| of.id == task) {
+            let own = self.asking.member.as_str();
+            let may = summary::may_sum_up(self.store, &of, own, &action);
+            if may.map_err(|error| NotHanded::unread(path, error))? {
+                return Ok(());
+            }
         }
         let task = self.store.shared(task);
         let task = task.map_err(|error| NotHanded::unread(path, error))?;
@@ -801,10 +805,16 @@ impl Giver<'_> {
     fn may_said(&self, folder: &str, path: &str, line: &str) -> Result<(), NotHanded> {
         match folder {
             roster::Change::FOLDER => {
-                if NotHanded::reads::<roster::Change>(path, line)?
-                    == roster::Change::Other
-                {
-                    return Err(NotHanded::unknown(path));
+                match NotHanded::reads::<roster::Change>(path, line)? {
+                    roster::Change::Other => return Err(NotHanded::unknown(path)),
+                    // What a chat was given says who may speak of it.
+                    roster::Change::Holds(holds) => {
+                        let mut roles = holds.actions.iter().map(|one| one.role.as_str());
+                        if let Some(role) = roles.find(|role| !self.stands_as(role)) {
+                            return Err(self.poses(role));
+                        }
+                    }
+                    _ => {}
                 }
             }
             order::Change::FOLDER => drop(NotHanded::reads::<order::Change>(path, line)?),

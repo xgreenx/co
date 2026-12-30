@@ -7,7 +7,6 @@ use std::{
         BTreeSet,
     },
     fmt,
-    io,
     sync::Arc,
     time::Duration,
 };
@@ -57,6 +56,7 @@ use crate::{
 
 /// How soon a chat is looked at again that was at work: nothing tells of a turn's end.
 const LOOK: Duration = Duration::from_secs(60);
+const SECOND: Duration = Duration::from_secs(1);
 
 /// Which chats can be asked something now.
 pub trait Idling: Send + Sync + 'static {
@@ -80,9 +80,17 @@ pub struct CacheEnds<C> {
     pub next: Option<Timestamp>,
 }
 
-/// The conversations that were asked, by name, each with when.
+/// The conversations that were asked, by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CacheEndsTold(BTreeMap<String, Timestamp>);
+pub struct CacheEndsTold(BTreeMap<String, Asked>);
+
+/// An ask that a conversation got.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Asked {
+    at: Timestamp,
+    /// What it named.
+    actions: BTreeSet<Action>,
+}
 
 /// A conversation that its chat runs now, with the unfinished actions that were given to it last.
 struct Running {
@@ -109,7 +117,7 @@ impl fmt::Display for SumUp<'_> {
             write!(f, "\n- `co summary {action} --body-file -`")?;
         }
         f.write_str(
-            "\nWhoever goes on with one, you included, may know its task, its talk and that text alone. Into it go what is \
+            "\nOf one that this conversation knows nothing of, write nothing. Whoever goes on with one, you included, may know its task, its talk and that text alone. Into it go what is \
              done and where, what is left with the next step first, what was tried and failed, what you promised and to whom, \
              and every limit that holds for it, by whom and until when; of a review also what you read, what you found and \
              what you still doubt. The code of the change stays out: it is printed again. Everybody on the task reads it: of \
@@ -162,41 +170,56 @@ impl Running {
         Ok(running)
     }
 
-    /// When the first of the summaries of its actions was written; none where one has none.
-    fn summed_at(&self, store: &ReadStore) -> Result<Option<At>, PassError> {
-        let mut first: Option<At> = None;
+    /// Those of its actions that `conversation`, this one, worked on since their summaries, but for those that it was `asked`
+    /// for and has only been asked since: the turn that the ask began ends within `before`.
+    fn unsummed(
+        &self,
+        conversation: &str,
+        (asked, before): (Option<&Asked>, Duration),
+        (store, conversations): (&ReadStore, &Conversations),
+    ) -> Result<Vec<Action>, PassError> {
+        let mut summed = BTreeMap::new();
         for action in &self.actions {
             let task = action.task(store)?;
             let summary = task.as_ref().and_then(|task| task.summary_of(action));
-            let Some(summary) = summary else {
-                return Ok(None);
-            };
-            first = Some(first.map_or(summary.at, |at| at.min(summary.at)));
+            if let Some(summary) = summary {
+                // The log holds whole seconds.
+                let at = Timestamp::from(summary.at) + SECOND;
+                summed.insert(action, at);
+            }
         }
-        Ok(first)
-    }
-
-    /// Whether `conversation`, this one, learned nothing since its summaries were written, or since it was `asked` for them.
-    fn is_summed(
-        &self,
-        conversation: &str,
-        asked: Option<Timestamp>,
-        (store, conversations): (&ReadStore, &Conversations),
-    ) -> Result<bool, PassError> {
-        let prompts = |since: At| -> Result<usize, PassError> {
-            let prompts = conversations.prompts_after(conversation, since);
-            prompts.map_err(|error: io::Error| {
-                Refusal::new(format!("{conversation} does not read: {error}")).into()
+        let moments = summed.values().copied().chain(asked.map(|asked| asked.at));
+        let Some(first) = moments.min() else {
+            return Ok(self.actions.clone());
+        };
+        let begun = conversations.begun_after(conversation, first);
+        let begun = begun.map_err(|error| {
+            Refusal::new(format!("{conversation} does not read: {error}"))
+        })?;
+        let after = |all: &[Timestamp], since: Timestamp| {
+            all.iter().filter(|at| **at > since).count()
+        };
+        let written: Vec<Timestamp> = summed.values().copied().collect();
+        // The call that writes a summary begins before it, so behind each stand those alone that wrote the later ones.
+        let ends = |at: Timestamp| after(&begun.calls, at) <= after(&written, at);
+        let stands = |action: &Action| {
+            summed.get(action).is_some_and(|at| {
+                let mut later = written.iter().filter(|one| *one >= at);
+                after(&begun.prompts, *at) == 0 && later.all(|at| ends(*at))
             })
         };
-        // The ask itself is a prompt.
-        if let Some(asked) = asked
-            && prompts(asked.into())? <= 1
-        {
-            return Ok(true);
-        }
-        let summed = self.summed_at(store)?;
-        summed.map_or(Ok(false), |at| Ok(prompts(at)? == 0))
+        let left_out = |action: &Action| {
+            asked.is_some_and(|asked| {
+                asked.actions.contains(action)
+                    && summed.get(action).is_none_or(|at| *at < asked.at)
+                    // The ask itself is a prompt.
+                    && after(&begun.prompts, asked.at) <= 1
+                    && Timestamp::from(self.last.at) <= asked.at + before
+            })
+        };
+        let own = self.actions.iter();
+        let unsummed = own.filter(|action| !stands(action) && !left_out(action));
+        Ok(unsummed.cloned().collect())
     }
 }
 
@@ -239,38 +262,37 @@ impl<C: Idling> Duty for CacheEnds<C> {
             if from > now {
                 next = next.min(from);
             } else if ends > now {
-                let last = asked.get(name).copied();
-                match one.is_summed(name, last, (store, &conversations)) {
-                    Ok(true) => {}
-                    Ok(false) => due.push((name, one, end)),
+                let last = (asked.get(name), before);
+                match one.unsummed(name, last, (store, &conversations)) {
+                    Ok(actions) if actions.is_empty() => {}
+                    Ok(actions) => due.push((name, &one.session, actions, end)),
                     Err(error) => {
                         tracing::warn!(%error, "co_watch::cacheends: a conversation is not asked for its summary");
                     }
                 }
             }
         }
-        let sessions: BTreeSet<&str> =
-            due.iter().map(|(_, one, _)| one.session.as_str()).collect();
+        let sessions: BTreeSet<&str> = due
+            .iter()
+            .map(|(_, session, ..)| session.as_str())
+            .collect();
         let idle = match sessions.is_empty() {
             true => BTreeSet::new(),
             false => self.chats.idle(&sessions)?,
         };
         let mut tells = Vec::new();
-        for (
-            name,
-            Running {
-                session, actions, ..
-            },
-            end,
-        ) in due
-        {
-            if idle.contains(session) {
-                asked.insert(name.clone(), now);
-                let text = SumUp { actions, end }.to_string();
-                tells.push(Tell::act(session, text, Wake::Now));
-            } else {
+        for (name, session, actions, end) in due {
+            if !idle.contains(session) {
                 next = next.min(now + LOOK);
+                continue;
             }
+            let text = SumUp {
+                actions: &actions,
+                end,
+            };
+            tells.push(Tell::act(session, text.to_string(), Wake::Now));
+            let actions = actions.into_iter().collect();
+            asked.insert(name.clone(), Asked { at: now, actions });
         }
         self.next = Some(next);
         Ok(tells)
