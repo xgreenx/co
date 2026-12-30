@@ -349,15 +349,17 @@ impl Chats for LiveChats {
         self.processes.runs(session)
     }
 
-    /// Refused, too, where the member is being woken: the exchange has noted by now that it is under way, and no wake begins
+    /// Refused, too, where the member may be being woken: the exchange has noted by now that it is under way, and no wake begins
     /// after that.
     fn end(&self, session: &str) -> Result<(), Refusal> {
         if self
             .ringer
             .as_ref()
-            .is_some_and(|ringer| ringer.wakes(session))
+            .is_some_and(|ringer| ringer.may_wake(session))
         {
-            return Err(Refusal::new("its member is woken without a window"));
+            return Err(Refusal::new(
+                "its member is woken without a window, or no ringer is open that could tell",
+            ));
         }
         self.processes.end(session)
     }
