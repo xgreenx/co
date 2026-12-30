@@ -21,6 +21,7 @@ use std::{
             Sender,
         },
     },
+    thread,
     time::{
         Duration,
         Instant,
@@ -926,6 +927,28 @@ fn what_is_not_the_managers_to_free_is_refused_and_begins_no_run() {
     for page in [page, unknown, keeps] {
         assert!(page.has_package() && page.runs().is_empty());
     }
+}
+
+/// Break: answer a press with the manager's run, which may leave what the press chose.
+#[test]
+fn a_press_beside_the_managers_run_is_refused() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let marks = [page.looked().kinds[1].mark.clone()];
+    thread::scope(|scope| {
+        let run = scope.spawn(|| page.frees("local_manager", Frees::All, 1));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let began = page
+            .room
+            .wait(deadline, |_| page.ask().facts.freeing.map(drop));
+        began.expect("a run");
+        let refused = page.looks.free(&marks).expect_err("a refusal");
+        assert!(refused.to_string().contains("the manager"), "{refused}");
+        // What it takes, and the look after it.
+        page.go.send(()).expect("a machine");
+        page.go.send(()).expect("a machine");
+        run.join().expect("no panic").expect("a run");
+    });
+    assert!(!page.has_package());
 }
 
 /// Break: go by a stop's time, as after a press.
