@@ -506,7 +506,15 @@ impl<H: HandsOver> Duty for RoundTells<H> {
                         continue;
                     };
                     let texts = texts.into_iter();
-                    tells.extend(texts.map(|text| Tell::notice(&to, text, Wake::Now)));
+                    // That somebody else goes on is for the member: whoever has the row next needs it not.
+                    let is_personal = found.sent_back && found.round.handed_on;
+                    tells.extend(texts.map(|text| {
+                        let tell = Tell::notice(&to, text, Wake::Now);
+                        match is_personal {
+                            true => tell.personal(),
+                            false => tell,
+                        }
+                    }));
                     let rests = Rests {
                         events,
                         due: found.due,

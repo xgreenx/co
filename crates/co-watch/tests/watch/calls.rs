@@ -115,7 +115,10 @@ use co_messages::{
         Outgoing,
         SentTo,
     },
-    members::KeptStaff,
+    members::{
+        KeptStaff,
+        Sits,
+    },
     messages::{
         mailroom::Mailroom,
         record::{
@@ -3081,4 +3084,21 @@ fn who_took_a_review_keeps_the_seat_while_its_chat_works_on_something_else() {
     assert!(seats.take(SECOND, Some(URL)).is_err());
     seats.desk.works(&[(review, FIRST)], &[(review, FIRST)]);
     assert_eq!(seats.open(FIRST), 1);
+}
+
+/// Break: leave the ask of a lead who took a review at the review, which no lead runs, and its verdict settles nothing.
+#[test]
+fn whoever_takes_a_review_has_its_ask_a_lead_too() {
+    for (member, role) in [(FIRST, "developer"), (LEAD, "team-lead")] {
+        let mut seats = Seats::of(READY);
+        seats.called();
+        seats.desk.works(&[], &[]);
+        let taken = seats.taken(member, Some(URL)).expect("the seat");
+        let action = taken.action.expect("an action");
+        assert_eq!(action.role.as_str(), role);
+        let session = Some(member.to_owned());
+        let runners = seats.desk.staff.runs(Some(&[Sits { action, session }]));
+        seats.desk.knows(runners.expect("who runs what"));
+        assert_eq!(seats.open(member), 1, "{role}");
+    }
 }

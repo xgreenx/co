@@ -956,10 +956,15 @@ impl SeatTakes {
             });
         };
         let action = self.action(member, act);
-        let ask = self.sends.ask_read(member, action.as_ref(), &text, &acts)?;
+        // Who leads work runs no review, so its ask lies with the member.
+        let reach = self.sends.staff.reach().map_err(NoticeError::from)?;
+        let review = action
+            .as_ref()
+            .filter(|_| !reach.directory.leads_work(member));
+        let ask = self.sends.ask_read(member, review, &text, &acts)?;
         // The next pass of the duty reads the time off the ask too.
         let asked = |mailroom: &Mailroom| {
-            let called = mailroom.called(member, action.as_ref(), &[&text])?;
+            let called = mailroom.called(member, review, &[&text])?;
             (called.id == ask).then_some(called.at)
         };
         let since = self.sends.room.read(asked);

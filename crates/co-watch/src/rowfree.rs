@@ -685,7 +685,8 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
                  {id} {row}`. {known}",
                 self.co.display()
             );
-            tells.push(Tell::notice(&member.session, text, Wake::Now));
+            // The row is no longer theirs, whatever the mailroom still knows.
+            tells.push(Tell::notice(&member.session, text, Wake::Now).personal());
         }
         tells
     }

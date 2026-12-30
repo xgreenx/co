@@ -521,6 +521,11 @@ impl Desk {
         for (key, member) in runs {
             runners.runs(action(key), *member);
         }
+        self.knows(runners);
+    }
+
+    /// The mailroom knows who runs what, as `runners` tells.
+    pub(crate) fn knows(&self, runners: Runners) {
         let end = LogEnd {
             file: self.tasks.root().join("staff/events.jsonl"),
             end: 0,
