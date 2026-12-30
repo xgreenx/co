@@ -21,7 +21,6 @@ use co_messages::{
             Awaited,
             Ending,
             Merge,
-            Record,
             Settling,
             Wake,
         },
