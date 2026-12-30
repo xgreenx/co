@@ -90,7 +90,8 @@ impl<'s> Endings<'s> {
     }
 
     /// The action that a command of the member `name`, which may name a `row`, is started from: of those that the conversation of
-    /// its chat knows, by `roster`, the one given last that is not over. None where nobody can tell.
+    /// its chat knows, by `roster`, the one given last that is not over, nor the work on a row that is not theirs any more. None
+    /// where nobody can tell.
     pub fn started_from(
         &mut self,
         roster: &Roster,
@@ -98,7 +99,13 @@ impl<'s> Endings<'s> {
         row: Option<(&TaskId, &str)>,
     ) -> Result<Option<Action>, StoreError> {
         for action in roster.may_start(name, row) {
-            if !self.is_over(action)? {
+            let is_theirs = match &action.act {
+                Act::Work(row) => {
+                    self.planned(row)?.is_some_and(|row| row.owned_by(name))
+                }
+                _ => true,
+            };
+            if is_theirs && !self.is_over(action)? {
                 return Ok(Some(action.clone()));
             }
         }
@@ -107,13 +114,18 @@ impl<'s> Endings<'s> {
 
     /// Whether `row` is over by its plan; none where that has no such row.
     fn row_ended(&mut self, row: &Subtask) -> Result<Option<bool>, StoreError> {
+        Ok(self.planned(row)?.map(|row| row.ended()))
+    }
+
+    /// `row` as its plan has it; none where that has no such row.
+    fn planned(&mut self, row: &Subtask) -> Result<Option<Row>, StoreError> {
         let task = row.task.as_str();
         if !self.plans.contains_key(task) {
             self.plans.insert(task.to_owned(), self.store.plan(task)?);
         }
         let plan = self.plans.get(task);
         let rows = plan.map(|plan| plan.named(&[&row.row])).unwrap_or_default();
-        Ok(rows.first().map(Row::ended))
+        Ok(rows.into_iter().next())
     }
 
     /// `action` under its one name: a change has a number before a request shows it, and the link of that after.

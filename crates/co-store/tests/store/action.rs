@@ -336,23 +336,25 @@ fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
 type Takes<'a> = &'a [&'a [&'a String]];
 
 /// Breaks: tell the work on another row than the command names; drop the review from which a run names a row; tell no piece where
-/// the conversation was given more than one, or one that is over; or look for the member by its session, which no command names.
+/// the conversation was given more than one; tell one that is over, or that its member gave back; or look for the member by its session, which no command names.
 #[test]
 fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
 -> Result<(), Box<dyn Error>> {
     let folder = TaskFolder::open();
     let task = folder.staffed().id;
     let plan = "| task | owner | state |\n|---|---|---|\n| Menu. it | dry-developer | open |\n\
-        | Till. it | dry-developer | open |\n| Fee. it | dry-developer | done |\n";
+        | Till. it | dry-developer | open |\n| Fee. it | dry-developer | done |\n\
+        | Bell. it | free (developer) | open |\n| Oven. it | some-one | open |\n";
     fs::write(folder.root().join(&task).join("plan.md"), plan)?;
     let store = folder.store().reading();
     let own = "local_developer";
     let work = |row: &str| format!("developer/work/{task}/{row}");
     let (menu, till, fee) = (&work("Menu"), &work("Till"), &work("Fee"));
+    let (bell, oven) = (&work("Bell"), &work("Oven"));
     let review = &"developer/review/C-0001".to_owned();
     let of = task.parse()?;
     // What each take left the conversation with, the row that the command names, and what it is started from.
-    let cases: [(Takes<'_>, Option<&str>, Option<&String>); 9] = [
+    let cases: [(Takes<'_>, Option<&str>, Option<&String>); 11] = [
         (&[&[menu]], None, Some(menu)),
         (&[&[menu]], Some("Menu"), Some(menu)),
         (&[&[menu]], Some("Till"), None),
@@ -361,6 +363,8 @@ fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
         (&[&[menu], &[menu, till]], None, Some(till)),
         (&[&[menu], &[menu, till]], Some("Menu"), Some(menu)),
         (&[&[menu], &[menu, fee]], None, Some(menu)),
+        (&[&[menu], &[menu, bell]], None, Some(menu)),
+        (&[&[menu], &[menu, oven]], None, Some(menu)),
         (&[&[fee]], None, None),
     ];
     for (takes, row, told) in cases {

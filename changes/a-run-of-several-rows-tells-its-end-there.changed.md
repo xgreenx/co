@@ -1,2 +1,2 @@
-- **The end of a run reaches a chat that took several rows at once.** It is told at the row that the chat took last and that is
-  still open, or at the one that `--row` names. It went to a team lead before, where nobody had typed `--row`.
+- **The end of a run reaches a chat that took several rows at once.** It is told at the row that the chat took last, still has
+  and has not ended, or at the one that `--row` names. It went to a team lead before, where nobody had typed `--row`.
