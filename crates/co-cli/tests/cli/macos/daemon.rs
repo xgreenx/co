@@ -1466,15 +1466,8 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
 fn a_message_whose_refusal_went_to_a_file_comes_with_the_hook_and_is_read_then() {
     let lab = Lab::open();
     lab.leads().unwrap_or_else(|e| panic!("{e}"));
-    let conversation = "5f1c0a7e-0000-4000-8000-000000000001";
-    let project = lab.home.path().join(".claude").join("projects").join("-w");
-    fs::create_dir_all(&project).unwrap_or_else(|e| panic!("{e}"));
-    let transcript = project.join(format!("{conversation}.jsonl"));
-    let mut lines =
-        r#"{"type":"user","uuid":"u-1","message":{"role":"user","content":"go"}}"#
-            .to_owned()
-            + "\n";
-    fs::write(&transcript, &lines).unwrap_or_else(|e| panic!("{e}"));
+    let mut transcript = lab.transcript();
+    let conversation = Transcript::CONVERSATION;
     let serving = lab.serving_by_home();
     let sent = lab.send("the oven is cold");
     let caught = lab.home.path().join("caught.txt");
@@ -1503,21 +1496,8 @@ fn a_message_whose_refusal_went_to_a_file_comes_with_the_hook_and_is_read_then()
         "{}",
         added.additional_context
     );
-    let line = AddedLine {
-        r#type: "attachment",
-        uuid: "a-1",
-        attachment: Attachment {
-            r#type: "hook_additional_context",
-            content: [&added.additional_context],
-            hook_event: "PostToolUseFailure",
-        },
-    };
-    lines += &serde_json::to_string(&line).unwrap_or_else(|e| panic!("{e}"));
-    // The model's next message, whose tool call runs the step again.
-    lines += "\n";
-    lines += r#"{"type":"assistant","uuid":"a-2","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"on it"}]}}"#;
-    lines += "\n";
-    fs::write(&transcript, &lines).unwrap_or_else(|e| panic!("{e}"));
+    transcript.takes("PostToolUseFailure", &added.additional_context);
+    transcript.answers();
     assert_eq!(
         lab.run(&forward).err,
         format!("co: reminders for {OWNER} belong to the manager\n")
@@ -2239,6 +2219,58 @@ fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next
     serving.crash();
 }
 
+/// The transcript of dev-2's conversation, as Claude Code writes it.
+struct Transcript(PathBuf);
+
+impl Transcript {
+    const CONVERSATION: &str = "5f1c0a7e-0000-4000-8000-000000000001";
+
+    /// Appends `line`.
+    fn add(&mut self, line: &str) {
+        let mut file = File::options()
+            .append(true)
+            .create(true)
+            .open(&self.0)
+            .unwrap_or_else(|e| panic!("{e}"));
+        writeln!(file, "{line}").unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// The conversation takes `text`, which the hook of `event` added.
+    fn takes(&mut self, event: &'static str, text: &str) {
+        let line = AddedLine {
+            r#type: "attachment",
+            uuid: "a-1",
+            attachment: Attachment {
+                r#type: "hook_additional_context",
+                content: [text],
+                hook_event: event,
+            },
+        };
+        self.add(&serde_json::to_string(&line).unwrap_or_else(|e| panic!("{e}")));
+    }
+
+    /// The model's next message, whose tool call runs the next step.
+    fn answers(&mut self) {
+        self.add(
+            r#"{"type":"assistant","uuid":"a-2","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"on it"}]}}"#,
+        );
+    }
+}
+
+impl Lab {
+    /// The transcript of a conversation that began with a prompt.
+    fn transcript(&self) -> Transcript {
+        let project = self.home.path().join(".claude").join("projects").join("-w");
+        fs::create_dir_all(&project).unwrap_or_else(|e| panic!("{e}"));
+        let mut transcript =
+            Transcript(project.join(format!("{}.jsonl", Transcript::CONVERSATION)));
+        transcript.add(
+            r#"{"type":"user","uuid":"u-1","message":{"role":"user","content":"go"}}"#,
+        );
+        transcript
+    }
+}
+
 /// A transcript line that holds what a hook added, as Claude Code writes it.
 #[derive(Serialize)]
 struct AddedLine<'a> {
@@ -2263,15 +2295,8 @@ struct Attachment<'a> {
 fn a_forward_step_runs_once_the_transcript_holds_the_message_a_hook_added() {
     let lab = Lab::open();
     lab.leads().unwrap_or_else(|e| panic!("{e}"));
-    let conversation = "5f1c0a7e-0000-4000-8000-000000000001";
-    let project = lab.home.path().join(".claude").join("projects").join("-w");
-    fs::create_dir_all(&project).unwrap_or_else(|e| panic!("{e}"));
-    let transcript = project.join(format!("{conversation}.jsonl"));
-    let mut lines =
-        r#"{"type":"user","uuid":"u-1","message":{"role":"user","content":"go"}}"#
-            .to_owned()
-            + "\n";
-    fs::write(&transcript, &lines).unwrap_or_else(|e| panic!("{e}"));
+    let mut transcript = lab.transcript();
+    let conversation = Transcript::CONVERSATION;
     let serving = lab.serving_by_home();
     let co = |args: &[&str]| lab.run(args);
     let forward = ["remind", "done", "R-9999"];
@@ -2293,23 +2318,9 @@ fn a_forward_step_runs_once_the_transcript_holds_the_message_a_hook_added() {
     );
     co(&forward).refused_over(sent.id);
 
-    let line = AddedLine {
-        r#type: "attachment",
-        uuid: "a-1",
-        attachment: Attachment {
-            r#type: "hook_additional_context",
-            content: [&added.additional_context],
-            hook_event: "UserPromptSubmit",
-        },
-    };
-    lines += &serde_json::to_string(&line).unwrap_or_else(|e| panic!("{e}"));
-    lines.push('\n');
-    fs::write(&transcript, &lines).unwrap_or_else(|e| panic!("{e}"));
+    transcript.takes("UserPromptSubmit", &added.additional_context);
     co(&forward).refused_over(sent.id);
-    // The model's next message, whose tool call runs the step.
-    lines += r#"{"type":"assistant","uuid":"a-2","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"on it"}]}}"#;
-    lines.push('\n');
-    fs::write(&transcript, &lines).unwrap_or_else(|e| panic!("{e}"));
+    transcript.answers();
     let ran = co(&forward);
     assert_eq!(
         ran.err,

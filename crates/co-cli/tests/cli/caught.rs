@@ -14,12 +14,12 @@ use std::{
     sync::{
         Arc,
         Mutex,
-        PoisonError,
     },
 };
 
 use co_core::{
     CLAUDE_CHILD,
+    Whole as _,
     daemon::{
         Request,
         Route as _,
@@ -109,7 +109,7 @@ impl Chat {
         };
         let reads = Arc::clone(&marked);
         stand_in.serve(move |request: Request<IgnoredAny>| {
-            let mut read = reads.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut read = reads.lock().whole();
             match request.route.as_str() {
                 OpenRoute::NAME => {
                     let open: Vec<Item> = read
@@ -188,7 +188,7 @@ impl Chat {
 
     /// The messages that were marked read.
     fn marked(&self) -> Vec<MessageId> {
-        let marked = self.marked.lock().unwrap_or_else(PoisonError::into_inner);
+        let marked = self.marked.lock().whole();
         marked.clone()
     }
 }
