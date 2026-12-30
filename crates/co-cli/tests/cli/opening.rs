@@ -57,7 +57,10 @@ use co_ledger::decisions::{
     Reach,
 };
 use co_messages::{
-    answer::Identify,
+    answer::{
+        Answer as _,
+        Identify,
+    },
     envelope::Asking,
     messages::{
         left_open::Owed,
@@ -77,7 +80,10 @@ use co_review::state::{
 };
 use co_session::shown::ShownCall;
 use co_store::{
-    action::Action,
+    action::{
+        Action,
+        NamedAction,
+    },
     roster::{
         Began,
         Change,
@@ -172,6 +178,11 @@ impl Case {
     /// The daemon's own opener over the case, whose member has the seat of the review of `change`.
     fn opener(&self, change: &ChangeName) -> Outcome<TakesReviews> {
         self.has_seats_of(change, PEER, &[TOOK.parse()?])?;
+        self.opens()
+    }
+
+    /// The daemon's own opener over the case.
+    fn opens(&self) -> Outcome<TakesReviews> {
         let seats = self.seat_takes()?;
         let build = Build::at(self.folder.suite().root().join("settings"));
         let env = [("HOME", self.home.path()), ("CO_STORE", self.folder.root())];
@@ -192,6 +203,40 @@ impl Case {
             },
             seat: OwnSeat::default(),
         })
+    }
+}
+
+impl Case {
+    /// The same opener, whose commands hear from the mailroom what waits at an action.
+    pub(crate) fn opens_with_asks(&self) -> Outcome<TakesReviews> {
+        let opener = self.opens()?;
+        let (runs, seat) = (opener.runs.clone(), opener.seat.clone());
+        let named = WithOwnSeat {
+            seat,
+            others: Arc::new(Nobody),
+        };
+        let pid = process::id().cast_signed();
+        let own = Caller {
+            pid,
+            pid_version: Process(pid).version().ok_or("this process runs")?,
+        };
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
+        stand_in.serve(move |asked: Request<NamedAction>| {
+            if asked.route != OwedAtRoute::NAME {
+                return Answer::refused("nobody knows");
+            }
+            let owed = named
+                .asking(&own)
+                .and_then(|asking| runs.answer(&asking, asked.ask));
+            match owed {
+                Ok(owed) => Answer::of(&owed),
+                Err(why) => Answer::refused(&why.to_string()),
+            }
+        });
+        Ok(opener)
     }
 }
 
@@ -335,7 +380,7 @@ impl Case {
 
 impl Case {
     /// The owner decided `settles` for `row`.
-    fn decides(&self, settles: &str, row: &str) -> Outcome {
+    pub(crate) fn decides(&self, settles: &str, row: &str) -> Outcome {
         let level = Level::Task {
             task: self.task.parse()?,
             rows: [row.parse()?].into(),
