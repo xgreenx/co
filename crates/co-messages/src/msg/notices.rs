@@ -443,11 +443,27 @@ pub struct WatcherSends {
     pub settings: Settings,
 }
 
+/// What a word of the watcher's to one member is about, which says where it lies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum About {
+    /// The one piece of the member's that these name; the member itself where they name none of its pieces or more than one.
+    Named(BTreeSet<Named>),
+    /// This action, where the member's chat runs it or is on its way to it; the member itself where it does not.
+    Action(Action),
+}
+
+impl Default for About {
+    /// No piece: the member itself.
+    fn default() -> About {
+        About::Named(BTreeSet::new())
+    }
+}
+
 /// Where a message of the watcher's to one member lies.
 #[derive(Clone, Copy, Debug)]
 enum Place<'a> {
-    /// At the piece of theirs that these name, for whoever works on that; with the member where they name none.
-    Piece(&'a BTreeSet<Named>),
+    /// At the piece that this tells, for whoever works on that; with the member where it tells none.
+    Piece(&'a About),
     /// The same, by what the message itself names.
     Said,
     /// At the action, which the member just took.
@@ -460,7 +476,12 @@ impl Place<'_> {
     /// The action at which `sent` to `to` lies; none for one that lies with its members.
     fn of(self, mailroom: &Mailroom, to: &[String], sent: &Sent) -> Option<Action> {
         match (self, to) {
-            (Place::Piece(on), [member]) => mailroom.piece_on(member, on, &sent.acts),
+            (Place::Piece(About::Named(on)), [member]) => {
+                mailroom.piece_on(member, on, &sent.acts)
+            }
+            (Place::Piece(About::Action(action)), [member]) => {
+                mailroom.is_read_by(action, member).then(|| action.clone())
+            }
             (Place::Said, [member]) => mailroom.piece_of(member, sent),
             (Place::Taken(action), [_]) => {
                 mailroom.knows_runners().then(|| action.clone())
@@ -537,10 +558,10 @@ impl WatcherSends {
     }
 
     /// Logs what `shaped` makes of the watcher's notice `text` to `address`, reaching its recipients as `wake` says, and
-    /// answers its id. It lies at the piece of its one reader's that `on` names, and with them where that is empty.
+    /// answers its id. It lies at the piece of its one reader's that `on` tells, and with them where that is none.
     pub fn tell(
         &self,
-        (address, on): (&str, &BTreeSet<Named>),
+        (address, on): (&str, &About),
         text: &str,
         wake: Wake,
         shaped: impl Fn(Sent) -> Sent,

@@ -171,7 +171,7 @@ impl Mailroom {
     }
 
     /// Whether the chat of `member` runs `action`, or is on its way to the conversation of it.
-    fn is_read_by(&self, action: &Action, member: &str) -> bool {
+    pub(crate) fn is_read_by(&self, action: &Action, member: &str) -> bool {
         let coming = self.runners.coming.get(&action.place());
         self.is_run_by(action, member)
             || coming.is_some_and(|coming| coming.contains(member))

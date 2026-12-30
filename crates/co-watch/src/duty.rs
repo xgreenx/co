@@ -73,6 +73,7 @@ use co_messages::{
             Named,
         },
         notices::{
+            About,
             NoticeError,
             WatcherSends,
         },
@@ -80,6 +81,7 @@ use co_messages::{
 };
 use co_run::RunsError;
 use co_store::{
+    action::Action,
     roster::RosterError,
     store::{
         ReadStore,
@@ -149,8 +151,8 @@ pub struct Tell {
     pub of: Option<Matter>,
     /// The writes of its reader's that the duty waits for.
     pub acts: Vec<AskedAct>,
-    /// The rows and requests that it is about, for whoever works on them ([`To::piece`]).
-    pub on: BTreeSet<Named>,
+    /// The piece that it is about, for whoever works on it ([`To::piece`], [`To::action`]).
+    pub on: About,
 }
 
 /// Whom a duty's message is for. An address alone is its reader itself: a role, a lead, or a member that has to know it or
@@ -158,7 +160,7 @@ pub struct Tell {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct To {
     address: String,
-    on: BTreeSet<Named>,
+    on: About,
 }
 
 impl To {
@@ -170,7 +172,16 @@ impl To {
     ) -> To {
         To {
             address: member.into(),
-            on: on.into_iter().map(Into::into).collect(),
+            on: About::Named(on.into_iter().map(Into::into).collect()),
+        }
+    }
+
+    /// Whoever works on `action`, where it waits for them; `member` itself where its chat neither runs that nor is on its way
+    /// to it.
+    pub fn action(member: impl Into<String>, action: Action) -> To {
+        To {
+            address: member.into(),
+            on: About::Action(action),
         }
     }
 }
@@ -179,7 +190,7 @@ impl From<String> for To {
     fn from(address: String) -> To {
         To {
             address,
-            on: BTreeSet::new(),
+            on: About::default(),
         }
     }
 }

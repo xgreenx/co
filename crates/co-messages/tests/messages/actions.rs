@@ -46,7 +46,10 @@ use co_messages::{
     msg::{
         acted::AskedAct,
         decisions::LogEnd,
-        notices::WatcherSends,
+        notices::{
+            About,
+            WatcherSends,
+        },
         taken::TakenRoute,
     },
     queue::Resolve,
@@ -679,7 +682,7 @@ impl Desk {
     /// What a duty tells [`ME`] of what `on` names, and where it lies.
     fn told_me(&self, text: &str, on: &[&str], acts: &[AskedAct]) -> Sent {
         let on = on.iter().map(|on| on.parse().expect("a row or a request"));
-        let on = on.collect::<BTreeSet<_>>();
+        let on = About::Named(on.collect());
         let sent = self.sends().tell((ME, &on), text, Wake::Now, |sent| Sent {
             teller: Some(Teller {
                 duty: "a-duty".to_owned(),
@@ -765,7 +768,7 @@ fn an_ask_that_a_duty_left_with_its_member_stays_there() {
     let sent = desk
         .sends()
         .tell(
-            (ME, &BTreeSet::new()),
+            (ME, &About::default()),
             "Do you still work on T-0001/Menu?",
             Wake::Now,
             |sent| Sent {
