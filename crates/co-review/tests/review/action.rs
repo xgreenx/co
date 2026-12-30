@@ -258,11 +258,10 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
             begun: false,
             given: Vec::new(),
         });
-        // It gives what the conversation of another knows to the writer's chat.
         let began = Change::Began(Began {
             at: at.into(),
             session: "local_dev-two".to_owned(),
-            conversation: "c-1".to_owned(),
+            conversation: "c-2".to_owned(),
             empty: false,
         });
         for line in [holds, began] {
