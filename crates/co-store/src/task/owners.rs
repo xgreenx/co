@@ -4,7 +4,6 @@ use co_core::{
     At,
     ChangeName,
     MANAGER,
-    NamesChange as _,
     PrState,
     PullRequestRef,
     REVIEWER,
