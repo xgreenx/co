@@ -263,9 +263,10 @@ fn a_conversation_that_no_chat_holds_is_counted_once() {
     Log(stored.join(".unnamed/local_d/1.jsonl")).write(&told("d", "T-0002", 20));
     holds(&[("T-0001", 3), ("T-0002", 25)]);
 
-    // The same file is found in both places by a look that a move comes in between of.
-    fs::hard_link(&row.0, company.transcript("e").0).expect("linked");
-    holds(&[("T-0001", 3), ("T-0002", 25)]);
+    // A look finds the same file in both places where it moves in between.
+    fs::remove_file(&transcript.0).expect("removed");
+    fs::hard_link(&row.0, &transcript.0).expect("linked");
+    holds(&[("T-0001", 3), ("T-0002", 20)]);
 }
 
 #[test]

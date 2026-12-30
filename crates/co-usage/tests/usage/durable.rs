@@ -179,6 +179,31 @@ fn a_member_seen_running_once_keeps_its_spend_after_its_process_stops() {
     assert_eq!(company.answer(&ask).member_input("T-0001", "local_b"), 12);
 }
 
+/// Break: give the transcript to who sent most of its messages too, where another member went on in that one's conversation, and
+/// it counts twice.
+#[test]
+fn a_conversation_that_another_member_goes_on_in_counts_for_that_one_alone() {
+    let (company, ask) = company();
+    let mut lines = vec![
+        Line::user("Start on T-0001", "12:00").stamped("2026-11-01T10:00:00Z"),
+        Line::assistant("b1", 4, vec![], "").stamped("2026-11-01T10:01:00Z"),
+    ];
+    lines.extend(Line::send(
+        "s1",
+        "bin/co msg send lead-1 --body-file x",
+        "sent M-0100 to lead-1: lead-1\n",
+        "2026-11-01T10:02:00Z",
+    ));
+    company.transcript("cb").write(&lines);
+    company.running("cb", "local_b", None);
+    let document = company.answer(&ask);
+    assert_eq!(document.member_input("T-0001", "local_a"), 0);
+    assert_eq!(
+        document.input("T-0001"),
+        document.member_input("T-0001", "local_b")
+    );
+}
+
 #[test]
 fn a_conversation_its_process_left_counts_for_its_member() {
     let (company, ask) = company();
