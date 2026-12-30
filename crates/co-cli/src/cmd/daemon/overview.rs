@@ -7,7 +7,6 @@ use std::{
 };
 
 use co_core::{
-    OneLine as _,
     PullRequestRef,
     Refusal,
 };
