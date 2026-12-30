@@ -262,7 +262,7 @@ impl Carried {
 
 impl OwnCompiler {
     /// The repositories whose code is ours, as the settings name them now.
-    pub(super) fn ours(&self) -> Result<Ours, Refusal> {
+    pub(crate) fn ours(&self) -> Result<Ours, Refusal> {
         let projects = Projects::if_there(&self.build).map_err(Refusal::of)?;
         Ok(Ours {
             hooks: self.hooks.clone(),
@@ -575,7 +575,7 @@ impl OwnCompiler {
     }
 
     /// What the folder of `place` is called.
-    pub(super) fn name(place: Place) -> String {
+    pub(crate) fn name(place: Place) -> String {
         match place {
             Place::Main => MAIN.to_owned(),
             Place::Request(number) => number.to_string(),

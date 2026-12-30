@@ -75,6 +75,9 @@ unseen = []
 threads = 4
 "#;
 
+/// What the search before a push refuses.
+const REFUSED: &str = "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}']\n[notes]\nrefuse = ['(?i)token=(?P<mixed>\\w{8,})']\n";
+
 /// What the other machine does with an order: it keeps it, and has read the commit a moment later.
 const ORDERS: &str = r#"at=$(dirname "$0")
 read -r count
@@ -107,7 +110,13 @@ impl World {
     fn new() -> Outcome<World> {
         let home = tempfile::tempdir()?;
         let clone = home.path().join("clone");
-        for folder in ["clone/src", "server", "build", "github/acme"] {
+        for folder in [
+            "clone/src",
+            "server",
+            "build",
+            "github/acme",
+            ".claude/skills",
+        ] {
             fs::create_dir_all(home.path().join(folder))?;
         }
         clone.init("main");
@@ -119,6 +128,7 @@ impl World {
         for (file, text) in [
             ("build/lanes.toml", LANES),
             ("build/company.words", "Xyzzy\n"),
+            ("build/approvals.toml", REFUSED),
             ("server/order", ORDERS),
             ("server/give", GIVES),
         ] {
