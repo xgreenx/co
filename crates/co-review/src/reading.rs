@@ -6,6 +6,7 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
+        HashSet,
     },
     ffi::OsStr,
     fmt::{
@@ -663,12 +664,16 @@ impl Head<'_> {
         let mut unnamed: usize =
             users.iter().map(|group| group.unnamed(free / LINES)).sum();
         let users = Group::all_in_lines(users.as_slice(), free / LINES);
-        let changed_callers = reaches.map(Reaches::changed_callers).unwrap_or_default();
+        // The index knows the callers in generated files too, which `diff` leaves out.
+        let files: HashSet<&str> = changed.iter().map(|file| file.path).collect();
+        let changed_callers = reaches.map(|reaches| reaches.changed_callers(&files));
+        let changed_callers = changed_callers.unwrap_or_default();
         let changed_callers = Group::changed_callers(&changed_callers);
         let changed_callers =
             Group::all_in_lines(changed_callers.as_slice(), free / LINES);
         let complete = |with_near| {
-            reaches.and_then(|reaches| Head::complete(reaches, with_near, free / LINES))
+            let left = free / LINES;
+            reaches.and_then(|reaches| Head::complete(reaches, &files, with_near, left))
         };
         let taken = users.iter().chain(&changed_callers).map(String::len);
         let taken = taken.sum::<usize>() + complete(true).map_or(0, |told| told.len());
@@ -758,10 +763,15 @@ impl Head<'_> {
         told
     }
 
-    /// Which changed names have all their callers here, those one step up among them where `with_near`, as many as `left`
-    /// bytes take; none where there is no such name or no room.
-    fn complete(reaches: &Reaches, with_near: bool, mut left: usize) -> Option<String> {
-        let all = reaches.with_all_callers(with_near);
+    /// Which changed names have all their callers here, in the changed `files` or, where `with_near`, one step up, as many
+    /// as `left` bytes take; none where there is no such name or no room.
+    fn complete(
+        reaches: &Reaches,
+        files: &HashSet<&str>,
+        with_near: bool,
+        mut left: usize,
+    ) -> Option<String> {
+        let all = reaches.with_all_callers(files, with_near);
         let names = all.iter().map_while(|one| {
             let name = format!("`{}`", one.name);
             left = left.checked_sub(name.len() + 2)?;

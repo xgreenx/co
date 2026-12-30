@@ -682,8 +682,8 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
 }
 
 /// Breaks: leave a caller that changed too untold, or call a function its own caller; say that all callers of a name are here
-/// where one is not, or where they are not known; or hide in the first lines that callers are left out, how many, or what
-/// prints them.
+/// where one is not, where they are not known, or where the change leaves out the file of one, as it does a generated one; or
+/// hide in the first lines that callers are left out, how many, or what prints them.
 #[test]
 fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
     let long = |line: usize| format!("step({line});{}\n", "x".repeat(2000));
@@ -713,10 +713,19 @@ fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
         gaps: Vec::new(),
         ..reached()?
     };
-    let shown = |of: Reaches, left: usize| {
+    let beside = |diff: &str, of: Reaches, left: usize| {
         let taken = ReviewLength::default().bytes() - left;
-        at.beside("", Some(&Answer::Reaches(of)), room(taken))
+        at.beside(diff, Some(&Answer::Reaches(of)), room(taken))
     };
+    let diff = "diff --git a/a.rs b/a.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let shown = |of: Reaches, left: usize| beside(diff, of, left);
+
+    let without = beside(&diff.replace("a.rs", "b.rs"), of.clone(), 100_000)?;
+    let callers = without.callers.concat();
+    assert!(!callers.contains("above in the change"), "{callers}");
+    let told = without.callers_here;
+    assert!(told.contains("search for none: `asks`.\n"), "{told}");
+
     let beside = shown(of.clone(), 100_000)?;
     let callers = beside.callers.concat();
     assert!(
