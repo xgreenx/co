@@ -16,7 +16,6 @@ use co_core::{
     ChangeName,
     Event,
     LastRows,
-    QuestionId,
     StaffLimits,
     TaskId,
 };
@@ -40,10 +39,7 @@ use co_store::{
         Places,
         Subtask,
     },
-    raised::{
-        RaisedId,
-        TaskQuestions,
-    },
+    raised::TaskQuestions,
     roster::{
         Hold,
         Member,
@@ -84,6 +80,7 @@ use crate::{
         OwnRow,
         OwnRows,
         Parked,
+        Stay,
         WaitsFor,
     },
     plan::Ended,
@@ -231,7 +228,7 @@ impl OpenTask<'_> {
                 row: FreeRow::of(&self.task, row),
                 stays: waits
                     .as_ref()
-                    .is_some_and(|waits| board.stays(&self.task, row, waits)),
+                    .and_then(|waits| board.stays(&self.task, row, waits)),
                 waits,
                 held: !board.goes_on(&self.task, row),
             }
@@ -318,10 +315,8 @@ pub(crate) struct Board<'r> {
     pub(crate) places: Places,
     /// What a member may hold.
     pub(crate) bounds: Bounds,
-    /// From then on a wait is so new that its member stays with the row.
-    pub(crate) lately: Timestamp,
-    /// Since when each question waits, or waited, for its answer.
-    asked: BTreeMap<QuestionId, At>,
+    /// When it is read.
+    pub(crate) now: Timestamp,
     hold: Option<&'r Hold>,
     /// What it asks of a row that it offers.
     needs: OfferNeeds,
@@ -347,14 +342,6 @@ impl<'r> Board<'r> {
             now,
             hold,
         } = crew;
-        let lately = now
-            .checked_sub(SignedDuration::from(bounds.stuck))
-            .unwrap_or(Timestamp::MIN);
-        let asked = told.all().filter_map(|raised| match &raised.id {
-            RaisedId::Question(id) => Some((*id, raised.since)),
-            RaisedId::Blocker(_) => None,
-        });
-        let asked = asked.collect();
         listing
             .tasks
             .sort_by(|one, other| orders.by_task(one, other));
@@ -386,8 +373,7 @@ impl<'r> Board<'r> {
             waits,
             places,
             bounds,
-            lately,
-            asked,
+            now,
             hold,
             needs: OfferNeeds::default(),
             stages: None,
@@ -413,38 +399,45 @@ impl<'r> Board<'r> {
         self.stages.as_ref()?.rows.get(&subtask)
     }
 
-    /// Whether the member that took `row` of `task` stays with it although it waits for `waits`: for a run, or for somebody
-    /// else since a moment ago. One that was handed in keeps nobody.
-    fn stays(&self, task: &Task, row: &Row, waits: &WaitsFor) -> bool {
+    /// Why the member that took `row` of `task` stays with it although it waits for `waits`: for a run, or for somebody
+    /// else since a moment ago. One that was handed in keeps nobody. Where nobody told since when it waits, it does since
+    /// its take.
+    fn stays(&self, task: &Task, row: &Row, waits: &WaitsFor) -> Option<Stay> {
         let (WaitsFor::Plan(wait), Some(take)) = (waits, task.take_of(row)) else {
-            return false;
+            return None;
         };
         let standing = self.standing(task, row);
         if standing.is_some_and(|one| !one.requests.is_empty() && one.drafts.is_empty()) {
-            return false;
+            return None;
         }
-        let needed = match wait {
-            Wait::For(needed) => needed.as_slice(),
-            Wait::State(_) => &[],
+        let runs = match wait {
+            Wait::For(needed) => needed
+                .iter()
+                .any(|one| matches!(one.need.what, What::Run(_))),
+            Wait::State(_) => false,
         };
-        let mut since = take
-            .at
-            .max(standing.and_then(|one| one.moved).unwrap_or(take.at));
-        for one in needed {
-            match &one.need.what {
-                What::Run(_) => return true,
-                What::Question { id, .. } => {
-                    since = since.max(self.asked.get(id).copied().unwrap_or(since));
-                }
-                _ => {}
-            }
+        if runs {
+            return Some(Stay::Run);
         }
-        self.is_late(since)
+        let subtask = Subtask {
+            task: task.id.parse().ok()?,
+            row: row.id().to_owned(),
+        };
+        let shown = self
+            .stages
+            .as_ref()
+            .and_then(|stages| stages.shown(&subtask));
+        let since = shown.and_then(|shown| shown.standing.waits_since);
+        self.stays_until(since.map_or(take.at, |since| since.max(take.at)))
+            .map(Stay::Until)
     }
 
-    /// Whether `at` is so late that who waits since then stays with its row.
-    pub(crate) fn is_late(&self, at: At) -> bool {
-        Timestamp::from(at) > self.lately
+    /// Until when a member stays with a row that waits for somebody else since `at`; none once that is over.
+    pub(crate) fn stays_until(&self, at: At) -> Option<Timestamp> {
+        let end = Timestamp::from(at)
+            .checked_add(SignedDuration::from(self.bounds.stuck))
+            .unwrap_or(Timestamp::MAX);
+        (end > self.now).then_some(end)
     }
 
     /// The rows that `member` let go for an answer so lately that it stays with them, and that nobody took since.
@@ -458,17 +451,18 @@ impl<'r> Board<'r> {
             _ => false,
         };
         let of = |open: &OpenTask<'_>| {
-            let rows = open.rows.iter().filter(|row| {
-                let mut events = open.task.events_of(row.id()).rev();
-                row.taker().is_none()
-                    && events
-                        .by_ref()
-                        .take_while(|(_, event)| self.is_late(event.at))
-                        .any(|(_, event)| let_go(event))
-            });
-            let parked = rows.map(|row| Parked {
-                row: FreeRow::of(&open.task, row),
-                waits: !self.waits.state(&open.task.id, row).ready(),
+            let rows = open.rows.iter().filter(|row| row.taker().is_none());
+            let parked = rows.filter_map(|row| {
+                let events = open.task.events_of(row.id()).rev();
+                let until = events
+                    .map_while(|(_, event)| Some((event, self.stays_until(event.at)?)))
+                    .find_map(|(event, until)| let_go(event).then_some(until))?;
+                Some(Parked {
+                    row: FreeRow::of(&open.task, row),
+                    waits: !self.waits.state(&open.task.id, row).ready(),
+                    held: !self.goes_on(&open.task, row),
+                    until,
+                })
             });
             parked.collect::<Vec<Parked>>()
         };

@@ -398,6 +398,47 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     Ok(())
 }
 
+/// A member ended A and asked about B, which it took with it. Break: let the take count the question and the daemon not,
+/// and the member may take no row before an empty conversation that nobody begins.
+#[test]
+fn a_take_and_the_daemon_agree_on_a_row_that_waits_for_an_answer() -> Outcome {
+    let start: Timestamp = LATER.parse()?;
+    for (minutes, begins) in [(14, false), (16, true)] {
+        let mut desk = desk(ForWhom::Every(Every::All))?;
+        let free = "free (developer)";
+        desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        desk = desk.later();
+        desk.co("dev-row").take(desk.id(), "A")?;
+        desk.logs_end("dev-row", "A", None)?;
+        let plan = desk.file("plan.md").replacen("| open |", "| done |", 1);
+        fs::write(
+            desk.path("plan.md"),
+            format!("{}\n| F | {free} | any | open |\n", plan.trim_end()),
+        )?;
+        let asked = OpenQuestion {
+            task: desk.id().clone(),
+            row: Some("B".to_owned()),
+            at: start.into(),
+        };
+        let moves = Moves {
+            questions: [asked].into(),
+            ..Moves::default()
+        };
+        desk.moved_by("dev-row", moves.clone())?;
+        desk.go_to(start + Duration::from_secs(minutes * 60));
+        assert_eq!(desk.due(None)?.len(), usize::from(begins), "{minutes}");
+        let wanted = Wanted {
+            moves,
+            ..Wanted::from("F")
+        };
+        let refused = desk.co("dev-row").take(desk.id(), wanted).refused();
+        let anew = refused.starts_with("you ended row A of ");
+        assert_eq!(anew, begins, "after {minutes} minutes: {refused}");
+    }
+    Ok(())
+}
+
 /// Who may take no row before an empty conversation is always one that begins it. Breaks: refuse a take by the ended row
 /// alone; read the board without how far its rows are, and a merged row holds the conversation; or take a stopped row for
 /// one with nothing to write.

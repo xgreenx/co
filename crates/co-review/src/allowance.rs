@@ -1,6 +1,9 @@
 //! How much work a member holds now, against the points it should come to.
 
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
 use co_ledger::gripes::Minutes;
 use co_store::Row;
@@ -27,6 +30,8 @@ pub struct InWork {
     /// Its rows that wait for nothing, less one of a task for each open pull request there that names no row, and those that
     /// it stays with although they wait.
     pub(crate) rows: Vec<FreeRow>,
+    /// Those of them that it let go for an answer, each behind the id of its task: the plan no longer says that it took them.
+    pub(crate) parked: BTreeSet<(String, String)>,
     /// What it may hold.
     pub(crate) bounds: Bounds,
 }

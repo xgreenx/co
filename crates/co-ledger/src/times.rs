@@ -2,7 +2,10 @@
 //! review waits.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
 };
 
@@ -14,6 +17,7 @@ use co_store::{
     Points,
     Row,
 };
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Deserializer,
@@ -62,6 +66,15 @@ pub struct Waits {
     /// A member whose piece waits for somebody else has it alone for this long before it may take another.
     #[serde(deserialize_with = "Waits::time")]
     pub stuck: Minutes,
+}
+
+/// When the members that stay with a waiting row may take another one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitsEnd {
+    /// The moment it was read at: each end is after it.
+    pub at: Timestamp,
+    /// Each end, with the session of its member.
+    pub ends: BTreeSet<(Timestamp, String)>,
 }
 
 impl Default for Waits {

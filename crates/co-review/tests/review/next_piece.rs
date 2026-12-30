@@ -487,6 +487,68 @@ fn a_row_that_waits_by_the_plan_keeps_its_member_for_a_while() -> Outcome {
     Ok(())
 }
 
+/// A member writes a row for 20 minutes, then its plan has it wait for another one. Break: count the wait from the take,
+/// and the member is free at once.
+#[test]
+fn a_wait_that_the_plan_gets_later_counts_from_its_own_beginning() -> Outcome {
+    let start: Timestamp = AT.parse()?;
+    let after = |minutes: u64| start + Duration::from_secs(minutes * 60);
+    for (minutes, free) in [(21, false), (34, false), (36, true)] {
+        let mut desk = desk()?;
+        let owner = "free (developer)";
+        desk.plan(&[
+            ("A", owner, "any", "open"),
+            ("B", owner, "any", "open"),
+            ("C", "dev-two", "any", "open"),
+        ])?;
+        desk.co("dev-row")
+            .take(desk.id(), alone("A", Moves::default()))?;
+        let plan = desk.file("plan.md").replacen("| any |", "| `C` |", 1);
+        fs::write(desk.path("plan.md"), plan)?;
+        desk.waits_since("A", after(20))?;
+        desk.go_to(after(minutes));
+        let took = desk
+            .co("dev-row")
+            .take(desk.id(), alone("B", Moves::default()));
+        assert_eq!(took.is_ok(), free, "after {minutes} minutes");
+    }
+    Ok(())
+}
+
+/// Until when a member stays: with a row that waits by its plan, one it asked about, and one it let go. Breaks: leave one
+/// of the three out; tell of a run, which ends by itself; or of a wait that is over.
+#[test]
+fn the_end_of_each_wait_is_told() -> Outcome {
+    let start: Timestamp = AT.parse()?;
+    let after = |minutes: u64| start + Duration::from_secs(minutes * 60);
+    let ends = |minutes: u64, asked: bool, runs: bool| -> Outcome<Vec<Timestamp>> {
+        let mut desk = desk()?;
+        desk.plan(&[("A", "free (developer)", "any", "open")])?;
+        desk.co("dev-row").take(desk.id(), "A")?;
+        let row = Some("A".to_owned());
+        let question = OpenQuestion {
+            task: desk.id().clone(),
+            row: row.clone(),
+            at: start.into(),
+        };
+        let moves = Moves {
+            questions: asked.then_some(question).into_iter().collect(),
+            runs: runs.then(|| (desk.id().clone(), row)).into_iter().collect(),
+            ..Moves::default()
+        };
+        desk.moved_by("dev-row", moves)?;
+        desk.go_to(after(minutes));
+        let told = desk.co("dev-row").waits_end(&Roster::of(desk.store())?)?;
+        assert_eq!(told.at, after(minutes));
+        Ok(told.ends.into_iter().map(|(end, _)| end).collect())
+    };
+    assert_eq!(ends(5, true, false)?, [after(15)]);
+    assert_eq!(ends(16, true, false)?, []);
+    assert_eq!(ends(5, true, true)?, [], "the run keeps it");
+    assert_eq!(ends(5, false, false)?, []);
+    Ok(())
+}
+
 /// Breaks: name a row whose member has long waited for an answer about it; or let an ask from before the take, or one that
 /// is answered, keep it silent.
 #[test]

@@ -14,6 +14,7 @@ use co_core::{
     TaskId,
     daemon::Route,
 };
+use co_ledger::times::WaitsEnd;
 use co_messages::messages::{
     mailroom::OpenAsk,
     record::MessageId,
@@ -190,8 +191,10 @@ pub(crate) enum Moved {
     /// Perhaps a question for its task, which names none of the rows that the member holds there. It excuses the row as far
     /// as such an ask does.
     PerhapsQuestion,
-    /// A run, for it or for its task, or the answer to an ask or a question of a moment ago. Its member stays with the row.
-    Soon,
+    /// A run, for it or for its task. Its member stays with the row.
+    Run,
+    /// The answer to an ask or a question about it of this moment, which is so new that its member stays with the row.
+    New(At),
 }
 
 impl Moved {
@@ -199,7 +202,10 @@ impl Moved {
     fn is_known(self) -> bool {
         match self {
             Moved::Answer(_) | Moved::Question => true,
-            Moved::PerhapsAnswer(_) | Moved::PerhapsQuestion | Moved::Soon => false,
+            Moved::PerhapsAnswer(_)
+            | Moved::PerhapsQuestion
+            | Moved::Run
+            | Moved::New(_) => false,
         }
     }
 }
@@ -213,7 +219,8 @@ impl fmt::Display for Moved {
             Moved::Question | Moved::PerhapsQuestion => {
                 f.write_str("a question of yours")
             }
-            Moved::Soon => f.write_str("a run or an answer that may come soon"),
+            Moved::Run => f.write_str("a run"),
+            Moved::New(_) => f.write_str("an answer that may come soon"),
         }
     }
 }
@@ -243,12 +250,12 @@ impl Moves {
     /// What moves on `one`, which its member took at `taken`, none for a row nobody took: whoever owes the member an
     /// answer to an ask since then does. What names its task alone is for the rows that the member holds there, `held` of
     /// them, and is known to be for it where it is the only one; where it holds none, perhaps for each that is meant for it.
-    /// `is_late` says of what was asked then whether the member still stays with the row.
+    /// `is_new` says of what was asked then whether the member still stays with the row.
     fn on(
         &self,
         one: &FreeRow,
         (taken, held): (Option<At>, usize),
-        is_late: impl Fn(At) -> bool,
+        is_new: impl Fn(At) -> bool,
     ) -> Option<Moved> {
         let row = one.row.id();
         let is = |task: &TaskId, of: &str| task.as_str() == one.task && of == row;
@@ -266,7 +273,7 @@ impl Moves {
             (taken.is_some() || held == 0) && of.is_none() && is(task, row)
         };
         if self.runs.iter().any(|(task, of)| works(task, of)) {
-            return Some(Moved::Soon);
+            return Some(Moved::Run);
         }
         let waits = asks()
             .filter(about)
@@ -278,7 +285,7 @@ impl Moves {
         let waits = waits.chain(questions.map(|one| (one.at, Moved::Question)));
         // The oldest says how long the row waits.
         if let Some((at, moved)) = waits.min_by_key(|(at, _)| *at) {
-            return Some(if is_late(at) { Moved::Soon } else { moved });
+            return Some(if is_new(at) { Moved::New(at) } else { moved });
         }
         if let Some(ask) = asks().find(|ask| ask.about.is_none()) {
             return Some(Moved::PerhapsAnswer(ask.id));
@@ -291,7 +298,7 @@ impl Moves {
             return Some(Moved::PerhapsQuestion);
         }
         let runs = self.runs.iter().any(|(task, of)| perhaps(task, of));
-        runs.then_some(Moved::Soon)
+        runs.then_some(Moved::Run)
     }
 }
 
@@ -307,7 +314,7 @@ impl Board<'_> {
         let held = self.held(member).into_iter();
         let there = held.filter(|row| row.task.as_str() == one.task).count();
         let taken = (take.map(|take| take.at), there);
-        moves.on(one, taken, |at| self.is_late(at))
+        moves.on(one, taken, |at| self.stays_until(at).is_some())
     }
 
     /// What `member` has in work, without the rows that `moves` goes on with.
@@ -345,7 +352,7 @@ impl Board<'_> {
                 Moved::PerhapsQuestion => Some(format!(
                     " A question of yours for {task} names no row: one that names {row} says what it waits for."
                 )),
-                Moved::Answer(_) | Moved::Question | Moved::Soon => None,
+                Moved::Answer(_) | Moved::Question | Moved::Run | Moved::New(_) => None,
             }
         });
         each.next().unwrap_or_default()
@@ -362,6 +369,33 @@ impl Company<'_> {
             now.has_request() || now.to_start().next().is_some()
         });
         Ok(busy.map(|member| member.session.clone()).collect())
+    }
+
+    /// When each member of `roster` that stays with a waiting row may take another one.
+    pub fn waits_end(&self, roster: &Roster) -> Result<WaitsEnd, CompanyError> {
+        let board = self.board(roster)?;
+        let each = self.moves.moves();
+        let of = |member: &Member| {
+            let (stands, moves) = (board.now(member), each.of(member));
+            let asked = stands.to_start().filter_map(|row| {
+                match board.moved(row, member, &moves)? {
+                    Moved::New(at) => board.stays_until(at),
+                    Moved::Answer(_)
+                    | Moved::Question
+                    | Moved::PerhapsAnswer(_)
+                    | Moved::PerhapsQuestion
+                    | Moved::Run => None,
+                }
+            });
+            let ends: Vec<Timestamp> = asked.chain(stands.stays_end()).collect();
+            ends.into_iter()
+                .map(|end| (end, member.session.clone()))
+                .collect::<Vec<_>>()
+        };
+        Ok(WaitsEnd {
+            at: board.now,
+            ends: roster.members().iter().flat_map(of).collect(),
+        })
     }
 
     /// The rows `member` took that it can work on now and that nothing moves on: none with an open request or a wait, and

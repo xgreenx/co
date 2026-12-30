@@ -11,6 +11,7 @@ use co_store::{
     Wait,
     roster::Rest,
 };
+use jiff::Timestamp;
 
 use crate::{
     allowance::{
@@ -84,8 +85,8 @@ pub(crate) struct OwnRow {
     pub(crate) row: FreeRow,
     /// What it waits for, whatever the owner's hold says; none for one that leaves its member something to write.
     pub(crate) waits: Option<WaitsFor>,
-    /// Whether its member stays with it although it waits: for a run, or for somebody else since a moment ago.
-    pub(crate) stays: bool,
+    /// Why its member stays with it although it waits; none for one that frees its member.
+    pub(crate) stays: Option<Stay>,
     /// Whether the owner's hold stops it.
     pub(crate) held: bool,
 }
@@ -97,6 +98,15 @@ impl OwnRow {
     }
 }
 
+/// Why a member stays with a row that waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stay {
+    /// The row waits for a run.
+    Run,
+    /// It waits for somebody else, and until then its member stays.
+    Until(Timestamp),
+}
+
 /// A row that a member let go a moment ago for an answer.
 #[derive(Clone, Debug)]
 pub(crate) struct Parked {
@@ -104,6 +114,10 @@ pub(crate) struct Parked {
     pub(crate) row: FreeRow,
     /// Whether it still waits.
     pub(crate) waits: bool,
+    /// Whether the owner's hold stops it.
+    pub(crate) held: bool,
+    /// Until then its member stays with it.
+    pub(crate) until: Timestamp,
 }
 
 /// What a member has in one open task.
@@ -181,7 +195,7 @@ impl MemberNow {
     /// one is for, so it takes off the largest.
     pub(crate) fn in_work(&self) -> InWork {
         let of = |own: &OwnRows| {
-            let stays = |own: &&OwnRow| own.stays && !own.held;
+            let stays = |own: &&OwnRow| own.stays.is_some() && !own.held;
             let ready = own.rows.iter().filter(|own| own.ready());
             let mut ready: Vec<&OwnRow> = ready.collect();
             ready.sort_by_key(|own| Reverse(InWork::weight(&own.row.row)));
@@ -189,9 +203,13 @@ impl MemberNow {
             let rows = rows.chain(own.rows.iter().filter(stays));
             rows.map(|own| own.row.clone()).collect::<Vec<_>>()
         };
-        let parked = self.parked.iter().filter(|one| one.waits);
-        let parked = parked.map(|one| one.row.clone());
+        let parked = self.parked.iter().filter(|one| one.waits && !one.held);
+        let parked: Vec<FreeRow> = parked.map(|one| one.row.clone()).collect();
+        let ids = parked
+            .iter()
+            .map(|one| (one.task.clone(), one.row.id().to_owned()));
         InWork {
+            parked: ids.collect(),
             rows: self.going().flat_map(of).chain(parked).collect(),
             bounds: self.bounds,
         }
@@ -207,7 +225,17 @@ impl MemberNow {
     /// and those it stays with.
     pub(crate) fn remembered(&self) -> impl Iterator<Item = &FreeRow> {
         self.going()
-            .flat_map(|own| own.begun(|own| own.waits.is_none() || own.stays))
+            .flat_map(|own| own.begun(|own| own.waits.is_none() || own.stays.is_some()))
+    }
+
+    /// When it stays no more with each row that waits for somebody else.
+    pub(crate) fn stays_end(&self) -> impl Iterator<Item = Timestamp> {
+        let own = self.going().flat_map(|own| &own.rows);
+        let own = own.filter_map(|own| match own.stays? {
+            Stay::Until(end) => Some(end),
+            Stay::Run => None,
+        });
+        own.chain(self.parked.iter().map(|one| one.until))
     }
 
     /// Its open pieces that leave it nothing to write, each with what it waits for.
