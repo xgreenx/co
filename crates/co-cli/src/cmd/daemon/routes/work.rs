@@ -203,6 +203,7 @@ impl Common<'_> {
                 home: self.daemon.home.clone(),
             },
             next: self.next.clone(),
+            pulls: self.crowd.pulls.clone(),
         };
         let nexts = self.nexts();
         let givens = Givens {

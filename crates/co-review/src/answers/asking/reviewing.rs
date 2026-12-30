@@ -649,11 +649,10 @@ impl Company<'_, Store> {
             return Ok(Vec::new());
         };
         self.store.write(|write| {
-            let mut rows = AnswerLog::rows(
-                &*write,
-                at.task_id,
-                asker.task.linked_prs().chain([at.pr]),
-            )?;
+            // A task keeps its answers for good, and the write waits for this read.
+            let task = &asker.task;
+            let counted = task.linked_prs().filter(|pr| Past::counts(task, at.pr, pr));
+            let mut rows = AnswerLog::on(&*write, at.task_id, counted.chain([at.pr]))?;
             // They come pull request by pull request, and a line's place counts as its age.
             rows.sort_by_key(|row| row.at);
             let past = Past {

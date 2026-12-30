@@ -55,8 +55,9 @@ fn an_action_has_one_text() {
         "architect/draft/T-0001/Menu/1",
         "security-auditor/agree/T-0001",
         "developer/look/T-0001/Menu",
+        "architect/research/T-0001/Menu",
+        "architect/research/T-0001/Menu.fire",
         "architect/ask/M-0001",
-        "developer/ask/costs/0a1b2c",
         "developer/bake/T-0001/Menu",
     ] {
         let action: Action = text.parse().expect(text);
@@ -72,11 +73,12 @@ fn an_action_has_one_text() {
         "developer/T-0001/Menu",
         "developer/work/Menu",
         "developer/draft/T-0001/Menu",
-        "developer/ask/../../keys",
+        "developer/research/T-0001",
+        "developer/research/../../keys",
         "developer/work/T-0001/..",
         "developer/work/T-0001/Menu/",
         "../work/T-0001/Menu",
-        "developer/ask/a word",
+        "developer/research/T-0001/a word",
         "/work/T-0001/Menu",
         "a developer/work/T-0001/Menu",
         "developer/review/acme/shop",
@@ -180,6 +182,10 @@ fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>
     assert!(over(&work("developer", "Fee"))?);
     assert!(over(&work("developer", "Gone"))?);
     assert!(!over(&request.to_string())?);
+    let asks = |on: &str| format!("architect/research/{task}/{on}");
+    assert!(!over(&asks("Menu"))? && !over(&asks("fire"))?);
+    assert!(over(&asks("Fee"))?, "its row is done");
+    assert!(over("architect/research/T-0999/Menu")?);
     assert!(!over("developer/ask/M-1")?);
     let settled = PrSettled {
         url: pull(URL).into(),

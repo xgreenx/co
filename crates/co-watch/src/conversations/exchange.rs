@@ -118,7 +118,8 @@ pub struct Next {
     pub session: String,
     /// What it goes on with.
     pub action: Action,
-    /// Whether it does so in no conversation that knows anything else: who wrote a change reviews it apart from the work.
+    /// Whether it does so in no conversation that knows anything else: who wrote a change reviews it apart from the work, and a
+    /// research is answered apart from any.
     pub apart: bool,
     /// The messages it read since its last summary: no other conversation knows them.
     pub read: Vec<MessageId>,
@@ -126,8 +127,8 @@ pub struct Next {
 
 /// What is told of chats, and the end of their processes.
 pub trait Chats: Send + 'static {
-    /// The chats whose next piece begins.
-    fn next(&self) -> Result<Vec<Next>, Refusal>;
+    /// The chats whose next piece begins, where those of `going` are on their way to one, by session.
+    fn next(&self, going: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal>;
 
     /// What keeps the chat of `session` as it is now, such as a turn that runs; none where nothing does.
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal>;
@@ -473,6 +474,14 @@ impl Conversations {
         })
     }
 
+    /// Whether the exchange of the chat of `session` began and does not end: the process that it ends came up again with the
+    /// conversation that it was to leave, as whoever asks from there shows.
+    pub fn is_stuck(&self, roster: &Roster, session: &str) -> Result<bool, Refusal> {
+        let moves: BTreeMap<String, Move> = self.under_way(MOVES)?;
+        let one = moves.get(session);
+        Ok(one.is_some_and(|one| !one.is_written(session, roster)))
+    }
+
     /// Where the conversation goes that lies in the chat of `session`.
     fn place_of(&self, session: &str, one: &Move) -> PathBuf {
         match &one.kept_by {
@@ -675,16 +684,20 @@ impl<C: Chats> Exchange<C> {
         now: Timestamp,
     ) -> Result<(), Refusal> {
         match stored.exists() {
-            true => self.carry(stored, &Self::beside(stored, now)?),
+            true => self.carry(stored, &Self::beside(stored, now, |_| false)?),
             false => Ok(()),
         }
     }
 
-    /// A free name beside the conversation in the store at `stored`, by the moment `now`.
-    pub(crate) fn beside(stored: &Path, now: Timestamp) -> Result<PathBuf, Refusal> {
+    /// A free name beside the conversation in the store at `stored`, by the moment `now`: none that `is_meant` for another one.
+    pub(crate) fn beside(
+        stored: &Path,
+        now: Timestamp,
+        is_meant: impl Fn(&Path) -> bool,
+    ) -> Result<PathBuf, Refusal> {
         let mut names = (now.as_millisecond()..)
             .map(|at| stored.with_extension(format!("{at}.jsonl")));
-        let free = names.find(|name| !name.exists());
+        let free = names.find(|name| !name.exists() && !is_meant(name));
         free.ok_or_else(|| {
             Refusal::new(format!("no name is free beside {}", stored.display()))
         })
@@ -972,7 +985,7 @@ impl<C: Chats> Exchange<C> {
         if lies {
             let away = if away == place {
                 // The same action keeps the one that the chat goes on with, which has that place.
-                Self::beside(&away, now)?
+                Self::beside(&away, now, |_| false)?
             } else {
                 // One that lies there under the same action is older.
                 self.step_aside(&away, now)?;
@@ -1234,6 +1247,11 @@ impl<C: Chats> Exchange<C> {
                     ),
                 }
             }
+            Act::Research(on) => format!(
+                "The questions that wait there come to you as messages: answer each with `co msg send <who asks> --re <id>`. \
+                 `co summary {} {}` prints how far the row of that name is, where the plan has one",
+                on.task, on.row
+            ),
             _ => format!("`co action {action}` prints where it stands"),
         };
         let read = self.read_last(session, &one.read);
@@ -1309,7 +1327,9 @@ impl<C: Chats> Duty for Exchange<C> {
         if let Some(set) = Exchanges::of(&self.build).map_err(Refusal::of)?
             && set.members.is_anybody()
         {
-            let all = self.chats.next()?;
+            let going = moves.iter().chain(&waiting);
+            let going = going.map(|(session, one)| (session.clone(), one.action.clone()));
+            let all = self.chats.next(&going.collect())?;
             let wanted: Vec<Action> =
                 all.iter().map(|next| next.action.clone()).collect();
             for next in all {
@@ -1321,7 +1341,10 @@ impl<C: Chats> Duty for Exchange<C> {
                 } = &next;
                 let member = roster.by_session(session);
                 let served = member.is_some_and(|member| set.serves(member));
-                if !served || moves.contains_key(session) {
+                // Another chat that is on its way to a research answers there.
+                let is_taken = matches!(action.act, Act::Research(_))
+                    && moves.values().any(|one| one.action == *action);
+                if !served || is_taken || moves.contains_key(session) {
                     continue;
                 }
                 // Its own conversation comes back first, and the one that it goes on in to the store.

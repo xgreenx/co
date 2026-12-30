@@ -33,6 +33,8 @@ pub struct LentRepo<'a> {
     lent: Vec<(OsString, OsString)>,
     /// The top folder of the files that git compares with the index; none where it compares none.
     files: Option<PathBuf>,
+    /// What git's answer holds, and the most bytes that it may take.
+    most: Option<(&'static str, u64)>,
 }
 
 /// Why there is none.
@@ -64,6 +66,7 @@ impl<'a> LentRepo<'a> {
             own: Rc::new(tempfile::tempdir()?),
             lent: Vec::new(),
             files: None,
+            most: None,
         };
         repo.git(&["init", "--quiet", "--bare", "--template=", "."])?
             .checked()?;
@@ -247,6 +250,13 @@ impl<'a> LentRepo<'a> {
         self
     }
 
+    /// The same one, where an answer to [`LentRepo::git`] or [`LentRepo::fed`], which holds `what`, is refused past `most`
+    /// bytes.
+    pub fn at_most(mut self, what: &'static str, most: u64) -> LentRepo<'a> {
+        self.most = Some((what, most));
+        self
+    }
+
     /// The commits of the refs of the clone whose top folder is `top`, by name, but for those that stand for a remote's. A tag
     /// with a text of its own has the commit that it stands on.
     pub fn refs_of(&self, top: &Path) -> Result<Vec<(String, Sha)>, LentError> {
@@ -282,8 +292,11 @@ impl<'a> LentRepo<'a> {
         let own = self.own.path();
         let more = [&self.lent[..], &[("GIT_DIR".into(), own.into())]].concat();
         let folder = self.files.as_deref().unwrap_or(own);
-        self.runner
-            .run(&self.asks(words, folder, &more).input(input))
+        let mut asked = self.asks(words, folder, &more).input(input);
+        if let Some((what, most)) = self.most {
+            asked = asked.at_most(what, most);
+        }
+        self.runner.run(&asked)
     }
 
     /// A question to git in `folder`, with the same switches wherever it is asked: it takes no variable of the caller's

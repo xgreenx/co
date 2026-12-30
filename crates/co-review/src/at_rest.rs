@@ -425,6 +425,9 @@ impl Company<'_> {
             exchanges: exchanges.as_ref(),
             ..self.fresh_start(roster)
         };
+        if !fresh.is_exchanged(member) {
+            return Ok(BTreeMap::new());
+        }
         let mut strange = Vec::new();
         for row in rows {
             let task = self.store.shared(row.task.as_str())?;

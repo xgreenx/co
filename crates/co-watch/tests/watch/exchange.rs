@@ -1,7 +1,10 @@
 //! A chat goes on with its next piece in the conversation of that piece.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     fs,
     os::unix::fs::MetadataExt as _,
@@ -84,6 +87,7 @@ use tempfile::TempDir;
 
 mod lending;
 mod old;
+mod research;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -148,7 +152,7 @@ impl Opens for Fake {
 }
 
 impl Chats for Fake {
-    fn next(&self) -> Result<Vec<Next>, Refusal> {
+    fn next(&self, _: &BTreeMap<String, Action>) -> Result<Vec<Next>, Refusal> {
         Ok(self.0.lock().expect("no panic").next.clone())
     }
 
@@ -304,6 +308,15 @@ impl Case {
         let id = StoreId::of(self.home.path())?;
         let build = Build::at(self.build.path());
         Ok(Conversations::of(&home, &id, &build)?.stored(&action.parse()?))
+    }
+
+    /// Whether the exchange of the worker's chat began and does not end.
+    fn is_stuck(&self) -> Outcome<bool> {
+        let home = Home::at(self.home.path());
+        let id = StoreId::of(self.home.path())?;
+        let conversations = Conversations::of(&home, &id, &Build::at(self.build.path()))?;
+        let roster = self.folder.store().reading().roster()?;
+        Ok(conversations.is_stuck(&roster, WORKER.session)?)
     }
 
     /// What the worker's conversation knows by the staff log.
@@ -510,6 +523,10 @@ fn a_stop_between_two_steps_loses_nothing() -> Outcome {
     case.set(|state| state.stays = Some("it runs still".to_owned()));
     let tells = case.pass(NOW)?;
     assert!(tells[0].address == "team-lead" && tells[0].text.contains("it runs still"));
+    assert!(
+        case.is_stuck()?,
+        "it began, and the chat runs what it was to leave"
+    );
     assert_eq!(found(&case.file())?, talk);
     assert_eq!(case.pass(NOW)?, [], "the lead knows");
 
@@ -669,9 +686,11 @@ fn a_beginning_that_no_chat_reads_leaves_the_chat_as_it_is() -> Outcome {
         assert!(tells[0].text.starts_with("The chat of dev-1 "), "{tells:?}");
         assert_eq!(found(&case.file())?, talk);
         assert!(case.chats.0.lock().expect("no panic").up);
+        assert!(!case.is_stuck()?, "it did not begin");
     }
     fs::write(&begins, BEGINS)?;
     assert_eq!(case.pass(NOW)?[0].address, WORKER.session);
+    assert!(!case.is_stuck()?, "it came there");
     Ok(())
 }
 
@@ -1266,6 +1285,40 @@ fn a_conversation_under_the_name_of_another_action_is_put_right_once() -> Outcom
         fs::rename(&gone, &review)?;
         is_right()?;
     }
+    Ok(())
+}
+
+/// Two members each took a row in the conversation of one review. Break: choose a name by the disk alone, and both conversations
+/// of the review get the same one: the second stays under its row, whose own is not found again.
+#[test]
+fn two_conversations_of_one_review_are_each_put_right() -> Outcome {
+    const ROOF: &str = "developer/work/T-0001/Roof";
+    let mut case = Case::open()?;
+    for (session, conversation, row) in
+        [(READER.session, "c-x", BELL), (WORKER.session, "c-y", ROOF)]
+    {
+        case.logs(&[
+            holds_line(session, conversation, &[row])?,
+            holds_line(session, conversation, &[READS])?,
+            holds_line(session, conversation, &[READS, row])?,
+            holds_line(session, conversation, &["developer/work/T-0001/Shelf"])?,
+        ])?;
+        let stored = case.stored(row)?;
+        fs::create_dir_all(stored.parent().ok_or("a folder")?)?;
+        fs::write(&stored, format!("the review beside {row}"))?;
+        fs::write(stored.with_extension("1798638514767.jsonl"), row)?;
+    }
+    case.pass(NOW)?;
+    for row in [BELL, ROOF] {
+        assert_eq!(fs::read_to_string(case.stored(row)?)?, row);
+    }
+    let review = case.stored(READS)?;
+    let mut kept = BTreeSet::new();
+    for file in fs::read_dir(review.parent().ok_or("a folder")?)? {
+        kept.insert(fs::read_to_string(file?.path())?);
+    }
+    let both = [BELL, ROOF].map(|row| format!("the review beside {row}"));
+    assert_eq!(kept, both.into());
     Ok(())
 }
 

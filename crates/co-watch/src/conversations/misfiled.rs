@@ -122,7 +122,7 @@ impl<C: Chats> Exchange<C> {
                 {
                     return Ok(true);
                 }
-                let mut renames = Vec::new();
+                let mut renames: Vec<Rename> = Vec::new();
                 for (row, first) in misfiled {
                     let lies = conversations.stored(row);
                     let is_in_chat = roster
@@ -135,9 +135,11 @@ impl<C: Chats> Exchange<C> {
                     let place = conversations.stored(first);
                     // Another reader's may be the one that the review is kept by.
                     let is_known = roster.content(first).0.contains(row);
-                    let to = match is_known && !place.exists() {
+                    // Nothing is moved yet, so the disk does not tell of the names chosen here.
+                    let is_meant = |name: &Path| renames.iter().any(|one| one.to == name);
+                    let to = match is_known && !place.exists() && !is_meant(&place) {
                         true => place,
-                        false => Self::beside(&place, now)?,
+                        false => Self::beside(&place, now, is_meant)?,
                     };
                     let own = match roster.content(row).0.is_empty() {
                         true => None,
