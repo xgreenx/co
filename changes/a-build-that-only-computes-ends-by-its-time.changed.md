@@ -1,1 +1,0 @@
-- **A build that takes longer than its time says so,** also where its script only computes. On macOS it ended by the limit of the processors, sooner with each thread, and was told as code that does not compile.
