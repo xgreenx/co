@@ -72,6 +72,7 @@ use co_run::{
     Entry,
     Files,
     Lane,
+    OfPush,
     Reading,
     Runs,
     State,
@@ -1175,27 +1176,34 @@ fn a_push_whose_call_is_cut_off_goes_on_and_a_message_tells_its_end() {
     assert_eq!(reading(), Reading::Nobody);
 }
 
-/// Breaks: say nothing of the runs before it; count one that is over; or say it once alone, and not when its turn comes.
+/// Breaks: say nothing of the runs before it; or count one that is over, one that goes on, or one by hand, which was added before
+/// it and has its turn after it.
 #[test]
 fn a_push_says_how_many_wait_before_it() {
     let pushes = Pushes::new();
-    let waits = || {
+    let goes_on = pushes.halts("lamps");
+    pushes.case.passes("ada", &added("cargo test lamps"));
+    pushes.halted();
+    let waits = |push| {
         let what = What {
             lane: Lane::Away,
+            push,
             ..What::of("bo", pushes.clone(), ["cargo", "test", "--workspace"])
         };
         let now = At::from(Timestamp::now());
         pushes.runs().add(what, now).expect("it is queued")
     };
-    let (over, first, second) = (waits(), waits(), waits());
+    let check = || Some(OfPush::Checks(1));
+    let (over, by_hand, before) = (waits(check()), waits(None), waits(check()));
     drop(over);
     let call = pushes.call(&["push", "origin", "lights"]);
     let said = pushes.starts(call, "co: the push waits for ");
     let place =
-        "run 5, `cargo clippy --locked`, which waits in the queue behind 2 others";
+        "run 6, `cargo clippy --locked`, which waits in the queue behind 1 other\n";
     assert!(said.contains(place), "{said}");
-    drop((first, second));
-    assert!(pushes.tells(4).starts_with("**Pushed: "));
+    drop((by_hand, before));
+    fs::write(goes_on, "0\n").expect("it passes");
+    assert!(pushes.tells(5).starts_with("**Pushed: "));
 }
 
 /// Break: wait for ever for a run that somebody took out, or say that it was pushed.

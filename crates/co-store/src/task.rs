@@ -2006,6 +2006,13 @@ impl Task {
         }
     }
 
+    /// Who hears what is for the developer of `change`: the same, else the company's managers, while nobody of the task is
+    /// at work; none for a change that the task does not link.
+    pub fn hears_of(&self, change: &impl NamesChange, gone: &Absent) -> Option<&str> {
+        self.prs.get(change)?;
+        self.developer(change, gone).or(Some(MANAGER))
+    }
+
     /// The members, neither among `gone` nor at rest, whose role is one of `roles`.
     pub fn holding(&self, roles: &[&str], gone: &Absent) -> Vec<&str> {
         let present = self.members.iter().filter(|(member, role)| {

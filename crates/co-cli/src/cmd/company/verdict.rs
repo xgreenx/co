@@ -19,6 +19,7 @@ use co_core::{
     ChangeName,
     Decision,
     GitDir,
+    MANAGER,
     NamesChange as _,
     PullRequestRef,
     Refusal,
@@ -999,10 +1000,10 @@ impl Given {
             );
         }
         if let Some(critical) = critical {
-            let lead = task.lead(&gone).unwrap_or(task.judge(change));
+            let lead = task.lead(&gone).unwrap_or(MANAGER);
             Post::landed(
                 post.tell(lead, critical, Kind::Prompt),
-                format!("the word to the team lead why {change} is critical"),
+                format!("the word to {lead} why {change} is critical"),
             );
         }
         let round = written.round(co.carry.as_mut(), &mut post);
@@ -1074,16 +1075,15 @@ impl Written<'_> {
         Ok(())
     }
 
-    /// Tells the author of a change that no pull request shows of the approve that was its last.
+    /// Tells the author of a change that no pull request shows, or who hears in its place, of the approve that was its last.
     fn ready(
         &self,
         carry: &mut dyn Carries<Error = CarryError>,
         post: &mut Post<'_, '_>,
     ) -> Result<(), Refusal> {
         let (task, change) = (self.task, self.change);
-        let author = task.developer(change, self.gone);
-        match author {
-            Some(author) if task.turns(carry).complete(change)? => {
+        match task.hears_of(change, self.gone) {
+            Some(to) if task.turns(carry).complete(change)? => {
                 let mut text = format!("{}: every review of {change} is in.", task.id);
                 let opened = task.unshown(&change.subject());
                 let here = |repo: &Repo| places().iter().any(|place| place.repo == *repo);
@@ -1094,7 +1094,7 @@ impl Written<'_> {
                     }
                     false => Kind::Notice,
                 };
-                post.tell(author, text, kind)
+                post.tell(to, text, kind)
             }
             _ => Ok(()),
         }

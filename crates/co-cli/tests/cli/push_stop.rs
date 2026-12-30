@@ -93,6 +93,13 @@ const PUSH_REWRITES: &str =
 const NAMED_AS_OTHER: &str =
     "remote.https://github.com/ada/other.git.url=https://github.com/ada/engine.git";
 
+/// The setting by which git reaches GitHub through a host that only the user's ssh settings know.
+const BY_SSH_HOST: &str = "url.git@github-work:.insteadOf=https://github.com/";
+
+/// The same, which takes [`OTHER`] for the engine there.
+const OTHER_BY_SSH_HOST: &str =
+    "url.git@github-work:ada/engine.insteadOf=https://github.com/ada/other";
+
 /// A company with two developers, a task whose plan gives ada `Brakes` and `Wheels` and grace `Lights`, the request
 /// of `lights` linked for `Lights`, a clone of ada/engine, and a gh that knows that one request.
 struct Case {
@@ -764,6 +771,7 @@ fn a_push_from_the_review_to_a_remote_of_its_own_words_is_refused() {
         &["-c", REWRITES, "push", OTHER, "brakes"],
         &["-c", PUSH_REWRITES, "push", OTHER, "brakes"],
         &["-c", NAMED_AS_OTHER, "push", OTHER, "brakes"],
+        &["-c", OTHER_BY_SSH_HOST, "push", OTHER, "brakes"],
     ] {
         let (code, said) = case.asks_in("c-review", words);
         if code != Some(1) {
@@ -774,7 +782,8 @@ fn a_push_from_the_review_to_a_remote_of_its_own_words_is_refused() {
 }
 
 /// Breaks: take a remote that only the call's own settings name, or an address that they rewrite, for the address itself; or
-/// ask git for it by the name of a remote that they give another address.
+/// ask git for it by the name of a remote that they give another address; or let one go whose address, typed or saved, they
+/// rewrite to a host that is not GitHub's by name.
 #[test]
 fn the_stop_places_a_push_by_the_settings_of_its_own_words() {
     let case = Case::new();
@@ -788,6 +797,8 @@ fn the_stop_places_a_push_by_the_settings_of_its_own_words() {
         (REWRITES, OTHER),
         (PUSH_REWRITES, OTHER),
         (NAMED_AS_OTHER, OTHER),
+        (BY_SSH_HOST, engine),
+        (BY_SSH_HOST, "origin"),
         ("remote.co-asks.pushurl=https://example.com/a.git", engine),
     ] {
         let refused = case.refused("grace", &["-c", setting, "push", remote, "lights"]);

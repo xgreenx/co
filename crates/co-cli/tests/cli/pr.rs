@@ -63,6 +63,7 @@ use co_core::{
     Fix,
     Home,
     LintsPassed,
+    MANAGER,
     NamesChange as _,
     PrLinked,
     PrRow,
@@ -91,6 +92,12 @@ use co_fixtures::{
         Repo,
     },
     name,
+    staff::{
+        NOON,
+        fired,
+        hired,
+        rest,
+    },
     store::{
         git,
         repository,
@@ -3863,54 +3870,102 @@ fn a_team_lead_lets_a_file_of_a_stranger_s_request_pass() {
     assert!(passes("a") && !passes("c"), "at this commit alone");
 }
 
+/// A change of `developer` that no pull request shows, and the review that approves it.
+struct Unshown<'c> {
+    case: &'c Case,
+    checkout: Checkout,
+    head: String,
+    review: String,
+}
+
+impl Case {
+    fn unshown(&self) -> Unshown<'_> {
+        let checkout = Checkout::on("main");
+        checkout.commit("a.txt", "one\n");
+        let at = checkout.path();
+        at.run(&["switch", "-q", "-c", BRANCH]);
+        let origin = format!("https://github.com/{REPO}");
+        at.run(&["remote", "add", "origin", &origin]);
+        at.holds_origins("main", "main");
+        let head = checkout.commit("b.txt", "two\n");
+        self.gh(&head, &"b".repeat(40));
+        let said = self.tools.path().join("text.md");
+        fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
+        let said = said.display().to_string();
+        let words = ["change", "open", &self.task, "--body-file", &said];
+        let ran = self.co("developer", &words, &at);
+        assert!(
+            ran.out
+                .contains("It needs the approve of: developer, team-lead."),
+            "{}",
+            ran.out
+        );
+        let review = self.tools.path().join("review.json");
+        let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried", "shown": ["a.rs:1"]}]}"#;
+        fs::write(&review, held).expect("a review");
+        Unshown {
+            case: self,
+            checkout,
+            head,
+            review: review.display().to_string(),
+        }
+    }
+}
+
+impl Unshown<'_> {
+    /// Who was told so far that every review is in, once `key` approved.
+    fn heard_after(&self, key: &str) -> Vec<String> {
+        let task = &self.case.task;
+        let words = [
+            "verdict",
+            task,
+            "C-0001",
+            "--sha",
+            &self.head,
+            "--findings",
+            &self.review,
+        ];
+        let ran = self.case.co(key, &words, &self.checkout.path());
+        assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
+        let in_now = format!("{task}: every review of C-0001 is in.");
+        let sent = self.case.sent.lock().expect("the messages");
+        let told = sent.iter().filter(|outgoing| outgoing.text == in_now);
+        told.map(|outgoing| outgoing.address.clone()).collect()
+    }
+}
+
 /// Break: tell the author at each approve, complete or not.
 #[test]
 fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
     let case = Case::new();
-    let checkout = Checkout::on("main");
-    checkout.commit("a.txt", "one\n");
-    let at = checkout.path();
-    at.run(&["switch", "-q", "-c", BRANCH]);
-    let origin = format!("https://github.com/{REPO}");
-    at.run(&["remote", "add", "origin", &origin]);
-    at.holds_origins("main", "main");
-    let head = checkout.commit("b.txt", "two\n");
-    case.gh(&head, &"b".repeat(40));
-    let said = case.tools.path().join("text.md");
-    fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
-    let said = said.display().to_string();
-    let words = ["change", "open", &case.task, "--body-file", &said];
-    let ran = case.co("developer", &words, &at);
-    assert!(
-        ran.out
-            .contains("It needs the approve of: developer, team-lead."),
-        "{}",
-        ran.out
-    );
+    let change = case.unshown();
+    assert_eq!(change.heard_after("developer"), [""; 0]);
+    assert_eq!(change.heard_after("team-lead"), [""; 0]);
+    assert_eq!(change.heard_after("peer"), ["local_developer"]);
+}
 
-    let review = case.tools.path().join("review.json");
-    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried", "shown": ["a.rs:1"]}]}"#;
-    fs::write(&review, held).expect("a review");
-    let review = review.display().to_string();
-    let in_now = format!("{}: every review of C-0001 is in.", case.task);
-    let heard_after = |key: &str| {
-        let words = [
-            "verdict",
-            &case.task,
-            "C-0001",
-            "--sha",
-            &head,
-            "--findings",
-            &review,
-        ];
-        let ran = case.co(key, &words, &at);
-        assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
-        let heard = case.inbox("developer");
-        heard.into_iter().filter(|text| *text == in_now).count()
-    };
-    assert_eq!(heard_after("developer"), 0);
-    assert_eq!(heard_after("team-lead"), 0);
-    assert_eq!(heard_after("peer"), 1);
+/// Break: tell nobody where the author left while the task's lead and manager rest.
+#[test]
+fn the_managers_hear_of_the_last_review_while_nobody_of_the_task_is_at_work()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    let change = case.unshown();
+    change.heard_after("developer");
+    change.heard_after("team-lead");
+    let mut staff = vec![
+        hired(NOON, "local_developer", "dry-developer", "developer"),
+        fired(NOON, "dry-developer"),
+    ];
+    for role in ["team-lead", "manager"] {
+        let name = format!("dry-{role}");
+        staff.push(hired(NOON, &format!("local_{role}"), &name, role));
+        staff.push(Change::Rest(rest(&name, NOON)).line()?);
+    }
+    case.folder
+        .store()
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(staff.clone()))?;
+    assert_eq!(change.heard_after("peer"), [MANAGER]);
+    Ok(())
 }
 
 /// A change starts where its branch left the main branch that `origin` names, so commits that a local `main` holds alone are
