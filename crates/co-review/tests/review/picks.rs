@@ -557,3 +557,35 @@ fn a_question_at_an_approve_waits_for_the_approve_and_is_answered_at_its_head() 
     case.own("peer", &[], &[cannot("claim")])?;
     Ok(())
 }
+
+/// Break: know what a member answered by its session alone, and what one who wrote a part said from that work answers for the
+/// review that they give apart from it.
+#[test]
+fn an_answer_from_the_work_answers_nothing_in_the_review_apart() -> Outcome {
+    let case = Case::picks()?;
+    let pr = pull(URL);
+    case.desk.writes_a_part("peer", &pr)?;
+    let asked = case.names("peer", URL)?;
+    let known = ["names", "hack", "caller", "same", "shape", "simpler"];
+    let put = known
+        .into_iter()
+        .filter(|name| asked.iter().any(|one| one == name));
+    let answers: Vec<OwnEntry<'_>> = put
+        .map(|question| OwnEntry {
+            question,
+            shown: None,
+            cannot: Some("nothing to show"),
+            finding: None,
+        })
+        .collect();
+    assert_eq!(case.own("peer", &[], &answers)?, "");
+    assert_eq!(case.own("peer", &[], &[])?, "", "the work is answered");
+
+    case.desk.begins_review("peer", "developer", &pr)?;
+    assert_eq!(case.names("peer", URL)?, asked, "the review is asked");
+    let refused = case.own_refused("peer", &[], &[])?;
+    assert_eq!(names(&refused), asked, "{refused}");
+    assert_eq!(case.own("peer", &[], &answers)?, "");
+    assert_eq!(case.own("peer", &[], &[])?, "", "the review is answered");
+    Ok(())
+}

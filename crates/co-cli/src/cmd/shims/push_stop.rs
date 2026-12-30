@@ -48,15 +48,44 @@ use crate::{
 /// A push as git's words say it: the folder it runs in, the remote it names, and the branches it sends, each by its
 /// name, or none for the folder's own branch.
 #[derive(Debug, PartialEq, Eq)]
-struct Push {
+pub(crate) struct Push {
     folder: PathBuf,
     remote: Option<String>,
     branches: Vec<Option<String>>,
 }
 
-/// What git's words are, for the stop.
+impl Push {
+    /// The repositories of GitHub that it goes to, and whether each of its addresses is one.
+    pub(crate) fn repos(
+        &self,
+        company: &Company<'_>,
+    ) -> Result<(Vec<Repo>, bool), Refusal> {
+        let addresses = company
+            .git()?
+            .push_addresses(&self.folder, self.remote.as_deref())?;
+        let repos: Vec<Repo> = addresses
+            .iter()
+            .filter_map(|address| Repo::of_remote(address))
+            .collect();
+        let known = repos.len() == addresses.len();
+        Ok((repos, known))
+    }
+
+    /// The names of the branches it sends; an empty one for a folder on no branch.
+    pub(crate) fn names(&self, company: &Company<'_>) -> Result<Vec<String>, Refusal> {
+        let own = match self.branches.contains(&None) {
+            true => company.git()?.current_branch(&self.folder)?,
+            false => String::new(),
+        };
+        let names = self.branches.iter();
+        let names = names.map(|branch| branch.clone().unwrap_or_else(|| own.clone()));
+        Ok(names.collect())
+    }
+}
+
+/// What git's words are, as a push.
 #[derive(Debug, PartialEq, Eq)]
-enum Words {
+pub(crate) enum Words {
     /// No push, or one that deletes or sends tags alone.
     Other,
     /// A push of named branches.
@@ -67,7 +96,7 @@ enum Words {
 
 impl Words {
     /// What `call` is, run in `cwd`.
-    fn of(call: &GitCall, cwd: &Path) -> Words {
+    pub(crate) fn of(call: &GitCall, cwd: &Path) -> Words {
         let Some(words) = PushWords::of(call) else {
             return Words::Other;
         };
@@ -267,14 +296,7 @@ impl Held {
         let Some(stopped) = Stopped::standing(store, &pusher.name)? else {
             return Ok(None);
         };
-        let addresses = company
-            .git()?
-            .push_addresses(&push.folder, push.remote.as_deref())?;
-        let repos: Vec<Repo> = addresses
-            .iter()
-            .filter_map(|address| Repo::of_remote(address))
-            .collect();
-        let known = repos.len() == addresses.len();
+        let (repos, known) = push.repos(company)?;
         let unknown =
             || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
         let (mut told, mut failed) = ((!known).then(unknown), None);
@@ -325,11 +347,7 @@ impl Held {
         let github = company.github()?;
         let listing = store.tasks().map_err(Refusal::from)?;
         let mut unplaced = None;
-        for branch in &push.branches {
-            let branch = match branch {
-                Some(branch) => branch.clone(),
-                None => company.git()?.current_branch(&push.folder)?,
-            };
+        for branch in push.names(company)? {
             if branch.is_empty() {
                 unplaced = Some(Held::Unplaced("the folder is on no branch".to_owned()));
                 continue;
