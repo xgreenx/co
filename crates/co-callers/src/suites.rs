@@ -46,6 +46,7 @@ use std::{
     },
     os::unix::fs::{
         OpenOptionsExt as _,
+        PermissionsExt as _,
         symlink,
     },
     path::{
@@ -93,7 +94,7 @@ pub struct Program {
 pub struct Suites {
     /// Each with the path of its test program.
     pub starts: Vec<(Suite, PathBuf)>,
-    /// Those, and the programs that the tests start.
+    /// Those, and the programs that the tests start: other targets, and what build scripts of the commit made.
     pub programs: Vec<Program>,
 }
 
@@ -169,6 +170,14 @@ struct Told {
     target: Target,
 }
 
+/// A line of what cargo tells of a build script that ran.
+#[derive(Deserialize)]
+struct Wrote {
+    package_id: String,
+    /// The folder that it wrote to, whose path its package may be compiled with.
+    out_dir: PathBuf,
+}
+
 #[derive(Deserialize)]
 struct Target {
     name: String,
@@ -208,8 +217,8 @@ impl Suite {
 }
 
 impl Making<'_> {
-    /// Builds the test programs of the commit that have one of the [`MAC_TESTS`], and the programs that they start. The tests
-    /// read their code with the clippy `packed`, which they find where it is laid.
+    /// Builds the test programs of the commit that have one of the [`MAC_TESTS`], and the programs that they start, those among
+    /// them that a build script of the commit made. The tests read their code with the clippy `packed`, which they find where it is laid.
     pub fn suites(&self, packed: &[u8]) -> Result<Suites, MakeError> {
         let began = Instant::now();
         let folder = self.begun()?;
@@ -243,6 +252,10 @@ impl Making<'_> {
                 let own = suites.iter().find(|one| one.test == target.name);
                 starts.extend(own.map(|suite| (suite.clone(), path.clone())));
             }
+            programs.push(Program { path, bytes });
+        }
+        for path in Wrote::programs(&told.stdout)? {
+            let bytes = Making::taken(&below, &path)?;
             programs.push(Program { path, bytes });
         }
         match suites
@@ -322,6 +335,32 @@ impl Told {
             let told: Told = serde_json::from_slice(line).ok()?;
             Some((told.target, told.executable?))
         })
+    }
+}
+
+impl Wrote {
+    /// The programs that the build scripts wrote of which cargo's lines `told` tell, those of the checkout's own packages:
+    /// a test knows them by their path alone.
+    fn programs(told: &[u8]) -> Result<BTreeSet<PathBuf>, MakeError> {
+        let mut programs = BTreeSet::new();
+        for line in told.split(|byte| *byte == b'\n') {
+            let Ok(wrote) = serde_json::from_slice::<Wrote>(line) else {
+                continue;
+            };
+            if !wrote.package_id.contains("path+file:") {
+                continue;
+            }
+            let at = &wrote.out_dir;
+            for file in fs::read_dir(at).map_err(io_at(at))? {
+                let file = file.map_err(io_at(at))?;
+                // Of the file itself, not of what a link leads to.
+                let of = file.metadata().map_err(io_at(at))?;
+                if of.is_file() && of.permissions().mode() & 0o111 != 0 {
+                    programs.insert(file.path());
+                }
+            }
+        }
+        Ok(programs)
     }
 }
 
