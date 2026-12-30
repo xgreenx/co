@@ -3,5 +3,8 @@
   another vendor's program, a row `only <name>`. Team leads and the manager are written to by name as before.
 - **What a command says goes to the open row it is about, else to the lead of its task:** a changed plan row, a request that others
   were joined into, a row given back, a replaced decision, a gripe that got a no. A lead hears of a take of a row that named another
-  member, of a mend and of a row that somebody else ended. No command offers another member the free rows.
+  member, of a mend and of a row that somebody else ended. No command offers another member the
+  free rows, and none tells a reviewer that another review ended theirs: `co pr state` shows it.
 - **A message to a piece that is over, or that nobody reads, names the team lead of its task** in place of "a member by name".
+- **An answer goes to the piece that its asker's chat ran,** also where the question names none; once nobody goes on there, to the
+  team lead of its task.

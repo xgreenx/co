@@ -97,7 +97,6 @@ use co_review::{
     },
 };
 use co_store::{
-    action::Action,
     called::called,
     roster::{
         Absent,
@@ -1099,18 +1098,6 @@ impl Given {
             );
         }
         // The verdict is recorded: what fails from here on is only said, so nobody gives it a second time.
-        let at = Action::review(recorded.body.role.clone(), change.clone()).to_string();
-        for lifted in recorded.body.lifts.keys() {
-            let by = task.reviewer(member, recorded.body);
-            let text = format!(
-                "{by}'s review of {change} judged each finding of {}'s changes there and ends it: read nothing again.",
-                written.label(lifted)
-            );
-            Post::landed(
-                post.tell(&at, text, Kind::Notice),
-                format!("the word to {lifted} that its changes ended"),
-            );
-        }
         if let Some(critical) = critical {
             let lead = task.lead(&gone).unwrap_or(MANAGER);
             Post::landed(
