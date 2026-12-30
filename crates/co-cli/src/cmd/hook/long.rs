@@ -1,5 +1,6 @@
 //! What a conversation reads of a long output. The settings may show more of one than [`Printed::LEAST`], for the review that
-//! `co pr take` prints: of any other output past that, its ends stand there and the path of a file that holds all.
+//! `co pr take` prints: of any other output past that, its ends stand there and the path of a file that holds all. A failed
+//! command's output Claude Code cuts itself: `hook failed`.
 
 use std::{
     collections::BTreeMap,
