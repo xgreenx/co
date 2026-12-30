@@ -499,7 +499,8 @@ impl LongRuns {
     }
 
     /// Keeps the command of `call`, made as `id` from `folder`, when it went to the background or is a Monitor's: it began
-    /// `before` ago. A Monitor on a WebSocket has no command, and no process below the chat that would tell its end: it is not kept. A file that does not write is logged, and its command is asked about nothing.
+    /// `before` ago. A Monitor on a WebSocket has no command, and no process below the chat that would tell its end: it is not
+    /// kept. A file that does not write is logged, and its command is asked about nothing.
     pub(crate) fn keep(
         &self,
         id: &ToolUseId,
