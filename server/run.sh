@@ -153,8 +153,22 @@ case $lints in
       --in-a-fence --answers "$repository@$commit" "$@")
     ;;
 esac
-# One build for the lints at a time, of all repositories: the tests beside it need the memory.
-[ "$lints" != make ] || { exec 6> /home/dev/work/.lints/lock; turn 6; }
+# At most this many builds for the lints at a time, of all repositories. A push needs two, its own commit and the one of main
+# that it changes, and 125 GB hold four from nothing beside the tests.
+readings=4
+if [ "$lints" = make ]; then
+  # Nothing tells which of them ends first, so all are tried each second.
+  for ((tries = 0, at = 0; at == 0; tries++)); do
+    for ((one = 1; one <= readings; one++)); do
+      exec 6> "/home/dev/work/.lints/lock.$one"
+      ! flock -n 6 || { at=$one; break; }
+    done
+    if [ "$at" = 0 ]; then
+      [ $((tries % 60)) != 0 ] || echo "waits 1"
+      sleep 1
+    fi
+  done
+fi
 kills=$(memory oom_kill) limits=$(memory oom)
 touch "$folder.made/begun"
 echo begins

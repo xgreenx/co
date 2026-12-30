@@ -7,7 +7,10 @@ use std::{
         PathBuf,
     },
     sync::Mutex,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_core::{
@@ -52,6 +55,14 @@ const NO_PROGRAM: Wording = Wording::new(
 );
 /// How many of the last lines of an order tell why it failed, and how many signs of them.
 const TOLD: (usize, usize) = (3, 400);
+
+/// What stands in each line by which it tells of a step of a reading.
+const STEP: Wording = Wording::new(
+    "a fenced step ended",
+    "a reading tells of its steps in its log alone, which people read",
+);
+/// How many of them are told on.
+const STEPS: usize = 20;
 
 /// A commit in a repository on this machine.
 #[derive(Clone, Copy, Debug)]
@@ -184,7 +195,17 @@ impl Reads<'_> {
         let tree = self.away.clears(of)?;
         let own = ["make", co.as_str(), of.commit.as_str()].map(str::to_owned);
         let make: Vec<String> = own.into_iter().chain(words.iter().cloned()).collect();
-        let makes = || self.does((of, &tree), line, &make);
+        let makes = || {
+            let began = Instant::now();
+            let log = self.does((of, &tree), line, &make)?;
+            let (repo, commit, took) = (of.repo, of.commit, began.elapsed());
+            for step in log.lines().filter(|line| STEP.is_in(line)).take(STEPS) {
+                let step: String = step.chars().take(TOLD.1).collect();
+                tracing::info!(%repo, %commit, step, "a step of the other machine");
+            }
+            tracing::info!(%repo, %commit, line, ?took, "the other machine read a commit");
+            Ok(())
+        };
         let lacks = |made: &Result<(), Stays>| matches!(made, Err(Stays::Here(why)) if NO_PROGRAM.is_in(why));
         let made = makes();
         if !lacks(&made) {
@@ -211,13 +232,13 @@ impl Reads<'_> {
         makes()
     }
 
-    /// Has it follow the order `words` on the files `tree` of `held`, in the folder of `line`.
+    /// Has it follow the order `words` on the files `tree` of `held`, in the folder of `line`, and gives what it said.
     fn does(
         &self,
         (held, tree): (&Held<'_>, &Sha),
         line: &str,
         words: &[String],
-    ) -> Result<(), Stays> {
+    ) -> Result<String, Stays> {
         let order = [ORDER.to_owned()].into_iter();
         let job = Job {
             repo: held.repo.clone(),
@@ -250,10 +271,10 @@ impl Reads<'_> {
         )?;
         let end = ends.into_iter().next();
         let Ended { code, .. } = end.unwrap_or_else(|| Err(Stays::lost()))?;
-        if code == 0 {
-            return Ok(());
-        }
         let log = String::from_utf8_lossy(&log);
+        if code == 0 {
+            return Ok(log.into_owned());
+        }
         let (lines, signs) = TOLD;
         let mut last: Vec<&str> = log
             .lines()

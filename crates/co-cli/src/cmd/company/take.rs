@@ -42,7 +42,7 @@ use co_review::{
     free::FreeRoute,
     state::{
         OpenRequest,
-        OpenRoute,
+        OpenRequestsRoute,
     },
     summary::SummaryOf,
     wanted::Wanted,
@@ -230,7 +230,7 @@ impl Command for TakeArgs {
             .collect();
         let mut open = Vec::new();
         if !requests.is_empty() {
-            match ask::<OpenRoute>(place.daemon()?, &requests, ANSWER) {
+            match ask::<OpenRequestsRoute>(place.daemon()?, &requests, ANSWER) {
                 Ok(known) => open = known,
                 // The row is taken, and the links of its requests stand below.
                 Err(why) => out.print(format_args!(
@@ -371,8 +371,11 @@ impl BeforeCode<'_> {
             (None, Some(back)) => writeln!(f, "{} gave it back: {back}", left.name)?,
             (None, None) => writeln!(f, "{} let it go:", left.name)?,
         }
-        for (what, said) in left.parts() {
-            writeln!(f, "  {what}: {said}")?;
+        // The row's summary stands below.
+        if !self.task.sums_left(self.row.id()) {
+            for (what, said) in left.parts() {
+                writeln!(f, "  {what}: {said}")?;
+            }
         }
         if let Some(PushRef { repo, branch }) = &left.branch {
             writeln!(f, "  Branch: {branch} of {repo}")?;

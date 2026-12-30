@@ -220,7 +220,7 @@ use co_review::{
     },
     state::{
         OpenRequest,
-        OpenRoute,
+        OpenRequestsRoute,
     },
 };
 use co_store::{
@@ -663,7 +663,7 @@ impl Case {
                 (PointRoute::NAME, Some(Written::Point(point)), _) => {
                     Answer::of(&if point.waits { Pointing::Soon } else { Pointing::UnderWay })
                 }
-                (OpenRoute::NAME, Some(Written::Requests(asked)), _) => {
+                (OpenRequestsRoute::NAME, Some(Written::Requests(asked)), _) => {
                     let mut open = taken.1.lock().expect("the queue").requests.clone();
                     open.retain(|one| asked.contains(&one.request));
                     Answer::of(&open)
