@@ -252,6 +252,8 @@ pub struct Few {
     pub most: usize,
     /// How many drafts there are at most beside them, whatever they are for and whoever opens them.
     pub most_drafts: usize,
+    /// Whether a change goes into one of the same files or the same feature below those numbers too.
+    pub same_files: bool,
     /// What one of them may hold.
     pub limits: JoinLimits,
 }
@@ -295,6 +297,7 @@ impl Few {
         Few {
             most: row.map_or(MainRow::most_ready(), |row| row.most_ready),
             most_drafts: row.map_or(MainRow::most_drafts(), |row| row.most_drafts),
+            same_files: row.is_some_and(|row| row.same_files),
             limits: row.map(JoinLimits::from).unwrap_or_default(),
         }
     }
