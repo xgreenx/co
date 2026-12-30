@@ -767,6 +767,7 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
 #[test]
 fn a_row_that_nobody_took_waits_until_it_is_known_who_works_on_what() -> Outcome {
     let case = Case::open()?;
+    case.runs()?;
     let sends = case.seat_takes()?.sends;
     assert!(sends.waits_for_runners()?);
     let mut duty = case.daemon.left_free(&case.room, &case.staff);
