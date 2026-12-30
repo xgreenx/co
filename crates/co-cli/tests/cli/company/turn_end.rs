@@ -137,7 +137,7 @@ fn a_turn_s_end_names_no_piece_once_nine_tenths_of_the_role_s_size_are_full() {
 }
 
 /// Breaks: go on with a row, a piece or the news in a chat whose next piece goes on elsewhere, and it is worked on here; hold the
-/// turn over a message that the next conversation reads, or take it as read; or let it end without the summary that is due.
+/// turn over a message that the next conversation reads, or take it as read.
 #[test]
 fn a_turn_ends_where_the_next_piece_goes_on_in_another_conversation() {
     let case = Case::new();
@@ -154,11 +154,6 @@ fn a_turn_ends_where_the_next_piece_goes_on_in_another_conversation() {
     let seat = TookSeat {
         change: pull(URL).into(),
         at: Timestamp::UNIX_EPOCH.into(),
-    };
-    let due = |over: Over, unsummed: Vec<Subtask>| Due {
-        over,
-        unsummed,
-        ..seat.clone().into()
     };
     let unread = Item::Unread {
         id: "M-0012".parse::<MessageId>().expect("an id"),
@@ -182,9 +177,9 @@ fn a_turn_ends_where_the_next_piece_goes_on_in_another_conversation() {
         });
         queue.review = Some("A request waits for a review".to_owned());
     }
-    let ends = |over: Over, unsummed: Vec<Subtask>, open: &[Item], kept_going: bool| {
+    let ends = |over: Over, open: &[Item], kept_going: bool| {
         let mut queue = post.1.lock().expect("the queue");
-        queue.due = Some(due(over, unsummed));
+        queue.due = Some(over.into());
         queue.open = open.to_vec();
         drop(queue);
         let input = format!(
@@ -194,24 +189,16 @@ fn a_turn_ends_where_the_next_piece_goes_on_in_another_conversation() {
         assert_eq!(ran.code, Some(0), "{}", ran.err);
         ran.out
     };
-    for over in [Over::Took(took.clone()), Over::Seat(seat.clone())] {
+    for over in [Over::Took(took), Over::Seat(seat)] {
         for kept_going in [false, true] {
-            let said = ends(over.clone(), Vec::new(), &[], kept_going);
+            let said = ends(over.clone(), &[], kept_going);
             assert_eq!(said, "", "{over}, {kept_going}");
         }
-        let said = ends(over, Vec::new(), slice::from_ref(&unread), false);
+        let said = ends(over, slice::from_ref(&unread), false);
         assert_eq!(said, "", "the next conversation reads it");
         let left = post.1.lock().expect("the queue").open.len();
         assert_eq!(left, 1, "it is unread still");
     }
-    let said = ends(Over::Took(took.clone()), vec![row("A")], &[], false);
-    assert!(said.contains(" A --body-file -`"), "{said}");
-    assert!(!said.contains("Go on with it"), "{said}");
-    assert_eq!(
-        ends(Over::Took(took), vec![row("A")], &[], true),
-        "",
-        "once"
-    );
 }
 
 /// The review that the chat goes on with answers its own ask, in its own conversation. Breaks: hold the turn over that ask; or let it
@@ -222,15 +209,8 @@ fn the_ask_of_a_review_holds_no_chat_that_goes_on_with_it() {
     let post = case.daemon();
     case.hire("dev-9", "developer");
     let ends = |over: Over, asked: &str| {
-        let seat = TookSeat {
-            change: pull(URL).into(),
-            at: Timestamp::UNIX_EPOCH.into(),
-        };
         let mut queue = post.1.lock().expect("the queue");
-        queue.due = Some(Due {
-            over,
-            ..seat.into()
-        });
+        queue.due = Some(over.into());
         queue.open = vec![review_ask("M-0011", "developer", asked)];
         drop(queue);
         let input = r#"{"hook_event_name": "Stop", "session_id": "claude-dev-9"}"#;
@@ -281,7 +261,7 @@ fn a_turn_s_end_names_once_what_keeps_the_chat_from_its_next_piece() {
         change: pull(URL).into(),
         at: Timestamp::UNIX_EPOCH.into(),
     };
-    post.1.lock().expect("the queue").due = Some(seat.into());
+    post.1.lock().expect("the queue").due = Some(Over::Seat(seat).into());
     assert_eq!((ends(false), ends(true)), (true, false));
 }
 

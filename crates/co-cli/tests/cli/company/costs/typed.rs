@@ -433,7 +433,6 @@ pub(super) const ASKS: &[Asks] = &[
         "msg park --until M-0002 --reason r M-0001",
         &["queue.resolve"],
     ),
-    asks("developer", "msg move M-0001", &["msg.move"]),
     asks("manager", "msg gate on", &["queue.gate"]),
     asks("developer", "action T-0001/Menu", &["action.held"]),
     asks("developer", "wait add --recommend r look", &["wait.add"]),

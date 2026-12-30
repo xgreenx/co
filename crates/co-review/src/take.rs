@@ -66,7 +66,7 @@ pub(crate) struct Taking<'a> {
     /// The open tasks; none where it takes work that has begun, which only a person's hold and the question of a let-go
     /// stop.
     pub(crate) board: Option<&'a Board<'a>>,
-    /// Whose conversations begin anew, with what the member worked on in its own; none where the take leaves that as it is.
+    /// Whose chats go on with a row in the conversation of that row, with what the member worked on in its own; none where the take leaves that as it is.
     pub(crate) fresh: Option<(&'a FreshStart<'a>, &'a WorkedOn)>,
     /// What the write asked and read already.
     pub(crate) asked: &'a AskedQuestions,

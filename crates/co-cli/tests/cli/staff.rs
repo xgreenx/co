@@ -29,8 +29,6 @@ use co_core::{
     At,
     Blocker,
     Config,
-    Every,
-    ForWhom,
     Home,
     HookRoom,
     Joined,
@@ -56,10 +54,7 @@ use co_messages::{
     messages::record::Wake,
     queue::Item,
 };
-use co_review::{
-    fresh::FreshStart,
-    new_features::Touches,
-};
+use co_review::new_features::Touches;
 use co_staff::{
     card::Pinned,
     doorbell::Doorbell,
@@ -869,8 +864,8 @@ fn an_empty_conversation_is_told_of_no_file() -> Outcome {
     Ok(())
 }
 
-/// Breaks, each in turn: take a resumed conversation for an empty one, or a compaction for a new one; write it for a
-/// member the settings do not name, for one whose conversation is not known, or for the conversation that runs.
+/// Breaks, each in turn: take a resumed conversation for an empty one, or a compaction for a new one; leave out a team
+/// lead, whose next long one would never end; or write it for a member whose conversation is not known, or for the conversation that runs.
 #[test]
 fn a_session_s_start_tells_which_conversation_began() -> Outcome {
     let hall = Hall::open();
@@ -882,19 +877,13 @@ fn a_session_s_start_tells_which_conversation_began() -> Outcome {
         conversation: conversation.to_owned(),
         empty,
     };
-    let start = |json: &str, served: &ForWhom| -> Result<Option<Began>, Box<dyn Error>> {
+    let start = |json: &str| -> Result<Option<Began>, Box<dyn Error>> {
         let roster = Roster::of(&**hall.folder.shared().reading())?;
-        let fresh = FreshStart {
-            served,
-            roster: &roster,
-            exchanges: None,
-        };
         let input: StartInput = serde_json::from_str(json)?;
-        Ok(input.began(&fresh, "local_developer", at))
+        Ok(input.began(&roster, "local_developer", at))
     };
-    let all = ForWhom::Every(Every::All);
     let clear = r#"{"session_id": "c-2", "source": "clear"}"#;
-    assert_eq!(start(clear, &all)?, None, "no conversation of it is known");
+    assert_eq!(start(clear)?, None, "no conversation of it is known");
 
     hall.staff(Change::Began(began("c-1", false)), "began")?;
     for (source, empty) in [
@@ -907,24 +896,28 @@ fn a_session_s_start_tells_which_conversation_began() -> Outcome {
     ] {
         let json = format!(r#"{{"session_id": "c-2", "source": "{source}"}}"#);
         assert_eq!(
-            start(&json, &all)?,
+            start(&json)?,
             empty.map(|empty| began("c-2", empty)),
             "{source}"
         );
     }
-    assert_eq!(start(r#"{"session_id": "c-2"}"#, &all)?, None, "no source");
+    assert_eq!(start(r#"{"session_id": "c-2"}"#)?, None, "no source");
     assert_eq!(
-        start(r#"{"session_id": "c-1", "source": "clear"}"#, &all)?,
+        start(r#"{"session_id": "c-1", "source": "clear"}"#)?,
         None,
         "the same one"
     );
-    let named = |entry: &str| ForWhom::Members(vec![entry.to_owned()]);
-    assert_eq!(start(clear, &named("dev-3"))?, None, "not named");
-    assert_eq!(
-        start(clear, &named("developer"))?,
-        Some(began("c-2", true)),
-        "its role is"
-    );
+    hall.staff(
+        Change::Hired {
+            at,
+            session: "local_developer".to_owned(),
+            name: "lead-1".to_owned(),
+            role: TEAM_LEAD.to_owned(),
+            harness: "claude".to_owned(),
+        },
+        "hired",
+    )?;
+    assert_eq!(start(clear)?, Some(began("c-2", true)), "a team lead's too");
     Ok(())
 }
 

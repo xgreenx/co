@@ -1097,36 +1097,6 @@ fn what_the_watcher_says_of_a_piece_lies_at_that_piece() {
     }
 }
 
-/// Break: go by the text of an ask that a duty left with the member, and it moves to a piece whose reader it is not for.
-#[test]
-fn an_ask_that_a_duty_left_with_its_member_stays_there() {
-    let desk = desk();
-    desk.room.has(&[(ROW, ME)], &[]);
-    let sent = desk
-        .sends()
-        .tell(
-            (ME, &About::default(), &[]),
-            "Do you still work on T-0001/Menu?",
-            Wake::Now,
-            |sent| Sent {
-                notice: false,
-                asks_back: true,
-                teller: Some(Teller {
-                    duty: "a-duty".to_owned(),
-                    of: None,
-                }),
-                ..sent
-            },
-        )
-        .expect("an ask");
-    desk.sends().move_to_pieces().expect("a look");
-    let open = |mailroom: &Mailroom| {
-        let inbox = mailroom.inbox(ME);
-        inbox.queue().map(|ask| ask.id).collect::<Vec<_>>()
-    };
-    assert_eq!(desk.room.read(open), [sent]);
-}
-
 /// Breaks: send what a chat has to do itself to a lead; leave a word whose time runs out at a row that nobody reads; or take it
 /// from the row that its builder's chat runs.
 #[test]
@@ -1362,50 +1332,6 @@ fn a_parked_ask_that_names_no_row_comes_back_to_its_member() {
         assert!(back.text.contains("Back in your queue"), "{}", back.text);
         assert_eq!(back.to, [to], "{text}");
     }
-}
-
-/// Breaks: leave them with the member; move one twice; bring one that was read as a new one; or move one that names two
-/// pieces, or that is parked.
-#[test]
-fn the_open_asks_that_a_member_has_of_one_piece_move_there_once() {
-    let desk = desk();
-    let asks = |text| desk.says(LEAD, "me", words(), text).expect("an ask").id;
-    let unread = asks("Which base has T-0001/Menu?");
-    let read = asks("Which name has T-0001/Menu?");
-    let both = asks("Is T-0001/Menu before T-0001/Till?");
-    let parked = asks("Which day is T-0001/Till?");
-    desk.reads(ME, read);
-    let park = Resolve::Park {
-        item: parked,
-        until: Until::Answer(both),
-        reason: "It waits.".to_owned(),
-    };
-    desk.resolve(ME, park).expect("a park");
-    desk.room.has(&[(ROW, ME), (SECOND, ME)], &[(SECOND, ME)]);
-
-    desk.sends().move_to_pieces().expect("the move");
-    assert_eq!(desk.queue(ME), [both]);
-    let lie = || {
-        let lie = |mailroom: &Mailroom| {
-            let unrun = mailroom.unrun().into_iter();
-            unrun.map(|(_, sent)| sent.clone()).collect::<Vec<_>>()
-        };
-        desk.room.read(lie)
-    };
-    let moved = lie();
-    let replies: Vec<_> = moved.iter().filter_map(|sent| sent.reply).collect();
-    assert_eq!(replies, [unread, read]);
-    assert!(moved.iter().all(|sent| sent.sender == LEAD));
-    assert_eq!(desk.unread(ME), [both, parked]);
-    let owed = desk.room.read(|mailroom| mailroom.owed_at(&action_of(ROW)));
-    assert_eq!(owed.len(), 1, "one was read before");
-
-    desk.sends().move_to_pieces().expect("the move");
-    assert_eq!(lie(), moved, "once");
-
-    desk.room.has(&[(ROW, OTHER)], &[(ROW, OTHER)]);
-    let answer = desk.resolved(OTHER, re(moved[0].id, "lead-1"));
-    assert_eq!(desk.unread(LEAD).last(), Some(&answer.id));
 }
 
 /// Break: let whoever works there give it to somebody else, and it leaves the piece that it is about.

@@ -122,8 +122,8 @@ pub struct TakeArgs {
     /// What of your own broke live: its mend goes before the piece you have in work.
     #[arg(long, value_name = "what", requires = "row")]
     mend: Option<String>,
-    /// The open row of yours whose request these go into. Without it they are your next piece of work, which begins in an
-    /// empty conversation where this one held another.
+    /// The open row of yours whose request these go into. Without it they are your next piece of work, which goes
+    /// on in its own conversation where the chat is exchanged and this one holds another.
     #[arg(long, value_name = "row", requires = "row")]
     joins: Option<String>,
     /// How you build a point of the owner that a row names, once for each: `P-0001.2=as asked`,
@@ -215,7 +215,7 @@ impl Command for TakeArgs {
             out.print(format_args!("Left out: {}\n", gone.reason()))?;
         }
         let Took { task, row, .. } = &took;
-        // The rows of an empty conversation are taken again in it.
+        // Rows that go on in another conversation are taken again in it.
         if !took.anew {
             let rows = [row].into_iter().chain(&took.joined).map(Row::id);
             // The conversation of a row that is taken again is that of all it was taken with.
@@ -248,8 +248,8 @@ impl Command for TakeArgs {
                 [row].into_iter().chain(&took.joined).map(Row::id).collect();
             out.print(format_args!("{id}: {} is yours.\n", rows.join(", ")))?;
             let session = &co.session.id;
-            if let Some(due) = co.due_fresh(&roster, Some(session))?.remove(session) {
-                out.print(format_args!("{}\n", due.asks_summary()))?;
+            if let Some(ahead) = co.due_fresh(&roster, Some(session))?.remove(session) {
+                out.print(format_args!("{}\n", ahead.ends_turn()))?;
             }
             let keeps = KeepsChat::told_by(place.daemon()?, ANSWER);
             if let Some(keeps) = &keeps {

@@ -24,7 +24,7 @@ use super::{
     Open,
 };
 use crate::{
-    unbegun::Attendance,
+    attendance::Attendance,
     unsaid::Words,
 };
 

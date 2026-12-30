@@ -44,18 +44,14 @@ use co_cli::cmd::msg::ring::{
     Machine,
 };
 use co_core::{
-    Body,
     Build,
-    Every,
-    ForWhom,
     Home,
     Limit,
     Never,
     SessionRecord,
     StaffLimits,
     SystemClock,
-    TakeSaid,
-    Taken,
+    daemon::StoreId,
 };
 use co_fixtures::{
     Suite,
@@ -67,19 +63,10 @@ use co_fixtures::{
         hired,
     },
     store::GitStore,
-    tasks::{
-        TaskFolder,
-        session,
-    },
 };
 use co_messages::members::KeptStaff;
-use co_review::{
-    allowance::Bounds,
-    holds::Untold,
-};
 use co_session::session::SessionId;
 use co_store::{
-    exchanges::Exchanges,
     log::LogRow as _,
     roster::{
         Began,
@@ -91,9 +78,12 @@ use co_store::{
     },
     store::StoreError,
 };
-use co_watch::ring::{
-    Processes,
-    Staff,
+use co_watch::{
+    conversations::Conversations,
+    ring::{
+        Processes,
+        Staff,
+    },
 };
 
 static HIRED: LazyLock<String> = LazyLock::new(|| {
@@ -116,6 +106,13 @@ const RINGING: &str = "co msg ring: ringing for the store's daemon";
 /// How long a child may take to start: a loaded machine starts the debug binary in seconds.
 pub(crate) const STARTS_WITHIN: Duration = Duration::from_secs(60);
 
+/// The conversations of a store that keeps none.
+pub(crate) fn unstored() -> Conversations {
+    let home = Home::at("/nonexistent");
+    let id = StoreId::of(Path::new("/")).expect("an id");
+    Conversations::of(&home, &id, &Build::compiled()).expect("the settings")
+}
+
 /// A store whose staff log holds `lines`, and the company over it.
 fn company(lines: &[&str]) -> (GitStore, Company) {
     limited(lines, StaffLimits::default())
@@ -135,67 +132,48 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         store: Arc::clone(store.reading()),
         kept,
         limits,
-        fresh_start: ForWhom::Every(Every::All),
-        build: Build::compiled(),
-        bounds: Bounds { allowance: 5 },
-        questions: Box::new(Untold),
-        stages: Box::new(Untold),
+        conversations: unstored(),
     };
     (git, company)
 }
 
-/// The ringer runs on while the owner changes `exchange.toml`. Breaks: go by the file of its start, and a member whose chat is
-/// exchanged owes a summary before it goes on; or go by none where the file does not read.
+/// The daemon ended the member's chat for its next row and has yet to lay the conversation of that. Breaks: read it nowhere; go by
+/// the file alone, which stands until the message that starts the chat is out, and that wakes nobody; or let a member sleep on
+/// where the file does not read.
 #[test]
-fn whose_chats_are_exchanged_is_read_at_each_look() -> Result<(), Box<dyn Error>> {
-    let folder = TaskFolder::open();
-    let task = folder.create("Shop", &session("local_manager"));
-    let began = Change::Began(Began {
-        at: "2026-12-17T00:00:00+00:00".parse()?,
-        session: "local_peer".to_owned(),
-        conversation: CONVERSATION.to_owned(),
-        empty: false,
-    });
-    let lines = [HIRED.to_owned(), began.line()?];
-    folder
-        .store()
-        .write(|write| write.add_lines("staff", &lines, "staff"))?;
-    let plan = "| task | owner | state |\n|---|---|---|\n\
-                | Cart: push it | dev-2 (took; was free (developer)) | open |\n\
-                | Sign: paint it | dev-2 (took; was free (developer)) | open |\n";
-    fs::write(folder.root().join(&task.id).join("plan.md"), plan)?;
-    for (row, leaves) in [("Cart", None), ("Sign", Some(CONVERSATION.to_owned()))] {
-        let taken = Taken {
-            role: "developer".to_owned(),
-            member: "local_peer".to_owned(),
-            name: "dev-2".to_owned(),
-            row: row.to_owned(),
-            repos: Vec::new(),
-            word: None,
-            leaves,
-            said: TakeSaid::default(),
+fn a_chat_is_exchanged_until_the_staff_log_has_its_next_conversation()
+-> Result<(), Box<dyn Error>> {
+    let home = tempfile::tempdir()?;
+    let at = Home::at(home.path());
+    let id = StoreId::of(home.path())?;
+    let is_exchanging = |lines: &[&str]| -> Result<bool, Box<dyn Error>> {
+        let (_git, company) = company(lines);
+        let company = Company {
+            conversations: Conversations::of(&at, &id, &Build::compiled())?,
+            ..company
         };
-        folder.append(&task.id, &session("local_peer"), Body::from(taken), None)?;
-    }
-    let build = tempfile::tempdir()?;
-    let store = folder.shared();
-    let company = Company {
-        store: Arc::clone(store.reading()),
-        kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
-        limits: StaffLimits::default(),
-        fresh_start: ForWhom::Every(Every::All),
-        build: Build::at(build.path()),
-        bounds: Bounds { allowance: 5 },
-        questions: Box::new(Untold),
-        stages: Box::new(Untold),
+        Ok(company.read().is_exchanging(&company_session("local_peer")))
     };
-    let begins_empty = || company.read().begins_empty(&company_session("local_peer"));
-    assert!(!begins_empty(), "it owes a summary of the cart");
-    let set = build.path().join(Exchanges::FILE);
-    fs::write(&set, "for = \"all\"\nbegins = \"begins.jsonl\"\n")?;
-    assert!(begins_empty(), "its chat is exchanged now");
-    fs::write(&set, "for = 7\n")?;
-    assert!(!begins_empty(), "nobody knows whose are");
+    assert!(!is_exchanging(&[&HIRED])?);
+    let moves = at.state_dir(&id).join("conversations/.moves");
+    fs::create_dir_all(&moves)?;
+    let file = moves.join("local_peer.json");
+    let began = "2026-12-17T10:40:00+00:00";
+    fs::write(
+        &file,
+        format!(
+            r#"{{"at":"{began}","conversation":"{CONVERSATION}","folder":"/work","file":"/work/a.jsonl","inode":1,"kept_by":null,"action":"developer/work/T-0001/Sign","read":[]}}"#
+        ),
+    )?;
+    assert!(is_exchanging(&[&HIRED])?);
+    let laid = Change::Laid(Laid {
+        at: began.parse()?,
+        session: "local_peer".to_owned(),
+        folder: None,
+    });
+    assert!(!is_exchanging(&[&HIRED, &laid.line()?])?, "it is there");
+    fs::write(&file, "no exchange")?;
+    assert!(!is_exchanging(&[&HIRED])?, "nobody knows");
     Ok(())
 }
 

@@ -745,11 +745,9 @@ impl PostHook {
                 let mut steps: Vec<Brought<'_>> =
                     input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
-                let requests = call.as_ref().map(ToolCall::requests).unwrap_or_default();
                 let mut asked = PostAsk {
                     conversation: conversation.0.parse().ok(),
                     room,
-                    requests,
                     runs: call
                         .as_ref()
                         .map(|call| lines.started(&conversation, call))
@@ -902,16 +900,15 @@ impl HookAdditions<'_> {
         (!text.is_empty()).then(|| text.trim_end().to_owned())
     }
 
-    /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,
-    /// since it begins the member's asks about them, and so does one that started a workflow's run, or whose session took
-    /// other settings over. One whose session kept its settings while the main checkout's changed asks every ten minutes,
+    /// The messages `asked` for; none when nothing is new. A call that started a workflow's run asks the daemon even then,
+    /// and so does one whose session took other settings over. One whose session kept its settings while the main checkout's changed asks every ten minutes,
     /// so that the daemon hears it goes on with older ones. The cursor saves the lengths of the logs the daemon read for
     /// its answer, so a line appended since moves a log past it and the next call asks again; so it does while the answer
     /// says to, which saves no cursor.
     pub(crate) fn post(&self, asked: &PostAsk) -> Result<Shown, Skipped> {
         let saved = self.home.cache(CURSORS).join(&self.conversation.0);
         let now = self.company.now();
-        let quiet = asked.requests.is_empty() && asked.runs.is_empty();
+        let quiet = asked.runs.is_empty();
         let cursor = quiet.then(|| Cursor::saved(&saved)).flatten();
         if let Some(cursor) = cursor.filter(|cursor| cursor.holds(asked)) {
             if !cursor.is_due(now) {

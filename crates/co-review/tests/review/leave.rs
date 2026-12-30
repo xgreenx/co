@@ -314,27 +314,21 @@ fn a_let_go_that_holds_a_credential_is_refused() -> Outcome {
     Ok(())
 }
 
-/// What a conversation knows of its row is lost where nobody stores it: that of a member whom one of the two settings leaves
-/// out, of a team lead, and one that the staff log does not know. Breaks: let the row go without a word there; or ask for one
+/// What a conversation knows of its row is lost where nobody stores it: that of a member whom the settings leave out, of a team lead, and one that the staff log does not know. Breaks: let the row go without a word there; or ask for one
 /// where the conversation comes back.
 #[test]
 fn a_row_goes_without_a_word_where_its_conversation_is_stored() -> Outcome {
-    let (all, developers) = ("\"all\"", "[\"developer\"]");
     let every = || ForWhom::Every(Every::All);
-    let nobody = ForWhom::default;
-    for (key, row, members, fresh, is_known, is_stored) in [
-        ("dev-9", "A", developers, every(), true, true),
-        ("dev-9", "A", all, every(), true, true),
-        ("dev-9", "A", "[]", every(), true, false),
-        ("dev-9", "A", all, nobody(), true, false),
-        ("dev-9", "A", all, every(), false, false),
-        ("lead-1", "C", all, every(), true, false),
+    let developers = ForWhom::Members(vec!["developer".to_owned()]);
+    for (key, row, members, is_known, is_stored) in [
+        ("dev-9", "A", developers, true, true),
+        ("dev-9", "A", every(), true, true),
+        ("dev-9", "A", ForWhom::default(), true, false),
+        ("dev-9", "A", every(), false, false),
+        ("lead-1", "C", every(), true, false),
     ] {
-        let case = format!("{key}, {members}, {fresh:?}, known: {is_known}");
-        let build = tempfile::tempdir()?;
-        let set = format!("for = {members}\nbegins = \"exchange-begins.jsonl\"\n");
-        let desk = desk()?.starting_fresh(fresh);
-        let desk = desk.with_settings(build.path(), "exchange.toml", &set)?;
+        let case = format!("{key}, {members:?}, known: {is_known}");
+        let desk = desk()?.exchanging(&members)?;
         desk.hire("lead-1", "team-lead", "claude")?;
         let plan = desk.file("plan.md");
         let led = "| C. the roof | free (team-lead) | open | 1 |\n";

@@ -509,15 +509,6 @@ find = ['http\.get\(']
         fs::remove_file(&file).expect("the shipped settings");
         fs::write(file, text).expect("settings");
     }
-    let routing = desk.build.join("routing.toml");
-    let table = fs::read_to_string(&routing).expect("the routing table");
-    let table = table
-        .lines()
-        .filter(|line| !line.starts_with("fresh_start"));
-    let table: Vec<&str> = iter::once("fresh_start = \"all\"").chain(table).collect();
-    fs::remove_file(&routing).expect("the link to it");
-    fs::write(&routing, table.join("\n") + "\n").expect("a routing table");
-
     desk.plans(OWNED);
     let of = PrRow {
         url: pull(URL).into(),

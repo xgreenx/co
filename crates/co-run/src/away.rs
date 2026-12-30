@@ -24,11 +24,7 @@ use co_core::{
     Repo,
     Sha,
 };
-use serde::{
-    Deserialize,
-    Deserializer,
-    de::IgnoredAny,
-};
+use serde::Deserialize;
 
 use crate::{
     each::Each,
@@ -129,16 +125,6 @@ const SUBMODULE: &str = "160000";
 const TEXT: [&str; 2] = ["100644", "100755"];
 const NO_FILE: &str = "000000";
 
-/// A key that an earlier version read and this one passes over.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Gone;
-
-impl<'de> Deserialize<'de> for Gone {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Gone, D::Error> {
-        IgnoredAny::deserialize(from).map(|IgnoredAny| Gone)
-    }
-}
-
 /// `[leaves]` of `lanes.toml`: what may run on another machine, and what never leaves this one.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -148,14 +134,6 @@ pub struct Leaves {
     /// The repositories whose runs stay on this machine: every other one goes, a private one too. Without this list a private
     /// one stays.
     here: Option<BTreeSet<Repo>>,
-    #[serde(default, rename = "programs")]
-    _programs: Gone,
-    #[serde(default, rename = "repositories")]
-    _repositories: Gone,
-    #[serde(default, rename = "unpushed")]
-    _unpushed: Gone,
-    #[serde(default, rename = "guarded")]
-    _guarded: Gone,
     /// How a part of a branch's name begins whose work nobody outside may see before it is merged.
     unseen: Vec<String>,
     /// The reasons to go ahead whose runs any machine answers; every other needs this one.
@@ -163,8 +141,6 @@ pub struct Leaves {
     front: BTreeSet<String>,
     /// The threads of one place there: browser tests that ask for more workers lose the machine before their end.
     threads: NonZeroUsize,
-    #[serde(default, rename = "pins")]
-    _pins: Gone,
     /// How the tests of each repository that start a sandbox are known.
     #[serde(default)]
     hosted: BTreeMap<Repo, Hosted>,

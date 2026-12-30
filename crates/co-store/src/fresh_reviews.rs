@@ -17,7 +17,6 @@ use jiff::{
 use serde::{
     Deserialize,
     Serialize,
-    de::IgnoredAny,
 };
 use thiserror::Error;
 
@@ -109,16 +108,10 @@ impl FreshRest {
     }
 }
 
-/// The file as it is written. Versions before this one refuse it without `for`, `after` and `latest`, which say nothing here.
+/// The file as it is written.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Written {
-    #[serde(default, rename = "for")]
-    _members: IgnoredAny,
-    #[serde(default, rename = "after")]
-    _after: IgnoredAny,
-    #[serde(default, rename = "latest")]
-    _latest: IgnoredAny,
     #[serde(default)]
     rest: Option<FreshRest>,
     #[serde(default)]
@@ -137,7 +130,7 @@ impl TryFrom<Written> for FreshReviews {
     type Error = Amiss;
 
     fn try_from(written: Written) -> Result<FreshReviews, Amiss> {
-        let Written { rest, leads, .. } = written;
+        let Written { rest, leads } = written;
         if let Some(FreshRest {
             cached,
             summed_before: Some(before),

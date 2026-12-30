@@ -599,7 +599,6 @@ impl HandsIn<'_, '_> {
             to,
             body_file: BodyFile::Text(merge.text.clone()),
             notice: false,
-            no_deadline: false,
             re: None,
             ask: false,
             verdict: Vec::new(),

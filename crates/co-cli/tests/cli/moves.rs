@@ -76,21 +76,18 @@ use crate::{
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-/// The member, whom the shipped settings begin anew, and its session.
+/// The member and its session.
 const NAME: &str = "dev-2";
 const SESSION: &str = "local_dev-2";
-/// The conversations that it runs, one after the other.
-const FIRST: &str = "claude-first";
-const SECOND: &str = "claude-second";
+/// The name of the conversation that its chat runs, whichever that is.
+const CONVERSATION: &str = "claude-first";
 /// The request of its first row.
 const MENU: &str = "https://github.com/acme/shop/pull/41";
 /// Its review of another's.
 const REVIEW: &str = "developer/review/acme/shop#42";
 
-/// What tells it that its next piece begins in an empty conversation.
-const ANEW: &str = "which begins in an empty conversation";
-/// What tells it that the chat goes on elsewhere where conversations are stored.
-const BACK: &str = "End your turn now";
+/// What tells it that the chat goes on with the piece in another conversation.
+const LEAVES: &str = "End your turn now";
 
 /// The member at a task with two rows.
 struct Way {
@@ -124,16 +121,16 @@ impl Way {
         fs::write(way.plan(), head.to_owned() + &rows.concat())?;
         // The logs hold whole seconds: what is of the moment it began in counts as before it.
         let hour_ago = Timestamp::now() - SignedDuration::from_hours(1);
-        way.begins(FIRST, hour_ago)?;
+        way.begins(hour_ago)?;
         Ok(way)
     }
 
-    /// The member runs the empty `conversation` since `at`.
-    fn begins(&self, conversation: &str, at: Timestamp) -> Outcome {
+    /// The chat runs an empty conversation since `at`.
+    fn begins(&self, at: Timestamp) -> Outcome {
         self.staff(&Change::Began(Began {
             at: at.into(),
             session: SESSION.to_owned(),
-            conversation: conversation.to_owned(),
+            conversation: CONVERSATION.to_owned(),
             empty: true,
         }))
     }
@@ -166,19 +163,8 @@ impl Way {
         Ok(())
     }
 
-    /// What `co take` of `row` prints in `conversation`.
-    fn takes(&self, conversation: &str, row: &str) -> Outcome<String> {
-        let ran = self
-            .member()
-            .co(conversation, &["take", &self.task, row], "");
-        match ran.code {
-            Some(0) => Ok(ran.out),
-            _ => Err(ran.err.into()),
-        }
-    }
-
-    /// The same at `at`, where the company exchanges the member's conversations.
-    fn takes_exchanged(&self, at: Timestamp, row: &str) -> Outcome<String> {
+    /// What `co take` of `row` prints at `at`, where the company exchanges the member's conversations.
+    fn takes(&self, at: Timestamp, row: &str) -> Outcome<String> {
         let build = self.folder.suite().root().join("build");
         if !build.exists() {
             link_sample(&build);
@@ -190,7 +176,7 @@ impl Way {
             ("CO_STORE", self.folder.root().as_os_str().to_owned()),
             ("HOME", self.home.path().as_os_str().to_owned()),
             ("CLAUDE_CODE_HOST_SESSION_ID", SESSION.into()),
-            ("CLAUDE_CODE_SESSION_ID", FIRST.into()),
+            ("CLAUDE_CODE_SESSION_ID", CONVERSATION.into()),
         ];
         let env = env.map(|(name, value)| (OsString::from(name), value));
         let env = Env(BTreeMap::from(env));
@@ -206,12 +192,12 @@ impl Way {
 
     /// The first conversation goes for the one of `row` at `at`, under the same name, as the daemon writes it down.
     fn exchanges(&self, at: Timestamp, row: &str) -> Outcome {
-        self.begins(FIRST, at)?;
+        self.begins(at)?;
         let action: Action = format!("developer/work/{}/{row}", self.task).parse()?;
         self.staff(&Change::Holds(Holds {
             at: at.into(),
             session: SESSION.to_owned(),
-            conversation: FIRST.to_owned(),
+            conversation: CONVERSATION.to_owned(),
             actions: vec![action.clone()],
             begun: true,
             given: vec![action],
@@ -220,39 +206,33 @@ impl Way {
 
     /// The first conversation is given a review, as `co pr take` writes it down.
     fn reviews(&self) -> Outcome {
-        let mut actions = self.known(FIRST)?;
+        let mut actions = self.known()?;
         actions.push(REVIEW.parse()?);
         self.staff(&Change::Holds(Holds {
             at: Timestamp::now().into(),
             session: SESSION.to_owned(),
-            conversation: FIRST.to_owned(),
+            conversation: CONVERSATION.to_owned(),
             actions,
             begun: false,
             given: Vec::new(),
         }))
     }
 
-    /// What `conversation` knows.
-    fn known(&self, conversation: &str) -> Outcome<Vec<Action>> {
+    /// What the conversation of the chat knows.
+    fn known(&self) -> Outcome<Vec<Action>> {
         let roster = Roster::of(self.folder.store())?;
-        Ok(roster.known_to(SESSION, conversation).to_vec())
+        Ok(roster.known_to(SESSION, CONVERSATION).to_vec())
     }
 }
 
 /// It writes Menu and hands it in, judges somebody's request in the same conversation, and that knows Menu still as it comes
-/// back. Page begins in an empty one, which is given Page alone. Breaks: end the conversation with a review; take Menu for a
-/// next piece as it comes back; or work on Page over the memory of Menu.
+/// back. Page goes on in another one, however often it is taken here. Breaks: leave the conversation after a review; take Menu for
+/// a next piece as it comes back; or work on Page over the memory of Menu.
 #[test]
 fn what_comes_back_finds_the_conversation_that_knows_it() -> Outcome {
     let way = Way::open()?;
-    let work = |row: &str| format!("developer/work/{}/{row}", way.task);
-    let known = |conversation: &str| -> Outcome<Vec<String>> {
-        let known = way.known(conversation)?;
-        Ok(known.iter().map(Action::to_string).collect())
-    };
-
-    let menu = way.takes(FIRST, "Menu")?;
-    assert!(!menu.contains(ANEW), "{menu}");
+    let menu = way.takes(Timestamp::now(), "Menu")?;
+    assert!(!menu.contains(LEAVES), "{menu}");
     way.writes(linked(MENU))?;
     way.writes(PrRow {
         url: pull(MENU).into(),
@@ -261,24 +241,19 @@ fn what_comes_back_finds_the_conversation_that_knows_it() -> Outcome {
     })?;
     way.reviews()?;
 
-    let back = way.takes(FIRST, "Menu")?;
-    assert!(!back.contains(ANEW), "{back}");
-    let first = [work("Menu"), REVIEW.to_owned()];
-    assert_eq!(known(FIRST)?, first);
+    let back = way.takes(Timestamp::now(), "Menu")?;
+    assert!(!back.contains(LEAVES), "{back}");
+    let known: [Action; 2] = [
+        format!("developer/work/{}/Menu", way.task).parse()?,
+        REVIEW.parse()?,
+    ];
+    assert_eq!(way.known()?, known);
 
-    let page = way.takes(FIRST, "Page")?;
-    assert!(page.contains(ANEW), "{page}");
-    let again = way.takes(FIRST, "Page")?;
-    assert_eq!(
-        known(FIRST)?,
-        first,
-        "taken again before the empty one: {again}"
-    );
-    way.begins(SECOND, Timestamp::now())?;
-    let page = way.takes(SECOND, "Page")?;
-    assert!(!page.contains(ANEW), "{page}");
-    assert_eq!(known(FIRST)?, first);
-    assert_eq!(known(SECOND)?, [work("Page")]);
+    for _ in 0..2 {
+        let page = way.takes(Timestamp::now(), "Page")?;
+        assert!(page.contains(LEAVES), "{page}");
+        assert_eq!(way.known()?, known);
+    }
     Ok(())
 }
 
@@ -291,28 +266,28 @@ fn a_row_that_comes_back_past_the_next_one_brings_its_conversation() -> Outcome 
     let work = |row: &str| -> Outcome<[Action; 1]> {
         Ok([format!("developer/work/{}/{row}", way.task).parse()?])
     };
-    way.takes(FIRST, "Menu")?;
+    way.takes(Timestamp::now(), "Menu")?;
     way.writes(linked(MENU))?;
     way.writes(PrRow {
         url: pull(MENU).into(),
         row: "Menu".to_owned(),
         beside: Vec::new(),
     })?;
-    let page = way.takes(FIRST, "Page")?;
-    assert!(page.contains(ANEW), "{page}");
+    let page = way.takes(Timestamp::now(), "Page")?;
+    assert!(page.contains(LEAVES), "{page}");
     let after = |minutes: i64| Timestamp::now() + SignedDuration::from_mins(minutes);
     way.exchanges(after(1), "Page")?;
-    let page = way.takes_exchanged(after(2), "Page")?;
-    assert!(!page.contains(ANEW) && !page.contains(BACK), "{page}");
+    let page = way.takes(after(2), "Page")?;
+    assert!(!page.contains(LEAVES), "{page}");
 
     for minutes in [2, 3] {
-        let menu = way.takes_exchanged(after(minutes), "Menu")?;
-        assert!(menu.contains(BACK), "{menu}");
-        assert_eq!(way.known(FIRST)?, work("Page")?);
+        let menu = way.takes(after(minutes), "Menu")?;
+        assert!(menu.contains(LEAVES), "{menu}");
+        assert_eq!(way.known()?, work("Page")?);
     }
     way.exchanges(after(4), "Menu")?;
-    let menu = way.takes_exchanged(after(5), "Menu")?;
-    assert!(!menu.contains(BACK) && !menu.contains(ANEW), "{menu}");
-    assert_eq!(way.known(FIRST)?, work("Menu")?);
+    let menu = way.takes(after(5), "Menu")?;
+    assert!(!menu.contains(LEAVES), "{menu}");
+    assert_eq!(way.known()?, work("Menu")?);
     Ok(())
 }

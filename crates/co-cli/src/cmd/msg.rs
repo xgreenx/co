@@ -5,7 +5,6 @@ mod changed;
 mod filtered;
 mod inbox;
 mod list;
-mod moving;
 pub mod outbox;
 pub mod ring;
 mod send;
@@ -30,7 +29,6 @@ pub use list::{
     List,
     Since,
 };
-pub use moving::MoveOn;
 pub(crate) use send::Sent;
 pub use send::{
     BodyFile,
@@ -358,8 +356,6 @@ pub enum Msg {
     Park(Park),
     /// Say only that you have a message: it ends the ask, and its sender finds it in `co next`, with no message.
     Taken(Take),
-    /// Give an ask of yours that its reader has not begun to a free member of the same role: the first one loses it
-    Move(MoveOn),
     /// A manager's switch of the ask gate: while on, each new ask keeps its member's turn from ending until resolved.
     Gate(GateSwitch),
 }
@@ -440,7 +436,6 @@ impl Msg {
             Msg::Hand(hand) => hand.queue(),
             Msg::Park(park) => park.queue(),
             Msg::Taken(take) => take.queue(),
-            Msg::Move(moving) => moving.queue(),
             Msg::Gate(gate) => gate.queue(),
         }
     }
@@ -459,7 +454,6 @@ impl Msg {
             Msg::Hand(hand) => hand.run(mail),
             Msg::Park(park) => park.run(mail),
             Msg::Taken(take) => take.run(mail),
-            Msg::Move(moving) => moving.run(mail),
             Msg::Gate(gate) => gate.run(mail),
         }
     }
