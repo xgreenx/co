@@ -194,7 +194,7 @@ exec "\$@"
 WRAP
   chmod +x "$tmp/bin/bwrap" "$tmp/bin/systemd-run"
   mkdir "$tmp/work"
-  sed "s|/home/dev/work|$tmp/work|; s|/home/dev/programs|$tmp/programs|; s|/home/dev/answers|$tmp/answers|; s|/home/dev/lints|$tmp/lints|; s|/home/dev/reading|$tmp/reading|; s|flock -w 60|flock -w 0.1|; s|\"/sys/fs/cgroup.*memory.events\"|$tmp/events|" \
+  sed "s|/home/dev/work|$tmp/work|; s|/home/dev/programs|$tmp/programs|; s|/home/dev/answers|$tmp/answers|; s|/home/dev/reading|$tmp/reading|; s|flock -w 60|flock -w 0.1|; s|\"/sys/fs/cgroup.*memory.events\"|$tmp/events|" \
     "$here/run.sh" > "$tmp/run.sh"
   # runs <branch> <command>...: brings the files of $tmp/bring, as send.sh does, and prints what the command says. The third
   # time that it hears `waits 1`, the lock that this script holds goes.
@@ -290,7 +290,7 @@ echo lints >> built
 MAKES
   chmod +x "$tmp/programs/$one/co"
   is "what the first lints begin with" "$(runs main co-lints make "$one" "$two" --part=30m)" ""
-  is "where they lie" "$(cd "$tmp/lints/ada/loom" && LC_ALL=C ls -d -- */ | tr '\n' ' ')" "main.made/ main/ "
+  is "where they lie" "$(cd "$tmp/work/.lints/ada.loom" && LC_ALL=C ls -d -- */ | tr '\n' ' ')" "main.made/ main/ "
   is "what the lints of a branch begin with" "$(runs seven co-lints make "$one" "$one" | tr '\n' ' ')" "lints "
   is "what a tests folder begins with after them" "$(adds seven)" "main one one one "
   is "a commit that was read before" "$(orders ada/loom main co-lints make "$one" "$two")" $'begins\nit was read before'

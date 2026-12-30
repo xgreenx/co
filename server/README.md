@@ -36,7 +36,7 @@ It prints `waits 1` each minute while another run has the folder, `started 1 <wo
 
 ## Reading a commit for the lints
 
-`co callers make` reads a commit with the compiler, and the lints of `co` go by what it writes. The server does that beside the tests of the same branch, in a folder of its own, `/home/dev/lints/<owner>/<name>/<branch>`. One such build runs at a time. Three orders in the place of a command:
+`co callers make` reads a commit with the compiler, and the lints of `co` go by what it writes. The server does that beside the tests of the same branch, in a folder of its own, `/home/dev/work/.lints/<owner>.<name>/<branch>`. One such build runs at a time. Three orders in the place of a command:
 
 | Order | Files | What it does |
 |---|---|---|

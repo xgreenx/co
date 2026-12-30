@@ -53,7 +53,8 @@ if [ "$1" = co-lints ]; then
     "program 3") [ "$repository" = xgreenx/co ] || { echo "refused: $repository holds no co"; exit 2; } ;;
     "make "*) [ $# -ge 4 ] && [ -x "$programs/$co/co" ] || { echo "refused: the server has no co of $co"; exit 2; }
       [ ! -f "$answer" ] || { echo begins; echo "it was read before"; exit; }
-      all=/home/dev/lints/$repository
+      # Where `send.sh` brings files, copies share their blocks and old folders go. No owner's name holds a dot.
+      all=/home/dev/work/.lints/${repository/\//.}
       shift 4 ;;
     *) echo "refused: no such order: co-lints $lints"; exit 2 ;;
   esac
@@ -149,7 +150,7 @@ case $lints in
     ;;
 esac
 # One build for the lints at a time, of all repositories: the tests beside it need the memory.
-[ "$lints" != make ] || { exec 6> /home/dev/lints/.lock; turn 6; }
+[ "$lints" != make ] || { exec 6> /home/dev/work/.lints/lock; turn 6; }
 kills=$(memory oom_kill) limits=$(memory oom)
 touch "$folder.made/begun"
 echo begins
@@ -183,7 +184,9 @@ if [ "$code$lints" = 0program ]; then
   mv "$new" "$programs/$co"
 elif [ "$code$lints" = 0make ] && [ -f "$folder.made/answer" ] && [ ! -L "$folder.made/answer" ]; then
   mkdir -p "${answer%/*}"
-  mv "$folder.made/answer" "$answer"
+  # It may lie on another file system, and a reader takes it whole or not at all.
+  cp "$folder.made/answer" "$answer.new"
+  mv "$answer.new" "$answer"
 fi
 case $code in 252 | 253 | 255) code=254 ;; esac
 if [ "$code" != 0 ] && [ "$(memory oom)" != "$limits" ]; then
