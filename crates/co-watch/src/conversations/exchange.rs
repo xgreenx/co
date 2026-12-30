@@ -533,26 +533,23 @@ impl Conversations {
         now: Timestamp,
     ) -> Result<Found, Refusal> {
         let action = &one.action;
-        // An action may stand in several: the one that was laid there last goes on.
+        // An action may stand in several: the one that was begun for it goes on, else the one that was laid there last.
         let kept = roster
             .kept_by(action)
             .filter(|first| one.fits(roster.content(first)))
             .map(|first| (first, self.stored(first)))
             .filter(|(_, stored)| stored.is_file() && !(is_away && stored == away))
-            .max_by_key(|(_, stored)| {
-                fs::metadata(stored).and_then(|file| file.modified()).ok()
+            .max_by_key(|(first, stored)| {
+                let laid = fs::metadata(stored).and_then(|file| file.modified());
+                (*first == action, laid.ok())
             });
-        // By its own key first, where it can stay under the one that it has no more. The row that keeps the chat's conversation
-        // is left to that one.
+        // By its own key, where it can stay under the one that it has no more. What keeps the chat's conversation is left to that
+        // one.
         let under_own = |known: &[Action]| -> Vec<Action> {
             let taken = one.kept_by.as_ref();
             let others = known.iter().filter(|one| *one != action);
-            let own = [action].into_iter().chain(others).cloned();
-            let mut own: Vec<Action> = own.collect();
-            if taken != Some(action) && Action::keeper(&own) == taken {
-                own.retain(|one| Some(one) != taken);
-            }
-            own
+            let others = others.filter(|one| Some(*one) != taken);
+            [action].into_iter().chain(others).cloned().collect()
         };
         let own = self.stored(action);
         let mut found = Found {

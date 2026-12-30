@@ -817,7 +817,8 @@ fn a_chat_whose_next_row_changed_meanwhile_goes_to_that_one() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end the chat before its next conversation has a free place, and it has none at all; or go on in another one than that.
+/// Breaks: end the chat before its next conversation has a free place, and it has none at all; go on in another one than that; or
+/// have it know the row still that the chat's own one is kept by, and the next take of that row stays here.
 #[test]
 fn a_row_left_in_a_cleared_conversation_with_another_one() -> Outcome {
     let mut case = Case::open()?;
@@ -866,7 +867,7 @@ fn a_row_left_in_a_cleared_conversation_with_another_one() -> Outcome {
     );
     assert_eq!(tells[0].address, WORKER.session);
     assert_eq!(fs::read_to_string(case.file())?, "old");
-    assert_eq!(case.knows()?, [BELL, WORKER.action]);
+    assert_eq!(case.knows()?, [BELL]);
     Ok(())
 }
 
@@ -1119,14 +1120,12 @@ fn a_closed_chat_of_another_folder_keeps_its_conversation() -> Outcome {
     Ok(())
 }
 
-/// Break: move the newer of two stored ones to where the older one lies, and each pass is refused while the chat has no process.
+/// An older one lies in the place of the row, and the log does not know it any more. Break: move the one that the log knows to
+/// where that lies, and each pass is refused while the chat has no process.
 #[test]
 fn an_older_stored_one_makes_room_for_the_next() -> Outcome {
     let mut case = Case::open()?;
-    case.logs(&[
-        holds_line(READER.session, "c-y", &[BELL])?,
-        holds_line(READER.session, "c-x", &[WORKER.action, BELL])?,
-    ])?;
+    case.logs(&[holds_line(READER.session, "c-x", &[WORKER.action, BELL])?])?;
     let (alone, both) = (case.stored(BELL)?, case.stored(WORKER.action)?);
     let talk = found(&case.file())?;
     fs::create_dir_all(alone.parent().ok_or("a folder")?)?;
@@ -1149,7 +1148,7 @@ fn an_older_stored_one_makes_room_for_the_next() -> Outcome {
     Ok(())
 }
 
-/// Two members of one role reviewed the same request before their rows. Breaks: keep both conversations by that review, and the
+/// Two members of one role reviewed the same request beside their rows. Breaks: keep both conversations by that review, and the
 /// second one takes the place of the first, whose member finds its own row no more.
 #[test]
 fn two_that_reviewed_one_request_each_keep_the_conversation_of_their_row() -> Outcome {
@@ -1163,9 +1162,9 @@ fn two_that_reviewed_one_request_each_keep_the_conversation_of_their_row() -> Ou
         holds_line(
             WORKER.session,
             WORKER.conversation,
-            &[READER.action, WORKER.action],
+            &[WORKER.action, READER.action],
         )?,
-        holds_line(READER.session, READER.conversation, &[READER.action, ROOF])?,
+        holds_line(READER.session, READER.conversation, &[ROOF, READER.action])?,
     ])?;
     case.next(BELL)?;
     assert_eq!(case.pass(NOW)?.len(), 1);
@@ -1179,6 +1178,36 @@ fn two_that_reviewed_one_request_each_keep_the_conversation_of_their_row() -> Ou
         found(&case.file())? == talk,
         "the worker lost its own row's conversation"
     );
+    Ok(())
+}
+
+/// The worker takes its row again in the conversation of a review, while the row's own one is stored. Breaks: keep that of the review
+/// by the row, and it takes the place of the row's own; or go on in the one that was laid there last.
+#[test]
+fn a_row_goes_on_in_the_conversation_that_was_begun_for_it() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = found(&case.file())?;
+    case.next(READER.action)?;
+    assert_eq!(case.pass(NOW)?.len(), 1);
+    case.pass("2026-12-17T12:11:00Z")?;
+    let review = found(&case.file())?;
+    case.logs(&[holds_line(
+        WORKER.session,
+        WORKER.conversation,
+        &[READER.action, WORKER.action],
+    )?])?;
+    case.next(BELL)?;
+    assert_eq!(case.pass("2026-12-17T12:20:00Z")?.len(), 1);
+    case.pass("2026-12-17T12:21:00Z")?;
+    assert!(found(&case.stored(READER.action)?)? == review);
+    // Whichever was laid there last.
+    fs::File::options()
+        .write(true)
+        .open(case.stored(READER.action)?)?
+        .set_modified(SystemTime::now() + Duration::from_secs(60))?;
+    case.next(WORKER.action)?;
+    assert_eq!(case.pass("2026-12-17T12:30:00Z")?.len(), 1);
+    assert!(found(&case.file())? == talk, "it lost its own conversation");
     Ok(())
 }
 
