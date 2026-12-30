@@ -542,7 +542,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let member = task.map_or(session, |task| task.member_id(session));
             tasks.has_written(at.pr, member)
         };
-        let reviewers = log.compared_by(has_written);
+        let reviewers = log.compared_by(&has_written);
         let of_each = reviewers.iter().map(|session| {
             let answers = log.sides_answered(session);
             AnswerLog::uncompared(&sides, |question| {
@@ -568,6 +568,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let approved = thread.iter().rev().find(|entry| {
                 let review = entry.review();
                 review.is_some_and(|review| review.decision == Decision::Approve)
+                    && !has_written(&entry.event.session)
             });
             let approved = approved.map(|entry| entry.event.session.as_str());
             let last = reviewers.first().copied().or(approved);

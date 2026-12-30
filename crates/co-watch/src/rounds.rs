@@ -241,7 +241,8 @@ impl Open {
     }
 
     /// The `changes` that `to` has still to answer at `sha`, each with its reviewer as a message names one: none that the
-    /// team lead's approve there came after, and none where `to` alone gave them.
+    /// team lead's approve there came after, and none where `to` alone gave them,
+    /// but for the author's review apart from its work.
     fn standing(
         &self,
         sha: Option<&Sha>,
@@ -255,7 +256,12 @@ impl Open {
         if let Some(lead) = lead.filter(|lead| lead.decision == Decision::Approve) {
             objecting = turns.fresh(change, sha, lead, &objecting)?;
         }
-        if objecting.iter().all(|(voice, _)| voice.member == to) {
+        // What an author's own review found goes back to its work like anybody else's.
+        let is_author = task.self_reviewer(change) == Some(to);
+        if objecting
+            .iter()
+            .all(|(voice, _)| voice.member == to && !is_author)
+        {
             return Ok(Vec::new());
         }
         let thread = task.thread(&change.subject());
