@@ -65,7 +65,8 @@ now() { echo "$((${EPOCHREALTIME/[.,]/} / 1000))"; }
 exec 9> "$folder.lock"
 touch "$folder.lock"
 # Said each minute, since a caller that hears nothing takes the server for lost.
-flock -n 9 || { echo "waits 1"; until flock -w 60 9; do echo "waits 1"; done; }
+turn() { flock -n "$1" || { echo "waits 1"; until flock -w 60 "$1"; do echo "waits 1"; done; }; }
+turn 9
 
 began=$(now)
 if [ ! -e "$folder/.git" ]; then
@@ -147,6 +148,8 @@ case $lints in
       --in-a-fence --answers "$repository@$commit" "$@")
     ;;
 esac
+# One build for the lints at a time, of all repositories: the tests beside it need the memory.
+[ "$lints" != make ] || { exec 6> /home/dev/lints/.lock; turn 6; }
 kills=$(memory oom_kill) limits=$(memory oom)
 touch "$folder.made/begun"
 echo begins
@@ -155,7 +158,7 @@ bwrap --dev-bind / / --bind "$folder" /home/dev/checkout --tmpfs /tmp --proc /pr
   --tmpfs /run/user --unsetenv XDG_RUNTIME_DIR --unsetenv DBUS_SESSION_BUS_ADDRESS --unshare-pid --die-with-parent \
   --ro-bind "$programs" "$programs" --ro-bind "$answers" "$answers" ${within[@]+"${within[@]}"} \
   --chdir /home/dev/checkout --setenv MADE "$folder.made" --setenv GIT_DISCOVERY_ACROSS_FILESYSTEM 1 \
-  timeout --kill-after=10 "$longest" "${command[@]}" < /dev/null 2>&1 3<&- &
+  timeout --kill-after=10 "$longest" "${command[@]}" < /dev/null 2>&1 3<&- 6>&- &
 run=$!
 # `read` is no program of its own: one that outlived the run would hold the connection open.
 { while read -r _ <&3; do :; done; kill -KILL "$run"; } > /dev/null 2>&1 9>&- &

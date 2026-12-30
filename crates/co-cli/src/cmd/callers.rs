@@ -11,7 +11,10 @@ use std::{
         Write as _,
     },
     fs,
-    io,
+    io::{
+        self,
+        Write as _,
+    },
     path::{
         Path,
         PathBuf,

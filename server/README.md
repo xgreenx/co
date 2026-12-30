@@ -29,8 +29,24 @@ It prints `waits 1` each minute while another run has the folder, `started 1 <wo
 - **Old folders** stay until something of yours removes them. `<branch>.lock` has the time of the last run; take that lock first, then remove `<branch>`, `<branch>.made` and `<branch>.names`.
 - **Limits:** 30 minutes, and 40 % of the machine's memory for each run, so one that takes too much ends alone. Three or more can still take too much together: the kernel then ends a process of one of them, and that run counts as lost, not as over its limit. A run can't raise its limit. `/tmp` is the run's own, in memory.
 - **The exit code** is the command's, with 254 for its 252, 253 and 255. `ended <word> memory <seconds>` or `ended <word> time <seconds>` says that this limit ended the run.
+- **Its parts are timed:** `took <n> ms: …` for the folder and for the files, on `send.sh`'s error output, and the seconds of the command
+  in the last line.
 - **What comes back** is the log and the exit code. What the command writes stays there.
 - **The log is strangers' text.** Take terminal escapes out before anybody reads it.
+
+## Reading a commit for the lints
+
+`co callers make` reads a commit with the compiler, and the lints of `co` go by what it writes. The server does that beside the tests of the same branch, in a folder of its own, `/home/dev/lints/<owner>/<name>/<branch>`. One such build runs at a time. Three orders in the place of a command:
+
+| Order | Files | What it does |
+|---|---|---|
+| `co-lints program <co>` | those of that commit of `xgreenx/co` | builds `co` and its clippy, and keeps both in `/home/dev/programs/<co>` |
+| `co-lints make <co> <commit> [words]` | those of the commit | reads the commit with that `co`; more words go to `co callers make`. A commit that was read before ends the run before it takes files |
+| `co-lints give <co> <commit>` | none | prints the answer's bytes and nothing else, straight from `build-run`; exit code 3 where there is none |
+
+- **`<co>` and `<commit>`** are whole commits, `<commit>` the one that the caller knows: the server commits the files anew under another name.
+- **One path for all:** the build is at `/home/dev/reading/build` for each branch, and the program at one path for each clippy. So a new branch compiles no package again that the folder it began with holds.
+- **An answer** lies in `/home/dev/answers/<owner>/<name>/<commit>/`, by the `co` and the system that made it. A run sees the answers and the programs, and can write neither.
 
 ## Setting it up
 
