@@ -254,6 +254,43 @@ impl HookAdditions<'_> {
         };
         added.extend(showable.note(steps));
     }
+
+    /// Whether the turn ended since a call `began`: what is told behind it then, nobody reads.
+    pub(crate) fn is_over(&self, began: Option<Timestamp>) -> bool {
+        began.is_some_and(|began| {
+            Lines::of(self.home)
+                .ended_since(self.conversation, began)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "co hook: whether the turn ended is not known");
+                    false
+                })
+        })
+    }
+
+    /// Adds the messages `shown` with the line of the rule they fire, then how the requests stand that they or `prompt` name,
+    /// within `room`: the steps that the messages are.
+    pub(crate) fn add_messages(
+        &self,
+        shown: &Shown,
+        prompt: Option<&str>,
+        mut room: HookRoom,
+        added: &mut Vec<String>,
+    ) -> Vec<Brought<'static>> {
+        if !shown.is_empty() {
+            let lines = Lines::of(self.home);
+            let messages = lines.messages(self.conversation, shown);
+            room.take(&format!("{messages}{GAP}"));
+            let heard =
+                lines.heard(self.company.build(), self.conversation, &messages, room);
+            room.take(&format!("{}{GAP}", heard.as_deref().unwrap_or_default()));
+            added.push(messages);
+            added.extend(heard);
+        }
+        let texts = || shown.whole.iter().map(|one| &*one.message.text);
+        let named = Named::of(prompt.into_iter().chain(texts()));
+        added.extend(self.stand(&named, room));
+        texts().map(Brought::message).collect()
+    }
 }
 
 /// `co hook prompt` and `co hook post`.
@@ -320,7 +357,7 @@ impl PostInput {
     }
 
     /// When the call began, as far as its hook can tell at `now`; none where Claude Code does not say how long it took.
-    fn began(&self, now: Timestamp) -> Option<Timestamp> {
+    pub(crate) fn began(&self, now: Timestamp) -> Option<Timestamp> {
         let took = Duration::from_millis(self.duration_ms?);
         now.checked_sub(took).ok()
     }
@@ -704,7 +741,7 @@ impl PostHook {
                 if let Some(call) = &call {
                     additions.add_piece(call, &mut added);
                 }
-                let mut room = additions.add_questions(&runs, &ended, &mut added);
+                let room = additions.add_questions(&runs, &ended, &mut added);
                 let mut steps: Vec<Brought<'_>> =
                     input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
@@ -719,16 +756,8 @@ impl PostHook {
                         .unwrap_or_default(),
                     settings: SettingsStamp::in_env(ctx.company.env()),
                 };
-                // A call that runs beside the last act can end behind it: what is told here then, nobody reads.
                 let began = input.began(ctx.company.now());
-                let is_over = began.is_some_and(|began| {
-                    lines
-                        .ended_since(&conversation, began)
-                        .unwrap_or_else(|error| {
-                            tracing::warn!(%error, "co hook post: whether the turn ended is not known");
-                            false
-                        })
-                });
+                let is_over = additions.is_over(began);
                 // Taken also where something was added: the note is of this call alone.
                 let went_through = began.is_some_and(|began| {
                     call.as_ref().is_some_and(ToolCall::may_be_last)
@@ -755,37 +784,15 @@ impl PostHook {
                 // Whoever started a run is known from this call alone.
                 let posted = match is_left && asked.runs.is_empty() {
                     true => Ok(Shown::default()),
-                    false => self.post(ctx, &conversation, &home, &asked),
+                    false => additions.post(&asked),
                 };
                 match posted {
-                    Ok(shown) => {
-                        steps.extend(
-                            shown
-                                .whole
-                                .iter()
-                                .map(|received| Brought::message(&received.message.text)),
-                        );
-                        if !shown.is_empty() {
-                            let messages = lines.messages(&conversation, &shown);
-                            room.take(&format!("{messages}{GAP}"));
-                            let heard = lines.heard(
-                                ctx.company.build(),
-                                &conversation,
-                                &messages,
-                                room,
-                            );
-                            room.take(&format!(
-                                "{}{GAP}",
-                                heard.as_deref().unwrap_or_default()
-                            ));
-                            added.push(messages);
-                            added.extend(heard);
-                        }
-                        let texts = shown.whole.iter().map(|one| &*one.message.text);
-                        let named =
-                            Named::of(input.prompt.as_deref().into_iter().chain(texts));
-                        added.extend(self.stand(ctx, &named, room));
-                    }
+                    Ok(shown) => steps.extend(additions.add_messages(
+                        &shown,
+                        input.prompt.as_deref(),
+                        room,
+                        &mut added,
+                    )),
                     Err(skipped) => {
                         writeln!(
                             io::stderr(),
@@ -868,20 +875,17 @@ impl PostHook {
         }
         after.map_err(Refusal::of)
     }
+}
 
+impl HookAdditions<'_> {
     /// How the requests `named` stand, as many as fit `room`; none where there is none, or the daemon keeps none of them. That
     /// it does not answer, or that some do not fit, is logged.
-    fn stand(
-        &self,
-        ctx: &Context<'_>,
-        named: &Named,
-        mut room: HookRoom,
-    ) -> Option<String> {
+    fn stand(&self, named: &Named, mut room: HookRoom) -> Option<String> {
         if named.is_empty() {
             return None;
         }
         let ask = || -> Result<Section, Skipped> {
-            let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
+            let desk = Desk::of(self.company.env(), self.company.build())?;
             let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
             named.stand(&daemon, DEADLINE).map_err(Skipped::Unanswered)
         };
@@ -907,22 +911,16 @@ impl PostHook {
     /// so that the daemon hears it goes on with older ones. The cursor saves the lengths of the logs the daemon read for
     /// its answer, so a line appended since moves a log past it and the next call asks again; so it does while the answer
     /// says to, which saves no cursor.
-    fn post(
-        &self,
-        ctx: &Context<'_>,
-        conversation: &Conversation,
-        home: &Home,
-        asked: &PostAsk,
-    ) -> Result<Shown, Skipped> {
-        let saved = home.cache(CURSORS).join(&conversation.0);
-        let now = ctx.company.now();
+    pub(crate) fn post(&self, asked: &PostAsk) -> Result<Shown, Skipped> {
+        let saved = self.home.cache(CURSORS).join(&self.conversation.0);
+        let now = self.company.now();
         let quiet = asked.requests.is_empty() && asked.runs.is_empty();
         let cursor = quiet.then(|| Cursor::saved(&saved)).flatten();
         if let Some(cursor) = cursor.filter(|cursor| cursor.holds(asked)) {
             if !cursor.is_due(now) {
                 return Ok(Shown::default());
             }
-            let main = ctx.company.main_checkout().ok();
+            let main = self.company.main_checkout().ok();
             let stamp =
                 main.and_then(|main| SettingsStamp::in_file(&main.join(SETTINGS)));
             if stamp.is_none() || stamp == asked.settings {
@@ -931,7 +929,7 @@ impl PostHook {
                 return Ok(Shown::default());
             }
         }
-        let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
+        let desk = Desk::of(self.company.env(), self.company.build())?;
         let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
         let posted =
             ask::<PostRoute>(&daemon, asked, DEADLINE).map_err(Skipped::Unanswered)?;
