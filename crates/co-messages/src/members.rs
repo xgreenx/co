@@ -577,7 +577,7 @@ pub(crate) trait Takes {
     fn is_taken_off(&self, row: &str, session: &str) -> bool;
 }
 
-impl Takes for [Event] {
+impl Takes for [Arc<Event>] {
     fn last_take(&self, row: &str) -> Option<&Taken> {
         self.iter().fold(None, |holder, event| match &event.body {
             Body::Taken(taken) if taken.row == row => Some(taken),
