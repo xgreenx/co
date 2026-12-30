@@ -69,9 +69,8 @@ mod writing;
 
 pub use draft::DraftWords;
 pub use line::{
+    Answers,
     Approves,
-    Holds,
-    Says,
 };
 pub use request::{
     Request,
@@ -429,6 +428,13 @@ impl ReviewForm {
         moved: Option<&Moved>,
     ) -> Result<ReviewForm, FormError> {
         let review = self.review.keeping(old.review, to_answer, moved);
+        let mut review = review.map_err(FormError::Unwritten)?;
+        // What the author answered since stands behind what was asked before.
+        edited(&mut review.answers, |place, one: &mut JudgedAnswer| {
+            one.number = place;
+            true
+        })
+        .map_err(FormError::Unwritten)?;
         let checks = match moved {
             Some(_) => self.checks,
             None => Check::kept(self.checks, &old.checks),
@@ -439,7 +445,7 @@ impl ReviewForm {
             critical: old.critical,
             met: old.met,
             words: old.words,
-            review: review.map_err(FormError::Unwritten)?,
+            review,
             ..self
         })
     }
@@ -590,6 +596,9 @@ enum BlankAnswer<'q> {
 /// The judgement of an answer of the author: `co` writes neither of the last two.
 #[derive(Deserialize, Serialize)]
 struct JudgedAnswer {
+    /// Its place in the form from 1, by which a call names it; 0 in a form of an earlier version.
+    #[serde(default)]
+    number: usize,
     set: SetName,
     place: usize,
     question: QuestionName,
@@ -929,7 +938,8 @@ impl Known<'_> {
             asks: &put.asks,
             compared: "",
         });
-        let answers = self.to_judge.iter().map(|one| JudgedAnswer {
+        let answers = (1..).zip(self.to_judge).map(|(number, one)| JudgedAnswer {
+            number,
             set: one.set.clone(),
             place: one.place,
             question: one.question.clone(),

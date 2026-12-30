@@ -413,9 +413,12 @@ impl Command for HandArgs {
         };
         Step::go(&mut hands_in)?;
         hands_in.ctx.out.print(format_args!(
-            "{url} is handed in at {} and marked ready for review. After a push, `co pr hand {url}` brings it to the new head.\n",
+            "{url} is handed in at {} and marked ready for review. After a push, `co pr hand {url}` brings it to the new head. \
+             `co` tells you of a failed check, a conflict and each review there: ask for none of it.\n",
             hands_in.opened.read.head_sha
         ))?;
+        let HandsIn { ctx, opened, .. } = &mut hands_in;
+        ctx.tells_brief(url, &opened.read.head_sha);
         if self.last && hands_in.leaves == Leaves::Nothing {
             hands_in.ctx.company.note_last_act();
         }

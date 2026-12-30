@@ -1,5 +1,5 @@
-//! A plain approve in one line: `co verdict <link> approve` with the answers beside it. They go into the form of the review,
-//! which is handed in as ever, and the form writes the line that is still to say.
+//! A plain approve in one call: `co verdict <link> approve` with the answers on its standard input, a line each. They go into
+//! the form of the review, which is handed in as ever, and the form writes the call that is still to make.
 
 use std::str::FromStr;
 
@@ -60,6 +60,40 @@ impl FromStr for Holds {
     }
 }
 
+/// What a line that names a component that holds begins with.
+const COMPONENT: &str = "held";
+/// What stands behind it, as a call with a blank shows it.
+const COMPONENT_HOLDS: &str =
+    "<what the change can affect>: <why it holds> (<path:line>)";
+
+/// The answers of a call, a line each: `held=<component>: <why> (<path:line>)` for a component that holds, and
+/// `<what is asked>=<the answer>`. No shell reads them, so a word in them may quote any code.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answers {
+    /// The components that hold.
+    pub holds: Vec<Holds>,
+    /// The answers to what the form asks.
+    pub says: Vec<Says>,
+}
+
+impl FromStr for Answers {
+    type Err = Refusal;
+
+    fn from_str(text: &str) -> Result<Answers, Refusal> {
+        let mut answers = Answers::default();
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let wrong = |why: Refusal| Refusal::new(format!("`{line}`: {why}"));
+            match line.split_once('=') {
+                Some((COMPONENT, holds)) => {
+                    answers.holds.push(holds.parse().map_err(wrong)?);
+                }
+                _ => answers.says.push(line.parse().map_err(wrong)?),
+            }
+        }
+        Ok(answers)
+    }
+}
+
 /// One answer of the line: `<what is asked>=<the answer>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Says {
@@ -83,7 +117,7 @@ enum Kind {
     Trace,
     /// The other sides of its bonds.
     Bond,
-    /// The author's answers, by their places in the form from 1.
+    /// The author's answers.
     Answer,
     /// The reviewer's own earlier findings that are open yet.
     Finding,
@@ -113,6 +147,8 @@ impl Kind {
     }
 }
 
+/// What ends the answers on standard input.
+const ENDS: &str = "EOF";
 /// The answer to a question or a trace, as the line with a blank shows it.
 const LINE_OR_WHY: &str = "<one file:line, or a reason in words>";
 /// The one judgement of an author's answer that an approve in a line gives.
@@ -151,14 +187,12 @@ impl FromStr for Says {
 /// What the line says beside the approve.
 #[derive(Clone, Debug, Default)]
 pub struct Approves {
-    /// The components that hold.
-    pub holds: Vec<Holds>,
     /// The answers.
-    pub says: Vec<Says>,
+    pub answers: Answers,
     /// The checks that passed.
     pub checks: Vec<String>,
-    /// Whether it says why the company does not merge the request, so that a check may be left out.
-    pub critical: bool,
+    /// Why the company does not merge the request, where it says so: a check may be left out then.
+    pub critical: Option<String>,
     /// The commit that it names.
     pub sha: Option<Sha>,
 }
@@ -174,25 +208,22 @@ impl ReviewForm {
     /// Fills in what `line` says, in place of what stood there. Refused where it answers what this form does not ask, or by the
     /// numbers of another commit.
     pub fn approves(&mut self, line: &Approves) -> Result<(), Refusal> {
-        let numbered = line
-            .says
-            .iter()
-            .any(|one| matches!(one.to, To::Numbered(..)));
+        let Answers { holds, says } = &line.answers;
+        let numbered = says.iter().any(|one| matches!(one.to, To::Numbered(..)));
         let another = line.sha.as_ref().is_some_and(|sha| *sha != self.head);
         if another || (numbered && line.sha.is_none()) {
             return Err(Refusal::new(format!(
                 "no verdict is recorded: the numbers of a line hold at one commit, and the form is of {}. Read what is asked \
-                 there, then say:\n{}",
-                self.head,
-                self.line()
+                 there, then name it with --sha",
+                self.head
             )));
         }
-        for one in &line.says {
+        for one in says {
             self.takes(one)?;
         }
         self.review.decision =
             to_raw_value(&Decision::Approve).map_err(FormError::Unwritten)?;
-        for Holds { name, why, shown } in &line.holds {
+        for Holds { name, why, shown } in holds {
             self.review.components.retain(|raw| {
                 let said: Option<Shows> = raw.says();
                 said.is_none_or(|said| said.name != *name)
@@ -207,9 +238,12 @@ impl ReviewForm {
                 .components
                 .push(held.map_err(FormError::Unwritten)?);
         }
+        if let Some(why) = &line.critical {
+            self.critical = Some(why.clone());
+        }
         edited(&mut self.checks, |_, check: &mut Check| {
             let passed = line.checks.contains(&check.check);
-            let says = passed || (line.critical && check.passed.is_none());
+            let says = passed || (line.critical.is_some() && check.passed.is_none());
             if says {
                 check.passed = Some(passed);
             }
@@ -269,8 +303,8 @@ impl ReviewForm {
                 }
                 asked
             }),
-            Kind::Answer => edited(&mut review.answers, |at, said: &mut JudgedAnswer| {
-                let asked = numbers.contains(&at);
+            Kind::Answer => edited(&mut review.answers, |_, said: &mut JudgedAnswer| {
+                let asked = numbers.contains(&said.number);
                 if asked {
                     said.held = Some(true);
                     said.finding = None;
@@ -301,38 +335,72 @@ impl ReviewForm {
         }
     }
 
-    /// The line that approves the request, with a blank for each thing that this form still asks and a line can say.
-    pub fn line(&self) -> String {
-        let mut line = format!("co verdict {} approve --sha {}", self.request, self.head);
-        if self.review.components.is_empty() {
-            line.push_str(
-                r#" --held "<what the change can affect>: <why it holds> (<path:line>)""#,
-            );
-        }
-        let own = self
-            .review
-            .own
-            .iter()
-            .filter_map(|raw| raw.says::<OwnAnswer>());
-        for own in own.filter(OwnAnswer::is_blank) {
-            line.push_str(&format!(r#" --says "{}={LINE_OR_WHY}""#, own.question));
-        }
-        for kind in Kind::ALL {
-            let open = self.open(kind);
-            if !open.is_empty() {
-                let (name, takes) = (kind.name(), kind.takes());
-                line.push_str(&format!(r#" --says "{name} {}={takes}""#, listed(&open)));
-            }
-        }
+    /// The call that approves the request, with a blank for each thing that this form still asks; none where something else
+    /// is left too, which the form alone takes.
+    pub fn line(&self) -> Option<String> {
         let checks = self.checks.iter().filter_map(|raw| raw.says::<Check>());
         let checks: Vec<String> = checks
             .filter(|check| check.passed.is_none())
             .map(|check| check.check)
             .collect();
-        if !checks.is_empty() {
-            line.push_str(&format!(" --checks {}", checks.join(",")));
+        let own = self.review.own.iter();
+        let own = own.filter_map(|raw| raw.says::<OwnAnswer>());
+        let own = own.filter(OwnAnswer::is_blank).map(|own| own.question);
+        let mut asked: Vec<To> = own.map(To::Question).collect();
+        for kind in Kind::ALL {
+            let open = self.open(kind);
+            if !open.is_empty() {
+                asked.push(To::Numbered(kind, open));
+            }
         }
-        line
+        let is_bare = self.review.components.is_empty();
+
+        let holds = is_bare.then(|| Holds {
+            name: "it".to_owned(),
+            why: "it holds".to_owned(),
+            shown: vec!["a:1".to_owned()],
+        });
+        let says = asked.iter().map(|to| Says {
+            to: to.clone(),
+            text: match to {
+                To::Numbered(Kind::Answer, _) => HELD,
+                To::Numbered(Kind::Finding, _) => FIXED,
+                To::Question(_) | To::Numbered(Kind::Trace | Kind::Bond, _) => "it holds",
+            }
+            .to_owned(),
+        });
+        let whole = Approves {
+            answers: Answers {
+                holds: holds.into_iter().collect(),
+                says: says.collect(),
+            },
+            checks: checks.clone(),
+            critical: None,
+            sha: Some(self.head.clone()),
+        };
+        let mut tried = self.clone();
+        tried.approves(&whole).ok()?;
+        tried.filled().ok()?;
+
+        let mut call = format!("co verdict {} approve --sha {}", self.request, self.head);
+        if !checks.is_empty() {
+            call.push_str(&format!(" --checks {}", checks.join(",")));
+        }
+        let holds = is_bare.then(|| format!("{COMPONENT}={COMPONENT_HOLDS}"));
+        let blanks = asked.iter().map(|to| match to {
+            To::Question(question) => format!("{question}={LINE_OR_WHY}"),
+            To::Numbered(kind, open) => {
+                format!("{} {}={}", kind.name(), listed(open), kind.takes())
+            }
+        });
+        let blanks: Vec<String> = holds.into_iter().chain(blanks).collect();
+        if !blanks.is_empty() {
+            call.push_str(&format!(
+                " --answers - <<'{ENDS}'\n{}\n{ENDS}",
+                blanks.join("\n")
+            ));
+        }
+        Some(call)
     }
 
     /// The numbers of the entries of `kind` that nobody answered.
@@ -357,12 +425,11 @@ impl ReviewForm {
                 open.flat_map(|one| numbers(one.bond)).collect()
             }
             Kind::Answer => {
-                let answers = (1..).zip(&review.answers);
-                let open = answers.filter(|(_, raw)| {
-                    let said: Option<JudgedAnswer> = raw.says();
-                    said.is_some_and(|one| one.held.is_none() && one.finding.is_none())
-                });
-                open.map(|(at, _)| at).collect()
+                let answers = review.answers.iter();
+                let answers = answers.filter_map(|raw| raw.says::<JudgedAnswer>());
+                let open =
+                    answers.filter(|one| one.held.is_none() && one.finding.is_none());
+                open.map(|one| one.number).collect()
             }
             Kind::Finding => {
                 let prior = review.prior.iter();

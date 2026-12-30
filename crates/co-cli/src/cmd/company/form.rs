@@ -101,8 +101,8 @@ impl Written {
         Ok(self.form.write(&self.path)?)
     }
 
-    /// The line that approves the request without an edit of the form.
-    pub fn line(&self) -> String {
+    /// The call that approves the request without an edit of the form; none where the form alone takes what is left.
+    pub fn line(&self) -> Option<String> {
         self.form.line()
     }
 
@@ -352,7 +352,9 @@ impl Command for HandIn {
         ctx: &mut Context<'_>,
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
+        let (pr, head) = (self.form.request.clone(), self.form.head.clone());
         Judged::Form(Box::new(self)).on_github(ctx, &checked)?;
+        ctx.tells_brief(&pr, &head);
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -414,17 +416,20 @@ impl HandIn {
             met,
         } = form.filled().map_err(|gaps| {
             let line = match form.decision() {
-                Some(Decision::Changes) => String::new(),
-                Some(Decision::Approve) | None => {
-                    format!("\nTo approve, say what is left in one line instead:\n{}", form.line())
-                }
+                Some(Decision::Changes) => None,
+                Some(Decision::Approve) | None => form.line(),
             };
+            let line = line.map(|line| {
+                format!("\nTo approve, say what is left in one call instead:\n{line}")
+            });
+            let line = line.unwrap_or_default();
             Refusal::new(format!(
                 "no verdict is recorded: fill in what {} lacks, then `co verdict {}` again.\n{gaps}{line}",
                 path.display(),
                 form.request
             ))
         })?;
+        let decision = form.decision();
         // One that the line named stands in the form too.
         let mut checks = checks;
         for check in said.checks.0 {
@@ -446,11 +451,16 @@ impl HandIn {
             },
         };
         // What refuses it there speaks to who hands in a findings file.
+        let anew = match decision {
+            Some(Decision::Changes) => String::new(),
+            Some(Decision::Approve) | None => format!(
+                ", or say it anew with `co verdict {link} approve --sha {} --answers -`, a line each on standard input",
+                now.head_sha
+            ),
+        };
         let mend = format!(
-            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}`, or \
-             say it anew with `co verdict {link} approve --sha {} --says …`.",
-            path.display(),
-            now.head_sha
+            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}`{anew}.",
+            path.display()
         );
         let leaves = verdict
             .write(place, store, reads, out)

@@ -528,10 +528,15 @@ fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
             "draft; {told}, as told at {at}; {missing}; not told: the files it changes"
         )
     );
-    let short = &HEAD[..7];
     assert_eq!(
         partly.for_its_author(&old),
-        format!("at {short}; verdicts: none; {}", partly.in_short(&old))
+        format!("at {HEAD}; verdicts: none; {}", partly.in_short(&old))
+    );
+    let brief = partly.brief(&url.parse()?, &old, None);
+    assert!(brief.draft);
+    assert_eq!(
+        brief.to_string(),
+        format!("{url}: {}", partly.for_its_author(&old))
     );
     let open = passing("live/shop.yaml", false)?;
     let partly = desk.partly(&open, &url, &open, Untold)?;
@@ -550,7 +555,7 @@ fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
     );
     assert_eq!(
         partly.for_its_author(&new),
-        format!("at {short}; verdicts: team-lead dry-team-lead approve; {told}")
+        format!("at {HEAD}; verdicts: team-lead dry-team-lead approve; {told}")
     );
     let changes = Verdict {
         decision: Decision::Changes,
@@ -561,7 +566,7 @@ fn what_is_told_stands_beside_the_names_of_what_is_not() -> Outcome {
     assert_eq!(
         partly.for_its_author(&new),
         format!(
-            "at {short}; verdicts: tester local_tester changes, team-lead dry-team-lead approve; {}",
+            "at {HEAD}; verdicts: tester local_tester changes, team-lead dry-team-lead approve; {}",
             partly.in_short(&new)
         )
     );
