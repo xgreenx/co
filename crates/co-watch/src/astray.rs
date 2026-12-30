@@ -159,10 +159,9 @@ impl Strayed {
         let Some(astray) = transcript.astray(assigned, from)? else {
             return Ok(kept);
         };
-        let (since, before) = kept.map_or_else(
-            || (astray.since, astray.before),
-            |kept| (kept.since, kept.before),
-        );
+        let (since, before) = kept.map_or((astray.since, astray.before), |kept| {
+            (kept.since, kept.before)
+        });
         Ok(Some(Strayed {
             on,
             since,
