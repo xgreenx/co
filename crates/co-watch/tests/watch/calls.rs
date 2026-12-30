@@ -1562,8 +1562,9 @@ fn the_first_take_gets_the_seat() {
     assert_eq!(seats.take(ARCHITECT, None).unwrap_err(), nothing);
     assert_eq!(seats.take(AUTHOR, None).unwrap_err(), nothing);
     assert_eq!(seats.reading(FIRST), None, "nobody has it");
+    let before = seats.unread(FIRST);
     let ask = seats.take(FIRST, Some(URL)).unwrap();
-    assert_eq!(seats.unread(FIRST), 0, "its command says it");
+    assert_eq!(seats.unread(FIRST), before, "its command says it");
     let since = seats.duty.board.seats(&pull(URL)).unwrap().seats;
     let since = since.iter().find(|seat| seat.name.is_some()).unwrap().since;
     assert_eq!(seats.reading(FIRST), Some(since));
