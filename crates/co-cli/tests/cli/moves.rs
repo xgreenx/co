@@ -2,24 +2,36 @@
 //! and in which conversation it goes on with each. No model, request or code stands behind it.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
+    ffi::OsString,
     fs,
     path::PathBuf,
+    process::ExitCode,
 };
 
+use co_cli::{
+    Company,
+    Context,
+};
 use co_core::{
     Body,
+    Build,
+    Env,
     PrRow,
     daemon::{
         Request,
         Route as _,
     },
 };
-use co_fixtures::tasks::{
-    TaskFolder,
-    linked,
-    pull,
-    session,
+use co_fixtures::{
+    clock::StoppedAt,
+    tasks::{
+        TaskFolder,
+        linked,
+        pull,
+        session,
+    },
 };
 use co_messages::{
     envelope::StandsRoute,
@@ -52,12 +64,14 @@ use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
 use crate::{
+    company::action,
     member::Member,
     ran::short_home,
     stand_in::{
         Answer,
         StandIn,
     },
+    ten_rows::link_sample,
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -75,6 +89,8 @@ const REVIEW: &str = "developer/review/acme/shop#42";
 
 /// What tells it that its next piece begins in an empty conversation.
 const ANEW: &str = "which begins in an empty conversation";
+/// What tells it that its row goes on in the stored one.
+const BACK: &str = "which goes on in its own conversation";
 
 /// The member at a task with two rows.
 struct Way {
@@ -161,6 +177,47 @@ impl Way {
         }
     }
 
+    /// The same at `at`, where the company exchanges the member's conversations.
+    fn takes_exchanged(&self, at: Timestamp, row: &str) -> Outcome<String> {
+        let build = self.folder.suite().root().join("build");
+        if !build.exists() {
+            link_sample(&build);
+            let set = build.join("exchange.toml");
+            fs::remove_file(&set)?;
+            fs::write(set, "for = \"all\"\nbegins = \"exchange-begins.jsonl\"\n")?;
+        }
+        let env = [
+            ("CO_STORE", self.folder.root().as_os_str().to_owned()),
+            ("HOME", self.home.path().as_os_str().to_owned()),
+            ("CLAUDE_CODE_HOST_SESSION_ID", SESSION.into()),
+            ("CLAUDE_CODE_SESSION_ID", FIRST.into()),
+        ];
+        let env = env.map(|(name, value)| (OsString::from(name), value));
+        let env = Env(BTreeMap::from(env));
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: Company::new(&env, Build::at(&build), StoppedAt(at)),
+            out: &mut out,
+        };
+        let ran = ctx.run(action(&["take", &self.task, row]))?;
+        assert_eq!(ran, ExitCode::SUCCESS);
+        Ok(String::from_utf8(out)?)
+    }
+
+    /// The first conversation goes for the one of `row` at `at`, under the same name, as the daemon writes it down.
+    fn exchanges(&self, at: Timestamp, row: &str) -> Outcome {
+        self.begins(FIRST, at)?;
+        let action: Action = format!("developer/work/{}/{row}", self.task).parse()?;
+        self.staff(&Change::Holds(Holds {
+            at: at.into(),
+            session: SESSION.to_owned(),
+            conversation: FIRST.to_owned(),
+            actions: vec![action.clone()],
+            begun: true,
+            given: vec![action],
+        }))
+    }
+
     /// The first conversation is given a review, as `co pr take` writes it down.
     fn reviews(&self) -> Outcome {
         let mut actions = self.known(FIRST)?;
@@ -222,5 +279,37 @@ fn what_comes_back_finds_the_conversation_that_knows_it() -> Outcome {
     assert!(!page.contains(ANEW), "{page}");
     assert_eq!(known(FIRST)?, first);
     assert_eq!(known(SECOND)?, [work("Page")]);
+    Ok(())
+}
+
+/// Menu is in review, Page is taken, and Menu comes back while the chat runs the conversation of Page. Breaks: work on Menu over
+/// the memory of Page, and have that pass for the conversation of Menu; or send the member away again once Menu's is back.
+#[test]
+fn a_row_that_comes_back_past_the_next_one_brings_its_conversation() -> Outcome {
+    let way = Way::open()?;
+    let work = |row: &str| -> Outcome<[Action; 1]> {
+        Ok([format!("developer/work/{}/{row}", way.task).parse()?])
+    };
+    way.takes(FIRST, "Menu")?;
+    way.writes(linked(MENU))?;
+    way.writes(PrRow {
+        url: pull(MENU).into(),
+        row: "Menu".to_owned(),
+        beside: Vec::new(),
+    })?;
+    let page = way.takes(FIRST, "Page")?;
+    assert!(page.contains(ANEW), "{page}");
+    let after = |minutes: i64| Timestamp::now() + SignedDuration::from_mins(minutes);
+    way.exchanges(after(1), "Page")?;
+
+    for minutes in [2, 3] {
+        let menu = way.takes_exchanged(after(minutes), "Menu")?;
+        assert!(menu.contains(BACK), "{menu}");
+        assert_eq!(way.known(FIRST)?, work("Page")?);
+    }
+    way.exchanges(after(4), "Menu")?;
+    let menu = way.takes_exchanged(after(5), "Menu")?;
+    assert!(!menu.contains(BACK) && !menu.contains(ANEW), "{menu}");
+    assert_eq!(way.known(FIRST)?, work("Menu")?);
     Ok(())
 }

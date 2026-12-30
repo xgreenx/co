@@ -1163,7 +1163,7 @@ struct Line {
 }
 
 /// `co <args>` as its command line reads it.
-fn action(args: &[&str]) -> CompanyArgs {
+pub(crate) fn action(args: &[&str]) -> CompanyArgs {
     Line::try_parse_from(["co"].iter().chain(args))
         .expect("a task action")
         .action

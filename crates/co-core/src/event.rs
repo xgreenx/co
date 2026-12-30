@@ -394,6 +394,15 @@ pub struct TakeSaid {
     pub joins: Option<String>,
 }
 
+/// A member goes on with a plan row that it has still in the conversation of that row, which is stored. The row's take stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WentBack {
+    /// The row's id.
+    pub row: String,
+    /// The conversation that it leaves for it, by its name.
+    pub leaves: String,
+}
+
 /// How far a member came with a plan row, for its next conversation and for whoever goes on with the row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summed {
@@ -1947,6 +1956,7 @@ bodies! {
     LookOpened => "look-opened",
     Leftover => "leftover",
     LookLater => "look-later",
+    WentBack => "went-back",
     Summed => "summed",
     ActionSummed => "action-summed",
     LookTaken => "look-taken",
