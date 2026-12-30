@@ -80,10 +80,9 @@ use co_review::{
     findings::Findings,
     finish::MetAnswer,
     form::{
+        Answers,
         Approves,
         DraftWords,
-        Holds,
-        Says,
     },
     handed::Others,
     live::{
@@ -179,13 +178,11 @@ pub struct VerdictArgs {
     /// for a review with nothing to change, which needs no edit of the form.
     #[arg(value_name = "SUBJECT|approve")]
     pub subject: Option<Second>,
-    /// With `co verdict <link> approve`: a component that the change can affect and that holds, once for each.
-    #[arg(long, value_name = "component: why (path:line)")]
-    held: Vec<Holds>,
-    /// With `co verdict <link> approve`: an answer that the form asks for, once for each. `co pr take` prints the line with a
-    /// blank for each of them.
-    #[arg(long, value_name = "question=answer")]
-    says: Vec<Says>,
+    /// With `co verdict <link> approve`: the answers that the form asks for, a line each as `question=answer`, and each
+    /// component that the change can affect and that holds, as `held=component: why (path:line)`; - reads standard input.
+    /// `co pr take` prints the call with a blank for each of them.
+    #[arg(long)]
+    answers: Option<BodyFile>,
     #[command(flatten)]
     said: Said,
 }
@@ -386,17 +383,16 @@ impl VerdictArgs {
         let VerdictArgs {
             judges,
             subject,
-            held,
-            says,
+            answers,
             said,
         } = self;
         let is_line = matches!(
             (&judges, &subject),
             (Judges::Form(_), Some(Second::Decision(Decision::Approve)))
         );
-        if !is_line && (!held.is_empty() || !says.is_empty()) {
+        if !is_line && answers.is_some() {
             return Err(Refusal::new(
-                "--held and --says go with `co verdict <link> approve`: any other review says it in its form or its findings",
+                "--answers goes with `co verdict <link> approve`: any other review says it in its form or its findings",
             ));
         }
         match (judges, subject) {
@@ -414,11 +410,11 @@ impl VerdictArgs {
             }
             (Judges::Form(pr), Some(Second::Decision(Decision::Approve))) => {
                 let forms = Forms::of(place, store, said.on_behalf.clone())?;
+                let answers = answers.map(|text| text.parsed::<Answers>()).transpose()?;
                 let line = Approves {
-                    holds: held,
-                    says,
+                    answers: answers.unwrap_or_default(),
                     checks: said.checks.0.clone(),
-                    critical: said.critical.is_some(),
+                    critical: said.critical.clone(),
                     sha: said.sha.clone(),
                 };
                 let form = HandIn::approving(&forms, &pr, (line, said))?;

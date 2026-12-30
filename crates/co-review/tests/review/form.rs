@@ -22,6 +22,7 @@ use co_review::{
         NoCallers,
     },
     form::{
+        Answers,
         Approves,
         DraftWords,
         Form as _,
@@ -245,7 +246,8 @@ fn a_changes_leaves_blank_what_waits_for_an_approve() -> Outcome {
 }
 
 /// Breaks: leave a question out of the line, or ask there for what is answered; lose what a refused line said; fill in by the
-/// numbers of another commit, or by none; take an answer to what nobody asks; or judge a finding otherwise than as mended.
+/// numbers of another commit, or by none; take an answer to what nobody asks; judge a finding otherwise than as mended; print
+/// an answer where a shell reads it; or offer the call while something is left that it can't say.
 #[test]
 fn a_plain_approve_is_said_in_one_line() -> Outcome {
     let case = Case::of_traces()?;
@@ -253,28 +255,38 @@ fn a_plain_approve_is_said_in_one_line() -> Outcome {
     let index = reaches(&[("rule::typed", &ways)]);
     let mut form = case.form("peer", &index)?;
     form.gives(Scope::Whole)?;
-    let blank = form.line();
+    let blank = form.line().ok_or("a line answers it all")?;
     let all = format!(
-        "co verdict {URL} approve --sha {} --held \"<what the change can affect>: <why it holds> (<path:line>)\" --says \"trace \
-         1,2=<one file:line, or a reason in words>\"",
+        "co verdict {URL} approve --sha {} --answers - <<'EOF'\nheld=<what the change can affect>: <why it holds> \
+         (<path:line>)\ntrace 1,2=<one file:line, or a reason in words>\nEOF",
         case.head
     );
     assert_eq!(blank, all);
 
     let says = |held: &[&str], says: &[&str], sha: bool| -> Outcome<Approves> {
         Ok(Approves {
-            holds: held
+            answers: held
                 .iter()
-                .map(|one| one.parse())
-                .collect::<Result<_, _>>()?,
-            says: says
-                .iter()
-                .map(|one| one.parse())
-                .collect::<Result<_, _>>()?,
+                .map(|one| format!("held={one}\n"))
+                .chain(says.iter().map(|one| format!("{one}\n")))
+                .collect::<String>()
+                .parse()?,
             sha: sha.then(|| case.head.clone()),
             ..Approves::default()
         })
     };
+    let mut unread = case.form("peer", &index)?;
+    assert_eq!(unread.line(), None, "it does not say what was read");
+    unread.gives(Scope::Whole)?;
+    assert!(unread.line().is_some());
+    let wrong = "held=the call holds"
+        .parse::<Answers>()
+        .err()
+        .ok_or("no place")?;
+    assert!(
+        wrong.to_string().starts_with("`held=the call holds`: "),
+        "{wrong}"
+    );
     let first = "trace 1=it reads nothing";
     for (line, why) in [
         (says(&[], &[first], false)?, "hold at one commit"),
@@ -304,14 +316,16 @@ fn a_plain_approve_is_said_in_one_line() -> Outcome {
     assert_eq!(form.decision(), Some(Decision::Approve));
     let gaps = form.filled().err().ok_or("two gaps")?.to_string();
     assert_eq!(gaps.lines().count(), 2, "{gaps}");
-    let left = form.line();
+    let left = form.line().ok_or("a line answers the rest")?;
     assert!(
-        left.contains("trace 2=") && left.contains("--held"),
+        left.contains("\ntrace 2=") && left.contains("\nheld="),
         "{left}"
     );
-    let held = "the call: it has a limit (src/net.rs:3, src/net.rs:4)";
+    // A shell would run what stands in backticks.
+    let held = "the call: `touch it` and $(it) aren't run (src/net.rs:3, src/net.rs:4)";
     form.approves(&says(&[held], &["trace 2=src/net.rs:1"], true)?)?;
-    assert!(!form.line().contains(" --says ") && !form.line().contains(" --held "));
+    let done = format!("co verdict {URL} approve --sha {}", case.head);
+    assert_eq!(form.line(), Some(done));
     let filled = form.filled()?;
     let weighed = case.weighed_typed("peer", &filled.findings, &filled.checks)?;
     assert!(weighed.refused.is_none(), "{weighed:?}");

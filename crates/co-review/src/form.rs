@@ -69,9 +69,8 @@ mod writing;
 
 pub use draft::DraftWords;
 pub use line::{
+    Answers,
     Approves,
-    Holds,
-    Says,
 };
 pub use request::{
     Request,
