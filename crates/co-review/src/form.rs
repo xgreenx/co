@@ -26,6 +26,7 @@ use std::{
 use co_core::{
     At,
     Decision,
+    Home,
     PullRequestRef,
     Refuses,
     Scope,
@@ -83,8 +84,6 @@ pub use request::{
 };
 pub use writing::FormAt;
 
-/// The folder of a member's forms, in its work folder.
-const FOLDER: &str = "forms";
 /// What a review is called where a field of it is wrong.
 const FINDINGS: &str = "the findings";
 
@@ -410,7 +409,7 @@ impl ReviewForm {
         let position = position.map(|position| format!("-{position}"));
         let position = position.unwrap_or_default();
         folder
-            .join(FOLDER)
+            .join(Home::FORMS)
             .join(format!("{repo}-{}{position}.json", request.number))
     }
 

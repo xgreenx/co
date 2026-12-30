@@ -15,6 +15,7 @@ use std::{
 
 use co_core::{
     Decision,
+    Home,
     IfThere as _,
     PullRequestRef,
     Sha,
@@ -25,7 +26,6 @@ use serde::Deserialize;
 
 use super::{
     Entries,
-    FOLDER,
     FormError,
     ReviewForm,
 };
@@ -88,7 +88,7 @@ impl ReviewForm {
     /// The forms of drafts in the work folder `folder` of a member, each with its file. What is no regular file, as a pipe or a
     /// link, or reads as no form of a review is passed over: the form of a request lies there too.
     pub fn of_drafts(folder: &Path) -> io::Result<Vec<(PathBuf, ReviewForm)>> {
-        let Some(files) = fs::read_dir(folder.join(FOLDER)).if_there()? else {
+        let Some(files) = fs::read_dir(folder.join(Home::FORMS)).if_there()? else {
             return Ok(Vec::new());
         };
         let mut forms = Vec::new();

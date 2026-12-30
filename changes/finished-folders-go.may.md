@@ -13,11 +13,12 @@
   ```
 
   What GitHub does not hold stays: a commit, a stash, a file in no commit. So does a folder without a repository, one
-  that an open row names, whose row is open, that a run of the queue reads, or that a program uses. The owner of
-  unsaved ones is asked once, of the biggest first: an empty file `.co-done` in it lets it go, a line in its file
-  `.co-keep` says why it stays.
+  that an open row names by its path or as `<owner>/<name>`, whose row is open, that a run of the queue reads, or that a
+  program uses. The owner of unsaved ones is asked once, of the biggest first: an empty file `.co-done` in it lets it go,
+  a line in its file `.co-keep` says why it stays.
 
-  A clone also stays while another repository below a folder of `clones` borrows its objects, at any depth. One that borrows
-  from outside those folders is not found: mark such a lender with `.co-keep`.
+  A clone also stays while a work tree stands on it, or while another repository below a folder of `clones` borrows its
+  objects, at any depth. So does a folder with such a clone deeper in it, whatever its owner says. One that borrows from
+  outside those folders is not found: mark such a lender with `.co-keep`.
 
   Without `[finished]`, `co settings check` asks an entry in `unreleased.toml` for `finished` of `disk.toml`.
