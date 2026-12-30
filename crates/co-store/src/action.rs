@@ -197,11 +197,10 @@ impl Action {
         }
     }
 
-    /// The one of all that a conversation has `known` by which it is kept: its first row, which one member has at a time, else
-    /// the first of all. Two members may have reviewed one request, and each goes on in its own.
+    /// The one of all that a conversation has `known` by which it is kept: the first, for which it was begun. That of a review is
+    /// never kept by a row that was taken in it, whose own lies there.
     pub fn keeper(known: &[Action]) -> Option<&Action> {
-        let mut rows = known.iter().filter(|one| matches!(one.act, Act::Work(_)));
-        rows.next().or(known.first())
+        known.first()
     }
 
     /// The change that it reviews, with the role that the review counts for; none for another act.
