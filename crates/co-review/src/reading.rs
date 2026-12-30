@@ -392,8 +392,7 @@ impl Reading {
     pub fn of(about: &str, diff: &str, beside: &Beside, printed: Printed) -> Reading {
         let mut parts = Parts::empty(printed.part());
         parts.begin(Section::About);
-        parts.add(&beside.too_long);
-        parts.add(about);
+        parts.add(&[&beside.too_long, about].concat());
         let (tests, code): (Vec<OfFile<'_>>, Vec<OfFile<'_>>) = OfFile::all(diff)
             .into_iter()
             .partition(|file| file.path.is_test());
@@ -641,10 +640,10 @@ impl Head<'_> {
             false => String::new(),
         };
         let mut shown = Shown::of(&changed);
-        let users = reaches.map(Group::lines).unwrap_or_default();
-        let always: usize = users.iter().map(Group::size_of_lines).sum();
-        let files = NAMED - small;
-        let left = most.saturating_sub(own + files + always);
+        let users = reaches.and_then(Group::users);
+        let free = most.saturating_sub(own + NAMED - small);
+        let users = Group::all_in_lines(users.as_slice(), free / LINES);
+        let left = free.saturating_sub(users.iter().map(String::len).sum());
         let (whole, short) = shown.whole(groups, &texts, left);
 
         // Each takes from the lines what those before it show, in the order of the text.
@@ -672,10 +671,7 @@ impl Head<'_> {
         });
         let named = named.collect();
         let above = of(Section::Above, &mut shown);
-        let mut lines: Vec<String> = users
-            .iter()
-            .flat_map(|group| group.in_lines(usize::MAX))
-            .collect();
+        let mut lines = users;
         if !short.is_empty() {
             let from = short.iter().find_map(|group| match group.step {
                 Some(OfStep::Callers(step)) => Some(step),
@@ -689,12 +685,7 @@ impl Head<'_> {
                 from.unwrap_or_default(),
                 self.pr
             ));
-            let mut left = left / LINES;
-            for group in &short {
-                let told = group.in_lines(left);
-                left = left.saturating_sub(told.iter().map(String::len).sum());
-                lines.extend(told);
-            }
+            lines.extend(Group::all_in_lines(&short, left / LINES));
         }
         Ok(Beside {
             too_long,
@@ -927,7 +918,10 @@ impl<'a> Group<'a> {
             let named = reaches.named.iter();
             named.filter(move |one| one.is_type && one.added == added)
         };
-        let called = reaches.named.iter().filter(|one| !one.is_type && one.added);
+        let called = |added: bool| {
+            let named = reaches.named.iter();
+            named.filter(move |one| !one.is_type && one.added == added)
+        };
         let near_types = reaches.steps.first().into_iter();
         let near_types = near_types.flat_map(|step| &step.types);
         let mut steps = (1..).zip(&reaches.steps).map(|(number, step)| Group {
@@ -941,7 +935,7 @@ impl<'a> Group<'a> {
         });
         let mut groups: Vec<Group<'_>> = steps.next().into_iter().collect();
         groups.extend([
-            Group::named(Section::Called, "What the added lines call", called),
+            Group::named(Section::Called, "What the added lines call", called(true)),
             Group::named(
                 Section::Types,
                 "Types that the added lines name",
@@ -969,30 +963,23 @@ impl<'a> Group<'a> {
                 ..Group::named(Section::Above, &title, &step.types)
             }
         }));
+        groups.push(Group::named(
+            Section::Called,
+            "What the other lines of the changed functions use",
+            called(false),
+        ));
         groups.retain(|group| !group.pieces.is_empty());
         groups
     }
 
-    /// Those that are told by lines alone.
-    fn lines(reaches: &'a Reaches) -> Vec<Group<'a>> {
-        let others = reaches.named.iter();
-        let others = others.filter(|one| !one.is_type && !one.added);
-        let users = reaches.users.iter().map(Piece::namer);
-        let mut groups = vec![
-            Group {
-                section: Section::Lines,
-                title: "What uses a changed type or constant".to_owned(),
-                step: None,
-                pieces: users.collect(),
-            },
-            Group::named(
-                Section::Lines,
-                "What the other lines of the changed functions use",
-                others,
-            ),
-        ];
-        groups.retain(|group| !group.pieces.is_empty());
-        groups
+    /// What uses a changed type or constant, which lines alone tell; none where nothing does.
+    fn users(reaches: &'a Reaches) -> Option<Group<'a>> {
+        (!reaches.users.is_empty()).then(|| Group {
+            section: Section::Lines,
+            title: "What uses a changed type or constant".to_owned(),
+            step: None,
+            pieces: reaches.users.iter().map(Piece::namer).collect(),
+        })
     }
 
     fn head(&self) -> String {
@@ -1021,6 +1008,16 @@ impl<'a> Group<'a> {
             });
         }
         told
+    }
+
+    /// Those of `groups`, one behind the other, within `left` bytes.
+    fn all_in_lines(groups: &[Group<'_>], mut left: usize) -> Vec<String> {
+        let each = groups.iter().flat_map(|group| {
+            let told = group.in_lines(left);
+            left = left.saturating_sub(told.iter().map(String::len).sum());
+            told
+        });
+        each.collect()
     }
 
     /// A line for each piece, and how many further ones there are where they would take more than `left` bytes.

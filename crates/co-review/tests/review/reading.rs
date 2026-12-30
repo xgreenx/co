@@ -543,7 +543,7 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     let beside = at.beside(diff, Some(&answer), room(0))?;
     assert_eq!(beside.too_long, "");
     // The line of a file is one more than the number that stands in it.
-    assert_eq!(steps(&beside.called), [30, 31, 32]);
+    assert_eq!(steps(&beside.called), [30, 31, 32, 40, 41, 42]);
     assert_eq!(steps(&beside.callers), [10, 11, 12, 15, 16]);
     assert_eq!(
         steps(&beside.types),
@@ -569,7 +569,6 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     );
     let told = beside.lines.concat();
     assert!(told.contains("- `reader` a.rs:92 uses `Kept`\n"), "{told}");
-    assert!(told.contains("- `guard` a.rs:41\n"), "{told}");
     let none = Answer::NoIndex {
         head: head.clone(),
         why: None,
@@ -614,7 +613,7 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
         Ok((lists.map(|texts| steps(texts).len()), beside))
     };
     let cases = [
-        (70_000, [12, 6, 3, 6]),
+        (70_000, [12, 6, 6, 6]),
         (50_000, [12, 6, 3, 3]),
         (32_000, [3, 6, 3, 3]),
         // The types of the far step would fit, but its callers do not.
@@ -629,7 +628,7 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
         let (lengths, beside) = shown(left)?;
         assert_eq!(lengths, expected, "{left} bytes left");
         let told = beside.lines.concat();
-        let is_cut = expected != [12, 6, 3, 6];
+        let is_cut = expected != [12, 6, 6, 6];
         assert_eq!(told.contains("longer than 150000 tokens"), is_cut, "{told}");
         assert_eq!(beside.too_long, "");
         let texts = [beside.types, beside.callers, beside.called, beside.above];
@@ -665,6 +664,39 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     let added = |text: &str| text.matches("+    code();\n").count();
     assert_eq!(added(&text), added(&diff));
     assert!(text.contains(&beside.too_long));
+    Ok(())
+}
+
+/// Breaks: tell each of the many that use a changed type, and no room is left for the callers' code; or hide that some are
+/// not told.
+#[test]
+fn many_users_of_a_type_leave_room_for_the_callers() -> Outcome {
+    let suite = Suite::open()?;
+    let path = suite.root().join("clone");
+    fs::create_dir(&path)?;
+    path.run(&["init", "-q", "-b", "main"]);
+    path.put("a.rs", &lines(100))?;
+    let head = commit_id(&path.commit_all("the head"));
+    let clone = Checkout::at(&*path);
+    let pr = "https://github.com/acme/shop/pull/7".parse()?;
+    let at = Head {
+        clone: &clone,
+        commit: &head,
+        pr: &pr,
+    };
+    let user = |nth: usize| namer(&format!("reader_{nth}"), 91, &["Kept"]);
+    let answer = Answer::Reaches(Reaches {
+        users: (0..20_000).map(user).collect(),
+        ..reached()?
+    });
+    let beside = at.beside("", Some(&answer), room(0))?;
+    let told = beside.lines.concat();
+    let most = ReviewLength::default().bytes();
+    assert!(told.len() < most / 7, "{} of {most}", told.len());
+    assert!(told.contains("changed type or constant: 20000\n"));
+    assert!(told.contains(" more\n"));
+    assert!(!told.contains("longer than"), "all code stands whole");
+    assert_eq!(steps(&beside.callers).len(), 6);
     Ok(())
 }
 
