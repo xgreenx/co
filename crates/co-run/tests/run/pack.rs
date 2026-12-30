@@ -299,7 +299,7 @@ fn a_run_that_was_cut_leaves_a_folder_for_the_next() -> Outcome {
     let pack = Pack::of(&clone, &second, folder.held(), &bench.system)?;
     let half = pack.bytes[..pack.bytes.len() / 2].to_vec();
     assert!(folder.lay(&pack.tree, half).is_err());
-    for lock in ["index.lock", "HEAD.lock", "refs/heads/main.lock"] {
+    for lock in ["index.lock", "HEAD.lock"] {
         runs.put(&format!(".git/{lock}"), "")?;
     }
     assert_eq!(RunFolder::open(&runs, &bench.system)?.held(), Some(&first));

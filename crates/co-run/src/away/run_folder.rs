@@ -24,7 +24,7 @@ use crate::lent::{
 };
 
 /// What a git that was killed leaves below `.git`, and each later one stops at.
-const LOCKS: [&str; 3] = ["index.lock", "HEAD.lock", "refs/heads/main.lock"];
+const LOCKS: [&str; 2] = ["index.lock", "HEAD.lock"];
 
 /// Who made the commit of a run's files, and when: the same files are the same commit, so a build script that asks for it
 /// builds nothing anew.
@@ -79,7 +79,7 @@ impl<'a> RunFolder<'a> {
         }
         let empty = LentRepo::empty(runner, DEADLINE)?;
         // One that is whole stays as it is.
-        let made = ["init", "--quiet", "--template=", "--initial-branch=main"];
+        let made = ["init", "--quiet", "--template="];
         empty.asks_in(top, &made)?.checked()?;
         let (borrows, commit) = empty.borrows_of(top)?;
         let held = commit.map(|commit| {
@@ -119,7 +119,8 @@ impl<'a> RunFolder<'a> {
         // copied folder anew, and all is built again.
         self.repo.git(&["update-index", "-q", "--refresh"])?;
         git(&["read-tree", "--reset", "-u", commit])?;
-        let holds = ["update-ref", "HEAD", commit];
+        // It stands on no branch: a run may have made one.
+        let holds = ["update-ref", "--no-deref", "HEAD", commit];
         self.repo.asks_in(&self.top, &holds)?.checked()?;
         self.held = Some(tree.clone());
         let cleans = ["-c", "core.excludesFile=/dev/null", "clean", "-ffdq"];
