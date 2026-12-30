@@ -7,19 +7,14 @@ use std::{
         BTreeSet,
     },
     fmt,
-    iter,
     sync::Arc,
 };
 
 use co_core::{
     At,
-    Body,
     ChangeName,
     CompanyRoles,
-    Event,
-    PullRequestRef,
     TEAM_LEAD,
-    TaskId,
     daemon::Route,
 };
 use co_messages::messages::left_open::LeftOpen;
@@ -39,10 +34,10 @@ use co_store::{
         StoreError,
     },
     task::{
-        Of,
         Task,
         Tasks,
     },
+    worked_on::WorkedOn,
 };
 use serde::{
     Deserialize,
@@ -105,139 +100,6 @@ pub struct TookSeat {
     pub change: ChangeName,
     /// When.
     pub at: At,
-}
-
-/// What a member did for rows in its conversation.
-#[derive(Debug, Default)]
-pub(crate) struct WorkedOn {
-    /// Each row that it wrote something for, with when it last did; none that it let go, whose account went with it.
-    pub(crate) rows: BTreeMap<Subtask, At>,
-}
-
-impl WorkedOn {
-    /// What `events` tell, a member's own with their tasks, the oldest first, after its `conversation` began with the rows
-    /// `began`. A row that it took to begin it in another conversation is none of these.
-    fn of(
-        began: BTreeMap<Subtask, At>,
-        events: &[(&Task, &Event)],
-        conversation: Option<&str>,
-    ) -> WorkedOn {
-        let mut worked = WorkedOn { rows: began };
-        for (task, event) in events {
-            let Ok(id) = task.id.parse() else {
-                continue;
-            };
-            let named = |row: &String| Subtask {
-                task: TaskId::clone(&id),
-                row: row.clone(),
-            };
-            let rows: Vec<String> = match &event.body {
-                Body::Taken(taken)
-                    if conversation.is_some()
-                        && taken.leaves.as_deref() == conversation =>
-                {
-                    continue;
-                }
-                Body::Taken(taken) => vec![taken.row.clone()],
-                Body::WentBack(_) => continue,
-                Body::Left(left) => {
-                    worked.rows.remove(&named(&left.row));
-                    continue;
-                }
-                _ => WorkedOn::rows_of(task, event),
-            };
-            for row in &rows {
-                worked.rows.insert(named(row), event.at);
-            }
-        }
-        worked
-    }
-
-    /// The rows of `task` that a member worked on where the log has `event` of it, a take and a let-go aside. Its verdict on
-    /// its own request is the last that it writes of a round of mending.
-    fn rows_of(task: &Task, event: &Event) -> Vec<String> {
-        match &event.body {
-            Body::Finished(finished) => vec![finished.row.clone()],
-            Body::LookLater(later) => vec![later.row.clone()],
-            Body::PrRow(row) => {
-                iter::once(&row.row).chain(&row.beside).cloned().collect()
-            }
-            Body::PrLinked(linked) => {
-                let pr = linked.url.of(task).first();
-                task.rows_of(&*pr, Of::Any).to_vec()
-            }
-            Body::Verdict(verdict) => match verdict.subject.of(task).link() {
-                Some(pr) if WorkedOn::is_own(task, event, pr) => {
-                    task.rows_of(pr, Of::Any).to_vec()
-                }
-                _ => Vec::new(),
-            },
-            _ => Vec::new(),
-        }
-    }
-
-    /// Whether whoever wrote `event` of `task` is the author of `pr`.
-    fn is_own(task: &Task, event: &Event, pr: &PullRequestRef) -> bool {
-        task.self_reviewer(pr) == Some(task.member_id(&event.session))
-    }
-
-    /// The piece that `session` took last before its conversation began, where nothing in the log of `tasks` says that it went
-    /// on with it before: the conversation began with it.
-    fn began_with(
-        tasks: &[Arc<Task>],
-        session: &str,
-        since: At,
-    ) -> BTreeMap<Subtask, At> {
-        let last = tasks.iter().filter_map(|task| {
-            let own = task.names.get(task.member_id(session))?;
-            let takes = task.row_takes.values();
-            let own = takes.filter(|take| take.name == *own && take.at <= since);
-            Some((own.map(|take| take.at).max()?, task))
-        });
-        let Some((_, task)) = last.max_by_key(|(at, _)| *at) else {
-            return BTreeMap::new();
-        };
-        let Ok(id) = task.id.parse::<TaskId>() else {
-            return BTreeMap::new();
-        };
-        let own = task
-            .events
-            .iter()
-            .rev()
-            .filter(|event| event.at <= since && event.session == session);
-        let mut after: Vec<&Event> = Vec::new();
-        for event in own {
-            after.push(event);
-            if matches!(&event.body, Body::Taken(taken) if taken.said.joins.is_none()) {
-                break;
-            }
-        }
-        let mut piece: Vec<&String> = Vec::new();
-        for event in after.into_iter().rev() {
-            match &event.body {
-                Body::Taken(taken) => match &taken.said.joins {
-                    Some(row) if !piece.contains(&row) => {}
-                    _ => piece.push(&taken.row),
-                },
-                Body::Left(left) => piece.retain(|row| **row != left.row),
-                Body::Summed(summed) if piece.contains(&&summed.row) => piece.clear(),
-                _ => {
-                    let rows = WorkedOn::rows_of(task, event);
-                    if rows.iter().any(|row| piece.contains(&row)) {
-                        piece.clear();
-                    }
-                }
-            }
-        }
-        let rows = piece.into_iter().map(|row| {
-            let row = Subtask {
-                task: id.clone(),
-                row: row.clone(),
-            };
-            (row, since)
-        });
-        rows.collect()
-    }
 }
 
 /// A team lead's conversation that grew past what the company says.
@@ -492,60 +354,13 @@ impl FreshStart<'_> {
         Some(left.to_owned())
     }
 
-    /// Goes through what the events of `tasks` tell of each of them since its conversation began, of `one` alone where that
-    /// names a session: `tells` says of which session an event tells, and what.
-    fn told<'t, T>(
-        &self,
-        (tasks, one): (&'t [Arc<Task>], Option<&str>),
-        tells: impl Fn(&'t Task, &'t Event) -> Option<(&'t str, T)>,
-        mut each: impl FnMut(&'t str, T),
-    ) {
-        let mut since = self.since();
-        since.retain(|session, _| one.is_none_or(|one| one == *session));
-        let Some(oldest) = since.values().min() else {
-            return;
-        };
-        for task in tasks {
-            for event in task
-                .events
-                .iter()
-                .rev()
-                .take_while(|event| event.at > *oldest)
-            {
-                if let Some((session, told)) = tells(task, event)
-                    && since.get(session).is_some_and(|since| event.at > *since)
-                {
-                    each(session, told);
-                }
-            }
-        }
-    }
-
-    /// What each of them did for rows since its conversation began, by session, as `tasks` tell; of `one` alone, where that
-    /// names a session.
-    pub(crate) fn worked_in(
-        &self,
-        tasks: &[Arc<Task>],
-        one: Option<&str>,
-    ) -> BTreeMap<String, WorkedOn> {
-        let mut own: BTreeMap<&str, Vec<(&Task, &Event)>> = BTreeMap::new();
-        self.told(
-            (tasks, one),
-            |task, event| Some((event.session.as_str(), (task, event))),
-            |session, told| own.entry(session).or_default().push(told),
-        );
-        let mut since = self.since();
-        since.retain(|session, _| one.is_none_or(|one| one == *session));
-        let worked = since.into_iter().map(|(session, since)| {
-            let mut events = own.remove(session).unwrap_or_default();
-            // The newest first within a task: turned round, those of one moment stand as the log has them.
-            events.reverse();
-            events.sort_by_key(|(_, event)| event.at);
-            let began = WorkedOn::began_with(tasks, session, since);
-            let worked = WorkedOn::of(began, &events, self.running(session));
-            (session.to_owned(), worked)
-        });
-        worked.collect()
+    /// What `session` did for rows since its conversation began, as `tasks` tell; nothing for a chat that nobody exchanges.
+    pub(crate) fn worked_in(&self, tasks: &[Arc<Task>], session: &str) -> WorkedOn {
+        let running = self.roster.running.get(session);
+        let running = running.filter(|_| self.since().contains_key(session));
+        running.map_or_else(WorkedOn::default, |running| {
+            WorkedOn::since(tasks, session, running)
+        })
     }
 
     /// The row that `session` took and goes on with in another conversation than it runs, by the logs `tasks` and the plans of
