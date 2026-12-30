@@ -23,6 +23,7 @@ use co_core::{
     PullRequestRef,
     ReviewLength,
     Sha,
+    WholeSteps,
 };
 use co_fixtures::{
     Suite,
@@ -77,10 +78,11 @@ fn a_part_is_of_a_size_that_its_session_shows_whole() {
     assert_eq!(Printed::of(&Env::default()).part(), part("30000"));
 }
 
-/// The room of a review where `taken` bytes of the usual 375,000 are taken.
+/// The room of a review where `taken` bytes of the usual 375,000 are taken and callers stand whole at each step up.
 fn room(taken: usize) -> Room {
     Room {
         length: ReviewLength::default(),
+        callers: WholeSteps::All,
         taken,
     }
 }
@@ -651,6 +653,70 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     Ok(())
 }
 
+/// Breaks: show a caller above the step of the settings whole, or the types that it names; tell no place of one; leave out the
+/// types of the last whole step since the callers above it have no code; or say that the length did it.
+#[test]
+fn callers_stand_whole_up_to_the_step_of_the_settings() -> Outcome {
+    let at = Shop::of(&lines(100))?;
+    let mut of = reached()?;
+    of.steps.push(Upward {
+        callers: vec![namer("top", 95, &["far"])],
+        types: Vec::new(),
+    });
+    let answer = Answer::Reaches(of);
+    let near = vec![10, 11, 12, 14, 15, 16];
+    let types = vec![20, 21, 22, 24, 25, 26, 50, 51, 52];
+    let with_near = [types.clone(), vec![60, 61, 62]].concat();
+    let far = [70, 71, 72, 80, 81, 82];
+    let all = [70, 71, 72, 94, 95, 96, 80, 81, 82];
+    let places = [
+        "- `near` a.rs:12 uses `called`\n",
+        "- `far` a.rs:72 uses `near`, `by_trait`\n",
+        "- `top` a.rs:96 uses `far`\n",
+    ];
+    let cases = [
+        (WholeSteps::UpTo(0), vec![], types, vec![]),
+        (WholeSteps::UpTo(1), near.clone(), with_near.clone(), vec![]),
+        (
+            WholeSteps::UpTo(2),
+            near.clone(),
+            with_near.clone(),
+            far.to_vec(),
+        ),
+        (WholeSteps::All, near, with_near, all.to_vec()),
+    ];
+    for (callers, near, types, above) in cases {
+        let room = Room { callers, ..room(0) };
+        let beside = at.beside("", Some(&answer), room)?;
+        assert_eq!(steps(&beside.callers), near, "{callers:?}");
+        assert_eq!(steps(&beside.types), types, "{callers:?}");
+        assert_eq!(steps(&beside.above), above, "{callers:?}");
+        let told = beside.lines.concat();
+        assert!(!told.contains("longer than"), "{told}");
+        for (step, place) in (1..).zip(places) {
+            assert_eq!(told.contains(place), !callers.takes(step), "{told}");
+        }
+        let said = match callers {
+            WholeSteps::UpTo(last) => {
+                told.contains(&format!("callers stand whole up to step {last},"))
+            }
+            WholeSteps::All => !told.contains("By the settings"),
+        };
+        assert!(said, "{told}");
+        let first = beside.callers_here;
+        assert_eq!(
+            first.contains(
+                "By the settings the code of 2 direct callers is left out. `co"
+            ),
+            !callers.takes(1),
+            "{first}"
+        );
+        assert!(!first.contains("for the length"), "{first}");
+        assert_eq!(first.contains("`called`"), callers.takes(1), "{first}");
+    }
+    Ok(())
+}
+
 /// Breaks: go past the length of a review; leave out the near code before the far, or a caller before the types that
 /// unchanged lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
 /// missing, or from where on; or cut the change itself.
@@ -847,6 +913,33 @@ fn the_length_of_a_review_stands_in_the_settings() -> Outcome {
     assert_eq!((length.bytes(), length.tokens_in(2000)), (2000, 1000));
     fs::write(folder.path().join("reviews.toml"), set.replace("500", "0"))?;
     assert!(build.review_length().is_err());
+    Ok(())
+}
+
+/// Breaks: show more than the direct callers whole where the settings say nothing; read a number or `"all"` otherwise; or
+/// take a word that is neither for one of them.
+#[test]
+fn the_steps_that_stand_whole_are_set() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let build = Build::at(folder.path());
+    let set = |value: &str| {
+        let text = format!("[printed]\ncallers_whole = {value}\n");
+        fs::write(folder.path().join("reviews.toml"), text)
+    };
+    assert_eq!(build.review_length()?.callers_whole(), WholeSteps::UpTo(1));
+    let cases = [
+        ("0", WholeSteps::UpTo(0)),
+        ("2", WholeSteps::UpTo(2)),
+        ("\"all\"", WholeSteps::All),
+    ];
+    for (value, expected) in cases {
+        set(value)?;
+        assert_eq!(build.review_length()?.callers_whole(), expected);
+    }
+    for value in ["-1", "\"some\"", "true"] {
+        set(value)?;
+        assert!(build.review_length().is_err(), "{value}");
+    }
     Ok(())
 }
 

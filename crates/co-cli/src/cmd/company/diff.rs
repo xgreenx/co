@@ -342,7 +342,12 @@ impl DiffArgs {
             (&cwd, &state, linted, &runs),
         )?;
         let length = place.build().review_length()?;
-        asked.reading(said, followed, (printed, Room { length, taken }), look)
+        let room = Room {
+            length,
+            callers: length.callers_whole(),
+            taken,
+        };
+        asked.reading(said, followed, (printed, room), look)
     }
 
     /// What was named; a number whose change has a pull request stands for that one.

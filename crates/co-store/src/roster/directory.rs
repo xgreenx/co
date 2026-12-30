@@ -315,6 +315,15 @@ impl Directory {
         staff.find(|member| self.names.get(*member).is_some_and(|held| held == name))
     }
 
+    /// The session at which `caller` hears, as [`Directory::caller`] names one: a member's, or one that a task names and the
+    /// staff never hired, such as the first one of a new company. None for whoever is no member.
+    pub fn hears(&self, caller: &str) -> Option<&str> {
+        self.names
+            .iter()
+            .find(|(session, name)| *session == caller || *name == caller)
+            .map(|(session, _)| session.as_str())
+    }
+
     /// The session, other than the one `hire` names, that has its name in an open task and no place on the staff: the
     /// hire would take its messages.
     pub fn loses(&self, hire: &Hire<'_>) -> Option<&str> {
