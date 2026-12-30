@@ -358,7 +358,7 @@ fn a_later_take_moves_nothing_that_was_known_before() {
             actions: rows.iter().map(|row| action(row)).collect(),
         })
     };
-    let log = vec![
+    let log = [
         holds(10, "chat-1", "c-1", &["Menu"]),
         holds(11, "chat-2", "c-2", &["Menu"]),
         holds(12, "chat-1", "c-1", &["Menu", "Bell"]),
