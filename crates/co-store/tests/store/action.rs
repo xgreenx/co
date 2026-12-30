@@ -23,8 +23,21 @@ use co_store::{
         Endings,
         NamedAction,
     },
-    roster::Roster,
+    roster::{
+        Roster,
+        TellsConversation,
+    },
+    task::Tasks as _,
 };
+
+/// A command that runs in this conversation.
+struct In(&'static str);
+
+impl TellsConversation for In {
+    fn conversation(&self, _: &Roster) -> Option<String> {
+        Some(self.0.to_owned())
+    }
+}
 
 /// Breaks: give an action two texts, and what is kept by one is not found by the other; store it in another form than it is
 /// told in; drop an act of a later version; or let a key lead out of the folder of the file that it names.
@@ -181,6 +194,62 @@ fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
+/// Breaks: let a conversation that worked on the request, or that nobody wrote down, stand for one that was begun for its
+/// review; go on by what an earlier conversation of the chat was begun for; go by the log alone where the command runs in another one;
+/// or leave the word with a conversation that went to another chat.
+#[test]
+fn a_conversation_reviews_apart_where_it_was_begun_for_the_review_alone()
+-> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    folder.numbers(&task, "local_developer");
+    let task = folder.store().load(&task)?;
+    let own = "local_developer";
+    let hired = format!(
+        r#"{{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "{own}", "name": "dry-developer", "role": "developer"}}"#
+    );
+    let began = |conversation: &str| {
+        format!(
+            r#"{{"v": 1, "kind": "began", "at": "2026-12-17T10:34:00+00:00", "session": "{own}", "conversation": "{conversation}", "empty": true}}"#
+        )
+    };
+    let holds = |conversation: &str, actions: &[&str]| {
+        format!(
+            r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T10:35:00+00:00", "session": "{own}", "conversation": "{conversation}", "actions": {actions:?}, "begun": true}}"#
+        )
+    };
+    let review = Action::review("developer", pull(URL).into()).to_string();
+    let by_number = "developer/review/C-0001";
+    let work = "developer/work/T-0001/Menu";
+    let auditors = Action::review("security-auditor", pull(URL).into()).to_string();
+    let apart = |lines: &[String]| -> Result<bool, Box<dyn Error>> {
+        let roster: Roster = format!("{hired}\n{}\n", lines.join("\n")).parse()?;
+        Ok(roster.reviews_apart((own, &In("c-1")), &task, (&pull(URL), "developer")))
+    };
+    assert!(apart(&[began("c-1"), holds("c-1", &[&review])])?);
+    assert!(apart(&[began("c-1"), holds("c-1", &[by_number])])?);
+    for lines in [
+        vec![began("c-1")],
+        vec![holds("c-1", &[&review])],
+        vec![began("c-1"), holds("c-1", &[&review, work])],
+        vec![began("c-1"), holds("c-1", &[work, &review])],
+        vec![began("c-1"), holds("c-1", &[&auditors])],
+        vec![began("c-1"), holds("c-1", &[&review]), began("c-2")],
+        vec![began("c-2"), holds("c-2", &[&review])],
+        vec![
+            holds("c-1", &[&review]).replace(own, "local_peer"),
+            began("c-1"),
+        ],
+        vec![
+            began("c-1"),
+            holds("c-1", &[&review]).replace(r#", "begun": true"#, ""),
+        ],
+    ] {
+        assert!(!apart(&lines)?, "{lines:?}");
+    }
+    Ok(())
+}
+
 /// Breaks: lose the summary of a review once a request shows its change; read an older one; or go by the name that the change
 /// was given under, and whoever had it before counts as the last.
 #[test]
@@ -231,7 +300,7 @@ fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
     for (chat, has) in [("local_0", false), ("local_1", true)] {
         for named in [numbered.to_owned(), format!("{URL}#architect")] {
             let of = request.task(store)?.ok_or("its task")?;
-            let by = (&roster, chat);
+            let by = (&roster, (chat, &In("c-1") as &dyn TellsConversation));
             let lets = Endings::of(store).lets_sum_up(by, &of, &named.parse()?)?;
             assert_eq!(lets, has, "{chat} {named}");
         }

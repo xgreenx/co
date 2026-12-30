@@ -40,6 +40,7 @@ use co_messages::answer::Asking;
 use co_review::{
     company::CompanyError,
     hands::Giver,
+    holds::Untold,
     link::{
         Link,
         LinkedFrom,
@@ -199,6 +200,7 @@ impl Way for Applier {
             asking: &asking,
             directory: &self.directory,
             store: self.store.reading(),
+            conversation: &Untold,
         };
         let taken = self
             .store

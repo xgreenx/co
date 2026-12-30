@@ -103,6 +103,7 @@ use co_store::{
         ROUND,
         Task,
         Tasks as _,
+        Voice,
     },
 };
 use co_watch::{
@@ -908,6 +909,7 @@ impl Given {
             .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         let member = task.member_id(recorded.session);
+        let voice = Voice::of(member, recorded.body);
         let unsaid = match pr {
             Some(pr) if approves => {
                 let head = live
@@ -922,7 +924,7 @@ impl Given {
         let change = task.first_name(&self.subject).change();
         // First, so that nobody who reads that it is recorded and no further misses them.
         if let Some(change) = &change {
-            out.print(Others::on(&task, change, member, &recorded.body.role))?;
+            out.print(Others::on(&task, change, voice, &recorded.body.role))?;
         }
         out.print(Recorded(&task, recorded.body))?;
         out.print(&weighed.said)?;
@@ -941,7 +943,7 @@ impl Given {
         {
             tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the form begun on the draft stays");
         }
-        let times = task.verdict_times(change, member, &recorded.body.role);
+        let times = task.verdict_times(change, voice, &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
                 out.print(format_args!(

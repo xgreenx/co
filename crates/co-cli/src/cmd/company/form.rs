@@ -16,6 +16,7 @@ use co_core::{
     OfPath as _,
     PullRequestRef,
     Refusal,
+    RoleKey,
     Scope,
     Sha,
     Subject,
@@ -111,6 +112,8 @@ pub struct Forms<'p> {
     folder: PathBuf,
     /// The position that the review is given for; none for its own.
     on_behalf: Option<String>,
+    /// The request that the member reviews apart from its own work on it, and the role: its self-review has a form too.
+    apart: Option<(PullRequestRef, RoleKey)>,
 }
 
 impl<'p> Forms<'p> {
@@ -121,18 +124,27 @@ impl<'p> Forms<'p> {
         on_behalf: Option<String>,
     ) -> Result<Forms<'p>, Refusal> {
         let roster = Roster::of(store)?;
-        let member = place.acting(store)?.standing(&roster)?.name.clone();
+        let co = place.acting(store)?;
+        let member = co.standing(&roster)?.name.clone();
+        let apart = match on_behalf {
+            Some(_) => None,
+            None => co.review_apart()?,
+        };
         Ok(Forms {
             place,
             store,
             folder: place.home()?.work().join(member),
             on_behalf,
+            apart,
         })
     }
 
     /// Where the form of the review of `pr` lies.
     pub fn path(&self, pr: &PullRequestRef) -> PathBuf {
-        ReviewForm::path(&self.folder, pr, self.on_behalf.as_deref())
+        let apart = self.apart.as_ref().filter(|(of, _)| of == pr);
+        let position = self.on_behalf.as_deref();
+        let position = position.or(apart.map(|(_, role)| role.as_str()));
+        ReviewForm::path(&self.folder, pr, position)
     }
 
     /// Writes the `words` said of `pr`, a draft that `task` links, into a form of its review: its file. Refused where one lies

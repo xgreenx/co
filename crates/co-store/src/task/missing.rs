@@ -187,7 +187,7 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
         let mut missing = reviews.unmet(&required, &[]);
         let author = task.self_reviewer(pr);
         let stands =
-            own.allowed && approves().any(|((member, _), _)| Some(*member) == author);
+            own.allowed && approves().any(|((voice, _), _)| voice.is_authors(author));
         if !stands || missing.is_empty() {
             return Ok(Some(missing));
         }

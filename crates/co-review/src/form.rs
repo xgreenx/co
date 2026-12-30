@@ -391,8 +391,8 @@ impl Form for ReviewForm {
 }
 
 impl ReviewForm {
-    /// Where the member whose work folder is `folder` has the form of its review of `request`, for `position` where it gives
-    /// it for one.
+    /// Where the member whose work folder is `folder` has the form of its review of `request`; its file names the `position`,
+    /// where that review is one of several.
     pub fn path(
         folder: &Path,
         request: &PullRequestRef,

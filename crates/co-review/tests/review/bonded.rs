@@ -11,6 +11,7 @@ use co_core::{
     Taken,
     TaskId,
     Verdict,
+    VerdictAct,
 };
 use co_fixtures::tasks::{
     HEAD,
@@ -520,6 +521,37 @@ fn an_author_is_no_reviewer_of_its_own_request() -> Outcome {
     let left = case.unfitting()?;
     let last = Compares::Reviewer(Some("local_developer".to_owned()));
     assert!(matches!(&left[..], [(by, _)] if *by == last), "{left:?}");
+    Ok(())
+}
+
+/// Breaks: count no look that an author gave in its review apart from the work, or name a reviewer that approved so for none; or
+/// take what it compared at its work for the look of its review.
+#[test]
+fn an_author_that_reviews_apart_compares_as_a_reviewer() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = merge::github();
+    case.push(HEAD, &["fn main() {}"]);
+    case.opened("c")?;
+    case.desk = case.desk.approved(URL)?.later();
+    case.author_compares()?;
+    let left = case.unfitting()?;
+    assert!(
+        matches!(&left[..], [(Compares::Reviewer(_), _)]),
+        "{left:?}"
+    );
+    case.desk
+        .begins_review("developer", "developer", &pull(URL))?;
+    let review = Verdict {
+        act: Some(VerdictAct::Review),
+        ..approve(URL, "developer", &["developer", "team-lead"])
+    };
+    case.desk.write_as("developer", review)?;
+    let left = case.unfitting()?;
+    let own = Compares::Reviewer(Some("local_developer".to_owned()));
+    assert!(matches!(&left[..], [(by, _)] if *by == own), "{left:?}");
+    case.before("developer")?;
+    assert_eq!(case.verdict("developer", BESIDE)?, Ok(String::new()));
+    assert_eq!(case.unfitting()?, []);
     Ok(())
 }
 

@@ -288,6 +288,7 @@ impl Command for HandArgs {
             opened = Opened::of(&github, url)?;
         }
         let mut co = place.judging(store)?;
+        co.works_on(url)?;
         let roster = Roster::of(&**store)?;
         let member = place.acting(store)?.standing(&roster)?.name.clone();
         let path = RequestForm::path(&place.home()?.work().join(member), url);

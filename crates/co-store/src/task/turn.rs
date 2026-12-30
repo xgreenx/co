@@ -38,6 +38,7 @@ use co_core::{
     TEAM_LEAD,
     Tags,
     Verdict,
+    VerdictAct,
 };
 use co_github::Step;
 use co_sys::Used;
@@ -55,6 +56,7 @@ use super::{
     Carries,
     NoCarry,
     Task,
+    Voice,
 };
 use crate::{
     called::called,
@@ -79,6 +81,9 @@ pub struct Entry<'t> {
     said: Said<'t>,
     /// Whether the PR's recorded author of the time wrote it; false outside [`Task::thread`], which alone knows.
     own: bool,
+    /// The act that speaks in it. A line that names none is the word on the work where its writer wrote the PR or a part of
+    /// it; a review outside [`Task::thread`].
+    act: VerdictAct,
     /// Whether its writer wrote a part of the PR; false outside [`Task::thread`].
     part: bool,
     /// Whether its change went from another commit then, so its writer was shown another difference; false outside
@@ -105,6 +110,7 @@ impl<'t> Entry<'t> {
             event,
             said,
             own: false,
+            act: VerdictAct::Review,
             part: false,
             rebased: false,
             successor: None,
@@ -233,8 +239,8 @@ impl<'v> Cast<'v> {
 pub struct SinceSize<'r> {
     /// The PR.
     pub pr: &'r ChangeName,
-    /// The member reading it.
-    pub member: &'r str,
+    /// Who reads it.
+    pub voice: Voice<'r>,
     /// The role it reads in.
     pub role: &'r RoleKey,
     /// The size of the tree diff it reads.
@@ -440,6 +446,8 @@ pub struct OpenFinding<'t> {
     pub severity: Severity,
     /// The verdict that raised it.
     pub verdict: &'t Verdict,
+    /// The act that speaks in that verdict.
+    pub act: VerdictAct,
     /// Where it is and what is wrong there.
     pub tags: &'t Tags,
 }
@@ -475,11 +483,14 @@ impl Task {
         let on = named.as_ref();
         let change = on.change();
         // Its author's own verdict is the self-review, which counts as that.
+        let by = change
+            .as_ref()
+            .and_then(|change| self.self_reviewer(change));
         let part = |member: &str| {
-            change.as_ref().is_some_and(|change| {
-                self.self_reviewer(change) != Some(member)
-                    && self.knows_writer(change, member)
-            })
+            by != Some(member)
+                && change
+                    .as_ref()
+                    .is_some_and(|change| self.knows_writer(change, member))
         };
         let mut author = None;
         let mut base = None;
@@ -494,9 +505,18 @@ impl Task {
             }
             match Entry::of(event) {
                 Some(entry) if *entry.subject().of(self).first() == *on => {
+                    let named = entry.verdict().and_then(|verdict| verdict.act);
+                    let reviews = named == Some(VerdictAct::Review);
+                    let own = !reviews && author == Some(member);
+                    let part = !reviews && part(member);
+                    let act = named.unwrap_or(match part || by == Some(member) {
+                        true => VerdictAct::Work,
+                        false => VerdictAct::Review,
+                    });
                     thread.push(Entry {
-                        own: author == Some(member),
-                        part: part(member),
+                        own,
+                        act,
+                        part,
                         ..entry
                     })
                 }
@@ -543,9 +563,10 @@ impl Task {
         entry: &Entry<'t>,
     ) -> Option<(&'t str, &'t str)> {
         let verdict = entry.counted()?;
-        let member = self.member_id(&entry.event.session);
-        let own = author.is_some_and(|author| entry.own || author == member);
-        (!own && verdict.role != *MANAGER).then_some((member, verdict.role.as_str()))
+        let voice = self.voice(entry);
+        let own = author.is_some() && (entry.own || voice.is_authors(author));
+        let reads = !own && verdict.role != *MANAGER;
+        reads.then_some((voice.member, verdict.role.as_str()))
     }
 
     /// The member that speaks for `role` on `change`, with its last verdict there: at `sha`, or at any commit where none is
@@ -614,10 +635,18 @@ impl Task {
         })
     }
 
-    /// The member and position that gave `entry`'s verdict; none for a message.
-    fn seat<'t>(&'t self, entry: &Entry<'t>) -> Option<(&'t str, &'t str)> {
+    /// Whose word `entry` of [`Task::thread`] is.
+    pub fn voice<'t>(&'t self, entry: &Entry<'t>) -> Voice<'t> {
+        Voice {
+            member: self.member_id(&entry.event.session),
+            act: entry.act,
+        }
+    }
+
+    /// Who speaks in `entry`'s verdict, and its position; none for a message.
+    fn seat<'t>(&'t self, entry: &Entry<'t>) -> Option<(Voice<'t>, &'t str)> {
         let verdict = entry.verdict()?;
-        Some((self.member_id(&entry.event.session), verdict.role.as_str()))
+        Some((self.voice(entry), verdict.role.as_str()))
     }
 
     /// The commit that entered the thread last as the PR's head. An entry names the groups only when its commit is
@@ -815,55 +844,55 @@ impl Task {
         Some(self.member_id(&first.event.session))
     }
 
-    /// `member`'s own verdicts in `role` on a PR, oldest first.
+    /// The verdicts of `voice` in `role` on a PR, oldest first.
     pub fn verdicts_of(
         &self,
         pr: &impl NamesChange,
-        member: &str,
+        voice: Voice<'_>,
         role: &RoleKey,
     ) -> Vec<&Verdict> {
-        self.given(pr, member, role)
+        self.given(pr, voice, role)
             .map(|(_, verdict)| verdict)
             .collect()
     }
 
-    /// When `member` gave each verdict in `role` on a PR, in the order they were recorded.
+    /// When `voice` gave each verdict in `role` on a PR, in the order they were recorded.
     pub fn verdict_times(
         &self,
         pr: &impl NamesChange,
-        member: &str,
+        voice: Voice<'_>,
         role: &RoleKey,
     ) -> Vec<At> {
-        self.given(pr, member, role).map(|(at, _)| at).collect()
+        self.given(pr, voice, role).map(|(at, _)| at).collect()
     }
 
-    /// Each verdict `member` gave in `role` on a PR, with when, oldest first.
+    /// Each verdict `voice` gave in `role` on a PR, with when, oldest first.
     fn given(
         &self,
         pr: &impl NamesChange,
-        member: &str,
+        voice: Voice<'_>,
         role: &RoleKey,
     ) -> impl Iterator<Item = (At, &Verdict)> {
         let own = self.thread(&pr.subject()).into_iter();
-        own.filter(move |entry| self.member_id(&entry.event.session) == member)
+        own.filter(move |entry| self.voice(entry) == voice)
             .filter_map(|entry| Some((entry.event.at, entry.verdict()?)))
             .filter(move |(_, verdict)| verdict.role == *role)
     }
 
-    /// `member`'s own verdicts in `role` on a PR that still hold an open finding, oldest first: its next typed verdict judges
+    /// The verdicts of `voice` in `role` on a PR that still hold an open finding, oldest first: its next typed verdict judges
     /// each. The findings of a `changes` from before a finding said how severe it is are open while that is its last word.
     pub fn prior(
         &self,
         pr: &impl NamesChange,
-        member: &str,
+        voice: Voice<'_>,
         role: &RoleKey,
     ) -> Vec<Earlier<'_>> {
         let open = self.open_findings(pr);
-        let given: Vec<(At, &Verdict)> = self.given(pr, member, role).collect();
+        let given: Vec<(At, &Verdict)> = self.given(pr, voice, role).collect();
         let thread = self.thread(&pr.subject());
         let lifted = |at: At| {
             let mut verdicts = thread.iter().filter_map(Entry::verdict);
-            verdicts.any(|v| v.role == *role && v.lifts.get(member) == Some(&at))
+            verdicts.any(|v| v.role == *role && v.lifts.get(voice.member) == Some(&at))
         };
         let newest = given.len();
         let earlier = (1..).zip(given).map(|(nth, (at, verdict))| {
@@ -872,7 +901,7 @@ impl Task {
             Earlier {
                 at,
                 verdict,
-                open: Earlier::numbers(&open, member, (at, verdict), stands),
+                open: Earlier::numbers(&open, voice.member, (at, verdict), stands),
             }
         });
         earlier.filter(|one| !one.open.is_empty()).collect()
@@ -919,6 +948,7 @@ impl Task {
                         raised,
                         severity,
                         verdict,
+                        act: entry.act,
                         tags,
                     });
                 }
@@ -1003,7 +1033,7 @@ impl Task {
             let asks = asking
                 .iter()
                 .any(|one| one.member == member && one.at == at);
-            if is_open && !asks && Some(member) != author {
+            if is_open && !asks && !self.voice(&entry).is_authors(author) {
                 leaving.push(Asking {
                     member,
                     at,
@@ -1018,34 +1048,38 @@ impl Task {
     /// each manager; never of its author.
     pub fn asking(&self, pr: &impl NamesChange, role: &RoleKey) -> Vec<Asking<'_>> {
         let author = self.self_reviewer(pr);
-        let mut last: IndexMap<&str, Asking<'_>> = IndexMap::new();
+        let mut last: IndexMap<Voice<'_>, Asking<'_>> = IndexMap::new();
         for entry in self.thread(&pr.subject()) {
             let given = entry.counted().filter(|_| entry.successor.is_none());
             let Some(verdict) = given.filter(|verdict| verdict.role == *role) else {
                 continue;
             };
-            let member = self.member_id(&entry.event.session);
+            let voice = self.voice(&entry);
             let at = entry.event.at;
             last.insert(
-                member,
+                voice,
                 Asking {
-                    member,
+                    member: voice.member,
                     at,
                     verdict,
                 },
             );
         }
-        let mut asking: Vec<Asking<'_>> = last.into_values().collect();
-        asking.retain(|one| {
-            one.verdict.decision == Decision::Changes && Some(one.member) != author
+        last.retain(|voice, one| {
+            one.verdict.decision == Decision::Changes && !voice.is_authors(author)
         });
-        asking
+        last.into_values().collect()
     }
 
-    /// Whether `member`'s own last verdict in `role` on a PR approves what its one before asked to change.
-    pub fn corrected(&self, pr: &impl NamesChange, member: &str, role: &RoleKey) -> bool {
+    /// Whether the last verdict of `voice` in `role` on a PR approves what its one before asked to change.
+    pub fn corrected(
+        &self,
+        pr: &impl NamesChange,
+        voice: Voice<'_>,
+        role: &RoleKey,
+    ) -> bool {
         matches!(
-            self.verdicts_of(pr, member, role).as_slice(),
+            self.verdicts_of(pr, voice, role).as_slice(),
             [.., before, last] if before.decision == Decision::Changes && last.decision == Decision::Approve
         )
     }
@@ -1058,13 +1092,13 @@ impl Task {
     pub fn since_refusal(&self, read: &SinceSize<'_>) -> Option<Refusal> {
         let SinceSize {
             pr,
-            member,
+            voice,
             role,
             diff_bytes,
             patch_bytes,
         } = *read;
         let links: Vec<&Verdict> = self
-            .verdicts_of(pr, member, role)
+            .verdicts_of(pr, voice, role)
             .into_iter()
             .rev()
             .filter(|v| v.read.is_some())
@@ -1128,7 +1162,7 @@ pub struct Turns<'t, 'c, C: Carries + ?Sized> {
 type Asked = (Subject, Option<Sha>, Option<usize>);
 
 /// The verdicts that count, each by its member and position.
-type Ballots<'t> = IndexMap<(&'t str, &'t str), &'t Verdict>;
+type Ballots<'t> = IndexMap<(Voice<'t>, &'t str), &'t Verdict>;
 
 /// What a request's verdicts come to at a commit.
 #[derive(Default)]
@@ -1136,11 +1170,11 @@ pub(crate) struct Tally<'t> {
     /// Those that count there by what was read.
     pub(crate) whole: Ballots<'t>,
     /// The approves given at another commit, each with what the request changes otherwise since.
-    pub(crate) stepped: IndexMap<(&'t str, &'t str), (&'t Verdict, Step)>,
+    pub(crate) stepped: IndexMap<(Voice<'t>, &'t str), (&'t Verdict, Step)>,
 }
 
 /// Members' seats, each a member in a position.
-type Seats<'t> = IndexSet<(&'t str, &'t str)>;
+type Seats<'t> = IndexSet<(Voice<'t>, &'t str)>;
 
 /// The members a contested PR waits on, and the positions whose `changes` the team lead decides.
 type Contest<'t> = (Vec<&'t str>, Vec<String>);
@@ -1175,7 +1209,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let looks = self.recalls(&tally, (subject, sha), until).looks();
         let stand = looks.into_iter().filter(|look| look.recall.is_none());
         let stand: Vec<_> = stand
-            .map(|look| ((look.member, look.verdict.role.as_str()), look.verdict))
+            .map(|look| ((look.voice, look.verdict.role.as_str()), look.verdict))
             .collect();
         // Given before those at the head.
         let whole = tally.whole.iter().map(|(seat, verdict)| (*seat, *verdict));
@@ -1230,14 +1264,15 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let mut latest = IndexMap::new();
         let mut stepped = IndexMap::new();
         let mut held = BTreeSet::new();
-        let mut last: HashMap<(&str, &str), &Verdict> = HashMap::new();
-        let mut steps: HashMap<(&str, &str), Vec<(&Verdict, &Verdict)>> = HashMap::new();
+        let mut last: HashMap<(Voice<'_>, &str), &Verdict> = HashMap::new();
+        let mut steps: HashMap<(Voice<'_>, &str), Vec<(&Verdict, &Verdict)>> =
+            HashMap::new();
         for entry in thread {
             held.insert(entry.sha());
             let Some(verdict) = entry.verdict() else {
                 continue;
             };
-            let key = (task.member_id(&entry.event.session), verdict.role.as_str());
+            let key = (task.voice(entry), verdict.role.as_str());
             let steps = steps.entry(key).or_default();
             match verdict.read {
                 Some(Scope::Since) => {
@@ -1330,20 +1365,18 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     ) -> Result<Vec<(&'t Verdict, Step)>, C::Error> {
         let task = self.task;
         let author = task.self_reviewer(pr);
-        let mut last: IndexMap<(&str, &str), &'t Verdict> = IndexMap::new();
+        let mut last: IndexMap<(Voice<'_>, &str), &'t Verdict> = IndexMap::new();
         for entry in thread.iter().filter(|entry| entry.stands(thread.len())) {
             if let Some(verdict) = entry.counted() {
-                last.insert(
-                    (task.member_id(&entry.event.session), verdict.role.as_str()),
-                    verdict,
-                );
+                last.insert((task.voice(entry), verdict.role.as_str()), verdict);
             }
         }
         let mut steps = Vec::new();
-        for ((member, _), verdict) in last {
+        for ((voice, _), verdict) in last {
             let counts = at.contains(&verdict.sha.as_ref())
                 || kept.iter().any(|one| ptr::eq(*one, verdict));
-            if verdict.decision != Decision::Approve || counts || Some(member) == author {
+            if verdict.decision != Decision::Approve || counts || voice.is_authors(author)
+            {
                 continue;
             }
             if let Some(step) = self.carry.step(pr, sha, verdict)? {
@@ -1374,13 +1407,10 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         at: &BTreeSet<Option<&Sha>>,
     ) -> Result<Vec<&'t Verdict>, C::Error> {
         let task = self.task;
-        let mut last: IndexMap<(&str, &str), &'t Verdict> = IndexMap::new();
+        let mut last: IndexMap<(Voice<'_>, &str), &'t Verdict> = IndexMap::new();
         for entry in task.thread(&pr.into()) {
             if let Some(verdict) = entry.counted() {
-                last.insert(
-                    (task.member_id(&entry.event.session), verdict.role.as_str()),
-                    verdict,
-                );
+                last.insert((task.voice(&entry), verdict.role.as_str()), verdict);
             }
         }
         let mut kept = Vec::new();
@@ -1400,8 +1430,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     ) -> Result<IndexMap<&'t str, &'t Verdict>, C::Error> {
         let author = self.task.self_reviewer(pr);
         let mut reviews = IndexMap::new();
-        for ((member, role), verdict) in self.ballots(&pr.subject(), sha, None)? {
-            if Some(member) != author {
+        for ((voice, role), verdict) in self.ballots(&pr.subject(), sha, None)? {
+            if !voice.is_authors(author) {
                 reviews.insert(role, verdict);
             }
         }
@@ -1419,9 +1449,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     ) -> Result<Seats<'t>, C::Error> {
         let author = self.task.self_reviewer(pr);
         let mut objectors = IndexSet::new();
-        for ((member, role), verdict) in self.ballots(&pr.subject(), sha, until)? {
-            if Some(member) != author && verdict.decision == Decision::Changes {
-                objectors.insert((member, role));
+        for ((voice, role), verdict) in self.ballots(&pr.subject(), sha, until)? {
+            if !voice.is_authors(author) && verdict.decision == Decision::Changes {
+                objectors.insert((voice, role));
             }
         }
         Ok(objectors)
@@ -1453,24 +1483,24 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 .counted()
                 .is_some_and(|v| v.decision == Decision::Approve)
         };
-        let dropped: BTreeSet<(&str, &str)> = thread[at..]
+        let dropped: BTreeSet<(Voice<'_>, &str)> = thread[at..]
             .iter()
             .filter(approved)
             .filter_map(|entry| task.seat(entry))
             .collect();
         // A seat handed back to re-review this commit brings the lead a new call with its answer here.
-        let recast: BTreeSet<(&str, &str)> = thread[at + 1..]
+        let recast: BTreeSet<(Voice<'_>, &str)> = thread[at + 1..]
             .iter()
             .filter(|entry| entry.counted().is_some_and(|v| v.sha.as_ref() == sha))
             .filter_map(|entry| task.seat(entry))
             .collect();
-        let older: BTreeSet<(&str, &str)> = self
+        let older: BTreeSet<(Voice<'_>, &str)> = self
             .ballots(&pr.subject(), sha, Some(at))?
             .into_iter()
             .filter(|(_, v)| v.decision == Decision::Changes && v.sha.as_ref() != sha)
             .map(|(seat, _)| seat)
             .collect();
-        let stood: BTreeSet<(&str, &str)> = self
+        let stood: BTreeSet<(Voice<'_>, &str)> = self
             .objectors(pr, sha, Some(at))?
             .into_iter()
             .filter(|seat| {
@@ -1610,7 +1640,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let stood = objectors
             .iter()
             .filter(|seat| !fresh.contains(*seat))
-            .map(|(member, _)| *member);
+            .map(|(voice, _)| voice.member);
         let notify: IndexSet<&str> = leads.into_iter().chain(stood).collect();
         let decide: IndexSet<&str> = fresh.iter().map(|(_, role)| *role).collect();
         Ok(Some((
@@ -1648,7 +1678,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         Ok(ballots
             .into_keys()
             .filter(|(_, role)| *role == TEAM_LEAD)
-            .map(|(member, _)| member)
+            .map(|(voice, _)| voice.member)
             .collect())
     }
 
@@ -1682,7 +1712,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             }));
         }
         let ballots = self.ballots(&pr.subject(), sha, None)?;
-        let answered = |seat: &(&str, &str)| {
+        let answered = |seat: &(Voice<'_>, &str)| {
             let given = ballots.get(seat);
             given.is_some_and(|given| task.answered_here(pr, given))
         };
@@ -1774,10 +1804,18 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             return Ok(None);
         };
         let ballots = self.ballots(&pr.subject(), sha, None)?;
+        // What its author said before it was theirs is a peer's review.
+        let thread = self.task.thread(&pr.subject());
+        let own: Vec<&Verdict> = thread
+            .iter()
+            .filter(|entry| entry.own)
+            .filter_map(Entry::verdict)
+            .collect();
+        let is_own = |given: &Verdict| own.iter().any(|one| ptr::eq(*one, given));
         Ok(ballots
             .into_iter()
             .rev()
-            .find(|((m, _), _)| *m == author)
+            .find(|((voice, _), given)| voice.is_authors(Some(author)) && is_own(given))
             .map(|(_, v)| v))
     }
 
@@ -1816,18 +1854,18 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         };
         let author = task.self_reviewer(pr);
         let repo = task.repo_of(pr);
-        let ballots: Vec<(&str, &Verdict)> = self
+        let ballots: Vec<(Voice<'_>, &Verdict)> = self
             .ballots(&pr.subject(), sha, None)?
             .into_iter()
-            .filter(|((m, _), _)| Some(*m) != author)
-            .map(|((m, _), v)| (m, v))
+            .filter(|((voice, _), _)| !voice.is_authors(author))
+            .map(|((voice, _), v)| (voice, v))
             .collect();
         let mut seats = Vec::new();
         for group in task.required_at(&pr.subject(), &entries, sha) {
-            let mut cast: IndexMap<&str, Decision> = IndexMap::new();
+            let mut cast: IndexMap<Voice<'_>, Decision> = IndexMap::new();
             for (member, verdict) in &ballots {
                 if verdict.role.meets(&group) {
-                    cast.insert(member, verdict.decision);
+                    cast.insert(*member, verdict.decision);
                 }
             }
             let state = match (
@@ -1838,7 +1876,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 (false, false) => Seated::Approved,
                 (false, true) => Seated::Waiting,
             };
-            let mut holders: Vec<&str> = cast.keys().copied().collect();
+            let mut holders: Vec<&str> = cast.keys().map(|voice| voice.member).collect();
             if holders.is_empty() {
                 holders = task.reviewers(pr, std::slice::from_ref(&group));
             }

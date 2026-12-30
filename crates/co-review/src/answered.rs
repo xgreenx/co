@@ -162,7 +162,7 @@ impl Answering<'_> {
     pub(crate) fn kept(&self, given: &[GivenAnswer]) -> Result<Vec<Answered>, Refusal> {
         let author = self.task.self_reviewer(self.change);
         let mut open = self.task.kept_findings(self.change);
-        open.retain(|one| Some(one.raised.by.as_str()) != author);
+        open.retain(|one| !one.voice().is_authors(author));
         let mut kept: Vec<Answered> = Vec::new();
         for answer in given {
             let Some(one) = open.iter().find(|one| answer.names(self.task, one)) else {

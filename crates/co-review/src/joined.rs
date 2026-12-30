@@ -115,12 +115,12 @@ impl Joined {
     fn reviewers(task: &Task, pr: &PullRequestRef) -> impl Iterator<Item = At> {
         let mut first = BTreeMap::new();
         for entry in task.thread(&pr.into()) {
-            let member = task.member_id(&entry.event.session);
+            let voice = task.voice(&entry);
             if let Some(verdict) = entry.counted()
-                && task.self_reviewer(pr) != Some(member)
+                && !voice.is_authors(task.self_reviewer(pr))
             {
                 first
-                    .entry((member, verdict.role.as_str()))
+                    .entry((voice, verdict.role.as_str()))
                     .or_insert(entry.event.at);
             }
         }

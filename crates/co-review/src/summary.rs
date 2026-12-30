@@ -148,7 +148,7 @@ impl Company<'_> {
             ))
         })?;
         let roster = store.reading().roster()?;
-        let by = (&*roster, self.session.id.as_str());
+        let by = (&*roster, self.caller());
         let named = NamedAction::Key(action.clone());
         if !Endings::of(store.reading()).lets_sum_up(by, &task, &named)? {
             return Err(Refusal::new(format!(

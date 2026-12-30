@@ -164,7 +164,7 @@ impl Running {
             }) = known_by.into_iter().next()
                 && let Some(task) = action.task(store)?
                 && endings.lets_sum_up(
-                    (roster, &session),
+                    (roster, (&session, &conversation)),
                     &task,
                     &NamedAction::Key(action.clone()),
                 )?
