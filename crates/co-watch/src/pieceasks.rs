@@ -172,7 +172,7 @@ impl<A: Attendance> PieceAsks<A> {
                 "{what} at {row}, which you have: `co take {} {}` goes on there and brings what waits.",
                 row.task, row.row
             );
-            tells.push(Tell::notice(member, text, Wake::Now).personal());
+            tells.push(Tell::notice(member, text, Wake::Now));
             rung.extend(ids);
         }
         Ok(tells)
@@ -271,7 +271,7 @@ impl<A: Attendance> Duty for PieceAsks<A> {
                 }
             };
             // It names the action, and is for whom it goes to.
-            Tell::notice(to, text, Wake::Now).personal()
+            Tell::notice(to, text, Wake::Now)
         });
         Ok(rings.into_iter().chain(tells).collect())
     }

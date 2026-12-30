@@ -28,9 +28,13 @@ use co_messages::{
         },
         room::Room,
     },
+    msg::acted::Named,
     send::Settlements,
 };
-use co_store::task::Task;
+use co_store::{
+    action::Action,
+    task::Task,
+};
 use std::{
     collections::{
         BTreeSet,
@@ -46,7 +50,10 @@ pub trait Notify: Send + Sync {
     /// Logs `text` as the watcher's notice to `member`, which reaches its session as `wake` says.
     fn notify(&self, member: &str, text: &str, wake: Wake) -> Result<(), Refusal>;
 
-    /// Each text the watcher logged so far, with the members it went to.
+    /// The piece of `member`'s at which `text` to them would lie now; none where it goes to the member itself.
+    fn place(&self, member: &str, text: &str) -> Option<Action>;
+
+    /// Each text the watcher logged so far, with the members it went to, the actions it lies at and who read it there.
     fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal>;
 }
 
@@ -169,6 +176,13 @@ pub struct RoomNotices {
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
+impl RoomNotices {
+    /// The piece of `member`'s that `text` names.
+    fn piece(mailroom: &Mailroom, member: &str, text: &str) -> Option<Action> {
+        mailroom.piece_on(member, &Named::in_text(text), &[])
+    }
+}
+
 impl Settles for RoomNotices {
     fn waits_on(&self, pr: &PullRequestRef) -> bool {
         self.room.read(|mailroom| mailroom.waits_on(pr))
@@ -272,7 +286,7 @@ impl Notify for RoomNotices {
                 wake,
             }
             .sent(mailroom.next_id());
-            let sent = match mailroom.piece_of(member, &sent) {
+            let sent = match RoomNotices::piece(mailroom, member, text) {
                 Some(action) => sent.at_piece(&action),
                 None => sent,
             };
@@ -281,6 +295,11 @@ impl Notify for RoomNotices {
         self.room
             .append(staged, |_, ()| ())
             .map_err(|e| e.or(|e| Refusal::new(format!("the notice did not log: {e}"))))
+    }
+
+    fn place(&self, member: &str, text: &str) -> Option<Action> {
+        self.room
+            .read(|mailroom| RoomNotices::piece(mailroom, member, text))
     }
 
     fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal> {

@@ -31,6 +31,7 @@ use co_review::fresh::Over;
 use co_session::transcript::Transcript;
 use co_store::action::Action;
 use co_watch::{
+    calls::CallBoard,
     conversations::exchange::{
         Chats,
         Next,
@@ -54,6 +55,8 @@ const END: Duration = Duration::from_secs(20);
 pub struct LiveChats {
     /// The company over the daemon's mailroom.
     pub looks: LiveLooks,
+    /// The review seats, which tell whose chat goes on with a review.
+    pub board: CallBoard,
     /// Their processes.
     pub processes: ChatProcesses,
 }
@@ -76,13 +79,21 @@ impl ChatProcesses {
             .collect())
     }
 
+    /// Whether a turn runs in one of `live`, or may.
+    fn work(live: &[SessionRecord]) -> bool {
+        let mut states = live.iter().map(|record| record.status.as_deref());
+        states.any(|state| state != Some("idle"))
+    }
+
+    /// Whether the chat of `session` is at rest: no turn runs in it.
+    pub fn rests(&self, session: &str) -> Result<bool, Refusal> {
+        Ok(!ChatProcesses::work(&self.live(session)?))
+    }
+
     /// What keeps the chat of `session` as it is now; none where nothing does.
     pub fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         let live = self.live(session)?;
-        if live
-            .iter()
-            .any(|record| record.status.as_deref() != Some("idle"))
-        {
+        if ChatProcesses::work(&live) {
             return Ok(Some("a turn runs in it".to_owned()));
         }
         if self.hearing.wakes()?.contains(session) {
@@ -211,19 +222,36 @@ impl Chats for LiveChats {
         let company = self.looks.company(&set);
         let roster = company.store.reading().roster()?;
         let due = company.due_fresh(&roster, None)?;
-        let next = due.into_iter().filter_map(|(session, due)| {
+        let mut next = Vec::new();
+        for (session, took) in self.board.moving(&set, &roster)? {
+            let row = due.get(&session).map(|due| &due.over);
+            // A row that waits goes first: once another conversation began, nothing tells that it was to have its own. The turn
+            // may give the review back still.
+            if !matches!(row, Some(Over::Took(_))) && self.processes.rests(&session)? {
+                next.push(Next {
+                    session,
+                    action: took.action,
+                    apart: took.apart,
+                    // What it read stays with the conversation, which it goes back to.
+                    read: Vec::new(),
+                });
+            }
+        }
+        let rows = due.into_iter().filter_map(|(session, due)| {
             let member = roster.by_session(&session)?;
             let role = CompanyRoles::position_of(&member.role);
             match &due.over {
                 Over::Took(took) if due.clears() => Some(Next {
                     action: Action::work(role, took.row.clone()),
+                    apart: false,
                     read: self.looks.read_since(&session, due.unsaid_since()),
                     session,
                 }),
                 _ => None,
             }
         });
-        Ok(next.collect())
+        next.extend(rows);
+        Ok(next)
     }
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {

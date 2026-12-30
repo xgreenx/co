@@ -250,8 +250,7 @@ impl Told {
     ) -> io::Result<Told> {
         let firings = Firings::of(event, transcripts)?;
         let seen = |fired: &Fired| {
-            let around =
-                Around::entry(&transcripts.projects, &fired.session, &fired.entry)?;
+            let around = Around::entry(transcripts, &fired.session, &fired.entry)?;
             // The words are in lower case and cut, so the step's whole texts say whether they may be shown.
             Ok(around.map(|around| Seen {
                 text: around

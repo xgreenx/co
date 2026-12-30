@@ -22,7 +22,6 @@ use co_core::{
     MANAGER,
     PullRequestRef,
     TEAM_LEAD,
-    Taken,
     TaskId,
     VerdictAct,
     daemon::Route,
@@ -93,12 +92,24 @@ pub struct TookRow {
     pub row: Subtask,
     /// When.
     pub at: At,
+    /// Whether the member had it already, and goes back to its conversation.
+    #[serde(default)]
+    pub back: bool,
 }
 
 impl fmt::Display for TookRow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "row `{}` of {}", self.row.row, self.row.task)
     }
+}
+
+/// A review that a member has while its conversation is of something else.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TookSeat {
+    /// The change.
+    pub change: ChangeName,
+    /// When.
+    pub at: At,
 }
 
 /// What a member did for rows in its conversation.
@@ -134,13 +145,27 @@ impl WorkedOn {
                 Body::Taken(taken) => {
                     let row = named(&taken.row);
                     if taken.leaves.is_some() && taken.leaves.as_deref() == conversation {
-                        worked.next = Some(TookRow { row, at: event.at });
+                        worked.next = Some(TookRow {
+                            row,
+                            at: event.at,
+                            back: false,
+                        });
                         continue;
                     }
                     if worked.next.is_some() {
                         continue;
                     }
                     vec![taken.row.clone()]
+                }
+                Body::WentBack(back) => {
+                    if Some(&*back.leaves) == conversation {
+                        worked.next = Some(TookRow {
+                            row: named(&back.row),
+                            at: event.at,
+                            back: true,
+                        });
+                    }
+                    continue;
                 }
                 Body::Left(left) => {
                     let row = named(&left.row);
@@ -277,6 +302,8 @@ pub struct Long {
 pub enum Over {
     /// It worked on one piece and took the next, which goes into another request.
     Took(TookRow),
+    /// It has a review, which its chat goes on with in the conversation of that review.
+    Seat(TookSeat),
     /// It judged as many requests as the company says.
     Reviews(Reviewed),
     /// It has nothing to go on with.
@@ -290,6 +317,7 @@ impl Over {
     pub fn at(&self) -> At {
         match self {
             Over::Took(took) => took.at,
+            Over::Seat(took) => took.at,
             Over::Reviews(reviewed) => reviewed.at,
             Over::Rested(rested) => rested.since,
             Over::Long(long) => long.since,
@@ -301,6 +329,7 @@ impl fmt::Display for Over {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Over::Took(took) => write!(f, "took {took}"),
+            Over::Seat(took) => write!(f, "have the review of {}", took.change),
             Over::Reviews(Reviewed { requests: 1, .. }) => {
                 f.write_str("reviewed a request")
             }
@@ -439,6 +468,20 @@ pub struct Due {
     pub left_open: LeftOpen,
 }
 
+impl From<TookSeat> for Due {
+    /// Its conversation is kept as it is, so it owes no summary.
+    fn from(took: TookSeat) -> Due {
+        Due {
+            over: Over::Seat(took),
+            unsummed: Vec::new(),
+            summed: None,
+            open: Vec::new(),
+            read: Vec::new(),
+            left_open: LeftOpen::default(),
+        }
+    }
+}
+
 impl Due {
     /// `member` with the conversation that it runs since `since`, whose last call was `last`, by the rule of `leads`; none
     /// for one that is no team lead, and while the conversation is short.
@@ -495,9 +538,13 @@ impl Due {
             );
         }
         let next = match over {
+            Over::Took(TookRow { back: true, .. }) => {
+                "which goes on in its own conversation: do nothing for it in this one"
+            }
             Over::Took(_) => {
                 "which begins in an empty conversation: do nothing for it in this one"
             }
+            Over::Seat(_) => "which goes on in a conversation of its own",
             Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
                 "so your next work begins in an empty conversation"
             }
@@ -547,7 +594,9 @@ impl Due {
                 row = took.row.row,
                 task = took.row.task
             ),
-            Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => String::new(),
+            Over::Seat(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
+                String::new()
+            }
         };
         let open = self.open.iter().map(|open| match over {
             // Its take prints how far it is.
@@ -650,7 +699,7 @@ impl FreshStart<'_> {
     }
 
     /// The conversation that `session` runs.
-    pub(crate) fn running(&self, session: &str) -> Option<&str> {
+    fn running(&self, session: &str) -> Option<&str> {
         let running = self.roster.running.get(session)?;
         Some(&running.conversation)
     }
@@ -711,22 +760,44 @@ impl FreshStart<'_> {
             let mut events = task.events.iter().rev();
             events.find_map(|event| match &event.body {
                 Body::Taken(taken) if Row::id_of(&taken.row) == row => {
-                    Some((event.at, &**taken))
+                    Some((event.at, taken.leaves.as_deref(), &taken.said.joins))
+                }
+                Body::WentBack(back) if back.row == row => {
+                    Some((event.at, Some(back.leaves.as_str()), &None))
                 }
                 _ => None,
             })
         };
-        let leaves = |(at, taken): (At, &Taken)| {
-            at > running.since && taken.leaves.as_ref() == Some(&running.conversation)
+        let leaves = |(at, left, _): (At, Option<&str>, &Option<String>)| {
+            at > running.since && left == Some(&running.conversation)
         };
         let Some(own) = last(row) else {
             return false;
         };
-        let first = own.1.said.joins.as_deref().filter(|first| {
+        let first = own.2.as_deref().filter(|first| {
             // The rows of a piece whose first one was let go begin with nothing.
             *first != row && task.row_takes.contains_key(*first)
         });
         leaves(own) || (own.0 > running.since && first.and_then(last).is_some_and(leaves))
+    }
+
+    /// Whether the chat of `member` can go on with `row` in a conversation that is stored.
+    pub(crate) fn is_kept(&self, member: &Member, row: &Subtask) -> bool {
+        let work = Action::work(CompanyRoles::position_of(&member.role), row.clone());
+        self.is_exchanged(member) && self.roster.is_stored(&work)
+    }
+
+    /// The conversation that `member`, who did what `worked` tells in it, leaves as it takes `row` again, which it has still and
+    /// whose own [is stored](FreshStart::is_kept). None where the one that it runs knows the row, or is left for another.
+    pub(crate) fn goes_back(
+        &self,
+        (member, worked): (&Member, &WorkedOn),
+        row: &Subtask,
+    ) -> Option<String> {
+        let comes_back = worked.next.is_none()
+            && self.begins((member, &worked.rows), row, false) == Begins::Anew;
+        let left = self.running(&member.session).filter(|_| comes_back)?;
+        Some(left.to_owned())
     }
 
     /// Goes through what the events of `tasks` tell of each of them since its conversation began, of `one` alone where that
@@ -863,7 +934,7 @@ impl FreshStart<'_> {
             let own = own.unwrap_or_default();
             let keeps = match &over {
                 // Its take said that no row before it was in work.
-                Over::Took(_) => false,
+                Over::Took(_) | Over::Seat(_) => false,
                 Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
                     self.keeps_memory(&board, &own, &session)
                 }
@@ -992,6 +1063,26 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ..self.fresh_start(roster)
         };
         fresh.due(self.store.as_ref(), self.tells(), bounds, one)
+    }
+
+    /// The row that `session` took and that its chat goes on with in the conversation of that row, once the turn is over;
+    /// none for one whose conversation is not exchanged.
+    pub fn row_ahead(&self, session: &str) -> Result<Option<Subtask>, CompanyError> {
+        let Some(exchanges) = Exchanges::of(self.build)? else {
+            return Ok(None);
+        };
+        let roster = self.store.as_ref().roster()?;
+        let fresh = FreshStart {
+            exchanges: Some(&exchanges),
+            ..self.fresh_start(&roster)
+        };
+        let member = roster.by_session(session);
+        if !member.is_some_and(|member| fresh.is_exchanged(member)) {
+            return Ok(None);
+        }
+        let tasks = self.store.as_ref().tasks()?.tasks;
+        let worked = fresh.worked_in(&tasks, Some(session)).remove(session);
+        Ok(worked.and_then(|worked| Some(worked.next?.row)))
     }
 
     /// The member with `session` of `roster`, whose long conversation came to rest, `cold` where the cache holds it no

@@ -176,7 +176,7 @@ switch = { file = "fresh.toml", key = "leads" }
 
 [[feature]]
 name = "a conversation for each row"
-does = "has a chat go on with its next row in that row's own conversation, which whoever works on it next goes on in too"
+does = "has a chat go on with its next row or review in the conversation of that one, which whoever goes on with it gets too"
 why = "a chat of the app does not start on every file, and nobody has tried yet on which it does here"
 needs = "a `begins` that a chat was seen to start on, then the names of two members, then `all`"
 by = "manager"

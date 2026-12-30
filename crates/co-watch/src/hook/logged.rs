@@ -43,10 +43,17 @@ impl Logged {
 
     /// Whether `member` was told `text`. Untold when the log did not read.
     pub(crate) fn holds(&mut self, member: &str, text: &str) -> Result<bool, Untold> {
-        // One that lies at a piece went to whoever had that.
-        let is_to = |to: &String| to == member || Action::is_named(to);
-        let told = self.told()?.get(text);
-        Ok(told.is_some_and(|to| to.iter().any(is_to)))
+        let Some(to) = self.told()?.get(text) else {
+            return Ok(false);
+        };
+        if to.contains(member) {
+            return Ok(true);
+        }
+        // At the piece where the member would get it now, it waits for them already.
+        let is_at_a_piece = to.iter().any(|to| Action::is_named(to));
+        let to = to.clone();
+        let at = || self.notify.place(member, text);
+        Ok(is_at_a_piece && at().is_some_and(|at| to.contains(&at.to_string())))
     }
 
     /// Whether any member was told a text that opens with `opening`. Untold when the log did not read.

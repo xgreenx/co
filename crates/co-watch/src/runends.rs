@@ -64,6 +64,7 @@ use crate::{
         Duty,
         STORE_REST,
         Tell,
+        To,
     },
     listed::FirstFew,
 };
@@ -482,8 +483,8 @@ impl Duty for RunEnds {
             let tells = texts.into_iter();
             tells
                 .map(|((owner, row), (texts, wake))| Tell {
-                    of: row.map(Matter::Row),
-                    ..Tell::notice(owner, texts.join("\n\n"), wake)
+                    of: row.clone().map(Matter::Row),
+                    ..Tell::notice(To::piece(owner, row), texts.join("\n\n"), wake)
                 })
                 .collect()
         })?;

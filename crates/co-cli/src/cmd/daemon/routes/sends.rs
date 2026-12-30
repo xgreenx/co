@@ -50,6 +50,7 @@ use crate::cmd::daemon::{
 impl Common<'_> {
     /// What gives the seats of the reviews, and tells who has one.
     pub fn seat_takes(&self) -> SeatTakes {
+        let staff = Arc::clone(&self.staff) as _;
         SeatTakes {
             board: self.board.clone(),
             sends: WatcherSends {
@@ -60,6 +61,7 @@ impl Common<'_> {
             },
             news: self.calls.clone(),
             movers: Arc::new(self.merge_looks.clone()),
+            rows: Arc::new(self.daemon.looks(&self.room, &self.github, staff)),
             staff: self.staff.clone(),
         }
     }

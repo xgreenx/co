@@ -9,6 +9,7 @@ use std::{
 
 use co_core::{
     At,
+    Body,
     Build,
     Decision,
     Every,
@@ -72,8 +73,10 @@ use co_store::{
     roster::{
         Began,
         Change,
+        Holds,
         Roster,
     },
+    task::Tasks as _,
 };
 use jiff::{
     SignedDuration,
@@ -1327,6 +1330,96 @@ fn a_row_worked_on_without_a_take_is_known() -> Outcome {
         assert!(desk.begins_anew("C")?, "by a link: {by_link}");
         assert_eq!(desk.over(None)?.len(), 1, "by a link: {by_link}");
     }
+    Ok(())
+}
+
+/// The row in review comes back while the conversation knows the next one alone, as an exchange leaves it. Breaks: go on with it
+/// over the memory of the next one; go back where the row's conversation is not stored, or to a chat that nobody exchanges; write
+/// the way back twice; tell of no row ahead while the next one waits for its conversation, or of one where nobody exchanges; or count it as another take.
+#[test]
+fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
+    for (members, stored, comes_back) in [
+        ("\"all\"", true, true),
+        ("\"all\"", false, false),
+        ("[]", true, false),
+    ] {
+        let build = tempfile::tempdir()?;
+        let set = format!("for = {members}\nbegins = \"exchange-begins.jsonl\"\n");
+        let desk = desk(ForWhom::Every(Every::All))?;
+        let mut desk = desk.with_settings(build.path(), "exchange.toml", &set)?;
+        let free = "free (developer)";
+        desk.plan(&[("A", free, "any", "open"), ("C", free, "any", "open")])?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        let start: Timestamp = LATER.parse()?;
+        desk.go_to(start);
+        assert!(!desk.begins_anew("A")?);
+        desk.stand(&["A"], &Next::Approve(Vec::new()))?;
+        assert!(desk.begins_anew("C")?);
+        let ahead = desk.co("dev-row").row_ahead("local_dev-row")?;
+        let ahead = ahead.map(|ahead| ahead.row);
+        assert_eq!(ahead.as_deref(), (members != "[]").then_some("C"));
+        // The content goes for that of C under the same name, or a cleared one begins.
+        let next = if stored { "c-1" } else { "c-2" };
+        desk.begins("dev-row", next, "2026-12-17T11:01:00+00:00", true)?;
+        desk.go_to(start + Duration::from_secs(120));
+        desk.staff(Change::Holds(Holds {
+            at: "2026-12-17T11:01:00+00:00".parse()?,
+            session: "local_dev-row".to_owned(),
+            conversation: next.to_owned(),
+            actions: vec![format!("developer/work/{}/C", desk.task).parse()?],
+            begun: true,
+            given: Vec::new(),
+        }))?;
+        if !stored {
+            // Another chat goes on with what knew A.
+            desk.begins("dev-two", "c-1", "2026-12-17T11:01:30+00:00", false)?;
+        }
+        let takes = || desk.store().load(&desk.task).map(|task| task.row_takes);
+        let before = takes()?;
+        for _ in 0..2 {
+            let back = desk.co("dev-row").has_taken(desk.id(), "A")?;
+            let back = back.ok_or("it is taken")?.anew;
+            assert_eq!(back, comes_back, "{members}, stored: {stored}");
+        }
+        let task = desk.store().load(&desk.task)?;
+        let went = task.events.iter().filter_map(|event| match &event.body {
+            Body::WentBack(back) => Some((back.row.as_str(), back.leaves.as_str())),
+            _ => None,
+        });
+        let went: Vec<_> = went.collect();
+        assert_eq!(went, vec![("A", "c-1"); usize::from(comes_back)]);
+        assert_eq!(takes()?, before, "its take stands");
+        assert_eq!(desk.over(None)?.len(), usize::from(comes_back));
+    }
+    Ok(())
+}
+
+/// Break: take a row that came with the next piece for work in the old conversation.
+#[test]
+fn a_row_that_came_with_the_next_piece_waits_with_it() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let free = "free (developer)";
+    desk.plan(&[
+        ("A", free, "any", "open"),
+        ("F", free, "any", "open"),
+        ("G", free, "any", "open"),
+    ])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    assert!(!desk.begins_anew("A")?);
+    desk.ends_first()?;
+    let both = Wanted {
+        rows: vec!["F".to_owned(), "G".to_owned()],
+        ..ahead("F")
+    };
+    assert!(desk.co("dev-row").take(desk.id(), both)?.anew);
+    let again = |row: &str| -> Outcome<bool> {
+        let took = desk.co("dev-row").has_taken(desk.id(), row)?;
+        Ok(took.ok_or("it is taken")?.anew)
+    };
+    assert!(again("G")?, "in the old conversation");
+    desk.begins("dev-row", "c-2", LATER, true)?;
+    assert!(!again("G")?, "in the empty one");
     Ok(())
 }
 

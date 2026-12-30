@@ -50,6 +50,7 @@ use co_store::{
     order::{
         OrderError,
         Orders,
+        Subtask,
     },
     raised::{
         Answer,
@@ -86,6 +87,7 @@ use crate::duty::{
     News,
     STORE_REST,
     Tell,
+    To,
 };
 
 /// The duty's name.
@@ -623,15 +625,21 @@ impl Look {
         vec![Tell::notice(self.lead(task), text, Wake::Now)]
     }
 
-    /// A notice to each member of the staff who owns `row`.
-    fn to_owners(&self, row: &Row, text: &str) -> Vec<Tell> {
+    /// A notice to each member of the staff who owns `row` of `task`.
+    fn to_owners(&self, task: &Task, row: &Row, text: &str) -> Vec<Tell> {
         let owners = self
             .roster
             .members()
             .iter()
             .filter(|one| row.owned_by(&one.name));
         owners
-            .map(|owner| Tell::notice(&owner.session, text.to_owned(), Wake::Now))
+            .map(|owner| {
+                let of = task.id.parse().ok().map(|task| Subtask {
+                    task,
+                    row: row.id().to_owned(),
+                });
+                Tell::notice(To::piece(&owner.session, of), text, Wake::Now)
+            })
             .collect()
     }
 
@@ -649,7 +657,7 @@ impl Look {
             "{id} row `{name}` waits for nothing now: go on with it.\n{came}{}",
             Row::cut(&row.label)
         );
-        match self.to_owners(row, &text) {
+        match self.to_owners(task, row, &text) {
             tells if tells.is_empty() => {
                 let text = format!(
                     "{id} row `{name}` waits for nothing now, and nobody of the staff owns it.\n{came}"
@@ -724,7 +732,7 @@ impl Look {
                             Row::cut(&row.label)
                         );
                         // Each member of the task hears that it goes on from the owner's word itself.
-                        let mut owners = self.to_owners(row, &text);
+                        let mut owners = self.to_owners(task, row, &text);
                         owners.retain(|tell| !task.members.contains_key(&tell.address));
                         tells.extend(owners);
                     }
@@ -736,7 +744,7 @@ impl Look {
                             task.id,
                             Row::cut(&row.label)
                         );
-                        tells.extend(self.to_owners(row, &text));
+                        tells.extend(self.to_owners(task, row, &text));
                     }
                     _ => {}
                 }

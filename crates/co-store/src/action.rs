@@ -27,6 +27,11 @@ pub use in_chat::{
 
 use crate::order::Subtask;
 
+/// The folder of the daemon's own in which a conversation lies that no chat holds, by the key of its action.
+pub const STORED: &str = "conversations";
+/// The folder in that one of the conversations that were given no action, by the session of the chat that ran them.
+pub const UNNAMED: &str = ".unnamed";
+
 /// The key that a conversation, a message and a chat are kept by: `<role>/<act>/<what it is done on>`, such as
 /// `developer/work/T-0001/Menu`, `security-auditor/review/acme/shop#7` or `developer/review/C-0001`. Each has one text.
 #[derive(
@@ -190,6 +195,13 @@ impl Action {
             role: role.into(),
             act: Act::Review { change, seat: None },
         }
+    }
+
+    /// The one of all that a conversation has `known` by which it is kept: its first row, which one member has at a time, else
+    /// the first of all. Two members may have reviewed one request, and each goes on in its own.
+    pub fn keeper(known: &[Action]) -> Option<&Action> {
+        let mut rows = known.iter().filter(|one| matches!(one.act, Act::Work(_)));
+        rows.next().or(known.first())
     }
 
     /// The change that it reviews, with the role that the review counts for; none for another act.

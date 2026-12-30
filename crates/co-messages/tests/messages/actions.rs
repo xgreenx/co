@@ -2,6 +2,7 @@
 //! from.
 
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     sync::Arc,
 };
@@ -34,7 +35,6 @@ use co_messages::{
             Runners,
         },
         record::{
-            Matter,
             MessageId,
             Sent,
             Teller,
@@ -676,12 +676,14 @@ fn an_ask_at_an_action_that_ended_ends_and_its_sender_hears_so() {
 }
 
 impl Desk {
-    /// What the watcher tells [`ME`], and where it lies.
-    fn told_me(&self, text: &str, of: Option<Matter>, acts: &[AskedAct]) -> Sent {
-        let sent = self.sends().tell(ME, text, Wake::Now, |sent| Sent {
+    /// What a duty tells [`ME`] of what `on` names, and where it lies.
+    fn told_me(&self, text: &str, on: &[&str], acts: &[AskedAct]) -> Sent {
+        let on = on.iter().map(|on| on.parse().expect("a row or a request"));
+        let on = on.collect::<BTreeSet<_>>();
+        let sent = self.sends().tell((ME, &on), text, Wake::Now, |sent| Sent {
             teller: Some(Teller {
                 duty: "a-duty".to_owned(),
-                of: of.clone(),
+                of: None,
             }),
             acts: acts.to_vec(),
             ..sent
@@ -690,40 +692,76 @@ impl Desk {
     }
 }
 
-/// Breaks: send it to the member, whose chat works on something else; take the only row that a text names before the row
-/// that a field does; or guess between two pieces.
+/// Breaks: send it to the member, whose chat works on something else; guess between two pieces; or go by the text of a duty
+/// that says itself whom its word is for.
 #[test]
 fn what_the_watcher_says_of_a_piece_lies_at_that_piece() {
     let desk = desk();
     desk.room.has(&[(ROW, ME), (SECOND, ME)], &[(SECOND, ME)]);
-    let at = |text: &str, of| desk.told_me(text, of, &[]).to.concat();
-    assert_eq!(at("T-0001/Menu has a red check.", None), ROW);
-    assert_eq!(at(&format!("{LINK} has a red check."), None), ROW);
-    let row = Matter::Row("T-0001/Menu".parse().expect("a row"));
-    assert_eq!(at("Run 7 failed, as T-0001/Till did.", Some(row)), ROW);
+    let at = |text: &str, on: &[&str]| desk.told_me(text, on, &[]).to.concat();
+    assert_eq!(
+        at("T-0001 row `Menu` has a red check.", &["T-0001/Menu"]),
+        ROW
+    );
+    assert_eq!(at("Your request has a red check.", &[LINK]), ROW);
+    assert_eq!(
+        at("Run 7 failed, as T-0001/Till did.", &["T-0001/Menu"]),
+        ROW
+    );
     assert_eq!(desk.unread(ME), [], "its chat works on something else");
 
-    for (text, why) in [
-        ("T-0001/Menu waits for T-0001/Till.", "two of its pieces"),
-        ("T-0001/Other is free.", "none of its pieces"),
-        ("The queue is long.", "no piece"),
+    for (text, on, why) in [
+        (
+            "It waits.",
+            &["T-0001/Menu", "T-0001/Till"][..],
+            "two of its pieces",
+        ),
+        ("It is free.", &["T-0001/Other"], "none of its pieces"),
+        (
+            "Do you still work on T-0001/Menu?",
+            &[],
+            "the member itself",
+        ),
     ] {
-        assert_eq!(at(text, None), ME, "{why}");
+        assert_eq!(at(text, on), ME, "{why}");
     }
-    let personal = desk
+}
+
+/// Break: go by the text of an ask that a duty left with the member, and it moves to a piece whose reader it is not for.
+#[test]
+fn an_ask_that_a_duty_left_with_its_member_stays_there() {
+    let desk = desk();
+    desk.room.has(&[(ROW, ME)], &[]);
+    let sent = desk
         .sends()
-        .tell_member(ME, "Do you still work on T-0001/Menu?", Wake::Now, |sent| {
-            sent
-        })
-        .expect("a word");
-    assert_eq!(desk.room.logged(personal).to, [ME]);
+        .tell(
+            (ME, &BTreeSet::new()),
+            "Do you still work on T-0001/Menu?",
+            Wake::Now,
+            |sent| Sent {
+                notice: false,
+                asks_back: true,
+                teller: Some(Teller {
+                    duty: "a-duty".to_owned(),
+                    of: None,
+                }),
+                ..sent
+            },
+        )
+        .expect("an ask");
+    desk.sends().move_to_pieces().expect("a look");
+    let open = |mailroom: &Mailroom| {
+        let inbox = mailroom.inbox(ME);
+        inbox.queue().map(|ask| ask.id).collect::<Vec<_>>()
+    };
+    assert_eq!(desk.room.read(open), [sent]);
 }
 
 /// Break: know a piece before it is known who works on what, and the message lies where nobody was found to look.
 #[test]
 fn before_it_is_known_who_works_on_what_the_member_itself_hears() {
     let desk = desk();
-    assert_eq!(desk.told_me("T-0001/Menu is late.", None, &[]).to, [ME]);
+    assert_eq!(desk.told_me("It is late.", &["T-0001/Menu"], &[]).to, [ME]);
 }
 
 /// Breaks: leave a call for a review at the review though the chat of its reader runs something else, and nobody hears it; or
@@ -734,7 +772,7 @@ fn a_call_for_a_review_lies_at_the_review_while_its_reader_is_there() {
     let pr: PullRequestRef = LINK.parse().expect("a request");
     let acts = [AskedAct::Verdict(pr.into())];
     let text = format!("{LINK} waits for your review.");
-    let at = || desk.told_me(&text, None, &acts).to.concat();
+    let at = || desk.told_me(&text, &[LINK], &acts).to.concat();
     desk.room.has(&[(ROW, ME), (REVIEW, ME)], &[(REVIEW, ME)]);
     assert_eq!(at(), REVIEW);
     desk.room.has(&[(ROW, ME), (REVIEW, ME)], &[(ROW, ME)]);

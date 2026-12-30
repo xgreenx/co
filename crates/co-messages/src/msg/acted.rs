@@ -100,6 +100,24 @@ impl Named {
     }
 }
 
+impl From<ChangeName> for Named {
+    fn from(change: ChangeName) -> Named {
+        Named::Request(change)
+    }
+}
+
+impl From<PullRequestRef> for Named {
+    fn from(pr: PullRequestRef) -> Named {
+        Named::Request(pr.into())
+    }
+}
+
+impl From<Subtask> for Named {
+    fn from(row: Subtask) -> Named {
+        Named::Row(row)
+    }
+}
+
 impl fmt::Display for Named {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -27,7 +27,10 @@ use super::{
     Stretch,
 };
 use crate::{
-    duty::Tell,
+    duty::{
+        Tell,
+        To,
+    },
     program::Program,
 };
 
@@ -362,7 +365,8 @@ impl Compared {
         staff: &KeptStaff,
     ) -> Result<Vec<Tell>, CostsError> {
         let costlier = self.costlier();
-        let mut to: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut to: BTreeMap<String, Vec<(Option<PullRequestRef>, String)>> =
+            BTreeMap::new();
         for one in &costlier {
             let of = |brought: &&Brought| {
                 brought.files.iter().any(|file| one.what.is_of(file))
@@ -376,6 +380,7 @@ impl Compared {
                     here.then(|| {
                         (
                             member.to_owned(),
+                            brought.pr.clone(),
                             format!("{one}\n  Changed by {}", brought.pr),
                         )
                     })
@@ -385,15 +390,16 @@ impl Compared {
             if authors.is_empty() {
                 to.entry(TEAM_LEAD.to_owned())
                     .or_default()
-                    .push(one.to_string());
+                    .push((None, one.to_string()));
             }
-            for (author, line) in authors {
-                to.entry(author).or_default().push(line);
+            for (author, pr, line) in authors {
+                to.entry(author).or_default().push((Some(pr), line));
             }
         }
         let aside = self.aside().map(|aside| format!("\n{aside}"));
         let aside = aside.unwrap_or_default();
-        let tell = |(address, lines): (String, Vec<String>)| {
+        let tell = |(address, lines): (String, Vec<(Option<PullRequestRef>, String)>)| {
+            let (prs, lines): (Vec<_>, Vec<_>) = lines.into_iter().unzip();
             let text = format!(
                 "co {} costs clearly more in its first eight minutes than each version before it ({}) in any that \
                  it served:\n{}{aside}\nFind out why, and mend it or answer why it is worth that. `co costs` shows all of it.",
@@ -401,7 +407,11 @@ impl Compared {
                 self.earlier(),
                 lines.join("\n")
             );
-            Tell::act(address, text, Wake::Now)
+            Tell::act(
+                To::piece(address, prs.into_iter().flatten()),
+                text,
+                Wake::Now,
+            )
         };
         Ok(to.into_iter().map(tell).collect())
     }

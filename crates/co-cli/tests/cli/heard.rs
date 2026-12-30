@@ -3,7 +3,10 @@
 use std::{
     error::Error,
     fs,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_cli::cmd::hook::{
@@ -415,6 +418,7 @@ fn an_event_is_counted_over_the_recent_transcripts() -> Outcome {
     fs::write(project.join("old.jsonl"), old)?;
     let transcripts = Transcripts {
         projects: projects.path().to_owned(),
+        stored: PathBuf::new(),
         members: ["one", "two", "old"].map(str::to_owned).into(),
     };
     let fired = Firings::of(&event(On::Answer, &["rejected"]), &transcripts)?;

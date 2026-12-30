@@ -299,7 +299,7 @@ impl<C: Idling> Duty for CacheEnds<C> {
                 actions: &actions,
                 end,
             };
-            tells.push(Tell::act(session, text.to_string(), Wake::Now).personal());
+            tells.push(Tell::act(session, text.to_string(), Wake::Now));
             let actions = running.get(name).into_iter().flat_map(|one| &one.actions);
             let actions = actions.cloned().collect();
             asked.insert(name.clone(), Asked { at: now, actions });

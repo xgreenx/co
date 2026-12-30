@@ -231,6 +231,7 @@ pub use event::{
     UnreadFiles,
     Verdict,
     VerdictAct,
+    WentBack,
     WindowGranted,
     json_lines,
 };
