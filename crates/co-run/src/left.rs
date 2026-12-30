@@ -6,7 +6,6 @@ use std::{
         BTreeSet,
     },
     fs,
-    io::ErrorKind,
     path::{
         Path,
         PathBuf,
@@ -32,9 +31,7 @@ use crate::{
         FOLDER,
         OF_COMMIT,
     },
-    lanes::Lanes,
     line::Line,
-    room::Room,
     runs::{
         Runs,
         RunsError,
@@ -50,22 +47,6 @@ use crate::{
 const LEAVING: &str = "left-";
 /// How long the folder of a request rests unused before it goes with its request: one that was just opened is not known yet.
 const RESTS: Duration = Duration::from_secs(60 * 60);
-
-/// Output that may go, and what goes before what: that of the lanes, then of requests, then of main branches, and of each
-/// the one that was used longest ago.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Output {
-    kind: Kind,
-    used: SystemTime,
-    folder: PathBuf,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
-    Lane,
-    Request,
-    Main,
-}
 
 /// A folder outside the queue that holds what is compiled anew where it is missing.
 #[derive(Clone, Debug)]
@@ -237,103 +218,6 @@ impl Runs {
         Ok(went)
     }
 
-    /// Has output go until the disk holds what a run under `lanes` needs and some more: that of the runs first, then the builds
-    /// `beside` at which nobody is.
-    pub fn keep_room(
-        &self,
-        lanes: &Lanes,
-        beside: &[KeptBuild],
-    ) -> Result<Vec<PathBuf>, RunsError> {
-        let room = lanes.room();
-        let mut went = self.give_room(room, None)?;
-        for build in beside {
-            if !build.folder.exists() || !room.is_short(self.folder(), false)? {
-                continue;
-            }
-            if let Some(lock) = build.take()? {
-                build.remove()?;
-                went.push(build.folder.clone());
-                drop(lock);
-            }
-        }
-        Ok(went)
-    }
-
-    /// The same under `room`, for the run that `waits` with its kept folder where it has one: no more goes than it needs,
-    /// and of the folders at its place all but its own may. A run of a member may not touch what a run of a commit compiled,
-    /// and starts where there is room all the same.
-    pub(crate) fn give_room(
-        &self,
-        room: Room,
-        waits: Option<&Waiting>,
-    ) -> Result<Vec<PathBuf>, RunsError> {
-        let copies = self.folder().with_file_name(FOLDER);
-        let mut went = Vec::new();
-        while copies.exists() && room.is_short(&copies, waits.is_some())? {
-            let order = self.order()?;
-            let mut used = self.used_copies()?;
-            if let Some(waiting) = waits {
-                used.remove(&waiting.copy);
-            }
-            let keeps = waits.and_then(|waiting| waiting.keeps.as_deref());
-            let mut may_go = Runs::outputs(&copies, &used)?;
-            may_go.retain(|output| Some(output.folder.as_path()) != keeps);
-            may_go.sort();
-            let Some(first) = may_go.into_iter().next() else {
-                break
-            };
-            let name = match first.kind {
-                Kind::Lane => "output".to_owned(),
-                Kind::Request | Kind::Main => format!("output{OF_COMMIT}"),
-            };
-            let gone = match Runs::put_aside(&copies, &first.folder, &name) {
-                Err(RunsError::Io { source, .. })
-                    if waits.is_some()
-                        && source.kind() == ErrorKind::PermissionDenied =>
-                {
-                    break
-                }
-                gone => gone?,
-            };
-            drop(order);
-            gone.remove_own().map_err(RunsError::io(&gone))?;
-            went.push(first.folder);
-        }
-        Ok(went)
-    }
-
-    /// What may go of `copies` for its room, where no run is at the copies `used`.
-    fn outputs(copies: &Path, used: &BTreeSet<String>) -> Result<Vec<Output>, RunsError> {
-        let mut outputs = Vec::new();
-        for copy in Runs::folders(copies)? {
-            let name = copy.file_name().unwrap_or_default().to_string_lossy();
-            let target = copy.join("target");
-            if !name.ends_with(OF_COMMIT) && !used.contains(&*name) && target.is_dir() {
-                outputs.push(Output {
-                    kind: Kind::Lane,
-                    used: Runs::used_at(&copy),
-                    folder: target,
-                });
-            }
-        }
-        for rests in Runs::resting(copies, used)? {
-            for repo in Runs::of_repos(&rests)? {
-                let mut lines = Runs::lines(&repo)?;
-                // An empty one says that its next run compiles all.
-                lines.retain(|(_, folder)| folder.holds_any());
-                outputs.extend(lines.into_iter().map(|(line, folder)| Output {
-                    kind: match line {
-                        Line::Main => Kind::Main,
-                        Line::Request(_) | Line::Other => Kind::Request,
-                    },
-                    used: Runs::used_at(&folder),
-                    folder,
-                }));
-            }
-        }
-        Ok(outputs)
-    }
-
     /// The kept folders of `copies` that no run used lately, of the requests that `open` leaves out of their repository, at
     /// each place at which no run is.
     fn over(
@@ -497,13 +381,4 @@ impl Runs {
         }
         Ok(used)
     }
-}
-
-/// A run that waits at its place for room on the disk.
-#[derive(Debug)]
-pub(crate) struct Waiting {
-    /// The name of its copy, which holds nothing of it yet.
-    pub(crate) copy: String,
-    /// The kept folder that it is about to build in.
-    pub(crate) keeps: Option<PathBuf>,
 }

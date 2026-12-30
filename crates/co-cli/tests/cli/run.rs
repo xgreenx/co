@@ -2308,7 +2308,7 @@ fn a_clone_that_went_while_its_run_waited_costs_no_copy() {
     assert_eq!(fs::metadata(&laid).expect("the copy stands").ino(), before);
 }
 
-/// Breaks: start the run; refuse it and keep the output, though that could have made room; or say nothing of why.
+/// Breaks: start the run; have what was compiled there go for its room; or say nothing of why.
 #[test]
 fn no_run_starts_on_a_disk_under_its_floor() {
     let (company, case) = Case::copied("echo ran >> \"$HOME/journal\"");
@@ -2327,7 +2327,7 @@ fn no_run_starts_on_a_disk_under_its_floor() {
         "{listed}"
     );
     assert_eq!(case.journal(), "");
-    assert!(!target.exists());
+    assert!(target.exists());
 }
 
 /// Breaks: look for the file when the run is added; leave out a job, a thread, the words before it or a variable; go

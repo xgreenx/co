@@ -29,7 +29,10 @@ use super::{
     Grounds,
     RowBody,
 };
-use crate::outside::CallKind;
+use crate::{
+    form::Asks,
+    outside::CallKind,
+};
 
 /// How many bytes the mark of a function's code has.
 const MARK: usize = 8;
@@ -100,6 +103,11 @@ impl Trace {
         text.trim()
             .replace("{entry}", entry)
             .replace("{changed}", changed)
+    }
+
+    /// It and the question `text` about it on one line, which tells it from another trace of its number.
+    pub(crate) fn words(&self, text: &str) -> String {
+        Asks::words(self, &self.asked(text))
     }
 }
 
@@ -256,6 +264,17 @@ impl Traced {
                 .insert(name.to_owned(), hex::encode(&code.finalize()[..MARK]));
         }
         self
+    }
+
+    /// The number that the trace `number` had in `earlier`, where its way and the code of its changed function are the same
+    /// there. What stands at the lines of its callers is not known here.
+    pub(crate) fn before(&self, number: usize, earlier: &Traced) -> Option<usize> {
+        let one = self.traces.get(number.checked_sub(1)?)?;
+        let changed = &one.id.changed;
+        let mark = self.from.get(changed).filter(|mark| !mark.is_empty())?;
+        let is_same = earlier.from.get(changed) == Some(mark);
+        let at = earlier.traces.iter().position(|then| then == one)?;
+        is_same.then_some(at + 1)
     }
 
     /// The traces alone, without the word on what is not shown.

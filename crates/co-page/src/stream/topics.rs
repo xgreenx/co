@@ -263,7 +263,7 @@ impl Topical for MergesRoute {
 impl Topical for MembersRoute {
     const TOPIC: Topic = Topic::Staff;
     /// An ask between members and its answer begin and end a turn, which the sessions tell.
-    const PARTS: &'static [Part] = &[Part::Staff, Part::Store, Part::Runs];
+    const PARTS: &'static [Part] = &[Part::Staff, Part::Store, Part::Runs, Part::Movers];
     const MAIL: FromMail = FromMail::Nothing;
 
     fn entries(Crew { members }: Crew) -> Vec<Entry> {
@@ -507,6 +507,7 @@ impl<T, O> OpenWork<T, O> {
         Part::Store,
         Part::Prs,
         Part::Looks,
+        Part::Movers,
         Part::Served,
         Part::Line,
         Part::Seats,

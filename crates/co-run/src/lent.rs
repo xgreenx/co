@@ -30,6 +30,8 @@ pub struct LentRepo<'a> {
     own: Rc<TempDir>,
     /// What git reads of the clone, by the variables that name it.
     lent: Vec<(OsString, OsString)>,
+    /// The top folder of the files that git compares with the index; none where it compares none.
+    files: Option<PathBuf>,
 }
 
 /// Why there is none.
@@ -57,6 +59,7 @@ impl<'a> LentRepo<'a> {
             deadline,
             own: Rc::new(tempfile::tempdir()?),
             lent: Vec::new(),
+            files: None,
         };
         repo.git(&["init", "--quiet", "--bare", "--template=", "."])?
             .checked()?;
@@ -68,6 +71,7 @@ impl<'a> LentRepo<'a> {
         LentRepo {
             own: Rc::clone(&self.own),
             lent: vec![("GIT_ALTERNATE_OBJECT_DIRECTORIES".into(), objects.into())],
+            files: None,
             ..*self
         }
     }
@@ -85,6 +89,8 @@ impl<'a> LentRepo<'a> {
             "index",
             "--git-path",
             "objects",
+            "--git-path",
+            "shallow",
         ];
         let asked = [
             &[git.as_str(), "rev-parse"],
@@ -96,7 +102,9 @@ impl<'a> LentRepo<'a> {
         let done = self.runner.run(&done)?.checked()?;
         let told = String::from_utf8_lossy(&done.stdout).into_owned();
         let mut told = told.lines();
-        let (Some(index), Some(objects)) = (told.next(), told.next()) else {
+        let (Some(index), Some(objects), Some(shallow)) =
+            (told.next(), told.next(), told.next())
+        else {
             return Err(LentError::Untold);
         };
         let head = told.next().map(str::parse).transpose();
@@ -104,7 +112,39 @@ impl<'a> LentRepo<'a> {
         let mut repo = self.borrows(Path::new(objects));
         repo.lent
             .push(("GIT_INDEX_FILE".into(), PathBuf::from(index).into()));
+        // It names the commits at which the history of a clone with a part of it begins.
+        if Path::new(shallow).exists() {
+            repo.lent.push(("GIT_SHALLOW_FILE".into(), shallow.into()));
+        }
         Ok((repo, head))
+    }
+
+    /// The same one over the files below `top`. Their attributes name filters that no settings here define, so none starts.
+    pub fn over(mut self, top: &Path) -> LentRepo<'a> {
+        self.lent.push(("GIT_WORK_TREE".into(), top.into()));
+        self.files = Some(top.to_owned());
+        self
+    }
+
+    /// The commits of the refs of the clone whose top folder is `top`, by name, but for those that stand for a remote's. A tag
+    /// with a text of its own has the commit that it stands on.
+    pub fn refs_of(&self, top: &Path) -> Result<Vec<(String, Sha)>, LentError> {
+        let git = format!("--git-dir={}", top.join(".git").display());
+        let format = "--format=%(refname) %(objectname) %(*objectname)";
+        let asked = self.asks(&[&git, "for-each-ref", format], top, &[]);
+        let done = self.runner.run(&asked)?.checked()?;
+        let told = String::from_utf8_lossy(&done.stdout).into_owned();
+        let refs = told
+            .lines()
+            .filter(|line| !line.starts_with("refs/remotes/"));
+        let read = refs.map(|line| {
+            let mut words = line.split_whitespace();
+            let name = words.next().ok_or(LentError::Untold)?;
+            let commit = words.last().ok_or(LentError::Untold)?;
+            let commit = commit.parse().map_err(|_| LentError::Untold)?;
+            Ok((name.to_owned(), commit))
+        });
+        read.collect()
     }
 
     /// What git answers to `words`.
@@ -116,7 +156,9 @@ impl<'a> LentRepo<'a> {
     pub fn fed(&self, words: &[&str], input: &str) -> Result<Done, RunError> {
         let own = self.own.path();
         let more = [&self.lent[..], &[("GIT_DIR".into(), own.into())]].concat();
-        self.runner.run(&self.asks(words, own, &more).input(input))
+        let folder = self.files.as_deref().unwrap_or(own);
+        self.runner
+            .run(&self.asks(words, folder, &more).input(input))
     }
 
     /// A question to git in `folder`, with the same switches wherever it is asked: it takes no variable of the caller's

@@ -492,6 +492,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     ),
     ("fence-tests", "it reads one file and starts a program"),
     (
+        "finished-folders",
+        "it reads the disk's folders, whatever tasks there are; GitHub is asked once for all of a repository",
+    ),
+    (
         "first-looks",
         "its judge stands in `co-cli`, out of reach of the tests that count; it judges each request once",
     ),
@@ -502,6 +506,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     (
         "content-seats",
         "it stands in `co-cli`, out of reach of the tests that count; a head it read is not asked for again",
+    ),
+    (
+        "draft-reviews",
+        "it stands in `co-cli`, out of reach of the tests that count; it reads the forms of the members",
     ),
     (
         "hosted-ends",

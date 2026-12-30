@@ -85,6 +85,8 @@ const TARGET: &str = "target";
 const STORE: &str = "store";
 /// Beside them, the compiler that they are of.
 const BUILT_BY: &str = "compiler";
+/// Clippy's own source in the checkout, which `clippy/fetch.sh` brings and which no commit holds.
+const SOURCES: &str = "/clippy/*/source/";
 /// Where what cargo compiled lies while the tests of a commit run.
 const ASIDE: &str = "aside";
 /// What stays of cargo's own folder: the packages, and none of its settings.
@@ -292,8 +294,9 @@ impl Making<'_> {
             runner: self.runner,
         };
         files.lay(&code, Whose::Others(self.bounds))?;
-        // Cargo finds a test, or its own settings, by the name of a file, also of one that no commit holds.
-        let clean = Command::git(["clean", "-ffdxq"], GIT)
+        // Cargo finds a test, or its own settings, by the name of a file, also of one that no commit holds. The sources stay:
+        // files brought anew are newer than what cargo compiled of them, so it would compile them again.
+        let clean = Command::git(["clean", "-ffdxq", "-e", SOURCES], GIT)
             .cwd(&code)
             .env(Env::current().real().for_repo().own_git());
         self.runner.run(&clean)?.checked()?;

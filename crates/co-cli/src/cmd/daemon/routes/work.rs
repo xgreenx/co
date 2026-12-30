@@ -15,10 +15,6 @@ use co_review::{
         EachMovesRoute,
         MovesRoute,
     },
-    early::{
-        EarlyRoute,
-        EarlyWords,
-    },
     free::FreeRoute,
     merge::FilesRoute,
     settled::SettledStates,
@@ -64,7 +60,6 @@ use crate::cmd::{
         Daemon,
         common::Common,
         copies::CopyUse,
-        early::KeptEarly,
         free::{
             AlsoChanges,
             EachDoing,
@@ -98,6 +93,7 @@ impl Common<'_> {
             looks: self.daemon.looks(&self.room, &self.github, staff),
             standings: Arc::clone(&self.standings),
             settled: SettledStates(home.state_dir(id).join("merged")),
+            movers: Arc::new(self.merge_looks.clone()),
         }
     }
 
@@ -113,6 +109,7 @@ impl Common<'_> {
             staff: Arc::clone(&self.staff),
             settings: self.daemon.settings.clone(),
             standings: Arc::clone(&self.standings),
+            movers: Arc::new(self.merge_looks.clone()),
             holds: Arc::new(self.sending()),
             items: Arc::new(reading.clone()),
             questions: Arc::new(questioning.clone()),
@@ -159,7 +156,6 @@ impl Common<'_> {
             standings: Arc::clone(&self.standings),
             state: home.state_dir(id),
         };
-        let early = KeptEarly(EarlyWords::of(&home.state_dir(id)));
         let states = self.states();
         let files = FilesAtMerge {
             checks: KeptChecks {
@@ -209,7 +205,6 @@ impl Common<'_> {
             Arc::new(Served::<MovesRoute, _>::of(moves.clone(), identify.clone())),
             Arc::new(Served::<EachMovesRoute, _>::of(moves, identify.clone())),
             Arc::new(Served::<AlsoChangedRoute, _>::of(also, identify.clone())),
-            Arc::new(Served::<EarlyRoute, _>::of(early, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(Served::<FilesRoute, _>::of(files, identify.clone())),
             Arc::new(Served::<CrowdRoute, _>::of(

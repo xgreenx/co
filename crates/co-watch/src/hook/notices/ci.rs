@@ -30,8 +30,8 @@ use co_github::{
 use std::slice;
 
 impl<G: GitHub> Teller<G> {
-    /// Tells the member `linked` names what CI's end on `pr` asks of it, where the company opened it: red checks, a draft
-    /// to make ready, or the merge line to send. Passed CI that waits for a review asks nothing of it. Each reviewer its
+    /// Tells the member `linked` names what CI's end on `pr` asks of it, where the company opened it: red checks that
+    /// no rule requires, a draft to make ready, or who says no to the decision by which it is to merge. Passed CI that waits for a review asks nothing of it. Each reviewer its
     /// head left behind hears that it passed.
     pub(crate) fn ended(
         &mut self,
@@ -49,7 +49,8 @@ impl<G: GitHub> Teller<G> {
         let passes = ci.outcome() == Some(Outcome::Passed) || ci.passes_the_rules();
         let ready = (passes && !draft).then(|| ci.head.clone());
         let told = match (ci.ours(), ci.outcome()) {
-            (true, Some(Outcome::Failed)) => Some(Told::Red {
+            // Of a check that a rule requires its author hears by the judgement of the open requests.
+            (true, Some(Outcome::Failed)) if ci.passes_the_rules() => Some(Told::Red {
                 head: ci.head,
                 failing: ci.failing,
                 failed: ci.failed,
@@ -70,8 +71,8 @@ impl<G: GitHub> Teller<G> {
         said.and(passed).and(self.complete(pr, linked))
     }
 
-    /// Tells the member `linked` names that every review of `pr` is in and its merge line is left, or who says that the
-    /// decision by which it is to merge does not cover it, where the checks that its base's rules require passed, or all of
+    /// Tells the member `linked` names that every review of `pr`, which somebody outside the company opened, is in and what
+    /// is left of ours; or who says that the decision by which it is to merge does not cover it, where the checks that its base's rules require passed, or all of
     /// them, or its head runs none: once for a head.
     pub(crate) fn complete(
         &mut self,
@@ -119,18 +120,22 @@ impl<G: GitHub> Teller<G> {
         };
         self.complete.complete(pr);
         // A request that a person outside the company opened is theirs to merge: what is left of ours is the App's
-        // approve, which its merger gives. A bot's, such as Dependabot's, is ours to merge.
-        let left = match ci.opener.opened_outside(ci.opener.is_bot()) {
-            false => format!(
-                "Every review is in. Left: `{} msg send {to} --merge {pr} --sha {} --body-file -`.",
-                self.co.display(),
-                ci.head
-            ),
-            true => format!(
+        // approve, which its merger gives. A bot's, such as Dependabot's, is ours to merge: whoever linked it sends the line.
+        // The author of one of ours hears that by the judgement of the open requests.
+        let left = if ci.opener.opened_outside(ci.opener.is_bot()) {
+            format!(
                 "Every review is in. Left: the App's approve, which {to} gives with `gh pr review {pr} --approve`; {}, its \
                  author, merges it.",
                 ci.opener
-            ),
+            )
+        } else if ci.ours() {
+            return Ok(());
+        } else {
+            format!(
+                "Every review is in. Left: `{} msg send {to} --merge {pr} --sha {} --body-file -`.",
+                self.co.display(),
+                ci.head
+            )
         };
         self.say(
             linked,

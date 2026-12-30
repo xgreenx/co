@@ -1419,10 +1419,17 @@ fn conversation(notes: Vec<Note>) -> Mutex<BTreeMap<String, Vec<Note>>> {
     Mutex::new([(URL.to_owned(), notes)].into())
 }
 
-/// CI on [`HEAD`] of PR 9 as `state`, which the App opened, with `failing` named.
+/// CI on [`HEAD`] of PR 9 as `state`, which the App opened, with `failing` named, none of which a rule requires where the
+/// state is no success.
 fn ci(state: RollupState, failing: &[&str]) -> Ci {
+    let required = match state {
+        RollupState::Failure | RollupState::Error => vec!["build".to_owned()],
+        _ => Vec::new(),
+    };
     Ci {
         failing: failing.iter().map(|&name| name.to_owned()).collect(),
+        passed: required.clone(),
+        required,
         ..ci_at(HEAD, Some(state), "t010-gw-notices", "main")
     }
 }
@@ -3823,6 +3830,24 @@ fn red_ci_is_told_once_per_head_in_the_words_the_next_moves_read() {
     assert_eq!(watched.next(), watched.merged());
 }
 
+/// Break: tell it here too, and its author hears twice: the judgement of the open requests tells of it.
+#[test]
+fn a_check_that_a_rule_requires_and_that_failed_is_not_told_as_red() {
+    let required = Ci {
+        required: vec!["test".to_owned()],
+        passed: Vec::new(),
+        ..ci(RollupState::Failure, &["test"])
+    };
+    let github = FakeGitHub {
+        ci: [(URL.to_owned(), required)].into(),
+        ..merged()
+    };
+    let watched = Watched::of(github);
+    watched.event(Kind::CheckSuite, Some(9));
+    watched.event(Kind::PullRequest, Some(9));
+    assert_eq!(watched.next(), watched.merged());
+}
+
 /// Break: leave when the failing checks ended out of the notice, and a rerun that fails at the same head is taken for
 /// told; leave it out of the key, and the worker that told of the first run says nothing.
 #[test]
@@ -3923,11 +3948,20 @@ fn red_ci_with_no_check_named_says_so() {
     assert_eq!(watched.next(), watched.to_developer(red));
 }
 
-/// PR 9, whose checks passed, at [`HEAD`]; a draft where `draft` says so.
+/// `ci`, of a request that [`OUTSIDER`] opened.
+fn outsiders(ci: Ci) -> Ci {
+    Ci {
+        opener: Login::from(OUTSIDER),
+        ..ci
+    }
+}
+
+/// PR 9, whose checks passed, at [`HEAD`]: a draft of ours where `draft` says so, else [`OUTSIDER`]'s.
 fn passed_ci(draft: bool) -> FakeGitHub {
-    let passed = Ci {
-        draft,
-        ..ci(RollupState::Success, &[])
+    let ours = ci(RollupState::Success, &[]);
+    let passed = match draft {
+        true => Ci { draft, ..ours },
+        false => outsiders(ours),
     };
     FakeGitHub {
         ci: [(URL.to_owned(), passed)].into(),
@@ -3935,6 +3969,8 @@ fn passed_ci(draft: bool) -> FakeGitHub {
     }
 }
 
+/// A person outside the company.
+const OUTSIDER: &str = "someone";
 const PEER: (&str, &str) = ("local_peer", "developer");
 const LEAD: (&str, &str) = ("local_team-lead", "team-lead");
 
@@ -3948,13 +3984,12 @@ impl Watched {
         ("local_developer".to_owned(), text, Wake::Ride)
     }
 
-    /// The notice that every review of PR 9 is in at [`HEAD`].
+    /// The notice that every review of PR 9, which [`OUTSIDER`] opened, is in at [`HEAD`].
     fn completed(&self) -> Heard {
         let text = format!(
-            "{}: {URL} at 0123456: Every review is in. Left: `{} msg send dry-team-lead --merge {URL} --sha {} --body-file -`.",
-            self.task,
-            self.ground.home.co().display(),
-            commit_id(HEAD)
+            "{}: {URL} at 0123456: Every review is in. Left: the App's approve, which dry-team-lead gives with \
+             `gh pr review {URL} --approve`; {OUTSIDER}, its author, merges it.",
+            self.task
         );
         ("local_developer".to_owned(), text, Wake::Now)
     }
@@ -4067,9 +4102,9 @@ fn a_no_to_the_decision_is_told_to_the_author_and_a_word_to_come_is_not() {
     }
 }
 
-/// Break: name the first lead whoever wrote the request, and a lead is told to send the merge line to itself.
+/// Break: name the first lead whoever linked the request, and a lead is told to ask itself.
 #[test]
-fn the_merge_line_of_a_lead_s_own_request_goes_to_the_next_lead() {
+fn what_is_left_of_a_lead_s_own_request_is_the_next_lead_s() {
     let watched = Watched::with(passed_ci(false), false, |folder, task| {
         let vice = Assigned {
             role: "team-lead".to_owned(),
@@ -4088,15 +4123,16 @@ fn the_merge_line_of_a_lead_s_own_request_goes_to_the_next_lead() {
     });
     watched.event(Kind::CheckSuite, Some(9));
     let (_, text, wake) = watched.completed();
-    let text = text.replace("send dry-team-lead", "send dry-vice-lead");
+    let text = text.replace("dry-team-lead", "dry-vice-lead");
     assert_eq!(watched.next(), (LEAD.0.to_owned(), text, wake));
 }
 
-/// A request that a person outside the company opened is theirs to merge, and a bot's is ours. Breaks: name the merge
-/// line of a request whose author merges it; or take a bot for such an author.
+/// A request that a person outside the company opened is theirs to merge, and a bot's is ours. Breaks: take a bot or the App
+/// for such an author; tell of our own, whose author hears it by the judgement of the open requests; or of a bot's nobody.
 #[test]
 fn a_request_from_outside_whose_reviews_are_in_is_left_to_the_app_s_approve() {
-    for opener in ["someone", "dependabot[bot]"] {
+    let own = ci(RollupState::Success, &[]).opener.to_string();
+    for opener in [OUTSIDER, "dependabot[bot]", &own] {
         let theirs = Ci {
             opener: Login::from(opener),
             ..ci(RollupState::Success, &[])
@@ -4112,19 +4148,19 @@ fn a_request_from_outside_whose_reviews_are_in_is_left_to_the_app_s_approve() {
         });
         watched.event(Kind::CheckSuite, Some(9));
         watched.event(Kind::PullRequestReview, Some(9));
-        let left = match opener {
-            "someone" => (
-                "local_developer".to_owned(),
-                format!(
-                    "{}: {URL} at 0123456: Every review is in. Left: the App's approve, which dry-team-lead gives with \
-                     `gh pr review {URL} --approve`; someone, its author, merges it.",
-                    watched.task
-                ),
-                Wake::Now,
-            ),
-            _ => watched.completed(),
-        };
-        assert_eq!(watched.next(), left, "{opener}");
+        if opener == OUTSIDER {
+            assert_eq!(watched.next(), watched.completed());
+        } else if opener != own {
+            let line = format!(
+                "{}: {URL} at 0123456: Every review is in. Left: `{} msg send dry-team-lead --merge {URL} --sha {} --body-file -`.",
+                watched.task,
+                watched.ground.home.co().display(),
+                commit_id(HEAD)
+            );
+            let told = ("local_developer".to_owned(), line, Wake::Now);
+            assert_eq!(watched.next(), told);
+        }
+        assert_eq!(watched.next(), watched.reviewed(), "{opener}");
     }
 }
 
@@ -4218,7 +4254,10 @@ fn the_last_review_after_passed_ci_tells_the_author_once_that_every_review_is_in
 /// told, and an approve given again tells it anew.
 #[test]
 fn the_last_review_before_ci_ends_waits_for_it_and_gives_one_line() {
-    let github = turning(ci(RollupState::Pending, &[]), ci(RollupState::Success, &[]));
+    let github = turning(
+        outsiders(ci(RollupState::Pending, &[])),
+        outsiders(ci(RollupState::Success, &[])),
+    );
     let watched = Watched::with(github, false, |folder, task| {
         for by in [PEER, LEAD] {
             folder.decided(&task.id, by, Decision::Approve);
@@ -4246,7 +4285,7 @@ fn the_last_review_is_told_while_a_check_that_no_rule_requires_runs_and_once_it_
     let beside = |state, failing: &[&str]| Ci {
         required: vec!["ci".to_owned()],
         passed: vec!["ci".to_owned()],
-        ..ci(state, failing)
+        ..outsiders(ci(state, failing))
     };
     let runs = Ci {
         running: vec!["Index".to_owned()],
@@ -4271,16 +4310,17 @@ fn the_last_review_is_told_while_a_check_that_no_rule_requires_runs_and_once_it_
 /// author in a repository without checks never hears.
 #[test]
 fn the_last_review_is_told_at_a_head_that_runs_no_check_and_at_no_red_or_untested_one() {
-    let none = || ci_at(HEAD, None, "t010-gw-notices", "main");
+    let none = || outsiders(ci_at(HEAD, None, "t010-gw-notices", "main"));
+    let red = Ci {
+        required: vec!["test".to_owned()],
+        passed: Vec::new(),
+        ..outsiders(ci(RollupState::Failure, &["test"]))
+    };
     let untested = Ci {
         required: vec!["ci".to_owned()],
         ..none()
     };
-    for (stands, told) in [
-        (none(), true),
-        (untested, false),
-        (ci(RollupState::Failure, &["test"]), false),
-    ] {
+    for (stands, told) in [(none(), true), (untested, false), (red, false)] {
         let github = FakeGitHub {
             ci: [(URL.to_owned(), stands)].into(),
             ..open_at(HEAD)
@@ -4303,7 +4343,7 @@ fn the_last_review_is_told_at_a_head_that_runs_no_check_and_at_no_red_or_unteste
 /// it was a draft, for all there is to tell; leave the change to ready unread, and a head that runs no new check tells
 /// nothing; or read a draft's checks again after the word that it is one, and that word is followed at once.
 #[test]
-fn a_draft_made_ready_tells_the_author_once_that_every_review_is_in() {
+fn a_draft_made_ready_is_judged_once_every_review_is_in() {
     for runs_again in [true, false] {
         let passed = ci(RollupState::Success, &[]);
         let draft = Ci {
@@ -4325,11 +4365,11 @@ fn a_draft_made_ready_tells_the_author_once_that_every_review_is_in() {
         (0..4).for_each(|_| watched.release());
         if runs_again {
             watched.event(Kind::CheckSuite, Some(9));
-            assert_eq!(watched.next(), watched.completed());
+            assert_eq!(watched.complete.recv_timeout(TOLD), Ok(pull(URL)));
         }
         watched.a_minute_on(3);
         if !runs_again {
-            assert_eq!(watched.next(), watched.completed());
+            assert_eq!(watched.complete.recv_timeout(TOLD), Ok(pull(URL)));
         }
         watched.event(Kind::PullRequestReview, Some(9));
         assert_eq!(

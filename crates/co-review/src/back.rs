@@ -155,6 +155,11 @@ impl Approver<'_> {
 pub(crate) struct Offer(Vec<String>);
 
 impl Offer {
+    /// The files, folders and patterns.
+    pub(crate) fn globs(&self) -> &[String] {
+        &self.0
+    }
+
     /// Whether it holds a file. An approve that names none is refused where it does; else any change brings the request
     /// back to its reviewer.
     pub(crate) fn any(&self) -> bool {

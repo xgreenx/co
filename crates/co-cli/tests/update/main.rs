@@ -123,6 +123,7 @@ use co_cli::{
                 Offered,
                 Requests,
             },
+            notes::MergeNotes,
             own::{
                 Builds,
                 Unbuilt,
@@ -191,7 +192,6 @@ use co_core::{
 use co_fixtures::{
     Prepared,
     Program,
-    TELLS_LEVEL,
     daemon::Played,
     github::{
         FakeGitHub,
@@ -199,7 +199,6 @@ use co_fixtures::{
         ci_at,
         opened,
     },
-    level_behind,
     renamed::Renamed,
     settings::settings,
     staff::hired,
@@ -211,6 +210,7 @@ use co_fixtures::{
 };
 use co_github::{
     ActionsRun,
+    AskAgain,
     CheckStands,
     Commit,
     Conclusion,
@@ -243,6 +243,10 @@ use co_messages::{
         Sending,
     },
 };
+use co_review::merge::{
+    Asks as _,
+    MergeRequest,
+};
 use co_run::{
     Over,
     Runs,
@@ -253,7 +257,6 @@ use co_store::{
     origin::NAMED,
     store::Store,
 };
-use co_sys::Behind;
 use co_watch::{
     duty::Records,
     fencetests,
@@ -300,7 +303,6 @@ mod sandbox;
 const CARGO: &str = r#"#!/bin/sh
 echo build >> "$BUILDS"
 echo "$PWD $*" > "$SETTINGS.argv"
-sh -c "$TELLS_LEVEL" > "$SETTINGS.level"
 [ -z "$SLOW" ] || sleep "$SLOW"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
@@ -586,7 +588,6 @@ impl Checkout {
             ("LAUNCHES", launches.clone().into_os_string()),
             ("SETTINGS", folder.path().join("settings").into_os_string()),
             ("LAID", folder.path().join("laid").into_os_string()),
-            ("TELLS_LEVEL", TELLS_LEVEL.into()),
         ] {
             env.0.insert(OsString::from(name), value);
         }
@@ -842,13 +843,6 @@ impl Checkout {
     /// Where the last build ran, and its arguments.
     fn built_with(&self) -> String {
         fs::read_to_string(self._folder.path().join("settings.argv")).expect("a build")
-    }
-
-    /// How the last build stood among the programs of this machine.
-    fn level(&self) -> String {
-        let level = self._folder.path().join("settings.level");
-        let level = fs::read_to_string(level).expect("a build");
-        level.trim().to_owned()
     }
 
     /// The settings the last build was given.
@@ -1331,14 +1325,6 @@ fn an_update_builds_past_the_stand_in_of_cargo() {
 
     assert_eq!(ran.result, Ok(()), "{}", ran.err);
     assert_eq!(checkout.builds(), 1);
-}
-
-/// Break: build beside what somebody waits for.
-#[test]
-fn an_update_builds_behind_what_somebody_waits_for() {
-    let checkout = Checkout::open();
-    assert_eq!(checkout.update(&[]).result, Ok(()));
-    assert_eq!(checkout.level(), level_behind(Behind::Awaited.words()));
 }
 
 /// The program that serves lays git's hooks at each update, one that builds nothing too, so a hook that went missing
@@ -5312,6 +5298,8 @@ struct ByMachine {
     checking: Vec<usize>,
     /// The places of those that GitHub's list of the newest runs lacks: the runs of the commit alone tell.
     old: Vec<usize>,
+    /// Whether GitHub refuses that list.
+    refused: bool,
     /// Whether the checks that went on failed meanwhile.
     fell: AtomicBool,
     /// Why builds were ended that went on.
@@ -5517,6 +5505,59 @@ impl Versions {
     /// `co version next --done <done>`.
     fn done(&self, done: &str) -> Result<String, Refusal> {
         self.called("next", None, Some(done))
+    }
+
+    /// The merge of `head` into co's repository.
+    fn merge_of(head: &str) -> MergeRequest {
+        MergeRequest {
+            pr: format!("https://github.com/{PROGRAM_REPOSITORY}/pull/9")
+                .parse()
+                .expect("a request"),
+            sha: sha(head),
+            unnamed: None,
+            read: None,
+            decision: None,
+            reverts: None,
+        }
+    }
+
+    /// What `ask` makes of the notes of a merge whose call says `done`.
+    fn asks_at_merge<T>(
+        &self,
+        done: Option<&str>,
+        ask: impl FnOnce(&MergeNotes<'_>) -> T,
+    ) -> T {
+        let (_, env) = self.world();
+        let builds = self.checkout._folder.path().join("co-update");
+        let again = AskAgain {
+            times: 1,
+            apart: Duration::ZERO,
+        };
+        ask(&MergeNotes::of(
+            (&self.checkout.root, &env, &builds),
+            done,
+            again,
+        ))
+    }
+
+    /// Merges `head` into co's main as a call that says `done` does: what became of the answer, or why it stopped.
+    fn at_merge(&self, head: &str, done: Option<&str>) -> Result<String, String> {
+        let request = Versions::merge_of(head);
+        self.asks_at_merge(done, |notes| {
+            let asked = notes.lets(&request).map_err(|why| why.to_string())?;
+            let program = self.checkout._folder.path().join("program");
+            let user = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            let merge = match self.squashes {
+                true => vec!["merge", "-q", "--squash", head],
+                false => vec!["merge", "-q", "--no-ff", "-m", "merged", head],
+            };
+            program.run(&[&user[..], &merge].concat());
+            if self.squashes {
+                program.commit_all("merged");
+            }
+            let asked = asked.ok_or("it asked nothing")?;
+            Ok(notes.keeps(&request, &asked))
+        })
     }
 
     /// 0.5.0 comes out, with a note on what the company has to do.
@@ -5873,6 +5914,10 @@ impl ByMachine {
         let asked = [repo, "ci.yml", "push", "main"].map(str::to_owned);
         let known = github.workflow_runs.get_mut().expect("its runs");
         known.insert(asked, runs.collect());
+        if self.refused {
+            let gone = github.gone_workflows.get_mut().expect("what is gone");
+            gone.insert("ci.yml".to_owned());
+        }
     }
 
     /// The commits that were built since the last look.
@@ -6313,15 +6358,19 @@ fn tests_of_a_fence_that_did_not_run_are_tried_again() {
     assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
 }
 
-/// Breaks: build a commit that did not pass its checks; build where the settings do not say so.
+/// Breaks: build a commit that did not pass its checks; build where the settings do not say so; or stop there at a list of
+/// runs that nothing needs.
 #[test]
 fn a_commit_is_built_once_its_checks_passed_and_where_the_settings_say_so() {
     let mut versions = Versions::without_releases([true, false, false]);
     let settings = versions.checkout.root.join("build/version.toml");
     let held = fs::read_to_string(&settings).expect("the settings");
     fs::write(&settings, held.replace("here = true\n", "")).expect("the settings");
+    versions.here.refused = true;
     assert_eq!(versions.end(), End::Newest);
     fs::write(&settings, held).expect("the settings");
+    assert!(matches!(versions.end(), End::Missed(_)));
+    versions.here.refused = false;
     versions.here.passed = vec![false; 3];
     assert_eq!(versions.end(), End::Newest);
     assert_eq!(versions.here.taken(), [""; 0]);
@@ -7426,6 +7475,75 @@ fn next_waits_until_the_company_did_what_a_note_says() {
     assert_eq!(tried, 0);
     assert!(opened.starts_with("next: `co version 0.5.0`\n"), "{opened}");
     assert!(live.contains("live: "), "{live}");
+}
+
+/// The merge into co's repository asks what its note says, and the version stops for no note that was answered there.
+/// Breaks: let a merge with a note pass without an answer, or one with an answer to nothing; take the notes that main has
+/// already for its own; key the answer by the branch's commit; or keep it for each note of the version.
+#[test]
+fn a_note_answered_at_its_merge_stops_no_version() {
+    for squashes in [false, true] {
+        let mut versions = Versions::open("");
+        versions.squashes = squashes;
+        let program = versions.checkout._folder.path().join("program");
+        let note = |name: &str, text: &str| {
+            // git keeps no empty folder over a change of the branch.
+            fs::create_dir_all(program.join("changes")).expect("a folder");
+            fs::write(program.join("changes").join(name), text).expect("a note");
+            program.commit_all(name)
+        };
+        let plain = program.run(&["rev-parse", "main"]).trim().to_owned();
+        note("old.do.md", "- **Lay the lock.**\n");
+        program.run(&["checkout", "-q", "-b", "a-key", &plain]);
+        let head = note("a-key.do.md", "- **Name a key** in `x.toml`.\n");
+        program.run(&["checkout", "-q", "main"]);
+
+        let unasked = versions
+            .at_merge(&plain, Some("named it"))
+            .expect_err("it asks nothing");
+        let waits = versions.at_merge(&head, None).expect_err("no answer yet");
+        let told = versions.at_merge(&head, Some("named it")).expect("merged");
+        versions.commits[1] = program.run(&["rev-parse", "main"]).trim().to_owned();
+        program.run(&["tag", "0.5.0"]);
+        let open = versions.go("next").expect_err("one is open").to_string();
+        let opened = versions.done("laid it").expect("a request");
+
+        assert!(unasked.contains("leave out --done"), "{unasked}");
+        assert!(
+            waits.contains(
+                "asks something of the company:\n- **Name a key** in `x.toml`.\n"
+            ) && waits.contains("--done \"")
+                && !waits.contains("Lay the lock"),
+            "{waits}"
+        );
+        assert!(told.starts_with("the answer is kept"), "{told}");
+        assert!(
+            open.contains("Lay the lock") && !open.contains("Name a key"),
+            "{open}"
+        );
+        assert!(opened.starts_with("next: `co version 0.5.0`\n"), "{opened}");
+    }
+}
+
+/// Main may show a merge late. Breaks: say that an answer is kept that is not; or keep it for another commit.
+#[test]
+fn an_answer_to_a_merge_that_main_does_not_show_is_not_kept() {
+    let versions = Versions::open("");
+    let program = versions.checkout._folder.path().join("program");
+    program.run(&["checkout", "-q", "-b", "a-key"]);
+    let head = versions.noted();
+    program.run(&["checkout", "-q", "main"]);
+    let request = Versions::merge_of(&head);
+
+    let told = versions.asks_at_merge(Some("named it"), |notes| {
+        let asked = notes.lets(&request).expect("an answer").expect("a note");
+        notes.keeps(&request, &asked)
+    });
+
+    assert!(
+        told.starts_with("the answer is not kept") && told.contains("asks for it"),
+        "{told}"
+    );
 }
 
 /// The session of who answers may start no sandbox. Breaks: try the version in the call that answers; tell the daemon

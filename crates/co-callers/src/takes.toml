@@ -1,0 +1,55 @@
+# The functions of other packages that take one of the repository's and run it later, each as `<crate>::<function>`, and
+# what such a one is then. An `[[entry]]` with `takes` in a project's `callers.toml` holds in place of these for each function
+# that it names. A route is called by the path that a `route` around the call gives, else by the first text given.
+
+[[entry]]
+kind = "route"
+takes = [
+    "axum::any",
+    "axum::connect",
+    "axum::delete",
+    "axum::fallback",
+    "axum::from_fn",
+    "axum::from_fn_with_state",
+    "axum::get",
+    "axum::head",
+    "axum::on",
+    "axum::options",
+    "axum::patch",
+    "axum::post",
+    "axum::put",
+    "axum::trace",
+]
+
+[[entry]]
+kind = "route"
+takes = ["actix-web::default_service", "actix-web::to"]
+
+# The parts of jsonrpsee are packages of their own, and either name may stand in a project.
+[[entry]]
+kind = "route"
+takes = [
+    "jsonrpsee::register_async_method",
+    "jsonrpsee::register_blocking_method",
+    "jsonrpsee::register_method",
+    "jsonrpsee::register_subscription",
+    "jsonrpsee-core::register_async_method",
+    "jsonrpsee-core::register_blocking_method",
+    "jsonrpsee-core::register_method",
+    "jsonrpsee-core::register_subscription",
+    "jsonrpsee-server::register_async_method",
+    "jsonrpsee-server::register_blocking_method",
+    "jsonrpsee-server::register_method",
+    "jsonrpsee-server::register_subscription",
+]
+
+[[entry]]
+kind = "task"
+takes = [
+    "std::spawn",
+    "std::spawn_scoped",
+    "tokio::spawn",
+    "tokio::spawn_blocking",
+    "tokio::spawn_local",
+    "tokio::spawn_on",
+]

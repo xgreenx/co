@@ -84,9 +84,60 @@ impl Shown {
         refs.filter_map(|(name, head)| Some((name.strip_prefix("refs/heads/")?, head)))
     }
 
+    /// The head of each branch and the commit of each tag: who may write to the repository alone makes one.
+    fn written(&self) -> BTreeSet<Sha> {
+        let tags = self.refs.iter().filter_map(|(name, id)| {
+            name.strip_prefix("refs/tags/")?;
+            // A tag with a text of its own is no commit: the name with `^{}` has the one that it stands on.
+            let is_text = self.refs.contains_key(&format!("{name}^{{}}"));
+            (!is_text).then_some(id)
+        });
+        let heads = self.branches().map(|(_, head)| head);
+        heads.chain(tags).cloned().collect()
+    }
+
     /// Each pull request with its head.
     fn requests(&self) -> impl Iterator<Item = (u64, &Sha)> {
-        self.refs.iter().filter_map(|(name, head)| {
+        Heads::numbered(&self.refs)
+    }
+}
+
+/// The commit at which GitHub holds each branch, tag and pull request of a repository, closed ones too.
+#[derive(Clone, Debug)]
+pub struct Heads(BTreeMap<String, Sha>);
+
+impl Heads {
+    /// Those of `repo` at `address`, asked with `runner`: of a private one as this machine's user.
+    pub fn now(
+        address: &str,
+        runner: &dyn CommandRunner,
+        repo: &Repo,
+    ) -> Result<Heads, Stays> {
+        let github = GitHub { address, runner };
+        // No clone is asked: git runs outside each.
+        let git = Git::of(Path::new("/"), runner);
+        github.refs(&git, (repo, true)).map(|(refs, _)| Heads(refs))
+    }
+
+    /// The commits of all of them.
+    pub fn commits(&self) -> BTreeSet<Sha> {
+        self.0.values().cloned().collect()
+    }
+
+    /// That of the default branch; none in an empty repository.
+    pub fn main(&self) -> Option<&Sha> {
+        self.0.get("HEAD")
+    }
+
+    /// The numbers of the pull requests whose head is `commit`.
+    pub fn requests(&self, commit: &Sha) -> Vec<u64> {
+        let requests = Heads::numbered(&self.0).filter(|(_, head)| *head == commit);
+        requests.map(|(number, _)| number).collect()
+    }
+
+    /// Each pull request among `refs`, with its head.
+    fn numbered(refs: &BTreeMap<String, Sha>) -> impl Iterator<Item = (u64, &Sha)> {
+        refs.iter().filter_map(|(name, head)| {
             let number = name.strip_prefix("refs/pull/")?.strip_suffix("/head")?;
             Some((number.parse().ok()?, head))
         })
@@ -142,27 +193,25 @@ impl Look {
         came.unwrap_or_else(|| Err(Stays::Shut("GitHub does not answer".to_owned())))
     }
 
-    /// `commit` and those before it that no branch of the repository holds: who may write there alone makes a branch, and
-    /// anybody a pull request of its commits. A branch whose head `clone` lacks counts for nothing.
+    /// `commit` and those before it that no branch and no tag of the repository holds: who may write there alone makes one,
+    /// and anybody a pull request of its commits. One whose commit `clone` lacks counts for nothing.
     pub fn beyond_branches(
         &self,
         clone: &Path,
         commit: &Sha,
     ) -> Result<BTreeSet<Sha>, Stays> {
         let shown = self.came()?;
-        let heads = shown.branches().map(|(_, head)| head.clone()).collect();
-        Git::of(clone, &SteadyGit::default()).beyond(commit, &heads)
+        Git::of(clone, &SteadyGit::default()).beyond(commit, &shown.written())
     }
 
-    /// The same, once `clone` has the head of each branch: it fetches those that it lacks, and no ref of it changes.
+    /// The same, once `clone` has the commit of each branch and tag: it fetches those that it lacks, and no ref of it changes.
     pub fn beyond_every_branch(
         &self,
         clone: &Path,
         commit: &Sha,
     ) -> Result<BTreeSet<Sha>, Stays> {
         let shown = self.came()?;
-        let heads: BTreeSet<Sha> =
-            shown.branches().map(|(_, head)| head.clone()).collect();
+        let heads = shown.written();
         let git = Git::of(clone, &*self.runner);
         let held = git.here_of(&heads)?;
         let lacks: Vec<&Sha> = heads.difference(&held).collect();
@@ -248,6 +297,27 @@ impl GitHub<'_> {
         git: &Git<'_>,
         (repo, privately): (&Repo, bool),
     ) -> Result<Shown, Stays> {
+        let (refs, private) = self.refs(git, (repo, privately))?;
+        let Some(main) = refs.get("HEAD").cloned() else {
+            return Err(Stays::here("its repository has no default branch"));
+        };
+        if !git.holds(&main)? {
+            self.fetch(git, (repo, private), &[&main])?;
+        }
+        Ok(Shown {
+            main,
+            refs,
+            private,
+        })
+    }
+
+    /// The commit of each ref of `repo`, by its name, and whether no stranger reads it. `privately` is as for
+    /// [`GitHub::shown`].
+    fn refs(
+        &self,
+        git: &Git<'_>,
+        (repo, privately): (&Repo, bool),
+    ) -> Result<(BTreeMap<String, Sha>, bool), Stays> {
         let from = format!("{}/{repo}", self.address);
         let mut asked = self.ask(Path::new("/"), &["ls-remote", &from], NAMES)?;
         let private = HIDDEN.is_in(&asked.said());
@@ -288,17 +358,7 @@ impl GitHub<'_> {
             .filter_map(|line| line.split_once('\t'))
             .filter_map(|(commit, name)| Some((name.to_owned(), commit.parse().ok()?)))
             .collect();
-        let Some(main) = refs.get("HEAD").cloned() else {
-            return Err(Stays::here("its repository has no default branch"));
-        };
-        if !git.holds(&main)? {
-            self.fetch(git, (repo, private), &[&main])?;
-        }
-        Ok(Shown {
-            main,
-            refs,
-            private,
-        })
+        Ok((refs, private))
     }
 
     /// Brings `commits` of `repo` into the clone. It writes no ref and no FETCH_HEAD, so a member's clone looks as before.

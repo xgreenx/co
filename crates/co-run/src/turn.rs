@@ -71,10 +71,7 @@ use crate::{
         CachePort,
         PORT,
     },
-    copies::{
-        Copies,
-        StepsBack as _,
-    },
+    copies::Copies,
     entry::{
         End,
         Entry,
@@ -905,7 +902,7 @@ impl Turn {
                 }
                 let env = Env::current().without_builds().with_programs(folders);
                 let folder = what.clone.join(&what.folder);
-                // What puts it behind is there, so its start says nothing of a program that is not.
+                // What starts it quietly is there, so its start says nothing of a program that is not.
                 if let Some(program) = what.command.first() {
                     let found = match program.contains('/') {
                         true => folder.join(program).exists(),
@@ -920,9 +917,8 @@ impl Turn {
                         );
                     }
                 }
-                let place = self.entry.place.unwrap_or(1);
-                let mut command = Command::stepping_back(&words, place);
-                command.envs(env.0).current_dir(folder);
+                let mut command = Command::new(&words[0]);
+                command.args(&words[1..]).envs(env.0).current_dir(folder);
                 command
             }
         };

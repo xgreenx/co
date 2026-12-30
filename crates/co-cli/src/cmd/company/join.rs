@@ -259,9 +259,9 @@ impl Command for JoinArgs {
             if let Some(push) = under_way.first() {
                 let (id, what) = (push.entry.id, &push.entry.what);
                 return Err(Refusal::new(format!(
-                    "nothing is joined: run {id} of {} still checks a push to the branch of {url}. Run this again once it is \
-                     over, `co run list {id}` shows it",
-                    what.owner
+                    "nothing is joined: run {id} of {owner} still checks a push to the branch of {url}. A message tells \
+                     {owner} its end: run this again then",
+                    owner = what.owner
                 )));
             }
             let brings = brings()?;

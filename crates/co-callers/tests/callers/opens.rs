@@ -1,7 +1,11 @@
 //! The entry points of a program that is compiled: each kind, by what the compiler knows of the code.
 
-use std::collections::BTreeMap;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
+use co_callers::Index;
 use serde::Deserialize;
 
 use crate::compiled::{
@@ -225,7 +229,12 @@ fn main() {
     options();
     tokio::spawn(watch(first()));
     std::thread::spawn(|| methods(&mut jsonrpsee::RpcModule));
+    std::thread::scope(|scope| {
+        drop(std::thread::Builder::new().spawn_scoped(scope, sweeps));
+    });
 }
+
+fn sweeps() {}
 
 #[cfg(test)]
 mod tests {
@@ -257,16 +266,36 @@ struct Entry {
     tested: bool,
 }
 
+/// The entry points of an index.
+pub(crate) trait Entered {
+    /// What each one is and is called, by its function.
+    fn entered(&self) -> Outcome<BTreeMap<String, String>>;
+}
+
+impl Entered for Index {
+    fn entered(&self) -> Outcome<BTreeMap<String, String>> {
+        let made: Entries = serde_json::from_slice(&self.written()?)?;
+        let told = made.items.into_iter().filter_map(|item| {
+            let (kind, name) = item.entry?;
+            let tested = if item.tested { ", tested" } else { "" };
+            Some((item.name, format!("{kind} {name}{tested}")))
+        });
+        Ok(told.collect())
+    }
+}
+
+/// The manifest of the library `name`.
+fn library(name: &str, more: &str) -> String {
+    format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{more}"
+    )
+}
+
 /// Breaks, each in turn: name a route by its function; take the function that a handler's layer calls for the handler; read
 /// a path as the code writes it where a constant holds it, one of a generic type too; pass over a closure; leave out one of the kinds; take a function
 /// of another language that the code names for one that it opens; or take one that a test hands to a server.
 #[test]
 fn what_starts_a_function_is_known_by_the_compiler() -> Outcome {
-    let library = |name: &str, more: &str| {
-        format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{more}"
-        )
-    };
     let program = Program::of(&[
         ("Cargo.toml", PACKAGES),
         ("post/Cargo.toml", POST),
@@ -285,16 +314,7 @@ fn what_starts_a_function_is_known_by_the_compiler() -> Outcome {
         ),
         ("stand_in/src/lib.rs", STAND_IN),
     ])?;
-    let made: Entries = serde_json::from_slice(&program.indexed()?.written()?)?;
-    let entries: BTreeMap<String, String> = made
-        .items
-        .into_iter()
-        .filter_map(|item| {
-            let (kind, name) = item.entry?;
-            let tested = if item.tested { ", tested" } else { "" };
-            Some((item.name, format!("{kind} {name}{tested}")))
-        })
-        .collect();
+    let entries = program.indexed()?.entered()?;
     let known = [
         ("Held::opens", "export Held::opens"),
         ("Node::balance", "route EthServer::balance"),
@@ -313,9 +333,68 @@ fn what_starts_a_function_is_known_by_the_compiler() -> Outcome {
         ("placed", "route GET /shelf"),
         ("rest", "route /rest"),
         ("status", "route GET /status"),
+        ("sweeps", "task sweeps"),
         ("watch", "task watch"),
     ];
     let known = known.map(|(name, entry)| (name.to_owned(), entry.to_owned()));
     assert_eq!(entries, BTreeMap::from(known));
+    Ok(())
+}
+
+const BELL: &str = "pub struct Bell;
+
+impl Bell {
+    pub fn rings<F>(&self, _: &str, _: F) {}
+}
+";
+
+/// Breaks: ask who calls a function that is handed to a package which no table names; pass over the project's row for it, or
+/// over the first text as its name; or have a row for one function of a package take the place of the others.
+#[test]
+fn a_project_names_who_takes_its_functions() -> Outcome {
+    let main = |more: &str, rest: &str| {
+        format!(
+            "use axum::routing::{{get, post}};\n\nfn main() {{\n    get(answers);\n    post(sends);\n{more}}}\n\n\
+             fn answers() {{}}\n\nfn sends() {{}}\n{rest}"
+        )
+    };
+    let uses = "[dependencies]\naxum = { path = \"axum\" }\nbell-kit = { path = \"bell\" }\n\n\
+                [workspace]\nexclude = [\"axum\", \"bell\"]\n";
+    let program = Program::of(&[
+        ("Cargo.toml", &library("post", uses)),
+        ("src/main.rs", &main("", "")),
+        ("axum/Cargo.toml", &library("axum", "")),
+        ("axum/src/lib.rs", AXUM),
+        ("bell/Cargo.toml", &library("bell-kit", "")),
+        ("bell/src/lib.rs", BELL),
+    ])?;
+    let before = program.indexed()?;
+    let rings = "    bell_kit::Bell.rings(\"door\", opens);\n";
+    program.write("src/main.rs", &main(rings, "\nfn opens() {}\n"))?;
+    let after = program.indexed()?;
+    let finds = after.brings(&before, &BTreeSet::from(["src/main.rs"]));
+    let finds = finds.ok_or("our clippy made both")?.into_iter();
+    let uncalled = finds.filter(|find| find.lint == "no-caller");
+    assert_eq!(uncalled.map(|find| find.says).collect::<Vec<_>>(), [""; 0]);
+    let told = |entries: BTreeMap<String, String>| {
+        ["answers", "opens", "sends"].map(|name| entries.get(name).cloned())
+    };
+    let some = |entry: &str| Some(entry.to_owned());
+    assert_eq!(
+        told(after.entered()?),
+        [some("route answers"), None, some("route sends")]
+    );
+
+    let rows = "[[entry]]\nkind = \"route\"\ntakes = [\"bell-kit::rings\"]\n\n\
+                [[entry]]\nkind = \"task\"\ntakes = [\"axum::get\"]\n";
+    program.write("callers.toml", rows)?;
+    assert_eq!(
+        told(program.indexed()?.entered()?),
+        [
+            some("task answers"),
+            some("route door"),
+            some("route sends")
+        ]
+    );
     Ok(())
 }

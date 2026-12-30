@@ -98,6 +98,8 @@ pub enum BodyFile {
     Stdin,
     /// A file.
     Path(PathBuf),
+    /// This text, which a command of `co` wrote.
+    Text(String),
 }
 
 impl FromStr for BodyFile {
@@ -116,6 +118,7 @@ impl fmt::Display for BodyFile {
         match self {
             BodyFile::Stdin => f.write_str("-"),
             BodyFile::Path(path) => write!(f, "{}", path.display()),
+            BodyFile::Text(_) => f.write_str("the form"),
         }
     }
 }
@@ -134,6 +137,7 @@ impl BodyFile {
                 io::stdin().read_to_string(&mut text).map(|_| text)
             }
             BodyFile::Path(path) => fs::read_to_string(path),
+            BodyFile::Text(text) => Ok(text.clone()),
         };
         read.map_err(|e| Refusal::new(format!("cannot read --body-file {self}: {e}")))
     }

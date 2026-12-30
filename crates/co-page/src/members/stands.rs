@@ -24,6 +24,7 @@ use co_messages::traffic::{
 };
 use co_shown::Line;
 use co_store::{
+    Movers,
     OwnerCell,
     Plan,
     raised::{
@@ -50,6 +51,7 @@ use crate::{
         Reader,
     },
     runs::TestRuns,
+    tasks::Next,
 };
 
 /// Why a member stands still.
@@ -167,6 +169,16 @@ pub(crate) struct Reasons {
     others: HashMap<MemberName, Oldest>,
 }
 
+/// What is told of the open tasks beside their logs.
+pub(crate) struct Told<'t> {
+    /// Their questions.
+    pub(crate) questions: &'t TaskQuestions,
+    /// Which checks go on or wait.
+    pub(crate) tests: &'t TestRuns,
+    /// Whose move each open request waits for.
+    pub(crate) movers: &'t dyn Movers,
+}
+
 impl Reasons {
     /// Why the member `name`, which does not work now and could, does not; none for one that is free.
     pub(crate) fn of(&self, name: &MemberName) -> Option<Stands> {
@@ -232,15 +244,13 @@ impl Reasons {
         self.busy.extend(taken);
     }
 
-    /// Counts the open requests of `task`, whose checks stand as `tests` has them, and its open blockers and
-    /// `questions`.
-    pub(crate) fn task(
-        &mut self,
-        task: &Task,
-        questions: &TaskQuestions,
-        tests: &TestRuns,
-        reader: &Reader,
-    ) {
+    /// Counts the open requests of `task` and its open blockers and questions, as `told` has them.
+    pub(crate) fn task(&mut self, task: &Task, told: &Told<'_>, reader: &Reader) {
+        let Told {
+            questions,
+            tests,
+            movers,
+        } = *told;
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         for (pr, by) in task.unsettled_pr_links() {
@@ -263,12 +273,14 @@ impl Reasons {
             }
             let Ok(turn) = turns.turn(pr);
             let Some(turn) = turn else { continue };
-            let wait = match turn.who {
-                Who::Reviewers => {
+            let judged = movers.current(pr);
+            let wait = match Next::of(judged.as_ref(), &turn.who) {
+                Some(Next::Reviewers) => {
                     // Where nobody is there to review, the turn names the author.
                     let whom = turn
                         .notify
                         .iter()
+                        .filter(|_| matches!(turn.who, Who::Reviewers))
                         .filter_map(|session| reader.member(session));
                     shown(
                         WaitsFor::Review,
@@ -276,8 +288,8 @@ impl Reasons {
                         whom.filter(|whom| *whom != name).collect(),
                     )
                 }
-                Who::Merge => shown(WaitsFor::Merge, turn.since, Vec::new()),
-                Who::Author | Who::Settled(_) => continue,
+                Some(Next::Merge) => shown(WaitsFor::Merge, turn.since, Vec::new()),
+                Some(Next::Author) | None => continue,
             };
             self.others.entry(name).or_default().take(wait);
         }

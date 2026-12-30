@@ -8,25 +8,36 @@ use co_core::{
     Refusal,
     daemon::ask,
 };
+use co_github::Source;
 use co_messages::queue::QueueCheck;
 use co_watch::calls::{
     LeaveRoute,
     TakeRoute,
+    Taken,
 };
 
+use super::{
+    diff::DiffArgs,
+    form::Forms,
+};
 use crate::{
     Checked,
     Command,
     Context,
-    cmd::msg::{
-        ANSWER,
-        Print,
+    cmd::{
+        doers::FetchesAs as _,
+        msg::{
+            ANSWER,
+            Print,
+        },
     },
 };
 
 /// Take a review: the seat of this change that is open to your role, or without a link the one that has waited longest. It
-/// prints what the ask says that you get for it, and your verdict ends that ask. A second time, for a review of yours that
-/// takes longer, it keeps the seat for as long again.
+/// prints what the ask says that you get for it, and your verdict ends that ask. It writes the change
+/// of a pull request to files that one read each takes whole, and the form of its review
+/// to a file, which `co verdict <link>` hands in. A second time, for a review of yours that takes longer, it keeps
+/// the seat for as long again, and writes the form anew with all that you filled in and that is still asked.
 #[derive(Debug, Args)]
 pub struct SeatArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>, or the number of a change, `C-0001`
@@ -42,10 +53,55 @@ impl Command for SeatArgs {
     fn run(
         self,
         ctx: &mut Context<'_>,
-        _checked: Checked<Self>,
+        checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let ask = ask::<TakeRoute>(ctx.company.daemon()?, &self.url, ANSWER)?;
-        ctx.out.print(format_args!("{ask}\n"))?;
+        let place = &ctx.company;
+        let Taken { change, said } =
+            ask::<TakeRoute>(place.daemon()?, &self.url, ANSWER)?;
+        ctx.out.print(format_args!("{said}\n"))?;
+        if let ChangeName::PullRequest(pr) = &change {
+            let github = place.github()?.with_reserve();
+            let source = Source::github(place.build().fetches_as());
+            let forms = Forms::of(place, place.store(&checked)?, None);
+            // The seat is taken: without a text or a form its review is given all the same.
+            let text = forms.as_ref().map_err(Refusal::clone);
+            let text =
+                text.and_then(|forms| DiffArgs::to_read(place, pr, forms.text(pr)));
+            match text {
+                Ok(parts) => {
+                    ctx.out.print(format_args!(
+                        "The change to review, whole, with its callers and tests. Read the first part: it says what stands \
+                         in each, and only the last ones may be left out. Of a deleted file only the name is here: `co pr diff \
+                         {pr}` has its lines, and else no more.\n"
+                    ))?;
+                    for part in parts {
+                        ctx.out.print(format_args!("- {}\n", part.display()))?;
+                    }
+                }
+                Err(why) => ctx.out.print(format_args!(
+                    "The change is not written to files: {why}\n`co pr diff {pr}` prints it.\n"
+                ))?,
+            }
+            match forms.and_then(|forms| forms.written(pr, (&github, &source))) {
+                Ok(form) => {
+                    ctx.out.print(format_args!(
+                        "Your review's form: {}\nFill it in, then `co verdict {pr}` hands it in.\n{}",
+                        form.path.display(),
+                        form.look_again()
+                    ))?;
+                    let lacks = &form.lacks;
+                    if !lacks.is_empty() {
+                        ctx.out.print(format_args!(
+                            "It may lack a trace of the change: `co pr take {pr}` writes it anew and keeps what you filled \
+                             in.\n{lacks}"
+                        ))?;
+                    }
+                }
+                Err(why) => ctx.out.print(format_args!(
+                    "Its form is not written: {why}\n`co pr take {pr}` tries again.\n"
+                ))?,
+            }
+        }
         Ok(ExitCode::SUCCESS)
     }
 }

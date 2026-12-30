@@ -7,6 +7,10 @@ use co_fixtures::{
     github::TRUNK,
     staff::hired,
 };
+use co_github::{
+    Compare,
+    FileDiff,
+};
 
 use super::*;
 use crate::{
@@ -432,52 +436,79 @@ card = "cards/developer.md:5"
     assert!(!desk.thread().exists(), "no verdict is recorded");
 }
 
-/// Breaks: record a review of a draft; refuse its author's; lose the words; print none once it is ready; or print them
-/// again after the verdict.
+/// Breaks: record a review of a draft; refuse its author's; lose the words, or those before them; hand them in as if no word
+/// stood outside the fields; or keep the form after the verdict.
 #[test]
-fn a_review_of_a_draft_is_not_recorded_and_its_words_wait() {
+fn a_review_of_a_draft_is_not_recorded_and_lies_in_its_form() {
     let mut desk = Desk::new();
+    desk.case.hire("peer", "developer");
     desk.github.drafts.insert(URL.to_owned());
     let refused = desk
         .verdict("peer", &[URL])
         .expect_err("a draft")
         .to_string();
     assert!(
-        refused.contains("is a draft") && !refused.contains("kept"),
+        refused.contains("is a draft") && !refused.contains("form"),
         "{refused}"
     );
     desk.judge("developer", &["approve"]);
     let recorded = fs::read(desk.thread()).expect("the author's own verdict");
-    let early = desk.verdict(
-        "peer",
-        &[
-            URL,
-            "changes",
-            "--sha",
-            HEAD,
-            "--note",
-            "a race in the menu",
-        ],
-    );
-    let early = early.expect_err("a draft").to_string();
+    let says = |note: &str| {
+        let line = [URL, "changes", "--sha", HEAD, "--note", note];
+        desk.verdict("peer", &line)
+            .expect_err("a draft")
+            .to_string()
+    };
+    let work = Home::at(desk.case.home.path()).work().join("peer");
+    let form = ReviewForm::path(&work, &pull(URL), None);
+    let early = says("a race in the menu");
     assert!(
-        early.contains("is a draft") && early.contains("Your words are kept"),
+        early.contains("is a draft") && early.contains(&form.display().to_string()),
         "{early}"
+    );
+    let twice = says("another word");
+    assert!(
+        twice.contains("are not kept: your review lies in"),
+        "{twice}"
     );
     let after = fs::read(desk.thread()).expect("the thread");
     assert_eq!(after, recorded, "no verdict is recorded");
+    let text = fs::read_to_string(&form).expect("the form");
+    for part in ["a race in the menu", r#""decision": "changes""#, HEAD] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
 
     desk.github.drafts.clear();
-    let offered = desk.verdict("peer", &[URL]).expect("the words");
-    for part in ["a race in the menu", "changes", HEAD] {
-        assert!(offered.contains(part), "{part}: {offered}");
-    }
+    let mut out = Vec::new();
+    let handed = desk.verdict_by(&mut out, "peer", &["verdict", URL]);
+    let gaps = handed.expect_err("its words are in no field").to_string();
+    assert!(gaps.contains("the findings.words: "), "{gaps}");
     desk.judge("peer", &["approve"]);
-    let none = desk
-        .verdict("peer", &[URL])
-        .expect_err("nothing is kept")
-        .to_string();
-    assert!(none.starts_with("name the decision"), "{none}");
+    assert!(!form.exists(), "a verdict stands in its place");
+}
+
+/// Breaks: hand a form in while its request is a draft; take it away then; or leave out that its reviewer waits for the
+/// request.
+#[test]
+fn a_form_handed_in_on_a_draft_stays_and_waits() {
+    let mut desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let form = desk.form("auditor").expect("a form");
+    let waits = || ReviewForm::read(&form).expect("the form").draft;
+    assert!(!waits(), "the request is ready");
+    desk.github.drafts.insert(URL.to_owned());
+    let mut out = Vec::new();
+    let handed = desk.verdict_by(&mut out, "auditor", &["verdict", URL]);
+    let refused = handed.expect_err("a draft").to_string();
+    assert!(
+        refused.contains("is a draft")
+            && refused.contains("Your review stays in its form"),
+        "{refused}"
+    );
+    assert!(waits() && !desk.thread().exists());
+    desk.github.drafts.clear();
+    desk.form("auditor").expect("the form once more");
+    assert!(!waits(), "a take of the ready request");
 }
 
 /// A route agreement names no PR, so it prints no thread and sends nothing. Break: print a thread for any subject,
@@ -804,4 +835,118 @@ fn who_judges_a_merge_by_the_owners_word_is_told_the_decision()
     let peer = peer.unwrap_or_else(|refused| refused.to_string());
     assert!(!peer.contains("covers:"), "{peer}");
     Ok(())
+}
+
+/// Breaks: record a verdict of a form that lacks something; name its gaps one by one; keep the form once its verdict is
+/// recorded, and it is handed in twice; or leave out the check that the merge asks of the role.
+#[test]
+fn a_review_is_handed_in_by_its_form_alone() {
+    let desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let hand_in = || {
+        let mut out = Vec::new();
+        let handed = desk.verdict_by(&mut out, "auditor", &["verdict", URL]);
+        handed.map(|()| String::from_utf8(out).expect("text"))
+    };
+    let absent = hand_in().expect_err("no form").to_string();
+    assert!(absent.starts_with("no form at "), "{absent}");
+
+    let form = desk.form("auditor").expect("a form");
+    let refused = hand_in().expect_err("a blank form").to_string();
+    for gap in [
+        "the findings.decision: ",
+        "the findings.read: ",
+        "the findings.checks[0].passed: is empty",
+    ] {
+        assert!(refused.contains(gap), "{gap}: {refused}");
+    }
+    let mut text = fs::read_to_string(&form).expect("the form");
+    for (blank, said) in [
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""read": """#, r#""read": "whole""#),
+        (r#""passed":null"#, r#""passed":true"#),
+        (
+            r#""components": []"#,
+            r#""components": [
+      {"name": "the gate", "held": true, "why": "w", "shown": ["build/approvals.toml:1"]}
+    ]"#,
+        ),
+    ] {
+        assert_eq!(text.matches(blank).count(), 1, "{blank} in {text}");
+        text = text.replace(blank, said);
+    }
+    fs::write(&form, &text).expect("the filled form");
+    assert_eq!(desk.form("auditor").expect("the same form"), form);
+    assert_eq!(
+        fs::read_to_string(&form).expect("the form"),
+        text,
+        "a form taken again keeps what is filled in"
+    );
+    let handed = hand_in().unwrap_or_else(|e| panic!("{e}\n{text}"));
+    assert!(
+        handed.contains(&format!(
+            "recorded: security-auditor (auditor) approve on {URL} at {HEAD}, checks not-critical"
+        )),
+        "{handed}"
+    );
+    assert!(!form.exists());
+    hand_in().expect_err("a form is handed in once");
+}
+
+/// Breaks: record the verdict of a form at the head that its reviewer never read; empty what still stands there; or leave out
+/// which findings the push may have changed.
+#[test]
+fn a_form_of_an_earlier_head_is_brought_to_the_new_one_and_records_nothing() {
+    const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let form = desk.form("auditor").expect("a form");
+    let text = fs::read_to_string(&form).expect("the form");
+    let text = text
+        .replace(r#""decision": """#, r#""decision": "approve""#)
+        .replace(r#""read": """#, r#""read": "whole""#)
+        .replace(r#""passed":null"#, r#""passed":true"#)
+        .replace(
+            r#""findings": []"#,
+            r#""findings": [{"where": "src/gate.rs:3"}, {"where": "src/door.rs:1"}]"#,
+        )
+        .replace(
+            r#""components": []"#,
+            r#""components": [{"name": "the gate", "held": true, "why": "w", "shown": ["build/approvals.toml:1"]}]"#,
+        );
+    fs::write(&form, text).expect("the filled form");
+    desk.github.add(URL, NEXT, &["build/approvals.toml"]);
+    let elsewhere = Compare {
+        files: vec![FileDiff {
+            filename: "src/door.rs".to_owned(),
+            status: "modified".to_owned(),
+            previous_filename: None,
+            blob: None,
+            patch: None,
+            changes: 1,
+        }],
+        merge_base: HEAD.to_owned(),
+    };
+    let pair = (HEAD.to_owned(), NEXT.to_owned());
+    desk.github.compares.insert(pair, elsewhere);
+
+    let mut out = Vec::new();
+    let refused = desk.verdict_by(&mut out, "auditor", &["verdict", URL]);
+    let refused = refused.expect_err("the head moved").to_string();
+    for said in [
+        &format!("{URL} went on from {HEAD} to {NEXT}"),
+        "the findings.decision: ",
+        "the findings.checks[0].passed: is empty",
+        "look again at finding 2, whose file changed: src/door.rs:1\n",
+    ] {
+        assert!(refused.contains(said), "{said}: {refused}");
+    }
+    assert!(!refused.contains("finding 1,"), "{refused}");
+    let brought = fs::read_to_string(&form).expect("the form");
+    assert!(
+        brought.contains(NEXT) && !brought.contains(HEAD),
+        "{brought}"
+    );
+    assert!(brought.contains("build/approvals.toml:1"), "{brought}");
+    assert!(!desk.thread().exists(), "nothing is recorded");
 }

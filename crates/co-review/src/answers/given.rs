@@ -38,6 +38,7 @@
 
 use std::{
     fmt,
+    slice,
     str::FromStr,
 };
 
@@ -53,6 +54,8 @@ use co_github::GitHub;
 use serde::{
     Deserialize,
     Deserializer,
+    Serialize,
+    de::IgnoredAny,
 };
 use thiserror::Error;
 
@@ -102,7 +105,13 @@ impl Entry {
         from: D,
     ) -> Result<Vec<Given>, D::Error> {
         let entries = Vec::<Entry>::deserialize(from)?;
-        Ok(entries.into_iter().flat_map(|Entry(given)| given).collect())
+        Ok(entries.into_iter().flat_map(Entry::given).collect())
+    }
+
+    /// What it says, place by place.
+    pub(crate) fn given(self) -> Vec<Given> {
+        let Entry(given) = self;
+        given
     }
 }
 
@@ -208,6 +217,12 @@ pub struct Own {
 #[serde(deny_unknown_fields)]
 struct OwnFields {
     question: QuestionName,
+    /// The question's words, for who reads the file.
+    #[serde(default, rename = "asks")]
+    _asks: IgnoredAny,
+    /// The decision that alone waits for the answer.
+    #[serde(default, rename = "only")]
+    _only: IgnoredAny,
     shown: Option<Line>,
     cannot: Option<Line>,
     finding: Option<usize>,
@@ -231,6 +246,8 @@ impl TryFrom<OwnFields> for Own {
 #[serde(try_from = "TraceFields")]
 pub struct GivenTrace {
     pub(crate) traces: Vec<usize>,
+    /// The words of the trace, where the entry holds them.
+    pub(crate) asks: Option<String>,
     pub(crate) grounds: GivenGrounds,
     /// The number of the review's finding it led to.
     pub(crate) finding: Option<usize>,
@@ -241,6 +258,7 @@ pub struct GivenTrace {
 #[serde(deny_unknown_fields)]
 struct TraceFields {
     trace: Places,
+    asks: Option<String>,
     shown: Option<Line>,
     cannot: Option<Line>,
     finding: Option<usize>,
@@ -253,6 +271,7 @@ impl TryFrom<TraceFields> for GivenTrace {
         let grounds = GivenGrounds::either(fields.shown, fields.cannot);
         Ok(GivenTrace {
             traces: fields.trace.all()?,
+            asks: fields.asks,
             grounds: grounds
                 .ok_or("an answer about a trace holds one of shown and cannot")??,
             finding: fields.finding,
@@ -265,6 +284,8 @@ impl TryFrom<TraceFields> for GivenTrace {
 #[serde(try_from = "BondFields")]
 pub struct GivenBond {
     pub(crate) bonds: Vec<usize>,
+    /// The words of the other side, where the entry holds them.
+    pub(crate) asks: Option<String>,
     pub(crate) compared: Line,
     /// The number of the review's finding it led to.
     pub(crate) finding: Option<usize>,
@@ -275,6 +296,7 @@ pub struct GivenBond {
 #[serde(deny_unknown_fields)]
 struct BondFields {
     bond: Places,
+    asks: Option<String>,
     compared: Line,
     finding: Option<usize>,
 }
@@ -285,6 +307,7 @@ impl TryFrom<BondFields> for GivenBond {
     fn try_from(fields: BondFields) -> Result<GivenBond, String> {
         Ok(GivenBond {
             bonds: fields.bond.all()?,
+            asks: fields.asks,
             compared: fields.compared,
             finding: fields.finding,
         })
@@ -311,6 +334,9 @@ impl GivenGrounds {
 struct Fields {
     set: SetName,
     place: Places,
+    /// The place, the question and its answer, for who reads the file.
+    #[serde(default, rename = "asks")]
+    _asks: IgnoredAny,
     question: QuestionName,
     shown: Option<Line>,
     cannot: Option<Line>,
@@ -324,14 +350,22 @@ struct Fields {
 }
 
 /// The places of an entry, by their numbers.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged)]
-enum Places {
+pub(crate) enum Places {
     One(usize),
     Several(Vec<usize>),
 }
 
 impl Places {
+    /// Their numbers, as they are written.
+    pub(crate) fn each(&self) -> &[usize] {
+        match self {
+            Places::One(place) => slice::from_ref(place),
+            Places::Several(places) => places,
+        }
+    }
+
     /// Their numbers, one at least.
     fn all(self) -> Result<Vec<usize>, String> {
         match self {

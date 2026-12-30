@@ -4,8 +4,6 @@
 use std::{
     error::Error,
     fs,
-    sync::Mutex,
-    time::Duration,
 };
 
 use co_callers::{
@@ -14,21 +12,13 @@ use co_callers::{
 };
 use co_cli::cmd::{
     daemon::compiler::Carried,
-    update::{
-        here::Here,
-        stepsback::StepsBack,
-    },
+    update::here::Here,
 };
 use co_core::{
-    Command,
-    CommandRunner,
-    Done,
-    RunError,
     Sha,
     System,
 };
 use co_fixtures::github::Repo as _;
-use co_sys::Behind;
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -83,7 +73,7 @@ impl Main {
                 ..Carried::OURS
             },
             serves,
-            runner: StepsBack::of(&runner),
+            runner: &runner,
         };
         let refused = here.build(commit).map(drop);
         assert!(
@@ -135,54 +125,5 @@ fn a_version_takes_the_clippy_that_serves_only_where_its_code_is_the_same() -> O
             "{file}"
         );
     }
-    Ok(())
-}
-
-/// The system, which notes the words of each program it starts.
-#[derive(Default)]
-struct Noted(Mutex<Vec<Vec<String>>>);
-
-impl CommandRunner for Noted {
-    fn run(&self, command: &Command) -> Result<Done, RunError> {
-        let mut noted = self.0.lock().expect("whole");
-        noted.push(command.argv().to_vec());
-        System::default().run(command)
-    }
-}
-
-/// Break: start a program of the build beside those that somebody waits for.
-#[test]
-fn a_version_builds_behind_what_somebody_waits_for() -> Outcome {
-    let main = Main::new()?;
-    let commit = main.commit("crates/co-cli/src/main.rs", "fn main() {}\n")?;
-    let folder = tempfile::tempdir()?;
-    let noted = Noted::default();
-    let here = Here {
-        history: main.history.path(),
-        folder: folder.path(),
-        compiler: SERVES,
-        toolchain: folder.path(),
-        carried: Carried::OURS,
-        serves: None,
-        runner: StepsBack::of(&noted),
-    };
-    here.build(&commit).map(drop).expect_err("another compiler");
-    let noted = noted.0.into_inner()?;
-    let behind = |words: &Vec<String>| {
-        let starts = Behind::Awaited.words().iter();
-        words.iter().zip(starts).all(|(word, start)| word == start)
-    };
-    assert!(!noted.is_empty() && noted.iter().all(behind), "{noted:?}");
-    Ok(())
-}
-
-/// Break: name what puts a program behind the others where the program itself fails.
-#[test]
-fn a_program_that_steps_back_fails_by_its_own_name() -> Outcome {
-    let fails = ["sh", "-c", "exit 3"].map(str::to_owned);
-    let runner = System::default();
-    let done =
-        StepsBack::of(&runner).run(&Command::new(fails, Duration::from_secs(60)))?;
-    assert_eq!((done.program.as_str(), done.succeeded()), ("sh", false));
     Ok(())
 }
