@@ -84,7 +84,7 @@ impl<'t> Recalls<'_, 't> {
         let approves = |seat: &Seat<'t>| match self.tally.stepped.get(seat) {
             Some((_, step)) => !step.others.contains(file),
             None => {
-                let whole = self.tally.whole.get(seat);
+                let whole = self.tally.whole.of(seat);
                 whole.is_some_and(|verdict| verdict.decision == Decision::Approve)
             }
         };
@@ -118,7 +118,7 @@ impl<'t> Recalls<'_, 't> {
             let recall = match verdict.decision {
                 Decision::Changes => Some(Recall::Asked),
                 // GitHub does not show what changed since, or the task counts it no more.
-                Decision::Approve if !self.tally.whole.contains_key(&(voice, role)) => {
+                Decision::Approve if self.tally.whole.of(&(voice, role)).is_none() => {
                     return None
                 }
                 Decision::Approve => None,
@@ -131,11 +131,11 @@ impl<'t> Recalls<'_, 't> {
             })
         });
         // The author's list would name a file that no reviewer reads.
-        let approves = self.tally.whole.iter().filter(|(seat, verdict)| {
-            verdict.decision == Decision::Approve && last.contains_key(*seat)
-        });
+        let reviews = self.tally.whole.reviews();
+        let approves =
+            reviews.filter(|(_, verdict)| verdict.decision == Decision::Approve);
         let given: Vec<&Verdict> = approves
-            .map(|(_, verdict)| *verdict)
+            .map(|(_, verdict)| verdict)
             .chain(self.tally.stepped.values().map(|(verdict, _)| *verdict))
             .collect();
         let given: Vec<BackFiles<'_>> = given

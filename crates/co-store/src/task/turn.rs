@@ -1177,7 +1177,8 @@ impl Task {
             .collect();
         let mut carry = NoCarry;
         let Ok(ballots) = self.turns(&mut carry).ballots(&Subject::Route, None, None);
-        Cast(ballots.into_values().collect()).unmet(&agree, &[])
+        let votes = ballots.reviews().map(|(_, verdict)| verdict);
+        Cast(votes.collect()).unmet(&agree, &[])
     }
 
     /// Reads the task's PRs with the carries that decide which earlier verdicts count at a commit.
@@ -1203,8 +1204,41 @@ pub struct Turns<'t, 'c, C: Carries + ?Sized> {
 /// What a tally is of: a subject at a commit, with its thread up to an entry.
 type Asked = (Subject, Option<Sha>, Option<usize>);
 
-/// The verdicts that count, each by its member and position.
-type Ballots<'t> = IndexMap<(Voice<'t>, &'t str), &'t Verdict>;
+/// A verdict that counts, by its member and position.
+type Ballot<'t> = ((Voice<'t>, &'t str), &'t Verdict);
+
+/// The verdicts that count on a subject at a commit, the last one given last. The author's word on its own change is no
+/// review, so whoever reads them names whose it takes.
+#[derive(Clone, Debug, Default)]
+pub struct Ballots<'t> {
+    cast: IndexMap<(Voice<'t>, &'t str), &'t Verdict>,
+    /// Whose word on the subject is its author's.
+    author: Option<&'t str>,
+}
+
+impl<'t> Ballots<'t> {
+    /// The reviews alone.
+    pub fn reviews(&self) -> impl DoubleEndedIterator<Item = Ballot<'t>> {
+        self.everyones()
+            .filter(|((voice, _), _)| !voice.is_authors(self.author))
+    }
+
+    /// The author's word alone.
+    pub fn authors(&self) -> impl DoubleEndedIterator<Item = Ballot<'t>> {
+        self.everyones()
+            .filter(|((voice, _), _)| voice.is_authors(self.author))
+    }
+
+    /// The reviews and the author's word.
+    pub fn everyones(&self) -> impl DoubleEndedIterator<Item = Ballot<'t>> {
+        self.cast.iter().map(|(seat, verdict)| (*seat, *verdict))
+    }
+
+    /// The verdict of one voice in one position.
+    pub fn of(&self, seat: &(Voice<'_>, &str)) -> Option<&'t Verdict> {
+        self.cast.get(seat).copied()
+    }
+}
 
 /// What a request's verdicts come to at a commit.
 #[derive(Default)]
@@ -1254,8 +1288,10 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             .map(|look| ((look.voice, look.verdict.role.as_str()), look.verdict))
             .collect();
         // Given before those at the head.
-        let whole = tally.whole.iter().map(|(seat, verdict)| (*seat, *verdict));
-        Ok(stand.into_iter().chain(whole).collect())
+        Ok(Ballots {
+            cast: stand.into_iter().chain(tally.whole.everyones()).collect(),
+            author: tally.whole.author,
+        })
     }
 
     /// The verdicts that count by what was read, and the approves of members whose last verdict was given at another
@@ -1390,8 +1426,12 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 }
             }
         }
+        let change = subject.change();
         Ok(Tally {
-            whole: latest,
+            whole: Ballots {
+                cast: latest,
+                author: change.and_then(|change| task.self_reviewer(&change)),
+            },
             stepped,
         })
     }
@@ -1470,14 +1510,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         pr: &impl NamesChange,
         sha: Option<&Sha>,
     ) -> Result<IndexMap<&'t str, &'t Verdict>, C::Error> {
-        let author = self.task.self_reviewer(pr);
-        let mut reviews = IndexMap::new();
-        for ((voice, role), verdict) in self.ballots(&pr.subject(), sha, None)? {
-            if !voice.is_authors(author) {
-                reviews.insert(role, verdict);
-            }
-        }
-        Ok(reviews)
+        let ballots = self.ballots(&pr.subject(), sha, None)?;
+        let reviews = ballots.reviews();
+        Ok(reviews
+            .map(|((_, role), verdict)| (role, verdict))
+            .collect())
     }
 
     /// Each reviewing member and position whose latest verdict at one commit asks for changes: a member in two
@@ -1489,14 +1526,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         sha: Option<&Sha>,
         until: Option<usize>,
     ) -> Result<Seats<'t>, C::Error> {
-        let author = self.task.self_reviewer(pr);
-        let mut objectors = IndexSet::new();
-        for ((voice, role), verdict) in self.ballots(&pr.subject(), sha, until)? {
-            if !voice.is_authors(author) && verdict.decision == Decision::Changes {
-                objectors.insert((voice, role));
-            }
-        }
-        Ok(objectors)
+        let ballots = self.ballots(&pr.subject(), sha, until)?;
+        let objecting = ballots
+            .reviews()
+            .filter(|(_, verdict)| verdict.decision == Decision::Changes);
+        Ok(objecting.map(|(seat, _)| seat).collect())
     }
 
     /// The objectors at one commit, each a member in a position, whose `changes` the team lead, by its review `lead`
@@ -1538,7 +1572,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             .collect();
         let older: BTreeSet<(Voice<'_>, &str)> = self
             .ballots(&pr.subject(), sha, Some(at))?
-            .into_iter()
+            .reviews()
             .filter(|(_, v)| v.decision == Decision::Changes && v.sha.as_ref() != sha)
             .map(|(seat, _)| seat)
             .collect();
@@ -1704,7 +1738,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         }
     }
 
-    /// The members whose team-lead verdict on a PR counts at `sha`.
+    /// The members whose team-lead review of a PR counts at `sha`.
     fn judged_by(
         &mut self,
         pr: &impl NamesChange,
@@ -1712,9 +1746,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     ) -> Result<Vec<&'t str>, C::Error> {
         let ballots = self.ballots(&pr.subject(), sha, None)?;
         Ok(ballots
-            .into_keys()
-            .filter(|(_, role)| *role == TEAM_LEAD)
-            .map(|(voice, _)| voice.member)
+            .reviews()
+            .filter(|((_, role), _)| *role == TEAM_LEAD)
+            .map(|((voice, _), _)| voice.member)
             .collect())
     }
 
@@ -1756,7 +1790,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         }
         let ballots = self.ballots(&pr.subject(), sha, None)?;
         let answered = |seat: &(Voice<'_>, &str)| {
-            let given = ballots.get(seat);
+            let given = ballots.of(seat);
             given.is_some_and(|given| task.answered_here(pr, given))
         };
         if objectors.iter().all(answered) {
@@ -1843,9 +1877,6 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         pr: &impl NamesChange,
         sha: Option<&Sha>,
     ) -> Result<Option<&'t Verdict>, C::Error> {
-        let Some(author) = self.task.self_reviewer(pr) else {
-            return Ok(None);
-        };
         let ballots = self.ballots(&pr.subject(), sha, None)?;
         // What its author said before it was theirs is a peer's review.
         let thread = self.task.thread(&pr.subject());
@@ -1855,11 +1886,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             .filter_map(Entry::verdict)
             .collect();
         let is_own = |given: &Verdict| own.iter().any(|one| ptr::eq(*one, given));
-        Ok(ballots
-            .into_iter()
-            .rev()
-            .find(|((voice, _), given)| voice.is_authors(Some(author)) && is_own(given))
-            .map(|(_, v)| v))
+        let mut given = ballots.authors().rev().map(|(_, given)| given);
+        Ok(given.find(|given| is_own(given)))
     }
 
     /// Who takes a complete PR on: the team lead that judged its latest commit; the task's managers in a company without
@@ -1899,8 +1927,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let repo = task.repo_of(pr);
         let ballots: Vec<(Voice<'_>, &Verdict)> = self
             .ballots(&pr.subject(), sha, None)?
-            .into_iter()
-            .filter(|((voice, _), _)| !voice.is_authors(author))
+            .reviews()
             .map(|((voice, _), v)| (voice, v))
             .collect();
         let mut seats = Vec::new();

@@ -720,7 +720,7 @@ impl Approved {
             .ballots(&pr.into(), Some(head), None)
             .map_err(MissingError::Carry)?;
         let by: IndexSet<&str> = ballots
-            .iter()
+            .everyones()
             .filter(|((voice, role), verdict)| {
                 verdict.decision == Decision::Approve && counts(*voice, role, verdict)
             })

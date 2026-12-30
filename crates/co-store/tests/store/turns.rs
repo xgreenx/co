@@ -40,6 +40,7 @@ use co_core::{
     Severity,
     Sha,
     StepTaken,
+    TEAM_LEAD,
     Tags,
     Trigger,
     Unassigned,
@@ -77,6 +78,7 @@ use co_store::{
     },
     task::{
         Asks,
+        Ballots,
         Carries,
         NoCarry,
         Seated,
@@ -444,8 +446,8 @@ impl Case {
             None,
         );
         ballots
-            .get(&(Voice::review("local_peer"), "developer"))
-            .map(|v| (*v).clone())
+            .of(&(Voice::review("local_peer"), "developer"))
+            .cloned()
     }
 
     /// A verdict on PR 9 that names no required groups.
@@ -1252,7 +1254,10 @@ fn a_changes_that_another_lifted_counts_nowhere_and_nor_does_what_came_before_it
     let Ok(ballots) =
         task.turns(&mut NoCarry)
             .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
-    let counted: Vec<&str> = ballots.keys().map(|(voice, _)| voice.member).collect();
+    let counted: Vec<&str> = ballots
+        .everyones()
+        .map(|((voice, _), _)| voice.member)
+        .collect();
     assert_eq!(counted, ["local_other"]);
     assert!(task.asking(&pull(URL), &"developer".into()).is_empty());
 }
@@ -1269,8 +1274,8 @@ fn a_changes_at_an_older_commit_takes_back_its_members_approve_at_the_head() {
         task.turns(&mut NoCarry)
             .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(
-        ballots[&peer].decision,
-        Decision::Approve,
+        ballots.of(&peer).map(|given| given.decision),
+        Some(Decision::Approve),
         "the one before the head is stale"
     );
     case.review("peer", OLD, Decision::Changes);
@@ -1278,7 +1283,10 @@ fn a_changes_at_an_older_commit_takes_back_its_members_approve_at_the_head() {
     let mut carry = NoCarry;
     let mut turns = task.turns(&mut carry);
     let Ok(ballots) = turns.ballots(&subject(URL), Some(&commit_id(HEAD)), None);
-    assert_eq!(ballots[&peer].decision, Decision::Changes);
+    assert_eq!(
+        ballots.of(&peer).map(|given| given.decision),
+        Some(Decision::Changes)
+    );
     let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(objectors, IndexSet::from([peer]));
     let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(HEAD)));
@@ -1385,8 +1393,10 @@ fn a_release_verdict_counts_at_its_commit_alone() {
         None,
     );
     assert_eq!(
-        ballots[&(Voice::review("local_manager"), "release-operator")].decision,
-        Decision::Approve
+        ballots
+            .of(&(Voice::review("local_manager"), "release-operator"))
+            .map(|given| given.decision),
+        Some(Decision::Approve)
     );
 }
 
@@ -1562,7 +1572,7 @@ fn a_replaced_author_s_whole_read_starts_its_since_reads() {
         task.turns(&mut NoCarry)
             .ballots(&subject(URL), Some(&commit_id(SECOND)), None);
     let read: Vec<(&str, Option<&str>)> = ballots
-        .iter()
+        .everyones()
         .map(|((voice, _), v)| (voice.member, v.since_base.as_ref().map(Sha::as_str)))
         .collect();
     assert_eq!(read, [("local_peer", Some(FIRST))]);
@@ -1731,8 +1741,10 @@ fn the_old_managers_verdict_still_counts_at_its_head_after_a_handover() {
         task.turns(&mut NoCarry)
             .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(
-        ballots[&(Voice::review("local_manager"), "manager")].decision,
-        Decision::Approve
+        ballots
+            .of(&(Voice::review("local_manager"), "manager"))
+            .map(|given| given.decision),
+        Some(Decision::Approve)
     );
 }
 
@@ -1924,10 +1936,10 @@ fn an_approve_given_on_another_base_does_not_count_and_a_changes_does() {
     case.review("developer", HEAD, Decision::Approve);
     case.review("security-auditor", HEAD, Decision::Changes);
     let task = case.task();
-    let roles = |ballots: IndexMap<(Voice<'_>, &str), &Verdict>| {
+    let roles = |ballots: Ballots<'_>| {
         ballots
-            .into_values()
-            .map(|v| v.role.clone())
+            .everyones()
+            .map(|(_, v)| v.role.clone())
             .collect::<Vec<_>>()
     };
     let mut carry = NoCarry;
@@ -1954,8 +1966,8 @@ fn an_approve_since_a_verdict_on_another_base_does_not_count_until_the_whole_is_
             task.turns(&mut carry)
                 .ballots(&subject(URL), Some(&commit_id(SECOND)), None);
         ballots
-            .into_values()
-            .map(|v| v.decision)
+            .everyones()
+            .map(|(_, v)| v.decision)
             .collect::<Vec<_>>()
     };
     let mut case = Case::since();
@@ -2116,4 +2128,20 @@ fn a_role_s_word_is_read_from_its_reviews_alone() {
     assert!(said.holds("security-auditor", "read"));
     assert!(!said.holds("security-auditor", "tried"));
     assert!(!said.holds("developer", "read"));
+}
+
+/// A lead that wrote the change says its own word on it, which judges nothing.
+#[test]
+fn the_lead_that_wrote_a_change_is_none_that_judged_it() {
+    let mut case = Case::staffed(&[
+        ("developer", "developer", ""),
+        ("security-auditor", "security-auditor", ""),
+    ]);
+    let on = || On::pr(HEAD, &[&[TEAM_LEAD]]);
+    case.verdict_as("developer", TEAM_LEAD, Decision::Approve, on());
+    case.verdict_as("other-lead", TEAM_LEAD, Decision::Approve, on());
+    let task = case.task();
+    let mut carry = NoCarry;
+    let Ok(leads) = task.turns(&mut carry).leads(&pull(URL));
+    assert_eq!(leads, ["local_other-lead"]);
 }

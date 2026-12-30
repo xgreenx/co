@@ -196,6 +196,7 @@ pub use shape::ShapeTold;
 pub use turn::{
     Asking,
     Asks,
+    Ballots,
     Cast,
     Earlier,
     Entry,

@@ -125,8 +125,8 @@ impl Reviewed {
             .ballots(&(&self.pr).into(), Some(head), None)
             .map_err(MissingError::Carry)?;
         if ballots
-            .values()
-            .any(|verdict| verdict.decision != Decision::Approve)
+            .everyones()
+            .any(|(_, verdict)| verdict.decision != Decision::Approve)
         {
             return Ok(Left::Changes);
         }
