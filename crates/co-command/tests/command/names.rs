@@ -854,7 +854,8 @@ fn a_clone_that_fetches_on_demand_is_searched_whole_but_where_others_wrote_it() 
 
 /// A mark is bound to whole lines. Breaks: pass a credential with one sign changed, a new key behind a marked opening, or a new
 /// one beside a marked one on its line; let a mark count in a push, a text, a folder or a commit's message; take the sum
-/// from anything but the file's own lines without their indent; or take a mark that no sum can equal.
+/// from anything but the file's own lines without their indent; or take a mark that no sum can equal, or that says not where
+/// it stands and who read it.
 #[test]
 fn a_marked_key_goes_to_the_company_s_own_machine_alone() -> Outcome {
     let company = Company::new()?;
@@ -871,7 +872,9 @@ fn a_marked_key_goes_to_the_company_s_own_machine_alone() -> Outcome {
         "47f5083f0c40ae143f9b45d5d8d19fe99ead6c23869059479d50e6fbe03d203b",
         "4c558a5bdeb639d8e0f5399d34c950c322bfb9e1d9e92e943d7395214f275381",
     ];
-    let row = |sum: &str| format!("[[made_up]]\nlines = \"{sum}\"\nplace = \"a test\"\n");
+    let unread =
+        |sum: &str| format!("[[made_up]]\nlines = \"{sum}\"\nplace = \"a test\"\n");
+    let row = |sum: &str| format!("{}read_by = \"cleo\"\n", unread(sum));
     company.commit("a.md", "nothing", "co: a start")?;
     let base = company.git(&["rev-parse", "HEAD"])?;
     let stops = |text: &str, message: &str| -> Outcome<[Option<String>; 2]> {
@@ -921,6 +924,20 @@ fn a_marked_key_goes_to_the_company_s_own_machine_alone() -> Outcome {
         company.setting("names.toml", &row(odd))?;
         let refused = company.names().err().ok_or("it was taken")?.to_string();
         assert!(refused.contains("64 small hex digits"), "{refused}");
+    }
+    let marked = row(line_sum);
+    for (odd, why) in [
+        (unread(line_sum), "missing field `read_by`"),
+        (marked.replace("cleo", " "), "`read_by` who read it"),
+        (marked.replace("a test", ""), "`place` says where"),
+        (
+            format!("{marked}reader = \"cleo\"\n"),
+            "unknown field `reader`",
+        ),
+    ] {
+        company.setting("names.toml", &odd)?;
+        let refused = company.names().err().ok_or("it was taken")?.to_string();
+        assert!(refused.contains(why), "{refused}");
     }
     Ok(())
 }

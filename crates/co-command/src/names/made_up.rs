@@ -13,8 +13,32 @@ use sha2::{
 
 /// A made-up credential, which opens nothing anywhere.
 #[derive(Debug, Deserialize)]
+#[serde(try_from = "Row")]
 pub(crate) struct MadeUp {
     pub(crate) lines: LinesSum,
+}
+
+/// A row `[[made_up]]` as it is written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    lines: LinesSum,
+    /// Where it stands.
+    place: String,
+    /// The security auditor who read it.
+    read_by: String,
+}
+
+impl TryFrom<Row> for MadeUp {
+    type Error = &'static str;
+
+    fn try_from(row: Row) -> Result<MadeUp, &'static str> {
+        let blank = |text: &str| text.trim().is_empty();
+        if blank(&row.place) || blank(&row.read_by) {
+            return Err("`place` says where it stands, and `read_by` who read it");
+        }
+        Ok(MadeUp { lines: row.lines })
+    }
 }
 
 impl MadeUp {
