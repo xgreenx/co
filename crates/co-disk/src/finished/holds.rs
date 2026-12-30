@@ -66,7 +66,7 @@ impl Listed {
 
 impl Finished<'_> {
     /// The commits that go with `checkout`, by the names that hold them: a work tree leaves its clone's.
-    pub(super) fn commits(
+    pub(crate) fn commits(
         checkout: &Checkout,
         lent: &LentRepo<'_>,
     ) -> Result<Vec<Named>, LentError> {
@@ -79,7 +79,7 @@ impl Finished<'_> {
 
     /// Whether the commit of `checkout` stands on the default branch: as GitHub has it, where the clone holds that, or as the
     /// clone last heard of it.
-    pub(super) fn is_on_main(
+    pub(crate) fn is_on_main(
         checkout: &Checkout,
         told: &Told,
         lent: &LentRepo<'_>,
@@ -98,7 +98,7 @@ impl Finished<'_> {
 
     /// What `checkout` has that its deletion would destroy, GitHub `lacks` the commits with these names; none where that is
     /// nothing.
-    pub(super) fn unsaved(
+    pub(crate) fn unsaved(
         &self,
         checkout: &Checkout,
         lacks: &[&str],
@@ -134,7 +134,7 @@ impl Finished<'_> {
     }
 
     /// Those of `commits` that no branch, tag or pull request at GitHub holds, by what GitHub `told`.
-    pub(super) fn beyond(
+    pub(crate) fn beyond(
         told: &Told,
         commits: &[Named],
         lent: &LentRepo<'_>,

@@ -233,7 +233,7 @@ impl Round {
 
 /// Why nobody can tell what a folder holds, so that it stays.
 #[derive(Debug, thiserror::Error)]
-enum Unread {
+pub(crate) enum Unread {
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -247,7 +247,7 @@ enum Unread {
 }
 
 /// What one folder is.
-enum Judged {
+pub(crate) enum Judged {
     Ends(String),
     /// What is saved nowhere else; none for a folder without git.
     Unsaved(Option<String>),
@@ -273,7 +273,7 @@ enum Due {
 }
 
 /// A commit with the name that holds it.
-type Named = (String, Sha);
+pub(crate) type Named = (String, Sha);
 
 /// The open and merged pull requests of each commit that GitHub knows.
 type Carriers = BTreeMap<Sha, Vec<PullRequestRef>>;
@@ -300,7 +300,7 @@ enum Folder {
 }
 
 /// A clone or a work tree in a member's folder.
-struct Checkout {
+pub(crate) struct Checkout {
     /// Its path without links.
     top: PathBuf,
     name: String,
@@ -323,7 +323,7 @@ struct Of<'c> {
 }
 
 /// What GitHub says of one repository's commits.
-struct Told {
+pub(crate) struct Told {
     heads: Heads,
     commits: BTreeSet<Sha>,
     /// The open and merged pull requests of each commit at which a checkout stands.
