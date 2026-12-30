@@ -684,8 +684,7 @@ impl Approved {
         config: &Config,
         files: &F,
         carry: &mut C,
-        (pr, head): (&PullRequestRef, &Sha),
-        is_merged: bool,
+        ((pr, head), is_merged): ((&PullRequestRef, &Sha), bool),
     ) -> Result<Approved, MissingError<C::Error>> {
         let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Approved::default());
@@ -1068,8 +1067,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 self.config,
                 &listed,
                 self.carry.as_mut(),
-                (pr, &standing.ci.head),
-                standing.merge.state == PrState::Merged,
+                (
+                    (pr, &standing.ci.head),
+                    standing.merge.state == PrState::Merged,
+                ),
             )?,
             reviews,
             covers,
@@ -1268,8 +1269,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             self.config,
             kept.files,
             &mut kept.carry,
-            at_head,
-            kept.merge.state == PrState::Merged,
+            (at_head, kept.merge.state == PrState::Merged),
         ) {
             Ok(approved) => approved,
             Err(MissingError::Carry(_)) => {
@@ -1392,8 +1392,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             self.config,
             github,
             self.carry.as_mut(),
-            (pr, head),
-            false,
+            ((pr, head), false),
         )?;
         if listing.task_of(&pr.into()).is_none() {
             return Ok(approved.lacks());
@@ -1625,8 +1624,7 @@ impl<G: GitHub> StoredReviews<'_, G> {
             self.config,
             self.github,
             carry,
-            (pr, head),
-            true,
+            ((pr, head), true),
         )?)
     }
 }

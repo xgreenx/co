@@ -42,7 +42,6 @@ use co_core::{
     CompanyRoles,
     Config,
     Decision,
-    GateName,
     Group,
     MANAGER,
     NamesChange as _,
