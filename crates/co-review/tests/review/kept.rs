@@ -26,7 +26,6 @@ use co_fixtures::{
     two_chats::{
         MARK,
         PART,
-        READER,
         Versions,
     },
 };
@@ -493,7 +492,6 @@ fn the_prepared_look_is_one_that_is_kept() -> Outcome {
     let path = suite.root().join("7.kept");
     fs::write(&path, versions.kept())?;
     let kept = Kept::read(&path).ok_or("a kept look")?;
-    assert_eq!(kept.conversation, READER.conversation);
     assert_eq!(kept.last.parts, [[MARK.to_owned()].into()]);
     assert_eq!(mark(PART), MARK);
     let clone = Checkout::at(&*folder);

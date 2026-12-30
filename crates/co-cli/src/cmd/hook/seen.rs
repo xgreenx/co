@@ -12,14 +12,15 @@ use std::{
         Seek as _,
         SeekFrom,
     },
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::PathBuf,
 };
 
 use co_core::Home;
 use co_review::kept::Look;
+use co_session::{
+    session::SessionId,
+    transcript::Transcript,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -33,6 +34,8 @@ use crate::cmd::hook::post::{
 
 /// The folder in the home's cache of one file per Claude conversation: the parts that it has.
 pub(crate) const SEEN: &str = "co/seen";
+/// The folder in the home's cache of one folder per Claude conversation: a file for each review that was printed to it.
+pub(crate) const LOOKS: &str = "co/looks";
 /// What the line of a transcript holds that tells of a compaction, of all or of the old results of tools alone. A text that
 /// quotes it has its quotes escaped.
 const COMPACTED: [&str; 2] = [
@@ -45,18 +48,13 @@ const COMPACTED: [&str; 2] = [
 pub(crate) struct SeenPart {
     /// The mark of its text.
     pub(crate) mark: String,
-    /// The conversation's transcript.
-    pub(crate) transcript: PathBuf,
-    /// How long that was.
+    /// How long the conversation's transcript was.
     pub(crate) length: u64,
 }
 
 /// Why a conversation does not hold an earlier look any more, or never held all of it.
 #[derive(Debug, Error)]
 pub(crate) enum Lost {
-    /// Another conversation has it.
-    #[error("another conversation has it")]
-    Elsewhere,
     /// Part of it went into a file or a pipe, or was not printed.
     #[error("a part of it never stood whole in this conversation")]
     Unseen,
@@ -68,23 +66,33 @@ pub(crate) enum Lost {
     Unread(#[from] io::Error),
 }
 
-/// The parts of reviews that one conversation has, in its file.
-pub(crate) struct Seen(PathBuf);
+/// The parts of reviews that one conversation has.
+pub(crate) struct Seen {
+    /// Its file of them.
+    file: PathBuf,
+    /// The folder with the transcripts of all.
+    projects: PathBuf,
+    conversation: Conversation,
+}
 
 impl Seen {
     pub(crate) fn of(home: &Home, conversation: &Conversation) -> Seen {
-        Seen(home.cache(SEEN).join(conversation.as_str()))
+        Seen {
+            file: home.cache(SEEN).join(conversation.as_str()),
+            projects: home.claude_projects(),
+            conversation: conversation.clone(),
+        }
     }
 
     /// Writes down that the conversation has `part`.
     pub(crate) fn add(&self, part: &SeenPart) -> io::Result<()> {
-        Kept(&self.0).append(part)
+        Kept(&self.file).append(part)
     }
 
     /// Whether the conversation has all of `look` still: each part stood whole in it, and nothing compacted it since the
     /// first of them.
     pub(crate) fn holds(&self, look: &Look) -> Result<(), Lost> {
-        let text = match fs::read_to_string(&self.0) {
+        let text = match fs::read_to_string(&self.file) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
             read => read?,
         };
@@ -100,15 +108,23 @@ impl Seen {
         let last: Option<Vec<&SeenPart>> = last.collect();
         let first = last.ok_or(Lost::Unseen)?.into_iter();
         let first = first.min_by_key(|part| part.length).ok_or(Lost::Unseen)?;
-        match Seen::compacted(&first.transcript, first.length)? {
+        match self.compacted(first.length)? {
             true => Err(Lost::Compacted),
             false => Ok(()),
         }
     }
 
-    /// Whether `transcript` tells of a compaction behind its first `length` bytes. One that is shorter now is another one.
-    fn compacted(transcript: &Path, length: u64) -> io::Result<bool> {
-        let mut file = File::open(transcript)?;
+    /// Whether its transcript tells of a compaction behind its first `length` bytes. One that is shorter now is another one. It is
+    /// looked for each time: it lies in another chat once the conversation went there.
+    fn compacted(&self, length: u64) -> io::Result<bool> {
+        let id: SessionId = self
+            .conversation
+            .as_str()
+            .parse()
+            .map_err(io::Error::other)?;
+        let transcript = Transcript::of_session(&self.projects, &id)?;
+        let transcript = transcript.ok_or(io::ErrorKind::NotFound)?;
+        let mut file = File::open(transcript.path())?;
         if file.metadata()?.len() < length {
             return Ok(true);
         }

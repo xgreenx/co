@@ -411,11 +411,6 @@ impl ReviewForm {
         path.with_extension("")
     }
 
-    /// The file beside the form at `path` that holds what its reviewer has read of the request, at earlier reviews too.
-    pub fn kept(path: &Path) -> PathBuf {
-        path.with_extension("kept")
-    }
-
     /// This form, which nobody filled in and which asks `to_answer`, with what `old` holds and still stands after `moved`;
     /// none where both are of one head. The decision, what was read and the checks are asked again at another head.
     pub fn keeping(

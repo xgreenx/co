@@ -68,6 +68,10 @@ use crate::{
     Command,
     Context,
     about::About,
+    cmd::hook::{
+        post::Conversation,
+        seen::LOOKS,
+    },
 };
 
 /// A form as it lies in its file.
@@ -184,9 +188,17 @@ impl<'p> Forms<'p> {
         ReviewForm::text(&self.path(pr))
     }
 
-    /// The file that holds what the member has read of `pr`.
-    pub fn kept(&self, pr: &PullRequestRef) -> PathBuf {
-        ReviewForm::kept(&self.path(pr))
+    /// The file that holds what `conversation` has read of `pr`: one for whoever runs it, its author or a peer.
+    pub fn kept(
+        &self,
+        pr: &PullRequestRef,
+        conversation: &Conversation,
+    ) -> Result<PathBuf, Refusal> {
+        let looks = self.place.home()?.cache(LOOKS).join(conversation.as_str());
+        Ok(match ReviewForm::path(&self.folder, pr, None).file_name() {
+            Some(name) => looks.join(name),
+            None => looks,
+        })
     }
 
     /// The form of the review of `read` at its head, made anew with what is filled in already and is still asked.

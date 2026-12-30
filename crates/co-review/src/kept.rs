@@ -196,11 +196,9 @@ impl Look {
     }
 }
 
-/// The looks of a reviewer at one request, in a file.
+/// The looks of one conversation at one request, in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
-    /// The conversation that has them.
-    pub conversation: String,
     /// The last one of which all was read when `last` was printed.
     pub before: Option<Look>,
     /// The last one that was printed. Some of its parts may not be read.

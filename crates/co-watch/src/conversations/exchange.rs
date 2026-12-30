@@ -541,12 +541,18 @@ impl<C: Chats> Exchange<C> {
         Ok(())
     }
 
-    /// Moves the conversation at `from` to `to`, and what the hooks know of it before, where that lies beside it.
+    /// Moves the conversation at `from` to `to`, and what the hooks know of it before: that lies beside a stored one, and in the
+    /// cache under the former name of one that a chat left.
     fn carry(&self, from: &Path, to: &Path) -> Result<(), Refusal> {
+        let is_left = from.starts_with(self.home.claude_projects());
+        let left = from.file_stem().filter(|_| is_left);
         for folder in &self.noted {
             let noted = folder.replace('/', "-");
-            from.with_extension(&noted)
-                .replaces(&to.with_extension(noted))?;
+            let here = match left {
+                Some(name) => self.home.cache(folder).join(name),
+                None => from.with_extension(&noted),
+            };
+            here.replaces(&to.with_extension(noted))?;
         }
         from.move_to(to)
     }
