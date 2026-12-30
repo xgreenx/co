@@ -112,36 +112,45 @@ fn the_daemon_asks_as_a_member_only_while_it_runs_their_command()
     Ok(())
 }
 
-/// The daemon's own opener over `case`, whose member has the seat of the review of `change`.
-fn opener(case: &Case, change: &ChangeName) -> Outcome<TakesReviews> {
-    case.has_seats_of(change, PEER, &[TOOK.parse()?])?;
-    let seats = case.seat_takes()?;
-    let env = [("HOME", case.home.path()), ("CO_STORE", case.folder.root())];
-    let env = env.map(|(name, value)| (name.into(), value.into()));
-    Ok(TakesReviews {
-        runs: Runs {
-            room: Arc::clone(&case.room),
-            staff: Arc::clone(&case.staff),
-            seats: Arc::new(seats.clone()),
-            turn: Arc::default(),
-        },
-        seats,
-        reader: Reader {
-            store: Arc::clone(case.folder.shared()),
-            build: Build::at(case.folder.suite().root().join("settings")),
-            env: Env(env.into_iter().collect()),
-        },
-        seat: OwnSeat::default(),
-    })
+impl Case {
+    /// The daemon's own opener over the case, whose member has the seat of the review of `change`.
+    fn opener(&self, change: &ChangeName) -> Outcome<TakesReviews> {
+        self.has_seats_of(change, PEER, &[TOOK.parse()?])?;
+        let seats = self.seat_takes()?;
+        let env = [("HOME", self.home.path()), ("CO_STORE", self.folder.root())];
+        let env = env.map(|(name, value)| (name.into(), value.into()));
+        Ok(TakesReviews {
+            runs: Runs {
+                room: Arc::clone(&self.room),
+                staff: Arc::clone(&self.staff),
+                seats: Arc::new(seats.clone()),
+                turn: Arc::default(),
+            },
+            seats,
+            reader: Reader {
+                store: Arc::clone(self.folder.shared()),
+                build: Build::at(self.folder.suite().root().join("settings")),
+                env: Env(env.into_iter().collect()),
+            },
+            seat: OwnSeat::default(),
+        })
+    }
 }
 
-/// The chat of the member that came to the review `action`.
-fn came(action: &Action) -> Came<'_> {
-    Came {
-        session: DEV,
-        conversation: RUNS,
-        folder: "/work/dev",
-        action,
+/// What the member's chat comes to.
+trait Comes {
+    /// The member's chat in its conversation.
+    fn comes(&self) -> Came<'_>;
+}
+
+impl Comes for Action {
+    fn comes(&self) -> Came<'_> {
+        Came {
+            session: DEV,
+            conversation: RUNS,
+            folder: "/work/dev",
+            action: self,
+        }
     }
 }
 
@@ -166,7 +175,7 @@ fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
         begun: true,
         given: vec![action.clone()],
     }))?;
-    let opener = opener(&case, &change)?;
+    let opener = case.opener(&change)?;
     let id = case.room.read(|mailroom| mailroom.next_id());
     let ask = Sent {
         id,
@@ -188,7 +197,7 @@ fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
             .take(&asking, &RUNS.to_owned(), Some(change.clone()));
         taken.map(|taken| taken.said).map_err(|why| why.to_string())
     };
-    let opened = opener.opens(came(&action))?;
+    let opened = opener.opens(action.comes())?;
     let [call] = &opened.calls[..] else {
         return Err(format!("{:?}", opened.calls).into());
     };
@@ -201,14 +210,14 @@ fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
     drop(opened);
 
     let longer = Ok(format!("{change} stays yours."));
-    let first = opener.opens(came(&action))?;
+    let first = opener.opens(action.comes())?;
     assert!(
         !first.calls[0].printed.contains("stays yours"),
         "nothing was laid before: {}",
         first.calls[0].printed
     );
     (first.lands)(1)?;
-    drop(opener.opens(came(&action))?);
+    drop(opener.opens(action.comes())?);
     assert_eq!(takes(), longer, "it stands there");
     assert!(takes().is_err(), "it is asked once");
     Ok(())
@@ -221,8 +230,8 @@ fn a_review_that_goes_on_elsewhere_is_not_opened() -> Outcome {
     case.runs()?;
     let change: ChangeName = "C-0001".parse()?;
     let action = Action::review("developer", change.clone());
-    let opener = opener(&case, &change)?;
-    let Err(why) = opener.opens(came(&action)) else {
+    let opener = case.opener(&change)?;
+    let Err(why) = opener.opens(action.comes()) else {
         return Err("it is opened".into());
     };
     assert!(
