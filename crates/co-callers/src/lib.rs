@@ -23,6 +23,7 @@ mod commands;
 mod compiled;
 mod contracts;
 mod copy;
+mod counted;
 mod doors;
 mod facts;
 mod fence;

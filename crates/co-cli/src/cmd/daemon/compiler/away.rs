@@ -148,9 +148,11 @@ impl AwayCompiler {
         read: ToRead<'_>,
         target: &str,
     ) -> Result<Index, Unmade> {
+        let tree = files.root();
         let question = Question {
             repo: repo.clone(),
             commit: read.commit.clone(),
+            tree: tree.map_err(|error| Unmade::ForNow(error.to_string()))?,
             maker: MAKER.to_owned(),
             features: read.by.features.clone(),
             lent: BTreeSet::new(),

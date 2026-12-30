@@ -6,6 +6,7 @@ use crate::{
     Feature,
     Files,
     Index,
+    counted::Counted,
     index::{
         Cut as _,
         EachText as _,
@@ -55,6 +56,9 @@ pub struct Question {
     pub repo: Repo,
     /// The commit, as this machine knows it.
     pub commit: Sha,
+    /// The tree of its files, [`Files::root`]. The machine that answers names the one that it read, whatever commit held it
+    /// there.
+    pub tree: Sha,
     /// The code that makes the index: [`MAKER`](crate::MAKER).
     pub maker: String,
     /// The features that are on beside those that cargo has on by itself.
@@ -88,7 +92,7 @@ struct Written<Q, I> {
 /// Why an answer was not read: nothing of it is kept, and nobody may take that for a commit without a find.
 #[derive(Debug, thiserror::Error)]
 pub enum NotRead {
-    /// It ended early, is too large, or has another form.
+    /// It ended early, is too large, has a list that is too long, or has another form.
     #[error("the answer does not read: {0}")]
     Text(#[from] serde_json::Error),
     /// It is of something else.
@@ -169,20 +173,23 @@ impl Question {
     /// a part that the commit keeps from the compiler stays told in the index.
     pub fn read(
         &self,
-        packed: impl Read,
+        packed: &[u8],
         files: &Files<'_>,
         lints: &BTreeSet<&str>,
     ) -> Result<Answered, NotRead> {
-        let packed = Bounded {
-            from: packed,
-            left: MOST_PACKED,
+        let text = || {
+            let packed = Bounded {
+                from: packed,
+                left: MOST_PACKED,
+            };
+            BufReader::new(Bounded {
+                from: GzDecoder::new(packed),
+                left: MOST,
+            })
         };
-        let text = Bounded {
-            from: GzDecoder::new(packed),
-            left: MOST,
-        };
+        let Counted = serde_json::from_reader(text())?;
         let Written { question, answered }: Written<Question, Index> =
-            serde_json::from_reader(BufReader::new(text))?;
+            serde_json::from_reader(text())?;
         self.is_asked_by(&question)?;
         Ok(match answered {
             Answered::Index(index) => {
@@ -204,6 +211,7 @@ impl Question {
         let same = [
             (self.repo == question.repo, "another repository"),
             (self.commit == question.commit, "another commit"),
+            (self.tree == question.tree, "other files were read"),
             (self.maker == question.maker, "another version made it"),
             (self.features == question.features, "other features were on"),
             (self.lent == question.lent, "the build got other folders"),

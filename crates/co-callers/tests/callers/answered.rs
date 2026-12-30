@@ -81,10 +81,12 @@ impl Asked {
         adds(&clone)?;
         clone.path().run(&["commit", "-q", "-m", "a lamp"]);
         let commit = clone.path().head().parse()?;
+        let tree = clone.path().run(&["rev-parse", "HEAD^{tree}"]).parse()?;
         Ok(Asked {
             question: Question {
                 repo: "a/lamp".parse()?,
                 commit,
+                tree,
                 maker: MAKER.to_owned(),
                 features: ["dim".parse()?].into(),
                 lent: BTreeSet::new(),
@@ -188,7 +190,14 @@ fn an_answer_to_another_question_is_not_read() -> Outcome {
         (
             "another commit",
             Question {
-                commit: other,
+                commit: other.clone(),
+                ..own()
+            },
+        ),
+        (
+            "other files",
+            Question {
+                tree: other,
                 ..own()
             },
         ),
@@ -454,6 +463,30 @@ fn an_answer_is_read_up_to_its_bounds() -> Outcome {
         refused.contains("larger than an answer may be"),
         "{refused}"
     );
+    Ok(())
+}
+
+/// Breaks: count a list, a map or what stands inside another one no more; refuse one that is as long as it may be.
+#[test]
+fn an_answer_with_a_list_past_its_bound_is_not_read() -> Outcome {
+    let asked = Asked::new()?;
+    let most = 500_000;
+    let many = |count: usize, one: fn(usize) -> String| {
+        (0..count).map(one).collect::<Vec<_>>().join(",")
+    };
+    let gaps = |count| format!("\"gaps\":[{}]", many(count, |_| "\"\"".to_owned()));
+    let folders = many(most + 1, |at| format!("\"{at}\":\"\""));
+    let names = many(most + 1, |_| "\"\"".to_owned());
+    let own = r#""gaps":["no calls of pages"]"#;
+    for (old, new) in [
+        (own, gaps(most + 1)),
+        (r#"{"tool/":"tool"}"#, format!("{{{folders}}}")),
+        (r#""of":["lamp"]"#, format!("\"of\":[{names}]")),
+    ] {
+        let refused = asked.told(old, &new)?.expect_err(old);
+        assert!(refused.contains("more than 500000 entries"), "{refused}");
+    }
+    assert!(asked.told(own, &gaps(most))?.is_ok());
     Ok(())
 }
 

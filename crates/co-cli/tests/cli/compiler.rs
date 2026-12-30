@@ -1846,7 +1846,7 @@ fn a_build_is_told_its_features_and_its_limits() -> Outcome {
 /// Whoever starts a build names the fence that stands around it already, as a run on a machine without macOS does. Breaks: put
 /// a second one inside; pass over a folder that the build is to find; take a word for the compiler from the caller or the
 /// project; where the system has no fence, compile without that word; or answer another machine by the commit that this one
-/// knows, or where the build failed.
+/// knows, without the tree that was read, or where the build failed.
 #[test]
 fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -1920,5 +1920,7 @@ fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
         "{answer}"
     );
     assert!(!answer.contains(&commit), "{answer}");
+    let tree = clone.run(&["rev-parse", "HEAD^{tree}"]);
+    assert!(answer.contains(&format!("\"tree\":\"{tree}\"")), "{answer}");
     Ok(())
 }

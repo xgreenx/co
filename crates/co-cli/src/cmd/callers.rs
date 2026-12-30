@@ -41,6 +41,7 @@ use co_callers::{
     Changed,
     Compiler,
     Feature,
+    Files,
     Found,
     Index,
     Lent,
@@ -681,7 +682,12 @@ impl MakeArgs {
         let readers = Readers::of(build, home.path());
         let index = readers.index(&self.commit, &System::default());
         if let Some(answers) = &self.answers {
-            return answers.write(index, &read_by.features, &self.came);
+            let read = Files {
+                clone: Path::new("."),
+                commit: &self.commit,
+                runner: &System::default(),
+            };
+            return answers.write(index, &read_by.features, read.root()?, &self.came);
         }
         let index = match index {
             Ok(index) => index,
