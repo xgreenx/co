@@ -1052,11 +1052,6 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     let folder = folder.to_str().ok_or("a path")?;
     let opened = reader.takes(came(folder), taken.clone(), &[])?;
     let calls = opened.calls;
-    let same = reader.takes(came(folder), taken.clone(), &[])?.calls;
-    assert!(
-        same == calls,
-        "a stop before it is written down opens it again"
-    );
     let [first, .., last] = &calls[..] else {
         return Err(format!("{} calls", calls.len()).into());
     };

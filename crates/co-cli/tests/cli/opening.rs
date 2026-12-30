@@ -154,8 +154,8 @@ impl Comes for Action {
     }
 }
 
-/// Breaks: leave out the asks that wait at the review; count an opening that was not laid as the reader's first take, or one
-/// that was laid as none; or have one that is opened again after a stop cost the reader the time that it may ask for.
+/// Breaks: leave out the asks that wait at the review; or count an opening that was not laid as the reader's first take, or
+/// one that was laid as none.
 #[test]
 fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
     let case = Case::open()?;
@@ -217,7 +217,6 @@ fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
         first.calls[0].printed
     );
     (first.lands)(1)?;
-    drop(opener.opens(action.comes())?);
     assert_eq!(takes(), longer, "it stands there");
     assert!(takes().is_err(), "it is asked once");
     Ok(())

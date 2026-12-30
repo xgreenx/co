@@ -230,17 +230,12 @@ impl Opens for TakesReviews {
             session,
         };
         let conversation = came.conversation.to_owned();
-        // A review that stands there already is opened again after a stop: that asks for no more time.
-        let stood = self.seats.takes_back_arrival(came.session);
         let taken = self
             .seats
-            .take(&asking, &conversation, Some(change.clone()));
+            .take(&asking, &conversation, Some(change.clone()))
+            .map_err(Refusal::of)?;
         // Nothing is laid yet: until then the reader's own take is the first one.
         let arrival = self.seats.takes_back_arrival(came.session);
-        if let Some(at) = stood {
-            self.seats.arrives(came.session.to_owned(), at);
-        }
-        let taken = taken.map_err(Refusal::of)?;
         if taken.moves {
             return Err(Refusal::new(format!(
                 "the review of {change} goes on in another conversation"
