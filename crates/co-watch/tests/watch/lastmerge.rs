@@ -33,6 +33,7 @@ use co_fixtures::{
     github::FakeGitHub,
     pr,
     settings::nobody,
+    staff,
     tasks::{
         AT,
         URL,
@@ -816,7 +817,7 @@ fn a_merged_design_is_told_to_a_manager_while_nobody_of_the_task_is_at_work() {
     ] {
         let name = format!("first-{role}");
         case.desk.hire(session, &name, role);
-        let rest = co_fixtures::staff::rest(&name, "2026-12-17T10:00:00+00:00");
+        let rest = staff::rest(&name, "2026-12-17T10:00:00+00:00");
         case.desk.roster(Change::Rest(rest), "staff rest");
     }
     case.plan("| Menu: the page | free (developer) | | open |");

@@ -85,6 +85,7 @@ use co_fixtures::{
     },
     member_name,
     settings::configured,
+    staff,
     tasks::{
         AT,
         REPO,
@@ -4546,12 +4547,8 @@ fn a_review_request_whose_task_rests_whole_goes_to_the_manager_at_work() {
     let task = folder.staffed().id;
     let staff = folder.root().join("staff");
     fs::create_dir_all(&staff).expect("the staff's folder");
-    let rests = |name: &str| {
-        Change::Rest(co_fixtures::staff::rest(name, AT))
-            .line()
-            .expect("a line")
-    };
-    let hired = co_fixtures::staff::hired;
+    let rests = |name: &str| Change::Rest(staff::rest(name, AT)).line().expect("a line");
+    let hired = staff::hired;
     let lines = [
         hired(AT, "local_team-lead", "lead-1", "team-lead"),
         hired(AT, "local_manager", "mia", "manager"),
@@ -4583,7 +4580,7 @@ fn a_pr_whose_linker_was_fired_goes_past_a_lead_at_rest() {
                 name: "local_developer".into(),
             },
             hired("local_team-lead"),
-            Change::Rest(co_fixtures::staff::rest("local_team-lead", AT)),
+            Change::Rest(staff::rest("local_team-lead", AT)),
         ]);
     });
 

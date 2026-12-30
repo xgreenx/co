@@ -23,6 +23,7 @@ use co_core::{
 use co_fixtures::{
     github::FakeGitHub,
     settings::settings,
+    staff,
     tasks::{
         HEAD,
         URL,
@@ -426,7 +427,7 @@ fn a_manager_hears_the_changes_while_nobody_of_the_task_is_at_work() {
     ] {
         let name = format!("first-{role}");
         reviews.desk.hire(session, &name, role);
-        let rest = co_fixtures::staff::rest(&name, "2026-12-17T10:00:00+00:00");
+        let rest = staff::rest(&name, "2026-12-17T10:00:00+00:00");
         reviews.desk.roster(Change::Rest(rest), "staff rest");
     }
     reviews.approve(&[PEER, AUDITOR, LEAD]);
