@@ -307,8 +307,8 @@ fn an_answer_to_a_finding_outlasts_a_push() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take places alone for a reason, several of them, or one written with a space or without its line; or refuse a
-/// reason that names a place.
+/// Breaks: take places alone for a reason, several of them, also joined by a word, or one written with a space, with a
+/// word for its line or without its line; or refuse a reason that names a place.
 #[test]
 fn places_alone_are_no_reason() -> Outcome {
     let case = Case::open("held")?;
@@ -326,6 +326,13 @@ fn places_alone_are_no_reason() -> Outcome {
         "src/net.rs:3, 88",
         "src/net.rs, src/cmd.rs",
         "Makefile: 88",
+        "src/net.rs:99 and src/net.rs:3",
+        "src/net.rs:99 or src/net.rs:3",
+        "src/net.rs:99 & src/net.rs:3",
+        "src/net.rs line 88",
+        "src/net.rs, line 88",
+        "Line 88, src/net.rs",
+        "src/net.rs lines 88-90",
     ] {
         let refused = says(places)?.filled().err().ok_or(places)?.to_string();
         assert_eq!(
@@ -337,6 +344,8 @@ fn places_alone_are_no_reason() -> Outcome {
     for reason in [
         "src/net.rs:3 has the limit already",
         "no caller waits: 3 of them read a file",
+        "src/net.rs:3 and src/cmd.rs:1 have the limit",
+        "src/net.rs line 3 has the limit already",
     ] {
         says(reason)?.filled()?;
     }

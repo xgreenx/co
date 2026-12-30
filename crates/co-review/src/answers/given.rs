@@ -322,6 +322,9 @@ pub(crate) const UNBUILT: &str = "an entry of `points` answers with shown, one `
                        proposed and why, or in with row and why; not with cannot, nor with a reason alone";
 
 impl GivenGrounds {
+    /// The words that join places or stand before the number of a line, and give no reason.
+    const BESIDE_PLACES: [&str; 5] = ["and", "or", "&", "line", "lines"];
+
     /// Those that `text`, the field `shown` of an entry, gives: a line, or a reason of several words. One word that is no
     /// `file:line` is a line written wrong, and so are several words that hold places alone.
     fn shown(text: Line) -> Result<GivenGrounds, String> {
@@ -354,14 +357,20 @@ impl GivenGrounds {
         })
     }
 
-    /// Whether each word of `text` is a `file:line`, a path or a number, also where a space stands beside a colon.
+    /// Whether each word of `text` is a `file:line`, a path, a number, a range of them or one of
+    /// [`GivenGrounds::BESIDE_PLACES`], also where a space stands beside a colon.
     fn names_places_alone(text: &str) -> bool {
         let parts: Vec<&str> = text.split(':').map(str::trim).collect();
         parts.join(":").split_whitespace().all(|word| {
             let word = word.trim_end_matches([',', ';', '.']);
             GivenGrounds::place(word).is_some()
                 || word.contains(['/', '.'])
-                || word.chars().all(|letter| letter.is_ascii_digit())
+                || word
+                    .chars()
+                    .all(|letter| letter.is_ascii_digit() || letter == '-')
+                || GivenGrounds::BESIDE_PLACES
+                    .iter()
+                    .any(|beside| word.eq_ignore_ascii_case(beside))
         })
     }
 
