@@ -322,6 +322,18 @@ impl Case {
         })
     }
 
+    /// What the turns of the daemon's duties read and write, with `sends` for their words.
+    fn duties(&self, sends: WatcherSends) -> Duties {
+        Duties {
+            store: Arc::clone(self.folder.shared().reading()),
+            sends,
+            records: Records {
+                folder: self.home.path().join("told"),
+            },
+            clock: Arc::new(SystemClock),
+        }
+    }
+
     fn looks(&self) -> LiveLooks {
         let staff = Arc::clone(&self.staff) as _;
         self.daemon.looks(&self.room, &self.daemon.github(), staff)
@@ -751,6 +763,17 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
     Ok(())
 }
 
+/// Break: let the duty go on before it is known who works on what, and it offers a row to workers then.
+#[test]
+fn a_row_that_nobody_took_waits_until_it_is_known_who_works_on_what() -> Outcome {
+    let case = Case::open()?;
+    let sends = case.seat_takes()?.sends;
+    assert!(sends.waits_for_runners()?);
+    let mut duty = case.daemon.left_free(&case.room, &case.staff);
+    assert_eq!(case.duties(sends).turn(&mut duty), Passed::Unheard);
+    Ok(())
+}
+
 /// Break: let the duty wait until it is known who works on what, and the lists stay as they were.
 #[test]
 fn the_lists_of_the_lock_are_written_before_it_is_known_who_works_on_what() -> Outcome {
@@ -762,19 +785,12 @@ fn the_lists_of_the_lock_are_written_before_it_is_known_who_works_on_what() -> O
     fs::create_dir_all(&build)?;
     let table = "[lock]\non = true\nwho = { only = [\"developer\"] }\nplaces = []\n";
     fs::write(build.join("shell.toml"), table)?;
-    let duties = Duties {
-        store: Arc::clone(case.folder.shared().reading()),
-        sends,
-        records: Records {
-            folder: case.home.path().join("told"),
-        },
-        clock: Arc::new(SystemClock),
-    };
     let mut duty = LockedSessions {
         build,
         home: Home::at(case.home.path()),
         staff: Arc::clone(&case.staff),
     };
+    let duties = case.duties(sends);
     assert_eq!(duties.turn(&mut duty), Passed::Told(Vec::new()));
     let list = case.home.path().join(".local/state/co/lock/sessions");
     let listed = fs::read_to_string(list)?;

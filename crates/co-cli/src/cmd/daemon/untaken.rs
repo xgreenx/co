@@ -58,8 +58,6 @@ impl LeftFree {
 impl Duty for LeftFree {
     const NAME: &'static str = "left-free";
     const EVERY: Duration = OFFERED.unsigned_abs();
-    /// Its words go to leads and managers alone.
-    const WAITS: bool = false;
     /// The rows whose leads heard, each behind its task and with when its offer began.
     type Told = BTreeSet<(String, String, Timestamp)>;
     type Error = Refusal;
