@@ -180,11 +180,11 @@ impl<G: Send + Sync> Answer<RequestsRoute> for Arc<Overviews<G>> {
             let untold = match self.states.brief(&company, &told, pr) {
                 Ok(Some(brief)) => return brief.line(),
                 Ok(None) => "not told yet".to_owned(),
-                Err(why) => format!("not read: {}", why.to_string().one_line()),
+                Err(why) => format!("not read: {why}"),
             };
             let next = self.states.movers.mover(pr);
             let next = next.as_ref();
-            format!("{}{untold}", BriefStart { pr, next })
+            Brief::cut(&format!("{}{untold}", BriefStart { pr, next }))
         });
         Ok(Part::whole(
             &Brief::heading("Your open requests"),
