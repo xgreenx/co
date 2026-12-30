@@ -123,8 +123,8 @@ impl Ringer {
         }
     }
 
-    /// Tells the team leads that `member`'s wake failed because of `why`. A notice the daemon did not answer is asked
-    /// again at the next wake that fails for it.
+    /// Tells the team leads that `member`'s wake failed because of `why`. One that was not posted is posted
+    /// at the next wake that fails for it.
     pub(crate) fn unwoken(&self, member: &CompanySession, why: &str) {
         match self.notices.unwoken(member) {
             Ok(sent) => tracing::info!(
@@ -144,7 +144,7 @@ impl Ringer {
     }
 
     /// Tells `member`, idle since `since` after a turn its plan's limit ended, to go on: once for that stop, and again
-    /// at a later tick when the daemon did not answer.
+    /// at a later tick when that notice was not posted.
     pub(crate) fn go_on(&self, member: &CompanySession, since: Timestamp) {
         match self.notices.limited(member) {
             Ok(sent) => {
