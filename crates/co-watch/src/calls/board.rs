@@ -547,6 +547,16 @@ impl CallBoard {
         came.insert(member.to_owned(), began) != Some(began)
     }
 
+    /// Forgets that the chat of `member` came to its conversation, and gives when that began.
+    fn takes_back_arrival(&self, member: &str) -> Option<At> {
+        self.came.lock().whole().remove(member)
+    }
+
+    /// The chat of `member` came to its conversation, which began `at`.
+    fn arrives(&self, member: String, at: At) {
+        self.came.lock().whole().insert(member, at);
+    }
+
     /// Every seat that no verdict fills, taken or not; none before the first pass of the duty.
     fn open(&self) -> Option<Vec<OpenSeat>> {
         self.filled.load(Ordering::Acquire).then(|| {
@@ -1139,6 +1149,17 @@ impl SeatTakes {
     fn arrived(&self, member: &str, since: At) -> bool {
         let staff = self.staff.members().ok();
         staff.is_some_and(|staff| self.board.arrived(&staff.roster, member, since))
+    }
+
+    /// Forgets that the chat of `member` came to its conversation, as a take noted it, and gives when that began: its next take is
+    /// the first one there again.
+    pub fn takes_back_arrival(&self, member: &str) -> Option<At> {
+        self.board.takes_back_arrival(member)
+    }
+
+    /// The chat of `member` has the review in its conversation, which began `at`: its next take asks for longer.
+    pub fn arrives(&self, member: String, at: At) {
+        self.board.arrives(member, at);
     }
 
     /// Gives the member of `asking` the seat, and answers what its ask says. Who wrote a part of the change takes it only from

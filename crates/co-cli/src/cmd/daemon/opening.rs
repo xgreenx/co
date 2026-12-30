@@ -13,7 +13,6 @@ use co_core::{
     Build,
     CompanySession,
     Env,
-    Home,
     Refusal,
     SystemClock,
     Whole as _,
@@ -29,7 +28,6 @@ use co_messages::{
     msg::runs::Runs,
 };
 use co_review::reading::Printed;
-use co_session::shown::ShownCall;
 use co_store::{
     action::{
         Act,
@@ -49,6 +47,7 @@ use co_watch::{
     },
     conversations::exchange::{
         Came,
+        Opened,
         Opens,
     },
 };
@@ -56,7 +55,10 @@ use co_watch::{
 use crate::{
     Company,
     cmd::{
-        company::seat::SeatArgs,
+        company::seat::{
+            Prints,
+            SeatArgs,
+        },
         hook::{
             post::Conversation,
             seen::{
@@ -156,7 +158,7 @@ impl Reader {
         came: Came<'_>,
         taken: Taken,
         owed: &[Owed],
-    ) -> Result<Vec<ShownCall>, Refusal> {
+    ) -> Result<Opened<'static>, Refusal> {
         let owed = match taken.action.clone().map(NamedAction::Key) {
             Some(at) => Company::owes(&at, owed),
             None => String::new(),
@@ -178,7 +180,25 @@ impl Reader {
         };
         let place = Company::new(&env, self.build.clone(), SystemClock)
             .in_chat(seat, came.folder.into());
-        SeatArgs::opened((&place, &self.store), (taken, &owed))
+        let Prints { calls, keeps } =
+            SeatArgs::opened((&place, &self.store), (taken, &owed))?;
+        let conversation: Conversation =
+            came.conversation.parse().map_err(Refusal::of)?;
+        let seen = Seen::of(place.home()?, &conversation);
+        let printed: Vec<String> =
+            calls.iter().map(|call| call.printed.clone()).collect();
+        let lands = move |length: u64| {
+            for printed in &printed {
+                for part in SeenPart::printed(printed, length) {
+                    seen.add(&part).map_err(Refusal::of)?;
+                }
+            }
+            keeps.map_or(Ok(()), |keeps| keeps.write().map_err(Refusal::of))
+        };
+        Ok(Opened {
+            calls,
+            lands: Box::new(lands),
+        })
     }
 }
 
@@ -192,18 +212,16 @@ pub struct TakesReviews {
     pub reader: Reader,
     /// Whose requests those of the daemon count as meanwhile.
     pub seat: OwnSeat,
-    /// The home with what the hooks know of conversations.
-    pub home: Home,
 }
 
 impl Opens for TakesReviews {
-    fn opens(&self, came: Came<'_>) -> Result<Vec<ShownCall>, Refusal> {
+    fn opens(&self, came: Came<'_>) -> Result<Opened<'_>, Refusal> {
         let Act::Review { change, .. } = &came.action.act else {
-            return Ok(Vec::new());
+            return Ok(Opened::nothing());
         };
         let roster = self.reader.store.reading().roster()?;
         let Some(member) = roster.by_session(came.session) else {
-            return Ok(Vec::new());
+            return Ok(Opened::nothing());
         };
         let session: CompanySession = came.session.parse().map_err(Refusal::of)?;
         let asking = Asking {
@@ -216,6 +234,8 @@ impl Opens for TakesReviews {
             .seats
             .take(&asking, &conversation, Some(change.clone()))
             .map_err(Refusal::of)?;
+        // Nothing is laid yet: until then the reader's own take is the first one.
+        let arrival = self.seats.takes_back_arrival(came.session);
         if taken.moves {
             return Err(Refusal::new(format!(
                 "the review of {change} goes on in another conversation"
@@ -224,24 +244,19 @@ impl Opens for TakesReviews {
         let at = taken.action.clone().map(NamedAction::Key);
         let owed = at.map(|at| self.runs.answer(&asking, at)).transpose()?;
         let owed = owed.unwrap_or_default();
-        self.seat.during(asking, conversation, || {
+        let Opened { calls, lands } = self.seat.during(asking, conversation, || {
             self.reader.takes(came, taken, &owed)
-        })
-    }
-
-    fn has(
-        &self,
-        conversation: &str,
-        calls: &[ShownCall],
-        length: u64,
-    ) -> Result<(), Refusal> {
-        let conversation: Conversation = conversation.parse().map_err(Refusal::of)?;
-        let seen = Seen::of(&self.home, &conversation);
-        for call in calls {
-            for part in SeenPart::printed(&call.printed, length) {
-                seen.add(&part).map_err(Refusal::of)?;
+        })?;
+        let session = came.session.to_owned();
+        let lands = move |length: u64| {
+            if let Some(at) = arrival {
+                self.seats.arrives(session, at);
             }
-        }
-        Ok(())
+            lands(length)
+        };
+        Ok(Opened {
+            calls,
+            lands: Box::new(lands),
+        })
     }
 }

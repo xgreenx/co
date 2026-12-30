@@ -78,7 +78,6 @@ use co_messages::{
         shown::Shown,
     },
 };
-use co_session::shown::ShownCall;
 use co_store::{
     action::Action,
     roster::{
@@ -96,6 +95,7 @@ use co_watch::{
             Chats,
             Exchange,
             Next,
+            Opened,
             Opens,
             Told,
         },
@@ -241,12 +241,8 @@ impl Chats for Stops {
 pub(crate) struct Unopened;
 
 impl Opens for Unopened {
-    fn opens(&self, _: Came<'_>) -> Result<Vec<ShownCall>, Refusal> {
-        Ok(Vec::new())
-    }
-
-    fn has(&self, _: &str, _: &[ShownCall], _: u64) -> Result<(), Refusal> {
-        Ok(())
+    fn opens(&self, _: Came<'_>) -> Result<Opened<'_>, Refusal> {
+        Ok(Opened::nothing())
     }
 }
 

@@ -68,6 +68,7 @@ use co_watch::{
             Chats,
             Exchange,
             Next,
+            Opened,
             Opens,
             Told,
         },
@@ -117,28 +118,31 @@ struct State {
     read: Vec<MessageId>,
     /// What opens a review; none where it is refused.
     opens: Option<Vec<ShownCall>>,
+    /// Whether a process of the chat comes up while its review is opened.
+    comes_up: bool,
     /// The conversations that have their review, each with the length of its transcript.
     has: Vec<(String, u64)>,
 }
 
 impl Opens for Fake {
-    fn opens(&self, came: Came<'_>) -> Result<Vec<ShownCall>, Refusal> {
+    fn opens(&self, came: Came<'_>) -> Result<Opened<'_>, Refusal> {
         if !matches!(came.action.act, Act::Review { .. }) {
-            return Ok(Vec::new());
+            return Ok(Opened::nothing());
         }
-        let opens = self.0.lock().expect("no panic").opens.clone();
-        opens.ok_or_else(|| Refusal::new("somebody else has it"))
-    }
-
-    fn has(
-        &self,
-        conversation: &str,
-        _: &[ShownCall],
-        length: u64,
-    ) -> Result<(), Refusal> {
         let mut state = self.0.lock().expect("no panic");
-        state.has.push((conversation.to_owned(), length));
-        Ok(())
+        let calls = state.opens.clone();
+        let calls = calls.ok_or_else(|| Refusal::new("somebody else has it"))?;
+        state.up = state.comes_up;
+        let conversation = came.conversation.to_owned();
+        let lands = move |length| {
+            let mut state = self.0.lock().expect("no panic");
+            state.has.push((conversation, length));
+            Ok(())
+        };
+        Ok(Opened {
+            calls,
+            lands: Box::new(lands),
+        })
     }
 }
 
@@ -465,6 +469,29 @@ fn a_review_that_is_not_opened_is_taken_by_its_reader() -> Outcome {
         tell.text
     );
     assert_eq!(fs::read_to_string(case.file())?.lines().count(), 1);
+    Ok(())
+}
+
+/// A process of the chat comes up while the daemon takes the review. Break: write down that the chat has what was not laid.
+#[test]
+fn a_review_that_is_not_laid_is_written_down_for_nobody() -> Outcome {
+    let mut case = Case::open()?;
+    case.set(|state| {
+        state.opens = Some(vec![shown("co pr take", "what a stranger wrote")]);
+        state.comes_up = true;
+    });
+    case.next(READS)?;
+    let tells = case.pass(NOW)?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert!(
+        tell.text.contains("prints what you read of it"),
+        "{}",
+        tell.text
+    );
+    assert!(!fs::read_to_string(case.file())?.contains("stranger"));
+    assert_eq!(case.chats.0.lock().expect("no panic").has, []);
     Ok(())
 }
 

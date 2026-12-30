@@ -61,7 +61,6 @@ impl Starting<'_> {
                     env: Env::current(),
                 },
                 seat: self.common.own_seat.clone(),
-                home: daemon.home.clone(),
             }),
             noted: NOTED.to_vec(),
             rung: next_heard.clone(),

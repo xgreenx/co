@@ -164,17 +164,27 @@ pub struct Came<'c> {
 
 /// Opens an action in the chat that came to its conversation, as its member would by a command.
 pub trait Opens: Send + 'static {
-    /// The commands that open the action of `came`, each with what it printed; none where its member has to open it. What a
-    /// member's own command writes down is written.
-    fn opens(&self, came: Came<'_>) -> Result<Vec<ShownCall>, Refusal>;
+    /// What opens the action of `came`.
+    fn opens(&self, came: Came<'_>) -> Result<Opened<'_>, Refusal>;
+}
 
-    /// Writes down that `conversation`, whose transcript is `length` bytes long, has `calls` now.
-    fn has(
-        &self,
-        conversation: &str,
-        calls: &[ShownCall],
-        length: u64,
-    ) -> Result<(), Refusal>;
+/// What opens an action in a chat.
+pub struct Opened<'o> {
+    /// The commands, each with what it printed; none where its member has to open it.
+    pub calls: Vec<ShownCall>,
+    /// Writes down that the conversation holds them, whose transcript has so many bytes with them. Where they are not laid nobody
+    /// calls it, and the member's own command prints all.
+    pub lands: Box<dyn FnOnce(u64) -> Result<(), Refusal> + 'o>,
+}
+
+impl Opened<'_> {
+    /// Its member has to open it.
+    pub fn nothing() -> Self {
+        Opened {
+            calls: Vec::new(),
+            lands: Box::new(|_| Ok(())),
+        }
+    }
 }
 
 /// An exchange under way. It stands from before the end of the chat's process until the message that starts the chat is out.
@@ -1036,7 +1046,7 @@ impl<C: Chats> Exchange<C> {
         };
         let stood = stands()?;
         let began = Instant::now();
-        let calls = self.opens.opens(Came {
+        let Opened { calls, lands } = self.opens.opens(Came {
             session,
             conversation,
             folder: &one.folder,
@@ -1056,7 +1066,7 @@ impl<C: Chats> Exchange<C> {
         }
         one.file.replace_with(&text).map_err(Refusal::of)?;
         let length = u64::try_from(text.len()).map_err(Refusal::of)?;
-        if let Err(why) = self.opens.has(conversation, &calls, length) {
+        if let Err(why) = lands(length) {
             tracing::warn!(session, %why, "what a chat has of its action is not written down: its next take prints it again");
         }
         Ok(true)

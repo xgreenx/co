@@ -87,6 +87,7 @@ use co_watch::{
         Came,
         Exchange,
         Next,
+        Opened,
     },
     duty::{
         Duty as _,
@@ -946,7 +947,7 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
 }
 
 /// The daemon takes a review for the chat that came to it. Breaks: print another text than the member's own take; leave a part
-/// out; take the daemon for the reader; or say that a review stands there whose change could not be read.
+/// out; count what was not laid as printed to the chat, or what was as new to it; take the daemon for the reader; or say that a review stands there whose change could not be read.
 #[test]
 fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>> {
     let case = Case::new();
@@ -956,7 +957,8 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     let long: String = (0..9_000)
         .map(|line| format!("line {line} of it\n"))
         .collect();
-    case.gh(&checkout.commit("a.txt", &long), &base);
+    let had = checkout.commit("a.txt", &long);
+    case.gh(&had, &base);
     case.linked(NEW);
     let origin = format!("https://github.com/{REPO}.git");
     git(&checkout.path(), &["remote", "add", "origin", &origin]);
@@ -989,7 +991,8 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
         moves: false,
     };
     let folder = folder.to_str().ok_or("a path")?;
-    let calls = reader.takes(came(folder), taken.clone(), &[])?;
+    let opened = reader.takes(came(folder), taken.clone(), &[])?;
+    let calls = opened.calls;
     let [first, .., last] = &calls[..] else {
         return Err(format!("{} calls", calls.len()).into());
     };
@@ -1007,8 +1010,34 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     let all: String = calls.iter().map(|call| call.printed.as_str()).collect();
     assert!(all.contains("+line 0 of it\n") && all.contains("+line 8999 of it\n"));
 
+    // Nothing was laid: the reader's own take and another one of the daemon print all of it.
+    let own = heard.takes(&checkout.path());
+    assert!(own.contains("+line 0 of it\n"), "{own}");
+    let Opened { calls: more, lands } = reader.takes(came(folder), taken.clone(), &[])?;
+    let again: String = more.iter().map(|call| call.printed.as_str()).collect();
+    assert!(again.contains("+line 0 of it\n") && again.contains("+line 8999 of it\n"));
+
+    // Once the chat holds it, a take tells only what is new.
+    heard.goes_on("{}")?;
+    lands(fs::metadata(heard.transcript())?.len())?;
+    let own = heard.takes(&checkout.path());
+    assert!(own.contains("was printed to you before"), "{own}");
+    case.gh(
+        &checkout.commit("a.txt", &format!("{long}the last\n")),
+        &base,
+    );
+    let own = heard.takes(&checkout.path());
+    assert!(
+        own.contains(&format!("Since your look at {had}: ")),
+        "{own}"
+    );
+    assert!(
+        own.contains("+the last\n") && !own.contains("line 0 of it"),
+        "{own}"
+    );
+
     fs::write(case.tools.path().join("gh"), "#!/bin/sh\nexit 1\n")?;
-    assert_eq!(reader.takes(came(folder), taken, &[])?, []);
+    assert_eq!(reader.takes(came(folder), taken, &[])?.calls, []);
     Ok(())
 }
 

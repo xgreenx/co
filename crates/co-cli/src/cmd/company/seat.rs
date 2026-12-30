@@ -226,19 +226,62 @@ impl Earlier {
         self.look.as_ref().filter(|_| !self.aside)
     }
 
-    /// Writes down that the conversation is given `look`, which `rests` on the earlier one or stands alone.
+    /// Whether the conversation holds a look at `head`.
+    fn holds(&self, head: &Sha) -> bool {
+        self.look.as_ref().is_some_and(|look| look.head == *head)
+    }
+
+    /// What is written down once the conversation is given `look`, which `rests` on the earlier one or stands alone; none outside
+    /// of a conversation.
     /// The earlier one stays beside one that was asked for whole: a subagent may read that, of which its session has nothing.
-    fn keeps(self, look: Look, rests: bool) -> io::Result<()> {
-        let Some(path) = self.kept else {
-            return Ok(());
-        };
+    fn keeps(self, look: Look, rests: bool) -> Option<Keeps> {
+        let path = self.kept?;
         let before = self.look.filter(|_| rests || self.aside);
         let last = match &before {
             Some(before) if rests => look.resting_on(before),
             _ => look,
         };
-        Kept { before, last }.write(&path)
+        let kept = Kept { before, last };
+        Some(Keeps { path, kept })
     }
+}
+
+/// What a conversation was given of a review, and the file that says so.
+pub(crate) struct Keeps {
+    path: PathBuf,
+    kept: Kept,
+}
+
+impl Keeps {
+    /// Writes it down.
+    pub(crate) fn write(&self) -> io::Result<()> {
+        self.kept.write(&self.path)
+    }
+}
+
+/// Who reads what a take prints.
+#[derive(Clone, Copy)]
+enum Reads {
+    /// The member that runs it, all of the change where `whole` says so.
+    Member { whole: bool },
+    /// A chat that it is laid into afterwards, which may fail.
+    Chat,
+}
+
+/// What a take gave.
+enum Gave {
+    /// The change or its form could not be printed.
+    Nothing,
+    /// The text, with what is written down once a chat holds it.
+    Text(Option<Keeps>),
+}
+
+/// What a take prints for a chat.
+pub(crate) struct Prints {
+    /// Each part, by a call of its own. None where the change or its form could not be printed.
+    pub(crate) calls: Vec<ShownCall>,
+    /// What is written down once the chat holds them.
+    pub(crate) keeps: Option<Keeps>,
 }
 
 impl SeatArgs {
@@ -329,13 +372,14 @@ impl SeatArgs {
     }
 
     /// Prints what the member of `place` reads of the review that it `taken` has, with the asks `owed` at it: of a pull request
-    /// the first part, all of the change where `whole` says so. False where the change or its form could not be printed.
+    /// the first part. What a chat is given is written down by whoever lays it there.
     fn tells(
         (place, store): (&Company<'_>, &Store),
         out: &mut dyn Output,
         (taken, owed): (Taken, &str),
-        whole: bool,
-    ) -> Result<bool, Refusal> {
+        by: Reads,
+    ) -> Result<Gave, Refusal> {
+        let whole = matches!(by, Reads::Member { whole: true });
         let Taken {
             change,
             said,
@@ -357,7 +401,7 @@ impl SeatArgs {
         let said = format!("{said}\n{owed}").trim_end().to_owned();
         let ChangeName::PullRequest(pr) = &change else {
             out.print(format_args!("{said}\n"))?;
-            return Ok(true);
+            return Ok(Gave::Text(None));
         };
         // The seat is taken: without a text or a form its review is given all the same.
         let printed = Printed::of(place.env());
@@ -377,7 +421,7 @@ impl SeatArgs {
                     "{said}\nThe change and its form are not here: {why}\n`co pr take {pr}` tries again, and `co pr diff {pr}` \
                      prints the change.\n"
                 ))?;
-                return Ok(false);
+                return Ok(Gave::Nothing);
             }
         };
         let folder = forms.text(pr);
@@ -386,12 +430,17 @@ impl SeatArgs {
             aside: whole,
             ..Earlier::of(place, &forms, (pr, form.head()))?
         };
-        if form.again && first.is_some() && !whole && earlier.printed {
+        let has = match by {
+            Reads::Member { .. } => earlier.printed,
+            // What was printed for a chat may never have been laid there.
+            Reads::Chat => earlier.holds(form.head()),
+        };
+        if form.again && first.is_some() && !whole && has {
             let last = SeatArgs::form(&form, pr)?;
             out.print(format_args!(
                 "{said}\nThe change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
             ))?;
-            return Ok(true);
+            return Ok(Gave::Text(None));
         }
         // A conversation without an earlier look has nothing that a change since its member's verdict could rest on.
         let anew = earlier.kept.is_some() && earlier.look.is_none();
@@ -434,27 +483,36 @@ impl SeatArgs {
         let text = text.ending(&SeatArgs::form(&form, pr)?, printed);
         text.write(&folder).map_err(Refusal::of)?;
         let length = place.build().review_length()?;
-        let reads_whole = given.is_some();
+        let mut gave = match given {
+            Some(_) => Gave::Text(None),
+            None => Gave::Nothing,
+        };
         if let Some((_, look, rests)) = given {
             let look = Look {
                 parts: SeatArgs::marks(pr, &forms, length).map_err(Refusal::of)?,
                 ..look
             };
-            // Without it the next take prints the whole.
-            if let Err(error) = earlier.keeps(look, rests) {
-                tracing::warn!(%pr, %error, "what is printed is not kept");
+            let keeps = earlier.keeps(look, rests);
+            match by {
+                Reads::Chat => gave = Gave::Text(keeps),
+                Reads::Member { .. } => {
+                    // Without it the next take prints the whole.
+                    if let Some(Err(error)) = keeps.map(|keeps| keeps.write()) {
+                        tracing::warn!(%pr, %error, "what is printed is not kept");
+                    }
+                }
             }
         }
         SeatArgs::prints(out, pr, &forms, (NonZeroUsize::MIN, length))?;
-        Ok(reads_whole)
+        Ok(gave)
     }
 
     /// What `co pr take` and `co change take` print to the member of `place`, who has the review `taken` and the asks `owed` at
-    /// it: each part of it that was not printed yet by a call of its own. None where the change or its form could not be printed.
+    /// it, for a chat that it is laid into.
     pub(crate) fn opened(
         (place, store): (&Company<'_>, &Store),
         (taken, owed): (Taken, &str),
-    ) -> Result<Vec<ShownCall>, Refusal> {
+    ) -> Result<Prints, Refusal> {
         let change = taken.change.clone();
         let kind = match &change {
             ChangeName::PullRequest(_) => "pr",
@@ -462,16 +520,20 @@ impl SeatArgs {
         };
         let command = format!("co {kind} take {change}");
         let mut out = Vec::new();
-        if !SeatArgs::tells((place, store), &mut out, (taken, owed), false)? {
-            return Ok(Vec::new());
-        }
+        let gave = SeatArgs::tells((place, store), &mut out, (taken, owed), Reads::Chat)?;
+        let Gave::Text(keeps) = gave else {
+            return Ok(Prints {
+                calls: Vec::new(),
+                keeps: None,
+            });
+        };
         let shown = |command: String, out: Vec<u8>| {
             let printed = String::from_utf8(out).map_err(Refusal::of)?;
             Ok::<_, Refusal>(ShownCall { command, printed })
         };
         let mut calls = vec![shown(command.clone(), out)?];
         let ChangeName::PullRequest(pr) = &change else {
-            return Ok(calls);
+            return Ok(Prints { calls, keeps });
         };
         let forms = Forms::of(place, store, None)?;
         let length = place.build().review_length()?;
@@ -481,7 +543,7 @@ impl SeatArgs {
             SeatArgs::prints(&mut out, pr, &forms, (number, length))?;
             calls.push(shown(format!("{command} --part {number}"), out)?);
         }
-        Ok(calls)
+        Ok(Prints { calls, keeps })
     }
 }
 
@@ -524,7 +586,8 @@ impl Command for SeatArgs {
         let owed = taken.action.clone().map(NamedAction::Key);
         let owed = owed.map(|action| place.owed_at(&action)).transpose()?;
         let owed = owed.unwrap_or_default();
-        SeatArgs::tells((place, store), &mut *ctx.out, (taken, &owed), self.whole)?;
+        let by = Reads::Member { whole: self.whole };
+        SeatArgs::tells((place, store), &mut *ctx.out, (taken, &owed), by)?;
         Ok(ExitCode::SUCCESS)
     }
 }
