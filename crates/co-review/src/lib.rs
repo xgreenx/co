@@ -46,6 +46,7 @@ pub mod helped;
 pub mod hindsight;
 pub mod holds;
 pub mod joined;
+pub mod lacks;
 pub mod last_look;
 pub mod last_row;
 mod layout;
