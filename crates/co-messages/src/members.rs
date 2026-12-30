@@ -17,6 +17,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Build,
     CompanyRoles,
     CompanySession,
@@ -118,6 +119,12 @@ pub trait Staff: Send + Sync {
     /// The action that a person's `typed` means; none for a row that nobody has and that is free for no role. A staff that
     /// reads no tasks knows none.
     fn key(&self, _typed: NamedAction) -> Result<Option<Action>, Refusal> {
+        Ok(None)
+    }
+
+    /// Since when the chat of `member` holds a conversation that is lent to it for a summary. A staff that reads no roster knows
+    /// none.
+    fn lent(&self, _member: &CompanySession) -> Result<Option<At>, Refusal> {
         Ok(None)
     }
 
@@ -411,6 +418,11 @@ impl Staff for KeptStaff {
     fn rows(&self, task: &TaskId) -> Result<Vec<String>, Refusal> {
         let plan = self.store.plan(task.as_str()).map_err(Refusal::of)?;
         Ok(plan.rows().iter().map(|row| row.id().to_owned()).collect())
+    }
+
+    fn lent(&self, member: &CompanySession) -> Result<Option<At>, Refusal> {
+        let roster = self.members()?.roster;
+        Ok(roster.lent.get(member.as_str()).map(|lent| lent.at))
     }
 
     /// The work on a row is in the role of whoever has it, whichever one is typed; a change stands under its one name.

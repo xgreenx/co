@@ -53,6 +53,7 @@ use co_core::{
 use co_messages::{
     envelope::{
         EndedRoute,
+        LentRoute,
         PostAsk,
         PostRoute,
         StandsRoute,
@@ -447,9 +448,23 @@ impl StopHook {
         {
             return Ok(None);
         }
+        // Such a chat writes the summary that it is asked for: what its member goes on with waits for its own conversation.
+        let is_lent = ask::<LentRoute>(&daemon, &(), by.deadline()).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook stop: whether the chat holds a lent conversation was not read");
+            false
+        });
+        if is_lent && input.stop_hook_active {
+            return Ok(None);
+        }
+        let unlisted = unlisted.filter(|_| !is_lent);
         let due = match by {
+            _ if is_lent => None,
             EndsBy::Words => input.due(&daemon, by.deadline()),
             EndsBy::Act(behind) => behind.due.cloned(),
+        };
+        let goes_on = || match is_lent {
+            true => Vec::new(),
+            false => input.goes_on(ctx, &daemon, due.as_ref(), by),
         };
         let moves = due.as_ref().is_some_and(Due::moves);
         if moves && input.stop_hook_active {
@@ -472,10 +487,7 @@ impl StopHook {
         }
         // A notice or an offer alone waits for the next wake; once another item blocks, the block carries it too.
         if !open.iter().any(Item::holds_a_turn) {
-            let parts: Vec<String> = asked
-                .into_iter()
-                .chain(input.goes_on(ctx, &daemon, due.as_ref(), by))
-                .collect();
+            let parts: Vec<String> = asked.into_iter().chain(goes_on()).collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
         let mut room = HookRoom::hook();
@@ -518,7 +530,7 @@ impl StopHook {
             .into_iter()
             .chain(list)
             .chain(asked)
-            .chain(input.goes_on(ctx, &daemon, due.as_ref(), by))
+            .chain(goes_on())
             .collect();
         Ok(Some(parts.join(GAP)))
     }

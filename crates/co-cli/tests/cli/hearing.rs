@@ -237,6 +237,12 @@ impl Company {
         }
     }
 
+    /// Whether `sent` reaches the developer now.
+    fn hears(hearing: &StoreHearing, sent: &Sent) -> bool {
+        let member = DEV.parse().expect("a session");
+        hearing.look().heard(&member, sent)
+    }
+
     fn path(&self, under: &str) -> PathBuf {
         self.home.path().join(under)
     }
@@ -440,19 +446,41 @@ fn under_a_hold_only_the_owner_the_managers_and_the_watchers_word_of_it_are_hear
     let company = Company::new();
     company.roster(&[&HIRED[0], &HIRED[1], &HOLD]);
     let hearing = company.hearing();
-    assert!(
-        hearing
-            .look()
-            .heard(&Company::sent("W-0001", "is the oven off?"))
-    );
-    assert!(hearing.look().heard(&Company::sent(MANAGER, "merge it")));
-    assert!(hearing.look().heard(&Company::sent(WATCHER, &HELD)));
-    assert!(!hearing.look().heard(&Company::sent(WATCHER, "a PR moved")));
-    assert!(
-        !hearing
-            .look()
-            .heard(&Company::sent(DEV, "a review, please"))
-    );
+    assert!(Company::hears(
+        &hearing,
+        &Company::sent("W-0001", "is the oven off?")
+    ));
+    assert!(Company::hears(
+        &hearing,
+        &Company::sent(MANAGER, "merge it")
+    ));
+    assert!(Company::hears(&hearing, &Company::sent(WATCHER, &HELD)));
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(WATCHER, "a PR moved")
+    ));
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(DEV, "a review, please")
+    ));
+}
+
+/// Breaks: keep the owner's word, or the watcher's of a hold, from a chat that holds a lent conversation; or let a message of its
+/// member's own through.
+#[test]
+fn a_lent_chat_hears_the_owner_and_nothing_of_its_member_s() {
+    let company = Company::new();
+    let lent = r#"{"v": 1, "kind": "lent", "at": "2026-12-17T10:00:00+00:00", "session": "local_dev", "folder": "/dev", "actions": ["developer/work/T-0001/Menu"]}"#;
+    company.roster(&[&HIRED[0], &HIRED[1], lent]);
+    let hearing = company.hearing();
+    let heard = [
+        ("W-0001", "is the oven off?"),
+        (WATCHER, &*HELD),
+        (WATCHER, "a PR moved"),
+        (MANAGER, "merge it"),
+    ]
+    .map(|(sender, text)| Company::hears(&hearing, &Company::sent(sender, text)));
+    assert_eq!(heard, [true, true, false, false]);
 }
 
 /// The owner's hold reaches a hearing at its next look, with no earlier read of the roster left to age out. Break: the
@@ -461,17 +489,15 @@ fn under_a_hold_only_the_owner_the_managers_and_the_watchers_word_of_it_are_hear
 fn a_hold_appended_since_the_last_look_is_heard_at_once() {
     let company = Company::new();
     let hearing = company.hearing();
-    assert!(
-        hearing
-            .look()
-            .heard(&Company::sent(DEV, "a review, please"))
-    );
+    assert!(Company::hears(
+        &hearing,
+        &Company::sent(DEV, "a review, please")
+    ));
     company.roster(&[&HIRED[0], &HIRED[1], &HOLD]);
-    assert!(
-        !hearing
-            .look()
-            .heard(&Company::sent(DEV, "a review, please"))
-    );
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(DEV, "a review, please")
+    ));
 }
 
 #[test]
@@ -660,7 +686,10 @@ fn a_store_that_does_not_read_hears_nothing_and_keeps_the_member() {
     let company = Company::new();
     company.roster(&["{\"v\": 1, \"kind\": \"hired\", \"at\": \"no time\"}"]);
     let hearing = company.hearing();
-    assert!(!hearing.look().heard(&Company::sent(MANAGER, "merge it")));
+    assert!(!Company::hears(
+        &hearing,
+        &Company::sent(MANAGER, "merge it")
+    ));
     assert!(hearing.look().kept(&company_session(DEV)));
     assert!(
         hearing.look().stopped(&company_session(DEV)),

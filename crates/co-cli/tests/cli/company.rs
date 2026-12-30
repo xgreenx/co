@@ -148,6 +148,7 @@ use co_messages::{
         AnsweredBy,
         Envelope,
         Kind,
+        LentRoute,
         Message,
         MessageId,
         Outgoing,
@@ -351,6 +352,8 @@ struct Post(Arc<Mutex<Vec<Outgoing>>>, Arc<Mutex<Queue>>);
 struct Queue {
     /// Its open items.
     open: Vec<Item>,
+    /// Whether its chat holds a lent conversation.
+    lent: bool,
     /// Each resolution the daemon took.
     resolved: Vec<Resolve>,
     /// Each message marked taken.
@@ -653,6 +656,7 @@ impl Case {
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
+                (LentRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").lent),
                 (HandsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").hands),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),

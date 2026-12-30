@@ -324,3 +324,52 @@ fn a_conversation_that_is_resumed_keeps_its_marks_and_a_compacted_one_does_not()
         assert_eq!(mark.exists(), stays, "{source}");
     }
 }
+
+/// Breaks: hold the turn of a chat with a lent conversation over what its member left, over its next piece, a review or the news;
+/// ask it for the summaries of its member; let it end while it has not read what the lent one is asked; or keep it so once the
+/// member's own conversation is back.
+#[test]
+fn a_chat_with_a_lent_conversation_is_held_for_nothing_of_its_member_s() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    let asked = Item::Unread {
+        id: "M-0012".parse::<MessageId>().expect("an id"),
+        from: member_name("co-watch"),
+        at: "2026-12-17T11:00:00+00:00".parse::<At>().expect("a moment"),
+        wake: Wake::Now,
+        quiet: false,
+        landed: None,
+    };
+    {
+        let mut queue = post.1.lock().expect("the queue");
+        queue.rest = Some(GivenRest {
+            member: "local_dev-9".to_owned(),
+            rows: BTreeSet::new(),
+            line: "What you left".to_owned(),
+        });
+        queue.news = Some(GivenNews {
+            member: "local_dev-9".to_owned(),
+            tasks: vec![case.task.clone()],
+            line: "News of the tasks you run".to_owned(),
+        });
+        queue.review = Some("A request waits for a review".to_owned());
+    }
+    let ends = |open: &[Item], kept_going: bool| {
+        post.1.lock().expect("the queue").open = open.to_vec();
+        let input = format!(
+            r#"{{"hook_event_name": "Stop", "session_id": "claude-dev-9", "stop_hook_active": {kept_going}}}"#
+        );
+        let ran = case.co("dev-9", &["hook", "stop"], &input);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    };
+    post.1.lock().expect("the queue").lent = true;
+    assert_eq!((ends(&[], false), ends(&[], true)), Default::default());
+    let held = ends(slice::from_ref(&asked), false);
+    assert!(held.contains("M-0012"), "{held}");
+    assert!(!held.contains("What you left"), "{held}");
+    post.1.lock().expect("the queue").lent = false;
+    let own = ends(&[], false);
+    assert!(own.contains("What you left"), "{own}");
+}

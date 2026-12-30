@@ -1,6 +1,8 @@
 //! The whole way of a piece of work between conversations, over the daemon's own look at the chats, their processes and their
 //! files. No model, request or code stands behind it.
 
+mod lent;
+
 use std::{
     collections::{
         BTreeMap,
