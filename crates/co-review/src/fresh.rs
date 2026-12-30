@@ -763,7 +763,8 @@ impl FreshStart<'_> {
         worked.collect()
     }
 
-    /// Those whose conversation is over, by session, and by what: the next piece they took, or enough reviews; of `one` alone, where that names a session.
+    /// Those whose conversation is over, by session, and by what: the next piece they took, or enough reviews; of `one`
+    /// alone, where that names a session.
     fn over(
         &self,
         store: &ReadStore,

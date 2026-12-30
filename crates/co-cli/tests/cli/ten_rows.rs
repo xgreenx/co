@@ -726,7 +726,7 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     );
     case.takes("arch-1", "Shape");
     case.takes("dev-1", "Store");
-    // Who parks a row stays with it at first, so this one leaves the staff and dev-2 takes what comes next.
+    // It leaves the staff once it parked the row, and dev-2 takes what comes next.
     case.hire("dev-4", "developer");
     case.takes("dev-4", "Fee");
     case.takes("dev-3", "Clean");

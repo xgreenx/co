@@ -44,7 +44,10 @@ use co_store::{
     },
     store::StoreError,
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
@@ -103,14 +106,16 @@ impl Way {
             .map(|row| format!("| {row}: its part | free (developer) | 5 | open |\n"));
         let head = "| task | owner | points | state |\n|---|---|---|---|\n";
         fs::write(way.plan(), head.to_owned() + &rows.concat())?;
-        way.begins(FIRST)?;
+        // The logs hold whole seconds: what is of the moment it began in counts as before it.
+        let hour_ago = Timestamp::now() - SignedDuration::from_hours(1);
+        way.begins(FIRST, hour_ago)?;
         Ok(way)
     }
 
-    /// The member runs the empty `conversation` from now on.
-    fn begins(&self, conversation: &str) -> Outcome {
+    /// The member runs the empty `conversation` since `at`.
+    fn begins(&self, conversation: &str, at: Timestamp) -> Outcome {
         self.staff(&Change::Began(Began {
-            at: Timestamp::now().into(),
+            at: at.into(),
             session: SESSION.to_owned(),
             conversation: conversation.to_owned(),
             empty: true,
@@ -204,7 +209,7 @@ fn what_comes_back_finds_the_conversation_that_knows_it() -> Outcome {
 
     let page = way.takes(FIRST, "Page")?;
     assert!(page.contains(ANEW), "{page}");
-    way.begins(SECOND)?;
+    way.begins(SECOND, Timestamp::now())?;
     let page = way.takes(SECOND, "Page")?;
     assert!(!page.contains(ANEW), "{page}");
     assert_eq!(known(FIRST)?, first);

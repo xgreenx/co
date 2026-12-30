@@ -63,7 +63,7 @@ impl fmt::Display for AskedRow {
         match self {
             AskedRow::One(row) => writeln!(
                 f,
-                "{row} waits for the answer: stay with it, and `co take` gives you another row once that takes long"
+                "{row} waits for the answer: `co take` gives you another row meanwhile"
             ),
             AskedRow::OneOf(rows) => writeln!(
                 f,
