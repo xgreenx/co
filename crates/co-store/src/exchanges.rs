@@ -68,7 +68,7 @@ impl Exchanges {
         now: Timestamp,
     ) -> Result<String, BeginsError> {
         let text = self.beginning(build)?;
-        let folder = serde_json::to_string(folder).expect("a text is a string of JSON");
+        let folder = serde_json::to_string(folder).map_err(BeginsError::Folder)?;
         // The folder last: its name may hold any text.
         Ok(text
             .replace(CONVERSATION, name)
@@ -136,6 +136,9 @@ pub enum BeginsError {
     /// It does not say where the chat's folder goes, without which nothing starts the chat again.
     #[error("{} does not name the chat's folder: write `\"cwd\": \"{FOLDER}\"` into its first line", .0.display())]
     Homeless(PathBuf),
+    /// The chat's folder has no form in JSON.
+    #[error("the chat's folder can't be written down: {0}")]
+    Folder(serde_json::Error),
 }
 
 impl Switches for Exchanges {
