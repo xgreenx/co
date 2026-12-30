@@ -105,6 +105,7 @@ use co_core::{
     },
 };
 use indexmap::IndexMap;
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -1575,13 +1576,15 @@ impl Task {
         Some(linked.at)
     }
 
-    /// Whether `co` calls the reviewers of `pr`: one linked since `routing` says so, and any of someone outside the
-    /// company, who asks nobody by hand.
-    pub fn calls_reviewers(&self, pr: &impl NamesChange, routing: &Routing) -> bool {
-        self.outside.contains_key(pr)
-            || self
-                .linked_at(pr)
-                .is_some_and(|at| routing.calls_reviewers(at))
+    /// Whether `co` calls the reviewers of `pr` at `now`: of every one once `routing` says so, and always of one by someone
+    /// outside the company, who asks nobody by hand.
+    pub fn calls_reviewers(
+        &self,
+        pr: &impl NamesChange,
+        routing: &Routing,
+        now: Timestamp,
+    ) -> bool {
+        self.outside.contains_key(pr) || routing.calls_reviewers(now)
     }
 
     /// The rows whose linked requests are all settled and one at least merged since the row was last taken, each with

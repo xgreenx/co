@@ -216,7 +216,11 @@ impl<G: GitHub> Teller<G> {
         let mut reviewers = BTreeSet::new();
         // Where the reviewers are called, a call tells them.
         let set = self.reads.settings.now();
-        if pushed.task.calls_reviewers(pushed.url, &set.config.routing) {
+        let now = self.reads.clock.now();
+        if pushed
+            .task
+            .calls_reviewers(pushed.url, &set.config.routing, now)
+        {
             return Ok(reviewers);
         }
         for member in pushed.reviewers(gone) {

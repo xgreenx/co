@@ -383,7 +383,7 @@ impl fmt::Display for Waits<'_> {
                 ..
             }) => {
                 write!(f, "the end of {}'s hold", called(by))?;
-                if let Some(finder) = finder {
+                if let Some(finder) = finder.as_ref().filter(|finder| *finder != by) {
                     write!(f, " by the word of {}", called(finder))?;
                 }
                 write!(f, ", set {at}: {reason}")

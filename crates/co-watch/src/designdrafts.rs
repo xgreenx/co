@@ -606,8 +606,8 @@ impl Duty for DesignDrafts {
         let holds: Vec<(bool, Option<At>)> = self.room.read(|mailroom| {
             let of = |one: &Called| {
                 (
-                    !mailroom.pr_holds(&one.pr).is_empty(),
-                    mailroom.pr_let_go(&one.pr),
+                    mailroom.review_hold(&one.pr).is_some(),
+                    mailroom.reviews_let_go(&one.pr),
                 )
             };
             called.iter().map(of).collect()

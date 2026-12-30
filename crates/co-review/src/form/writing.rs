@@ -112,6 +112,7 @@ impl Company<'_, Store> {
             voice,
             role,
             files,
+            now: self.store.as_ref().now(),
         };
         let offer = approver.asked().then(|| approver.offer());
         let merge = &self.config.approvals.merge;

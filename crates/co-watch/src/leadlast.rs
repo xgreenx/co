@@ -13,7 +13,6 @@ use std::{
         HashSet,
     },
     io,
-    slice,
     sync::Arc,
     time::Duration,
 };
@@ -260,7 +259,7 @@ impl Wait {
     }
 }
 
-/// An open request that no word holds.
+/// An open request that no word keeps from its reviews.
 struct Open {
     pr: PullRequestRef,
     /// Who judges it: its task's lead, or the manager where the task has none or the lead wrote it.
@@ -278,7 +277,7 @@ impl Open {
     fn all(
         (index, gone): (&Index, &Absent),
         questions: &TaskQuestions,
-        routing: &Routing,
+        (routing, now): (&Routing, Timestamp),
         looked: &Looked,
     ) -> Vec<Open> {
         let mut open = Vec::new();
@@ -298,7 +297,7 @@ impl Open {
                     .unwrap_or(MANAGER)
                     .to_owned(),
                 events,
-                called: task.calls_reviewers(pr, routing),
+                called: task.calls_reviewers(pr, routing, now),
                 task: (!same).then(|| Arc::clone(task)),
             });
         }
@@ -380,7 +379,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
             Open::all(
                 (index, &roster.gone(&set.limits)),
                 &questions,
-                &set.config.routing,
+                (&set.config.routing, now),
                 &self.looked,
             )
         })?;
@@ -393,10 +392,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         self.looked.next = waits.map(|wait| wait.due).filter(|due| *due > now).min();
         let directory = self.staff.reach()?.directory;
         wanted.retain(|_, (pr, _)| {
-            self.sends
-                .room
-                .held(&directory, slice::from_ref(pr))
-                .is_empty()
+            let room = &self.sends.room;
+            room.read(|mailroom| mailroom.review_hold(pr).is_none())
         });
 
         // Whom an ask is out to that still stands, or of which that is not known.
