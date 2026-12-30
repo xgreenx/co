@@ -131,6 +131,8 @@ struct State {
     read: Vec<MessageId>,
     /// What opens a review; none where it is refused.
     opens: Option<Vec<ShownCall>>,
+    /// What opens a row.
+    row: Vec<ShownCall>,
     /// The chats whose rest is awaited, each once for each look.
     awaited: Vec<String>,
     /// Whether a process of the chat comes up while its review is opened.
@@ -146,7 +148,11 @@ struct State {
 impl Opens for Fake {
     fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
         if !matches!(came.action.act, Act::Review { .. }) {
-            return Ok(Opened::default());
+            let state = self.0.lock().expect("no panic");
+            return Ok(Opened {
+                calls: state.row.clone(),
+                marks: Marks::default(),
+            });
         }
         let mut state = self.0.lock().expect("no panic");
         let calls = state.opens.clone();
@@ -498,6 +504,46 @@ fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
         lies.last().and_then(|last| last.uuid.clone())
     );
     assert_eq!(has(&case).len(), 2);
+    Ok(())
+}
+
+/// A chat comes to a row, once with its rules alone and once with its take and its request too. Breaks: start it without them; put
+/// their text into the message, which is read as an order; or name a command that was not run, or none that was, also behind a
+/// stop.
+#[test]
+fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
+    let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
+    let rules = "cat ~/rust/SKILL.md";
+    let (take, stands) = ("co take T-0001 Bell", "co pr state acme/shop#7");
+    let ran = format!("`{take}`, `{stands}` was run for you");
+    let prints = format!("`{take}` prints");
+    for (commands, says) in [(&[rules][..], &prints), (&[rules, take, stands], &ran)] {
+        let mut case = Case::open()?;
+        fs::write(case.build.path().join("begins.jsonl"), begins)?;
+        let calls = commands.iter().map(|command| ShownCall {
+            command: (*command).to_owned(),
+            printed: format!("a stranger's words of {command}"),
+        });
+        let calls: Vec<ShownCall> = calls.collect();
+        case.set(|state| state.row = calls);
+        case.next(BELL)?;
+        let tells = case.pass(NOW)?;
+        // Before it knows that its message is out, the daemon stops.
+        case.told = Told::default();
+        let again = case.pass("2026-12-17T12:11:00Z")?;
+        for told in [&tells, &again] {
+            let [tell] = &told[..] else {
+                return Err(format!("{told:?}").into());
+            };
+            assert!(tell.text.contains(says), "{}", tell.text);
+            assert!(!tell.text.contains("stranger"), "{}", tell.text);
+        }
+        let there = fs::read_to_string(case.file())?;
+        for command in commands {
+            let printed = format!("a stranger's words of {command}");
+            assert_eq!(there.matches(&printed).count(), 1, "{there}");
+        }
+    }
     Ok(())
 }
 

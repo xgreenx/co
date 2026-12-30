@@ -323,7 +323,14 @@ impl Company<'_> {
                 return Ok(None);
             }
         }
-        let new = |piece: &FreeRow| !mine.iter().any(|one| one.is(piece));
+        // A take of its own begins a piece anew: what named it before counts for the take before.
+        let new = |piece: &FreeRow| {
+            let take = board.take(piece).filter(|take| take.name == member.name);
+            let since = take.map(|take| Timestamp::from(take.at));
+            !mine
+                .iter()
+                .any(|one| one.is(piece) && since.is_none_or(|since| one.at >= since))
+        };
         let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
         let hearers = named.iter().filter(|one| one.at >= lately).copied();
         let hearers: Vec<Named<'_>> = hearers.chain(on_the_way.since(lately)).collect();

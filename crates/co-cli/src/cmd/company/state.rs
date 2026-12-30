@@ -27,6 +27,7 @@ use co_review::{
         StateRoute,
     },
 };
+use co_session::shown::ShownCall;
 use co_watch::{
     calls::CallsRoute,
     crowded::PlaceRoute,
@@ -35,7 +36,9 @@ use co_watch::{
 use crate::{
     Checked,
     Command,
+    Company,
     Context,
+    Output,
     cmd::{
         msg::{
             ANSWER,
@@ -118,7 +121,7 @@ impl Command for StateArgs {
             if at > 0 {
                 ctx.out.print("\n")?;
             }
-            if let Err(why) = Self::print(ctx, url) {
+            if let Err(why) = Self::print(&ctx.company, &mut *ctx.out, url) {
                 refused = refused.and(Err(why));
             }
         }
@@ -127,9 +130,29 @@ impl Command for StateArgs {
 }
 
 impl StateArgs {
+    /// `co pr state` of `url` by what the daemon keeps of it, for a chat that it is laid into; none where GitHub had to be asked.
+    pub(crate) fn opened(
+        place: &Company<'_>,
+        url: &PullRequestRef,
+    ) -> Result<Option<ShownCall>, Refusal> {
+        let Some(kept) = ask::<StateRoute>(place.daemon()?, url, ANSWER)? else {
+            return Ok(None);
+        };
+        let mut out = Vec::new();
+        out.print(kept)?;
+        Self::beside(place, &mut out, url)?;
+        Ok(Some(ShownCall {
+            command: format!("co pr state {url}"),
+            printed: String::from_utf8(out).map_err(Refusal::of)?,
+        }))
+    }
+
     /// Prints where `url` stands.
-    fn print(ctx: &mut Context<'_>, url: &PullRequestRef) -> Result<(), Refusal> {
-        let place = &ctx.company;
+    fn print(
+        place: &Company<'_>,
+        out: &mut dyn Output,
+        url: &PullRequestRef,
+    ) -> Result<(), Refusal> {
         let github = place.github()?.with_reserve();
         // Without the daemon, or where it does not keep all of it, GitHub tells.
         let kept = place
@@ -138,8 +161,8 @@ impl StateArgs {
         let here = Checkout::at(".");
         match kept {
             Ok(Some(kept)) => match Self::just_pushed(url, &here, kept.head.as_ref()) {
-                Some(newer) => ctx.out.print(newer)?,
-                None => ctx.out.print(kept)?,
+                Some(newer) => out.print(newer)?,
+                None => out.print(kept)?,
             },
             Ok(None) | Err(_) => {
                 let mut co = place.showing()?;
@@ -148,7 +171,7 @@ impl StateArgs {
                         let Some(head) = Self::newer(&here, &heads) else {
                             return Err(CompanyError::Moved { pr, heads }.into());
                         };
-                        ctx.out.print(JustPushed { pr, head })?;
+                        out.print(JustPushed { pr, head })?;
                     }
                     state => {
                         let state = state?;
@@ -156,28 +179,37 @@ impl StateArgs {
                         let told = open.then(|| Head::from(&state.standing.ci));
                         // GitHub too tells of the head before for some seconds.
                         match Self::just_pushed(url, &here, told.as_ref()) {
-                            Some(newer) => ctx.out.print(newer)?,
-                            None => ctx.out.print(state)?,
+                            Some(newer) => out.print(newer)?,
+                            None => out.print(state)?,
                         }
                     }
                 }
             }
         }
+        Self::beside(place, out, url)
+    }
+
+    /// Prints what else is known of `url`: what the checks of its push found, its seats and its place in the line.
+    fn beside(
+        place: &Company<'_>,
+        out: &mut dyn Output,
+        url: &PullRequestRef,
+    ) -> Result<(), Refusal> {
         if let Some(found) = KeptChecks::told(place, url) {
-            ctx.out.print(format_args!("{found}\n"))?;
+            out.print(format_args!("{found}\n"))?;
         }
         // Without the daemon nobody is called.
         let seats = place
             .daemon()
             .and_then(|daemon| Ok(ask::<CallsRoute>(daemon, &url.name(), ANSWER)?));
         for seat in seats.unwrap_or_default() {
-            ctx.out.print(format_args!("{seat}\n"))?;
+            out.print(format_args!("{seat}\n"))?;
         }
         let waits = place
             .daemon()
             .and_then(|daemon| Ok(ask::<PlaceRoute>(daemon, url, ANSWER)?));
         if let Ok(Some(waits)) = waits {
-            ctx.out.print(format_args!("{waits}\n"))?;
+            out.print(format_args!("{waits}\n"))?;
         }
         Ok(())
     }
