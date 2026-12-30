@@ -418,6 +418,8 @@ impl Conversations {
             // It lies in its place already where a stop came after that move.
             found.lies = found.lies.or(lies.map(|lies| lies.path().to_owned()));
             found.knows = under_own(known);
+            let content = Action::keeper(known).map(|keeper| roster.content(keeper));
+            found.begun = content == Some((&*found.knows, true));
         }
         let past = |lies: &mut PathBuf| self.is_past(&Transcript::at(lies.clone()), now);
         found.past = found.lies.take_if(past);

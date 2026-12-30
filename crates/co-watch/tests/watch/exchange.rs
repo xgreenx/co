@@ -1023,3 +1023,31 @@ fn a_review_goes_on_beside_the_row_that_both_conversations_know() -> Outcome {
     );
     Ok(())
 }
+
+/// The worker reviewed apart from the work, and its chat left that conversation for an empty one. Break: forget that the daemon
+/// began it for the review alone, and the author's next take begins the review anew.
+#[test]
+fn a_review_apart_that_a_chat_left_is_one_still() -> Outcome {
+    const EARLIER: &str = "7d0c1f9e-5b2a-4c3d-8e4f-0000000000e2";
+    let mut case = Case::open()?;
+    fs::write(
+        case.file().with_file_name(format!("{EARLIER}.jsonl")),
+        "the review",
+    )?;
+    let begun = Change::Holds(Holds {
+        at: "2026-12-17T11:00:00+00:00".parse()?,
+        session: WORKER.session.to_owned(),
+        conversation: EARLIER.to_owned(),
+        actions: vec![READER.action()],
+        begun: true,
+        given: Vec::new(),
+    });
+    case.logs(&[begun.line()?])?;
+    case.next(READER.action)?;
+    case.set(|state| state.next.iter_mut().for_each(|next| next.apart = true));
+    assert_eq!(case.pass(NOW)?.len(), 1);
+    assert_eq!(fs::read_to_string(case.file())?, "the review");
+    let roster = case.folder.store().reading().roster()?;
+    assert_eq!(roster.begun_for(WORKER.session), Some(&READER.action()));
+    Ok(())
+}

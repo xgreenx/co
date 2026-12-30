@@ -21,6 +21,7 @@ use co_fixtures::tasks::{
     URL,
     pull,
 };
+use co_ledger::times::Waits;
 use co_messages::members::KeptStaff;
 use co_store::{
     action::Action,
@@ -87,14 +88,17 @@ const TALKS: [(&str, &str, &str); 2] = [
 struct AtRest {
     board: CallBoard,
     staff: Arc<KeptStaff>,
+    settings: Arc<SettingsSet>,
     /// Who took a row.
     row: Option<Next>,
 }
 
 impl Chats for AtRest {
     fn next(&self) -> Result<Vec<Next>, Refusal> {
-        let moving = self.board.moving(&self.staff.members()?.roster).into_iter();
-        let next = moving.map(|(session, took)| Next {
+        let moving = self
+            .board
+            .moving(&self.settings, &self.staff.members()?.roster)?;
+        let next = moving.into_iter().map(|(session, took)| Next {
             session,
             action: took.action,
             apart: took.apart,
@@ -162,6 +166,7 @@ impl Case {
             chats: AtRest {
                 board: seats.duty.board.clone(),
                 staff: Arc::clone(&seats.duty.staff),
+                settings: seats.duty.settings.now(),
                 row: None,
             },
             noted: Vec::new(),
@@ -359,5 +364,37 @@ fn without_the_exchange_a_review_is_read_where_it_is_taken() -> Outcome {
     case.seats.called();
     assert!(!case.takes(FIRST)?.moves);
     assert_eq!(case.pass(1)?, []);
+    Ok(())
+}
+
+/// Break: know the way to a review in memory alone, and a daemon that starts anew before the turn is over leaves the reader
+/// waiting for a message that never comes.
+#[test]
+fn a_daemon_that_starts_anew_knows_who_goes_on_with_a_review() -> Outcome {
+    let mut case = Case::open()?;
+    case.seats.is(FIRST, "developer", Presence::Idle);
+    case.seats.called();
+    assert!(case.takes(FIRST)?.moves);
+    let board = CallBoard::of(Waits::default().into());
+    case.seats.duty.board = board.clone();
+    case.duty.chats.board = board;
+    case.seats.called();
+    assert_eq!(case.pass(1)?.len(), 1, "nobody starts the chat");
+    Ok(())
+}
+
+/// The staff log names another conversation than the one that asks. Break: end the turn there, though the exchange moves no
+/// chat whose process runs another conversation than the log says.
+#[test]
+fn a_take_from_a_conversation_that_the_log_does_not_name_ends_no_turn() -> Outcome {
+    let mut case = Case::open()?;
+    case.seats.is(FIRST, "developer", Presence::Idle);
+    case.seats.called();
+    let other = "7d0c1f9e-5b2a-4c3d-8e4f-0000000000ff";
+    let took = case.seats.taken_from(FIRST, other, Some(URL))?;
+    assert!(
+        !took.moves,
+        "its turn ends, and no exchange starts it again"
+    );
     Ok(())
 }

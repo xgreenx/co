@@ -347,6 +347,13 @@ impl Command for SeatArgs {
             SeatArgs::prints(&mut *ctx.out, pr, &forms, (number, length))?;
             return Ok(ExitCode::SUCCESS);
         }
+        if let Some(row) = place.acting(store)?.row_ahead()? {
+            return Err(Refusal::new(format!(
+                "no review is taken: this chat goes on with {} {} in the conversation of that row once your turn is over, and the \
+                 row would lose it. End your turn, and take the review there.",
+                row.task, row.row
+            )));
+        }
         let Taken {
             change,
             said,
