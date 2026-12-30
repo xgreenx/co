@@ -74,6 +74,7 @@ use rustix::process::{
 
 use super::{
     CURRENT,
+    CommandPath,
     FIRST,
     duties::{
         Handover,
@@ -452,8 +453,7 @@ impl Place<'_> {
 
     /// Whether the program names the command `call` among its own.
     fn knows(&self, call: &[&str]) -> Result<bool, Refusal> {
-        let call = call.join(" ");
-        Ok(self.asks(&["commands"])?.lines().any(|line| line == call))
+        Ok(CommandPath::is_listed(&self.asks(&["commands"])?, call))
     }
 
     /// What the program prints at `words`, asked by nobody of the staff.
