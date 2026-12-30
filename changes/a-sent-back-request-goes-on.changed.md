@@ -4,4 +4,4 @@
   does one with a row that `only <name>` keeps for them.
   Until somebody takes it, its author hears of no conflict and no failed check of it: whoever takes it does, also
   of what failed before. The take is refused where a hold or an open question stops one of its rows. `co pr link` takes no
-  single row out of such a request and names the `co take` that gives them all.
+  single row out of such a request and names the `co take` that gives them all; where one row is left open, it links.
