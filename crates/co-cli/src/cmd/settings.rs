@@ -94,6 +94,7 @@ use co_run::{
     Lanes,
     Runners,
 };
+use co_server::ServerTable;
 use co_shown::{
     PageFile,
     PageList,
@@ -524,6 +525,8 @@ pub enum Setting {
     Disk,
     /// The virtual machine Docker runs in.
     Docker,
+    /// What the rented machine for builds and tests has.
+    Server,
     /// After how many reviews a member begins an empty conversation.
     Fresh,
     /// The members that run another vendor's program.
@@ -618,6 +621,7 @@ impl Setting {
         Setting::Deploys,
         Setting::Disk,
         Setting::Docker,
+        Setting::Server,
         Setting::Fresh,
         Setting::Harness,
         Setting::Issues,
@@ -668,6 +672,7 @@ impl Setting {
             Setting::Deploys => "deploys.toml",
             Setting::Disk => "disk.toml",
             Setting::Docker => "docker.toml",
+            Setting::Server => "server.toml",
             Setting::Fresh => "fresh.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
@@ -738,6 +743,7 @@ impl Setting {
             | Setting::Checks
             | Setting::Deploys
             | Setting::Docker
+            | Setting::Server
             | Setting::Issues
             | Setting::Limits
             | Setting::Page
@@ -909,6 +915,7 @@ impl Setting {
             Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(DockerRules::of(build)?),
+            Setting::Server => drop(ServerTable::of(build)?),
             Setting::Fresh => drop(FreshReviews::of(build)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(IssueWatch::all(build)?),

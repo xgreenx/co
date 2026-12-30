@@ -50,6 +50,7 @@ pub mod cmd {
     pub mod roles;
     pub mod run;
     pub mod self_merge;
+    pub mod server;
     pub mod settings;
     pub mod shims;
     pub mod slack;
@@ -169,6 +170,7 @@ use cmd::{
         },
     },
     self_merge::SelfMergeCommand,
+    server::ServerArgs,
     settings::SettingsArgs,
     shims::ShimsArgs,
     slack::SlackArgs,
@@ -928,6 +930,8 @@ pub enum Area {
     Disk(DiskArgs),
     /// The virtual machine Docker runs in: whether it is on, and who holds it until when. It runs only while held.
     Docker(DockerArgs),
+    /// The rented machine for builds and tests: set one up, or see what it lacks.
+    Server(ServerArgs),
     /// Short sessions of the company's AWS accounts, cut to what `aws.toml` allows.
     Aws(AwsArgs),
     /// The machine's one queue of builds and tests.
@@ -990,6 +994,7 @@ impl Command for Area {
             Area::Callers(args) => args.queue(),
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
+            Area::Server(args) => args.queue(),
             Area::Run(args) => args.queue(),
             Area::Start(args) => args.queue(),
             Area::Agent(args) => args.queue(),
@@ -1060,6 +1065,7 @@ impl Command for Area {
             Area::Callers(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
+            Area::Server(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
             Area::Start(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),

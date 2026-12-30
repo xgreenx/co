@@ -1,0 +1,196 @@
+//! co-server's suite: the table, the folder, and the questions and mends in a shell of this computer in place of the
+//! machine's.
+
+use std::{
+    fs,
+    path::Path,
+};
+
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    RunError,
+    System,
+};
+use co_server::{
+    HostKey,
+    Login,
+    Needs,
+    Server,
+    ServerError,
+    ServerFolder,
+    ServerTable,
+};
+use tempfile::TempDir;
+
+const LINE: &str = "192.0.2.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
+const OTHER: &str = "192.0.2.8 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB8eHRwbGhkYFxYVFBMSERAPDg0MCwoJCAcGBQQDAgEA";
+
+/// Runs what a call has the machine run, in a shell here.
+struct Here;
+
+impl CommandRunner for Here {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let script = command.argv().last().cloned().unwrap_or_default();
+        let shell = ["bash".to_owned(), "-c".to_owned(), script];
+        System::default().run(&command.clone().with_argv(shell))
+    }
+}
+
+/// A machine whose call breaks off after its first answer.
+struct Cut;
+
+impl CommandRunner for Cut {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        Ok(Done {
+            program: command.argv()[0].clone(),
+            code: Some(0),
+            signal: None,
+            stdout: b"lacks 0\n".to_vec(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// A company whose machine needs two files in a folder of this computer.
+struct Company {
+    home: TempDir,
+    folder: ServerFolder,
+}
+
+impl Company {
+    fn open() -> Company {
+        let home = tempfile::tempdir().expect("a folder");
+        let folder = ServerFolder::at(home.path().join("machine"));
+        Company { home, folder }
+    }
+
+    fn server<'a>(&'a self, runner: &'a dyn CommandRunner, login: &str) -> Server<'a> {
+        Server {
+            runner,
+            folder: &self.folder,
+            setup_key: None,
+            login: login.parse().expect("a login"),
+        }
+    }
+
+    fn needs(&self, brings: &str) -> Needs {
+        let at = self.home.path().join("it's here");
+        let table = format!(
+            "starts = \"starts.sh\"\n[[need]]\nname = \"the file\"\nstands = '''[ -e \"{0}\" ]'''\nbrings = '''{brings} \"{0}\"'''\n",
+            at.display()
+        );
+        let table: ServerTable = toml::from_str(&table).expect("the table");
+        let login = "root@192.0.2.7".parse().expect("a login");
+        Needs::of(&table, &login, "#!/bin/bash\n", "ssh-ed25519 AAAA run\n")
+            .expect("its needs")
+    }
+}
+
+fn key(line: &str) -> HostKey {
+    line.parse().expect("a key")
+}
+
+/// Breaks: leave the quotes of a question to the shell; or take a mend that did nothing for done.
+#[test]
+fn what_is_lacking_is_named_until_it_was_brought() {
+    let company = Company::open();
+    let server = company.server(&Here, "root@192.0.2.7");
+    let needs = company.needs("touch");
+    let lacking = |needs| {
+        let answer = server.answers(needs).expect("an answer");
+        let names = answer.lacks.iter().map(|need| need.name.clone());
+        names.collect::<Vec<_>>()
+    };
+    assert!(lacking(&needs).contains(&"the file".to_owned()));
+    let file = needs.each().iter().find(|need| need.name == "the file");
+    let file = file.expect("the need of the table");
+
+    let idle = company.needs("true");
+    let idle = idle.each().iter().find(|need| need.name == "the file");
+    let idle = server.bring(idle.expect("the need of the table"));
+    assert!(matches!(idle, Err(ServerError::Lacks { .. })), "{idle:?}");
+
+    server.bring(file).expect("the file comes");
+    assert!(!lacking(&needs).contains(&"the file".to_owned()));
+}
+
+/// Break: take what a call said before it broke off for the whole answer.
+#[test]
+fn an_answer_that_broke_off_counts_for_nothing() {
+    let company = Company::open();
+    let needs = company.needs("touch");
+    let answer = company.server(&Cut, "root@192.0.2.7").answers(&needs);
+    assert!(matches!(answer, Err(ServerError::Cut)), "{answer:?}");
+}
+
+/// Break: count a question that the user of the runs can't ask as a yes.
+#[test]
+fn the_user_of_the_runs_says_what_it_could_not_ask() {
+    let company = Company::open();
+    let needs = company.needs("touch");
+    let mut server = company.server(&Here, "root@192.0.2.7");
+    server.login = Login::of_runs(server.login.address);
+    let answer = server.answers(&needs).expect("an answer");
+    let unasked = answer.unasked.iter().map(|need| need.name.as_str());
+    assert_eq!(unasked.collect::<Vec<_>>(), ["the firewall", "the file"]);
+}
+
+/// Breaks: write the address of the new machine before all else of it, or take the old one's away.
+#[test]
+fn a_new_machine_takes_the_old_ones_place_whole() {
+    let company = Company::open();
+    let (old, new): (Login, Login) = (
+        "root@192.0.2.7".parse().expect("a login"),
+        "ubuntu@192.0.2.8".parse().expect("a login"),
+    );
+    let folder = &company.folder;
+    folder.trust(&old, &key(LINE)).expect("the old one");
+    folder.open(&old).expect("its address");
+
+    let next = folder.next();
+    next.trust(&new, &key(OTHER)).expect("the new one");
+    assert_eq!(folder.address().expect("an address"), Some(old.address));
+    assert_eq!(folder.host_key().expect("a key"), Some(key(LINE)));
+
+    let at = company.home.path().join("machine/next");
+    for name in ["run-key", "run-key.pub"] {
+        fs::write(at.join(name), "new").expect("its key");
+    }
+    next.open(&new).expect("its address");
+    folder.replace_by(&next).expect("the new one's turn");
+    assert_eq!(folder.address().expect("an address"), Some(new.address));
+    assert_eq!(folder.host_key().expect("a key"), Some(key(OTHER)));
+    assert_eq!(folder.login().expect("a login"), Some(new));
+}
+
+/// The fingerprint is what `ssh-keygen -lf -` prints for the line.
+#[test]
+fn a_key_has_the_fingerprint_that_ssh_prints() {
+    let known = TempDir::new().expect("a folder");
+    let file = known.path().join("known");
+    fs::write(&file, LINE).expect("the line");
+    let words = ["ssh-keygen", "-lf", &file.display().to_string()].map(str::to_owned);
+    let command = Command::new(words, std::time::Duration::from_secs(30));
+    let printed = System::default().run(&command).expect("ssh-keygen");
+    let printed = String::from_utf8_lossy(&printed.stdout).into_owned();
+    assert_eq!(
+        printed.split_whitespace().nth(1),
+        Some(key(LINE).fingerprint().as_str())
+    );
+}
+
+/// Break: take a version for a repository that no tool brings.
+#[test]
+fn a_repository_uses_only_what_the_table_brings() {
+    let build = TempDir::new().expect("a folder");
+    let table =
+        "starts = \"s.sh\"\n[repository.\"ada/engine\"]\ntools = { node = \"1.2\" }\n";
+    fs::write(build.path().join("server.toml"), table).expect("the table");
+    let read = ServerTable::of(&co_core::Build::at(Path::new(build.path())));
+    assert_eq!(
+        read.expect_err("no such tool").to_string(),
+        "server.toml: ada/engine uses node 1.2, which no [[tool]] brings"
+    );
+}
