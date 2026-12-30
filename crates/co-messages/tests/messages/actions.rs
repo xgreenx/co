@@ -45,12 +45,12 @@ use co_messages::{
             Record,
             Sent,
             Settling,
-            Taken,
             Teller,
             Until,
             Wake,
         },
         room::Room,
+        taken::Taken,
     },
     msg::{
         acted::AskedAct,
