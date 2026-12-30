@@ -78,6 +78,21 @@ const OWN: &str = "https://github.com/ada/engine/pull/11";
 /// The request of the branch `brakes`, which one test links for `Brakes`.
 const BRAKES: &str = "https://github.com/ada/engine/pull/9";
 
+/// The address of a repository that has no request.
+const OTHER: &str = "https://github.com/ada/other.git";
+
+/// The setting by which git takes [`OTHER`] for the engine's address.
+const REWRITES: &str =
+    "url.https://github.com/ada/engine.insteadOf=https://github.com/ada/other";
+
+/// The same for a push alone.
+const PUSH_REWRITES: &str =
+    "url.https://github.com/ada/engine.pushInsteadOf=https://github.com/ada/other";
+
+/// The setting that makes [`OTHER`] the name of a remote at the engine's address.
+const NAMED_AS_OTHER: &str =
+    "remote.https://github.com/ada/other.git.url=https://github.com/ada/engine.git";
+
 /// A company with two developers, a task whose plan gives ada `Brakes` and `Wheels` and grace `Lights`, the request
 /// of `lights` linked for `Lights`, a clone of ada/engine, and a gh that knows that one request.
 struct Case {
@@ -746,6 +761,9 @@ fn a_push_from_the_review_to_a_remote_of_its_own_words_is_refused() {
         &["-c", named, "push", "there", "brakes"][..],
         &["-c", moved, "push", "origin", "brakes"],
         &["push", "git@github-work:ada/engine.git", "brakes"],
+        &["-c", REWRITES, "push", OTHER, "brakes"],
+        &["-c", PUSH_REWRITES, "push", OTHER, "brakes"],
+        &["-c", NAMED_AS_OTHER, "push", OTHER, "brakes"],
     ] {
         let (code, said) = case.asks_in("c-review", words);
         if code != Some(1) {
@@ -753,4 +771,27 @@ fn a_push_from_the_review_to_a_remote_of_its_own_words_is_refused() {
         }
     }
     assert_eq!(went, [""; 0], "sent to the request under review");
+}
+
+/// Breaks: take a remote that only the call's own settings name, or an address that they rewrite, for the address itself; or
+/// ask git for it by the name of a remote that they give another address.
+#[test]
+fn the_stop_places_a_push_by_the_settings_of_its_own_words() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    let engine = "https://github.com/ada/engine.git";
+    let url = "remote.there.url=https://github.com/ada/engine.git";
+    let pushurl = "remote.there.pushurl=https://github.com/ada/engine.git";
+    for (setting, remote) in [
+        (url, "there"),
+        (pushurl, "there"),
+        (REWRITES, OTHER),
+        (PUSH_REWRITES, OTHER),
+        (NAMED_AS_OTHER, OTHER),
+        ("remote.co-asks.pushurl=https://example.com/a.git", engine),
+    ] {
+        let refused = case.refused("grace", &["-c", setting, "push", remote, "lights"]);
+        let why = format!("{REQUEST} is for rows Lights of");
+        assert!(refused.contains(&why), "{setting}: {refused}");
+    }
 }
