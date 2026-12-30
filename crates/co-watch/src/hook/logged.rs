@@ -2,7 +2,10 @@
 //! restarts too.
 
 use crate::hook::notices::Notify;
-use co_messages::messages::record::Wake;
+use co_messages::{
+    messages::record::Wake,
+    msg::acted::Named,
+};
 use co_store::action::Action;
 use std::{
     collections::{
@@ -43,6 +46,16 @@ impl Logged {
 
     /// Whether `member` was told `text`. Untold when the log did not read.
     pub(crate) fn holds(&mut self, member: &str, text: &str) -> Result<bool, Untold> {
+        self.holds_on(member, &Named::in_text(text), text)
+    }
+
+    /// The same of a text about what `on` names.
+    fn holds_on(
+        &mut self,
+        member: &str,
+        on: &BTreeSet<Named>,
+        text: &str,
+    ) -> Result<bool, Untold> {
         let Some(to) = self.told()?.get(text) else {
             return Ok(false);
         };
@@ -52,7 +65,7 @@ impl Logged {
         // At the piece where the member would get it now, it waits for them already.
         let is_at_a_piece = to.iter().any(|to| Action::is_named(to));
         let to = to.clone();
-        let at = || self.notify.place(member, text);
+        let at = || self.notify.place(member, on);
         Ok(is_at_a_piece && at().is_some_and(|at| to.contains(&at.to_string())))
     }
 
@@ -73,18 +86,29 @@ impl Logged {
         Ok(told.flat_map(|(_, to)| to.iter().cloned()).collect())
     }
 
-    /// Tells `member` `text`, which reaches its session as `wake` says, unless it was told. Untold when the log did
-    /// not read or take it.
+    /// Tells `member` `text`, which reaches its session as `wake` says, unless it was told: at the piece of theirs that the
+    /// text names. Untold when the log did not read or take it.
     pub(crate) fn once(
         &mut self,
         member: &str,
         text: &str,
         wake: Wake,
     ) -> Result<(), Untold> {
-        if self.holds(member, text)? {
+        self.once_on(member, &Named::in_text(text), text, wake)
+    }
+
+    /// The same of a text about what `on` names, whatever else it names beside.
+    pub(crate) fn once_on(
+        &mut self,
+        member: &str,
+        on: &BTreeSet<Named>,
+        text: &str,
+        wake: Wake,
+    ) -> Result<(), Untold> {
+        if self.holds_on(member, on, text)? {
             return Ok(());
         }
-        self.notify.notify(member, text, wake).map_err(|e| {
+        self.notify.notify((member, on), text, wake).map_err(|e| {
             tracing::warn!(%member, error = %e, "co watch.github: a notice was not logged");
             Untold
         })?;

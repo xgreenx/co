@@ -452,10 +452,16 @@ impl Queue<'_, '_> {
             .map(|member| RoleKey::from(member.role.as_str()));
         let row = Stopped::one_row(store, &owner)?;
         let (task, row) = row.unzip();
+        let of = task.as_ref().zip(row.as_deref());
+        let action = store
+            .roster()?
+            .started_from(&owner, of)
+            .map(ToString::to_string);
         Ok(What {
             owner,
             task,
             row,
+            action,
             adder: Adder { role },
             ..What::by_itself((repo, clone, commit), words)
         })

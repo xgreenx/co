@@ -47,11 +47,16 @@ use std::{
 
 /// Where the watcher's notices go.
 pub trait Notify: Send + Sync {
-    /// Logs `text` as the watcher's notice to `member`, which reaches its session as `wake` says.
-    fn notify(&self, member: &str, text: &str, wake: Wake) -> Result<(), Refusal>;
+    /// Logs `text` as the watcher's notice to a member about what the names beside tell, which reaches its session as `wake` says.
+    fn notify(
+        &self,
+        to: (&str, &BTreeSet<Named>),
+        text: &str,
+        wake: Wake,
+    ) -> Result<(), Refusal>;
 
-    /// The piece of `member`'s at which `text` to them would lie now; none where it goes to the member itself.
-    fn place(&self, member: &str, text: &str) -> Option<Action>;
+    /// The piece of `member`'s at which a text about what `on` names would lie now; none where it goes to the member itself.
+    fn place(&self, member: &str, on: &BTreeSet<Named>) -> Option<Action>;
 
     /// Each text the watcher logged so far, with the members it went to, the actions it lies at and who read it there.
     fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal>;
@@ -177,9 +182,9 @@ pub struct RoomNotices {
 }
 
 impl RoomNotices {
-    /// The piece of `member`'s that `text` names.
-    fn piece(mailroom: &Mailroom, member: &str, text: &str) -> Option<Action> {
-        mailroom.piece_on(member, &Named::in_text(text), &[])
+    /// The piece of `member`'s that `on` names.
+    fn piece(mailroom: &Mailroom, member: &str, on: &BTreeSet<Named>) -> Option<Action> {
+        mailroom.piece_on(member, on, &[])
     }
 }
 
@@ -275,7 +280,12 @@ impl Settles for RoomNotices {
 }
 
 impl Notify for RoomNotices {
-    fn notify(&self, member: &str, text: &str, wake: Wake) -> Result<(), Refusal> {
+    fn notify(
+        &self,
+        (member, on): (&str, &BTreeSet<Named>),
+        text: &str,
+        wake: Wake,
+    ) -> Result<(), Refusal> {
         let at: At = self.clock.now().into();
         let staged = |mailroom: &Mailroom| {
             let sent = WatcherNotice {
@@ -286,7 +296,7 @@ impl Notify for RoomNotices {
                 wake,
             }
             .sent(mailroom.next_id());
-            let sent = match RoomNotices::piece(mailroom, member, text) {
+            let sent = match RoomNotices::piece(mailroom, member, on) {
                 Some(action) => sent.at_piece(&action),
                 None => sent,
             };
@@ -297,9 +307,9 @@ impl Notify for RoomNotices {
             .map_err(|e| e.or(|e| Refusal::new(format!("the notice did not log: {e}"))))
     }
 
-    fn place(&self, member: &str, text: &str) -> Option<Action> {
+    fn place(&self, member: &str, on: &BTreeSet<Named>) -> Option<Action> {
         self.room
-            .read(|mailroom| RoomNotices::piece(mailroom, member, text))
+            .read(|mailroom| RoomNotices::piece(mailroom, member, on))
     }
 
     fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal> {
