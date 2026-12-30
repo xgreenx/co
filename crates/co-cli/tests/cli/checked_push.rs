@@ -1086,11 +1086,27 @@ fn a_red_check_stops_no_later_one_and_pushes_nothing() {
 #[test]
 fn a_push_waits_for_its_end_and_prints_all_that_was_found() {
     let pushes = Pushes::new();
-    pushes.checks(
-        "case \"$*\" in *clippy*) printf 'error: unused `lamp`\\n  --> src/lamp.rs:3:7\\n'; exit 101;; esac",
-    );
-    let (is_pushed, said) = pushes.ends(&["push", "origin", "lights"]);
-    assert!(!is_pushed, "{said}");
+    let goes_on = pushes.halts("clippy");
+    pushes.checks(&format!(
+        "case \"$*\" in *clippy*) read code < '{0}'; printf 'error: unused `lamp`\\n  --> src/lamp.rs:3:7\\n'; exit $code;; \
+         *--workspace*) read code < '{0}'; exit $code;; esac",
+        goes_on.display()
+    ));
+    let mut call = pushes.call(&["push", "origin", "lights"]);
+    let mut call = call.stderr(Stdio::piped()).spawn().expect("co runs");
+    let mut lines = BufReader::new(call.stderr.take().expect("its words"));
+    let mut said = String::new();
+    // Each check ends once the push said that it waits for it.
+    for (step, code) in [("waits for run 2, ", "101\n"), ("waits for run 4, ", "0\n")] {
+        while !said.contains(step) {
+            let read = lines.read_line(&mut said).expect("text");
+            assert_ne!(read, 0, "{step}: {said}");
+        }
+        fs::write(&goes_on, code).expect("the check ends");
+    }
+    lines.read_to_string(&mut said).expect("text");
+    let ended = call.wait().expect("its end");
+    assert_eq!(ended.code(), Some(1), "{said}");
     let parts = [
         "co: not pushed yet: run 1 checks ",
         "co: the push waits for run 2, `cargo clippy --locked`",

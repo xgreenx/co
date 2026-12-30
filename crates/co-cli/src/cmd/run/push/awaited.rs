@@ -123,6 +123,8 @@ impl Awaited<'_> {
         let changes = QueueChanges::of(self.runs)?;
         let (mut told, mut shown) = (Vec::new(), String::new());
         loop {
+            // A step begins after the finds before it are written, so they are read after the steps.
+            let checks = self.runs.checking(self.id)?;
             let seen = self.runs.one(self.id)?;
             if !seen.state.open() {
                 return Ok((seen, shown));
@@ -132,7 +134,7 @@ impl Awaited<'_> {
             {
                 shown = seen.entry.finds.unwrap_or_default();
             }
-            for check in self.runs.checking(self.id)? {
+            for check in checks {
                 let step = Step {
                     runs: self.runs,
                     check,
