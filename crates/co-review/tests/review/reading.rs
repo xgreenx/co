@@ -712,7 +712,9 @@ fn callers_stand_whole_up_to_the_level_that_is_set() -> Outcome {
             WholeSteps::UpTo(1) => "`co code far top`",
             _ => "",
         };
-        assert!(told.contains(command), "{told}");
+        let clone = format!(", typed in a clone of {} at {}", at.pr.repo, at.head);
+        let has_command = told.contains(&format!("{command}{clone}"));
+        assert_eq!(has_command, !command.is_empty(), "{told}");
         let first = beside.callers_here;
         assert_eq!(
             first.contains("the code of 2 direct callers is left out"),
@@ -743,6 +745,40 @@ fn no_caller_above_the_level_is_left_out() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let the places of further callers take the room of the direct ones, whose code or whose lines are lost then; or hide
+/// how many places have no room.
+#[test]
+fn the_direct_callers_take_their_room_before_the_places_further_up() -> Outcome {
+    let far = |nth: usize| namer(&format!("{}_{nth}", "far".repeat(20)), 71, &["near"]);
+    let long = |line: usize| format!("step({line});{}\n", "x".repeat(200_000));
+    let codes = [
+        (lines(100), true),
+        ((0..100).map(long).collect::<String>(), false),
+    ];
+    for (code, fits) in codes {
+        let at = Shop::of(&code)?;
+        let mut of = reached()?;
+        of.steps[1].callers = (0..9000).map(far).collect();
+        let room = Room {
+            callers: Some(WholeSteps::UpTo(1)),
+            ..room(0)
+        };
+        let told = at.beside("", Some(&Answer::Reaches(of)), room)?;
+        let direct = steps(&told.callers).len();
+        assert_eq!(direct, if fits { 6 } else { 0 });
+        let lines = told.lines.concat();
+        for name in ["- `near` ", "- `by_trait` "] {
+            assert_eq!(lines.contains(name), !fits, "{name}");
+        }
+        let places = lines.matches("- `farfar").count();
+        assert!(places > 1000 && places < 9000, "{places}");
+        assert!(lines.contains(&format!("- {} more\n", 9000 - places)));
+        let first = told.callers_here;
+        assert!(!first.contains("not even named"), "{first}");
+    }
+    Ok(())
+}
+
 /// Breaks: print code around the change to who asked for the change alone; name no command that prints it; or let a
 /// name that the reviewed code chose end the word it stands in, and whoever runs the command runs that code.
 #[test]
@@ -769,7 +805,11 @@ fn a_change_can_stand_alone() -> Outcome {
     ] {
         let beside = at.beside(diff, answer, room)?;
         let first = &beside.callers_here;
-        assert!(first.contains(command), "{first}");
+        let at_head = format!(
+            "{command}, typed in a clone of {} at {}",
+            at.pr.repo, at.head
+        );
+        assert!(first.contains(&at_head), "{first}");
         let around = [
             &beside.called,
             &beside.callers,

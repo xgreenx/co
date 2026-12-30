@@ -837,24 +837,32 @@ impl Head<'_> {
             .map(|one| one.text.len());
         let taken = taken.sum::<usize>() + complete(true).map_or(0, |told| told.len());
         let left = free.saturating_sub(taken);
-        // Each has its place told, so they take their room before any code does.
+        let is_near = |group: &&Group<'_>| group.step == Some(OfStep::Callers(1));
+        // The direct callers take their room first, then the places of those further up, then all other code.
+        let lines_left = left / LINES;
+        let lines: usize = groups.iter().map(Group::size_of_lines).sum();
+        let near = groups.iter().find(is_near).map(|group| {
+            let others = lines - group.size_of_lines();
+            shown.size(group, &texts) + others.min(lines_left)
+        });
+        let first = near.filter(|size| *size <= left);
+        let left_places = left - first.unwrap_or(lines.min(lines_left));
         let further: Vec<&Group<'_>> = beyond
             .iter()
             .filter(|group| group.is_of_callers())
             .collect();
-        let places = Group::all_in_lines(further.iter().copied(), left);
+        let places = Group::all_in_lines(further.iter().copied(), left_places);
         let told: usize = places.iter().map(|one| one.text.len()).sum();
-        let left_here = left.saturating_sub(told);
-        let (whole, short) = shown.whole(groups, &texts, left_here);
+        let left_code = left.saturating_sub(told);
+        let (whole, short) = shown.whole(groups, &texts, (left_code, lines_left));
         // It is the first of its groups, so the lines of no other take its room.
-        let is_near = |group: &&Group<'_>| group.step == Some(OfStep::Callers(1));
         let near = short.iter().find(is_near);
         let near_place = further.iter().copied().find(is_near);
-        unnamed += near.map_or(0, |group| group.unnamed(left_here / LINES));
-        unnamed += near_place.map_or(0, |group| group.unnamed(left));
+        unnamed += near.map_or(0, |group| group.unnamed(lines_left));
+        unnamed += near_place.map_or(0, |group| group.unnamed(left_places));
         let count = |group: Option<&Group<'_>>| group.map_or(0, |one| one.pieces.len());
         let callers_here = [
-            is_alone.then(|| Head::alone(known)),
+            is_alone.then(|| self.alone(known)),
             complete(near.or(near_place).is_none()),
             Head::by_level(count(near_place)),
             self.cut(count(near), unnamed),
@@ -924,14 +932,14 @@ impl Head<'_> {
                 self.pr
             )
             .into());
-            lines.extend(Group::all_in_lines(&short, left_here / LINES));
+            lines.extend(Group::all_in_lines(&short, lines_left));
         }
         if let (WholeSteps::UpTo(last), false) = (steps, further.is_empty()) {
             let names = further.iter().flat_map(|group| &group.pieces);
             lines.push(format!(
                 "\nCallers stand whole here up to step {last} by the level that is set, not for the length. Each one further up \
-                 stands by the place of its call: {} prints it whole.\n",
-                Head::code_of(names.map(|piece| piece.name))
+                 stands by the place of its call: {}, prints it whole.\n",
+                self.code_of(names.map(|piece| piece.name))
             )
             .into());
             lines.extend(places);
@@ -1041,23 +1049,28 @@ impl Head<'_> {
         ))
     }
 
-    /// The command that prints the code of the first of `names`, ready to run. The reviewed code chose them, so the shell gets
+    /// The command that prints the code of the first of `names`, ready to run, and where: it reads the commit of the clone that it
+    /// is typed in. The reviewed code chose them, so the shell gets
     /// each as one word; one that can't be a word is left out.
-    fn code_of<'n>(names: impl Iterator<Item = &'n str>) -> String {
+    fn code_of<'n>(&self, names: impl Iterator<Item = &'n str>) -> String {
         let names = names.filter_map(|name| shlex::try_quote(name).ok());
         let names: Vec<_> = names.take(USES).collect();
-        match names.is_empty() {
-            true => "`co code <name>`".to_owned(),
-            false => format!("`co code {}`", names.join(" ")),
-        }
+        let names = match names.is_empty() {
+            true => "<name>".to_owned(),
+            false => names.join(" "),
+        };
+        format!(
+            "`co code {names}`, typed in a clone of {} at {}",
+            self.pr.repo, self.commit
+        )
     }
 
     /// That nothing of the code around the change stands here, and what prints it for the names that `known` has.
-    fn alone(known: Option<&Reaches>) -> String {
+    fn alone(&self, known: Option<&Reaches>) -> String {
         let names = known.into_iter().flat_map(|reaches| &reaches.changed);
         format!(
-            "The change stands here without the code around it: {} prints a function with its callers and its types.\n\n",
-            Head::code_of(names.map(|one| one.name.as_str()))
+            "The change stands here without the code around it: {}, prints a function with its callers and its types.\n\n",
+            self.code_of(names.map(|one| one.name.as_str()))
         )
     }
 
@@ -1199,13 +1212,13 @@ impl<'h> Shown<'h> {
         adds.then_some(code)
     }
 
-    /// Those of `groups` that stand whole within `left` bytes, and the others, for each piece of which there is a line. What
+    /// Those of `groups` that stand whole within `left` bytes, and the others, whose lines take `lines_left` of them. What
     /// has no room leaves it to those behind it, but nothing of a step up stands whole above one that does not.
     fn whole<'g>(
         &self,
         groups: Vec<Group<'g>>,
         texts: &BTreeMap<String, String>,
-        left: usize,
+        (left, lines_left): (usize, usize),
     ) -> (Vec<Group<'g>>, Vec<Group<'g>>) {
         let mut lines: usize = groups.iter().map(Group::size_of_lines).sum();
         let mut taken = 0;
@@ -1213,7 +1226,7 @@ impl<'h> Shown<'h> {
         groups.into_iter().partition(|group| {
             let others = lines - group.size_of_lines();
             let with = taken + self.size(group, texts);
-            let fits = with + others.min(left / LINES) <= left;
+            let fits = with + others.min(lines_left) <= left;
             let whole = fits && !(is_cut && group.step.is_some());
             if whole {
                 (lines, taken) = (others, with);

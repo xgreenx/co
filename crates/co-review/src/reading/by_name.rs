@@ -206,7 +206,7 @@ impl<'a> ByName<'a> {
         let room = left.saturating_sub(told.len() + lines.len());
         // One caller of many that has no room leaves it to the others.
         let single = groups.into_iter().flat_map(Group::split).collect();
-        let (whole, short) = shown.whole(single, texts, room);
+        let (whole, short) = shown.whole(single, texts, (room, room / LINES));
         for group in Group::joined(whole) {
             told.extend(group.told(texts, shown));
         }
