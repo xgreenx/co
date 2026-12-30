@@ -256,6 +256,8 @@ const RUN_TASKS: &str = "CO_DAEMON_TEST_RUN_TASKS";
 const RUN_ARGS: &str = "CO_DAEMON_TEST_RUN_ARGS";
 /// Set in a co-running child that hands co a standard input: its text.
 const RUN_STDIN: &str = "CO_DAEMON_TEST_RUN_STDIN";
+/// Set in a co-running child whose record names a conversation: that one.
+const RUN_CONVERSATION: &str = "CO_DAEMON_TEST_RUN_CONVERSATION";
 /// The program the co-running child starts; the suite's own where it names none.
 const RUN_PROGRAM: &str = "CO_DAEMON_TEST_RUN_PROGRAM";
 /// The file that takes the errors of a co run, in place of a pipe.
@@ -365,6 +367,9 @@ impl Ran {
 struct Record {
     pid: i32,
     proc_start: String,
+    /// The conversation that it runs; none where the test names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<String>,
 }
 
 /// The refusal of the commit a daemon over `tasks` would start its log from.
@@ -837,6 +842,7 @@ impl Asker {
         let record = serde_json::to_vec(&Record {
             pid: pid.0,
             proc_start: own.start().started,
+            session_id: env::var(RUN_CONVERSATION).ok(),
         })
         .unwrap_or_else(|e| panic!("{e}"));
         fs::write(records.join(format!("{}.json", pid.0)), record)
@@ -2847,7 +2853,15 @@ const NEXT: &str = "5f1c0a7e-0000-4000-8000-000000000002";
 impl Lab {
     /// What the mod in dev-2's session reads, which runs `conversation` and can clear it.
     fn prompted(&self, conversation: &str) -> Prompted {
-        let ran = self.run(&["msg", "prompt", "--clears", conversation]);
+        self.prompted_in(conversation, None)
+    }
+
+    /// The same where the record of dev-2's process names the conversation `runs`.
+    fn prompted_in(&self, conversation: &str, runs: Option<&str>) -> Prompted {
+        let args = ["msg", "prompt", "--clears", conversation];
+        let mut command = self.co("local_peer", "", &args);
+        command.envs(runs.map(|runs| (RUN_CONVERSATION, runs)));
+        let ran = Ran::of(&mut command);
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
         serde_json::from_str(&ran.out).unwrap_or_else(|e| panic!("{e}: {}", ran.out))
     }
@@ -3018,7 +3032,8 @@ impl Lab {
     }
 }
 
-/// Break: write it down at a turn's end too, whose program clears nothing; the member would be held from new rows for good.
+/// Breaks: write it down at a turn's end too, whose program clears nothing; the member would be held from new rows for good; or
+/// write down a conversation that the record of the member's process does not name.
 #[test]
 fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
 -> Result<(), Box<dyn Error>> {
@@ -3037,10 +3052,12 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
     let ran = lab.run_fed(&stop, &["hook", "stop"]);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     assert_eq!(running()?, None);
-    for conversation in [LAST, NEXT] {
-        assert_eq!(lab.prompted(conversation).clear, None);
-        assert_eq!(running()?.as_deref(), Some(LAST), "{conversation}");
+    for (runs, written) in [(None, None), (Some(NEXT), None), (Some(LAST), Some(LAST))] {
+        assert_eq!(lab.prompted_in(LAST, runs).clear, None);
+        assert_eq!(running()?.as_deref(), written, "{runs:?}");
     }
+    assert_eq!(lab.prompted_in(NEXT, Some(NEXT)).clear, None);
+    assert_eq!(running()?.as_deref(), Some(LAST), "it is written down once");
     serving.crash();
     Ok(())
 }
