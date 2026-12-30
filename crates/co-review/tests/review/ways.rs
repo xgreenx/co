@@ -720,3 +720,29 @@ fn a_trace_left_open_is_asked_about_after_a_push() -> Outcome {
     assert_eq!(places(&left), ["1. command `co two` at src/cmd.rs:20"]);
     Ok(())
 }
+
+/// Break: know who answered a trace by the session alone, and the review apart of one who wrote a part goes through with those
+/// open that their work answered.
+#[test]
+fn a_trace_answered_from_the_work_is_open_in_the_review_apart() -> Outcome {
+    let case = Case::of_traces()?;
+    let pr = pull(URL);
+    let index = reaches(&[("rule::typed", &[way("co one", 10, &[])])]);
+    let answer = || TraceEntry {
+        trace: Number::One(1),
+        cannot: "it hands down nothing",
+    };
+    case.desk.writes_a_part("peer", &pr)?;
+    case.before_by("peer", &index)?;
+    let work = case.traces_weighed("peer", &[], &[], &[answer()])?;
+    assert!(work.refused.is_none(), "{work:?}");
+
+    case.desk.begins_review("peer", "developer", &pr)?;
+    case.before_by("peer", &index)?;
+    let open = case.traces_weighed("peer", &[], &[], &[])?.refused;
+    let open = open.ok_or("went through")?.to_string();
+    assert_eq!(places(&open), ["1. command `co one` at src/cmd.rs:10"]);
+    let review = case.traces_weighed("peer", &[], &[], &[answer()])?;
+    assert!(review.refused.is_none(), "{review:?}");
+    Ok(())
+}

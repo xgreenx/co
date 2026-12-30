@@ -644,7 +644,7 @@ impl FreshStart<'_> {
     }
 
     /// The conversation that `session` runs.
-    fn running(&self, session: &str) -> Option<&str> {
+    pub(crate) fn running(&self, session: &str) -> Option<&str> {
         let running = self.roster.running.get(session)?;
         Some(&running.conversation)
     }
@@ -852,8 +852,9 @@ impl FreshStart<'_> {
         Ok(due)
     }
 
-    /// The rows that `session` worked on in its conversation and has still, without a summary of what it did last, and when it
-    /// wrote the newest of the others. One that ended with its merge needs none.
+    /// The rows that `session` worked on in its conversation, or that this was given, and has still, without a summary of what
+    /// it did last, and when it wrote the newest of the others. One that ended with its merge needs none, nor does the next
+    /// piece.
     fn summed_in(
         &self,
         store: &ReadStore,
@@ -866,9 +867,25 @@ impl FreshStart<'_> {
             .get(session)
             .map(|running| running.since);
         let worked = self.worked_in(tasks, Some(session)).remove(session);
+        let WorkedOn { mut rows, next } = worked.unwrap_or_default();
+        let conversation = self.running(session).unwrap_or_default();
+        for action in self.roster.known_to(session, conversation) {
+            let Act::Work(row) = &action.act else {
+                continue;
+            };
+            if next.as_ref().is_some_and(|next| next.row == *row) {
+                continue;
+            }
+            let holding = self.roster.holding(action).into_iter();
+            let mut given = holding.filter(|one| one.conversation == conversation);
+            if let Some(given) = given.next() {
+                // A second take writes nothing in the task's log.
+                rows.entry(row.clone()).or_insert(given.since);
+            }
+        }
         let mut unsummed = Vec::new();
         let mut summed = None;
-        for (row, wrote) in worked.unwrap_or_default().rows {
+        for (row, wrote) in rows {
             let Some(task) = tasks.iter().find(|task| task.id == row.task.as_str())
             else {
                 continue;

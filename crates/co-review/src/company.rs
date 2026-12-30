@@ -148,7 +148,6 @@ use crate::{
     fresh::{
         Begins,
         FreshStart,
-        TookRow,
     },
     holds::{
         HeadLints,
@@ -1502,19 +1501,23 @@ impl Company<'_> {
             reviews: None,
             exchanges: None,
         };
-        let session = &self.session.id;
-        let worked = fresh
-            .worked_in(&store.tasks()?.tasks, Some(session))
-            .remove(session);
-        let next = worked.and_then(|worked| worked.next);
+        // Its last take alone tells it, in the log of its own task.
+        let last = task
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                Body::Taken(taken) if Row::id_of(&taken.row) == row.id() => Some(taken),
+                _ => None,
+            });
+        let left = last.and_then(|taken| taken.leaves.as_deref());
+        let anew = left.is_some() && left == fresh.running(&self.session.id);
         Ok(Some(Took {
             task: Task::clone(&task),
             row: row.clone(),
             joined: Vec::new(),
             gone: Vec::new(),
-            anew: next.is_some_and(|TookRow { row: next, .. }| {
-                next.task == *task_id && next.row == row.id()
-            }),
+            anew,
         }))
     }
 
