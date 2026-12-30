@@ -191,22 +191,16 @@ impl FromStr for Action {
     type Err = ActionError;
 
     fn from_str(text: &str) -> Result<Action, ActionError> {
-        let is_word = |word: &str| {
-            let is_sign =
-                |sign: char| sign.is_ascii_alphanumeric() || "-_".contains(sign);
-            !word.is_empty() && word.chars().all(is_sign)
-        };
-        // It names a file too, so no part of it leads out of its folder.
+        // It names a file too, so no part of it leads out of its folder. A row or a repository has any other name.
         let is_part = |part: &str| {
-            let is_sign = |sign: char| sign.is_ascii_graphic() && sign != '\\';
-            !part.starts_with('.') && !part.is_empty() && part.chars().all(is_sign)
+            let is_sign = |sign: char| !sign.is_whitespace() && !sign.is_control();
+            !["", ".", ".."].contains(&part) && part.chars().all(is_sign)
         };
         let read = || {
             let (role, act) = text.split_once('/')?;
             let (kind, on) = act.split_once('/')?;
-            let is_kind = |kind: &str| kind.chars().all(|sign| sign.is_ascii_lowercase());
-            (is_word(role) && is_word(kind) && is_kind(kind)).then_some(())?;
-            on.split('/').all(is_part).then_some(())?;
+            let is_kind = kind.chars().all(|sign| sign.is_ascii_lowercase());
+            (is_kind && text.split('/').all(is_part)).then_some(())?;
             Some(Action {
                 role: role.into(),
                 act: Act::read(kind, on)?,

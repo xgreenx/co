@@ -31,6 +31,8 @@ use co_store::{
 fn an_action_has_one_text() {
     for text in [
         "developer/work/T-0001/Menu",
+        "developer/work/T-0001/Меню.2",
+        "developer/review/acme/.github#7",
         "security-auditor/review/acme/shop#7",
         "developer/review/acme/shop#7/2",
         "developer/review/C-0001",
@@ -57,6 +59,9 @@ fn an_action_has_one_text() {
         "developer/work/Menu",
         "developer/draft/T-0001/Menu",
         "developer/ask/../../keys",
+        "developer/work/T-0001/..",
+        "developer/work/T-0001/Menu/",
+        "../work/T-0001/Menu",
         "developer/ask/a word",
         "/work/T-0001/Menu",
         "a developer/work/T-0001/Menu",
@@ -70,6 +75,28 @@ fn an_action_has_one_text() {
     ] {
         let refused = text.parse::<Action>().expect_err(text);
         assert!(refused.to_string().contains("names no action"), "{refused}");
+    }
+}
+
+/// Breaks: build a key that does not read back, and the line of who was given it is refused.
+#[test]
+fn every_row_and_request_has_an_action() {
+    for row in [
+        "T-0001/Menu",
+        "T-0001/Меню",
+        "T-0001/.hidden",
+        "T-0001/a\\b",
+    ] {
+        let action = Action::work("developer", row.parse().expect("a row"));
+        assert_eq!(action.to_string().parse(), Ok(action));
+    }
+    for link in [
+        "https://github.com/acme/.github/pull/7",
+        "https://github.com/acme/shop.web/pull/7",
+        "C-0001",
+    ] {
+        let action = Action::review("developer", link.parse().expect("a change"));
+        assert_eq!(action.to_string().parse(), Ok(action));
     }
 }
 
