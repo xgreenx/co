@@ -55,6 +55,7 @@ use super::{
         Chats,
         Exchange,
         Moves as _,
+        Told,
         Way,
     },
 };
@@ -72,9 +73,9 @@ const LOANS: &str = ".loans";
 
 /// A conversation that lies in a chat for a summary, from before the end of the chat's process until its own one is back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Loan {
+pub(crate) struct Loan {
     /// When it began.
-    pub(super) at: At,
+    at: At,
     /// The name of the chat's conversation, which both have while they lie there.
     conversation: String,
     /// The chat's folder.
@@ -86,7 +87,7 @@ pub(super) struct Loan {
     /// What it knows the lent one by.
     lent: u64,
     /// The action that keeps the lent one.
-    pub(super) keeper: Action,
+    pub(crate) keeper: Action,
     /// What is summed up.
     actions: Vec<Action>,
     /// When the cache ends.
@@ -96,7 +97,7 @@ pub(super) struct Loan {
 }
 
 /// How far a loan came.
-pub(super) enum Step {
+enum Step {
     /// Something keeps the chat as it is, or its turn is not over.
     Waits,
     /// The conversation lies in the chat, which is asked for the summary.
@@ -178,7 +179,7 @@ impl Loan {
 
 impl Conversations {
     /// Those that lie in a chat for a summary, by its session.
-    pub(super) fn loans(&self) -> Result<BTreeMap<String, Loan>, Refusal> {
+    pub(crate) fn loans(&self) -> Result<BTreeMap<String, Loan>, Refusal> {
         self.under_way(LOANS)
     }
 
@@ -276,7 +277,7 @@ impl<C: Chats> Exchange<C> {
     /// Finds a chat for each stored conversation that is due, and adds it to `loans`. One with nothing to do takes it, and none
     /// that `moves`; one that somebody goes on in by `wanted` needs none. With nobody free the conversation stays where it is,
     /// and is looked at again until its cache ends.
-    pub(super) fn lends(
+    pub(crate) fn lends(
         &mut self,
         (conversations, set, roster): (&Conversations, &Exchanges, &Roster),
         (asked, loans): (&mut BTreeMap<Action, Asked>, &mut BTreeMap<String, Loan>),
@@ -311,7 +312,7 @@ impl<C: Chats> Exchange<C> {
                     can &= self.can_sum_up(member, action)?;
                 }
                 if can {
-                    let loan = self.loan(conversations, roster, session, &one, now)?;
+                    let loan = self.loan((conversations, roster), session, &one, now)?;
                     lent = loan.map(|loan| (session.clone(), loan));
                 }
                 if lent.is_some() {
@@ -340,8 +341,7 @@ impl<C: Chats> Exchange<C> {
     /// staff log and its processes differ on what it runs.
     fn loan(
         &self,
-        conversations: &Conversations,
-        roster: &Roster,
+        (conversations, roster): (&Conversations, &Roster),
         session: &str,
         due: &Due,
         now: Timestamp,
@@ -367,9 +367,47 @@ impl<C: Chats> Exchange<C> {
         }))
     }
 
+    /// Takes each of `loans` as far as it goes now, and says what is told of it.
+    pub(crate) fn go_on_all(
+        &mut self,
+        conversations: &Conversations,
+        (roster, told): (&Roster, &mut Told),
+        loans: &mut BTreeMap<String, Loan>,
+        now: Timestamp,
+    ) -> Vec<Tell> {
+        let mut tells = Vec::new();
+        for (session, loan) in loans {
+            let is_asked = told.lent.get(session) == Some(&loan.at);
+            let step = self.go_on(conversations, (session, loan), is_asked, now);
+            if step.is_ok() {
+                told.stuck.remove(session);
+            }
+            tells.extend(match step {
+                Ok(Step::Waits) => {
+                    self.waits = true;
+                    None
+                }
+                Ok(Step::Asks(tell)) => {
+                    self.waits = true;
+                    told.lent.insert(session.clone(), loan.at);
+                    Some(tell)
+                }
+                Ok(Step::Over(tell)) => {
+                    // One that was not asked is still to be.
+                    if told.lent.remove(session).is_none() {
+                        told.asked.remove(&loan.keeper);
+                    }
+                    tell
+                }
+                Err(why) => self.stays(roster, told, (session, &loan.keeper), &why),
+            });
+        }
+        tells
+    }
+
     /// Takes the loan of the chat of `session` from where it stands as far as it goes now; `is_asked` where the message to the
     /// chat is out.
-    pub(super) fn go_on(
+    fn go_on(
         &self,
         conversations: &Conversations,
         (session, loan): (&str, &mut Loan),

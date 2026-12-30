@@ -71,10 +71,7 @@ use serde::{
 
 use super::{
     Conversations,
-    lending::{
-        Loan,
-        Step,
-    },
+    lending::Loan,
 };
 use crate::{
     cacheends::Asked,
@@ -205,13 +202,13 @@ pub struct Told {
     /// The exchanges whose chats were started, by session, each by the moment it began.
     started: BTreeMap<String, At>,
     /// What the lead was told of an exchange that does not go on, by session.
-    stuck: BTreeMap<String, String>,
+    pub(crate) stuck: BTreeMap<String, String>,
     /// The chats that were asked for the summary of a lent conversation, by session, each by the moment it was lent.
     #[serde(default)]
-    lent: BTreeMap<String, At>,
+    pub(crate) lent: BTreeMap<String, At>,
     /// The stored conversations that were asked, by the actions that keep them.
     #[serde(default)]
-    asked: BTreeMap<Action, Asked>,
+    pub(crate) asked: BTreeMap<Action, Asked>,
 }
 
 /// The duty that exchanges the conversations of chats.
@@ -238,15 +235,15 @@ pub struct Exchange<C> {
 }
 
 /// The conversation that a chat runs.
-pub(super) struct Ran {
+pub(crate) struct Ran {
     /// Its name.
-    pub(super) conversation: String,
+    pub(crate) conversation: String,
     /// The chat's folder.
-    pub(super) folder: String,
+    pub(crate) folder: String,
     /// Its transcript.
-    pub(super) file: PathBuf,
+    pub(crate) file: PathBuf,
     /// What the disk knows that by.
-    pub(super) inode: u64,
+    pub(crate) inode: u64,
 }
 
 /// The conversation that a chat goes on in with an action.
@@ -274,7 +271,7 @@ struct Written {
 }
 
 /// A file or folder that belongs to a conversation.
-pub(super) trait Moves {
+pub(crate) trait Moves {
     /// Moves it to `to`, which must not exist.
     fn move_to(&self, to: &Path) -> Result<(), Refusal>;
     /// Moves it to `to` in the place of what lies there; nothing where nothing lies here.
@@ -331,7 +328,7 @@ impl Conversations {
     }
 
     /// What is under way by the files of `folder`, beside the conversations, by session.
-    pub(super) fn under_way<T: DeserializeOwned>(
+    pub(crate) fn under_way<T: DeserializeOwned>(
         &self,
         folder: &str,
     ) -> Result<BTreeMap<String, T>, Refusal> {
@@ -367,7 +364,7 @@ impl Conversations {
     }
 
     /// Forgets what `folder` has under way for the chat of `session`; nothing where it has none.
-    pub(super) fn end_under_way(
+    pub(crate) fn end_under_way(
         &self,
         folder: &str,
         session: &str,
@@ -381,7 +378,7 @@ impl Conversations {
         }
     }
 
-    pub(super) fn write_under_way(
+    pub(crate) fn write_under_way(
         &self,
         folder: &str,
         session: &str,
@@ -508,7 +505,7 @@ impl Conversations {
 
 /// One way or the other between a chat and the store.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Way {
+pub(crate) enum Way {
     Away,
     Back,
 }
@@ -516,7 +513,7 @@ pub(super) enum Way {
 impl<C: Chats> Exchange<C> {
     /// Moves what the hooks know of `conversation`, which lies in a chat, beside the one in the store at `stored`, or back. It
     /// goes before the conversation, so after a stop in between too little is known of one, never what another one read.
-    pub(super) fn notes(
+    pub(crate) fn notes(
         &self,
         conversation: &str,
         stored: &Path,
@@ -692,7 +689,7 @@ impl<C: Chats> Exchange<C> {
 
     /// The conversation that the chat of `session` runs, and where; none where it said nothing yet, or where the staff log and
     /// its processes differ on it.
-    pub(super) fn ran(
+    pub(crate) fn ran(
         &self,
         roster: &Roster,
         session: &str,
@@ -756,7 +753,7 @@ impl<C: Chats> Exchange<C> {
     }
 
     /// Whether something keeps the chat of `session` as it is.
-    pub(super) fn is_kept(&self, session: &str) -> Result<bool, Refusal> {
+    pub(crate) fn is_kept(&self, session: &str) -> Result<bool, Refusal> {
         let why = self.chats.keeps(session)?;
         if let Some(why) = &why {
             tracing::debug!(session, why, "a chat keeps its conversation for now");
@@ -765,7 +762,7 @@ impl<C: Chats> Exchange<C> {
     }
 
     /// Ends a process of the chat of `session` that came up while no conversation lay there; true where something keeps it.
-    pub(super) fn ends_new(&self, session: &str) -> Result<bool, Refusal> {
+    pub(crate) fn ends_new(&self, session: &str) -> Result<bool, Refusal> {
         if self.chats.runs(session)? {
             if self.is_kept(session)? {
                 return Ok(true);
@@ -933,7 +930,7 @@ impl<C: Chats> Exchange<C> {
     }
 
     /// What the lead is told of the chat of `session`, which does not come to the conversation of `action`; none where it knows.
-    fn stays(
+    pub(crate) fn stays(
         &mut self,
         roster: &Roster,
         told: &mut Told,
@@ -1128,37 +1125,7 @@ impl<C: Chats> Duty for Exchange<C> {
                 }
             }
         }
-        for (session, loan) in &mut loans {
-            let is_asked = told.lent.get(session) == Some(&loan.at);
-            match self.go_on(&conversations, (session, loan), is_asked, now) {
-                Ok(step) => {
-                    told.stuck.remove(session);
-                    match step {
-                        Step::Waits => self.waits = true,
-                        Step::Asks(tell) => {
-                            self.waits = true;
-                            told.lent.insert(session.clone(), loan.at);
-                            tells.push(tell);
-                        }
-                        Step::Over(tell) => {
-                            // One that was not asked is still to be.
-                            if told.lent.remove(session).is_none() {
-                                told.asked.remove(&loan.keeper);
-                            }
-                            tells.extend(tell);
-                        }
-                    }
-                }
-                Err(why) => {
-                    tells.extend(self.stays(
-                        &roster,
-                        told,
-                        (session, &loan.keeper),
-                        &why,
-                    ));
-                }
-            }
-        }
+        tells.extend(self.go_on_all(&conversations, (&roster, told), &mut loans, now));
         // The files of those that were started go at the next pass, which knows that the messages are out.
         self.waits |= !told.started.is_empty();
         Ok(tells)

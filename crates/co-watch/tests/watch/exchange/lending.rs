@@ -233,7 +233,7 @@ fn a_stop_between_two_steps_of_a_loan_loses_nothing() -> Outcome {
     assert_eq!(asks.len(), 1, "{asks:?}");
     assert_eq!(
         (found(&case.reads())?, found(&own)?),
-        (talk.clone(), review.clone())
+        (talk, review.clone())
     );
 
     // The message is not known to be out.
