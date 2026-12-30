@@ -69,6 +69,7 @@ fn a_question_comes_with_the_talk_before_it() {
         by,
         words: words.to_owned(),
         files: Vec::new(),
+        passed_on: None,
     });
     assert_eq!(
         slack.slack().talk(&heard, &own()).expect("the talk").before,

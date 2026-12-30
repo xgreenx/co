@@ -232,7 +232,9 @@ impl Forgets {
     pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let quoted = ask::<ForgetRoute>(ctx.company.daemon()?, &self.message, ANSWER)?;
         ctx.out
-            .print("its words and its files are let go; the application takes its answer out of the chat and deletes its record\n")?;
+            .print("its words and its files are let go; the application takes its answer out of the chat and deletes its record\n\
+                    a copy that a later message passed on is let go too where Slack named its source, and what was said of it stays; \
+                    any other copy, such as one kept by an earlier version, goes only when that message is forgotten\n")?;
         if !quoted.is_empty() {
             ctx.out
                 .print("what a session has read of it already stays there\n")?;

@@ -68,15 +68,6 @@ pub struct Threaded {
     pub thread: Option<SlackTime>,
 }
 
-impl From<ChatMessage> for Threaded {
-    fn from(message: ChatMessage) -> Threaded {
-        Threaded {
-            message,
-            thread: None,
-        }
-    }
-}
-
 impl Threaded {
     /// Whether it may stand in `talk`: in the stretch that [`TalkBefore::holds`] tells and, where its thread is known, in
     /// that one. A place outside a thread shows a reply too that was also sent to the conversation, so there the time
@@ -146,6 +137,9 @@ pub struct SaidBefore {
     /// The names of the files beside it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileName>,
+    /// The message that it was passed on from, where Slack names that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed_on: Option<ChatMessage>,
 }
 
 /// Who said something before a message.
@@ -165,7 +159,7 @@ pub enum Before {
     },
     /// Another program.
     Program,
-    /// Somebody whose words are attached to the message told before it: a page's preview or a message passed on.
+    /// Somebody whose words are attached to the earlier message of its time: a page's preview or a message passed on.
     Attached,
     /// Somebody whose words are attached so to the message itself.
     AttachedHere,
@@ -239,7 +233,7 @@ impl ChatContext {
     }
 
     /// Lets go of what was said earlier, since a message of that talk is forgotten; whether it held anything of it. What
-    /// is attached to the message itself stays.
+    /// is attached to the message itself stays, but for what [`ChatContext::forget_copies`] takes.
     pub fn forget(&mut self) -> bool {
         let is_here = |said: &SaidBefore| said.by == Before::AttachedHere;
         let holds = !self.before.iter().all(is_here) || !self.after.is_empty();
@@ -253,6 +247,14 @@ impl ChatContext {
             };
         }
         holds
+    }
+
+    /// Lets go of each copy of a message that `is_forgotten`; whether it held one.
+    pub fn forget_copies(&mut self, is_forgotten: impl Fn(&ChatMessage) -> bool) -> bool {
+        let held = self.before.len();
+        self.before
+            .retain(|said| !said.passed_on.as_ref().is_some_and(&is_forgotten));
+        self.before.len() < held
     }
 
     /// Lets go of its words. The messages it rests on stay named.
