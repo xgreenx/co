@@ -1177,7 +1177,8 @@ impl Task {
             .collect();
         let mut carry = NoCarry;
         let Ok(ballots) = self.turns(&mut carry).ballots(&Subject::Route, None, None);
-        Cast(ballots.into_values().collect()).unmet(&agree, &[])
+        let votes = ballots.reviews().map(|(_, verdict)| verdict);
+        Cast(votes.collect()).unmet(&agree, &[])
     }
 
     /// Reads the task's PRs with the carries that decide which earlier verdicts count at a commit.
