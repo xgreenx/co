@@ -91,9 +91,12 @@ use co_watch::{
     conversations::{
         Conversations,
         exchange::{
+            Came,
             Chats,
             Exchange,
             Next,
+            Opened,
+            Opens,
             Told,
         },
     },
@@ -234,6 +237,15 @@ impl Chats for Stops {
     }
 }
 
+/// Each member takes its review itself.
+pub(crate) struct Unopened;
+
+impl Opens for Unopened {
+    fn opens(&self, _: Came<'_>) -> Result<Opened<'_>, Refusal> {
+        Ok(Opened::nothing())
+    }
+}
+
 /// The process of a chat, which ends with the test.
 struct Process(Child);
 
@@ -309,6 +321,7 @@ impl Way {
                 chats,
                 stop: Mutex::default(),
             },
+            opens: Box::new(Unopened),
             noted: NOTED.to_vec(),
             rung: Bell::hung().1,
             waits: false,

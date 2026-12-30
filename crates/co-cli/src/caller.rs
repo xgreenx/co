@@ -61,7 +61,7 @@ impl Company<'_> {
         &self,
         roster: &Roster,
     ) -> Result<Option<String>, Refusal> {
-        if self.copy()?.is_some() {
+        if self.chat.is_some() || self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
         let records = Company::user_records()?;
@@ -71,7 +71,7 @@ impl Company<'_> {
     /// Whether the claude that runs the command was started inside another one; beside a `CO_STORE` folder, which the
     /// environment names the session of, never.
     pub(crate) fn nested(&self) -> Result<bool, Refusal> {
-        if self.copy()?.is_some() {
+        if self.chat.is_some() || self.copy()?.is_some() {
             return Ok(false);
         }
         Proc::nested(&Pid::own().ancestors()).ok_or_else(|| {

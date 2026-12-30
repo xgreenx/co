@@ -50,9 +50,12 @@ use co_watch::{
     conversations::{
         Conversations,
         exchange::{
+            Came,
             Chats,
             Exchange,
             Next,
+            Opened,
+            Opens,
             Told,
         },
     },
@@ -157,6 +160,15 @@ impl Chats for AtRest {
     }
 }
 
+/// Each member takes its review itself.
+struct Unopened;
+
+impl Opens for Unopened {
+    fn opens(&self, _: Came<'_>) -> Result<Opened<'_>, Refusal> {
+        Ok(Opened::nothing())
+    }
+}
+
 /// The seats of a request, and the chats of its author and of a peer.
 struct Case {
     seats: Seats,
@@ -193,6 +205,7 @@ impl Case {
                 settings: seats.duty.settings.now(),
                 row: None,
             },
+            opens: Box::new(Unopened),
             noted: Vec::new(),
             rung: Bell::hung().1,
             waits: false,
@@ -349,6 +362,29 @@ fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
     assert_eq!(case.talk(FIRST)?, begun);
     assert!(!case.stored(&review)?.exists());
     assert!(!case.takes(FIRST)?.moves);
+    Ok(())
+}
+
+/// The daemon takes the review for the chat that came to it, and lays it there or fails to. Breaks: count a take that laid nothing
+/// as the arrival, which costs the reader the time that it may ask for; or give that twice once the review stands there.
+#[test]
+fn a_take_that_laid_nothing_costs_its_reader_no_time() -> Outcome {
+    for laid in [false, true] {
+        let mut case = Case::open()?;
+        case.seats.is(AUTHOR, "developer", Presence::Idle);
+        case.seats.is(FIRST, "developer", Presence::Working);
+        case.seats.called();
+        let said = case.takes(AUTHOR)?.said;
+        assert_eq!(case.pass(1)?.len(), 1);
+        assert_eq!(case.takes(AUTHOR)?.said, said);
+        let seats = case.seats.takes();
+        let came = seats.takes_back_arrival(AUTHOR).ok_or("it came")?;
+        if laid {
+            seats.arrives(AUTHOR.to_owned(), came);
+        }
+        assert_eq!(case.takes(AUTHOR)?.said == said, !laid);
+        assert_eq!(case.takes(AUTHOR).is_err(), laid, "it is asked once");
+    }
     Ok(())
 }
 

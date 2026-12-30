@@ -18,7 +18,10 @@ use std::{
     },
     slice,
     sync::Arc,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_core::{
@@ -42,6 +45,10 @@ use co_messages::{
 };
 use co_session::{
     session::SessionId,
+    shown::{
+        LineOf,
+        ShownCall,
+    },
     transcript::Transcript,
 };
 use co_store::{
@@ -150,6 +157,44 @@ pub trait Chats: Send + 'static {
     fn end(&self, session: &str) -> Result<(), Refusal>;
 }
 
+/// A chat that came to the conversation of an action.
+#[derive(Clone, Copy, Debug)]
+pub struct Came<'c> {
+    /// Its member's session.
+    pub session: &'c str,
+    /// The name of its conversation.
+    pub conversation: &'c str,
+    /// Its folder.
+    pub folder: &'c str,
+    /// The action.
+    pub action: &'c Action,
+}
+
+/// Opens an action in the chat that came to its conversation, as its member would by a command.
+pub trait Opens: Send + 'static {
+    /// What opens the action of `came`.
+    fn opens(&self, came: Came<'_>) -> Result<Opened<'_>, Refusal>;
+}
+
+/// What opens an action in a chat.
+pub struct Opened<'o> {
+    /// The commands, each with what it printed; none where its member has to open it.
+    pub calls: Vec<ShownCall>,
+    /// Writes down that the conversation holds them, whose transcript has so many bytes with them. Where they are not laid nobody
+    /// calls it, and the member's own command prints all.
+    pub lands: Box<dyn FnOnce(u64) -> Result<(), Refusal> + 'o>,
+}
+
+impl Opened<'_> {
+    /// Its member has to open it.
+    pub fn nothing() -> Self {
+        Opened {
+            calls: Vec::new(),
+            lands: Box::new(|_| Ok(())),
+        }
+    }
+}
+
 /// An exchange under way. It stands from before the end of the chat's process until the message that starts the chat is out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Move {
@@ -251,6 +296,8 @@ pub struct Exchange<C> {
     pub build: Build,
     /// The chats.
     pub chats: C,
+    /// What opens an action in the chat that comes to it.
+    pub opens: Box<dyn Opens>,
     /// The folders in the home's cache that hold a file or a folder for each conversation, by its name: what the hooks know of
     /// it. That moves with the conversation, or the next one would pass for having read what this one did.
     pub noted: Vec<&'static str>,
@@ -1020,7 +1067,61 @@ impl<C: Chats> Exchange<C> {
                 one.file.display()
             )));
         }
-        Ok(Some(self.wakes(&roster, session, one)))
+        let opened = self.open(session, one).unwrap_or_else(|why| {
+            tracing::warn!(session, action = %one.action, %why, "an action is not opened in the chat that came to it");
+            false
+        });
+        Ok(Some(self.wakes(&roster, (session, one), opened)))
+    }
+
+    /// Opens the action of `one` in the conversation that was laid in the chat of `session`; whether that holds it now. A chat
+    /// whose process runs reads nothing of what is written into its file.
+    fn open(&self, session: &str, one: &Move) -> Result<bool, Refusal> {
+        let roster = self.store.reading().roster()?;
+        if roster.laid.get(session) != Some(&one.at) || self.chats.runs(session)? {
+            return Ok(false);
+        }
+        let conversation = &one.conversation;
+        // By the moment of the exchange, so that its lines are known again after a stop.
+        let of = LineOf {
+            conversation,
+            folder: &one.folder,
+            at: one.at.into(),
+        };
+        let transcript = Transcript::at(one.file.clone());
+        if transcript.has_calls(of).map_err(Refusal::of)? {
+            return Ok(true);
+        }
+        let stands = || -> Result<(u64, u64), Refusal> {
+            let file = fs::metadata(&one.file).map_err(Refusal::of)?;
+            Ok((file.ino(), file.len()))
+        };
+        let stood = stands()?;
+        let began = Instant::now();
+        let Opened { calls, lands } = self.opens.opens(Came {
+            session,
+            conversation,
+            folder: &one.folder,
+            action: &one.action,
+        })?;
+        tracing::info!(session, action = %one.action, calls = calls.len(), took = ?began.elapsed(), "an action is opened for a chat");
+        if calls.is_empty() {
+            return Ok(false);
+        }
+        let text = transcript.with_calls(&calls, of);
+        let Some(text) = text.map_err(Refusal::of)? else {
+            return Err(Refusal::new("nothing can follow its last line"));
+        };
+        // One may have come up while the action was opened.
+        if self.chats.runs(session)? || stands()? != stood {
+            return Err(Refusal::new("the chat went on meanwhile"));
+        }
+        one.file.replace_with(&text).map_err(Refusal::of)?;
+        let length = u64::try_from(text.len()).map_err(Refusal::of)?;
+        if let Err(why) = lands(length) {
+            tracing::warn!(session, %why, "what a chat has of its action is not written down: its next take prints it again");
+        }
+        Ok(true)
     }
 
     /// What the lead is told of the chat of `session`, which does not come to the conversation of `action`; none where it knows.
@@ -1096,8 +1197,14 @@ impl<C: Chats> Exchange<C> {
         )
     }
 
-    /// The message that starts the chat of `session` again.
-    fn wakes(&self, roster: &Roster, session: &str, one: &Move) -> Tell {
+    /// The message that starts the chat of `session` again, where its action is `opened` in the conversation or not. It holds
+    /// nothing of what the action's commands print: a stranger may have written that, and a message is read as an order.
+    fn wakes(
+        &self,
+        roster: &Roster,
+        (session, one): (&str, &Move),
+        opened: bool,
+    ) -> Tell {
         let who = roster
             .by_session(session)
             .map(|member| format!("You are {}, {}. ", member.name, member.role));
@@ -1112,9 +1219,15 @@ impl<C: Chats> Exchange<C> {
                     ChangeName::PullRequest(_) => "pr",
                     ChangeName::Number(_) => "change",
                 };
-                format!(
-                    "`co {kind} take {change}` prints what you read of it and how your review is handed in"
-                )
+                match opened {
+                    true => format!(
+                        "`co {kind} take {change}` was run for you, with each of its parts: all that it prints stands above, so \
+                         run none of it again. Review it now, and hand it in by the form that the last part names"
+                    ),
+                    false => format!(
+                        "`co {kind} take {change}` prints what you read of it and how your review is handed in"
+                    ),
+                }
             }
             _ => format!("`co action {action}` prints where it stands"),
         };

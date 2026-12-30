@@ -176,7 +176,12 @@ impl SeenPart {
         let Ok(length) = fs::metadata(&input.transcript_path).map(|of| of.len()) else {
             return Vec::new();
         };
-        let parts = Whole::all(&output).into_iter().filter_map(|part| {
+        SeenPart::printed(&output, length)
+    }
+
+    /// The parts of reviews that stand whole in `output`, which a conversation has whose transcript is `length` bytes long.
+    pub(crate) fn printed(output: &str, length: u64) -> Vec<SeenPart> {
+        let parts = Whole::all(output).into_iter().filter_map(|part| {
             let (_, review) = output.get(part)?.split_once('\n')?;
             Some(SeenPart {
                 mark: mark(review),

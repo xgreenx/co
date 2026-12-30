@@ -32,6 +32,7 @@ pub mod needing;
 pub mod news;
 pub mod now;
 mod open_files;
+pub mod opening;
 pub mod overview;
 pub mod own_runs;
 mod own_terminal;

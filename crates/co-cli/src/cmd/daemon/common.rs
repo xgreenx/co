@@ -139,6 +139,10 @@ use super::{
     deciding::LedgerDecides,
     hearing::StoreHearing,
     now::Now,
+    opening::{
+        OwnSeat,
+        WithOwnSeat,
+    },
     pressing::LiveLines,
     readies::Readies,
     removable::LockedPaths,
@@ -178,6 +182,8 @@ pub struct Common<'d> {
     pub clock: Arc<SystemClock>,
     /// What names the member behind a request.
     pub identify: Arc<dyn Identify>,
+    /// The member in whose place the daemon runs a command.
+    pub own_seat: OwnSeat,
     /// Whose session runs a process.
     pub callers: Callers,
     /// What each session was delivered and may not have read.
@@ -327,6 +333,7 @@ impl<'d> Common<'d> {
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
             .keeping(daemon.saved_reads())
             .knowing(sleepers.clone());
+        let own_seat = OwnSeat::default();
         let callers = Callers {
             records: SessionRecords(daemon.home.claude_sessions()),
             launchers: LauncherRoots::of(&daemon.home, Arc::new(System::default())),
@@ -448,7 +455,11 @@ impl<'d> Common<'d> {
             written: Arc::default(),
             ledger: Arc::new(KeptLedger::of(Arc::clone(daemon.store.reading()))),
             tally: Arc::new(tally),
-            identify: Arc::new(Walk::of(callers.clone(), staff.clone())),
+            identify: Arc::new(WithOwnSeat {
+                seat: own_seat.clone(),
+                others: Arc::new(Walk::of(callers.clone(), staff.clone())),
+            }),
+            own_seat,
             callers,
             deliveries: Arc::new(deliveries),
             runs: Arc::new(runs),

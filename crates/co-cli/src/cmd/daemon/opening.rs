@@ -1,0 +1,262 @@
+//! What the daemon opens in a chat that comes to the conversation of a review: it takes the review as its member would.
+
+use std::{
+    ffi::OsString,
+    process,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
+
+use co_core::{
+    Build,
+    CompanySession,
+    Env,
+    Refusal,
+    SystemClock,
+    Whole as _,
+    daemon::Caller,
+};
+use co_messages::{
+    answer::{
+        Answer as _,
+        Identify,
+    },
+    envelope::Asking,
+    messages::left_open::Owed,
+    msg::runs::Runs,
+};
+use co_review::reading::Printed;
+use co_store::{
+    action::{
+        Act,
+        NamedAction,
+    },
+    roster::{
+        Roster,
+        Session,
+    },
+    store::Store,
+};
+use co_sys::Process;
+use co_watch::{
+    calls::{
+        SeatTakes,
+        Taken,
+    },
+    conversations::exchange::{
+        Came,
+        Opened,
+        Opens,
+    },
+};
+
+use crate::{
+    Company,
+    cmd::{
+        company::seat::{
+            Prints,
+            SeatArgs,
+        },
+        hook::{
+            post::Conversation,
+            seen::{
+                Seen,
+                SeenPart,
+            },
+        },
+    },
+};
+
+/// The member in whose place the daemon runs a command, which asks its own socket. A request counts as that member's only
+/// where the kernel names the daemon's own process behind it, and only while the command runs.
+#[derive(Clone, Default)]
+pub struct OwnSeat(Arc<Mutex<Option<Sits>>>);
+
+/// Who sits there.
+#[derive(Clone)]
+struct Sits {
+    asking: Asking,
+    conversation: String,
+}
+
+/// The seat while it is taken: nobody has it once this is gone.
+struct Seated<'s>(&'s OwnSeat);
+
+impl Drop for Seated<'_> {
+    fn drop(&mut self) {
+        *self.0.0.lock().whole() = None;
+    }
+}
+
+impl OwnSeat {
+    /// What `run` gives while the member of `asking` with its `conversation` has the seat.
+    pub fn during<T>(
+        &self,
+        asking: Asking,
+        conversation: String,
+        run: impl FnOnce() -> T,
+    ) -> T {
+        *self.0.lock().whole() = Some(Sits {
+            asking,
+            conversation,
+        });
+        let seated = Seated(self);
+        let ran = run();
+        drop(seated);
+        ran
+    }
+
+    /// Who has it, where `caller` is this very process.
+    fn of(&self, caller: &Caller) -> Option<Sits> {
+        let own = process::id().cast_signed();
+        let is_own =
+            caller.pid == own && Process(own).version() == Some(caller.pid_version);
+        self.0.lock().whole().clone().filter(|_| is_own)
+    }
+}
+
+/// Names who asks: whoever has the daemon's own seat, else as `others` does.
+pub struct WithOwnSeat {
+    /// The seat.
+    pub seat: OwnSeat,
+    /// What names every other caller.
+    pub others: Arc<dyn Identify>,
+}
+
+impl Identify for WithOwnSeat {
+    fn asking(&self, caller: &Caller) -> Result<Asking, Refusal> {
+        match self.seat.of(caller) {
+            Some(sits) => Ok(sits.asking),
+            None => self.others.asking(caller),
+        }
+    }
+
+    fn conversation(&self, caller: &Caller, roster: &Roster) -> Option<String> {
+        match self.seat.of(caller) {
+            Some(sits) => Some(sits.conversation),
+            None => self.others.conversation(caller, roster),
+        }
+    }
+}
+
+/// Runs the take of a review in the place of its reader.
+pub struct Reader {
+    /// The store.
+    pub store: Arc<Store>,
+    /// The settings.
+    pub build: Build,
+    /// The environment of the daemon.
+    pub env: Env,
+}
+
+impl Reader {
+    /// What the take prints in the chat that `came` to the review `taken`, with the asks `owed` at it.
+    pub fn takes(
+        &self,
+        came: Came<'_>,
+        taken: Taken,
+        owed: &[Owed],
+    ) -> Result<Opened<'static>, Refusal> {
+        let owed = match taken.action.clone().map(NamedAction::Key) {
+            Some(at) => Company::owes(&at, owed),
+            None => String::new(),
+        };
+        let mut env = self.env.clone();
+        // No tool shows these results, so none cuts them.
+        let shown = Printed::MOST.to_string();
+        let [chat, runs] = Session::VARIABLES;
+        let said = [
+            (chat, came.session),
+            (runs, came.conversation),
+            (Printed::VARIABLE, &shown),
+        ];
+        let said = said.map(|(name, value)| (OsString::from(name), value.into()));
+        env.0.extend(said);
+        let seat = Session {
+            id: came.session.to_owned(),
+            claude: Some(came.conversation.to_owned()),
+        };
+        let place = Company::new(&env, self.build.clone(), SystemClock)
+            .in_chat(seat, came.folder.into());
+        let Prints { calls, keeps } =
+            SeatArgs::opened((&place, &self.store), (taken, &owed))?;
+        let conversation: Conversation =
+            came.conversation.parse().map_err(Refusal::of)?;
+        let seen = Seen::of(place.home()?, &conversation);
+        let printed: Vec<String> =
+            calls.iter().map(|call| call.printed.clone()).collect();
+        let lands = move |length: u64| {
+            for printed in &printed {
+                for part in SeenPart::printed(printed, length) {
+                    seen.add(&part).map_err(Refusal::of)?;
+                }
+            }
+            keeps.map_or(Ok(()), |keeps| keeps.write().map_err(Refusal::of))
+        };
+        Ok(Opened {
+            calls,
+            lands: Box::new(lands),
+        })
+    }
+}
+
+/// Takes the reviews that chats come to.
+pub struct TakesReviews {
+    /// The seats.
+    pub seats: SeatTakes,
+    /// What tells of the asks that wait at a review.
+    pub runs: Runs,
+    /// What prints them.
+    pub reader: Reader,
+    /// Whose requests those of the daemon count as meanwhile.
+    pub seat: OwnSeat,
+}
+
+impl Opens for TakesReviews {
+    fn opens(&self, came: Came<'_>) -> Result<Opened<'_>, Refusal> {
+        let Act::Review { change, .. } = &came.action.act else {
+            return Ok(Opened::nothing());
+        };
+        let roster = self.reader.store.reading().roster()?;
+        let Some(member) = roster.by_session(came.session) else {
+            return Ok(Opened::nothing());
+        };
+        let session: CompanySession = came.session.parse().map_err(Refusal::of)?;
+        let asking = Asking {
+            name: member.name.parse().map_err(Refusal::of)?,
+            member: session.clone(),
+            session,
+        };
+        let conversation = came.conversation.to_owned();
+        let taken = self
+            .seats
+            .take(&asking, &conversation, Some(change.clone()))
+            .map_err(Refusal::of)?;
+        // Nothing is laid yet: until then the reader's own take is the first one.
+        let arrival = self.seats.takes_back_arrival(came.session);
+        if taken.moves {
+            return Err(Refusal::new(format!(
+                "the review of {change} goes on in another conversation"
+            )));
+        }
+        let at = taken.action.clone().map(NamedAction::Key);
+        let owed = at.map(|at| self.runs.answer(&asking, at)).transpose()?;
+        let owed = owed.unwrap_or_default();
+        let Opened { calls, lands } = self.seat.during(asking, conversation, || {
+            self.reader.takes(came, taken, &owed)
+        })?;
+        let session = came.session.to_owned();
+        let lands = move |length: u64| {
+            if let Some(at) = arrival {
+                self.seats.arrives(session, at);
+            }
+            lands(length)
+        };
+        Ok(Opened {
+            calls,
+            lands: Box::new(lands),
+        })
+    }
+}

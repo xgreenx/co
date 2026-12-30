@@ -34,7 +34,7 @@ mod push;
 mod resolve;
 mod route;
 mod says;
-mod seat;
+pub(crate) mod seat;
 pub(crate) mod shape;
 mod state;
 mod step;

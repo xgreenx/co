@@ -431,6 +431,9 @@ pub struct Company<'a> {
     main: OnceCell<PathBuf>,
     stores: gate::Stores,
     session: OnceCell<Session>,
+    /// The folder of the chat that the daemon runs the command for, in the place of the member of `session`; none for a command
+    /// that somebody typed.
+    chat: Option<PathBuf>,
     config: OnceCell<Config>,
     daemon: OnceCell<Socket>,
 }
@@ -450,9 +453,24 @@ impl<'a> Company<'a> {
             main: OnceCell::new(),
             stores: gate::Stores::default(),
             session: OnceCell::new(),
+            chat: None,
             config: OnceCell::new(),
             daemon: OnceCell::new(),
         }
+    }
+
+    /// The same for what the daemon runs in the place of the member of `session`, whose chat is in `folder`.
+    pub(crate) fn in_chat(self, session: Session, folder: PathBuf) -> Company<'a> {
+        Company {
+            session: OnceCell::from(session),
+            chat: Some(folder),
+            ..self
+        }
+    }
+
+    /// The folder that the command works in.
+    pub(crate) fn folder(&self) -> &Path {
+        self.chat.as_deref().unwrap_or(Path::new("."))
     }
 
     /// The environment the command started with.
