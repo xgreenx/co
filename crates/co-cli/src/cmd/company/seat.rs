@@ -67,13 +67,13 @@ impl Command for SeatArgs {
         let forms = Forms::of(place, store, None);
         let text = forms.as_ref().map_err(Refusal::clone);
         let text = text.and_then(|forms| DiffArgs::to_read(place, pr, forms.text(pr)));
+        let has_files = text.is_ok();
         // The files come first: who reads the top of this alone finds them.
         match text {
             Ok(parts) => {
                 ctx.out.print(format_args!(
                     "The change to review, whole, with its callers and tests. Read the first part: it says what stands \
-                     in each, and only the last ones may be left out. Of a deleted file only the name is here: `co pr diff \
-                     {pr}` has its lines, and else no more.\n"
+                     in each, and only the last ones may be left out.\n"
                 ))?;
                 for part in parts {
                     ctx.out.print(format_args!("- {}\n", part.display()))?;
@@ -89,7 +89,7 @@ impl Command for SeatArgs {
         match forms.and_then(|forms| forms.written(pr, (&github, &source))) {
             Ok(form) => {
                 ctx.out.print(format_args!(
-                    "Your review's form: {}\nFill it in, then `co verdict {pr}` hands it in.\n{}",
+                    "Your review's form: {}\n{}",
                     form.path.display(),
                     form.look_again()
                 ))?;
@@ -100,6 +100,20 @@ impl Command for SeatArgs {
                          in.\n{lacks}"
                     ))?;
                 }
+                ctx.out.print(format_args!(
+                    "Fill it in, then `co verdict {pr}` hands it in.\n"
+                ))?;
+                if has_files {
+                    ctx.out.print(format_args!(
+                        "Open each file of the change with the Read tool, not with `cat` or `head`: a command's output ends \
+                         at 30,000 characters. They hold the diff, so run no `gh pr diff`, and `co pr diff {pr}` for the \
+                         lines of a deleted file alone.\n"
+                    ))?;
+                }
+                ctx.out.print(format_args!(
+                    "Other code at this head: `git show '{}:<path>'`\n",
+                    form.head()
+                ))?;
             }
             Err(why) => ctx.out.print(format_args!(
                 "Its form is not written: {why}\n`co pr take {pr}` tries again.\n"

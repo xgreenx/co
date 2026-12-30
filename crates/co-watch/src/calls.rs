@@ -805,11 +805,19 @@ impl Words {
             })
             .collect();
         let ask = |what: &str, since: bool| {
-            let shown = open.shown(since);
+            let read = match pr {
+                ChangeName::PullRequest(_) => format!(
+                    "{take} writes the change and the form of your review to files, and `co verdict {pr}` hands the form in \
+                     and ends this ask."
+                ),
+                ChangeName::Number(_) => format!(
+                    "{} shows it, and `co verdict {task} {pr} --sha <head> --findings <file>` ends this ask.",
+                    open.shown(since)
+                ),
+            };
             format!(
-                "{pr} waits for {what}, as {positions}, at `{sha}`. {whose}{beside}\n{shown} shows it, and `co \
-                 verdict {task} {pr} --sha <head> --findings <file>` ends this ask. After a push, read the newest commit: \
-                 no other call comes before your verdict.{until}"
+                "{pr} waits for {what}, as {positions}, at `{sha}`. {whose}{beside}\n{read} After a push, read the newest \
+                 commit: no other call comes before your verdict.{until}"
             )
         };
         let lifts = |besides: Option<&str>| {

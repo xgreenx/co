@@ -1548,7 +1548,7 @@ fn the_first_take_gets_the_seat() {
     assert_eq!(seats.reading(SECOND), None, "it is another's");
     assert!(
         ask.contains("waits for your review, as developer")
-            && ask.contains("co verdict T-0001"),
+            && ask.contains(&format!("`co verdict {URL}` hands the form in")),
         "{ask}"
     );
     let refused = seats.take(SECOND, Some(URL)).unwrap_err();

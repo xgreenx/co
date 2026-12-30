@@ -364,6 +364,8 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     let first = parts.first().ok_or_else(|| format!("no part: {told}"))?;
     assert!(first.contains(&format!("head: {head}")), "{first}");
     assert!(parts.concat().contains("-one\n+two"), "{told}");
+    let last = format!("Other code at this head: `git show '{head}:<path>'`\n");
+    assert!(told.ends_with(&last), "{told}");
     let form = |told: &str| {
         let mut lines = told.lines();
         let form = lines.find_map(|line| line.strip_prefix("Your review's form: "));
