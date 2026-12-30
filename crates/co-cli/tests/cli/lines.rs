@@ -388,6 +388,28 @@ fn a_file_no_hook_can_hold_is_named() {
     );
 }
 
+/// Breaks: say the missing file alone, and the conversation never hears of the other one; or leave the missing one out where
+/// the other is named for its length.
+#[test]
+fn a_missing_file_leaves_the_others_said() -> Result<(), Box<dyn Error>> {
+    let rule = "[[rule]]\nname = \"how\"\nwhen = [{ call = 'cargo' }]\n\
+                say = { live = true, line = \"How:\", file = [\"~/gone.md\", \"~/how.md\"] }\n";
+    let long = "x".repeat(HookRoom::KEPT);
+    for (text, said) in [
+        ("First.\n", "How:\n\nFirst.\n"),
+        (long.as_str(), "How: Read it whole: {home}/how.md"),
+    ] {
+        let desk = Desk::open(read(rule)?);
+        let home = desk.home.path();
+        fs::write(home.join("how.md"), text)?;
+        let said = said.replace("{home}", &home.display().to_string());
+        let gone = format!("The file {} did not read.", home.join("gone.md").display());
+        let heard = desk.take(CONVERSATION, &shell("cargo check", ""));
+        assert_eq!(heard, [format!("{said}\n{gone}")]);
+    }
+    Ok(())
+}
+
 /// Break: leave the rule unmarked where its file is missing; each call says so.
 #[test]
 fn a_missing_file_is_told_once() {

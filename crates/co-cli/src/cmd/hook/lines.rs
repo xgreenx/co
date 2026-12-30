@@ -407,32 +407,37 @@ impl Lines {
         None
     }
 
-    /// The line of `said` with the texts of its files. One that does not read is named instead, and so are all where no
-    /// hook's output holds them.
+    /// The line of `said` with the texts of its files, or with their names where no hook's output holds them. Behind it
+    /// stands each file that does not read.
     fn text(&self, said: &Said<'_>) -> String {
         let line = said.line;
-        if said.files.is_empty() {
-            return line.to_owned();
-        }
-        let mut whole = format!("{line}\n");
+        let mut texts = String::new();
         let mut named = String::new();
+        let mut unread = String::new();
         for file in said.files.iter().map(|file| self.home.join(file)) {
             match fs::read_to_string(&file) {
                 Ok(text) => {
-                    whole.push('\n');
-                    whole.push_str(text.past_head());
+                    texts.push('\n');
+                    texts.push_str(text.past_head());
+                    named.push(' ');
+                    named.push_str(&file.to_string_lossy());
                 }
                 Err(error) => {
                     tracing::warn!(file = %file.display(), %error, "co hook: a rule's file did not read");
-                    return format!("{line} The file {} did not read.", file.display());
+                    unread.push_str(&format!(
+                        "\nThe file {} did not read.",
+                        file.display()
+                    ));
                 }
             }
-            named.push(' ');
-            named.push_str(&file.to_string_lossy());
         }
+        if named.is_empty() {
+            return format!("{line}{unread}");
+        }
+        let whole = format!("{line}\n{texts}{unread}");
         match HookRoom::hook().take(&format!("{whole}{GAP}")) {
             true => whole,
-            false => format!("{line} Read it whole:{named}"),
+            false => format!("{line} Read it whole:{named}{unread}"),
         }
     }
 
