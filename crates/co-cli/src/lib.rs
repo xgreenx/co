@@ -1036,7 +1036,7 @@ pub enum Area {
     /// Code by its name: a function, a type or a constant whole, with who calls it, its types and its tests.
     Code(CodeArgs),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
-    /// It deletes nothing.
+    /// It deletes nothing without `--free`.
     Disk(DiskArgs),
     /// The virtual machine Docker runs in: whether it is on, and who holds it until when. It runs only while held.
     Docker(DockerArgs),

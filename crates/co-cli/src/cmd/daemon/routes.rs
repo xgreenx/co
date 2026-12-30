@@ -2,6 +2,7 @@
 
 mod cargo;
 mod company;
+mod disk;
 mod docker;
 mod events;
 mod mail;
@@ -230,6 +231,7 @@ impl Common<'_> {
         for group in [
             self.cargo(),
             self.company(),
+            self.disk_frees(),
             self.docker_holds(),
             self.mail(),
             self.merges(),

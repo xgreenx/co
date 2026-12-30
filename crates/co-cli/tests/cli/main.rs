@@ -34,6 +34,7 @@ mod cut;
 mod decided;
 mod deciding;
 mod desk;
+mod disk;
 mod docker;
 mod done;
 mod draftreviews;

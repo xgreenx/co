@@ -1,7 +1,10 @@
 //! `disk.look`: what the page reads of the machine's disk, what a new look reads, and what a press deletes.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs::{
         self,
         File,
@@ -31,6 +34,7 @@ use co_core::{
     Command,
     CommandRunner,
     Done,
+    MANAGER,
     Refusal,
     RunError,
     System,
@@ -45,7 +49,9 @@ use co_disk::{
     GIVEN_UP,
     IsClosed,
     KindName,
+    Ran,
     Round,
+    RunLog,
     Work,
 };
 use co_docker::{
@@ -64,7 +70,15 @@ use co_fixtures::github::{
     Repo as _,
 };
 use co_messages::{
+    answer::{
+        Answer as _,
+        Asking,
+    },
     button::Mark,
+    members::{
+        Reach,
+        Staff,
+    },
     messages::{
         mailroom::{
             History,
@@ -82,6 +96,10 @@ use co_page::{
         DiskLooker,
         DiskLooks,
         DiskStands,
+        asked::{
+            AskedDisk,
+            Frees,
+        },
     },
     machine::ShownHolder,
 };
@@ -89,6 +107,7 @@ use co_store::{
     log::LogRow as _,
     roster::{
         Change,
+        Directory,
         FOLDER,
         Hold,
     },
@@ -809,6 +828,116 @@ fn a_missing_keep_path_does_not_stop_the_run() {
     };
     assert_eq!(ran.lost, [PathBuf::from("old")]);
     assert!(!page.has_package());
+}
+
+/// A staff whose manager is `local_manager`.
+struct Managed;
+
+impl Staff for Managed {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        let managers = BTreeSet::from(["local_manager".to_owned()]);
+        Ok(Reach {
+            directory: Arc::new(Directory {
+                roles: BTreeMap::from([(MANAGER.to_owned(), managers)]),
+                ..Directory::default()
+            }),
+        })
+    }
+}
+
+impl Page {
+    /// What `session` hears that asks for `frees`, on a machine that answers who uses what `asked` times.
+    fn frees(&self, session: &str, frees: Frees, asked: usize) -> Result<Ran, String> {
+        for _ in 0..asked {
+            self.go.send(()).expect("a machine");
+        }
+        let disk = AskedDisk {
+            looks: self.looks.clone(),
+            staff: Arc::new(Managed),
+        };
+        let asking = Asking {
+            name: "ada".parse().expect("a name"),
+            member: session.parse().expect("a session"),
+            session: session.parse().expect("a session"),
+        };
+        disk.answer(&asking, frees)
+            .map_err(|refused| refused.to_string())
+    }
+
+    fn runs(&self) -> Vec<Ran> {
+        let log = RunLog::at(self.home.path().join("runs"));
+        log.runs().expect("the log")
+    }
+}
+
+/// Two caches, `cache` and `smaller`.
+fn two_caches() -> Page {
+    let two = format!("{CACHE}\n[[caches]]\npath = \"smaller\"\n");
+    let page = Page::open(&two, &two, 0);
+    fs::create_dir(page.home.path().join("smaller")).expect("a cache");
+    fs::write(page.home.path().join("smaller/package"), "a package").expect("a package");
+    page
+}
+
+/// Breaks: free all for one name; or write down no member.
+#[test]
+fn the_manager_frees_one_entry_by_its_name_and_then_all() {
+    let page = two_caches();
+    let smaller = page.home.path().join("smaller/package");
+    // The look before the run, the thing it takes, and the look after it.
+    let ran = page
+        .frees("local_manager", Frees::One("smaller".to_owned()), 3)
+        .expect("a run");
+    assert_eq!((ran.went[0].things, ran.went[0].bytes > 0), (1, true));
+    assert!(ran.ended.is_some() && !smaller.exists() && page.has_package());
+
+    // It waits for the look after the first run, and takes one of its own where that one ended already.
+    let ran = page.frees("local_manager", Frees::All, 3).expect("a run");
+    assert_eq!(ran.went[0].things, 1);
+    assert!(!page.has_package());
+    let by = page.runs().into_iter().map(|run| run.asked_by);
+    let ada = Some("ada".parse().expect("a name"));
+    assert_eq!(by.collect::<Vec<_>>(), [ada.clone(), ada]);
+}
+
+/// Breaks: take the word of any member, a name the list does not hold, or a name that stays there.
+#[test]
+fn what_is_not_the_managers_to_free_is_refused_and_begins_no_run() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let refused = page.frees("local_developer", Frees::All, 0);
+    assert_eq!(refused, Err("only the manager frees the disk".to_owned()));
+    let other = page
+        .frees("local_manager", Frees::One("company".to_owned()), 1)
+        .expect_err("a refusal");
+    assert!(other.contains("lists no `company`"), "{other}");
+
+    let unknown = Page::open(CACHE, CACHE, 1);
+    let why = unknown
+        .frees("local_manager", Frees::All, 1)
+        .expect_err("a refusal");
+    assert!(why.contains("everything stays"), "{why}");
+
+    let kept = format!("keep = [\"cache\"]\n{CACHE}");
+    let keeps = Page::open(&kept, &kept, 0);
+    let stays = keeps
+        .frees("local_manager", Frees::One("cache".to_owned()), 1)
+        .expect_err("a refusal");
+    assert!(stays.starts_with("cache stays: "), "{stays}");
+    for page in [page, unknown, keeps] {
+        assert!(page.has_package() && page.runs().is_empty());
+    }
+}
+
+/// Break: go by a stop's time, as after a press.
+#[test]
+fn the_managers_command_frees_nothing_under_the_owners_stop() {
+    let page = Page::open(CACHE, CACHE, 0);
+    page.stops("2026-12-18T09:00:00+00:00");
+    let why = page
+        .frees("local_manager", Frees::All, 0)
+        .expect_err("a refusal");
+    assert!(why.contains("stopped all work"), "{why}");
+    assert!(page.has_package() && page.runs().is_empty());
 }
 
 /// The settings by which the folders of `work/ada` go once their work is done.

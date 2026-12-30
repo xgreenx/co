@@ -1,9 +1,10 @@
-//! `co disk`: what could go from the machine's disk, because it can be built or fetched again, and the space that Docker
-//! gives back.
+//! `co disk`: what could go from the machine's disk, because it can be built or fetched again, the manager's word that it
+//! goes, and the space that Docker gives back.
 
 use std::{
     fs,
     process::ExitCode,
+    time::Duration,
 };
 
 use clap::Args;
@@ -21,16 +22,22 @@ use co_disk::{
     Kind,
     KindName,
     Look,
+    Ran,
     Round,
     Users,
 };
 use co_docker::{
     Docker,
+    GaveBack,
     LookRoute,
     Machine,
     UNHURRIED,
 };
 use co_messages::queue::QueueCheck;
+use co_page::disk::asked::{
+    FreeRoute,
+    Frees,
+};
 use co_sys::Bytes;
 
 use super::docker::LOOK;
@@ -39,6 +46,9 @@ use crate::{
     Command,
     Context,
 };
+
+/// How long the daemon may take to free the disk: it looks first, which takes minutes, and may wait for another run.
+const FREES: Duration = Duration::from_secs(60 * 60);
 
 /// `co disk`.
 #[derive(Debug, Args)]
@@ -53,6 +63,10 @@ pub struct DiskArgs {
     /// other one stays.
     #[arg(long, conflicts_with_all = ["stays", "give_back"])]
     finished: bool,
+    /// Delete all that could go, or the one entry of this name, as `co disk` prints it. For the manager alone. Each is
+    /// looked at again right before it goes: one that is in use or changed by then stays, and the answer says why.
+    #[arg(long, value_name = "ENTRY", num_args = 0..=1, conflicts_with_all = ["stays", "give_back", "finished"])]
+    free: Option<Option<String>>,
 }
 
 impl DiskArgs {
@@ -61,6 +75,40 @@ impl DiskArgs {
         let given = Docker::of_account(&System::default()).give_back(UNHURRIED);
         let bytes = given.map_err(|error| Refusal::new(format!("co disk: {error}")))?;
         Ok(format!("Docker gave {} back.\n", Bytes(bytes)))
+    }
+
+    /// What went, once the daemon deleted what `entry` names, or all that could go.
+    fn freed(ctx: &Context<'_>, entry: Option<String>) -> Result<String, Refusal> {
+        let frees = entry.map_or(Frees::All, Frees::One);
+        let ran = ask::<FreeRoute>(ctx.company.daemon()?, &frees, FREES)?;
+        Ok(DiskArgs::told(&ran))
+    }
+
+    fn told(ran: &Ran) -> String {
+        let bytes = ran.went.iter().map(|gone| gone.bytes).sum();
+        let free = ran.free_after.unwrap_or(ran.free_before);
+        let mut text = match ran.went.is_empty() {
+            true => "Nothing went.".to_owned(),
+            false => format!("{} came back.", Bytes(bytes)),
+        };
+        text += &format!(" {} are free now.\n", Bytes(free));
+        for gone in &ran.went {
+            let name = DiskArgs::name(gone.kind);
+            text += &format!("  {:>9}  {name}: {}\n", Bytes(gone.bytes), gone.things);
+        }
+        for kept in &ran.stays {
+            text += &format!("     stays  {}: {}\n", kept.stay.name, kept.stay.why);
+        }
+        match &ran.docker {
+            Some(GaveBack::Bytes(bytes)) => {
+                text += &format!("Docker gave {} back.\n", Bytes(*bytes));
+            }
+            Some(GaveBack::Nothing(why)) => {
+                text += &format!("Docker gave nothing back: {why}\n");
+            }
+            None => {}
+        }
+        text
     }
 
     /// What the daemon's last round over the members' folders came to.
@@ -141,14 +189,18 @@ impl DiskArgs {
         text
     }
 
-    fn kind(&self, kind: &Kind) -> String {
-        let name = match kind.kind {
+    fn name(kind: KindName) -> &'static str {
+        match kind {
             KindName::Builds => "Build folders",
             KindName::Caches => "Caches",
             KindName::Packages => "Installed packages",
             KindName::Images => "Docker images",
             KindName::Folders => "Finished folders",
-        };
+        }
+    }
+
+    fn kind(&self, kind: &Kind) -> String {
+        let name = DiskArgs::name(kind.kind);
         let mut text = format!(
             "\n{name}: {} could go from {}, {} stay\n",
             Bytes(kind.bytes()),
@@ -175,10 +227,11 @@ impl Command for DiskArgs {
         ctx: &mut Context<'_>,
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let text = match (self.give_back, self.finished) {
-            (true, _) => DiskArgs::given()?,
-            (false, true) => DiskArgs::finished(ctx)?,
-            (false, false) => self.looked(ctx)?,
+        let text = match &self.free {
+            Some(entry) => DiskArgs::freed(ctx, entry.clone())?,
+            None if self.give_back => DiskArgs::given()?,
+            None if self.finished => DiskArgs::finished(ctx)?,
+            None => self.looked(ctx)?,
         };
         ctx.out
             .write_all(text.as_bytes())
