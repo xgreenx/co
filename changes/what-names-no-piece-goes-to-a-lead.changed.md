@@ -5,4 +5,4 @@
   goes on, go to the team lead while the row's builder works on something else.
 - **An ended merge line, an item of the owner's list, a parked message that comes back and a message that nobody read or
   answered** are told at the row they are about, else to the team lead of its task.
-- **Until the daemon knows who works on what, no duty of it tells a worker anything**; its next look does.
+- **Until the daemon knows who works on what, no duty of it tells a worker anything**; its next look does. What it can't put off goes to a team lead.

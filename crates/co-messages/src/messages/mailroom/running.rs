@@ -220,7 +220,8 @@ impl Mailroom {
     }
 
     /// `notice`, which is for one member: where that is a worker, it lies at the one piece of theirs that `named` tells, else it
-    /// goes to the lead of `task`, or of a row in `named`, else to every lead.
+    /// goes to the lead of `task`, or of a row in `named`, else to every lead. A lead hears it too while the seats of the reviews
+    /// are not known yet.
     pub(crate) fn placed(
         &self,
         notice: WatcherNotice,
@@ -230,7 +231,7 @@ impl Mailroom {
         let [member] = notice.to.as_slice() else {
             return notice;
         };
-        if !self.knows_runners() || !self.runners.workers.contains(member) {
+        if !self.runners.workers.contains(member) {
             return notice;
         }
         if let Some(piece) = self.piece_on(member, named, &[]) {

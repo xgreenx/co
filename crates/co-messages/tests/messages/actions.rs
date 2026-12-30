@@ -892,6 +892,12 @@ fn an_ask_at_an_action_that_ended_ends_and_its_sender_hears_so() {
 impl Desk {
     /// [`ME`] is a worker whose chat runs nothing now, and has [`ROW`] with [`LINK`] where `has_row`; [`LEAD`] leads.
     fn has_a_worker(&self, has_row: bool) {
+        let file = PathBuf::from("staff/events.jsonl");
+        self.knows_a_worker(has_row, Some(LogEnd { file, end: 0 }));
+    }
+
+    /// The same, with the staff log read as far as `staff`; none while the seats of the reviews are not known.
+    fn knows_a_worker(&self, has_row: bool, staff: Option<LogEnd>) {
         let mut runners = Runners::default();
         runners.is_worker(ME);
         runners.all_leads(vec![LEAD.to_owned()]);
@@ -900,8 +906,7 @@ impl Desk {
             runners.has(action_of(ROW), ME);
             runners.builds(pr.into(), action_of(ROW));
         }
-        let file = PathBuf::from("staff/events.jsonl");
-        self.room.run(runners, Some(LogEnd { file, end: 0 }));
+        self.room.run(runners, staff);
     }
 
     /// What a duty tells [`ME`] of what `on` names, and where it lies.
@@ -1061,11 +1066,20 @@ fn a_worker_is_told_nothing_before_it_is_known_who_works_on_what() {
     assert_eq!(desk.room.logged(sent).to, [ROW]);
 }
 
-/// Breaks: tell the worker by name that its merge line ended, whose chat runs something else; or tell every lead where the task of
-/// the request has one.
+/// Breaks: tell the worker by name that its merge line ended, whose chat runs something else; or do so while the seats of the
+/// reviews are not known.
 #[test]
 fn the_end_of_a_workers_merge_line_goes_to_its_row_or_a_lead() {
-    for (has_row, to) in [(true, ROW), (false, LEAD)] {
+    let read = || {
+        let file = PathBuf::from("staff/events.jsonl");
+        Some(LogEnd { file, end: 0 })
+    };
+    let cases = [
+        (true, read(), ROW),
+        (false, read(), LEAD),
+        (false, None, LEAD),
+    ];
+    for (has_row, staff, to) in cases {
         let desk = desk();
         let pr = PullRequestRef::linked(LINK).next().expect("a request");
         let line = MergeAsk {
@@ -1077,14 +1091,15 @@ fn the_end_of_a_workers_merge_line_goes_to_its_row_or_a_lead() {
         };
         let line = desk.to(ME, BOSS, Kind::Ask(AnsweredBy::Merge(line)));
         let line = line.expect("a merge line").id;
-        desk.has_a_worker(has_row);
+        let is_known = staff.is_some();
+        desk.knows_a_worker(has_row, staff);
         let at = "2099-01-01T00:00:00+00:00".parse().expect("a moment");
         desk.room
             .settle(&pr, at, Settling::Closed)
             .expect("a settle");
         let ended = desk.room.logged(line.next());
         assert!(ended.text.contains("closed unmerged"), "{}", ended.text);
-        assert_eq!(ended.to, [to], "{has_row}");
+        assert_eq!(ended.to, [to], "{has_row}, {is_known}");
     }
 }
 
