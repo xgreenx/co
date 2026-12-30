@@ -233,7 +233,7 @@ impl Making<'_> {
         for Suite { package, test } in &suites {
             build.extend(["-p", package, "--test", test]);
         }
-        // Most commits change a package that all others use: cargo names them anew then, and takes up no incremental file.
+        // Incremental files double what a build leaves here, and spare the next one a few seconds of a minute.
         let set = [(TESTED_CLIPPY, &*clippy), ("CARGO_INCREMENTAL", "0")];
         let told = self.cargo(&fenced, &folder.join("code"), &build, &set)?;
         let built = Told::programs(&told.stdout).filter(|(target, _)| {
