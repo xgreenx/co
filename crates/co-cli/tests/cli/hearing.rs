@@ -94,6 +94,7 @@ use co_fixtures::{
     transcript::StopMark,
 };
 use co_messages::{
+    envelope::Received,
     members::KeptStaff,
     messages::{
         HELD,
@@ -1002,6 +1003,10 @@ impl Chats for Exchanged {
     }
 
     fn read_since(&self, _: &str, _: At) -> Result<Vec<MessageId>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    fn messages(&self, _: &[MessageId]) -> Result<Vec<Received>, Refusal> {
         Ok(Vec::new())
     }
 

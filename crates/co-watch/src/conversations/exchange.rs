@@ -26,14 +26,19 @@ use co_core::{
     Build,
     ChangeName,
     Home,
+    HookRoom,
     Refusal,
     Replace as _,
     TEAM_LEAD,
     daemon::StoreId,
 };
-use co_messages::messages::record::{
-    MessageId,
-    Wake,
+use co_messages::{
+    envelope::Received,
+    messages::record::{
+        MessageId,
+        Wake,
+    },
+    msg::shown::Shown,
 };
 use co_session::{
     session::SessionId,
@@ -87,6 +92,9 @@ use crate::{
 const MOVES: &str = ".moves";
 /// How soon a chat is looked at again that something keeps as it is.
 const AGAIN: Duration = Duration::from_secs(60);
+/// The room that the message which starts a chat keeps for its own words, among those that its last conversation read: a hook
+/// carries it whole, each line of it quoted once more.
+const OWN_WORDS: usize = 3_000;
 
 /// A chat whose next piece of work begins.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,6 +131,9 @@ pub trait Chats: Send + 'static {
 
     /// The messages that the chat read since `at`, but for what this duty told it.
     fn read_since(&self, session: &str, at: At) -> Result<Vec<MessageId>, Refusal>;
+
+    /// The messages `ids` as a session receives them.
+    fn messages(&self, ids: &[MessageId]) -> Result<Vec<Received>, Refusal>;
 
     /// Whether a process of the chat runs.
     fn runs(&self, session: &str) -> Result<bool, Refusal>;
@@ -1001,6 +1012,38 @@ impl<C: Chats> Exchange<C> {
             .map_err(Refusal::of)
     }
 
+    /// What the message that starts the chat of `session` says of the messages `ids`, which the conversation before read last:
+    /// the words of the oldest that fit, and the numbers of the others.
+    fn read_last(&self, session: &str, ids: &[MessageId]) -> String {
+        if ids.is_empty() {
+            return String::new();
+        }
+        let received = self.chats.messages(ids).unwrap_or_else(|error| {
+            tracing::warn!(session, %error, "what a chat read last does not read: it is told the numbers alone");
+            Vec::new()
+        });
+        let room = HookRoom::hook().less(OWN_WORDS);
+        let (shown, _) = Shown::fitting(received, room, room);
+        let told: BTreeSet<MessageId> = shown.ids().collect();
+        let others = ids.iter().filter(|id| !told.contains(id));
+        let others: Vec<String> = others.map(MessageId::to_string).collect();
+        let others = match others.is_empty() {
+            true => String::new(),
+            false => format!(
+                " It read {} at its end: `co msg show <id>` prints each.",
+                others.join(", ")
+            ),
+        };
+        let below = match told.is_empty() {
+            true => "",
+            false => " What it read last stands below, in its senders' words.",
+        };
+        format!(
+            " No summary may know what the conversation that you ran before this one read last.{others}{below}{}",
+            shown.entries()
+        )
+    }
+
     /// The message that starts the chat of `session` again.
     fn wakes(&self, roster: &Roster, session: &str, one: &Move) -> Tell {
         let who = roster
@@ -1023,15 +1066,7 @@ impl<C: Chats> Exchange<C> {
             }
             _ => format!("`co action {action}` prints where it stands"),
         };
-        let read: Vec<String> = one.read.iter().map(MessageId::to_string).collect();
-        let read = match read.is_empty() {
-            true => String::new(),
-            false => format!(
-                " The conversation that you ran before this one read {} at its end, which no summary may know: `co msg show \
-                 <id>` prints each.",
-                read.join(", ")
-            ),
-        };
+        let read = self.read_last(session, &one.read);
         let text = format!(
             "{}This chat goes on with {action} now. What stands above is all that was said of it in this conversation: it may \
              be nothing, or by another member before you. {next}; `co next` names what waits on you.{read}",

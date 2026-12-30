@@ -35,6 +35,7 @@ use co_core::{
     SessionRecords,
 };
 use co_messages::{
+    envelope::Received,
     messages::record::MessageId,
     msg::held::Present as _,
 };
@@ -316,6 +317,10 @@ impl Chats for LiveChats {
     fn read_since(&self, session: &str, at: At) -> Result<Vec<MessageId>, Refusal> {
         self.looks
             .read_beside(Exchange::<LiveChats>::NAME, session, at)
+    }
+
+    fn messages(&self, ids: &[MessageId]) -> Result<Vec<Received>, Refusal> {
+        self.looks.received(ids)
     }
 
     fn runs(&self, session: &str) -> Result<bool, Refusal> {

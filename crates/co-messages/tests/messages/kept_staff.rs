@@ -252,7 +252,11 @@ impl Logs {
 
     /// The open row `row` of `task` taken by `local_dev`, to work in `repo`.
     fn take(&self, task: &str, row: &str, repo: &str) {
-        let taken = Taken {
+        self.event(task, Logs::taken(row, repo).into());
+    }
+
+    fn taken(row: &str, repo: &str) -> Taken {
+        Taken {
             role: "developer".into(),
             member: "local_dev".into(),
             name: "dev".into(),
@@ -261,6 +265,18 @@ impl Logs {
             word: None,
             leaves: None,
             said: TakeSaid::default(),
+        }
+    }
+
+    /// The same, where the take `leaves` a conversation, or goes with that of the row `joins`.
+    fn takes(&self, task: &str, row: &str, leaves: Option<&str>, joins: Option<&str>) {
+        let taken = Taken {
+            leaves: leaves.map(str::to_owned),
+            said: TakeSaid {
+                joins: joins.map(str::to_owned),
+                ..TakeSaid::default()
+            },
+            ..Logs::taken(row, "o/held")
         };
         self.event(task, taken.into());
     }
@@ -614,8 +630,12 @@ impl Logs {
     }
 
     fn began(&self, session: &str, conversation: &str) {
+        self.began_at(session, conversation, AT);
+    }
+
+    fn began_at(&self, session: &str, conversation: &str, at: &str) {
         let began = Change::Began(Began {
-            at: AT.parse().expect("a moment"),
+            at: at.parse().expect("a moment"),
             session: session.to_owned(),
             conversation: conversation.to_owned(),
             empty: true,
@@ -688,6 +708,7 @@ fn seat(change: &str, session: Option<&str>) -> Sits {
     Sits {
         action: Action::review("developer", change.parse().expect("a change")),
         session: session.map(str::to_owned),
+        ahead: false,
     }
 }
 
@@ -735,6 +756,34 @@ fn an_action_is_run_by_the_chat_that_has_its_conversation_open() {
     assert_eq!(runs(), [held, review.clone()]);
     logs.began("local_dev", "two");
     assert_eq!(runs(), [review], "its chat runs another conversation");
+}
+
+/// Breaks: count a chat that is on its way to a piece as there, and the conversation that it leaves reads what waits at the piece;
+/// or go by the name of the conversation, which stays the same, and nobody reads it there.
+#[test]
+fn what_a_chat_has_yet_to_go_to_is_run_by_nobody() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_dev", "dev");
+    logs.plans(&[("Held", TAKEN), ("Oven", TAKEN)]);
+    logs.began_at("local_dev", "one", "2026-12-18T05:00:00+00:00");
+    logs.takes("T-0001", "Held", Some("one"), None);
+    logs.takes("T-0001", "Oven", None, Some("Held"));
+    assert_eq!(logs.runs(&[]), []);
+    logs.began_at("local_dev", "one", "2026-12-18T07:00:00+00:00");
+    let oven = run_by("developer/work/T-0001/Oven", "local_dev");
+    assert_eq!(logs.runs(&[]), [run_by(HELD, "local_dev"), oven]);
+
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.hire("local_rev", "rev");
+    let there = seat(SEVENTH, Some("local_rev"));
+    let ahead = Sits {
+        ahead: true,
+        ..there.clone()
+    };
+    assert_eq!(logs.runs(&[ahead]), []);
+    assert_eq!(logs.runs(&[there]), [run_by(REVIEW, "local_rev")]);
 }
 
 /// Break: tell the room once it is open, and an answer in between knows of nobody.
