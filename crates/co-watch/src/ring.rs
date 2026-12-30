@@ -467,9 +467,17 @@ impl RingState {
             .ok()
     }
 
+    /// Forgets the calls of `member`'s chat, which runs: what the last one went through passes calls on.
+    fn came_up(&mut self, member: &CompanySession) {
+        let called = self.called.remove(member);
+        if let Some(by) = called.and_then(|called| called.by) {
+            self.lost.remove(&by);
+        }
+    }
+
     /// Notes each Claude member's conversation its newest live record in `records` names, `alive` telling which
     /// records live and `claude` which sessions are Claude members. Where no wake runs it, its chat does: that is
-    /// noted too, and the calls of the chat are forgotten: what the last one went through passes calls on.
+    /// noted too, and the calls of the chat are forgotten.
     fn note(
         &mut self,
         records: &Sessions,
@@ -502,10 +510,7 @@ impl RingState {
                 let chat = record.host_session_id.as_deref() == Some(member.as_str());
                 if chat && !self.wakes.contains_key(&member) {
                     self.chats.insert(member.clone(), conversation.clone());
-                    let called = self.called.remove(&member);
-                    if let Some(by) = called.and_then(|called| called.by) {
-                        self.lost.remove(&by);
-                    }
+                    self.came_up(&member);
                 }
                 self.resumed.insert(member, conversation);
             }
