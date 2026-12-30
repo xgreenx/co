@@ -670,7 +670,7 @@ fn one_that_goes_in_by_itself_waits_for_a_place_and_joins_no_other() {
     crowding.has(vec![open(5, "a.rs")]);
     let told = crowding.told();
     assert!(
-        told.len() == 1 && told[0].1.contains("is free for your branch `oven`"),
+        told.len() == 1 && told[0].1.contains("is free for the branch `oven`"),
         "{told:?}"
     );
     assert_eq!(asks(&crowding, MENDS), None);
@@ -1545,7 +1545,7 @@ fn an_author_hears_what_else_holds_the_draft_back_once_it_is_built() {
         held.contains("stays a draft") && held.contains("fn next belongs on Row"),
         "{held}"
     );
-    assert!(next.contains("is free for your branch `oven`"), "{next}");
+    assert!(next.contains("is free for the branch `oven`"), "{next}");
     assert_eq!(crowding.marked(), []);
     assert_eq!(crowding.told(), []);
 }
@@ -1572,7 +1572,7 @@ fn a_draft_held_back_at_its_place_gives_it_to_the_next_in_line() {
     let [(_, next)] = told.as_slice() else {
         panic!("the next in line hears: {told:?}")
     };
-    assert!(next.contains("is free for your branch `oven`"), "{next}");
+    assert!(next.contains("is free for the branch `oven`"), "{next}");
 }
 
 /// Breaks: have its author mark a draft themself whose branch gets a push as its place comes; mark it before that push is
@@ -1868,7 +1868,7 @@ fn the_first_in_line_hears_of_a_free_place_and_then_the_next() {
         panic!("one hears: {told:?}")
     };
     assert!(
-        to == "local_developer" && text.contains("is free for your branch `oven`"),
+        to == "local_developer" && text.contains("is free for the branch `oven`"),
         "{text}"
     );
     assert_eq!(crowding.told(), []);
@@ -2349,7 +2349,7 @@ fn a_group_ends_with_the_place_of_its_opener() {
     crowding.desk.at("2026-12-17T10:20:00Z");
     let told = crowding.told();
     assert!(told.iter().all(|(to, _)| to == "local_peer"), "{told:?}");
-    for said in ["waits by itself again", "is free for your branch `late`"] {
+    for said in ["waits by itself again", "is free for the branch `late`"] {
         assert!(
             told.iter().any(|(_, text)| text.contains(said)),
             "{said}: {told:?}"
@@ -3228,7 +3228,7 @@ fn an_opener_that_pushes_keeps_its_place_with_its_draft_alone() {
     crowding.has(vec![open(5, "a.rs")]);
     let told = crowding.told();
     let is_called = |(to, text): &(String, String)| {
-        to == "local_peer" && text.contains("is free for your branch `door`")
+        to == "local_peer" && text.contains("is free for the branch `door`")
     };
     assert!(told.iter().any(is_called), "{told:?}");
 
@@ -3330,7 +3330,7 @@ fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
     crowding.reddens(run);
     let told = crowding.told();
     assert!(
-        told.len() == 1 && told[0].1.contains("is free for your branch `oven`"),
+        told.len() == 1 && told[0].1.contains("is free for the branch `oven`"),
         "{told:?}"
     );
     assert!(
@@ -4399,7 +4399,7 @@ fn whoever_was_called_keeps_the_place_when_a_mend_comes() {
     crowding.has(vec![open(5, "a.rs")]);
     let told = crowding.told();
     assert!(
-        told.len() == 1 && told[0].1.contains("is free for your branch `door`"),
+        told.len() == 1 && told[0].1.contains("is free for the branch `door`"),
         "{told:?}"
     );
     let run = "https://github.com/ada/company/actions/runs/7";

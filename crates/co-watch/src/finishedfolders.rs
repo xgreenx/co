@@ -116,13 +116,14 @@ impl Duty for FinishedFolders {
         }
         let asks = self.staff.read(|_, roster| {
             let of = asks.into_iter().filter_map(|(owner, asks)| {
-                Some((roster.member(&owner)?.session.clone(), asks))
+                Some((roster.member(&owner)?.session.clone(), owner, asks))
             });
             of.collect::<Vec<_>>()
         });
         let mut tells = Vec::new();
-        for (session, asks) in asks.map_err(PassError::from)? {
-            tells.push(Tell::act(session, FinishedFolders::text(&asks), Wake::Ride));
+        for (session, owner, asks) in asks.map_err(PassError::from)? {
+            let text = FinishedFolders::text(&owner, &asks);
+            tells.push(Tell::act(session, text, Wake::Ride));
             told.asked
                 .extend(asks.into_iter().map(|ask| (ask.name, ask.ino)));
         }
@@ -159,8 +160,8 @@ impl FinishedFolders {
         })
     }
 
-    /// What an owner reads of their folders in `asks`.
-    fn text(asks: &[Asks]) -> String {
+    /// What is asked of the folders of `owner` in `asks`, of them or, by the name of a worker, of a lead.
+    fn text(owner: &str, asks: &[Asks]) -> String {
         let named = asks.iter().take(NAMED).map(|ask| {
             let unsaved = ask.unsaved.as_deref();
             let unsaved = unsaved.unwrap_or("no repository on GitHub has it");
@@ -171,7 +172,7 @@ impl FinishedFolders {
             more => format!("- and {more} smaller: `co disk --finished` names each\n"),
         };
         format!(
-            "**Say of each of these folders of yours whether it may go.** Its work is over, and what it holds is saved nowhere \
+            "**Say of each of these folders of {owner} whether it may go.** Its work is over, and what it holds is saved nowhere \
              else:\n{}{more}An empty file `{GIVEN_UP}` in it lets it go with all it holds. A line in its file `{REASON}` says \
              why it stays. Without either it stays too, and you are not asked again.",
             named.collect::<String>()

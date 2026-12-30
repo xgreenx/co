@@ -26,6 +26,7 @@ use co_core::{
     Refusal,
     Repo,
     RoleNames,
+    TEAM_LEAD,
     TaskId,
     Whole as _,
     daemon::Caller,
@@ -623,6 +624,20 @@ impl KeptStaff {
         let mut endings = Endings::of(&self.store);
         let mut runners = Runners::default();
         let mut has: Vec<Has> = Vec::new();
+        for member in roster.members() {
+            // One whose runs nobody writes down keeps its one conversation.
+            if roster.running.contains_key(&member.session)
+                && !directory.leads_work(&member.session)
+            {
+                runners.is_worker(member.session.clone());
+            }
+        }
+        runners.all_leads(directory.resolve(TEAM_LEAD).unwrap_or_default());
+        for task in &open {
+            if let (Ok(id), Some(lead)) = (task.id.parse(), task.team_leads().next()) {
+                runners.leads(id, lead);
+            }
+        }
         for task in open.iter().filter(|task| !task.row_takes.is_empty()) {
             let Ok(id) = task.id.parse::<TaskId>() else {
                 continue;

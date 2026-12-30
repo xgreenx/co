@@ -41,10 +41,13 @@ use std::{
     },
 };
 
-use crate::messages::{
-    Came,
-    TakenOff,
-    WatcherNotice,
+use crate::{
+    messages::{
+        Came,
+        TakenOff,
+        WatcherNotice,
+    },
+    msg::acted::Named,
 };
 use co_core::{
     At,
@@ -885,7 +888,14 @@ impl Mailroom {
             .iter()
             .filter(|(_, (asks, _))| !asks.is_empty())
             .map(|((address, came), (asks, at))| {
-                came.returned(&self.written_to(address, asks), asks, *at)
+                let notice = came.returned(&self.written_to(address, asks), asks, *at);
+                let inbox = self.index.inboxes.get(*address);
+                let ask = asks.first().and_then(|ask| inbox?.ask(*ask));
+                let named = ask.map(|ask| match &ask.about {
+                    Some(row) => BTreeSet::from([row.clone().into()]),
+                    None => Named::in_text(&ask.text),
+                });
+                self.placed(notice, &named.unwrap_or_default(), None)
             });
         notices
             .zip(ids)
@@ -1023,6 +1033,14 @@ impl Mailroom {
         iter::once(item.by.as_str()).chain(joined)
     }
 
+    /// `notice` of `items`, which one member hears of together, placed by the first of them.
+    fn of_first(&self, notice: WatcherNotice, items: &[&Awaited]) -> WatcherNotice {
+        match items.first() {
+            Some(item) => self.of_item(notice, item),
+            None => notice,
+        }
+    }
+
     /// The number the next item on the owner's list gets.
     pub(crate) fn next_item(&self) -> u32 {
         self.index.last_item.saturating_add(1)
@@ -1110,11 +1128,12 @@ impl Mailroom {
                     RunEnding::Approved(_) => Wake::Ride,
                     RunEnding::Rejected(_) | RunEnding::Ended(_) => Wake::Now,
                 };
-                TakenOff { by, items }.off(
+                let told = TakenOff { by, items }.off(
                     format!("{run} {ending}, seen at {at}"),
                     at,
                     wake,
-                )
+                );
+                self.of_first(told, items)
             })
             .collect();
         if let Some(how) = &now.ended
@@ -1170,9 +1189,9 @@ impl Mailroom {
                 adders.entry(member).or_default().push(item);
             }
         }
-        let told = adders
-            .iter()
-            .map(|(by, items)| TakenOff { by, items }.ended(pr, ending, at));
+        let told = adders.iter().map(|(by, items)| {
+            self.of_first(TakenOff { by, items }.ended(pr, ending, at), items)
+        });
         records.extend(self.numbered(told));
         records
     }

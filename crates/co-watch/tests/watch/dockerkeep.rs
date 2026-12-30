@@ -800,7 +800,7 @@ fn the_holder_is_reminded_once_with_what_it_can_do() {
     assert_eq!(
         told,
         [format!(
-            "Your hold of Docker's machine for {TASK} ends at 10:30 UTC.\n\
+            "The hold of dry-developer of Docker's machine for {TASK} ends at 10:30 UTC.\n\
              - Still working: `co docker extend {TASK}`.\n\
              - Finished: stop your containers, copy out their results and remove the ones you made, each by its name, \
              never a volume; then `co docker done {TASK}`.\n\

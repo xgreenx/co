@@ -737,7 +737,8 @@ impl Pressing {
                         let link = link.as_ref().unwrap_or(&page);
                         let off = |by| {
                             let what = format!("Done by the owner's press: {link}");
-                            TakenOff { by, items: &[item] }.off(what, at, Wake::Now)
+                            let told = TakenOff { by, items: &[item] };
+                            mailroom.of_item(told.off(what, at, Wake::Now), item)
                         };
                         mailroom.hearers(item).map(off).collect::<Vec<_>>()
                     }

@@ -199,7 +199,7 @@ impl TakesBack for Gives {
 fn asks(last: &str) -> String {
     let last = At::from(last.parse::<Timestamp>().unwrap());
     format!(
-        "T-0001 row `Menu`, which you took, shows no work since {last}. Do you still work on it? Then say so with `bin/co \
+        "T-0001 row `Menu`, which peer took, shows no work since {last}. Does its work go on? Then say so with `bin/co \
          msg taken` and this message's id. Without an answer it is free again in an hour."
     )
 }

@@ -24,9 +24,8 @@ use std::{
 
 use co_core::{
     At,
-    DEVELOPER,
     IfThere as _,
-    MemberName,
+    TEAM_LEAD,
 };
 use co_github::{
     Counted,
@@ -412,7 +411,7 @@ impl Duty for GitHubCalls {
                     continue;
                 };
                 if told.0.insert(key.clone(), out.limit.reset).is_none() {
-                    tells.extend(out.tells(&key));
+                    tells.push(out.tell(&key));
                 }
             }
         }
@@ -433,22 +432,9 @@ impl RunsOut {
         self.used.saturating_sub(self.calls.calls())
     }
 
-    /// Who hears of the limit `key`: the member whose gh used most of it, and a developer then for their knowledge alone, else
-    /// that developer.
-    fn tells(&self, key: &str) -> Vec<Tell> {
-        let said = self.said(key);
-        let most = self.largest().filter(|(.., is_most)| *is_most);
-        let member = most.and_then(|(part, ..)| {
-            let name = part.of_member()?.parse::<MemberName>().ok()?;
-            Some(name.to_string())
-        });
-        match member {
-            Some(member) => vec![
-                Tell::act(member, said.clone(), Wake::Now),
-                Tell::notice(DEVELOPER, said, Wake::Now),
-            ],
-            None => vec![Tell::act(DEVELOPER, said, Wake::Now)],
-        }
+    /// What a team lead hears of the limit `key`: it is of no piece of work, and names the member whose gh used most.
+    fn tell(&self, key: &str) -> Tell {
+        Tell::act(TEAM_LEAD, self.said(key), Wake::Now)
     }
 
     /// What they hear of the limit `key`.

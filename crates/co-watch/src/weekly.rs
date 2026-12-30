@@ -288,19 +288,19 @@ impl Duty for WeeklyRuns {
             if since >= due || holders.is_empty() {
                 continue;
             }
-            let text = format!(
-                "Weekly run due: cover {} to {} UTC; report to the {}.{}{}",
+            let run = format!(
+                "cover {} to {} UTC; report to the {}.{}{}",
                 Minute(since),
                 Minute(due),
                 called(MANAGER),
                 self.takes(since, due),
                 self.times(since, due)
             );
-            tells.extend(
-                holders
-                    .iter()
-                    .map(|member| Tell::notice(&member.session, &text, Wake::Now)),
-            );
+            // Of a worker whose chat works on pieces alone a lead hears it.
+            tells.extend(holders.iter().map(|member| {
+                let text = format!("Weekly run of {} due: {run}", member.name);
+                Tell::notice(&member.session, text, Wake::Now)
+            }));
             told.due.insert(role.clone(), due);
         }
         Ok(tells)

@@ -19,6 +19,7 @@ use co_messages::{
         InboxAsk,
         InboxRoute,
         Kind,
+        MergeAsk,
         Outgoing,
         ReadRoute,
         SendRoute,
@@ -39,6 +40,7 @@ use co_messages::{
         record::{
             MessageId,
             Sent,
+            Settling,
             Teller,
             Until,
             Wake,
@@ -50,6 +52,7 @@ use co_messages::{
         decisions::LogEnd,
         notices::{
             About,
+            NoticeError,
             WatcherSends,
         },
         taken::TakenRoute,
@@ -964,8 +967,8 @@ fn what_the_watcher_says_of_a_piece_lies_at_that_piece() {
         (
             "Do you still work on T-0001/Menu?",
             &[],
-            ME,
-            "the member itself",
+            LEAD,
+            "no piece, and nobody writes to a worker by name",
         ),
     ] {
         assert_eq!(at(text, on), to, "{why}");
@@ -1000,6 +1003,78 @@ fn an_ask_that_a_duty_left_with_its_member_stays_there() {
         inbox.queue().map(|ask| ask.id).collect::<Vec<_>>()
     };
     assert_eq!(desk.room.read(open), [sent]);
+}
+
+/// Breaks: send what a chat has to do itself to a lead; leave a word whose time runs out at a row that nobody reads; or take it
+/// from the row that its builder's chat runs.
+#[test]
+fn a_word_of_the_chat_reaches_it_and_an_urgent_one_whoever_reads() {
+    let desk = desk().of_workers();
+    desk.room.has(&[(ROW, ME), (SECOND, ME)], &[(SECOND, ME)]);
+    let on = |row: &str| BTreeSet::from([row.parse().expect("a row")]);
+    for (about, to) in [
+        (About::Chat, ME),
+        (About::Soon(on("T-0001/Menu")), LEAD),
+        (About::Soon(on("T-0001/Till")), SECOND),
+        (About::Soon(BTreeSet::new()), LEAD),
+    ] {
+        let said = desk
+            .sends()
+            .tell((ME, &about, &[]), "It ends.", Wake::Now, |sent| sent);
+        let sent = desk.room.logged(said.expect("a word"));
+        assert_eq!(sent.to, [to], "{about:?}");
+    }
+}
+
+/// Break: write by name to a worker while nobody knows yet who works on what, and it is read at other work.
+#[test]
+fn a_worker_is_told_nothing_before_it_is_known_who_works_on_what() {
+    let desk = desk().of_workers();
+    let on = About::Named(BTreeSet::from(["T-0001/Menu".parse().expect("a row")]));
+    let tell = |to: &str| {
+        let sends = desk.sends();
+        sends.tell((to, &on, &[]), "It is late.", Wake::Now, |sent| sent)
+    };
+    assert!(matches!(tell(ME), Err(NoticeError::Unplaced)));
+    tell(LEAD).expect("a lead is written to by name");
+    desk.room.has(&[(ROW, ME)], &[]);
+    let sent = tell(ME).expect("a word");
+    assert_eq!(desk.room.logged(sent).to, [ROW]);
+}
+
+/// Breaks: tell the worker by name that its merge line ended, whose chat runs something else; or tell every lead where the task of
+/// the request has one.
+#[test]
+fn the_end_of_a_workers_merge_line_goes_to_its_row_or_a_lead() {
+    for (has_row, to) in [(true, ROW), (false, LEAD)] {
+        let desk = desk();
+        let pr = PullRequestRef::linked(LINK).next().expect("a request");
+        let line = MergeAsk {
+            pr: pr.clone(),
+            sha: "abc".to_owned(),
+            tested_on: "fed".to_owned(),
+            unnamed: None,
+            by_itself: None,
+        };
+        let line = desk.to(ME, BOSS, Kind::Ask(AnsweredBy::Merge(line)));
+        let line = line.expect("a merge line").id;
+        let mut runners = Runners::default();
+        runners.is_worker(ME);
+        runners.all_leads(vec![LEAD.to_owned()]);
+        if has_row {
+            runners.has(action_of(ROW), ME);
+            runners.builds(pr.clone().into(), action_of(ROW));
+        }
+        let file = PathBuf::from("staff/events.jsonl");
+        desk.room.run(runners, Some(LogEnd { file, end: 0 }));
+        let at = "2099-01-01T00:00:00+00:00".parse().expect("a moment");
+        desk.room
+            .settle(&pr, at, Settling::Closed)
+            .expect("a settle");
+        let ended = desk.room.logged(line.next());
+        assert!(ended.text.contains("closed unmerged"), "{}", ended.text);
+        assert_eq!(ended.to, [to], "{has_row}");
+    }
 }
 
 /// Break: know a piece before it is known who works on what, and the message lies where nobody was found to look.

@@ -29,12 +29,15 @@ use co_github::{
         JoinLimits,
     },
 };
-use co_messages::messages::{
-    record::Wake,
-    room::{
-        Part,
-        Room,
+use co_messages::{
+    messages::{
+        record::Wake,
+        room::{
+            Part,
+            Room,
+        },
     },
+    msg::acted::Named,
 };
 use co_store::{
     order::Subtask,
@@ -446,15 +449,15 @@ impl Finished {
             one.warned = true;
             let (what, how) = one.goes_in_by();
             let text = format!(
-                "**Your place in {repo} for {what} runs out within {} minutes:** {how} until then. A push to its draft, a \
+                "**The place in {repo} for {what} runs out within {} minutes:** {how} until then. A push to its draft, a \
                  join or a run at its last commit keeps it for {} minutes more, up to {} hours in all. After that the next \
-                 in line hears of it, and yours stands first again once you ask with `gh pr ready`.",
+                 in line hears of it, and this one stands first again once its author asks with `gh pr ready`.",
                 WARNED.as_mins(),
                 KEPT.as_mins(),
                 MOST_KEPT.as_hours()
             );
             // The place is lost without them.
-            Tell::notice(one.member.clone(), text, Wake::Now)
+            Tell::notice(one.its_reader(), text, Wake::Now)
         });
         warned.collect()
     }
@@ -603,15 +606,26 @@ impl Finished {
         match &self.own {
             Some(own) => (own.to_string(), format!("`gh pr ready {own}`")),
             None => (
-                format!("your branch `{}`", self.tip.branch),
+                format!("the branch `{}` of {}", self.tip.branch, self.name),
                 "open its request, from the folder of the branch,".to_owned(),
             ),
         }
     }
 
-    /// Whoever goes on with the work of its request; its author where no request shows it yet.
+    /// What names its piece of work: its request, else the first of its rows, which it goes under.
+    fn piece(&self) -> Option<Named> {
+        let request = self.own.clone().map(Named::from);
+        request.or_else(|| self.rows.first().map(|row| row.row.clone().into()))
+    }
+
+    /// Whoever goes on with its work.
     fn its_worker(&self) -> To {
-        To::piece(self.member.clone(), self.own.clone())
+        To::piece(self.member.clone(), self.piece())
+    }
+
+    /// Whoever goes on with its work, or its lead while nobody does: what it hears ends by itself soon.
+    fn its_reader(&self) -> To {
+        To::soon(self.member.clone(), self.piece())
     }
 
     /// What its author hears once its draft was marked ready for them.
@@ -654,7 +668,7 @@ impl Finished {
             KEPT.as_mins()
         );
         // The place goes to the next in line without them.
-        Tell::act(self.member.clone(), text, Wake::Now)
+        Tell::act(self.its_reader(), text, Wake::Now)
     }
 }
 

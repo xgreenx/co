@@ -151,6 +151,9 @@ pub enum NoticeError {
         /// The member asked.
         member: CompanySession,
     },
+    /// It is for a worker, and the daemon has not read yet who works on what.
+    #[error("it is not known yet who works on what")]
+    Unplaced,
     /// The ask names no message the wake was woken for.
     #[error("a hand-over names the messages its wake was woken for, and this names none")]
     NoWoken,
@@ -451,8 +454,13 @@ pub struct WatcherSends {
 /// What a word of the watcher's to one member is about, which says where it lies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum About {
-    /// The piece that these name, or the lead of its task where they tell no single one; the member itself where they are none.
+    /// The piece that these name, or the lead of its task where they tell no single one. Where they are none, the member itself
+    /// if a message may go to it by name, else a lead.
     Named(BTreeSet<Named>),
+    /// The same, for a word whose reader has little time: the lead of the task hears it while nobody reads at the piece.
+    Soon(BTreeSet<Named>),
+    /// The member's chat itself, whatever it works on.
+    Chat,
     /// This action, where it waits for whoever works on it, though the member's chat has left it; the lead of its task once
     /// nobody reads there any more.
     Action(Action),
@@ -497,6 +505,18 @@ impl About {
         let on = match self {
             About::Named(on) if on.is_empty() => return Ok(own()),
             About::Named(on) => on,
+            About::Soon(on) => {
+                let named = About::Named(on.clone());
+                return match named.goes_to((room, staff), member, acts)? {
+                    GoesTo::Action(piece)
+                        if !room.read(|mailroom| mailroom.is_read(&piece)) =>
+                    {
+                        About::lead_of(staff, [piece])
+                    }
+                    to => Ok(to),
+                };
+            }
+            About::Chat => return Ok(own()),
             About::Action(action) => {
                 if room
                     .read(|mailroom| mailroom.knows_runners() && mailroom.goes_on(action))
@@ -618,8 +638,10 @@ impl WatcherSends {
         notice: bool,
         wake: Wake,
     ) -> Result<MessageId, NoticeError> {
-        self.log((address, Place::Said), text, wake, |sent| {
-            (Sent { notice, ..sent }, None)
+        let on = About::Named(Named::in_text(text));
+        self.tell((address, &on, &[]), text, wake, |sent| Sent {
+            notice,
+            ..sent
         })
     }
 
@@ -670,7 +692,8 @@ impl WatcherSends {
     }
 
     /// Logs what `shaped` makes of the watcher's notice `text` to `address`, reaching its recipients as `wake` says, and
-    /// answers its id. One for a single reader goes where [`About::goes_to`] says of `on`, and `acts` answer it.
+    /// answers its id. One for a single reader goes where [`About::goes_to`] says of `on`, and `acts` answer it. One that is
+    /// for a worker and names no piece goes to a lead, and none goes out while it is not known who works on what.
     pub fn tell(
         &self,
         (address, on, acts): (&str, &About, &[AskedAct]),
@@ -692,7 +715,20 @@ impl WatcherSends {
             true => Ok(vec![address.to_owned()]),
             false => self.staff.reach()?.directory.resolve(address),
         };
+        let is_bare = matches!(on, About::Named(on) | About::Soon(on) if on.is_empty());
+        let to_worker = match (&to, on) {
+            (_, About::Chat) => false,
+            (Ok(to), _) => self.reaches_worker(to)?,
+            (Err(_), _) => false,
+        };
+        if to_worker && !self.room.read(Mailroom::knows_runners) {
+            return Err(NoticeError::Unplaced);
+        }
         let goes_to = match to.as_deref() {
+            _ if to_worker && is_bare => {
+                tracing::info!(%address, "co-watch: a word that names no piece of work goes to a lead");
+                GoesTo::Address(TEAM_LEAD.to_owned())
+            }
             Ok([action]) if Action::is_named(action) => {
                 on.goes_to((&self.room, &*self.staff), action, acts)?
             }
@@ -714,6 +750,20 @@ impl WatcherSends {
                 self.log((address, Place::Member), text, wake, shaped)
             }
         }
+    }
+
+    /// Whether one of `to` is a worker whose chat changes its conversation: a word by its name is read at whatever that runs then.
+    fn reaches_worker(&self, to: &[String]) -> Result<bool, NoticeError> {
+        let directory = self.staff.reach()?.directory;
+        let mut workers = to
+            .iter()
+            .filter(|member| !Action::is_named(member) && !directory.leads_work(member))
+            .peekable();
+        if workers.peek().is_none() {
+            return Ok(false);
+        }
+        let exchanged = self.staff.exchanged(&self.settings.now())?;
+        Ok(workers.any(|member| exchanged.contains(member)))
     }
 
     /// Logs the watcher's own merge line `merge`, which `text` tells a team lead of as a notice. One that stands on the

@@ -155,8 +155,8 @@ pub struct Tell {
     pub on: About,
 }
 
-/// Whom a duty's message is for. An address alone is its reader itself: a role, a lead, or a member that has to know it or
-/// to say something whatever it works on now.
+/// Whom a duty's message is for. An address alone is a role, a lead, or a member that nobody gives another conversation: a word
+/// to any other worker's name goes to a lead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct To {
     address: String,
@@ -182,6 +182,26 @@ impl To {
         To {
             address: member.into(),
             on: About::Action(action),
+        }
+    }
+
+    /// Whoever works on the piece that `on` names, as [`To::piece`], for a word that somebody has to read soon: the lead of the
+    /// task hears it while nobody reads there.
+    pub fn soon(
+        member: impl Into<String>,
+        on: impl IntoIterator<Item: Into<Named>>,
+    ) -> To {
+        To {
+            address: member.into(),
+            on: About::Soon(on.into_iter().map(Into::into).collect()),
+        }
+    }
+
+    /// The chat of `member` itself, for a word about its conversation and no piece of work.
+    pub fn chat(member: impl Into<String>) -> To {
+        To {
+            address: member.into(),
+            on: About::Chat,
         }
     }
 
@@ -618,7 +638,8 @@ pub enum Passed {
     Held,
     /// The pass ran and these messages went out at this turn, in order; its record is saved.
     Told(Vec<MessageId>),
-    /// The pass has something to say and the company has hired nobody yet: the record stands, so a later turn says it.
+    /// The pass has something to say, and the company has hired nobody yet, or it is not known yet who works on what: the record
+    /// stands, so a later turn says it.
     Unheard,
     /// The pass, a post, the roster or the record failed, as the daemon's log says; what it told stands as it was.
     Failed,
@@ -776,7 +797,10 @@ impl Duties {
                 posted.push(out);
                 continue;
             }
-            sent.push(tell.log::<D>(&self.sends, &tell.address, &tell.text)?);
+            match tell.log::<D>(&self.sends, &tell.address, &tell.text) {
+                Err(NoticeError::Unplaced) => return Ok(Passed::Unheard),
+                id => sent.push(id?),
+            }
             posted.push(out);
             record
                 .posted(&posted, &earlier)

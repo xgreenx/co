@@ -1,4 +1,4 @@
-//! The unjudged notes duty: the notes that wait for a reader's word go to one member a day, who has them read.
+//! The unjudged notes duty: the notes that wait for a reader's word go to one team lead a day, who has them read.
 
 use std::{
     collections::BTreeSet,
@@ -8,11 +8,11 @@ use std::{
 
 use co_core::{
     CompanyRoles,
-    DEVELOPER,
     NoteId,
     Presence,
     Refusal,
     StaffRow,
+    TEAM_LEAD,
 };
 use co_ledger::notes::Notes;
 use co_messages::{
@@ -89,7 +89,7 @@ impl Handed {
 }
 
 impl<A: Attendance> Unjudged<A> {
-    /// The member that `waiting`, each note with its writer, go to: a developer, first the one who wrote the fewest of
+    /// The member that `waiting`, each note with its writer, go to: a team lead, first the one who wrote the fewest of
     /// them, then one at rest, then the next by name after `last`.
     fn reader(
         &self,
@@ -98,7 +98,7 @@ impl<A: Attendance> Unjudged<A> {
     ) -> Result<Option<StaffRow>, Refusal> {
         let mut staff = self.attendance.rows()?;
         staff.retain(|member| {
-            CompanyRoles::position_of(&member.role) == DEVELOPER
+            CompanyRoles::position_of(&member.role) == TEAM_LEAD
                 && member.state != Presence::Off
         });
         let first = staff.into_iter().min_by_key(|member| {
