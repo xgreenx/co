@@ -287,10 +287,10 @@ impl Command for LinkArgs {
         if let Some(words) = &words
             && co.links(&id, &url)?
         {
-            co.say_look(&id, &url, &row, words)?;
             if named {
                 decided(co, &mut post)?;
             }
+            co.say_look(&id, &url, &row, words)?;
             post.out.print(co.asks_looks(&id, &url)?)?;
             return Ok(ExitCode::SUCCESS);
         }

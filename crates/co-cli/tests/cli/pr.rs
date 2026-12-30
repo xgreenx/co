@@ -1284,7 +1284,7 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
 /// Break: write the decision first, and a link that says that nothing was done has recorded it.
 #[test]
 fn a_link_refused_in_another_chat_records_no_decision() -> Result<(), Box<dyn Error>> {
-    let case = Case::new();
+    let (case, _company) = Case::new().set("questions.toml", QUESTIONS)?;
     case.hires_developers()?;
     let plan = "| task | owner | state |\n|---|---|---|\n\
                 | Lock: one key | dry-developer (took; was free (developer)) | open |\n";

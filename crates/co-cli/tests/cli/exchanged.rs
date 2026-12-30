@@ -537,8 +537,9 @@ fn an_act_of_another_row_is_refused_only_where_its_take_moves_the_chat() -> Outc
     Ok(())
 }
 
-/// Breaks: take a branch without a request for the chat's own; leave the branch unread, and a push of another row goes out; take a fork's branch of the same name for the
-/// repository's own; or look for no seat, and a verdict is given over the memory of a row.
+/// Breaks: take a branch without a request for the chat's own; leave the branch unread, and a push of another row goes out;
+/// take a fork's branch of the same name for the repository's own; or look for no seat, and a verdict is given over the
+/// memory of a row.
 #[test]
 fn a_branch_and_a_verdict_are_of_the_piece_of_their_request() -> Outcome {
     let mut case = Case::open()?;
