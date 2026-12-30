@@ -44,6 +44,7 @@ use sha2::{
 use thiserror::Error;
 
 use super::{
+    COMPONENTS,
     Check,
     Entries,
     Entry as _,
@@ -66,6 +67,7 @@ use crate::{
         GivenAnswers,
         SetName,
         ToAuthor,
+        UNBUILT,
     },
     company::{
         Company,
@@ -305,10 +307,18 @@ impl AuthorAnswer {
         }
     }
 
-    /// Whether `shown` takes a reason in words too: a lint's find is answered in `cannot`, the other side of a bond in
-    /// `compared`, and a point of the owner by a line or by what is built in its place.
-    fn shown_fits(&self) -> bool {
-        ![SetName::lints(), SetName::bonds(), SetName::points()].contains(&self.set)
+    /// The answers that its question takes, for one that has none yet.
+    fn wanted(&self) -> &'static str {
+        let is = |set: SetName| self.set == set;
+        if is(SetName::points()) {
+            UNBUILT
+        } else if is(SetName::lints()) {
+            "answer it in `cannot`: why it can't go wrong, in words"
+        } else if is(SetName::bonds()) {
+            "answer it in `compared`: what you compared, in words"
+        } else {
+            "answer it in `shown`: one `file:line`, or a reason in words where no line fits"
+        }
     }
 
     /// Whether its author has yet to answer.
@@ -405,7 +415,7 @@ impl RequestForm {
     }
 
     /// This form, which nobody filled in, with what `old` holds and still stands after `moved`; none where both are of one
-    /// head. The author's decision, what they read, the checks and the test runs are asked again at another head.
+    /// head. What the author read, the checks and the test runs are asked again at another head.
     pub fn keeping(
         self,
         old: RequestForm,
@@ -521,10 +531,7 @@ impl RequestForm {
         let review =
             Filled::of(&mut own, (&self.checks, &[]), &self.critical, &self.review);
         if self.review.components.is_empty() {
-            own.empty(
-                ".components",
-                "each component that the change can affect, with `why` it holds and the `path:line` in `shown`",
-            );
+            own.empty(".components", COMPONENTS);
         }
         if let Some(Decision::Changes) = self.review.decision() {
             own.wrong(
@@ -597,12 +604,7 @@ impl RequestForm {
             };
             let said = said.said();
             if said.is_blank() {
-                gaps.empty(&at, match said.shown_fits() {
-                    true => {
-                        "answer it in `shown`: one `file:line`, or a reason in words where no line fits"
-                    }
-                    false => "answer it in the field that is empty",
-                });
+                gaps.empty(&at, said.wanted());
                 continue;
             }
             match to_raw_value(&said) {
@@ -741,6 +743,8 @@ impl Company<'_, Store> {
                 checks: known.checks()?,
                 critical: None,
                 review: Entries {
+                    // Its author hands it in by an approve, and by nothing else.
+                    decision: to_raw_value(&Decision::Approve)?,
                     answered: raw(faults)?,
                     ..known.review()?
                 },
