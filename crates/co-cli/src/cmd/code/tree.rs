@@ -23,7 +23,7 @@ use co_run::LentRepo;
 
 /// Whose files are read.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Tree {
+pub(crate) enum Tree {
     /// The clone's folder.
     Folder,
     /// A commit of it.
@@ -31,10 +31,10 @@ pub(super) enum Tree {
 }
 
 /// A line that holds a text.
-pub(super) struct Hit {
-    pub(super) file: String,
-    pub(super) line: u32,
-    pub(super) text: String,
+pub(crate) struct Hit {
+    pub(crate) file: String,
+    pub(crate) line: u32,
+    pub(crate) text: String,
 }
 
 impl Hit {
@@ -57,7 +57,7 @@ impl Hit {
 }
 
 /// The files of a tree, each read once.
-pub(super) struct Source<'t> {
+pub(crate) struct Source<'t> {
     tree: &'t Tree,
     /// The top folder of the clone.
     top: &'t Path,
@@ -70,7 +70,7 @@ pub(super) struct Source<'t> {
 
 impl<'t> Source<'t> {
     /// Those of `tree` in the clone at `top`, by way of `lent`, which borrows from it.
-    pub(super) fn of(
+    pub(crate) fn of(
         (tree, top): (&'t Tree, &'t Path),
         lent: LentRepo<'t>,
         languages: BTreeSet<&'t str>,
@@ -87,7 +87,7 @@ impl<'t> Source<'t> {
     }
 
     /// The text of each of `files` that is there.
-    pub(super) fn texts(
+    pub(crate) fn texts(
         &mut self,
         files: BTreeSet<&str>,
     ) -> Result<BTreeMap<String, String>, Refusal> {
@@ -111,7 +111,7 @@ impl<'t> Source<'t> {
     }
 
     /// The text of `file`; none where it is not there.
-    pub(super) fn text(&mut self, file: &str) -> Result<Option<String>, Refusal> {
+    pub(crate) fn text(&mut self, file: &str) -> Result<Option<String>, Refusal> {
         Ok(self.texts(BTreeSet::from([file]))?.remove(file))
     }
 
@@ -134,7 +134,7 @@ impl<'t> Source<'t> {
     }
 
     /// The file that `path` names, as somebody types it in the folder `from`, else at the top; none where there is none.
-    pub(super) fn file(
+    pub(crate) fn file(
         &mut self,
         path: &str,
         from: &Path,
@@ -168,7 +168,7 @@ impl<'t> Source<'t> {
     }
 
     /// The lines that hold one of `words` as it is written, by file and line.
-    pub(super) fn search(&self, words: &[&str]) -> Result<Vec<Hit>, Refusal> {
+    pub(crate) fn search(&self, words: &[&str]) -> Result<Vec<Hit>, Refusal> {
         let ends = self.languages.iter();
         let code: Vec<String> = ends.map(|end| format!("*.{end}")).collect();
         let others: Vec<String> =

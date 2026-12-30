@@ -1013,7 +1013,8 @@ fn the_names_of_a_search_are_read_from_its_command() {
     }
 }
 
-/// Breaks: print a function that encloses the lines twice, or what stands around it; leave out lines that are in no item, or
+/// Breaks: print a function that encloses the lines twice, or what stands around it; say that nobody calls it, which was not
+/// asked; leave out lines that are in no item, or
 /// a function that is newer than the index; or take the lines of a long function for all of it, which no command prints.
 #[test]
 fn lines_bring_the_whole_functions_that_hold_them() -> Outcome {
@@ -1023,6 +1024,7 @@ fn lines_bring_the_whole_functions_that_hold_them() -> Outcome {
         assert_eq!(two.matches(told).count(), 1, "{told}: {two}");
     }
     assert!(!two.contains("Who calls it"), "{two}");
+    assert!(!two.contains("no caller"), "{two}");
     let nested = world.code(&["src/main.rs:12-13"])?.stdout;
     assert_eq!(nested.matches("fn ring();").count(), 1, "{nested}");
 
@@ -1141,5 +1143,54 @@ fn code_is_read_at_the_commit_that_is_asked_for() -> Outcome {
     let lacks = world.code(&["--at", "nowhere", "stop"])?;
     assert_eq!(lacks.code, Some(1), "{lacks}");
     assert!(lacks.stderr.contains("has no commit `nowhere`"), "{lacks}");
+    Ok(())
+}
+
+/// Breaks: refuse a commit that no index stands at or before, as few are kept; print each function that holds a common text;
+/// or let the lines of what has no room push an answer past what a session shows.
+#[test]
+fn what_many_functions_hold_stays_within_one_output() -> Outcome {
+    let world = World::new()?;
+    let before = world.code(&["--at", "HEAD", "stop"])?;
+    assert!(before.stdout.contains(STOP), "{before}");
+    let name = |nth: usize| format!("one_of_many_functions_with_a_long_name_{nth}");
+    let one = |nth| format!("fn {}() {{\n    // {}\n}}\n", name(nth), "x".repeat(300));
+    let first = world.head.clone();
+    fs::write(
+        world.clone.join("src/main.rs"),
+        (0..300).map(one).collect::<String>(),
+    )?;
+    let head = world.clone.commit_all("many functions");
+    let names: Vec<String> = (0..300).map(name).collect();
+    let items: Vec<Of<'_>> = (0..)
+        .zip(&names)
+        .map(|(nth, name)| {
+            let line = nth * 3 + 1;
+            Of(
+                name,
+                "src/main.rs",
+                [line, line, line + 2],
+                false,
+                false,
+                &[],
+            )
+        })
+        .collect();
+    let world = World { head, ..world };
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let state = Home::at(world.folder.path()).state_dir(&id);
+    fs::remove_dir_all(state.join("indexes"))?;
+    world.keeps(&items)?;
+
+    let old = world.code(&["--at", &first, "src/main.rs:6-8"])?;
+    assert!(old.stdout.contains(STOP), "{old}");
+    let text = world.code(&["// xxx"])?.stdout;
+    assert_eq!(text.matches("    // xxx").count(), 8, "{text}");
+    assert!(text.contains("- `co code src/main.rs:25`\n"), "{text}");
+    assert!(text.contains("- 232 more in these files"), "{text}");
+    let lines = world.code(&["src/main.rs:1-900"])?.stdout;
+    assert!(lines.len() <= 30_000, "{} bytes", lines.len());
+    assert!(lines.contains("    // xxx"), "{lines}");
+    assert!(lines.contains("240 more places are left out"), "{lines}");
     Ok(())
 }

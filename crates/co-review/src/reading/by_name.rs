@@ -144,6 +144,21 @@ impl<'a> ByName<'a> {
             left: self.room,
         };
         telling.shown.above = Some(above).filter(|above| !above.is_empty());
+        // Where not all has room, a line stands for each that has none.
+        let own = |wanted: &'a Wanted| {
+            let groups = Group::around(&wanted.around, self.callers).into_iter();
+            groups.filter(|group| group.section == Section::Change)
+        };
+        let sizes = self.items.iter().flat_map(own);
+        let sizes = sizes.map(|group| telling.shown.size(&group, &self.texts));
+        if sizes.sum::<usize>() > self.room {
+            let lines = self.items.iter().map(|wanted| {
+                let pieces = own(wanted).flat_map(|group| group.pieces);
+                let lines = pieces.map(|one| one.has_no_room(false, &wanted.again).len());
+                wanted.head.len() + lines.sum::<usize>()
+            });
+            telling.left = telling.left.saturating_sub(lines.sum());
+        }
         let mut asked = Vec::new();
         for wanted in self.items {
             let groups = Group::around(&wanted.around, self.callers);
@@ -210,7 +225,10 @@ impl<'a> ByName<'a> {
                 );
             }
         }
-        let mut told: String = Head::unknown(&around.reaches).concat();
+        let mut told = match around.is_alone {
+            true => String::new(),
+            false => Head::unknown(&around.reaches).concat(),
+        };
         let lists = Group::in_lines_around(around, self.callers);
         let item_at = own.iter().flat_map(|group| &group.pieces).next();
         let item_at = item_at.and_then(|piece| {

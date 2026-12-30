@@ -115,6 +115,8 @@ pub struct Around {
     pub implemented: Vec<Listed>,
     /// The function of a trait that it stands for. Who calls that one may mean it, so they are among its callers and tests.
     pub declared: Vec<Listed>,
+    /// Whether its code alone is asked for, so that nothing here tells who calls it.
+    pub is_alone: bool,
 }
 
 /// The tests that are nearest to an item.
@@ -348,6 +350,7 @@ impl Index {
             tests: NearTests::default(),
             implemented: Vec::new(),
             declared: Vec::new(),
+            is_alone: true,
         }
     }
 
@@ -385,6 +388,7 @@ impl Index {
             reaches,
             tests: graph.tests(&starts),
             declared: declared.into_values().collect(),
+            is_alone: false,
             implemented: implemented
                 .map(|(number, one)| one.listed(number))
                 .collect(),

@@ -281,15 +281,27 @@ impl Indexed {
         // Its own last commit is told best: by the daemon, or by a build that somebody asked for.
         let mut shelves = vec![daemon.clone(), daemon.pointed()];
         shelves.extend(own(&here));
-        let mut found = None;
-        for shelf in shelves {
-            if found.is_none() && shelf.holds(&head)? {
-                found = shelf.nearest_index(&here.clone, &head, &runner)?;
+        let nearest = |head: &Sha| -> Result<Option<Index>, Refusal> {
+            let mut found = None;
+            for shelf in &shelves {
+                if found.is_none() && shelf.holds(head)? {
+                    found = shelf.nearest_index(&here.clone, head, &runner)?;
+                }
             }
-        }
-        if found.as_ref().is_none_or(|index| *index.commit() != head) {
-            let nearest = daemon.nearest_index(&here.clone, &head, &runner)?;
-            found = nearest.or(found);
+            if found.as_ref().is_none_or(|index| index.commit() != head) {
+                let nearest = daemon.nearest_index(&here.clone, head, &runner)?;
+                found = nearest.or(found);
+            }
+            Ok(found)
+        };
+        let mut found = nearest(&head)?;
+        // Few are kept: that of the folder's commit is laid on an older one as well.
+        if at.is_some()
+            && found.is_none()
+            && let Some(own) =
+                here.commit(&["rev-parse", "--verify", "--quiet", "HEAD"])?
+        {
+            found = nearest(&own)?;
         }
         let Some(index) = found else {
             return Ok(None);
@@ -509,14 +521,19 @@ impl Indexed {
                 break;
             }
         }
-        let left = found.len().saturating_sub(LISTED);
-        found.truncate(LISTED);
         let files = files.count();
+        let others = found.split_off(found.len().min(OTHERS));
+        if !others.is_empty() {
+            writeln!(told, "The first {OTHERS} places stand whole. The others:").ok();
+        }
+        for other in others.iter().take(LISTED) {
+            writeln!(told, "- `{}`", other.again).ok();
+        }
+        let left = others.len().saturating_sub(LISTED);
         if left + files > 0 {
             writeln!(
                 told,
-                "Only the first {LISTED} places stand here: {left} more are in the last file of these, and {files} files follow. A \
-                 longer text finds fewer."
+                "- {left} more in these files, and {files} files more. A longer text finds fewer."
             )
             .ok();
         }
@@ -623,6 +640,14 @@ impl Indexed {
                 is_found |= !found.is_empty();
                 items.extend(found);
             }
+        }
+        let left = items.split_off(items.len().min(LISTED)).len();
+        if left > 0 {
+            writeln!(
+                told,
+                "\n{left} more places are left out: ask for fewer at once."
+            )
+            .ok();
         }
         let taken =
             told.len() + lists.iter().map(|list| list.text().len()).sum::<usize>();
