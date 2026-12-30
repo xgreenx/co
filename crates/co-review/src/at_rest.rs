@@ -20,11 +20,14 @@ use co_messages::messages::{
 };
 use co_store::{
     Label,
+    exchanges::Exchanges,
+    order::Subtask,
     roster::{
         InHand,
         Member,
         Roster,
     },
+    task::Tasks as _,
 };
 use jiff::{
     SignedDuration,
@@ -42,6 +45,7 @@ use crate::{
         CompanyError,
     },
     free::FreeRow,
+    fresh::FreshStart,
     last_row::Board,
 };
 
@@ -84,12 +88,15 @@ impl Heard {
         let Some(said) = self.0.get(&member.session) else {
             return rest;
         };
-        let AtRest { mut rows } = rest;
+        let AtRest {
+            mut rows,
+            elsewhere,
+        } = rest;
         rows.retain(|one| {
             let at = said.rows.get(&(one.task.clone(), one.row.id().to_owned()));
             at.is_none_or(|at| now.duration_since(*at) >= SAID)
         });
-        AtRest { rows }
+        AtRest { rows, elsewhere }
     }
 
     /// Its member has `given`, since `now`.
@@ -106,6 +113,8 @@ impl Heard {
 pub struct AtRest {
     /// The rows it began that nothing moves on.
     pub rows: Vec<FreeRow>,
+    /// Those of them that go on in another conversation than its chat runs: [`Company::elsewhere`].
+    pub elsewhere: BTreeSet<Subtask>,
 }
 
 impl AtRest {
@@ -129,9 +138,16 @@ impl fmt::Display for AtRest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for FreeRow { task, row, .. } in &self.rows {
             let label = Label::from(row.label.as_str());
+            let is_it = |elsewhere: &Subtask| {
+                elsewhere.task.as_str() == task && elsewhere.row == row.id()
+            };
+            let go_on = match self.elsewhere.iter().find(|elsewhere| is_it(elsewhere)) {
+                Some(elsewhere) => GoesBack(elsewhere).to_string(),
+                None => "Go on with it".to_owned(),
+            };
             writeln!(
                 f,
-                "{task} {}, which you took, has no open request, no run and nothing it waits for: {}. Go on with it, or \
+                "{task} {}, which you took, has no open request, no run and nothing it waits for: {}. {go_on}, or \
                  say what holds it: send that with `--ask`, or let the row go with `co leave {task}/{id} \"<question>\"`. If \
                  you can't get to it, give it back: `co leave {task}/{id} --back \"<why>\"`.",
                 row.id(),
@@ -140,6 +156,19 @@ impl fmt::Display for AtRest {
             )?;
         }
         f.write_str("If neither fits, or a command of yours still works on it, end your turn: it ends then.")
+    }
+}
+
+/// How a member goes on with a row of its own whose conversation its chat does not run.
+pub(crate) struct GoesBack<'a>(pub(crate) &'a Subtask);
+
+impl fmt::Display for GoesBack<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Subtask { task, row } = self.0;
+        write!(
+            f,
+            "Do nothing for it here: `co take {task} {row}` brings back its own conversation and ends your turn"
+        )
     }
 }
 
@@ -384,6 +413,35 @@ impl Company<'_> {
         members.collect()
     }
 
+    /// Those of `rows`, which `member` took, whose own conversation is stored while its chat runs one that does not know them, each
+    /// with the conversation that the chat leaves for it: another take of the row brings its own back.
+    pub fn elsewhere(
+        &self,
+        (member, roster): (&Member, &Roster),
+        rows: impl IntoIterator<Item = Subtask>,
+    ) -> Result<BTreeMap<Subtask, String>, CompanyError> {
+        let exchanges = Exchanges::of(self.build)?;
+        let fresh = FreshStart {
+            exchanges: exchanges.as_ref(),
+            ..self.fresh_start(roster)
+        };
+        let rows = rows.into_iter().filter(|row| fresh.is_kept(member, row));
+        let kept: Vec<Subtask> = rows.collect();
+        // Only then the logs of the tasks matter.
+        if kept.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let session = &member.session;
+        let tasks = self.store.tasks()?.tasks;
+        let worked = fresh.worked_in(&tasks, Some(session)).remove(session);
+        let worked = worked.unwrap_or_default();
+        let elsewhere = kept.into_iter().filter_map(|row| {
+            let left = fresh.goes_back((member, &worked), &row)?;
+            Some((row, left))
+        });
+        Ok(elsewhere.collect())
+    }
+
     /// The rows `member` took that it can work on now and that nothing moves on: none with an open request or a wait, and
     /// none that one of `moves` is for. One put to rest has none: its rows wait until its rest ends.
     pub fn standing_still(
@@ -406,5 +464,20 @@ impl Company<'_> {
                 && board.moved(begun, member, moves).is_none()
         });
         Ok(rows)
+    }
+
+    /// What `member` left with nobody: `rows`, which stand still.
+    pub fn left_by(
+        &self,
+        member: &Member,
+        roster: &Roster,
+        rows: Vec<FreeRow>,
+    ) -> Result<AtRest, CompanyError> {
+        let own = rows
+            .iter()
+            .map(FreeRow::subtask)
+            .collect::<Result<Vec<_>, _>>()?;
+        let elsewhere = self.elsewhere((member, roster), own)?.into_keys().collect();
+        Ok(AtRest { rows, elsewhere })
     }
 }

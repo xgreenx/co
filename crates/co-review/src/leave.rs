@@ -108,39 +108,15 @@ impl Leaving {
         })
     }
 
-    /// The let-go of `summary`, refused where a part of it is empty: the one who goes on reads nothing else.
-    pub fn of(summary: HowFar) -> Result<Leaving, Refusal> {
-        let HowFar {
-            done,
-            left,
-            tried,
-            known,
-            changes,
-        } = &summary;
-        let parts = [
-            ("--done", done, "what is done, and where"),
-            ("--left", left, "what is left, the next step first"),
-            ("--tried", tried, "what was tried and failed"),
-            ("--known", known, "what only you know of it"),
-            ("--changes", changes, "what each answer changes"),
-        ];
-        let empty: Vec<String> = parts
-            .iter()
-            .filter(|(_, said, _)| said.trim().is_empty())
-            .map(|(flag, _, what)| format!("{flag} ({what})"))
-            .collect();
-        if !empty.is_empty() {
-            return Err(Refusal::new(format!(
-                "a row is let go with its summary, for the one who goes on with it; say {}.",
-                empty.join(", ")
-            )));
-        }
-        Ok(Leaving {
+    /// The let-go with what `summary` says, which may be nothing: the conversation of the work is stored, and a summary that
+    /// stands already stays.
+    pub fn of(summary: HowFar) -> Leaving {
+        Leaving {
             summary,
             branch: None,
             waits: Vec::new(),
             back: None,
-        })
+        }
     }
 
     /// What its member says in it, in their own words.
