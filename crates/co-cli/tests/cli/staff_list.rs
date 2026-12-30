@@ -33,6 +33,9 @@ use crate::{
     },
 };
 
+/// The conversation of the caller.
+const CLAUDE: &str = "0b7c1d52-6f0e-4a55-9a43-0d1f6f2f4c11";
+
 /// The member with `session` and `name`.
 fn row(session: &str, name: &str) -> StaffRow {
     StaffRow {
@@ -101,7 +104,6 @@ fn the_list_says_what_each_chat_holds() -> Result<(), Box<dyn Error>> {
 /// member's row; or say nothing to a caller without a transcript.
 #[test]
 fn the_caller_s_row_says_what_its_chat_is_to_run_on() -> Result<(), Box<dyn Error>> {
-    const CLAUDE: &str = "0b7c1d52-6f0e-4a55-9a43-0d1f6f2f4c11";
     let answer = |model: &str| {
         format!(
             r#"{{"type":"assistant","timestamp":"2026-12-22T10:02:00Z","effort":"medium","message":{{"id":"msg_1","model":"{model}"}}}}"#
@@ -176,7 +178,7 @@ fn a_member_of_another_program_is_told_of_no_model() -> Result<(), Box<dyn Error
             session: "local_b",
         };
         member.hired_in("dev-2", harness);
-        let ran = member.co("c-1", &["staff", "list", "--json"], "");
+        let ran = member.co(CLAUDE, &["staff", "list", "--json"], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
         assert_eq!(
             ran.out.matches("runs_on").count(),
