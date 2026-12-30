@@ -175,9 +175,9 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     let handed = hand();
     assert_eq!(handed.code, Some(0), "{}{}\n{text}", handed.out, handed.err);
     assert!(
-        handed
-            .out
-            .contains(&format!("{NEW} is handed in at {head}")),
+        handed.out.contains(&format!(
+            "{NEW} is handed in at {head} and marked ready for review."
+        )),
         "{}",
         handed.out
     );
@@ -454,7 +454,7 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     assert!(!told.contains("of-the-change"), "{told}");
     let size = format!("The review of {NEW}: ");
     assert!(
-        told.starts_with(&size) && told.contains("all of them here.\n"),
+        told.starts_with(&size) && told.contains(" tokens, all of them here.\n"),
         "{told}"
     );
     let part = |number: &str| {

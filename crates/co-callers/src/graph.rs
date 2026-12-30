@@ -251,8 +251,8 @@ impl<'i> Graph<'i> {
 }
 
 impl Graph<'_> {
-    /// What the changed functions name and the change leaves as it is, tests left out.
-    pub(crate) fn named(&self) -> impl Iterator<Item = Named> {
+    /// What the changed functions name and the change leaves as it is, each with its number, tests left out.
+    pub(crate) fn named(&self) -> impl Iterator<Item = (u32, Named)> {
         let by_changed = |call: &&Call| self.starts.contains(&call.by);
         let is_added = |call: &Call| {
             self.item(call.by)
@@ -264,13 +264,46 @@ impl Graph<'_> {
         others.filter_map(move |(number, item)| {
             let mut calls = item.callers.iter().filter(by_changed).peekable();
             calls.peek()?;
-            Some(Named {
-                name: item.name.clone(),
-                at: item.at.clone(),
-                body: self.body(number),
-                added: calls.any(is_added),
-            })
+            Some((number, self.as_named(number, item, calls.any(is_added))))
         })
+    }
+
+    fn as_named(&self, number: u32, item: &Item, added: bool) -> Named {
+        Named {
+            name: item.name.clone(),
+            at: item.at.clone(),
+            body: self.body(number),
+            added,
+            is_type: item.is_type,
+        }
+    }
+
+    /// The types that each item names, by its number: those of tests and those that the change alters left out.
+    pub(crate) fn types_by(&self) -> HashMap<u32, BTreeSet<u32>> {
+        let mut by: HashMap<u32, BTreeSet<u32>> = HashMap::new();
+        for (number, item) in (0..).zip(&self.index.items) {
+            if item.is_type && !item.test && !self.starts.contains(&number) {
+                for call in &item.callers {
+                    by.entry(call.by).or_default().insert(number);
+                }
+            }
+        }
+        by
+    }
+
+    /// The item as something that lines beside the change name.
+    pub(crate) fn beside(&self, number: u32) -> Option<Named> {
+        Some(self.as_named(number, self.item(number)?, false))
+    }
+
+    /// Whether the change alters or adds it.
+    pub(crate) fn is_start(&self, number: u32) -> bool {
+        self.starts.contains(&number)
+    }
+
+    /// Whether it is a constant or a variable.
+    pub(crate) fn is_value(&self, number: u32) -> bool {
+        self.item(number).is_some_and(|item| item.is_value)
     }
 }
 

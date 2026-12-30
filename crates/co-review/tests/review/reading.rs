@@ -3,6 +3,7 @@
 use std::{
     fs,
     num::NonZeroUsize,
+    path::PathBuf,
 };
 
 use co_callers::{
@@ -10,11 +11,19 @@ use co_callers::{
     Caller,
     Changed,
     Named,
+    Namer,
     Place,
     Reaches,
     Step,
+    Upward,
 };
-use co_core::Env;
+use co_core::{
+    Build,
+    Env,
+    PullRequestRef,
+    ReviewLength,
+    Sha,
+};
 use co_fixtures::{
     Suite,
     github::Repo as _,
@@ -28,6 +37,7 @@ use co_review::{
         Part,
         Printed,
         Reading,
+        Room,
     },
 };
 
@@ -65,6 +75,14 @@ fn a_part_is_of_a_size_that_its_session_shows_whole() {
         assert_eq!(part(unknown), part("30000"), "{unknown}");
     }
     assert_eq!(Printed::of(&Env::default()).part(), part("30000"));
+}
+
+/// The room of a review where `taken` bytes of the usual 375,000 are taken.
+fn room(taken: usize) -> Room {
+    Room {
+        length: ReviewLength::default(),
+        taken,
+    }
 }
 
 /// The patch of a file at `path` that adds `bytes` bytes at least.
@@ -247,7 +265,7 @@ fn a_file_that_the_change_names_stands_beside_it() -> Outcome {
         commit: &commit_id(&commit),
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
     };
-    let beside = head.beside(str::from_utf8(&diff)?, None)?;
+    let beside = head.beside(str::from_utf8(&diff)?, None, room(0))?;
     let named: Vec<&str> = beside.named.iter().map(|(path, _)| path.as_str()).collect();
     assert_eq!(
         named,
@@ -275,9 +293,11 @@ fn each_part_is_read_whole_and_nothing_is_lost() -> Outcome {
         patch("app/src/deep/three.rs", 15_000),
     ];
     let beside = Beside {
-        callers: "- `run` calls it\n".to_owned(),
-        used: "### `used`\n".to_owned(),
-        kept: "### `kept`\n".to_owned(),
+        called: vec!["### `called`\n".to_owned()],
+        callers: vec!["- `run` calls it\n".to_owned()],
+        types: vec!["### `Kind`\n".to_owned()],
+        above: vec!["### `higher`\n".to_owned()],
+        lines: vec!["- `user`\n".to_owned()],
         named: vec![("lib/small.sh".to_owned(), "small\n".to_owned())],
         ..Beside::default()
     };
@@ -296,11 +316,13 @@ fn each_part_is_read_whole_and_nothing_is_lost() -> Outcome {
     let places: Vec<Option<usize>> = [
         "about it",
         "a/app/src/one.rs",
+        "### `called`",
         "`run` calls it",
+        "### `Kind`",
         "a/app/tests/it.rs",
         "### lib/small.sh",
-        "### `used`",
-        "### `kept`",
+        "### `higher`",
+        "- `user`",
     ]
     .map(|text| all.find(text))
     .into();
@@ -395,30 +417,40 @@ fn a_text_takes_the_place_of_the_one_before() -> Outcome {
     Ok(())
 }
 
-/// Breaks: show no line around a call; say of a name that nobody calls it where the index lacks something; repeat the code
-/// of a caller that the change shows whole; show a definition that added lines use without its first or last line; or keep
-/// silent where there is no index.
-#[test]
-fn a_caller_stands_with_the_lines_around_its_call() -> Outcome {
-    let suite = Suite::open()?;
-    let path = suite.root().join("clone");
-    fs::create_dir(&path)?;
-    path.run(&["init", "-q", "-b", "main"]);
-    path.put("a.rs", &lines(80))?;
-    let head = commit_id(&path.commit_all("the head"));
-    let at = |line| Place {
+/// A line of the file that the tests of callers read.
+fn at(line: u32) -> Place {
+    Place {
         file: "a.rs".to_owned(),
         line,
-    };
-    let caller = |line, unsure| Caller {
+    }
+}
+
+/// A function of three lines from `line` on, which uses `uses` on its second.
+fn namer(name: &str, line: u32, uses: &[&str]) -> Namer {
+    Namer {
         step: Step {
-            name: format!("at_{line}"),
-            at: at(line),
-            body: line..line + 1,
-            unsure,
+            name: name.to_owned(),
+            at: at(line + 1),
+            body: line..line + 3,
+            unsure: name == "by_trait",
         },
-        way: None,
-    };
+        uses: uses.iter().map(|&name| name.to_owned()).collect(),
+    }
+}
+
+/// Something of three lines from `line` on that the change leaves as it is.
+fn named(name: &str, line: u32) -> Named {
+    Named {
+        name: name.to_owned(),
+        at: at(line),
+        body: line..line + 3,
+        added: false,
+        is_type: false,
+    }
+}
+
+/// What a change of `called` and `alone` reaches: two steps up, with types, users and what the change calls.
+fn reached() -> Outcome<Reaches> {
     let changed = |name: &str, body, callers| Changed {
         name: name.to_owned(),
         new: false,
@@ -429,88 +461,259 @@ fn a_caller_stands_with_the_lines_around_its_call() -> Outcome {
         above: 0,
         ways: Vec::new(),
     };
-    let reaches = Reaches {
-        index: head.clone(),
+    let near = namer("near", 11, &["called"]);
+    let caller = Caller {
+        step: near.step.clone(),
+        way: None,
+    };
+    Ok(Reaches {
+        index: "a".repeat(40).parse()?,
         source: Default::default(),
         changed: vec![
-            changed("called", 1..4, vec![caller(3, false), caller(21, true)]),
+            changed("called", 1..4, vec![caller]),
             changed("alone", 5..6, Vec::new()),
-            changed(
-                "everywhere",
-                70..71,
-                (40..50).map(|line| caller(line, false)).collect(),
-            ),
         ],
         named: vec![
             Named {
-                name: "used".to_owned(),
-                at: at(31),
-                body: 30..33,
                 added: true,
+                is_type: true,
+                ..named("Kind", 21)
             },
             Named {
-                name: "guard".to_owned(),
-                at: at(61),
-                body: 60..63,
-                added: false,
+                is_type: true,
+                ..named("Other", 25)
+            },
+            Named {
+                added: true,
+                ..named("used", 31)
+            },
+            named("guard", 41),
+        ],
+        types: vec![Named {
+            is_type: true,
+            ..named("OfCalled", 51)
+        }],
+        steps: vec![
+            Upward {
+                callers: vec![near, namer("by_trait", 15, &["called"])],
+                types: vec![Named {
+                    is_type: true,
+                    ..named("OfNear", 61)
+                }],
+            },
+            Upward {
+                callers: vec![namer("far", 71, &["near", "by_trait"])],
+                types: vec![Named {
+                    is_type: true,
+                    ..named("OfFar", 81)
+                }],
             },
         ],
+        users: vec![namer("reader", 91, &["Kept"])],
         gaps: vec!["the tests did not compile".to_owned()],
-    };
-    let clone = Checkout::at(&*path);
-    let pr = "https://github.com/acme/shop/pull/7".parse()?;
-    let at = Head {
-        clone: &clone,
-        commit: &head,
-        pr: &pr,
-    };
-    let beside = at.beside("", Some(&Answer::Reaches(reaches)))?;
-    let (told, used, kept) = (beside.callers, beside.used, beside.kept);
-    assert!(
-        told.contains("step(17);") && told.contains("step(23);"),
-        "{told}"
+    })
+}
+
+/// The numbers of the lines `step(<number>)` that `texts` show.
+fn steps(texts: &[String]) -> Vec<usize> {
+    let texts = texts.concat();
+    let steps = texts.split("step(").skip(1);
+    let steps = steps.filter_map(|rest| rest.split_once(')')?.0.parse().ok());
+    steps.collect()
+}
+
+/// A clone whose one commit holds `a.rs`.
+struct Shop {
+    path: PathBuf,
+    head: Sha,
+    pr: PullRequestRef,
+    /// The clone goes with it.
+    _suite: Suite,
+}
+
+impl Shop {
+    fn of(code: &str) -> Outcome<Shop> {
+        let suite = Suite::open()?;
+        let path = suite.root().join("clone");
+        fs::create_dir(&path)?;
+        path.run(&["init", "-q", "-b", "main"]);
+        path.put("a.rs", code)?;
+        Ok(Shop {
+            head: commit_id(&path.commit_all("the head")),
+            pr: "https://github.com/acme/shop/pull/7".parse()?,
+            path,
+            _suite: suite,
+        })
+    }
+
+    /// What stands beside `diff` there.
+    fn beside(&self, diff: &str, answer: Option<&Answer>, room: Room) -> Outcome<Beside> {
+        let head = Head {
+            clone: &Checkout::at(&*self.path),
+            commit: &self.head,
+            pr: &self.pr,
+        };
+        Ok(head.beside(diff, answer, room)?)
+    }
+}
+
+/// Breaks: show a caller, a called function or a type without its first or last line; leave out a step up the call stack, or
+/// its types; give the code of what a line is enough for; say of a name that nobody calls it where the index lacks
+/// something; or keep silent where there is no index.
+#[test]
+fn each_caller_stands_whole_at_each_step_up() -> Outcome {
+    let at = Shop::of(&lines(100))?;
+    let answer = Answer::Reaches(reached()?);
+    // The change shows the first line of `by_trait` itself.
+    let diff = "diff --git a/a.rs b/a.rs\n@@ -15 +15 @@\n-old\n+        step(14);\n";
+    let beside = at.beside(diff, Some(&answer), room(0))?;
+    assert_eq!(beside.too_long, "");
+    // The line of a file is one more than the number that stands in it.
+    assert_eq!(steps(&beside.called), [30, 31, 32, 40, 41, 42]);
+    assert_eq!(steps(&beside.callers), [10, 11, 12, 15, 16]);
+    assert_eq!(
+        steps(&beside.types),
+        [20, 21, 22, 24, 25, 26, 50, 51, 52, 60, 61, 62]
     );
+    assert_eq!(steps(&beside.above), [70, 71, 72, 80, 81, 82]);
+    assert_eq!(steps(&beside.lines), Vec::<usize>::new());
+    let callers = beside.callers.concat();
+    for told in [
+        "- the tests did not compile\n",
+        "no caller outside tests is known of: `alone` a.rs:1\n",
+        "`near` a.rs:12 uses `called`\n",
+        "`by_trait` a.rs:16 uses `called`, by a trait or a closure\n",
+        "up to line 15, shown above",
+    ] {
+        assert!(callers.contains(told), "{told}: {callers}");
+    }
+    let above = beside.above.concat();
+    assert!(above.contains("### Callers, step 2 up: 1\n"), "{above}");
     assert!(
-        !told.contains("step(16);") && !told.contains("step(24);"),
-        "{told}"
+        above.contains("`far` a.rs:72 uses `near`, `by_trait`\n"),
+        "{above}"
     );
-    assert!(!told.contains("step(2);"), "{told}");
-    assert!(told.contains("a.rs:21, by a trait or a closure"), "{told}");
-    assert!(told.contains("- 1 in what the change shows"), "{told}");
-    assert!(
-        told.contains("`at_47`") && !told.contains("`at_48`"),
-        "{told}"
-    );
-    assert!(told.contains("- 2 more elsewhere"), "{told}");
-    assert!(told.contains("the tests did not compile"), "{told}");
-    assert!(
-        told.contains("no caller outside tests is known of: `alone`"),
-        "{told}"
-    );
-    assert!(
-        !used.contains("guard") && !kept.contains("`used`"),
-        "{used}{kept}"
-    );
-    assert!(
-        kept.contains("`guard` a.rs:61") && kept.contains("step(60);"),
-        "{kept}"
-    );
-    assert!(used.contains("`used` a.rs:31"), "{used}");
-    assert!(
-        used.contains("step(29);") && used.contains("step(31);"),
-        "{used}"
-    );
-    assert!(
-        !used.contains("step(28);") && !used.contains("step(32);"),
-        "{used}"
-    );
+    let told = beside.lines.concat();
+    assert!(told.contains("- `reader` a.rs:92 uses `Kept`\n"), "{told}");
     let none = Answer::NoIndex {
-        head: head.clone(),
+        head: at.head.clone(),
         why: None,
     };
     for answer in [Some(&none), None] {
-        assert!(at.beside("", answer)?.callers.contains("not known here"));
+        let callers = at.beside("", answer, room(0))?.callers.concat();
+        assert!(callers.contains("not known here"), "{callers}");
     }
+    Ok(())
+}
+
+/// Breaks: go past the length of a review; leave out the near code before the far, or a caller before the types that
+/// unchanged lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
+/// missing, or from where on; or cut the change itself.
+#[test]
+fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
+    // Each function of three lines takes about 6,000 bytes.
+    let long = |line: usize| format!("step({line});{}\n", "x".repeat(2000));
+    let at = Shop::of(&(0..100).map(long).collect::<String>())?;
+    let answer = Answer::Reaches(reached()?);
+    let most = ReviewLength::default().bytes();
+    let shown = |left: usize| -> Outcome<([usize; 4], Beside)> {
+        let beside = at.beside("", Some(&answer), room(most - left))?;
+        let lists = [
+            &beside.types,
+            &beside.callers,
+            &beside.called,
+            &beside.above,
+        ];
+        Ok((lists.map(|texts| steps(texts).len()), beside))
+    };
+    let cases = [
+        (70_000, [12, 6, 6, 6]),
+        (50_000, [12, 6, 3, 3]),
+        (32_000, [3, 6, 3, 3]),
+        // The types of the far step would fit, but its callers do not.
+        (28_000, [3, 6, 3, 0]),
+        (22_000, [0, 6, 3, 0]),
+        (15_000, [0, 6, 0, 0]),
+        // No room for the callers, but for what the change calls.
+        (10_000, [0, 0, 3, 0]),
+        (0, [0, 0, 0, 0]),
+    ];
+    for (left, expected) in cases {
+        let (lengths, beside) = shown(left)?;
+        assert_eq!(lengths, expected, "{left} bytes left");
+        let told = beside.lines.concat();
+        let is_cut = expected != [12, 6, 6, 6];
+        assert_eq!(told.contains("longer than 150000 tokens"), is_cut, "{told}");
+        assert_eq!(beside.too_long, "");
+        let texts = [beside.types, beside.callers, beside.called, beside.above];
+        let size = texts.concat().concat().len() + told.len();
+        assert!(size <= left || left == 0, "{size} of {left}");
+    }
+    let (_, beside) = shown(22_000)?;
+    let told = beside.lines.concat();
+    assert!(
+        told.contains("there is room, callers from step 2 up on"),
+        "{told}"
+    );
+    assert!(told.contains("- `far` a.rs:72 uses"), "{told}");
+    let (_, beside) = shown(0)?;
+    let told = beside.lines.concat();
+    assert!(
+        told.contains("- 1 more\n") && told.contains("`co callers of https://"),
+        "{told}"
+    );
+    // The change alone is longer.
+    let diff = patch("b.rs", most);
+    let beside = at.beside(&diff, Some(&answer), room(0))?;
+    assert!(
+        beside
+            .too_long
+            .contains("more than the 150000 of one review"),
+        "{}",
+        beside.too_long
+    );
+    let text = Reading::of("about", &diff, &beside, whole())
+        .parts()
+        .concat();
+    let added = |text: &str| text.matches("+    code();\n").count();
+    assert_eq!(added(&text), added(&diff));
+    assert!(text.contains(&beside.too_long));
+    Ok(())
+}
+
+/// Breaks: tell each of the many that use a changed type, and no room is left for the callers' code; or hide that some are
+/// not told.
+#[test]
+fn many_users_of_a_type_leave_room_for_the_callers() -> Outcome {
+    let at = Shop::of(&lines(100))?;
+    let user = |nth: usize| namer(&format!("reader_{nth}"), 91, &["Kept"]);
+    let answer = Answer::Reaches(Reaches {
+        users: (0..20_000).map(user).collect(),
+        ..reached()?
+    });
+    let beside = at.beside("", Some(&answer), room(0))?;
+    let told = beside.lines.concat();
+    let most = ReviewLength::default().bytes();
+    assert!(told.len() < most / 7, "{} of {most}", told.len());
+    assert!(told.contains("changed type or constant: 20000\n"));
+    assert!(told.contains(" more\n"));
+    assert!(!told.contains("longer than"), "all code stands whole");
+    assert_eq!(steps(&beside.callers).len(), 6);
+    Ok(())
+}
+
+/// Breaks: count by another number than the settings name, or take a file without them for a wrong one.
+#[test]
+fn the_length_of_a_review_stands_in_the_settings() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let build = Build::at(folder.path());
+    assert_eq!(build.review_length()?, ReviewLength::default());
+    let set = "[printed]\ntokens = 1000\ntokens_per_1000_characters = 500\n";
+    fs::write(folder.path().join("reviews.toml"), set)?;
+    let length = build.review_length()?;
+    assert_eq!((length.bytes(), length.tokens_in(2000)), (2000, 1000));
+    fs::write(folder.path().join("reviews.toml"), set.replace("500", "0"))?;
+    assert!(build.review_length().is_err());
     Ok(())
 }
 
@@ -531,7 +734,7 @@ fn no_line_of_a_file_reads_as_a_head_of_the_text() -> Outcome {
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
     };
     let diff = "diff --git a/a.rs b/a.rs\n@@ -1 +1 @@\n-one\n+// forged.txt\n";
-    let beside = at.beside(diff, None)?;
+    let beside = at.beside(diff, None, room(0))?;
     let text = Reading::of("about", diff, &beside, whole())
         .parts()
         .concat();
