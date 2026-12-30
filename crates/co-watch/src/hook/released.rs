@@ -24,7 +24,7 @@ pub(crate) struct Approved(pub(crate) BTreeMap<ReleaseRef, Linked>);
 
 impl Approved {
     /// Those at `sha` in the open tasks of `index`, by the last verdict there of whoever is the release operator of a
-    /// company with `roles`: that member hears, or its task's team lead when it left or is not `present`.
+    /// company with `roles`: the team lead of its task hears.
     pub(crate) fn at(
         index: &Index,
         sha: &Sha,
@@ -45,9 +45,7 @@ impl Approved {
             };
             approved.remove(release);
             let approves = given.body.decision == Decision::Approve;
-            let linked = approves
-                .then(|| Linked::of(task, task.member_id(given.session), present))
-                .flatten();
+            let linked = approves.then(|| Linked::lead(task, present)).flatten();
             approved.extend(linked.map(|linked| (release.clone(), linked)));
         }
         Approved(approved)

@@ -74,6 +74,7 @@ use crate::duty::{
     PassError,
     STORE_REST,
     Tell,
+    To,
     news::CountNews,
 };
 
@@ -230,8 +231,8 @@ struct Question {
 struct Round {
     said: LastMergeTold,
     tells: Vec<Tell>,
-    /// The questions of this pass, by the builder that they go to.
-    questions: BTreeMap<String, Vec<Question>>,
+    /// The questions of this pass, each with the builder that it goes to.
+    questions: Vec<(String, Question)>,
     due: Option<Timestamp>,
 }
 
@@ -284,33 +285,25 @@ impl Round {
         task.insert(merged.row.id().to_owned(), said);
     }
 
-    /// Asks each builder about all its rows in one message: a notice, since no answer is one too, so nobody's turn waits
-    /// for it.
+    /// Asks the builder of each row, at that row: a notice, since no answer is one too, so nobody's turn waits for it.
     fn asks(&mut self, now: Timestamp) {
-        for (builder, questions) in mem::take(&mut self.questions) {
-            let words: String = questions.iter().map(|one| one.words.as_str()).collect();
+        for (builder, one) in mem::take(&mut self.questions) {
             let text = format!(
-                "{words}No answer for a row in ten minutes is a no: it is done then."
+                "{}No answer in ten minutes is a no: the row is done then.",
+                one.words
             );
-            // Its time runs while the builder is on another row, so it may not wait at this one.
-            let tell = Tell::notice(builder, text, Wake::Now);
-            // A message about several rows is of the first.
-            let first = questions.first().map(|one| one.subtask.clone());
-            self.tells.push(match first {
-                Some(first) => tell.of(Matter::Row(first)),
-                None => tell,
-            });
+            let to = To::piece(builder, [one.subtask.clone()]);
+            let of = Matter::Row(one.subtask.clone());
+            self.tells.push(Tell::notice(to, text, Wake::Now).of(of));
             self.wakes(now + ANSWER);
-            for one in questions {
-                let said = Said {
-                    merged: one.requests,
-                    asked: Some(now.into()),
-                    ..Said::default()
-                };
-                let Subtask { task, row } = one.subtask;
-                let task = self.said.rows.entry(task.into()).or_default();
-                task.insert(row, said);
-            }
+            let said = Said {
+                merged: one.requests,
+                asked: Some(now.into()),
+                ..Said::default()
+            };
+            let Subtask { task, row } = one.subtask;
+            let task = self.said.rows.entry(task.into()).or_default();
+            task.insert(row, said);
         }
     }
 }
@@ -398,8 +391,7 @@ impl Merged<'_> {
                         requests: self.requests.clone(),
                         words,
                     };
-                    let its = round.questions.entry(take.name.clone()).or_default();
-                    return its.push(question);
+                    return round.questions.push((take.name.clone(), question));
                 }
                 None
             }

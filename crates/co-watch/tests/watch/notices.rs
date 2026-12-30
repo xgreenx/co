@@ -159,7 +159,10 @@ use co_messages::{
         },
         room::Room,
     },
-    msg::decisions::LogEnd,
+    msg::{
+        acted::Named,
+        decisions::LogEnd,
+    },
 };
 use co_reader::{
     FieldList,
@@ -260,7 +263,12 @@ struct Notes {
 }
 
 impl Notify for Notes {
-    fn notify(&self, member: &str, text: &str, wake: Wake) -> Result<(), Refusal> {
+    fn notify(
+        &self,
+        (member, _): (&str, &BTreeSet<Named>),
+        text: &str,
+        wake: Wake,
+    ) -> Result<(), Refusal> {
         if self
             .refusing
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
@@ -287,7 +295,7 @@ impl Notify for Notes {
         Ok(())
     }
 
-    fn place(&self, member: &str, _: &str) -> Option<Action> {
+    fn place(&self, member: &str, _: &BTreeSet<Named>) -> Option<Action> {
         self.places.lock().whole().get(member).cloned()
     }
 
@@ -304,7 +312,7 @@ impl Notify for Notes {
 
 impl Addressed for Notes {
     fn tell(&self, address: &str, text: &str) -> Result<(), Refusal> {
-        self.notify(address, text, Wake::Now)
+        self.notify((address, &Named::in_text(text)), text, Wake::Now)
     }
 }
 
@@ -1660,10 +1668,10 @@ fn a_merge_wakes_the_member_whose_pr_was_stacked_on_it() {
     }
 }
 
-/// Break: tell the linker of the merge whoever else hears of it, and it reads the merge twice; one notice per PR, and
-/// the developer is woken twice.
+/// Break: tell the linker of the merge whoever else hears of it, and it reads the merge twice; name both freed ones
+/// in one notice, which can lie at the piece of one alone.
 #[test]
-fn a_merge_that_frees_the_linker_s_own_prs_is_one_notice_naming_them() {
+fn a_merge_that_frees_the_linker_s_own_prs_is_a_notice_for_each() {
     let own = |folder: &TaskFolder, task: &Task| {
         folder.link(&task.id, &pr(12));
         folder.link(&task.id, &pr(13));
@@ -1677,8 +1685,10 @@ fn a_merge_that_frees_the_linker_s_own_prs_is_one_notice_naming_them() {
     watched.event(Kind::PullRequest, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
 
-    let freed = format!("{}, stacked on it; {}, stacked on it", pr(12), pr(13));
-    assert_eq!(watched.next(), watched.freed("local_developer", &freed));
+    for own in [12, 13] {
+        let freed = format!("{}, stacked on it", pr(own));
+        assert_eq!(watched.next(), watched.freed("local_developer", &freed));
+    }
     assert_eq!(watched.next(), watched.reviewed());
 }
 
@@ -1767,8 +1777,10 @@ fn a_merge_told_and_recorded_is_told_at_no_later_event() {
     let watched = Watched::with(both, false, two);
     watched.event(Kind::PullRequest, Some(9));
     assert_eq!(watched.next(), watched.merged());
-    let freed = format!("{}, stacked on it; {}, stacked on it", pr(12), pr(13));
-    assert_eq!(watched.next(), watched.freed("local_architect", &freed));
+    for own in [12, 13] {
+        let freed = format!("{}, stacked on it", pr(own));
+        assert_eq!(watched.next(), watched.freed("local_architect", &freed));
+    }
     watched.recorded();
 
     let merged = Head {
@@ -2258,10 +2270,10 @@ fn a_released_tag_s_run_wakes_the_manager_of_a_company_without_a_release_operato
 }
 
 /// Break: count a fork's run from a branch of the tag's name, and the release did not build; count any role's approve,
-/// and the manager's takes it from the operator; ride, and the operator's session sleeps on; drop the attempt from the
+/// and the manager's takes the operator's place; tell the operator by name; ride, and the lead's session sleeps on; drop the attempt from the
 /// run's link, and a second failure of one run is taken for told.
 #[test]
-fn a_released_tag_s_ended_run_wakes_its_operator_once_per_attempt() {
+fn a_released_tag_s_ended_run_wakes_a_team_lead_once_per_attempt() {
     let approved = |folder: &TaskFolder, task: &Task| {
         folder.release(
             &task.id,
@@ -2277,7 +2289,7 @@ fn a_released_tag_s_ended_run_wakes_its_operator_once_per_attempt() {
     let watched = Watched::with(first, false, approved);
     let told = |ended: &str| {
         let text = format!("{}: {REPO} v1.2.0 {ended}", watched.task);
-        ("local_release-operator".to_owned(), text, Wake::Now)
+        ("local_team-lead".to_owned(), text, Wake::Now)
     };
     let link = format!("https://github.com/{REPO}/actions/runs/5/attempts");
 
@@ -4765,11 +4777,14 @@ fn a_notice_that_lies_at_a_piece_was_told_to_who_read_it_there() {
         clock: Arc::new(Stopped),
     };
     let text = "T-0001/Menu: its run failed.";
-    assert_eq!(notices.place("local_developer", text), Some(row.clone()));
-    assert_eq!(notices.place("local_peer", text), None);
+    assert_eq!(
+        notices.place("local_developer", &Named::in_text(text)),
+        Some(row.clone())
+    );
+    assert_eq!(notices.place("local_peer", &Named::in_text(text)), None);
     let id = room.read(Mailroom::next_id);
     notices
-        .notify("local_developer", text, Wake::Ride)
+        .notify(("local_developer", &Named::in_text(text)), text, Wake::Ride)
         .expect("a notice");
     let told = || notices.told().expect("the notices told")[text].clone();
     assert_eq!(told(), HashSet::from([row.to_string()]));
@@ -4804,7 +4819,11 @@ fn the_daemon_s_mailroom_logs_each_notice_as_the_watcher_s_to_its_member() {
     };
 
     notices
-        .notify("local_developer", "T-0001: merged.", Wake::Ride)
+        .notify(
+            ("local_developer", &BTreeSet::new()),
+            "T-0001: merged.",
+            Wake::Ride,
+        )
         .expect("a notice");
     let told = notices.told().expect("the notices told");
     let to = HashSet::from(["local_developer".to_owned()]);

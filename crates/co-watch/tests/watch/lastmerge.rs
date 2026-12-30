@@ -636,8 +636,8 @@ fn a_builder_with_an_open_step_is_asked_once_and_ten_minutes_are_a_no() {
     case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
     let text = format!(
         "Each request linked for your row `Menu` of T-0001 is merged:\n- {URL}\nIs more to come there? This step is open: \
-         Print it\nYes: `bin/co look later T-0001 Menu \"<what comes>\"`, and the row stays yours.\nNo answer for a \
-         row in ten minutes is a no: it is done then."
+         Print it\nYes: `bin/co look later T-0001 Menu \"<what comes>\"`, and the row stays yours.\nNo answer in \
+         ten minutes is a no: the row is done then."
     );
     assert_eq!(case.told(), [(PEER.to_owned(), text)]);
     case.desk.at("2026-12-17T10:14:00Z");
@@ -669,7 +669,7 @@ fn a_builder_is_asked_which_waiting_rows_it_built() {
         let text = format!(
             "Each request linked for your row `Menu` of T-0001 is merged:\n- {URL}\nHave they built one of these too, which \
              wait for it? T-0001/Door, T-0001/Bell\nYes: `bin/co look built T-0001 Menu <row>...` with each that is built \
-             whole. It ends with your requests, and nobody begins it.\nNo answer for a row in ten minutes is a no: it is \
+             whole. It ends with your requests, and nobody begins it.\nNo answer in ten minutes is a no: the row is \
              done then."
         );
         assert_eq!(case.told(), [(PEER.to_owned(), text)]);
@@ -745,17 +745,19 @@ fn a_row_with_more_to_come_stays_its_builders_for_a_day() {
     assert!(case.ended(), "the next merge ends the word");
 }
 
-/// Breaks: ask a builder once for each row; or take the question back while one of its rows waits for the answer.
+/// Breaks: ask of several rows in one message, which can lie at one of them alone; or take the question back while another row
+/// waits for its answer.
 #[test]
-fn the_rows_of_one_builder_are_one_question() {
+fn each_row_of_a_builder_has_its_own_question() {
     let mut case = Case::three();
     let rows = ROWS.map(|(row, _)| row);
     case.steps_of(&rows, &["Write the page", "live: the page is seen"], 0);
     let told = case.told();
-    assert_eq!(told.len(), 1);
+    assert_eq!(told.len(), rows.len());
     for row in rows {
         let answer = format!("`bin/co look later T-0001 {row} ");
-        assert!(told[0].1.contains(&answer), "{told:?}");
+        let asks = told.iter().filter(|(_, text)| text.contains(&answer));
+        assert_eq!(asks.count(), 1, "{told:?}");
     }
     let clock = case.desk.tasks.clock();
     clock.set("2026-12-17T10:06:00Z".parse().unwrap());
@@ -806,21 +808,17 @@ fn a_pass_with_nothing_to_say_reads_no_steps() {
     assert_eq!((told, cost.used.files), (vec![], 0));
 }
 
-/// Break: leave the question at the row, and it ends with no word of a builder that is on another one.
+/// Break: ask the builder by name, and their chat reads it at another row.
 #[test]
-fn a_builder_on_another_row_hears_the_question() {
+fn the_question_lies_at_its_row_while_the_builder_is_on_another_one() {
     let mut case = Case::merged();
     case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
     let menu = "developer/work/T-0001/Menu";
     let till = "developer/work/T-0001/Till";
     case.desk
         .works(&[(menu, PEER), (till, PEER)], &[(till, PEER)]);
-    assert_eq!(case.told().len(), 1);
-    let unread = case
-        .desk
-        .room
-        .read(|room| room.inbox(PEER).unread().count());
-    assert_eq!(unread, 1);
+    let to: Vec<String> = case.told().into_iter().map(|(to, _)| to).collect();
+    assert_eq!(to, [menu]);
 }
 
 /// Break: tell nobody of a merged design while the task's lead and manager rest.

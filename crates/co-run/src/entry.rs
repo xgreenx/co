@@ -85,6 +85,10 @@ pub struct What {
     /// The row of that task it is for, where the asker named one.
     #[serde(default)]
     pub row: Option<String>,
+    /// The key of the action that its asker's chat worked on, such as `developer/review/acme/shop#7`; none where that is not
+    /// known, or where the row named is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
     /// The repository its clone is of.
     pub repo: Option<Repo>,
     /// The clone it was asked in.
@@ -200,6 +204,7 @@ impl What {
             adder: Adder::default(),
             task: None,
             row: None,
+            action: None,
             repo: None,
             clone: clone.into(),
             folder: PathBuf::new(),
