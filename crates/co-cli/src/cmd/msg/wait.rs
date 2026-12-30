@@ -11,6 +11,7 @@ use crate::{
 use clap::Args;
 use co_core::{
     HoldError,
+    Home,
     Own,
     Pid,
     Refusal,
@@ -103,7 +104,7 @@ impl Wait {
 
     /// Runs it, to the exit code it ends with.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
-        let own = Wait::own(mail);
+        let own = Wait::own(mail.home, mail.session.as_str());
         if self.stop {
             let stopped = own.stop().map_err(|e| {
                 Refusal::new(format!("cannot stop your message wait: {e}"))
@@ -223,12 +224,8 @@ impl Wait {
         (file(&running) != file(&current)).then_some(current)
     }
 
-    /// The record of the caller's message wait, which `--stop` finds.
-    fn own(mail: &Mail<'_>) -> Own {
-        Own::new(
-            mail.home
-                .cache(INBOX)
-                .join(format!("{}.msg-wait.json", mail.session)),
-        )
+    /// The record under `home` of the message wait of `session`, which `--stop` finds.
+    pub(crate) fn own(home: &Home, session: &str) -> Own {
+        Own::new(home.cache(INBOX).join(format!("{session}.msg-wait.json")))
     }
 }
