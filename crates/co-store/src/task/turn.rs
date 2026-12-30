@@ -172,6 +172,12 @@ impl<'t> Entry<'t> {
         }
     }
 
+    /// Whether the author that the PR had when it was written wrote it, but for a review apart from the work; false outside
+    /// [`Task::thread`].
+    pub fn is_own(&self) -> bool {
+        self.own
+    }
+
     /// The verdict it is, if it is one.
     pub fn verdict(&self) -> Option<&'t Verdict> {
         match self.said {

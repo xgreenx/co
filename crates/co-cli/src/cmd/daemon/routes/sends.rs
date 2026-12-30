@@ -32,7 +32,7 @@ use co_watch::{
         LeaveRoute,
         ReadingRoute,
         SeatTakes,
-        TakeRoute,
+        ServedTakes,
     },
     designdrafts::HandInRoute,
     unbegun::MovesByHand,
@@ -60,7 +60,7 @@ impl Common<'_> {
             },
             news: self.calls.clone(),
             movers: Arc::new(self.merge_looks.clone()),
-            staff: Arc::clone(&self.staff),
+            staff: self.staff.clone(),
         }
     }
 
@@ -111,7 +111,10 @@ impl Common<'_> {
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
-            Arc::new(Served::<TakeRoute, _>::of(takes.clone(), identify.clone())),
+            Arc::new(ServedTakes {
+                takes: takes.clone(),
+                identify: identify.clone(),
+            }),
             Arc::new(Served::<LeaveRoute, _>::of(takes.clone(), identify.clone())),
             Arc::new(Served::<ReadingRoute, _>::of(
                 takes.clone(),

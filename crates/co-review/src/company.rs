@@ -1508,28 +1508,29 @@ impl Company<'_> {
             exchanges: exchanges.as_ref(),
         };
         let session = self.session.id.clone();
-        let worked = fresh
-            .worked_in(&store.tasks()?.tasks, Some(&session))
-            .remove(&session)
-            .unwrap_or_default();
         let of = Subtask {
             task: task_id.clone(),
             row: row.id().to_owned(),
         };
-        let member = roster
-            .by_session(&session)
-            .filter(|_| worked.next.is_none());
-        let leaves =
-            member.and_then(|member| fresh.goes_back((member, &worked.rows), &of));
-        let anew = leaves.is_some() || worked.leaves_for(&of);
-        if let Some(leaves) = leaves {
-            let back = WentBack {
-                row: of.row,
-                leaves,
-            };
-            task = store.write(|write| {
-                self.append(write, task_id.as_str(), back.clone().into(), None)
-            })?;
+        let mut anew = fresh.leaves_for(&task, &session, row.id());
+        let member = roster.by_session(&session);
+        // Only then the logs of the other tasks matter.
+        if let Some(member) = member.filter(|member| !anew && fresh.is_kept(member, &of))
+        {
+            let worked = fresh
+                .worked_in(&store.tasks()?.tasks, Some(&session))
+                .remove(&session)
+                .unwrap_or_default();
+            if let Some(leaves) = fresh.goes_back((member, &worked), &of) {
+                let back = WentBack {
+                    row: of.row,
+                    leaves,
+                };
+                task = store.write(|write| {
+                    self.append(write, task_id.as_str(), back.clone().into(), None)
+                })?;
+                anew = true;
+            }
         }
         Ok(Some(Took {
             task,

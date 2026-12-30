@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use co_core::RoleKey;
+use co_core::VerdictAct;
 use co_github::GitHub;
 use co_store::store::Store;
 use indexmap::IndexMap;
@@ -139,7 +139,7 @@ impl Company<'_, Store> {
                     role: asker.role.clone(),
                     traced: all.clone().pick(
                         &log.0,
-                        &self.session.id,
+                        self.answerer(asker.act),
                         at.sha,
                         asked.most,
                     ),
@@ -149,18 +149,18 @@ impl Company<'_, Store> {
         }
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
         Ok(log.traced(&self.session.id, at.sha).map(|traced| Traces {
-            answered: self.answered_traces(&log, at, traced),
+            answered: self.answered_traces(&log, at, (traced, asker.act)),
             traced: traced.clone(),
             text: &asked.question.text,
         }))
     }
 
-    /// The numbers of those of `traced` that this session answered at the head of `at`.
+    /// The numbers of those of `traced` that this session answered by `act` at the head of `at`.
     fn answered_traces(
         &self,
         log: &AnswerLog,
         at: AskedAt<'_>,
-        traced: &Traced,
+        (traced, act): (&Traced, Option<VerdictAct>),
     ) -> Vec<usize> {
         let here: Vec<_> = log
             .0
@@ -168,7 +168,7 @@ impl Company<'_, Store> {
             .filter(|row| row.sha == *at.sha)
             .cloned()
             .collect();
-        let answers = TraceAnswered::of(&here, &self.session.id);
+        let answers = TraceAnswered::of(&here, self.answerer(act));
         let numbered = (1..).zip(&traced.traces);
         numbered
             .filter(|(_, trace)| answers.contains_key(&trace.id))
@@ -182,7 +182,7 @@ impl Company<'_, Store> {
         texts: &mut HeadTexts<'_, G>,
         asked: &Judgment<'_>,
         questions: &Questions,
-        role: &RoleKey,
+        asker: &Asker,
     ) -> Result<Part, CompanyError> {
         let (at, mut part) = (texts.at, Part::default());
         let given = asked.typed.map_or(&[][..], |typed| typed.traces());
@@ -217,18 +217,18 @@ impl Company<'_, Store> {
                 part.takes(&mut answers, *number, answer);
             }
         }
-        let mut answered = self.answered_traces(&log, at, traced);
+        let mut answered = self.answered_traces(&log, at, (traced, asker.act));
         answered.extend(answers.keys());
         // A verdict given anew with the same file repeats its answers.
-        let before = TraceAnswered::of(&log.0, &self.session.id);
+        let before = TraceAnswered::of(&log.0, self.answerer(asker.act));
         let answers: Vec<TraceAnswered> = answers
             .into_values()
             .filter(|answer| before.get(&answer.trace) != Some(&answer))
             .collect();
         if !answers.is_empty() {
-            let role = role.clone();
-            part.rows
-                .push(self.row(at, RowBody::TracesAnswered { role, answers }));
+            let role = asker.role.clone();
+            let answered = RowBody::TracesAnswered { role, answers };
+            part.rows.push(self.answer_row(at, asker, answered));
         }
         let put = Traces {
             answered,

@@ -470,6 +470,23 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     Ok(())
 }
 
+/// The member takes its next row, and its process ends before the next pass. Breaks: ask a process that is gone what it ran, and
+/// the member stands still until somebody writes to it.
+#[test]
+fn a_chat_whose_process_is_gone_goes_on_all_the_same() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = fs::read_to_string(case.file())?;
+    case.next(BELL)?;
+    case.set(|state| state.up = false);
+    let tells = case.pass(NOW)?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert_eq!(tell.address, WORKER.session);
+    assert!(case.file().exists() && fs::read_to_string(case.file())? != talk);
+    Ok(())
+}
+
 /// Breaks: go by what a member wrote down alone, and it takes the conversation of another chat away while that runs.
 #[test]
 fn a_member_that_names_the_conversation_of_another_chat_moves_nothing() -> Outcome {
@@ -486,13 +503,17 @@ fn a_member_that_names_the_conversation_of_another_chat_moves_nothing() -> Outco
     case.folder
         .store()
         .write(|write| write.add_lines("staff", &lines, "staff"))?;
-    case.next(BELL)?;
-    let tells = case.pass(NOW)?;
-    assert_eq!(
-        found(&file)?,
-        review,
-        "the reader's chat lost its conversation: {tells:?}"
-    );
+    // A process that is gone names nothing: then the reader's own line tells.
+    for (up, now) in [(true, NOW), (false, "2026-12-17T12:21:00Z")] {
+        case.next(BELL)?;
+        case.set(|state| state.up = up);
+        let tells = case.pass(now)?;
+        assert_eq!(
+            found(&file)?,
+            review,
+            "the reader's chat lost its conversation: {tells:?}"
+        );
+    }
     Ok(())
 }
 

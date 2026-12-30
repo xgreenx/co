@@ -118,17 +118,9 @@ pub(crate) struct WorkedOn {
     pub(crate) rows: BTreeMap<Subtask, At>,
     /// The last piece that it took to begin it in an empty conversation; none once it let that go.
     pub(crate) next: Option<TookRow>,
-    /// The rows that go into the request of that one.
-    beside: BTreeSet<Subtask>,
 }
 
 impl WorkedOn {
-    /// Whether `row` is of the piece that begins in another conversation.
-    pub(crate) fn leaves_for(&self, row: &Subtask) -> bool {
-        let next = self.next.as_ref();
-        next.is_some_and(|next| next.row == *row || self.beside.contains(row))
-    }
-
     /// What `events` tell, a member's own with their tasks, the oldest first, after its `conversation` began with the rows
     /// `began`.
     fn of(
@@ -138,7 +130,7 @@ impl WorkedOn {
     ) -> WorkedOn {
         let mut worked = WorkedOn {
             rows: began,
-            ..WorkedOn::default()
+            next: None,
         };
         for (task, event) in events {
             let Ok(id) = task.id.parse() else {
@@ -157,14 +149,9 @@ impl WorkedOn {
                             at: event.at,
                             back: false,
                         });
-                        worked.beside.clear();
                         continue;
                     }
-                    if let Some(next) = &worked.next {
-                        let joins = taken.said.joins.as_ref().map(named);
-                        if joins.is_some_and(|joins| joins == next.row) {
-                            worked.beside.insert(row);
-                        }
+                    if worked.next.is_some() {
                         continue;
                     }
                     vec![taken.row.clone()]
@@ -176,13 +163,11 @@ impl WorkedOn {
                             at: event.at,
                             back: true,
                         });
-                        worked.beside.clear();
                     }
                     continue;
                 }
                 Body::Left(left) => {
                     let row = named(&left.row);
-                    worked.beside.remove(&row);
                     worked.next.take_if(|next| next.row == row);
                     worked.rows.remove(&row);
                     continue;
@@ -760,17 +745,52 @@ impl FreshStart<'_> {
         }
     }
 
-    /// The conversation that `member` leaves as it takes `row` again, which it has still: that of the row lies in the store
-    /// and comes back. None where the one that it runs knows the row, and where no conversation of the row is stored.
+    /// Whether `row` of `task` begins in another conversation than `session` runs, by its last take, or by that of the row which
+    /// it was taken with. A take from before the conversation began tells of an earlier one, which may have had the same name.
+    pub(crate) fn leaves_for(&self, task: &Task, session: &str, row: &str) -> bool {
+        let Some(running) = self.roster.running.get(session) else {
+            return false;
+        };
+        let last = |row: &str| {
+            let mut events = task.events.iter().rev();
+            events.find_map(|event| match &event.body {
+                Body::Taken(taken) if Row::id_of(&taken.row) == row => {
+                    Some((event.at, taken.leaves.as_deref(), &taken.said.joins))
+                }
+                Body::WentBack(back) if back.row == row => {
+                    Some((event.at, Some(back.leaves.as_str()), &None))
+                }
+                _ => None,
+            })
+        };
+        let leaves = |(at, left, _): (At, Option<&str>, &Option<String>)| {
+            at > running.since && left == Some(&running.conversation)
+        };
+        let Some(own) = last(row) else {
+            return false;
+        };
+        let first = own.2.as_deref().filter(|first| {
+            // The rows of a piece whose first one was let go begin with nothing.
+            *first != row && task.row_takes.contains_key(*first)
+        });
+        leaves(own) || (own.0 > running.since && first.and_then(last).is_some_and(leaves))
+    }
+
+    /// Whether the chat of `member` can go on with `row` in a conversation that is stored.
+    pub(crate) fn is_kept(&self, member: &Member, row: &Subtask) -> bool {
+        let work = Action::work(CompanyRoles::position_of(&member.role), row.clone());
+        self.is_exchanged(member) && self.roster.is_stored(&work)
+    }
+
+    /// The conversation that `member`, who did what `worked` tells in it, leaves as it takes `row` again, which it has still and
+    /// whose own [is stored](FreshStart::is_kept). None where the one that it runs knows the row, or is left for another.
     pub(crate) fn goes_back(
         &self,
-        (member, worked): (&Member, &BTreeMap<Subtask, At>),
+        (member, worked): (&Member, &WorkedOn),
         row: &Subtask,
     ) -> Option<String> {
-        let work = Action::work(CompanyRoles::position_of(&member.role), row.clone());
-        let comes_back = self.is_exchanged(member)
-            && self.roster.is_stored(&work)
-            && self.begins((member, worked), row, false) == Begins::Anew;
+        let comes_back = worked.next.is_none()
+            && self.begins((member, &worked.rows), row, false) == Begins::Anew;
         let left = self.running(&member.session).filter(|_| comes_back)?;
         Some(left.to_owned())
     }
@@ -932,8 +952,9 @@ impl FreshStart<'_> {
         Ok(due)
     }
 
-    /// The rows that `session` worked on in its conversation and has still, without a summary of what it did last, and when it
-    /// wrote the newest of the others. One that ended with its merge needs none.
+    /// The rows that `session` worked on in its conversation, or that this was given, and has still, without a summary of what
+    /// it did last, and when it wrote the newest of the others. One that ended with its merge needs none, nor does the next
+    /// piece.
     fn summed_in(
         &self,
         store: &ReadStore,
@@ -946,9 +967,25 @@ impl FreshStart<'_> {
             .get(session)
             .map(|running| running.since);
         let worked = self.worked_in(tasks, Some(session)).remove(session);
+        let WorkedOn { mut rows, next } = worked.unwrap_or_default();
+        let conversation = self.running(session).unwrap_or_default();
+        for action in self.roster.known_to(session, conversation) {
+            let Act::Work(row) = &action.act else {
+                continue;
+            };
+            if next.as_ref().is_some_and(|next| next.row == *row) {
+                continue;
+            }
+            let holding = self.roster.holding(action).into_iter();
+            let mut given = holding.filter(|one| one.conversation == conversation);
+            if let Some(given) = given.next() {
+                // A second take writes nothing in the task's log.
+                rows.entry(row.clone()).or_insert(given.since);
+            }
+        }
         let mut unsummed = Vec::new();
         let mut summed = None;
-        for (row, wrote) in worked.unwrap_or_default().rows {
+        for (row, wrote) in rows {
             let Some(task) = tasks.iter().find(|task| task.id == row.task.as_str())
             else {
                 continue;

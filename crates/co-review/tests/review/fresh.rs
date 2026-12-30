@@ -1333,3 +1333,51 @@ fn a_row_that_came_with_the_next_piece_waits_with_it() -> Outcome {
     assert!(!again("G")?, "in the empty one");
     Ok(())
 }
+
+/// A row begun in an earlier conversation is taken again in this one, which is given it; it then waits for an answer, and
+/// the next piece leaves this conversation.
+#[test]
+fn a_row_known_by_its_second_take_alone_is_summed_up_before_the_clear() -> Outcome {
+    let mut desk = desk(ForWhom::Every(Every::All))?;
+    let free = "free (developer)";
+    desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let start: Timestamp = LATER.parse()?;
+    desk.go_to(start);
+    assert!(!desk.begins_anew("A")?);
+    desk.go_to(start + Duration::from_secs(30));
+    desk.co("dev-row").sum_up(desk.id(), "A", "Half of it.")?;
+    desk.begins("dev-row", "c-2", "2026-12-17T11:01:00+00:00", true)?;
+    desk.go_to(start + Duration::from_secs(120));
+    let again = desk
+        .co("dev-row")
+        .has_taken(desk.id(), "A")?
+        .ok_or("its own")?;
+    assert!(!again.anew);
+    desk.gives("dev-row", &["A"])?;
+    desk.go_to(start + Duration::from_secs(3600));
+    desk.asks_for("dev-row", Some("A"))?;
+    let asked = OpenQuestion {
+        task: desk.id().clone(),
+        row: Some("A".to_owned()),
+        at: desk.store().now().into(),
+    };
+    let moves = Moves {
+        questions: [asked].into(),
+        ..Moves::default()
+    };
+    let next = Wanted {
+        moves,
+        ..Wanted::from("B")
+    };
+    assert!(desk.co("dev-row").take(desk.id(), next)?.anew);
+    let due = desk.due(None)?.remove("local_dev-row").ok_or("it took B")?;
+    let unsummed: Vec<&str> = due.unsummed.iter().map(|row| &*row.row).collect();
+    assert_eq!(
+        (unsummed, due.clears()),
+        (vec!["A"], false),
+        "{}",
+        due.asks_summary()
+    );
+    Ok(())
+}

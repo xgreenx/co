@@ -17,6 +17,7 @@ use co_core::{
 use co_messages::{
     answer::{
         Asking,
+        Asks,
         Identify,
     },
     members::KeptStaff,
@@ -27,18 +28,12 @@ use co_review::hands::{
     NotHanded,
     WriteRoute,
 };
-use co_store::{
-    roster::{
-        Roster,
-        TellsConversation,
-    },
-    store::{
-        Hand,
-        Handed,
-        NotOurs,
-        Store,
-        StoreError,
-    },
+use co_store::store::{
+    Hand,
+    Handed,
+    NotOurs,
+    Store,
+    StoreError,
 };
 use serde_json::value::RawValue;
 
@@ -73,18 +68,6 @@ enum NotApplied {
 struct Source {
     caller: Caller,
     asking: Asking,
-}
-
-/// The conversation that a caller asks from.
-struct Asks<'w> {
-    identify: &'w dyn Identify,
-    caller: &'w Caller,
-}
-
-impl TellsConversation for Asks<'_> {
-    fn conversation(&self, roster: &Roster) -> Option<String> {
-        self.identify.conversation(self.caller, roster)
-    }
 }
 
 /// A write that a member hands over.

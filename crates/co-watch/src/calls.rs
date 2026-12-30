@@ -150,6 +150,7 @@ pub use board::{
     ReadingRoute,
     SeatMove,
     SeatTakes,
+    ServedTakes,
     TakeRoute,
     Taken,
     WaitsForDesign,

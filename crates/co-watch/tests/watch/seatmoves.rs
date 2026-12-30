@@ -33,7 +33,10 @@ use co_store::{
     settings::SettingsSet,
 };
 use co_watch::{
-    calls::CallBoard,
+    calls::{
+        CallBoard,
+        Taken,
+    },
     conversations::{
         Conversations,
         exchange::{
@@ -202,6 +205,13 @@ impl Case {
         Ok(self.seats.duty.staff.members()?.roster)
     }
 
+    /// The chat of `session` takes the seat of the request.
+    fn takes(&self, session: &str) -> Result<Taken, String> {
+        let name = TALKS.iter().find(|one| one.0 == session).map(|one| one.1);
+        let name = name.ok_or("it is no chat of these")?;
+        self.seats.taken_from(session, name, Some(URL))
+    }
+
     /// The chat of `next` goes on with its row, which it took.
     fn goes_on(&mut self, next: Next, minutes: i64) -> Outcome {
         self.duty.chats.row = Some(next);
@@ -231,10 +241,10 @@ fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
     case.seats.is(AUTHOR, "developer", Presence::Idle);
     case.seats.is(FIRST, "developer", Presence::Working);
     assert!(case.seats.called().contains(&AUTHOR.to_owned()));
-    let took = case.seats.taken(AUTHOR, Some(URL))?;
+    let took = case.takes(AUTHOR)?;
     assert!(took.moves);
     assert_eq!(took.action, Some(review.clone()));
-    let again = case.seats.taken(AUTHOR, Some(URL))?;
+    let again = case.takes(AUTHOR)?;
     assert!(again.moves, "it is not there yet");
 
     let tells = case.pass(1)?;
@@ -253,15 +263,12 @@ fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
     assert_eq!(case.roster()?.begun_for(AUTHOR), Some(&review));
     assert_eq!(case.pass(2)?, [], "it is there");
 
-    let reads = case.seats.taken(AUTHOR, Some(URL))?;
+    let reads = case.takes(AUTHOR)?;
     assert!(!reads.moves);
     assert_eq!((&reads.said, reads.reads), (&took.said, Scope::Whole));
-    let longer = case.seats.taken(AUTHOR, Some(URL))?;
+    let longer = case.takes(AUTHOR)?;
     assert!(longer.said.ends_with(" stays yours."), "{}", longer.said);
-    assert!(
-        case.seats.taken(AUTHOR, Some(URL)).is_err(),
-        "it is asked once"
-    );
+    assert!(case.takes(AUTHOR).is_err(), "it is asked once");
 
     // The author goes back to the work, and a peer goes on with the review.
     let back = Next {
@@ -276,11 +283,11 @@ fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
     assert_eq!(fs::read_to_string(case.stored(&review)?)?, begun);
     case.seats.is(FIRST, "developer", Presence::Idle);
     case.seats.called();
-    assert!(case.seats.taken(FIRST, Some(URL))?.moves);
+    assert!(case.takes(FIRST)?.moves);
     assert_eq!(case.pass(5)?.len(), 1);
     assert_eq!(case.talk(FIRST)?, begun);
     assert!(!case.stored(&review)?.exists());
-    assert!(!case.seats.taken(FIRST, Some(URL))?.moves);
+    assert!(!case.takes(FIRST)?.moves);
     Ok(())
 }
 
@@ -311,7 +318,7 @@ fn an_author_goes_on_in_no_review_that_knows_other_things() -> Outcome {
     case.seats.is(AUTHOR, "developer", Presence::Idle);
     case.seats.is(FIRST, "developer", Presence::Working);
     case.seats.called();
-    assert!(case.seats.taken(AUTHOR, Some(URL))?.moves);
+    assert!(case.takes(AUTHOR)?.moves);
     assert_eq!(case.pass(3)?.len(), 1);
     assert!(!case.talk(AUTHOR)?.contains(TALKS[1].2));
     assert_eq!(case.roster()?.begun_for(AUTHOR), Some(&review));
@@ -333,7 +340,7 @@ fn without_the_exchange_a_review_is_read_where_it_is_taken() -> Outcome {
     assert!(!case.seats.called().contains(&AUTHOR.to_owned()));
     case.seats.is(FIRST, "developer", Presence::Idle);
     case.seats.called();
-    assert!(!case.seats.taken(FIRST, Some(URL))?.moves);
+    assert!(!case.takes(FIRST)?.moves);
     assert_eq!(case.pass(1)?, []);
     Ok(())
 }

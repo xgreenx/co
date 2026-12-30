@@ -473,9 +473,10 @@ impl<C: Chats> Exchange<C> {
             .iter()
             .filter(|(other, _)| *other != session && roster.by_session(other).is_some());
         let mut others = others.map(|(_, running)| &running.conversation);
-        let live = self.chats.conversation(session)?;
-        let is_own = live.as_deref() == Some(conversation)
-            && !others.any(|other| other == conversation);
+        // Without a process nothing writes into it any more, and the staff log alone tells.
+        let runs = !self.chats.runs(session)?
+            || self.chats.conversation(session)?.as_deref() == Some(conversation);
+        let is_own = runs && !others.any(|other| other == conversation);
         if !is_own {
             tracing::warn!(
                 session,

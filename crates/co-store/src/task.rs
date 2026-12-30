@@ -1399,12 +1399,15 @@ impl Task {
         self.first_name(&one.subject()) == self.first_name(&other.subject())
     }
 
-    /// Each name of `change`: as it is given, its number and the PR that shows it.
+    /// Each name of `change`, once: as it is given, its number and each PR that shows it.
     pub fn names_of(&self, change: &impl NamesChange) -> BTreeSet<ChangeName> {
-        let name = change.name();
         let first = self.first_name(&change.subject()).change();
-        let shown = self.shown_by(&name).cloned().map(ChangeName::from);
-        first.into_iter().chain(shown).chain([name]).collect()
+        let shown = self.shown.iter();
+        let shown = shown
+            .filter(|(_, number)| first.as_ref() == Some(&ChangeName::Number(**number)));
+        let links = shown.map(|(pr, _)| ChangeName::from(pr.clone()));
+        let names: BTreeSet<ChangeName> = links.chain([change.name()]).collect();
+        names.into_iter().chain(first.clone()).collect()
     }
 
     /// The PR that `change` is or that shows it.

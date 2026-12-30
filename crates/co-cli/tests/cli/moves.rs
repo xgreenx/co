@@ -283,7 +283,8 @@ fn what_comes_back_finds_the_conversation_that_knows_it() -> Outcome {
 }
 
 /// Menu is in review, Page is taken, and Menu comes back while the chat runs the conversation of Page. Breaks: work on Menu over
-/// the memory of Page, and have that pass for the conversation of Menu; or send the member away again once Menu's is back.
+/// the memory of Page, and have that pass for the conversation of Menu; or send the member away again once the conversation of its
+/// row is there, which has the name of the one that it left.
 #[test]
 fn a_row_that_comes_back_past_the_next_one_brings_its_conversation() -> Outcome {
     let way = Way::open()?;
@@ -301,6 +302,8 @@ fn a_row_that_comes_back_past_the_next_one_brings_its_conversation() -> Outcome 
     assert!(page.contains(ANEW), "{page}");
     let after = |minutes: i64| Timestamp::now() + SignedDuration::from_mins(minutes);
     way.exchanges(after(1), "Page")?;
+    let page = way.takes_exchanged(after(2), "Page")?;
+    assert!(!page.contains(ANEW) && !page.contains(BACK), "{page}");
 
     for minutes in [2, 3] {
         let menu = way.takes_exchanged(after(minutes), "Menu")?;
