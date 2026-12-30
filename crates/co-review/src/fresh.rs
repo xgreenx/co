@@ -1065,16 +1065,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         fresh.due(self.store.as_ref(), self.tells(), bounds, one)
     }
 
-    /// The row that this session took and that its chat goes on with in the conversation of that row, once the turn is over;
+    /// The row that `session` took and that its chat goes on with in the conversation of that row, once the turn is over;
     /// none for one whose conversation is not exchanged.
-    pub fn row_ahead(&self) -> Result<Option<Subtask>, CompanyError> {
+    pub fn row_ahead(&self, session: &str) -> Result<Option<Subtask>, CompanyError> {
+        let Some(exchanges) = Exchanges::of(self.build)? else {
+            return Ok(None);
+        };
         let roster = self.store.as_ref().roster()?;
-        let exchanges = Exchanges::of(self.build)?;
         let fresh = FreshStart {
-            exchanges: exchanges.as_ref(),
+            exchanges: Some(&exchanges),
             ..self.fresh_start(&roster)
         };
-        let session = &*self.session.id;
         let member = roster.by_session(session);
         if !member.is_some_and(|member| fresh.is_exchanged(member)) {
             return Ok(None);

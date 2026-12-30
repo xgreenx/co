@@ -398,3 +398,65 @@ fn a_take_from_a_conversation_that_the_log_does_not_name_ends_no_turn() -> Outco
     );
     Ok(())
 }
+
+/// Breaks: print a review into the conversation of a row that its reader went back to meanwhile, while its own lies in the
+/// store; or know that it was taken again in memory alone.
+#[test]
+fn a_review_taken_again_from_the_row_comes_back_to_its_own_conversation() -> Outcome {
+    for (key, other) in [(AUTHOR, FIRST), (FIRST, AUTHOR)] {
+        let mut case = Case::open()?;
+        case.seats.is(key, "developer", Presence::Idle);
+        case.seats.is(other, "developer", Presence::Working);
+        case.seats.called();
+        assert!(case.takes(key)?.moves);
+        assert_eq!(case.pass(1)?.len(), 1);
+        assert_eq!(case.pass(2)?, []);
+        assert!(!case.takes(key)?.moves);
+        let review = case.talk(key)?;
+        let row = match key {
+            AUTHOR => WORK,
+            _ => "developer/work/T-0009/Wall",
+        };
+        let back = Next {
+            session: key.to_owned(),
+            action: row.parse()?,
+            apart: false,
+            read: Vec::new(),
+        };
+        case.goes_on(back, 3)?;
+        assert_ne!(case.talk(key)?, review);
+        let now: jiff::Timestamp = NOW.parse()?;
+        let now = now + jiff::SignedDuration::from_mins(5);
+        case.seats.desk.at(&now.to_string());
+        let again = case.takes(key)?;
+        assert!(again.moves, "{key} reads it over the memory of the row");
+
+        case.seats.called();
+        let board = CallBoard::of(Waits::default().into());
+        case.seats.duty.board = board.clone();
+        case.duty.chats.board = board;
+        case.seats.called();
+        assert_eq!(case.pass(6)?.len(), 1, "{key} waits for a start");
+        assert_eq!(case.talk(key)?, review);
+        assert_eq!(case.pass(7)?, []);
+        assert!(!case.takes(key)?.moves, "{key} is there");
+    }
+    Ok(())
+}
+
+/// Break: give a review to a chat whose next row waits for its conversation, and the exchange for the row goes over the review.
+#[test]
+fn no_review_is_taken_while_a_row_waits_for_its_conversation() -> Outcome {
+    let mut case = Case::open()?;
+    case.seats.is(FIRST, "developer", Presence::Idle);
+    case.seats.called();
+    case.seats.ahead.waits(Some("T-0009/Wall".parse()?));
+    let refused = case.takes(FIRST).expect_err("the row goes first");
+    assert!(
+        refused.contains("T-0009 Wall") && refused.contains("End your turn"),
+        "{refused}"
+    );
+    case.seats.ahead.waits(None);
+    assert!(case.takes(FIRST)?.moves);
+    Ok(())
+}

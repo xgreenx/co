@@ -95,6 +95,7 @@ use co_store::{
         NamedAction,
     },
     exchanges::Exchanges,
+    order::Subtask,
     roster::{
         Roster,
         TellsConversation,
@@ -152,6 +153,9 @@ pub struct OpenSeat {
     /// Whether who reads asked for more time.
     #[serde(skip)]
     pub longer: bool,
+    /// When who reads last took it again, to go on with it in another conversation.
+    #[serde(skip)]
+    pub again: Option<At>,
     /// Whether who reads keeps it until its verdict, as nobody else can fill it.
     #[serde(skip)]
     pub alone: bool,
@@ -189,6 +193,11 @@ impl OpenSeat {
     /// Whether `member` may take it now.
     pub(crate) fn free_for(&self, member: &str) -> bool {
         self.to.is_none() && self.able.contains(member)
+    }
+
+    /// When who reads took it last.
+    fn took(&self) -> At {
+        self.again.map_or(self.since, |again| again.max(self.since))
     }
 
     /// Whether those who heard of it had `time` to take it at `now`.
@@ -278,7 +287,7 @@ pub struct SeatMove {
     pub action: Action,
     /// Whether that conversation may know nothing else: its reader wrote a part of the change.
     pub apart: bool,
-    /// When its reader took it.
+    /// When its reader took it last.
     pub at: At,
 }
 
@@ -287,15 +296,15 @@ pub struct SeatMove {
 struct HasSeat {
     /// Whether it wrote a part of the change.
     wrote: bool,
-    /// Since when it has the seat.
-    since: At,
+    /// When it took the seat last: by that it goes on with the review now.
+    took: At,
 }
 
 impl HasSeat {
     /// The review `action` of the change that has `names`, by the name under which a conversation was given it, and whether the
     /// chat of `member` goes on with it in another conversation than it runs now: in one that knows the review, or for who wrote
-    /// a part of the change in one that knows nothing else. A conversation that began since the reader has the seat is the one
-    /// that it came to, or chose itself.
+    /// a part of the change in one that knows nothing else. A conversation that began since the reader took the seat last is the
+    /// one that it came to, or chose itself.
     fn place(
         &self,
         roster: &Roster,
@@ -318,7 +327,7 @@ impl HasSeat {
             true => None,
             false => given.into_iter().find(is_it).cloned(),
         };
-        let moves = !knows && running.is_some_and(|running| running.since < self.since);
+        let moves = !knows && running.is_some_and(|running| running.since < self.took);
         (known.or(given).unwrap_or(action), moves)
     }
 }
@@ -482,18 +491,18 @@ impl CallBoard {
                 };
                 let has = HasSeat {
                     wrote: seat.wrote.contains(&member.session),
-                    since: seat.since,
+                    took: seat.took(),
                 };
                 let names = followed.names(&change);
                 let (action, moves_there) =
                     has.place(roster, &member.session, (&names, action));
                 let last = moves.get(&member.session).map(|last| last.at);
-                if moves_there && last.is_none_or(|last| last < seat.since) {
+                if moves_there && last.is_none_or(|last| last < has.took) {
                     let one = SeatMove {
                         change: change.clone(),
                         action,
                         apart: has.wrote,
-                        at: seat.since,
+                        at: has.took,
                     };
                     moves.insert(member.session.clone(), one);
                 }
@@ -601,6 +610,18 @@ impl CallBoard {
         seats.any(|seat| {
             seat.group == *group && seat.longer && seat.to.as_deref() == Some(member)
         })
+    }
+
+    /// When `member`, who reads for the seat of `group` on `change`, last took it again.
+    pub(crate) fn again(
+        &self,
+        change: &ChangeName,
+        group: &Group,
+        member: &str,
+    ) -> Option<At> {
+        let own =
+            |seat: &OpenSeat| seat.again.filter(|_| seat.to.as_deref() == Some(member));
+        self.of_seat(change, group, own)?
     }
 
     /// Keeps the seat of `change` that `member` reads for longer, once; none where `member` reads for none.
@@ -886,12 +907,19 @@ pub enum NotTaken {
         "you wrote a part of {0}, so you take its review only from the conversation that was begun for that review"
     )]
     AtWork(ChangeName),
+    /// The caller's chat goes on with a row it took, whose conversation comes first.
+    #[error(
+        "no review is taken: this chat goes on with {} {} in the conversation of that row once your turn is over, and the row \
+         would lose it. End your turn, and take the review there.",
+        .0.task, .0.row
+    )]
+    RowAhead(Subtask),
     /// The caller has had the seat for longer already.
     #[error(
         "you asked for more time on {0} once: give your verdict, or its role takes the seat"
     )]
     Longer(ChangeName),
-    /// What the conversation was begun for did not read.
+    /// What the conversation was begun for, or goes on with, did not read.
     #[error("{0}")]
     Unread(Refusal),
     /// The ask did not log.
@@ -917,6 +945,13 @@ pub enum NotLeft {
 
 impl Refuses for NotLeft {}
 
+/// Tells which row the chat of a member goes on with next.
+pub trait RowsAhead: Send + Sync {
+    /// The row that `member` took and that its chat goes on with in the conversation of that row, once the turn is over; none
+    /// for one whose conversation is not exchanged.
+    fn row_ahead(&self, member: &str) -> Result<Option<Subtask>, Refusal>;
+}
+
 /// Gives the seats to those who take them, and opens those that are given back.
 #[derive(Clone)]
 pub struct SeatTakes {
@@ -928,6 +963,8 @@ pub struct SeatTakes {
     pub news: CallNews,
     /// Whose move a request without an open seat waits for.
     pub movers: Arc<dyn Movers>,
+    /// Which row goes before a review.
+    pub rows: Arc<dyn RowsAhead>,
     /// The staff, whose roster tells what a conversation was begun for.
     pub staff: Arc<KeptStaff>,
 }
@@ -1071,28 +1108,44 @@ impl SeatTakes {
         change: Option<ChangeName>,
     ) -> Result<Taken, NotTaken> {
         let (member, name) = (asking.member.as_str(), asking.name.as_str());
-        let turn = self.board.turn();
-        let change = change.map(|change| self.board.listed(change));
         // Without an answer it reads where it is.
         let goes_there = self.is_exchanged(member, runs).unwrap_or_else(|error| {
             tracing::warn!(%error, member, "whether a chat is exchanged is not known");
             false
         });
-        let has = |seat: &OpenSeat| HasSeat {
-            wrote: seat.wrote.contains(member),
-            since: seat.since,
-        };
+        if goes_there
+            && let Some(row) = self.rows.row_ahead(member).map_err(NotTaken::Unread)?
+        {
+            return Err(NotTaken::RowAhead(row));
+        }
+        let turn = self.board.turn();
+        let change = change.map(|change| self.board.listed(change));
         if let Some(change) = &change
-            && let Some((text, reads, (act, has))) =
+            && let Some((text, reads, since, (act, has))) =
                 self.board.own(change, member, |seat| {
                     let again = seat.last.as_deref() == Some(member);
-                    let does = (seat.act.clone(), has(seat));
-                    (seat.text.clone(), seat.words.reads(again), does)
+                    let has = HasSeat {
+                        wrote: seat.wrote.contains(member),
+                        took: seat.took().max(self.sends.clock.now().into()),
+                    };
+                    let reads = seat.words.reads(again);
+                    (
+                        seat.text.clone(),
+                        reads,
+                        seat.since,
+                        (seat.act.clone(), has),
+                    )
                 })
         {
             let (action, moves) = self.goes_on(member, change, (act, has), goes_there);
+            if moves {
+                self.board
+                    .own(change, member, |seat| seat.again = Some(has.took));
+                // A pass writes it down, for a daemon that starts anew.
+                self.news.all();
+            }
             // The time for a review counts once it is read, not for the way there.
-            let arrives = !moves && goes_there && self.arrived(member, has.since);
+            let arrives = !moves && goes_there && self.arrived(member, since);
             if !moves && !arrives && self.board.longer(change, member) == Some(false) {
                 return Err(NotTaken::Longer(change.clone()));
             }
@@ -1125,9 +1178,12 @@ impl SeatTakes {
             let words = &seat.words;
             let reads = words.reads(again);
             let ask = (words.ask(again), words.acts.clone());
-            (change.clone(), (ask, reads, (seat.act.clone(), has(seat))))
+            (
+                change.clone(),
+                (ask, reads, (seat.act.clone(), seat.wrote.contains(member))),
+            )
         });
-        let Some((taken, ((text, acts), reads, (act, has)))) = asked else {
+        let Some((taken, ((text, acts), reads, (act, wrote)))) = asked else {
             let Some(change) = change else {
                 return Err(NotTaken::Nothing);
             };
@@ -1165,10 +1221,11 @@ impl SeatTakes {
             seat.to = Some(member.to_owned());
             seat.name = Some(name.to_owned());
             seat.since = since;
+            seat.again = None;
             seat.text = text.clone();
             seat.left.remove(member);
         });
-        let has = HasSeat { since, ..has };
+        let has = HasSeat { wrote, took: since };
         let (action, moves) = self.goes_on(member, &taken, (act, has), goes_there);
         drop(turn);
         self.sends.room.moved(Part::Seats);
@@ -1210,6 +1267,7 @@ impl SeatTakes {
             seat.since = now;
             seat.text.clear();
             seat.longer = false;
+            seat.again = None;
             seat.heard.insert(member.to_owned());
             seat.left.insert(member.to_owned());
         });

@@ -1335,7 +1335,7 @@ fn a_row_worked_on_without_a_take_is_known() -> Outcome {
 
 /// The row in review comes back while the conversation knows the next one alone, as an exchange leaves it. Breaks: go on with it
 /// over the memory of the next one; go back where the row's conversation is not stored, or to a chat that nobody exchanges; write
-/// the way back twice; or count it as another take.
+/// the way back twice; tell of no row ahead while the next one waits for its conversation, or of one where nobody exchanges; or count it as another take.
 #[test]
 fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
     for (members, stored, comes_back) in [
@@ -1355,6 +1355,9 @@ fn a_row_that_its_member_has_still_brings_its_conversation_back() -> Outcome {
         assert!(!desk.begins_anew("A")?);
         desk.stand(&["A"], &Next::Approve(Vec::new()))?;
         assert!(desk.begins_anew("C")?);
+        let ahead = desk.co("dev-row").row_ahead("local_dev-row")?;
+        let ahead = ahead.map(|ahead| ahead.row);
+        assert_eq!(ahead.as_deref(), (members != "[]").then_some("C"));
         // The content goes for that of C under the same name, or a cleared one begins.
         let next = if stored { "c-1" } else { "c-2" };
         desk.begins("dev-row", next, "2026-12-17T11:01:00+00:00", true)?;
