@@ -708,8 +708,8 @@ fn callers_stand_whole_up_to_the_level_that_is_set() -> Outcome {
         assert!(said, "{told}");
         assert!(!told.contains("`OfFar`"), "{told}");
         let command = match callers {
-            WholeSteps::UpTo(0) => "`co code 'near' 'by_trait' 'far' 'top'`",
-            WholeSteps::UpTo(1) => "`co code 'far' 'top'`",
+            WholeSteps::UpTo(0) => "`co code near by_trait far top`",
+            WholeSteps::UpTo(1) => "`co code far top`",
             _ => "",
         };
         assert!(told.contains(command), "{told}");
@@ -743,7 +743,8 @@ fn no_caller_above_the_level_is_left_out() -> Outcome {
     Ok(())
 }
 
-/// Breaks: print code around the change to who asked for the change alone; or name no command that prints it.
+/// Breaks: print code around the change to who asked for the change alone; name no command that prints it; or let a
+/// name that the reviewed code chose end the word it stands in, and whoever runs the command runs that code.
 #[test]
 fn a_change_can_stand_alone() -> Outcome {
     let at = Shop::of(&lines(100))?;
@@ -757,8 +758,12 @@ fn a_change_can_stand_alone() -> Outcome {
         why: None,
     };
     let reaches = Answer::Reaches(reached()?);
+    let mut odd = reached()?;
+    odd.changed[0].name = "x'; touch y; '".to_owned();
+    let odd = Answer::Reaches(odd);
     for (answer, command) in [
-        (Some(&reaches), "`co code 'called' 'alone'`"),
+        (Some(&reaches), "`co code called alone`"),
+        (Some(&odd), r#"`co code "x'; touch y; '" alone`"#),
         (Some(&none), "`co code <name>`"),
         (None, "`co code <name>`"),
     ] {

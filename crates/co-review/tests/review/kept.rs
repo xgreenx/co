@@ -81,8 +81,8 @@ struct Case {
     path: PathBuf,
     base: Sha,
     pr: PullRequestRef,
-    /// Up to which step up the call stack callers stand whole.
-    callers: WholeSteps,
+    /// Up to which step up the call stack callers stand whole; none for the change alone.
+    callers: Option<WholeSteps>,
     _suite: Suite,
 }
 
@@ -99,7 +99,7 @@ impl Case {
         Ok(Case {
             base: commit_id(&path.commit_all("the base")),
             pr: "https://github.com/acme/shop/pull/7".parse()?,
-            callers: WholeSteps::UpTo(1),
+            callers: Some(WholeSteps::UpTo(1)),
             path,
             _suite: suite,
         })
@@ -148,7 +148,7 @@ impl Case {
         };
         let room = Room {
             length: ReviewLength::default(),
-            callers: Some(self.callers),
+            callers: self.callers,
             taken: 0,
         };
         let beside = at.beside(&diff, Some(&answer), room, held.as_ref())?;
@@ -356,20 +356,20 @@ fn a_caller_told_by_a_line_is_not_read() -> Outcome {
     let mut case = Case::of(&[("a.rs", "one\n"), ("b.rs", &function("near"))])?;
     let near = || vec![caller("near", "b.rs", 1)];
     let head = case.commit(&[("a.rs", "two\n")])?;
-    case.callers = WholeSteps::UpTo(0);
+    case.callers = Some(WholeSteps::UpTo(0));
     let (first, look) = case.reads(&head, near(), None)?;
     assert!(
         first.contains("- `near` b.rs:1 uses `changed`\n") && !first.contains("near(3)"),
         "{first}"
     );
-    case.callers = WholeSteps::UpTo(1);
+    case.callers = Some(WholeSteps::UpTo(1));
     let next = case.commit(&[("a.rs", "three\n")])?;
     let (second, look) = case.reads(&next, near(), Some(&look))?;
     assert!(
         second.contains("near(3)") && second.contains("near(9)"),
         "{second}"
     );
-    case.callers = WholeSteps::UpTo(0);
+    case.callers = Some(WholeSteps::UpTo(0));
     let changed = function("near").replace("near(5)", "other(5)");
     let last = case.commit(&[("b.rs", &changed)])?;
     let (third, _) = case.reads(&last, near(), Some(&look))?;
@@ -378,6 +378,26 @@ fn a_caller_told_by_a_line_is_not_read() -> Outcome {
         "{third}"
     );
     assert!(!third.contains("No longer around"), "{third}");
+    Ok(())
+}
+
+/// Break: go by what stands around the change where nothing of that is looked at, and each function read before is told as gone
+/// from around it.
+#[test]
+fn a_later_look_at_the_change_alone_says_nothing_of_what_is_around_it() -> Outcome {
+    let mut case = Case::of(&[("a.rs", "one\n"), ("b.rs", &function("near"))])?;
+    let near = || vec![caller("near", "b.rs", 1)];
+    let head = case.commit(&[("a.rs", "two\n")])?;
+    let (first, look) = case.reads(&head, near(), None)?;
+    assert!(first.contains("near(3)"), "{first}");
+    case.callers = None;
+    let next = case.commit(&[("a.rs", "three\n")])?;
+    let (second, _) = case.reads(&next, near(), Some(&look))?;
+    assert!(second.contains("+three\n"), "{second}");
+    assert!(
+        !second.contains("No longer around") && !second.contains("`near`"),
+        "{second}"
+    );
     Ok(())
 }
 
