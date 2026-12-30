@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// A member about to rest whose chat runs commands in its background.
-pub(super) struct LastTurn {
+pub(crate) struct LastTurn {
     name: String,
     session: String,
     /// Each command as a text names it.
@@ -33,7 +33,7 @@ pub(super) struct LastTurn {
 
 impl LastTurn {
     /// Those whom `lines` puts to rest, as `roster` stands before them; none whose chat runs no command.
-    pub(super) fn before(
+    pub(crate) fn before(
         lines: &[Change],
         roster: &Roster,
         company: &Company<'_>,
@@ -79,7 +79,7 @@ impl LastTurn {
     }
 
     /// Asks the member to end them. Sent before its rest is written, the ask is of what the member still ends.
-    pub(super) fn ask(&self, company: &Company<'_>) -> Result<(), Refusal> {
+    pub(crate) fn ask(&self, company: &Company<'_>) -> Result<(), Refusal> {
         if self.rests {
             return Ok(());
         }
