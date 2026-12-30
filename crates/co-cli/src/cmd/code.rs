@@ -142,7 +142,10 @@ impl Reader {
         for entry in listed.into_iter().flatten() {
             let path = entry.map_err(Refusal::of)?.path();
             let since = path.metadata().and_then(|of| of.modified());
-            let since = since.map_err(Refusal::of)?;
+            // A call beside this one writes its look under another name first.
+            let Some(since) = since.if_there().map_err(Refusal::of)? else {
+                continue;
+            };
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             if name.starts_with(CodeLook::FILE) {
                 match CodeLook::read(&path) {
@@ -363,14 +366,19 @@ impl Indexed {
         let code = ByName::of(&self.folder, &items, callers, (printed, told.len()))?;
         let runner = SteadyGit::default();
         let above = match reader {
-            Some(reader) => reader.above(&code.files().collect(), || {
-                let (lent, _) =
-                    LentRepo::empty(&runner, GIT)?.borrows_of(&self.folder)?;
-                match &self.copy {
-                    Some(copy) => lent.borrows_too(copy),
-                    None => Ok(lent),
-                }
-            })?,
+            Some(reader) => reader
+                .above(&code.files().collect(), || {
+                    let (lent, _) =
+                        LentRepo::empty(&runner, GIT)?.borrows_of(&self.folder)?;
+                    match &self.copy {
+                        Some(copy) => lent.borrows_too(copy),
+                        None => Ok(lent),
+                    }
+                })
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "not known what was read, so all is printed");
+                    CodeAbove::default()
+                }),
             None => CodeAbove::default(),
         };
         let of_items = code.told(&above);

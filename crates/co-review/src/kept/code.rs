@@ -297,7 +297,7 @@ impl Chunk {
 }
 
 /// Where lines stand after changes.
-trait Moves {
+pub(super) trait Moves {
     /// The number that `line` has then; none where it went.
     fn moved(&self, line: usize) -> Option<usize>;
 
@@ -305,7 +305,7 @@ trait Moves {
     fn place(&self, lines: &Range<usize>) -> Option<Range<usize>>;
 }
 
-impl Moves for Vec<Chunk> {
+impl Moves for [Chunk] {
     fn moved(&self, line: usize) -> Option<usize> {
         if self.iter().any(|chunk| chunk.old.contains(&line)) {
             return None;
@@ -329,7 +329,7 @@ impl Moves for Vec<Chunk> {
 
 impl Numbers {
     /// Those that still stand after `changes`, each by its number then.
-    fn carried<'n>(&'n self, changes: &'n Vec<Chunk>) -> impl Iterator<Item = usize> {
+    fn carried<'n>(&'n self, changes: &'n [Chunk]) -> impl Iterator<Item = usize> {
         self.0.iter().filter_map(|line| changes.moved(*line))
     }
 }

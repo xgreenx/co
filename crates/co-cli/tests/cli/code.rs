@@ -373,7 +373,8 @@ fn looks_at_two_texts_of_a_file_count_together() -> Outcome {
     Ok(())
 }
 
-/// Break: look at what `co code` printed alone, and a function that a review holds is printed again.
+/// Breaks: look at what `co code` printed alone, and a function that a review holds is printed again; or refuse, or leave code out,
+/// where the transcript does not read.
 #[test]
 fn code_of_a_review_that_stands_above_is_only_named() -> Outcome {
     let world = World::new()?;
@@ -400,6 +401,9 @@ fn code_of_a_review_that_stands_above_is_only_named() -> Outcome {
         "{stop}"
     );
     assert!(stop.contains("     1  /// Starts.\n"), "{stop}");
+    fs::remove_file(asks.transcript())?;
+    let unknown = asks.told(&["stop"])?;
+    assert!(unknown.contains(STOP), "{unknown}");
     Ok(())
 }
 

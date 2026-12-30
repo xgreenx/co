@@ -41,6 +41,7 @@ use crate::{
 
 pub(crate) mod code;
 
+use code::Moves as _;
 pub use code::{
     CodeAbove,
     CodeLook,
@@ -485,12 +486,10 @@ impl Held {
 
     /// The number that the line `line` of the file at `path` has now; none where it went.
     fn now(&self, path: &str, line: usize) -> Option<usize> {
-        let hunks = self.hunks(path);
-        if self.lost.contains(path) || hunks.iter().any(|hunk| hunk.old.contains(&line)) {
-            return None;
+        match self.lost.contains(path) {
+            true => None,
+            false => self.hunks(path).moved(line),
         }
-        let before = hunks.iter().rev().find(|hunk| hunk.old.end <= line);
-        Some(before.map_or(line, |hunk| line - hunk.old.end + hunk.new.end))
     }
 
     /// The number that the line `line` of the file at `path` had then; none where it came since.
@@ -510,17 +509,10 @@ impl Held {
 
     /// Where `piece` stands now, with what took the place of its lines; none where all of it went.
     fn place(&self, piece: &KnownPiece) -> Option<Range<usize>> {
-        let lines = piece.lines.clone();
-        let stand = lines.filter_map(|line| self.now(&piece.file, line));
-        let hunks = self.hunks(&piece.file).iter();
-        let hunks = hunks.filter(|hunk| {
-            hunk.old.start < piece.lines.end && piece.lines.start < hunk.old.end
-        });
-        let all = stand.chain(hunks.flat_map(|hunk| hunk.new.clone()));
-        let (first, last) = all.fold((usize::MAX, 0), |(first, last), line| {
-            (first.min(line), last.max(line))
-        });
-        (first <= last).then(|| first..last + 1)
+        match self.lost.contains(&piece.file) {
+            true => None,
+            false => self.hunks(&piece.file).place(&piece.lines),
+        }
     }
 
     /// The paths of the read functions and types whose files changed since.
