@@ -82,7 +82,7 @@ pub trait Heard {
     /// Whether a watcher's wake of `member`'s session runs now, which has its messages, or cannot be told.
     fn in_wake(&self, member: &CompanySession) -> bool;
 
-    /// Whether `member` sleeps: it was put to rest and has no work in hand.
+    /// Whether `member` sleeps: it was put to rest, has no open request and owes no answer.
     fn asleep(&self, member: &CompanySession) -> bool;
 
     /// Whether something keeps `member` from its mail now: its sleep, a watcher's wake of its session, or a person's stop

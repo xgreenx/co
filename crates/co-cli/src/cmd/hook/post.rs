@@ -616,7 +616,7 @@ impl PostHook {
                     input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
                 let requests = call.as_ref().map(ToolCall::requests).unwrap_or_default();
-                let asked = PostAsk {
+                let mut asked = PostAsk {
                     conversation: conversation.0.parse().ok(),
                     room,
                     requests,
@@ -636,7 +636,11 @@ impl PostHook {
                             false
                         })
                 });
-                let posted = match is_over {
+                if is_over {
+                    asked.room = HookRoom::none();
+                }
+                // Whoever started a run is known from this call alone.
+                let posted = match is_over && asked.runs.is_empty() {
                     true => Ok(Shown::default()),
                     false => self.post(ctx, &conversation, &home, &asked),
                 };

@@ -1151,9 +1151,9 @@ fn an_ask_to_a_role_passes_over_who_was_put_to_rest() {
     );
 }
 
-/// Breaks: say nothing of the sleep to the sender; or say it of a member at rest that still ends its row.
+/// Breaks: say nothing of the sleep to the sender; or say it of a member at rest that is still awake.
 #[test]
-fn a_sender_hears_that_the_member_sleeps_and_not_that_one_ends_its_row() {
+fn a_sender_hears_that_the_member_sleeps_and_not_that_one_is_awake() {
     let desk = Desk::new();
     let rest = (DEV_A.to_owned(), rest(DEV_A, NOON));
     let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));

@@ -1,4 +1,5 @@
-//! What a member has in hand: what it ends before it sleeps, and by what it stays when a smaller company keeps fewer.
+//! What a member has in hand: what it ends before it sleeps, what waits meanwhile, and by what it stays when a smaller
+//! company keeps fewer.
 
 use std::fmt;
 
@@ -46,11 +47,31 @@ impl InHand {
     /// Whether nothing is left that its member ends before `rest` holds: an ask sent later waits for the rest's end.
     pub fn is_done(&self, rest: &Rest) -> bool {
         let unread = self.unread.filter(|sent| *sent <= rest.at);
-        InHand {
+        let hand = InHand {
             unread,
             ..self.clone()
-        }
-        .is_empty()
+        };
+        !hand.is_ended_first()
+    }
+
+    /// Whether its member ends something of it before a rest that begins now holds: an open request or an answer that it
+    /// owes. Its rows wait until the rest ends.
+    pub fn is_ended_first(&self) -> bool {
+        let but_rows = InHand {
+            rows: Vec::new(),
+            ..self.clone()
+        };
+        !but_rows.is_empty()
+    }
+
+    /// The rows that wait while the member `name` rests, a line each.
+    pub fn waiting_with(&self, name: &str) -> String {
+        let line = |row: &Subtask| {
+            format!(
+                "{row} waits until the rest of {name} ends, unless `co plan` gives it to another\n"
+            )
+        };
+        self.rows.iter().map(line).collect()
     }
 
     /// How near its member is to its work.
