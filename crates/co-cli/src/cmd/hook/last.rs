@@ -10,7 +10,11 @@ use jiff::Timestamp;
 use crate::{
     Company,
     cmd::hook::{
-        call::ToolCall,
+        bare::Bare,
+        call::{
+            ToolCall,
+            ToolInput,
+        },
         lines::{
             Lines,
             LinesError,
@@ -58,14 +62,21 @@ impl Company<'_> {
 }
 
 impl ToolCall {
-    /// Whether its command line calls something the turn's last act. Calls that run beside each other share the
-    /// conversation's note.
+    /// Whether its command line calls something the turn's last act, also behind a text that it hands another command. Calls that
+    /// run beside each other share the conversation's note.
     pub(crate) fn is_last(&self) -> bool {
-        self.tool_input.typed().any(|word| word == OPTION)
+        self.types(&[OPTION])
     }
 
     /// Whether its command line can leave that note: one that calls itself the last act, or a take.
     pub(crate) fn may_be_last(&self) -> bool {
-        self.is_last() || self.tool_input.typed().any(|word| word == TAKE)
+        self.types(&[OPTION, TAKE])
+    }
+
+    /// Whether its command line has one of `words` outside of quotes and of the texts that it hands a command.
+    fn types(&self, words: &[&str]) -> bool {
+        let line = self.tool_input.command.as_deref().unwrap_or_default();
+        let typed = Bare::of(line);
+        ToolInput::split(&typed).any(|word| words.contains(&word))
     }
 }
