@@ -173,6 +173,7 @@ impl Command for JoinArgs {
         }
         let into = open.swap_remove(at);
         let mut co = place.acting(place.store(&checked)?)?;
+        co.works_on(&url)?;
         let Some((author, _)) = co.author_of(&url)? else {
             return Err(Refusal::new(format!(
                 "{url} takes nothing in: no open task of a member that goes on with it links it"

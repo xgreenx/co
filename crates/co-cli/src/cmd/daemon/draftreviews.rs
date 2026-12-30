@@ -34,6 +34,7 @@ use co_watch::{
     duty::{
         Duty,
         Tell,
+        To,
     },
 };
 use jiff::Timestamp;
@@ -116,7 +117,8 @@ impl Duty for DraftReviews {
                     Some(true) => continue,
                     None if !heard => continue,
                     Some(false) if !heard => {
-                        tells.push(Tell::act(&session, form.is_ready(&path), Wake::Now));
+                        let to = To::piece(&session, [form.request.clone()]);
+                        tells.push(Tell::act(to, form.is_ready(&path), Wake::Now));
                     }
                     None | Some(false) => {}
                 }

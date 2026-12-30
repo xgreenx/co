@@ -103,6 +103,10 @@ impl Chats for AtRest {
         Ok(own.map(|(_, conversation, _)| (*conversation).to_owned()))
     }
 
+    fn is_live(&self, _: &str) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+
     fn runs(&self, _: &str) -> Result<bool, Refusal> {
         Ok(false)
     }

@@ -27,7 +27,10 @@ use co_core::{
 use co_messages::{
     members::KeptStaff,
     messages::{
-        record::Wake,
+        record::{
+            Matter,
+            Wake,
+        },
         room::{
             Part,
             Room,
@@ -43,7 +46,9 @@ use co_run::{
     Runs,
     Seen,
     State,
+    What,
 };
+use co_store::order::Subtask;
 use co_sys::Load;
 use jiff::{
     SignedDuration,
@@ -59,6 +64,7 @@ use crate::{
         Duty,
         STORE_REST,
         Tell,
+        To,
     },
     listed::FirstFew,
 };
@@ -148,6 +154,14 @@ impl RunEnds {
         (&what.owner, &what.clone, what.commit.as_ref())
     }
 
+    /// The row that `what` is for; none where its asker named none.
+    fn row(what: &What) -> Option<Subtask> {
+        Some(Subtask {
+            task: what.task.clone()?,
+            row: what.row.clone()?,
+        })
+    }
+
     /// What the owner of a hold reads once its turn came.
     fn began(entry: &Entry, started: At) -> String {
         let end = entry
@@ -205,7 +219,7 @@ impl RunEnds {
         unread: &BTreeSet<u64>,
         told: &mut RunEndsTold,
         now: Timestamp,
-    ) -> Vec<(&'s String, String)> {
+    ) -> Vec<(&'s What, String)> {
         told.usual.retain(|id, _| {
             unread.contains(id) || open.iter().any(|seen| seen.entry.id == *id)
         });
@@ -237,7 +251,7 @@ impl RunEnds {
                     load.unwrap_or_default(),
                     self.runs.log(*id).display()
                 );
-                slow.push((&what.owner, text));
+                slow.push((what, text));
             }
         }
         slow
@@ -427,21 +441,15 @@ impl Duty for RunEnds {
         let mut tells: Vec<Tell> = self.staff.read(|_, roster| {
             let began = begun.iter().filter(|(id, _)| !told.begun.contains(id)).map(
                 |(_, (entry, started))| {
-                    (
-                        &entry.what.owner,
-                        RunEnds::began(entry, *started),
-                        Wake::Now,
-                    )
+                    (&entry.what, RunEnds::began(entry, *started), Wake::Now)
                 },
             );
             let hangs = long.iter().filter(|(id, _)| !told.long.contains(id));
             let hangs = hangs.map(|(_, (entry, minutes))| {
                 let text = RunEnds::hangs(entry, *minutes, behind);
-                (&entry.what.owner, text, Wake::Now)
+                (&entry.what, text, Wake::Now)
             });
-            let slow = slow
-                .into_iter()
-                .map(|(owner, text)| (owner, text, Wake::Now));
+            let slow = slow.into_iter().map(|(what, text)| (what, text, Wake::Now));
             let over = ended.iter().chain(&pushes).copied();
             let over = over.filter_map(|seen| {
                 let owner = &seen.entry.what.owner;
@@ -450,21 +458,23 @@ impl Duty for RunEnds {
                     true => Wake::Ride,
                     false => Wake::Now,
                 };
-                Some((owner, self.told(seen)?, wake))
+                Some((&seen.entry.what, self.told(seen)?, wake))
             });
-            let mut texts: BTreeMap<String, (Vec<String>, Wake)> = BTreeMap::new();
+            // What is of one piece is one message, which waits there.
+            let mut texts: BTreeMap<(String, Option<Subtask>), (Vec<String>, Wake)> =
+                BTreeMap::new();
             let addressed = began.chain(hangs).chain(slow).chain(over).filter_map(
-                |(owner, text, wake)| {
+                |(what, text, wake)| {
+                    let owner = &what.owner;
                     let address = match roster.member(owner) {
                         Some(_) => owner.clone(),
                         None => session(owner)?,
                     };
-                    Some((address, text, wake))
+                    Some(((address, RunEnds::row(what)), text, wake))
                 },
             );
-            for (address, text, wake) in addressed {
-                let (told, wakes) =
-                    texts.entry(address).or_insert((Vec::new(), Wake::Ride));
+            for (to, text, wake) in addressed {
+                let (told, wakes) = texts.entry(to).or_insert((Vec::new(), Wake::Ride));
                 told.push(text);
                 if wake == Wake::Now {
                     *wakes = Wake::Now;
@@ -472,8 +482,9 @@ impl Duty for RunEnds {
             }
             let tells = texts.into_iter();
             tells
-                .map(|(owner, (texts, wake))| {
-                    Tell::notice(owner, texts.join("\n\n"), wake)
+                .map(|((owner, row), (texts, wake))| Tell {
+                    of: row.clone().map(Matter::Row),
+                    ..Tell::notice(To::piece(owner, row), texts.join("\n\n"), wake)
                 })
                 .collect()
         })?;

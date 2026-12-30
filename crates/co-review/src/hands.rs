@@ -44,6 +44,7 @@ use co_messages::answer::Asking;
 use co_store::{
     Row,
     action::{
+        Act,
         Action,
         Endings,
     },
@@ -55,6 +56,7 @@ use co_store::{
     roster::{
         self,
         Directory,
+        Roster,
         Session,
         TellsConversation,
     },
@@ -183,6 +185,18 @@ pub enum NotHanded {
     /// A word that a row does not work which is not whole, or is about a row that can't fail.
     #[error("{0}")]
     Fails(String),
+    /// A line that names a conversation which the chat of its member does not run.
+    #[error(
+        "a line of {path} names conversation {conversation} as {member}'s, whose chat does not run it"
+    )]
+    Conversation {
+        /// The file.
+        path: String,
+        /// The conversation.
+        conversation: String,
+        /// Who hands it in.
+        member: String,
+    },
     /// A line of what a chat was given, or of which conversation it runs, dated after now.
     #[error("a line of {path} is dated {at}, which is still to come")]
     Ahead {
@@ -631,6 +645,26 @@ impl Giver<'_> {
         Err(self.theirs(&task, action.to_string()))
     }
 
+    /// Refused where `holds` tells of another conversation than the one that hands it in, or of the work on a row that another
+    /// member took last, or nobody did: whoever goes on with the row gets the conversation that knows it.
+    fn may_know(&self, path: &str, holds: &roster::Holds) -> Result<(), NotHanded> {
+        let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
+        let staff = self.store.roster().map_err(|error| unread(&error))?;
+        self.runs_conversation(path, &holds.conversation, &staff)?;
+        for action in &holds.actions {
+            let Act::Work(row) = &action.act else {
+                continue;
+            };
+            let task = self.store.shared(row.task.as_str());
+            let task = task.map_err(|error| unread(&error))?;
+            let own = task.member_id(self.asking.member.as_str());
+            if task.last_taker(&row.row) != Some(own) {
+                return Err(self.theirs(&task, format!("row {}", row.row)));
+            }
+        }
+        Ok(())
+    }
+
     /// Refused where a line of the staff log is dated after now: its newest line says who has an action, so one dated ahead
     /// would keep that from everybody.
     fn not_ahead(&self, path: &str, at: At) -> Result<(), NotHanded> {
@@ -897,9 +931,18 @@ impl Giver<'_> {
                             return Err(self.poses(role));
                         }
                         self.not_ahead(path, holds.at)?;
+                        self.may_know(path, &holds)?;
                     }
                     // It gives all that the conversation knows to the chat, since that date.
-                    roster::Change::Began(began) => self.not_ahead(path, began.at)?,
+                    roster::Change::Began(began) => {
+                        self.not_ahead(path, began.at)?;
+                        // A `/clear` changes only the record of the process, which counts by the word of this line.
+                        let staff = self.store.roster();
+                        let staff =
+                            staff.map_err(|error| NotHanded::unread(path, error))?;
+                        let after = staff.after(&began);
+                        self.runs_conversation(path, &began.conversation, &after)?;
+                    }
                     _ => {}
                 }
             }
@@ -924,6 +967,24 @@ impl Giver<'_> {
         }
         let kind = said.kind.unwrap_or_default();
         self.holds(Hands::of_log(folder, &kind), path, &kind)
+    }
+
+    /// Refused where the processes of the member that hands it in do not run `conversation`, by `roster`: the mail and the
+    /// actions of whoever runs it would go with it.
+    fn runs_conversation(
+        &self,
+        path: &str,
+        conversation: &str,
+        roster: &Roster,
+    ) -> Result<(), NotHanded> {
+        match self.conversation.conversation(roster) {
+            Some(own) if own == conversation => Ok(()),
+            _ => Err(NotHanded::Conversation {
+                path: path.to_owned(),
+                conversation: conversation.to_owned(),
+                member: self.name(),
+            }),
+        }
     }
 
     fn poses(&self, role: &str) -> NotHanded {

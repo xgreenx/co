@@ -15,7 +15,6 @@ use crate::{
     At,
     Presence,
     RoleNames,
-    StoreJson,
     daemon::Route,
 };
 
@@ -129,10 +128,5 @@ impl StaffList {
                 )
             })
             .collect()
-    }
-
-    /// The list as `co staff list --json` prints it.
-    pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        StoreJson { ascii: false }.write(self)
     }
 }

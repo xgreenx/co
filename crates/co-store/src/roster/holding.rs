@@ -184,6 +184,22 @@ impl Roster {
         holding.collect()
     }
 
+    /// Whether the last that `conversation` was given in the chat of `session` holds `action`, which no other one was given since.
+    pub fn was_given_last(
+        &self,
+        action: &Action,
+        (session, conversation): (&str, &str),
+    ) -> bool {
+        let known = self.holdings.known.get(conversation);
+        let known = known.filter(|one| one.holds.session == session);
+        known.is_some_and(|known| {
+            let since = known.since.get(action);
+            let mut all = self.holdings.known.values();
+            since.is_some_and(|since| known.last() == Some(*since))
+                && all.all(|one| one.since.get(action) <= since)
+        })
+    }
+
     /// Every action that a conversation was given. Some may be over: their tasks tell.
     pub fn given(&self) -> BTreeSet<&Action> {
         let chats = self.holdings.known.values();
@@ -204,6 +220,19 @@ impl Roster {
         let known = self.holdings.contents.get(first);
         let known = known.map(Vec::as_slice).unwrap_or_default();
         (known, self.holdings.begun.contains(first))
+    }
+
+    /// The actions of the conversation that the chat of each member runs, by the member's session: the one that it was given
+    /// last first, and those of one take in its order.
+    pub fn in_chats(&self) -> impl Iterator<Item = (&str, Vec<&Action>)> {
+        self.members().iter().filter_map(|member| {
+            let session = member.session.as_str();
+            let known = self.holdings.known.get(self.runs(session)?)?;
+            let known = Some(known).filter(|one| one.holds.session == session)?;
+            let mut actions: Vec<&Action> = known.holds.actions.iter().collect();
+            actions.sort_by_key(|action| Reverse(known.since.get(*action)));
+            Some((session, actions))
+        })
     }
 
     /// What `conversation` knows in the chat of `session`.

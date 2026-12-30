@@ -35,7 +35,7 @@ use crate::{
     task::{
         LoadError,
         Task,
-        Tasks as _,
+        Tasks,
     },
 };
 
@@ -247,6 +247,24 @@ impl Action {
             Act::Ask(_) | Act::Other { .. } => return Ok(None),
         };
         store.shared(&id).map(Some)
+    }
+
+    /// Whether it is the work on a row that another member than that of `session` took last: what they know of it counts, and
+    /// no longer what this one knew.
+    pub fn is_anothers(
+        &self,
+        tasks: &impl Tasks,
+        session: &str,
+    ) -> Result<bool, LoadError> {
+        let Act::Work(row) = &self.act else {
+            return Ok(false);
+        };
+        let task = match tasks.shared(row.task.as_str()) {
+            Err(LoadError::NoTask { .. }) => return Ok(false),
+            task => task?,
+        };
+        let taker = task.last_taker(&row.row);
+        Ok(taker.is_some_and(|taker| taker != task.member_id(session)))
     }
 }
 

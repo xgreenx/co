@@ -439,7 +439,6 @@ fn a_task_knows_who_wrote_a_part_of_its_change_by_a_row_of_another() -> Outcome 
             row: row.to_owned(),
             repos: vec![REPO.to_owned()],
             word: None,
-            goes_on: false,
             leaves: None,
             said: TakeSaid::default(),
         };

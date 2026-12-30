@@ -80,7 +80,7 @@ const ARCHITECT: &str = "local_architect";
 
 /// What the members do, as a test sets it.
 #[derive(Clone, Default)]
-struct Rows(Arc<Mutex<Vec<StaffRow>>>);
+pub(crate) struct Rows(pub(crate) Arc<Mutex<Vec<StaffRow>>>);
 
 impl Attendance for Rows {
     fn rows(&self) -> Result<Vec<StaffRow>, Refusal> {

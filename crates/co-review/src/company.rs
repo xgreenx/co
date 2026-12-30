@@ -1432,7 +1432,6 @@ impl Company<'_> {
                     .map(Repo::to_string)
                     .collect(),
                 word: None,
-                goes_on: begins == Begins::Beside,
                 leaves: left.take(),
                 said: TakeSaid {
                     alone: said.alone.take(),

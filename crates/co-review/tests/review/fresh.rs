@@ -26,6 +26,7 @@ use co_core::{
     Taken,
     TaskId,
     Verdict,
+    VerdictAct,
 };
 use co_fixtures::tasks::{
     commit_id,
@@ -114,7 +115,13 @@ fn desk(served: ForWhom) -> Outcome<Desk> {
 
 impl Desk {
     /// The session of `key` runs `conversation` since `at`.
-    fn begins(&self, key: &str, conversation: &str, at: &str, empty: bool) -> Outcome {
+    pub(crate) fn begins(
+        &self,
+        key: &str,
+        conversation: &str,
+        at: &str,
+        empty: bool,
+    ) -> Outcome {
         self.staff(Change::Began(Began {
             at: at.parse()?,
             session: format!("local_{key}"),
@@ -271,7 +278,6 @@ fn takes(row: &str) -> Taken {
         row: row.to_owned(),
         repos: Vec::new(),
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     }
@@ -1188,6 +1194,90 @@ fn a_next_row_taken_twice_still_begins_anew() -> Outcome {
     assert!(again()?, "in the old conversation");
     desk.begins("dev-row", "c-2", LATER, true)?;
     assert!(!again()?, "in the empty one");
+    desk.begins("dev-row", "c-1", "2026-12-17T12:30:00+00:00", false)?;
+    assert!(!again()?, "in the old one, once it goes on");
+    Ok(())
+}
+
+/// Break: go by the name of the conversation alone, which an exchange keeps, and the chat never reads what its row is.
+#[test]
+fn a_row_taken_again_under_the_name_of_the_old_conversation_is_read() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let free = "free (developer)";
+    desk.plan(&[("A", free, "any", "open"), ("F", free, "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    desk.write_as("dev-row", takes("A"))?;
+    desk.write_as("dev-row", moves_on("F", "c-1"))?;
+    desk.plan(&[("F", "dev-row (took; was free (developer))", "any", "open")])?;
+    let again = || -> Outcome<bool> {
+        let took = desk.co("dev-row").has_taken(desk.id(), "F")?;
+        Ok(took.ok_or("it is taken")?.anew)
+    };
+    assert!(again()?, "in the old one");
+    desk.begins("dev-row", "c-1", LATER, true)?;
+    assert!(!again()?, "in the one that was laid under its name");
+    Ok(())
+}
+
+/// Break: go by the first row of the next piece alone, and the others begin over the memory of the old conversation.
+#[test]
+fn each_row_of_the_next_piece_begins_anew() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let taken = "dev-row (took; was free (developer))";
+    desk.plan(&[
+        ("A", taken, "any", "open"),
+        ("F", taken, "any", "open"),
+        ("G", taken, "any", "open"),
+    ])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    desk.write_as("dev-row", takes("A"))?;
+    desk.write_as("dev-row", moves_on("F", "c-1"))?;
+    let said = TakeSaid {
+        joins: Some("F".to_owned()),
+        ..TakeSaid::default()
+    };
+    desk.write_as("dev-row", Taken { said, ..takes("G") })?;
+    for (row, anew) in [("F", true), ("G", true), ("A", false)] {
+        let took = desk.co("dev-row").has_taken(desk.id(), row)?;
+        assert_eq!(took.ok_or("it is taken")?.anew, anew, "{row}");
+    }
+    Ok(())
+}
+
+/// The author of a change reviews it from a conversation begun for that, and takes the next row there. Break: count each verdict
+/// of an author as work on the row.
+#[test]
+fn an_authors_review_from_its_own_conversation_is_no_work_on_the_row() -> Outcome {
+    let url = "https://github.com/acme/shop/pull/12";
+    for (act, anew) in [(VerdictAct::Review, false), (VerdictAct::Work, true)] {
+        let desk = desk(ForWhom::Every(Every::All))?;
+        desk.plan(&[
+            ("A", "dev-row (took; was free (developer))", "any", "open"),
+            ("C", "free (developer)", "any", "open"),
+        ])?;
+        desk.write_as("dev-row", takes("A"))?;
+        desk.write_as("dev-row", linked(url))?;
+        let row = PrRow {
+            url: pull(url).into(),
+            row: "A".to_owned(),
+            beside: Vec::new(),
+        };
+        desk.write_as("dev-row", row)?;
+        desk.begins("dev-row", "c-1", HEARD, true)?;
+        let desk = desk.later();
+        desk.gives_actions("dev-row", vec!["developer/review/acme/shop#12".parse()?])?;
+        let verdict = Verdict {
+            subject: subject(url).into(),
+            sha: Some(commit_id(&"a".repeat(40))),
+            act: Some(act),
+            ..verdict_of("developer", Decision::Approve)
+        };
+        desk.write_as("dev-row", verdict)?;
+        desk.stand(&["A"], &Next::Approve(Vec::new()))?;
+        assert_eq!(desk.begins_anew("C")?, anew, "{act:?}");
+    }
     Ok(())
 }
 

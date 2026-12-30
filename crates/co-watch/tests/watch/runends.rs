@@ -1167,3 +1167,25 @@ fn a_run_that_does_not_compile_tells_its_errors_unless_it_may_read_what_is_priva
         assert_eq!(told(private, output), "box does not compile");
     }
 }
+
+/// Breaks: join the ends of two pieces into one message, which can lie at one of them alone; or tell a run of a row to its
+/// owner, whose chat works on something else.
+#[test]
+fn the_end_of_a_run_lies_at_the_row_that_it_was_for() {
+    let case = Case::new();
+    let row = "developer/work/T-0001/Menu";
+    case.desk.works(&[(row, "local_ada")], &[]);
+    let of_the_row = What {
+        task: Some("T-0001".parse().expect("a task")),
+        row: Some("Menu".to_owned()),
+        ..Case::of_commit(ADA, HEAD)
+    };
+    let menu = case.runs.add(of_the_row, now()).expect("a place");
+    let other = case.add_of(ADA, OLD);
+    case.told();
+    case.end(menu, End::Failed(Some(101)));
+    case.end(other, End::Failed(Some(101)));
+    let told = case.told().into_iter();
+    let to: Vec<String> = told.map(|(to, _)| to).collect();
+    assert_eq!(to, ["local_ada", row]);
+}

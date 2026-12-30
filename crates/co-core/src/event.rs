@@ -362,9 +362,6 @@ pub struct Taken {
     /// The owner's word that put the member there; none for a take of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<WordId>,
-    /// Whether it begins in the conversation that its member goes on in, beside what that knows.
-    #[serde(default, skip_serializing_if = "Not::not")]
-    pub goes_on: bool,
     /// The conversation that its member leaves for it, by its name; none where it begins in the one that it was taken in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaves: Option<String>,

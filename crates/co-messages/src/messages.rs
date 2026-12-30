@@ -431,6 +431,15 @@ impl Sent {
         address.parse().ok()
     }
 
+    /// The draft, lying at `action` for whoever works on that.
+    pub fn at_piece(self, action: &Action) -> Sent {
+        Sent {
+            to: vec![action.to_string()],
+            address: action.to_string(),
+            ..self
+        }
+    }
+
     /// Whether `to` is an action, which its recipients are then.
     pub(crate) fn waits_at(to: &[String]) -> bool {
         to.iter().any(|to| Action::is_named(to))

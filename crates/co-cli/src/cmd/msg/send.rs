@@ -146,7 +146,8 @@ impl BodyFile {
 /// `co msg send`.
 #[derive(Debug, Args)]
 pub struct Send {
-    /// The piece of work it is about: a row as `T-0001/Menu`, or the review of a request in a role as `<link>#developer`.
+    /// The piece of work it is about: a row as `T-0001/Menu`, the review of a request in a role as `<link>#developer`, or a
+    /// draft of a design as `architect/draft/T-0001/Menu/1`.
     /// Whoever works on it reads it, now or when somebody takes it on. Else a member's name or local_… id, a role, or
     /// manager.
     pub to: String,

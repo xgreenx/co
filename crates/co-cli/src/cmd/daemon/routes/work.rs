@@ -65,6 +65,7 @@ use crate::cmd::{
         copies::CopyUse,
         free::{
             AlsoChanges,
+            EachChat,
             EachDoing,
             Free,
         },
@@ -93,6 +94,14 @@ impl Common<'_> {
             standings: Arc::clone(&self.standings),
             settled: SettledStates(home.state_dir(id).join("merged")),
             movers: Arc::new(self.merge_looks.clone()),
+        }
+    }
+
+    /// Tells what each chat holds.
+    pub(crate) fn chats(&self) -> EachChat {
+        let staff = Arc::clone(&self.staff) as _;
+        EachChat {
+            looks: self.daemon.looks(&self.room, &self.github, staff),
         }
     }
 
@@ -273,6 +282,7 @@ impl Common<'_> {
                 identify.clone(),
             )),
             Arc::new(doing),
+            Arc::new(self.chats()),
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),

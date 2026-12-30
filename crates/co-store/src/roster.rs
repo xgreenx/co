@@ -644,6 +644,13 @@ impl Roster {
         records.conversation(chain, began)
     }
 
+    /// The roster once `began` is written.
+    pub fn after(&self, began: &Began) -> Roster {
+        let mut after = self.clone();
+        after.apply(Change::Began(began.clone()));
+        after
+    }
+
     fn apply(&mut self, change: Change) {
         match change {
             Change::Hired {
@@ -1014,6 +1021,14 @@ impl Roster {
             gone: gone.cloned().collect(),
             resting: resting.map(|member| member.session.clone()).collect(),
         }
+    }
+
+    /// The standing managers neither among `gone` nor at rest, by session.
+    pub fn managers_at_work(&self, gone: &Absent) -> impl Iterator<Item = &str> {
+        let managers = self.members.iter().filter(|member| member.role == MANAGER);
+        managers
+            .map(|member| member.session.as_str())
+            .filter(|session| !gone.runs_nothing(session))
     }
 
     /// Whether `session` runs in Claude Code: every session but a standing member's in another harness.

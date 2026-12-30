@@ -236,12 +236,13 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
     desk.co("dev-one").take(desk.id(), "A")?;
     let row: Action = format!("developer/work/{}/A", desk.id()).parse()?;
     desk.co("dev-one").given_to("c-1", [row.clone()])?;
-    desk.co("dev-two").given_to("c-2", [row.clone()])?;
+    desk.co("dev-two").given_to("c-2", [row])?;
     let refused = desk
         .co("dev-two")
         .sum_up(desk.id(), "A", "Nothing is left.");
     refused.expect_err("another took it");
-    let case = Case::of(desk)?;
+    let mut case = Case::of(desk)?;
+    case.runs = Some("c-2");
     let summed = Summed {
         row: "A".to_owned(),
         text: "Half of it.".to_owned(),
@@ -263,15 +264,14 @@ fn who_did_not_take_a_row_says_nothing_of_it() -> Outcome {
             at: at.into(),
             session: "local_dev-two".to_owned(),
             conversation: "c-2".to_owned(),
-            actions: vec![row.clone()],
+            actions: vec![Action::review("developer", pull(URL).into())],
             begun: false,
             given: Vec::new(),
         });
-        // It gives what the conversation of another knows to the writer's chat.
         let began = Change::Began(Began {
             at: at.into(),
             session: "local_dev-two".to_owned(),
-            conversation: "c-1".to_owned(),
+            conversation: "c-2".to_owned(),
             empty: false,
         });
         for line in [holds, began] {
@@ -321,7 +321,8 @@ fn nobody_speaks_into_the_review_of_another() -> Outcome {
     desk.hire("dev-two", "developer", "claude")?;
     desk.write_as("developer", linked())?;
     let of = |role: &str| Action::review(role, pull(URL).into());
-    let case = Case::of(desk)?;
+    let mut case = Case::of(desk)?;
+    case.runs = Some("c-1");
     for (role, may) in [("developer", true), ("security-auditor", false)] {
         let holds = Change::Holds(Holds {
             at: AT.parse()?,
@@ -383,7 +384,6 @@ fn who_wrote_a_part_by_another_task_says_nothing_of_the_review() -> Outcome {
         row: "Roof".to_owned(),
         repos: vec![REPO.to_owned()],
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     };

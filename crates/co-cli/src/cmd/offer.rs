@@ -59,7 +59,10 @@ use co_store::{
 };
 use co_watch::{
     calls::KnowsSizes as _,
-    duty::Tell,
+    duty::{
+        Tell,
+        To,
+    },
     lastmerge::RowEnds,
     resolved::{
         Offer,
@@ -286,9 +289,13 @@ impl RowEnds for LiveOffers {
     ) -> Result<Vec<Tell>, Refusal> {
         let set = self.looks.settings();
         let words = self.looks.company(&set).end_merged(task, row, requests)?;
-        let tells = words
-            .into_iter()
-            .map(|word| Tell::notice(word.member, word.text, Wake::Ride));
+        let tells = words.into_iter().map(|word| {
+            let ended = Subtask {
+                task: task.clone(),
+                row: row.to_owned(),
+            };
+            Tell::notice(To::piece(word.member, [ended]), word.text, Wake::Ride)
+        });
         Ok(tells.collect())
     }
 }

@@ -587,7 +587,6 @@ fn who_wrote_a_part_by_another_task_is_no_reviewer_of_the_other_side() -> Outcom
             row: "Roof".to_owned(),
             repos: vec![REPO.to_owned()],
             word: None,
-            goes_on: false,
             leaves: None,
             said: TakeSaid::default(),
         };
@@ -711,6 +710,41 @@ fn one_reviewer_compares_it_for_the_merge() -> Outcome {
     case.before("team-lead")?;
     assert_eq!(case.verdict("team-lead", BESIDE)?, Ok(String::new()));
     assert_eq!(case.unfitting()?, []);
+    Ok(())
+}
+
+/// Break: know by the session alone what was put to a reviewer, and the review apart of one who wrote a part goes through on
+/// the shorter list that their work left.
+#[test]
+fn a_side_compared_from_the_work_is_open_in_the_review_apart() -> Outcome {
+    let case = Case::of_bond()?;
+    let plan = format!(
+        "| task | owner | files | shares | state |\n|---|---|---|---|---|\n\
+         | Stream: it runs [no build] | dry-developer | {REPO} | | open |\n\
+         | Marks: they show [no build] | dry-developer | {SECOND_REPO} | Stream: the marks | open |\n\
+         | Lines: they show [no build] | dry-developer | {SECOND_REPO} | Stream: the lines | open |\n"
+    );
+    std::fs::write(case.desk.path("plan.md"), plan)?;
+    let pr = pull(URL);
+    case.desk.writes_a_part("peer", &pr)?;
+    let rows = PrRow {
+        url: pr.clone().into(),
+        row: "Stream".to_owned(),
+        beside: vec!["Part".to_owned()],
+    };
+    case.desk.write_as("local_developer", rows)?;
+    case.before("peer")?;
+    let work = case.verdict("peer", BESIDE)?;
+    assert!(work.is_err(), "the second side is open: {work:?}");
+    case.before("peer")?;
+
+    case.desk.begins_review("peer", "developer", &pr)?;
+    let open = case.verdict("peer", BESIDE)?.err().ok_or("went through")?;
+    for shares in ["/Marks shares", "/Lines shares"] {
+        assert!(open.contains(shares), "{shares}: {open}");
+    }
+    let both = r#", "bonds": [{"bond": [1, 2], "compared": "the fields of both"}]"#;
+    assert_eq!(case.verdict("peer", both)?, Ok(String::new()));
     Ok(())
 }
 

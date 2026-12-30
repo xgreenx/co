@@ -36,6 +36,10 @@ use crate::{
     },
     messages::{
         left_open::Owed,
+        mailroom::{
+            Mailroom,
+            Runners,
+        },
         room::{
             Part,
             Room,
@@ -69,9 +73,30 @@ pub struct Runs {
 }
 
 impl Runs {
+    /// Opens `mailroom` into the room, which already knows then who runs what as far as that can be read: no answer comes
+    /// before.
+    pub fn open(&self, mut mailroom: Mailroom) {
+        // No turn is taken: who has it may wait for the mailroom to open.
+        match self.read() {
+            Ok((runners, staff)) => drop(mailroom.run(runners, staff)),
+            Err(error) => {
+                tracing::warn!(%error, "co daemon: the mailroom opens before it is known who runs which action")
+            }
+        }
+        self.room.open(mailroom);
+    }
+
     /// Reads it once and tells the mailroom; whether all of it is known, the seats too.
     pub fn tell(&self) -> Result<bool, Refusal> {
         let _turn = self.turn.lock().whole();
+        let (runners, staff) = self.read()?;
+        let whole = staff.is_some();
+        self.room.run(runners, staff);
+        Ok(whole)
+    }
+
+    /// Who runs what, with how far the staff log was read for it; without that while the seats are not known yet.
+    fn read(&self) -> Result<(Runners, Option<LogEnd>), Refusal> {
         let file = self.staff.root().join("staff").join("events.jsonl");
         // Looked at before it is read: a line written meanwhile counts as unread.
         let end = fs::metadata(&file)
@@ -79,11 +104,8 @@ impl Runs {
             .map_err(|error| Refusal::new(format!("{}: {error}", file.display())))?
             .map_or(0, |log| log.len());
         let seats = self.seats.sits();
-        let whole = seats.is_some();
         let runners = self.staff.runs(seats.as_deref())?;
-        self.room
-            .run(runners, whole.then_some(LogEnd { file, end }));
-        Ok(whole)
+        Ok((runners, seats.map(|_| LogEnd { file, end })))
     }
 
     /// Tells it now and at each change from then on.

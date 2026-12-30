@@ -9,6 +9,7 @@ use std::{
     io::{
         BufRead as _,
         BufReader,
+        Read as _,
     },
     path::PathBuf,
     process::{
@@ -1294,11 +1295,18 @@ fn an_end_that_nobody_could_read_is_told_by_a_message() {
 fn a_push_names_no_check_that_another_one_s_job_does() {
     let pushes = Pushes::new();
     let goes_on = pushes.halts("clippy");
+    // The last check halts too: one that ends at once is over before the push looks, and is not named.
+    pushes.checks(&format!(
+        "case \"$*\" in *clippy*|*--workspace*) echo up > '{}'; read code < '{}'; exit $code;; esac",
+        pushes.case.path("asked").display(),
+        goes_on.display()
+    ));
     let call = pushes
         .call(&["push", "origin", "lights"])
         .stderr(Stdio::piped())
         .spawn();
-    let call = call.expect("co runs");
+    let mut call = call.expect("co runs");
+    let mut lines = BufReader::new(call.stderr.take().expect("its words"));
     pushes.halted();
     let runs = pushes.runs();
     let carried = What {
@@ -1308,10 +1316,16 @@ fn a_push_names_no_check_that_another_one_s_job_does() {
     let carried = runs
         .add(carried, SystemClock.now().into())
         .expect("a place");
+    fs::write(&goes_on, "0\n").expect("it passes");
+    pushes.halted();
+    let mut said = String::new();
+    while !said.contains("`cargo test --workspace`") {
+        let read = lines.read_line(&mut said).expect("text");
+        assert_ne!(read, 0, "it names each check: {said}");
+    }
     fs::write(goes_on, "0\n").expect("it passes");
-    let ran = call.wait_with_output().expect("it ends");
-    let said = String::from_utf8(ran.stderr).expect("text");
-    assert!(said.contains("`cargo test --workspace`"), "{said}");
+    lines.read_to_string(&mut said).expect("text");
+    assert!(call.wait().expect("it ends").success(), "{said}");
     let named = format!("waits for run {},", carried.id());
     assert!(!said.contains(&named), "{said}");
 }

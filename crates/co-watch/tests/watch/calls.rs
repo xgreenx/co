@@ -115,7 +115,10 @@ use co_messages::{
         Outgoing,
         SentTo,
     },
-    members::KeptStaff,
+    members::{
+        KeptStaff,
+        Sits,
+    },
     messages::{
         mailroom::Mailroom,
         record::{
@@ -583,7 +586,11 @@ impl Seats {
     }
 
     /// The same, with how much of the change the member reads.
-    fn taken(&self, member: &str, url: Option<&str>) -> Result<TakenSeat, String> {
+    pub(crate) fn taken(
+        &self,
+        member: &str,
+        url: Option<&str>,
+    ) -> Result<TakenSeat, String> {
         self.taken_from(member, "c-1", url)
     }
 
@@ -2392,7 +2399,6 @@ fn who_joined_a_row_of_another_task_holds_no_review_seat_of_the_request() {
         row: "Roof".to_owned(),
         repos: Vec::new(),
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     };
@@ -3059,4 +3065,43 @@ fn a_paused_account_holds_up_the_calls_of_its_own_requests_alone() {
         calls.iter().any(|(_, text)| text.contains(elsewhere)),
         "{calls:?}"
     );
+}
+
+/// Breaks: know who reads by whose chat runs the review, and a reader that answers a question of another piece loses the
+/// seat; or leave the ask with the reader, in whatever it works on next.
+#[test]
+fn who_took_a_review_keeps_the_seat_while_its_chat_works_on_something_else() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.called();
+    let review = "developer/review/ada/company#9";
+    seats.desk.works(&[], &[]);
+    let taken = seats.taken(FIRST, Some(URL)).expect("the seat");
+    assert_eq!(
+        taken.action.map(|action| action.to_string()).as_deref(),
+        Some(review)
+    );
+    seats.desk.works(&[(review, FIRST)], &[]);
+    assert_eq!(seats.open(FIRST), 0, "it lies at the review");
+    assert_eq!(seats.called(), Vec::<String>::new());
+    assert!(seats.take(SECOND, Some(URL)).is_err());
+    seats.desk.works(&[(review, FIRST)], &[(review, FIRST)]);
+    assert_eq!(seats.open(FIRST), 1);
+}
+
+/// Break: leave the ask of a lead who took a review at the review, which no lead runs, and its verdict settles nothing.
+#[test]
+fn whoever_takes_a_review_has_its_ask_a_lead_too() {
+    for (member, role) in [(FIRST, "developer"), (LEAD, "team-lead")] {
+        let mut seats = Seats::of(READY);
+        seats.called();
+        seats.desk.works(&[], &[]);
+        let taken = seats.taken(member, Some(URL)).expect("the seat");
+        let action = taken.action.expect("an action");
+        assert_eq!(action.role.as_str(), role);
+        let session = Some(member.to_owned());
+        let runners = seats.desk.staff.runs(Some(&[Sits { action, session }]));
+        seats.desk.knows(runners.expect("who runs what"));
+        assert_eq!(seats.open(member), 1, "{role}");
+    }
 }

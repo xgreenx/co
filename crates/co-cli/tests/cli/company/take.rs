@@ -4,6 +4,10 @@ use co_core::RowsDesigned;
 use co_store::{
     LastMover,
     Mover,
+    roster::{
+        Began,
+        Holds,
+    },
 };
 use co_watch::alsochanged::Changing;
 
@@ -244,7 +248,8 @@ fn a_stopped_member_takes_no_row() {
     assert_eq!(case.file("plan.md"), PLAN);
 }
 
-/// Breaks: tell nobody, and the member that the row named goes on to begin it; leave the row as it is
+/// Breaks: tell nobody, and the member that the row named goes on to begin it; tell it again at the second take of a row that
+/// begins in an empty conversation; leave the row as it is
 /// without a moment in the settings, and nobody but that member ever takes it.
 #[test]
 fn who_a_taken_row_named_hears_who_took_it() {
@@ -268,12 +273,53 @@ fn who_a_taken_row_named_hears_who_took_it() {
     let routing = desk.build.join("routing.toml");
     let shipped = fs::read_to_string(&routing).expect("the shipped table");
     fs::remove_file(&routing).expect("the link to it");
-    let opened = format!("named_rows_free = \"2026-01-01T00:00:00+00:00\"\n{shipped}");
+    let anew = shipped.replacen("fresh_start = [\"dev-2\"]", "fresh_start = \"all\"", 1);
+    let opened = format!("named_rows_free = \"2026-01-01T00:00:00+00:00\"\n{anew}");
     fs::write(&routing, opened).expect("a table that opens such rows");
+    // Its conversation knows another row, so this one begins in an empty one.
+    let (at, session) = (At::from(Timestamp::UNIX_EPOCH), "local_dev-9");
+    let other = format!("developer/work/{}/B", desk.case.task);
+    desk.case.staff(Change::Began(Began {
+        at,
+        session: session.to_owned(),
+        conversation: "c-1".to_owned(),
+        empty: true,
+    }));
+    desk.case.staff(Change::Holds(Holds {
+        at,
+        conversation: "c-1".to_owned(),
+        session: session.to_owned(),
+        actions: vec![other.parse().expect("an action")],
+        begun: false,
+        given: Vec::new(),
+    }));
     assert_eq!(take().expect("the row"), ExitCode::SUCCESS);
 
-    let told = format!("{}: dev-9 took row A. It named you.", desk.case.task);
-    assert_eq!(desk.inbox("dev-8"), [told]);
+    let told = [format!(
+        "{}: dev-9 took row A. It named you.",
+        desk.case.task
+    )];
+    assert_eq!(desk.inbox("dev-8"), told);
+    let last = || {
+        let task = desk
+            .case
+            .folder
+            .store()
+            .load(&desk.case.task)
+            .expect("the task");
+        let last = task
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                Body::Taken(taken) => Some(taken.leaves.clone()),
+                _ => None,
+            });
+        last.expect("a take")
+    };
+    assert_eq!(last().as_deref(), Some("c-1"));
+    assert_eq!(take().expect("its own row"), ExitCode::SUCCESS);
+    assert_eq!(desk.inbox("dev-8"), Vec::<String>::new(), "told once");
     assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
 }
 

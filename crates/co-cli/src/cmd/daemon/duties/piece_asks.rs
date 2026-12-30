@@ -22,6 +22,7 @@ impl Starting<'_> {
             sends: daemon.sends(room, staff, Arc::new(SystemClock)),
             staff: Arc::clone(staff) as _,
             tasks: Arc::clone(staff) as _,
+            attendance: self.present()?,
             next: None,
         })
     }

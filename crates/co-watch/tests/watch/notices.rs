@@ -85,6 +85,7 @@ use co_fixtures::{
     },
     member_name,
     settings::configured,
+    staff,
     tasks::{
         AT,
         REPO,
@@ -139,6 +140,7 @@ use co_messages::{
         mailroom::{
             History,
             Mailroom,
+            Runners,
         },
         record::{
             Answers,
@@ -148,6 +150,7 @@ use co_messages::{
             Ending,
             MergeLine,
             Parked,
+            Read,
             Record,
             Sent,
             Settling,
@@ -156,12 +159,14 @@ use co_messages::{
         },
         room::Room,
     },
+    msg::decisions::LogEnd,
 };
 use co_reader::{
     FieldList,
     ReportReader,
 };
 use co_store::{
+    action::Action,
     log::LogRow as _,
     roster::{
         Change,
@@ -247,6 +252,7 @@ pub(crate) type Heard = (String, String, Wake);
 struct Notes {
     told: Sender<Heard>,
     logged: Logged,
+    places: Places,
     held: Option<Mutex<Receiver<()>>>,
     refusing: Arc<AtomicUsize>,
     panicking: Arc<AtomicUsize>,
@@ -279,6 +285,10 @@ impl Notify for Notes {
             held.lock().expect("an unpoisoned release").recv().ok();
         }
         Ok(())
+    }
+
+    fn place(&self, member: &str, _: &str) -> Option<Action> {
+        self.places.lock().whole().get(member).cloned()
     }
 
     fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal> {
@@ -361,6 +371,8 @@ impl CommandRunner for Prints {
 
 /// The texts logged so far, each with its members.
 type Logged = Arc<Mutex<HashMap<String, HashSet<String>>>>;
+/// The piece at which each member would get a notice now.
+type Places = Arc<Mutex<HashMap<String, Action>>>;
 
 /// No ask waits on any PR.
 pub(crate) struct NoParks;
@@ -480,6 +492,7 @@ pub(crate) struct Ground {
     store: Arc<Store>,
     pub(crate) github: Arc<FakeGitHub>,
     logged: Logged,
+    places: Places,
     home: Home,
     reviewing: Live<Option<String>>,
     issues: Live<Option<WatchedIssues>>,
@@ -500,6 +513,7 @@ impl Ground {
             store: Arc::new(Store::folder(folder.root().to_owned())),
             github: Arc::new(github),
             logged: Logged::default(),
+            places: Places::default(),
             home: Home::at(folder.suite().root().join("home")),
             reviewing: Live::default(),
             issues: Some(watched_issues()).into(),
@@ -556,6 +570,7 @@ impl Worker {
         let notify = Arc::new(Notes {
             told: send,
             logged: Arc::clone(&on.logged),
+            places: Arc::clone(&on.places),
             held: held.then(|| Mutex::new(releases)),
             refusing: Arc::clone(&refusing),
             panicking: Arc::clone(&panicking),
@@ -1892,6 +1907,31 @@ fn a_push_to_a_head_that_runs_no_check_tells_each_reviewer_it_left_behind_once()
         watched.event(Kind::PullRequestReview, Some(9));
         assert_eq!(watched.next(), watched.reviewed());
     }
+}
+
+/// Breaks: take a word that lies at the review of one reviewer for told to every other one; or tell it once more to the one
+/// at whose review it waits.
+#[test]
+fn a_word_at_the_review_of_one_reviewer_still_goes_to_the_others() {
+    let judged = |folder: &TaskFolder, task: &Task| {
+        for member in ["local_peer", "local_architect"] {
+            folder.approve(&task.id, member, BEFORE);
+        }
+    };
+    let watched = Watched::with(open_at(HEAD), false, judged);
+    let review =
+        Action::review("architect", URL.parse::<PullRequestRef>().unwrap().into());
+    let (_, text, _) = watched.past("local_architect");
+    let at = HashSet::from([review.to_string()]);
+    watched.ground.logged.lock().whole().insert(text, at);
+    let place = ("local_architect".to_owned(), review);
+    watched.ground.places.lock().whole().extend([place]);
+
+    watched.event(Kind::PullRequest, Some(9));
+    watched.a_minute_on(3);
+    assert_eq!(watched.next(), watched.past("local_peer"));
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed());
 }
 
 /// The word that CI passed at the head rides to each reviewer it left behind and not to the author, with how to read what
@@ -4539,6 +4579,86 @@ fn a_review_request_whose_lead_is_off_goes_to_the_manager() {
     assert_eq!(watched.next(), ("local_manager".to_owned(), text, wake));
 }
 
+/// Break: tell nobody of the request while the review task's lead and manager rest, though another manager works.
+#[test]
+fn a_review_request_whose_task_rests_whole_goes_to_the_manager_at_work() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let staff = folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    let rests = |name: &str| Change::Rest(staff::rest(name, AT)).line().expect("a line");
+    let hired = staff::hired;
+    let lines = [
+        hired(AT, "local_team-lead", "lead-1", "team-lead"),
+        hired(AT, "local_manager", "mia", "manager"),
+        hired(AT, "local_second", "ben", "manager"),
+        rests("lead-1"),
+        rests("mia"),
+    ];
+    fs::write(staff.join("events.jsonl"), lines.join("\n") + "\n").expect("the staff");
+    let wiring = Wiring {
+        reviewing: Some(task.clone()),
+        ..Wiring::default()
+    };
+    let watched = Watched::over(folder, task, heads([(pr(12), asking())]), wiring);
+
+    watched.event(Kind::PullRequest, Some(12));
+
+    let (_, text, wake) = watched.requested(HEAD);
+    assert_eq!(watched.next(), ("local_second".to_owned(), text, wake));
+}
+
+/// Break: pass by the lead who rests as one who is at work, and the notice waits unread.
+#[test]
+fn a_pr_whose_linker_was_fired_goes_past_a_lead_at_rest() {
+    let watched = Watched::with(merged(), false, |folder, _| {
+        folder.log_staff(&[
+            hired("local_developer"),
+            Change::Fired {
+                at: AT.parse().expect("co's form of a time"),
+                name: "local_developer".into(),
+            },
+            hired("local_team-lead"),
+            Change::Rest(staff::rest("local_team-lead", AT)),
+        ]);
+    });
+
+    watched.event(Kind::PullRequest, Some(9));
+
+    assert_eq!(watched.next(), watched.merge_to("local_manager"));
+}
+
+/// Break: go back to those of the task who rest while a manager of the company works.
+#[test]
+fn a_pr_whose_task_rests_whole_goes_to_the_manager_at_work() {
+    let watched = Watched::with(merged(), false, |folder, _| {
+        let manager = |session: &str| Change::Hired {
+            at: AT.parse().expect("co's form of a time"),
+            session: session.into(),
+            name: session.into(),
+            role: MANAGER.into(),
+            harness: "claude".into(),
+        };
+        let rests = |name: &str| Change::Rest(staff::rest(name, AT));
+        folder.log_staff(&[
+            hired("local_developer"),
+            Change::Fired {
+                at: AT.parse().expect("co's form of a time"),
+                name: "local_developer".into(),
+            },
+            hired("local_team-lead"),
+            manager("local_manager"),
+            manager("local_second"),
+            rests("local_team-lead"),
+            rests("local_manager"),
+        ]);
+    });
+
+    watched.event(Kind::PullRequest, Some(9));
+
+    assert_eq!(watched.next(), watched.merge_to("local_second"));
+}
+
 #[test]
 fn a_fired_team_lead_s_notices_go_to_the_manager() {
     let fired = |folder: &TaskFolder, _: &Task| {
@@ -4624,6 +4744,47 @@ fn an_ask_that_is_no_event_is_refused() {
     let refused = watched.ask(RawValue::NULL);
 
     assert!(matches!(refused, Reply::Refused(_)), "{refused:?}");
+}
+
+/// Break: forget who read a notice at a piece, and they get it again once they work on something else.
+#[test]
+fn a_notice_that_lies_at_a_piece_was_told_to_who_read_it_there() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let room = folder.room(&[]);
+    let row: Action = "developer/work/T-0001/Menu".parse().expect("a row");
+    let mut runners = Runners::default();
+    runners.has(row.clone(), "local_developer");
+    runners.runs(row.clone(), "local_developer");
+    let end = LogEnd {
+        file: folder.path().join("staff.jsonl"),
+        end: 0,
+    };
+    room.run(runners, Some(end));
+    let notices = RoomNotices {
+        room: Arc::clone(&room),
+        clock: Arc::new(Stopped),
+    };
+    let text = "T-0001/Menu: its run failed.";
+    assert_eq!(notices.place("local_developer", text), Some(row.clone()));
+    assert_eq!(notices.place("local_peer", text), None);
+    let id = room.read(Mailroom::next_id);
+    notices
+        .notify("local_developer", text, Wake::Ride)
+        .expect("a notice");
+    let told = || notices.told().expect("the notices told")[text].clone();
+    assert_eq!(told(), HashSet::from([row.to_string()]));
+
+    let read = |_: &Mailroom| {
+        let read = Record::Read(Read {
+            id,
+            reader: "local_developer".to_owned(),
+            at: AT.parse().expect("a moment"),
+        });
+        Ok::<_, Refusal>((vec![read], ()))
+    };
+    room.append(read, |_, ()| ()).expect("a mark");
+    let both = [row.to_string(), "local_developer".to_owned()];
+    assert_eq!(told(), HashSet::from(both));
 }
 
 #[test]
@@ -5058,7 +5219,6 @@ impl Built {
             row: "Menu".to_owned(),
             repos: vec![REPO.to_owned()],
             word: None,
-            goes_on: false,
             leaves: None,
             said: TakeSaid::default(),
         }));

@@ -377,7 +377,6 @@ fn nobody_is_asked_for_what_it_may_not_write() -> Outcome {
         row: "A".to_owned(),
         repos: Vec::new(),
         word: None,
-        goes_on: false,
         leaves: None,
         said: TakeSaid::default(),
     };

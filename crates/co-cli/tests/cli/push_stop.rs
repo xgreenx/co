@@ -78,6 +78,21 @@ const OWN: &str = "https://github.com/ada/engine/pull/11";
 /// The request of the branch `brakes`, which one test links for `Brakes`.
 const BRAKES: &str = "https://github.com/ada/engine/pull/9";
 
+/// The address of a repository that has no request.
+const OTHER: &str = "https://github.com/ada/other.git";
+
+/// The setting by which git takes [`OTHER`] for the engine's address.
+const REWRITES: &str =
+    "url.https://github.com/ada/engine.insteadOf=https://github.com/ada/other";
+
+/// The same for a push alone.
+const PUSH_REWRITES: &str =
+    "url.https://github.com/ada/engine.pushInsteadOf=https://github.com/ada/other";
+
+/// The setting that makes [`OTHER`] the name of a remote at the engine's address.
+const NAMED_AS_OTHER: &str =
+    "remote.https://github.com/ada/other.git.url=https://github.com/ada/engine.git";
+
 /// A company with two developers, a task whose plan gives ada `Brakes` and `Wheels` and grace `Lights`, the request
 /// of `lights` linked for `Lights`, a clone of ada/engine, and a gh that knows that one request.
 struct Case {
@@ -150,15 +165,76 @@ impl Case {
              *pulls*) echo '[]' ;;\n*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;\nesac\n"
         );
         case.path("bin/gh").stand_in(&gh).expect("the stand-in gh");
-        // It sends and commits nothing, and answers each question as the real one, the next on PATH.
-        let git = "#!/bin/sh\ncase \" $* \" in\n*' push '* | *' commit '*) exit 0 ;;\nesac\n\
-                   PATH=${PATH#*:} exec git \"$@\"\n";
-        case.path("bin/git").script(git).expect("the stand-in git");
+        // It sends and commits nothing, and answers each question as the real one, the next on PATH: what a push would
+        // send, by the folder that stands in for the origin.
+        let git = format!(
+            "#!/bin/sh\nPATH=${{PATH#*:}}\ncase \" $* \" in\n*' push '*'--dry-run '*) exec git -c {} \"$@\" ;;\n\
+             *' push '* | *' commit '*) exit 0 ;;\nesac\nexec git \"$@\"\n",
+            case.origin()
+        );
+        case.path("bin/git").script(&git).expect("the stand-in git");
         case
     }
 
     fn path(&self, name: &str) -> PathBuf {
         self.home.path().join(name)
+    }
+
+    /// The setting by which git reaches a folder of this case for the origin's address.
+    fn origin(&self) -> String {
+        let folder = self.path("origin.git");
+        format!(
+            "url.{}.insteadOf=https://github.com/ada/engine.git",
+            folder.display()
+        )
+    }
+
+    /// The origin has the branches `names`, and the clone's branch of each is a commit ahead of it.
+    fn has_there(&self, names: &[&str]) {
+        let (clone, origin) = (self.path("clone"), self.origin());
+        fs::create_dir(self.path("origin.git")).expect("a folder");
+        self.path("origin.git").run(&["init", "-q", "--bare"]);
+        fs::write(clone.join("a.txt"), "one\n").expect("a file");
+        clone.commit_paths(&["a.txt"], "one");
+        for name in names {
+            clone.run(&["checkout", "-q", "-B", name]);
+            clone.run(&["-c", &origin, "push", "-q", "origin", name]);
+        }
+        for name in names {
+            clone.run(&["checkout", "-q", name]);
+            fs::write(clone.join("a.txt"), name).expect("a file");
+            clone.commit_paths(&["a.txt"], name);
+        }
+    }
+
+    /// The chat of ada, who linked [`BRAKES`], runs `conversation`, which holds the review of that request and was `begun`
+    /// for it.
+    fn reviews_brakes(&self, conversation: &str, begun: bool) {
+        let session = session("local_ada").id;
+        self.staff(Change::Began(Began {
+            at: at(),
+            session: session.clone(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        }));
+        self.staff(Change::Holds(Holds {
+            at: at(),
+            session,
+            conversation: conversation.to_owned(),
+            actions: vec![Action::review("developer", pull(BRAKES).into())],
+            begun,
+            given: Vec::new(),
+        }));
+    }
+
+    /// How `co git -- <words>` of ada ends in `conversation`, and what it says.
+    fn asks_in(&self, conversation: &str, words: &[&str]) -> (Option<i32>, String) {
+        let words = [&["git", "--"], words].concat();
+        let mut co = self.command("ada", &words);
+        let asked = co.env("CLAUDE_CODE_SESSION_ID", conversation).output();
+        let asked = asked.expect("co runs");
+        let said = String::from_utf8(asked.stderr).expect("text");
+        (asked.status.code(), said)
     }
 
     fn staff(&self, change: Change) {
@@ -579,8 +655,9 @@ fn a_commit_a_deletion_and_a_push_without_a_stop_go() {
     assert_eq!(case.goes("grace", &["push", "origin", "refs/tags/v1"]), "");
 }
 
-/// Breaks: let the author of a request push to it from the conversation that was begun for its review; or refuse a push of
-/// another branch from there, one from the conversation of the work, or one that sends no branch.
+/// Breaks: let the author of a request push to it from the conversation that was begun for its review; read the branch off
+/// the words, where git sends another one for them; or refuse a push of another branch from there, one from the
+/// conversation of the work, or one that sends no branch.
 #[test]
 fn a_push_from_the_conversation_of_its_review_is_refused() {
     let case = Case::new();
@@ -588,43 +665,133 @@ fn a_push_from_the_conversation_of_its_review_is_refused() {
     case.folder
         .append(&case.task, &ada, linked(BRAKES), None)
         .expect("a link");
+    case.has_there(&["lights", "brakes"]);
+    let clone = case.path("clone");
     let push = ["push", "origin", "brakes"];
-    let runs = |conversation: &str, begun: bool| {
-        case.staff(Change::Began(Began {
-            at: at(),
-            session: ada.id.clone(),
-            conversation: conversation.to_owned(),
-            empty: true,
-        }));
-        case.staff(Change::Holds(Holds {
-            at: at(),
-            session: ada.id.clone(),
-            conversation: conversation.to_owned(),
-            actions: vec![Action::review("developer", pull(BRAKES).into())],
-            begun,
-            given: Vec::new(),
-        }));
-    };
-    let asks = |conversation: &str, words: &[&str]| {
-        let words = [&["git", "--"], words].concat();
-        let mut co = case.command("ada", &words);
-        let asked = co.env("CLAUDE_CODE_SESSION_ID", conversation).output();
-        let asked = asked.expect("co runs");
-        let said = String::from_utf8(asked.stderr).expect("text");
-        (asked.status.code(), said)
-    };
-    runs("c-work", false);
-    let (code, said) = asks("c-work", &push);
+    case.reviews_brakes("c-work", false);
+    let (code, said) = case.asks_in("c-work", &push);
     assert_eq!(code, Some(0), "{said}");
-    runs("c-review", true);
-    for words in [&push[..], &["push", "--all", "origin"]] {
-        let (code, said) = asks("c-review", words);
+
+    case.reviews_brakes("c-review", true);
+    let refused = |words: &[&str]| {
+        let (code, said) = case.asks_in("c-review", words);
         assert_eq!(code, Some(1), "{words:?}: {said}");
         let why = format!("this conversation was begun for the review of {BRAKES}");
         assert!(said.contains(&why), "{said}");
+        said
+    };
+    for words in [
+        &push[..],
+        &["push", "--all", "origin"],
+        &["push", "origin", "HEAD"],
+        &["push", "origin", "@"],
+        &["push", "origin", ":"],
+        &["push", "origin", "heads/brakes"],
+        &["push", "origin", "HEAD:heads/brakes"],
+    ] {
+        let said = refused(words);
+        assert!(!said.contains("could not be asked"), "{words:?}: {said}");
     }
+    let unread = refused(&["push", "origin", "none-such"]);
+    assert!(unread.contains("could not be asked"), "{unread}");
     for words in [&["push", "origin", "lights"][..], &["status"]] {
-        let (code, said) = asks("c-review", words);
+        let (code, said) = case.asks_in("c-review", words);
         assert_eq!(code, Some(0), "{words:?}: {said}");
+    }
+    clone.run(&["checkout", "-q", "-b", "mine"]);
+    for (key, value) in [
+        ("push.default", "upstream"),
+        ("branch.mine.remote", "origin"),
+        ("branch.mine.merge", "refs/heads/brakes"),
+    ] {
+        clone.run(&["config", key, value]);
+    }
+    refused(&["push"]);
+}
+
+/// Break: take `@` or `heads/<name>` for a branch of that name, or a push of each branch that both sides have for none.
+#[test]
+fn the_stop_places_a_push_that_names_its_branch_otherwise() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    for refspec in ["@", "heads/lights", "HEAD:heads/lights"] {
+        let refused = case.refused("grace", &["push", "origin", refspec]);
+        let why = format!("{REQUEST} is for rows Lights of");
+        assert!(refused.contains(&why), "{refspec}: {refused}");
+    }
+    let told = case.goes("grace", &["push", "origin", ":"]);
+    assert!(
+        told.contains("the stop could not place this push"),
+        "{told}"
+    );
+}
+
+/// Break: let a refspec that names no branch take the held one beside it out of the stop's sight.
+#[test]
+fn a_held_branch_beside_a_bare_colon_is_refused_by_the_stop() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    let refused = case.refused("grace", &["push", "origin", ":", "lights"]);
+    assert!(
+        refused.contains(&format!("{REQUEST} is for rows Lights of")),
+        "{refused}"
+    );
+}
+
+/// Break: read where a push goes without the settings that its own words give git, or let go one to an address that is not
+/// read as a repository.
+#[test]
+fn a_push_from_the_review_to_a_remote_of_its_own_words_is_refused() {
+    let case = Case::new();
+    case.folder
+        .append(&case.task, &session("local_ada"), linked(BRAKES), None)
+        .expect("a link");
+    case.has_there(&["lights", "brakes"]);
+    case.reviews_brakes("c-review", true);
+    let named = "remote.there.url=https://github.com/ada/engine.git";
+    let moved = "remote.origin.pushurl=https://github.com/ada/engine.git";
+    case.path("clone").run(&[
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/ada/other.git",
+    ]);
+    let mut went = Vec::new();
+    for words in [
+        &["-c", named, "push", "there", "brakes"][..],
+        &["-c", moved, "push", "origin", "brakes"],
+        &["push", "git@github-work:ada/engine.git", "brakes"],
+        &["-c", REWRITES, "push", OTHER, "brakes"],
+        &["-c", PUSH_REWRITES, "push", OTHER, "brakes"],
+        &["-c", NAMED_AS_OTHER, "push", OTHER, "brakes"],
+    ] {
+        let (code, said) = case.asks_in("c-review", words);
+        if code != Some(1) {
+            went.push(format!("{} -> {code:?} {said}", words.join(" ")));
+        }
+    }
+    assert_eq!(went, [""; 0], "sent to the request under review");
+}
+
+/// Breaks: take a remote that only the call's own settings name, or an address that they rewrite, for the address itself; or
+/// ask git for it by the name of a remote that they give another address.
+#[test]
+fn the_stop_places_a_push_by_the_settings_of_its_own_words() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    let engine = "https://github.com/ada/engine.git";
+    let url = "remote.there.url=https://github.com/ada/engine.git";
+    let pushurl = "remote.there.pushurl=https://github.com/ada/engine.git";
+    for (setting, remote) in [
+        (url, "there"),
+        (pushurl, "there"),
+        (REWRITES, OTHER),
+        (PUSH_REWRITES, OTHER),
+        (NAMED_AS_OTHER, OTHER),
+        ("remote.co-asks.pushurl=https://example.com/a.git", engine),
+    ] {
+        let refused = case.refused("grace", &["-c", setting, "push", remote, "lights"]);
+        let why = format!("{REQUEST} is for rows Lights of");
+        assert!(refused.contains(&why), "{setting}: {refused}");
     }
 }

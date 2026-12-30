@@ -20,6 +20,7 @@ use crate::{
         mailroom::Mailroom,
         record::{
             MessageId,
+            Read,
             Record,
             Sent,
             Wake,
@@ -135,7 +136,67 @@ impl Move<'_> {
     }
 }
 
+impl Mailroom {
+    /// What moves each open ask that a member has of one piece of theirs there, at `at`: its words and its sender stay, and
+    /// one that was read counts as read there too. One that is parked, that the owner or a chat sent, or that carries a
+    /// question stays with its member.
+    fn to_pieces(&self, at: At) -> Vec<Record> {
+        let mut records = Vec::new();
+        let mut id = self.next_id();
+        for (member, ask) in self.open_asks() {
+            let sent = &ask.sent;
+            let stays = sent.action().is_some()
+                || sent.to.len() != 1
+                || !ask.queued()
+                || sent.word().is_some()
+                || sent.is_from_chat()
+                || sent.meeting.is_some()
+                || self.question_of(sent.id).is_some();
+            let piece = (!stays).then(|| self.piece_of(member, sent)).flatten();
+            let Some(piece) = piece else {
+                continue;
+            };
+            let read = |id: MessageId, at: At| {
+                Record::Read(Read {
+                    id,
+                    reader: member.to_owned(),
+                    at,
+                })
+            };
+            let moved = Sent {
+                id,
+                at,
+                answer: false,
+                follows: None,
+                reply: Some(sent.id),
+                moved_from: Some(member.to_owned()),
+                ..sent.clone()
+            };
+            records.push(Record::Sent(moved.at_piece(&piece)));
+            records.push(match ask.read {
+                Some(since) => read(id, since),
+                None => read(sent.id, at),
+            });
+            id = id.next();
+        }
+        records
+    }
+}
+
 impl WatcherSends {
+    /// Moves each open ask that lies with a member and is about one piece of theirs there, for whoever works on it.
+    pub fn move_to_pieces(&self) -> Result<(), NoticeError> {
+        let at: At = self.clock.now().into();
+        if self.room.read(|mailroom| mailroom.to_pieces(at).is_empty()) {
+            return Ok(());
+        }
+        let staged =
+            |mailroom: &Mailroom| Ok::<_, NoticeError>((mailroom.to_pieces(at), ()));
+        self.room
+            .append(staged, |_, ()| ())
+            .map_err(|e| e.or(NoticeError::from))
+    }
+
     /// Who would get `moving` now; none where it stays.
     pub fn next_for(&self, moving: &Move<'_>, begun: &Begun) -> Option<String> {
         let at: At = self.clock.now().into();

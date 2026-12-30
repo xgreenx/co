@@ -11,6 +11,7 @@ use co_core::{
     Command,
     CommandRunner as _,
     Done,
+    Repo,
     Sha,
     System,
 };
@@ -369,6 +370,21 @@ pub enum Would {
     Fail(Done),
 }
 
+/// What `git remote -v` printed.
+struct Remotes(Done);
+
+impl Remotes {
+    /// Each address that a push to the remote `name` goes to; none where no such remote has one.
+    fn push_addresses(&self, name: &str) -> Vec<String> {
+        String::from_utf8_lossy(&self.0.stdout)
+            .lines()
+            .filter_map(|line| line.strip_suffix(" (push)")?.split_once('\t'))
+            .filter(|(named, _)| *named == name)
+            .map(|(_, address)| address.to_owned())
+            .collect()
+    }
+}
+
 impl GitShim<'_> {
     /// What the push `call`, whose words are `push`, would do, asked of git, the remote and the clone's hook. Nothing is
     /// sent.
@@ -431,6 +447,67 @@ impl GitShim<'_> {
         Ok(())
     }
 
+    /// Each address that the push `call` goes to where it names `remote`, or git's own choice for none, as git rewrites it.
+    fn push_addresses(
+        &self,
+        call: &GitCall,
+        remote: Option<&str>,
+    ) -> Result<Vec<String>, GitShimError> {
+        let remote = match remote {
+            Some(remote) => remote.to_owned(),
+            None => self.default_remote(call)?,
+        };
+        let asks = ["remote", "get-url", "--push", "--all", "--", &remote];
+        let told = self.ask(call, &asks)?;
+        if told.succeeded() {
+            let told = String::from_utf8_lossy(&told.stdout);
+            return Ok(told.lines().map(str::to_owned).collect());
+        }
+        self.unsaved_addresses(call, remote)
+    }
+
+    /// Each address that the push `call` goes to for `remote`, which the clone's own settings do not name: a remote of the
+    /// call or of the user's settings, or else an address. `git remote get-url` knows neither.
+    fn unsaved_addresses(
+        &self,
+        call: &GitCall,
+        remote: String,
+    ) -> Result<Vec<String>, GitShimError> {
+        let known = Remotes(self.ask(call, &["remote", "-v"])?);
+        let addresses = known.push_addresses(&remote);
+        if !addresses.is_empty() {
+            return Ok(addresses);
+        }
+        // git tells the address that it makes of a text only for a remote, so the text is given to one that has no other.
+        let mut free = "co-asks".to_owned();
+        while !known.push_addresses(&free).is_empty() {
+            free.push('-');
+        }
+        let asked = format!("remote.{free}.url={remote}");
+        let told = Remotes(self.ask(call, &["-c", &asked, "remote", "-v"])?);
+        let addresses = told.push_addresses(&free);
+        Ok(match addresses.is_empty() {
+            true => vec![remote],
+            false => addresses,
+        })
+    }
+
+    /// The repositories of GitHub that the push `call` goes to where it names `remote`, or git's own choice for none, and
+    /// whether each of its addresses is one.
+    pub fn push_repos(
+        &self,
+        call: &GitCall,
+        remote: Option<&str>,
+    ) -> Result<(Vec<Repo>, bool), GitShimError> {
+        let addresses = self.push_addresses(call, remote)?;
+        let repos: Vec<Repo> = addresses
+            .iter()
+            .filter_map(|address| Repo::of_remote(address))
+            .collect();
+        let known = repos.len() == addresses.len();
+        Ok((repos, known))
+    }
+
     /// What each ref of `names` holds now where a push to `remote` goes, a commit or a tag, all by one question.
     pub fn there<'n>(
         &self,
@@ -441,13 +518,9 @@ impl GitShim<'_> {
         if names.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let told = self.ask(call, &["remote", "get-url", "--push", "--", remote])?;
-        let address = match told.succeeded() {
-            true => String::from_utf8_lossy(&told.stdout).trim().to_owned(),
-            // git takes the text as the address itself.
-            false => remote.to_owned(),
-        };
-        let mut question = vec!["ls-remote", "--", &address];
+        let addresses = self.push_addresses(call, Some(remote))?;
+        let address = addresses.first().map_or(remote, String::as_str);
+        let mut question = vec!["ls-remote", "--", address];
         question.extend(names);
         let asks = self.within(TIMEOUT, call, &question)?;
         let done = System::default().run(&asks)?;
@@ -489,7 +562,13 @@ impl GitShim<'_> {
                 return Ok(remote);
             }
         }
-        Ok("origin".to_owned())
+        let remotes = self.ask(call, &["remote"])?;
+        let remotes = String::from_utf8_lossy(&remotes.stdout);
+        let mut remotes = remotes.lines();
+        Ok(match (remotes.next(), remotes.next()) {
+            (Some(only), None) => only.to_owned(),
+            _ => "origin".to_owned(),
+        })
     }
 
     /// Has each branch of the clone that `sent` sends follow the one it sets at `remote`; nothing where no branch is sent

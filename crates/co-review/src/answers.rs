@@ -252,7 +252,7 @@ pub(crate) struct Answerer<'a> {
 }
 
 impl Answerer<'_> {
-    /// Whether the answers of `row` are its own.
+    /// Whether `row` holds its own answers, or what was put to it.
     pub(crate) fn wrote(self, row: &AnswerRow) -> bool {
         row.session == self.session && row.act == self.act
     }
@@ -953,12 +953,10 @@ impl AnswerLog {
         })
     }
 
-    /// The traces put to `session` at `sha`; none where nobody put them yet.
-    fn traced(&self, session: &str, sha: &Sha) -> Option<&Traced> {
+    /// The traces put to `who` at `sha`; none where nobody put them yet.
+    fn traced(&self, who: Answerer<'_>, sha: &Sha) -> Option<&Traced> {
         self.0.iter().rev().find_map(|row| match &row.body {
-            RowBody::TracesPut { traced, .. }
-                if row.session == session && row.sha == *sha =>
-            {
+            RowBody::TracesPut { traced, .. } if who.wrote(row) && row.sha == *sha => {
                 Some(traced)
             }
             _ => None,

@@ -2983,7 +2983,6 @@ impl Lab {
             row: row.to_owned(),
             repos: Vec::new(),
             word: None,
-            goes_on: false,
             leaves: leaves.map(str::to_owned),
             said: TakeSaid::default(),
         };
