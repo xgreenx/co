@@ -1051,6 +1051,26 @@ fn a_comment_on_a_line_is_read_with_its_review_and_its_place() {
             spoken("src/menu.rs: Why this order?")
         ]
     );
+
+    // As GitHub answered for a public repository: a contributor's, then a member's, on lines that a push took away.
+    let script =
+        ScriptedGh::new(&[Answer::ok(include_str!("fixtures/comments-at-lines.json"))]);
+    let recorded = script
+        .gh()
+        .inline(&reference(READABLE))
+        .expect("its own answer");
+    let told = recorded
+        .iter()
+        .map(|one| (one.review, one.note.asks(), one.note.text.as_str()));
+    let told: Vec<_> = told.collect();
+    let first = "src/lib.rs: This addition is unnecessary";
+    assert_eq!(told[0], (Some(6524241798), false, first));
+    let (review, asks, text) = told[1];
+    assert!(
+        asks && text.starts_with("CHANGELOG.md: Yeah, you can push"),
+        "{text}"
+    );
+    assert_eq!(review, Some(5717993243));
 }
 
 /// A PR's conversation is its issue's comments, through every page, each the note the activity query makes of it.

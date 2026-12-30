@@ -3,6 +3,7 @@
 use std::{
     error::Error,
     ffi::OsStr,
+    sync::Mutex,
 };
 
 use co_core::{
@@ -11,7 +12,10 @@ use co_core::{
     StaffLimits,
 };
 use co_fixtures::{
-    github::TRUNK,
+    github::{
+        Batch,
+        TRUNK,
+    },
     staff::{
         NOON,
         hired,
@@ -1143,8 +1147,8 @@ fn a_review_is_handed_in_by_its_form_alone() {
 }
 
 /// Breaks: record a verdict before its reviewer has what people wrote, or stop it once more over the same words; take a
-/// conversation that was compacted since, or a comment edited since, for one that has them; or tell what a bot or somebody from
-/// outside wrote as a person's of the repository.
+/// conversation that was compacted since, or a comment edited since, for one that has them; keep quiet where the comments did
+/// not read; or tell what a bot or somebody from outside wrote as a person's of the repository.
 #[test]
 fn what_people_wrote_stands_in_the_chat_before_a_verdict_is_recorded() {
     let mut desk = Desk::new();
@@ -1239,6 +1243,12 @@ fn what_people_wrote_stands_in_the_chat_before_a_verdict_is_recorded() {
     for old in ["Why twice?", "it drops the row"] {
         assert!(!said.contains(old), "{old}: {said}");
     }
+
+    desk.github.failing_once = Mutex::new([Batch::Activity].into());
+    fills(&desk);
+    let (handed, said) = hand_in(&desk);
+    handed.expect("a verdict waits for no answer of GitHub's");
+    assert!(said.contains("does not read: "), "{said}");
 
     let edited = Note {
         edited: Some("2026-12-17T10:09:00+00:00".parse().expect("a time")),

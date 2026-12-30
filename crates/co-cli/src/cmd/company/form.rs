@@ -329,20 +329,23 @@ struct Latest {
     thread: PathBuf,
     /// Whether it is written down that the conversation has them, so that they come once.
     noted: bool,
+    /// What did not read, a line each: its reader looks for itself.
+    unread: Vec<String>,
 }
 
 impl Latest {
     /// The most characters of all that is printed at once: a command's longer output does not stand whole in a conversation.
     const MOST: usize = 25_000;
 
-    /// Of `pr`, for `reviewer`. What does not read is left out: a verdict waits for no answer of GitHub's.
+    /// Of `pr`, for `reviewer`. What does not read is named: a verdict waits for no answer of GitHub's.
     fn of(
         (place, store): (&crate::Company<'_>, &Store),
         github: &impl GitHub,
         (pr, reviewer): (&PullRequestRef, &Reviewer),
     ) -> Latest {
+        let mut unread = Vec::new();
         let spoken = github.spoken(pr).unwrap_or_else(|error| {
-            tracing::warn!(%error, %pr, "what people wrote on it is not known");
+            unread.push(format!("What people wrote on {pr} does not read: {error}"));
             Vec::new()
         });
         let comments = spoken.iter().map(|one| Told {
@@ -360,10 +363,13 @@ impl Latest {
         let mut entries = Vec::new();
         // The author hears what is asked of it by message.
         if !reviewer.is_author(pr) {
-            let file = fs::read_to_string(&thread).unwrap_or_else(|error| {
-                tracing::warn!(%error, %pr, "its thread is not read");
-                String::new()
+            // It has no file before its first entry.
+            let file = fs::read_to_string(&thread).if_there();
+            let file = file.unwrap_or_else(|error| {
+                unread.push(format!("{} does not read: {error}", thread.display()));
+                None
             });
+            let file = file.unwrap_or_default();
             let texts = task.thread_texts(&pr.into(), &file).into_iter();
             let others = texts.filter(|(entry, _)| {
                 task.voice(entry) != reviewer.voice() || *entry.role() != reviewer.role
@@ -399,6 +405,7 @@ impl Latest {
             entries,
             thread,
             noted,
+            unread,
         }
     }
 
@@ -410,6 +417,9 @@ impl Latest {
 /// The comments first, then the newest entries of the thread that fit, in their order.
 impl fmt::Display for Latest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for unread in &self.unread {
+            writeln!(f, "{unread}. Read it yourself: does your verdict stand?")?;
+        }
         let mut room = Latest::MOST;
         let mut fits = |one: &&Told| {
             let left = room.checked_sub(one.text.chars().count());
