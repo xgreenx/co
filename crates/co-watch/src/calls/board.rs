@@ -834,7 +834,7 @@ impl CalledSends {
         let positions = Turn::positions(slice::from_ref(&seat.group));
         let stands = match (&seat.name, seat.group.first()) {
             (Some(name), Some(role)) => {
-                let at = Action::review(role.as_str(), pr.clone());
+                let at = Action::review(role.as_str(), pr.clone().into());
                 format!(
                     "{name} has it. A question about it: `co msg send {at} --ask --body-file -`."
                 )
