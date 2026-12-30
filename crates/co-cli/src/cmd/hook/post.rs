@@ -628,7 +628,7 @@ impl PostHook {
                     input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
                 let requests = call.as_ref().map(ToolCall::requests).unwrap_or_default();
-                let asked = PostAsk {
+                let mut asked = PostAsk {
                     conversation: conversation.0.parse().ok(),
                     room,
                     requests,
@@ -666,8 +666,13 @@ impl PostHook {
                     until,
                 };
                 let moves = behind.moves();
-                // The conversation that the chat moves to reads them.
-                let posted = match is_over || moves {
+                // The conversation that the chat moves to reads the messages.
+                let is_left = is_over || moves;
+                if is_left {
+                    asked.room = HookRoom::none();
+                }
+                // Whoever started a run is known from this call alone.
+                let posted = match is_left && asked.runs.is_empty() {
                     true => Ok(Shown::default()),
                     false => self.post(ctx, &conversation, &home, &asked),
                 };
