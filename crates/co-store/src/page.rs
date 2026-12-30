@@ -9,9 +9,12 @@ use std::{
 };
 
 use crate::{
+    Judged,
+    Mover,
     Plan,
     Row,
     RowState,
+    Unjudged,
 };
 use co_core::{
     Body,
@@ -42,11 +45,14 @@ use crate::{
         StoreError,
     },
     task::{
-        NoCarry,
         Task,
         TaskFile,
         Tasks as _,
     },
+};
+use co_github::{
+    AsTold,
+    Carried,
 };
 
 /// How many ended rows stand there with what was said at their end.
@@ -140,16 +146,30 @@ pub enum PageError {
     Order(#[from] OrderError),
 }
 
+/// What the daemon tells of a task beside its files; the page says what is not known.
+#[derive(Clone, Copy, Default)]
+pub struct Told<'t> {
+    /// The questions asked in it.
+    pub questions: Option<&'t TaskQuestions>,
+    /// How far its open rows are.
+    pub stages: Option<&'t RowStages>,
+    /// Whose move its open requests wait for.
+    pub judged: Option<&'t Judged<'t>>,
+}
+
 impl Page {
-    /// The page of `task` in `store`, using the tasks kept in `index`. Without `questions` or `stages` it says that
-    /// they are not known.
+    /// The page of `task` in `store`, using the tasks kept in `index`, with what is `told` of it.
     pub fn of(
         store: &ReadStore,
         index: &Index,
         task: &Task,
-        questions: Option<&TaskQuestions>,
-        stages: Option<&RowStages>,
+        told: Told<'_>,
     ) -> Result<Page, PageError> {
+        let Told {
+            questions,
+            stages,
+            judged,
+        } = told;
         let roster = store.roster().map_err(DirectoryError::from)?;
         let directory = Directory::of(index.tasks(), &roster);
         let plan = store.plan(&task.id)?;
@@ -179,14 +199,32 @@ impl Page {
             task.unsettled().count(),
             task.prs.len()
         );
-        let mut carry = NoCarry;
+        let unread = Carried::default();
+        let by_thread = Judged {
+            movers: &Unjudged,
+            carried: &unread,
+            now: store.now().into(),
+        };
+        let Judged {
+            movers,
+            carried,
+            now,
+        } = *judged.unwrap_or(&by_thread);
+        let mut carry = AsTold(carried);
         let mut turns = task.turns(&mut carry);
         for pr in task.unsettled_prs() {
             let Ok(turn) = turns.turn(pr);
             if let Some(turn) = turn {
-                page +=
-                    &format!("  {pr}  waiting on {} since {}\n", turn.who, turn.since);
+                let mover = movers.of(pr, &turn, now);
+                page += &format!(
+                    "  {pr}  waiting on {}, since {}\n",
+                    Mover::told(mover.as_ref()),
+                    turn.since
+                );
             }
+        }
+        if judged.is_none() && task.unsettled_prs().next().is_some() {
+            page += "whom each waits on is told by its thread alone: the daemon did not tell\n";
         }
         if questions.is_none() {
             page += "whether a question holds it is not known: the daemon did not tell\n";

@@ -39,11 +39,13 @@ use co_shown::{
     Screens,
 };
 use co_store::{
+    Judged,
     Movers,
     Plan,
     Points,
     Row,
     RowState,
+    board::TellsCarried,
     goal::Goal,
     order::{
         Base,
@@ -321,6 +323,8 @@ pub struct OpenTasks {
     pub ledger: Arc<KeptLedger>,
     /// Whose move each open request waits for.
     pub movers: Arc<dyn Movers>,
+    /// Which verdicts of earlier commits count.
+    pub carried: Box<TellsCarried>,
 }
 
 impl Serves for OpenTasks {
@@ -357,9 +361,15 @@ impl Serves for OpenTasks {
         open.retain(|task| task.open());
         open.sort_by(|a, b| orders.by_task(a, b));
         // The files and whose move the requests wait for are read once the staff is free again.
+        let carried = (self.carried)();
+        let judged = Judged {
+            movers: &*self.movers,
+            carried: (*carried).as_ref(),
+            now: self.store.now().into(),
+        };
         let heads = open
             .iter()
-            .filter_map(|task| Head::of(task, &questions, &reader, &*self.movers));
+            .filter_map(|task| Head::of(task, &questions, &reader, &judged));
         let shown = heads.filter(|head| {
             !reader
                 .screen
@@ -518,7 +528,7 @@ impl Head {
         task: &Task,
         questions: &TaskQuestions,
         reader: &Reader,
-        movers: &dyn Movers,
+        judged: &Judged<'_>,
     ) -> Option<Head> {
         let repos = task.repos();
         Some(Head {
@@ -528,7 +538,7 @@ impl Head {
             place: task.place(),
             paused: task.paused.map(|pause| pause.since),
             merges_without_owner: task.merges_without_owner(),
-            prs: reader.prs(task, &repos, movers),
+            prs: reader.prs(task, &repos, judged),
             blockers: reader.blockers(task, questions, &repos),
             takes: task.row_takes.clone(),
             last: task.events.last()?.at,

@@ -270,10 +270,17 @@ impl<'d> OfFile<'d> {
         self.path.rsplit_once('/').map_or("", |(folder, _)| folder)
     }
 
-    /// The patch as it is read: of a binary file, which git tells by a zero byte, its head and how long the patch is.
+    /// The patch as it is read: of a binary file, which git tells by a zero byte, its head and how long the patch is. Code that
+    /// holds one still runs, so its reader sees all of it.
     fn shown(&self) -> Cow<'d, str> {
         if !self.text.contains('\0') {
             return Cow::Borrowed(self.text);
+        }
+        if has_functions(self.path) {
+            let code = self.text.replace('\0', "\\0");
+            return Cow::Owned(format!(
+                "this file holds a zero byte, written \\0 here:\n{code}"
+            ));
         }
         let head = self.text.split_inclusive('\n');
         let head: String = head.take_while(|line| !line.starts_with("@@")).collect();

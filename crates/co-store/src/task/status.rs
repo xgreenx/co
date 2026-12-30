@@ -5,6 +5,7 @@ use std::{
     fmt,
 };
 
+use crate::Mover;
 use co_core::{
     At,
     Cell as _,
@@ -199,6 +200,8 @@ impl Page<'_> {
             "",
             "Reviews, self-reviews, route agreements and release verdicts; a PR's discussion is its thread.",
         ]);
+        // The file changes with an event alone, so the time is that of the newest one.
+        let newest = task.events.last().map(|event| event.at);
         let mut turns = task.turns(carry);
         for subject in subjects {
             let change = subject.change();
@@ -220,7 +223,15 @@ impl Page<'_> {
                         tracing::warn!(%error, "co_store::task::Page::verdicts: whom the PR waits on is not known");
                         Some("not known, as GitHub did not tell which earlier verdicts count".to_owned())
                     },
-                    |turn| turn.map(|turn| format!("{} since {}", turn.who, turn.since)),
+                    |turn| match task.settled.get(change) {
+                        Some(settled) => {
+                            Some(format!("nobody: {} since {}", settled.body.state, settled.at))
+                        }
+                        None => turn.map(|turn| {
+                            let mover = turn.mover(newest.unwrap_or(turn.since));
+                            format!("{}, since {}", Mover::told(mover.as_ref()), turn.since)
+                        }),
+                    },
                 );
                 if let Some(waiting) = waiting {
                     let path = Task::thread_path(change);

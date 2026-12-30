@@ -86,7 +86,6 @@ use co_store::{
         Said,
         Task,
         Tasks as _,
-        Who,
     },
 };
 use jiff::Timestamp;
@@ -998,7 +997,7 @@ impl<'l> Look<'l> {
         for pr in task.unsettled_prs() {
             if let Ok(Some(turn)) = turns.turn(pr)
                 && let Ok(said) = turns.said(pr, turn.sha.as_ref(), listing.iter())
-                && turn.who == Who::Merge
+                && turn.is_complete()
             {
                 at_merge.push(AtMerge {
                     pr: pr.clone(),

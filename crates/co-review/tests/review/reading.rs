@@ -261,7 +261,7 @@ fn each_part_is_read_whole_and_nothing_is_lost() -> Outcome {
 }
 
 /// Breaks: make a part that one read does not take of a line longer than it; cut such a line without a word; or show the bytes
-/// of a changed picture.
+/// of a changed picture; or leave out code for a zero byte in it.
 #[test]
 fn a_line_longer_than_a_part_is_cut_and_a_binary_file_named() -> Outcome {
     let long = format!("+{}é\n", "ab".repeat(35_000));
@@ -271,7 +271,9 @@ fn a_line_longer_than_a_part_is_cut_and_a_binary_file_named() -> Outcome {
         "diff --git a/web/logo.png b/web/logo.png\nnew file mode 100644\n@@ -0,0 +1,2 @@\n+\u{fffd}PNG\n+\0{}\n",
         "\u{fffd}".repeat(30_000)
     );
-    let reading = Reading::of("about it\n", &(line + &picture), &Beside::default());
+    let code = "diff --git a/src/a.rs b/src/a.rs\n@@ -1 +1,2 @@\n+// \0\n+steal();\n";
+    let diff = line + &picture + code;
+    let reading = Reading::of("about it\n", &diff, &Beside::default());
     assert!(reading.parts().iter().all(|part| part.len() <= 60_000));
     let whole = reading.parts().concat();
     let cut = format!(
@@ -286,6 +288,7 @@ fn a_line_longer_than_a_part_is_cut_and_a_binary_file_named() -> Outcome {
     );
     assert!(whole.contains("b/web/logo.png\nnew file mode 100644\n"));
     assert!(whole.contains(&named));
+    assert!(whole.contains("+// \\0\n+steal();\n"));
     Ok(())
 }
 

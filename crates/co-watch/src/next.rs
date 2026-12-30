@@ -95,7 +95,6 @@ use co_store::{
         Task,
         TaskFile,
         Tasks as _,
-        Who,
     },
 };
 use jiff::Timestamp;
@@ -892,6 +891,7 @@ impl Next {
                 rows: &rows,
                 merges: &merging,
                 questions: &questions,
+                now: reads.store.now().into(),
             };
             let owners = task.turns(&mut carry).next_owners(&moves);
             let on = owners.on.get(member).into_iter().flatten();
@@ -1198,7 +1198,7 @@ impl Merging {
                 let Ok(Some(turn)) = turns.turn(pr) else {
                     continue
                 };
-                if turn.who == Who::Merge
+                if turn.is_complete()
                     && let Ok(said) = turns.said(
                         pr,
                         turn.sha.as_ref(),

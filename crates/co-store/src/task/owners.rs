@@ -1,6 +1,7 @@
 //! Whose move an open task waits on, from its events, its plan rows and what the gate and GitHub say of its PRs.
 
 use co_core::{
+    At,
     ChangeName,
     MANAGER,
     NamesChange as _,
@@ -28,7 +29,6 @@ use super::{
     Step,
     Turn,
     Turns,
-    Who,
 };
 use crate::{
     Mover,
@@ -163,6 +163,8 @@ pub struct Moves<'m> {
     pub merges: &'m dyn Merges,
     /// The questions asked in it.
     pub questions: &'m TaskQuestions,
+    /// The time.
+    pub now: At,
 }
 
 /// What keeps GitHub's merge button from working on an approved PR.
@@ -329,17 +331,16 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         Owners { unread, ..owners }
     }
 
-    /// The move on `pr` that `mover` names, or why it rests; none where its reviewers have it, since the thread that gave
-    /// `turn` tells who of them is asked, and for what.
+    /// The move on `pr`, whose thread gave `turn`, that `mover` names, or why it rests.
     fn judged_move(
         &mut self,
         pr: &ChangeName,
         mover: &Mover,
         turn: &Turn,
         (developer, managers): (&[&str], &[&str]),
-    ) -> Result<Option<Result<Found, String>>, C::Error> {
+    ) -> Result<Result<Found, String>, C::Error> {
         let one = |members: &[&str], why: String| Ok(Found::new(members, why, Some(pr)));
-        Ok(Some(match mover {
+        Ok(match mover {
             Mover::Author(_) if self.task.outside.contains_key(pr) => {
                 Err(format!("{pr} waits on its outside author"))
             }
@@ -352,9 +353,6 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             Mover::Owner => Err(format!("{pr} waits on {OWNER}'s merge")),
             Mover::Holder => Err(format!("{pr} is held")),
             Mover::Nobody(comes) => Err(format!("{pr} {comes}")),
-            Mover::Reviewers(_) | Mover::Lead if turn.who == Who::Reviewers => {
-                return Ok(None);
-            }
             Mover::Lead => {
                 let leads = self.led_by(pr, turn.sha.as_ref())?;
                 one(&leads, "decide the round of reviews".to_owned())
@@ -368,7 +366,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 };
                 one(&self.task.reviewers(pr, groups), why)
             }
-        }))
+        })
     }
 
     /// The moves an open change's turn gives, and why it rests where it gives none.
@@ -383,38 +381,36 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let Some(turn) = self.turn(pr)? else {
             return Ok((found, held));
         };
+        let thread = turn.mover(moves.now);
         let sha = turn.sha.as_ref();
         let developer: Vec<&str> = task.developer(pr, moves.gone).into_iter().collect();
         let notify: Vec<&str> = turn.notify.iter().map(String::as_str).collect();
         let outside = task.outside.contains_key(pr);
-        let judged = pr
-            .pull_request()
-            .filter(|_| !matches!(turn.who, Who::Settled(_)))
-            .and_then(|link| moves.merges.mover(link));
-        let judged = match judged {
-            Some(mover) => self.judged_move(pr, &mover, &turn, (&developer, managers))?,
-            None => None,
+        let judged = pr.pull_request().and_then(|link| moves.merges.mover(link));
+        // Where both name a reviewer, the thread tells who of them is asked, and for what.
+        let both = |mover: &Mover| {
+            mover.reviews() && thread.as_ref().is_some_and(Mover::reviews)
         };
-        match judged {
-            Some(Ok(one)) => {
-                found.push(one);
-                return Ok((found, held));
+        if let Some(mover) = judged.filter(|mover| !both(mover)) {
+            match self.judged_move(pr, &mover, &turn, (&developer, managers))? {
+                Ok(one) => found.push(one),
+                Err(rests) => held.push(rests),
             }
-            Some(Err(rests)) => {
-                held.push(rests);
-                return Ok((found, held));
-            }
-            None => {}
+            return Ok((found, held));
         }
-        match turn.who {
-            Who::Author if outside && !task.thread(&pr.subject()).is_empty() => {
+        match thread {
+            Some(Mover::Author(_))
+                if outside && !task.thread(&pr.subject()).is_empty() =>
+            {
                 held.push(format!("{pr} waits on its outside author"));
             }
-            Who::Author => found.push(Found::new(&developer, "its author", Some(pr))),
-            Who::Merge if outside => {
+            Some(Mover::Author(_)) => {
+                found.push(Found::new(&developer, "its author", Some(pr)))
+            }
+            None if outside => {
                 held.push(format!("{pr} waits on its outside author's merge"))
             }
-            Who::Merge => {
+            None => {
                 let Some(link) = pr.pull_request() else {
                     // GitHub knows nothing of it, so nobody but the lead merges its branch.
                     found.push(Found::new(&notify, "your merge", Some(pr)));

@@ -197,7 +197,6 @@ pub use turn::{
     SinceSize,
     Turn,
     Turns,
-    Who,
 };
 
 /// A task's step in the company's flow (docs/flow.md).

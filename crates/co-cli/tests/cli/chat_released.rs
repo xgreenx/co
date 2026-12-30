@@ -18,7 +18,10 @@ use co_core::{
     StaffLimits,
 };
 use co_fixtures::{
-    movers::FoundLast,
+    movers::{
+        FoundLast,
+        none_carried,
+    },
     settings::settings,
     tasks::{
         URL,
@@ -57,6 +60,7 @@ impl Office {
             written: Arc::default(),
             ledger: Arc::new(KeptLedger::of(Arc::clone(self.company.shared().reading()))),
             movers: Arc::new(FoundLast::of(None)),
+            carried: none_carried(),
         }))
     }
 }
