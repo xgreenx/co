@@ -230,8 +230,14 @@ fn a_turn_s_end_names_once_what_keeps_the_chat_from_its_next_piece() {
         assert_eq!(ran.code, Some(0), "{}", ran.err);
         ran.out.contains("task_id `b1`")
     };
-    post.1.lock().expect("the queue").behind = KeepsChat(vec![in_background()]);
+    post.1.lock().expect("the queue").behind = KeepsChat {
+        commands: vec![in_background()],
+        rests: false,
+    };
     assert!(!ends(false), "it goes on with nothing");
+    post.1.lock().expect("the queue").behind.rests = true;
+    assert_eq!((ends(false), ends(true)), (true, false), "at rest");
+    post.1.lock().expect("the queue").behind.rests = false;
     let seat = TookSeat {
         change: pull(URL).into(),
         at: Timestamp::UNIX_EPOCH.into(),

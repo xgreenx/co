@@ -321,7 +321,10 @@ fn who_a_taken_row_named_hears_who_took_it() {
         last.expect("a take")
     };
     assert_eq!(last().as_deref(), Some("c-1"));
-    desk.sent.1.lock().expect("the queue").behind = KeepsChat(vec![in_background()]);
+    desk.sent.1.lock().expect("the queue").behind = KeepsChat {
+        commands: vec![in_background()],
+        rests: false,
+    };
     let said = take().expect("its own row");
     let command =
         "- `make all`, since 01 January, 00:00Z: TaskStop with task_id `b1` stops it";

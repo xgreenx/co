@@ -1,4 +1,4 @@
-//! Which members sleep: put to rest, with nothing in hand. Nothing wakes them; their messages wait unread until their rest
+//! Which members sleep: put to rest, with no open request and no answer owed. Nothing wakes them; their messages wait unread until their rest
 //! ends.
 
 use std::{
@@ -41,7 +41,7 @@ use crate::{
 /// How long what the members have in hand is kept at most: a request can change with no move that the mailroom counts.
 const KEPT: Duration = Duration::from_secs(30);
 
-/// What tells a sleeping member from one at rest that still ends what it has in hand.
+/// What tells a sleeping member from one at rest that still ends a request or owes an answer.
 #[derive(Clone)]
 pub struct Sleepers {
     /// The daemon's mailroom, for the asks in a member's hands.

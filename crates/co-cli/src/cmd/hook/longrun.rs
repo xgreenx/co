@@ -2,7 +2,10 @@
 //! itself, the conversation's next hook asks what took so long. A command that waits, or may, is asked about nothing.
 
 use std::{
-    collections::HashSet,
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
     ffi::OsStr,
     fmt,
     fs,
@@ -26,6 +29,7 @@ use co_core::{
     Pid,
     Proc,
     Refusal,
+    SessionRecord,
     ToolUseId,
     daemon::{
         Daemon,
@@ -48,21 +52,24 @@ use serde::{
     Serialize,
 };
 
-use crate::cmd::hook::{
-    call::{
-        ToolCall,
-        ToolInput,
+use crate::cmd::{
+    hook::{
+        call::{
+            ToolCall,
+            ToolInput,
+        },
+        post::{
+            Conversation,
+            GAP,
+            Kept,
+        },
+        triggers::{
+            LongRun,
+            Table,
+        },
+        write::at,
     },
-    post::{
-        Conversation,
-        GAP,
-        Kept,
-    },
-    triggers::{
-        LongRun,
-        Table,
-    },
-    write::at,
+    msg::Wait,
 };
 
 /// The folder in the home's cache of the commands in the background: a folder per conversation, a file per call.
@@ -178,8 +185,8 @@ impl fmt::Display for InBackground {
     }
 }
 
-/// `chat.behind`: what runs in the background of the caller's chat and keeps it from the conversation of its next piece; none
-/// for a chat whose conversation is not exchanged.
+/// `chat.behind`: what runs in the background of the caller's chat and keeps it from the conversation of its next piece, or
+/// wakes the caller at rest; none for any other caller whose conversation is not exchanged.
 pub struct BehindRoute;
 
 impl Route for BehindRoute {
@@ -189,24 +196,45 @@ impl Route for BehindRoute {
     const WRITES: bool = false;
 }
 
-/// The commands that keep a chat as it is.
+/// The commands that keep a chat as it is, or wake its member at rest.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct KeepsChat(pub Vec<InBackground>);
+pub struct KeepsChat {
+    /// The commands.
+    pub commands: Vec<InBackground>,
+    /// Whether the member of the chat was put to rest.
+    pub rests: bool,
+}
 
 impl KeepsChat {
     /// What the caller reads of its own; none where nothing runs, or the daemon did not say.
     pub(crate) fn told_by(daemon: &dyn Daemon, within: Duration) -> Option<String> {
+        KeepsChat::asked(daemon, within)?.told()
+    }
+
+    /// The same for a caller at rest; none for any other.
+    pub(crate) fn told_at_rest(daemon: &dyn Daemon, within: Duration) -> Option<String> {
+        let keeps = KeepsChat::asked(daemon, within)?;
+        keeps.rests.then(|| keeps.told())?
+    }
+
+    fn asked(daemon: &dyn Daemon, within: Duration) -> Option<KeepsChat> {
         ask::<BehindRoute>(daemon, &(), within)
-            .inspect_err(|error| tracing::warn!(%error, "what keeps the chat from its next piece was not read"))
-            .ok()?
-            .told()
+            .inspect_err(|error| tracing::warn!(%error, "what runs in the background of the chat was not read"))
+            .ok()
     }
 
     /// What the member reads of them; none where nothing runs.
     pub fn told(&self) -> Option<String> {
-        let commands: Vec<String> = self.0.iter().map(InBackground::to_string).collect();
+        let commands: Vec<String> =
+            self.commands.iter().map(InBackground::to_string).collect();
         (!commands.is_empty()).then(|| {
+            if self.rests {
+                return format!(
+                    "You rest, and what runs in the background of this chat wakes you. Still running:\n{}\nStop each \
+                     that no open request or owed answer of yours needs, start no other, and end your turn.",
+                    commands.join("\n")
+                );
+            }
             format!(
                 "This chat goes on with its next piece only once nothing runs in its background. Still running:\n{}\nStop each \
                  that you need no more before you end your turn. One whose result you need may run on: the chat goes on after \
@@ -311,11 +339,36 @@ impl LongRuns {
         }
     }
 
+    /// Those of the chat of `session`, whose processes are `live` and which `left` other conversations for an empty one; none
+    /// where a process does not say what it runs.
+    pub(crate) fn of_chat(
+        home: &Home,
+        (session, live): (&str, &[SessionRecord]),
+        left: &BTreeSet<String>,
+    ) -> Result<Option<Vec<InBackground>>, Refusal> {
+        let wait = Wait::own(home, session);
+        let mut behind = Vec::new();
+        for record in live {
+            let (Some(_), Some(pid)) = (&record.session_id, record.pid) else {
+                return Ok(None);
+            };
+            let ran = record
+                .conversations()
+                .chain(left.iter().map(String::as_str));
+            let ran: HashSet<SessionId> = ran
+                .map(str::parse)
+                .collect::<Result<_, _>>()
+                .map_err(Refusal::of)?;
+            behind.extend(LongRuns::running(home, &ran, Pid(pid), &wait)?);
+        }
+        Ok(Some(behind))
+    }
+
     /// Those that run below a chat's process `claude`, by the records under `home` of each of its `conversations`: a `/clear` ends
     /// none. The process alone tells the end of one: the transcript names none that a member stopped. A wait for messages is
     /// none: the chat has nothing under way in it, and starts it anew. The process of the one that `wait` records, or the shell
     /// above it, stands for no command that began beside it.
-    pub(crate) fn running(
+    fn running(
         home: &Home,
         conversations: &HashSet<SessionId>,
         claude: Pid,

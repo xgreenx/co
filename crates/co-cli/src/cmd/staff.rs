@@ -1,5 +1,6 @@
 //! `staff`, `harness` and `join`: members and their sessions.
 
+mod last_turn;
 mod manager;
 pub mod overview;
 
@@ -170,6 +171,7 @@ use crate::{
             Sent,
         },
         staff::{
+            last_turn::LastTurn,
             manager::ManagerCard,
             overview::{
                 Overview,
@@ -279,11 +281,11 @@ pub enum StaffCommand {
     Lift(LiftArgs),
     /// make this machine's builds slow, or fast again whoever slowed them (manager)
     Quiet(QuietArgs),
-    /// put a member to rest, or end its rest: at rest it gets no look, row, review or reminder of a later look (manager or
-    /// team lead)
+    /// put a member to rest, or end its rest: at rest it gets no look, row, review or reminder of a later look, and
+    /// its rows wait (manager or team lead)
     Rest(RestArgs),
-    /// make the company one of its sizes: so many members of each role take work, the others rest once they are done with
-    /// what they have in hand; without a name, the sizes (manager or team lead)
+    /// make the company one of its sizes: so many members of each role take work, the others rest once their requests are
+    /// done and they owe no answer; without a name, the sizes (manager or team lead)
     Size(SizeArgs),
 }
 
@@ -728,20 +730,39 @@ impl RestArgs {
             company.loggable(why, "the words hold")?;
         }
         let limits = company.build().limits()?;
+        let line = |roster: &Roster, now| match because {
+            Some(why) => roster.put_to_rest(name, &me, why, (now, &limits)),
+            None => roster.call(name, &me, now),
+        };
+        let before = store.reading().roster()?;
+        let last_turns =
+            LastTurn::before(&[line(&before, company.now())?], &before, company)?;
+        let rows = match (because, before.member(name)) {
+            (Some(_), Some(member)) => {
+                daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?
+                    .get(&member.session)
+                    .map(|hand| hand.waiting_with(name))
+            }
+            _ => None,
+        };
+        for last_turn in &last_turns {
+            last_turn.ask(company)?;
+        }
         store.write(|write| {
-            let (roster, now) = (Roster::of(write)?, company.now());
-            let line = match because {
-                Some(why) => roster.put_to_rest(name, &me, why, (now, &limits))?,
-                None => roster.call(name, &me, now)?,
-            };
+            let line = line(&Roster::of(write)?, company.now())?;
             Ok::<_, Refusal>(write.add_rows(&[line], REST)?)
         })?;
         ctx.out.print(match because {
             Some(_) => format!(
-                "{name} rests once it is done with what it has in hand: its messages wait until `co staff rest {name} --end`\n"
+                "{name} rests once its requests are done and it owes no answer: its messages wait until `co staff rest {name} \
+                 --end`\n"
             ),
             None => format!("{name} gets work again\n"),
         })?;
+        ctx.out.print(rows.unwrap_or_default())?;
+        for last_turn in &last_turns {
+            ctx.out.print(last_turn.to_string())?;
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -790,18 +811,26 @@ impl SizeArgs {
             limits: &company.build().limits()?,
             hands: &daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?,
         };
-        let resized = match dry_run {
-            true => {
-                let roster = store.reading().roster()?;
-                resizing.of(&roster)?
-            }
-            false => store.write(|write| {
-                let resized = resizing.of(&Roster::of(write)?)?;
-                write.add_rows(&resized.lines(&me, company.now()), SIZE)?;
-                Ok::<_, Refusal>(resized)
-            })?,
-        };
+        let before = store.reading().roster()?;
+        let planned = resizing.of(&before)?;
+        if dry_run {
+            ctx.out.print(planned.to_string())?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        let last_turns =
+            LastTurn::before(&planned.lines(&me, company.now()), &before, company)?;
+        for last_turn in &last_turns {
+            last_turn.ask(company)?;
+        }
+        let resized = store.write(|write| {
+            let resized = resizing.of(&Roster::of(write)?)?;
+            write.add_rows(&resized.lines(&me, company.now()), SIZE)?;
+            Ok::<_, Refusal>(resized)
+        })?;
         ctx.out.print(resized.to_string())?;
+        for last_turn in &last_turns {
+            ctx.out.print(last_turn.to_string())?;
+        }
         Ok(ExitCode::SUCCESS)
     }
 }

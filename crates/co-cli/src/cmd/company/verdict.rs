@@ -1045,7 +1045,11 @@ impl Given {
                 format!("the word to {lead} why {change} is critical"),
             );
         }
-        let round = written.round(co.carry.as_mut(), &mut post);
+        let round = written.round(co.carry.as_mut(), &mut post).map(|left| {
+            if left == Leaves::More {
+                leaves = Leaves::More;
+            }
+        });
         Post::landed(round, format!("telling whose move {change} is"));
         Ok(leaves)
     }
@@ -1113,12 +1117,12 @@ struct Written<'t> {
 impl Written<'_> {
     /// Says whose move the PR is after the write: the daemon hears of an approve, and tells the author once every review
     /// is in and CI passed; it tells the author of `changes` at the end of the round, which is printed. Then prints whom
-    /// the writer wakes. A verdict beside the seats moves nobody.
+    /// the writer wakes. A verdict beside the seats moves nobody, and may leave its writer a message to send.
     fn round(
         &self,
         carry: &mut dyn Carries<Error = CarryError>,
         post: &mut Post<'_, '_>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Leaves, Refusal> {
         let last = self.task.verdicts().next_back();
         if last.is_some_and(|given| given.body.beside.is_some()) {
             return self.untold(post.out);
@@ -1140,7 +1144,8 @@ impl Written<'_> {
             Some(Decision::Changes) => self.later(post.out)?,
             None => {}
         }
-        self.notify(carry, post.out)
+        self.notify(carry, post.out)?;
+        Ok(Leaves::Nothing)
     }
 
     /// Says when the PR's developer, or who hears in its place, hears of the `changes` just recorded; nothing after that
@@ -1193,10 +1198,10 @@ impl Written<'_> {
     }
 
     /// Says that the PR's developer, or who hears in its place, did not hear of the `changes` just recorded, and how the
-    /// writer tells it; nothing after another verdict, or that one's own.
-    fn untold(&self, out: &mut dyn Write) -> Result<(), Refusal> {
+    /// writer tells it, which it leaves to the writer; nothing after another verdict, or that one's own.
+    fn untold(&self, out: &mut dyn Write) -> Result<Leaves, Refusal> {
         let Some(verdict) = self.task.verdicts().next_back() else {
-            return Ok(());
+            return Ok(Leaves::Nothing);
         };
         let writer = self.task.member_id(verdict.session);
         let hears = self.task.hears_of(self.change, self.gone);
@@ -1207,8 +1212,9 @@ impl Written<'_> {
             out.print(format_args!(
                 "{named} was not told of your changes: write to it with `co msg send {to} --ask --body-file -`\n"
             ))?;
+            return Ok(Leaves::More);
         }
-        Ok(())
+        Ok(Leaves::Nothing)
     }
 
     /// `member` with its label in brackets, where that says more.

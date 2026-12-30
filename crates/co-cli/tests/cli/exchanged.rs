@@ -39,6 +39,7 @@ use co_core::{
     Pid,
     Refusal,
     SessionRecord,
+    StaffLimits,
     SystemClock,
     Taken,
     daemon::{
@@ -343,8 +344,8 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
 }
 
 /// The member worked on a row, took the next one and has a review too. Breaks: answer the review first, and nothing starts the
-/// chat again; ask for a summary of the row whose conversation is stored; or ask for none where nobody exchanges the chat and
-/// its conversation is lost.
+/// chat again; ask for a summary of the row whose conversation is stored, or a member at rest for one; or ask for none where
+/// nobody exchanges the chat and its conversation is lost.
 #[test]
 fn a_next_row_goes_on_before_a_review_and_asks_for_no_summary() -> Outcome {
     for is_exchanged in [true, false] {
@@ -379,12 +380,17 @@ fn a_next_row_goes_on_before_a_review_and_asks_for_no_summary() -> Outcome {
         };
         assert_eq!(unsummed, expected);
         assert_eq!(due.clears(), is_exchanged);
+        let roster = case.roster()?;
+        let now = jiff::Timestamp::now();
+        let rest = (now, &StaffLimits::default());
+        case.logs(roster.put_to_rest("dry-developer", "local_lead", "a test", rest)?)?;
+        assert_eq!(case.due(RUNS, false)?, None, "one at rest is asked nothing");
     }
     Ok(())
 }
 
 /// Breaks: leave out a command from before a `/clear`, which the staff log alone tells of; or tell a member whose chat keeps its
-/// conversation of one.
+/// conversation of one, but for a member at rest, which it wakes.
 #[test]
 fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
     for is_exchanged in [true, false] {
@@ -411,8 +417,20 @@ fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
             format!(r#"{{"command":"make all","folder":"/w","start":"{start}"}}"#);
         fs::write(kept.join("toolu_1"), command)?;
         let told = case.asks::<BehindRoute>(&());
+        let roster = case.roster()?;
+        let rest = (jiff::Timestamp::now(), &StaffLimits::default());
+        let rest = roster.put_to_rest("dry-developer", "local_lead", "a test", rest)?;
+        case.logs(rest)?;
+        let at_rest = case.asks::<BehindRoute>(&());
         running.kill()?;
         running.wait()?;
+        let at_rest = at_rest?.told().unwrap_or_default();
+        assert!(
+            at_rest.starts_with("You rest, ")
+                && at_rest.contains("that no open request or owed answer of yours needs")
+                && at_rest.contains("- `make all`, since "),
+            "{at_rest}"
+        );
         let told = told?.told().unwrap_or_default();
         assert_eq!(
             told.contains("- `make all`, since "),

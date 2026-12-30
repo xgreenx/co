@@ -1,10 +1,7 @@
 //! The chats whose conversation is exchanged, as the daemon knows them.
 
 use std::{
-    collections::{
-        BTreeSet,
-        HashSet,
-    },
+    collections::BTreeSet,
     io,
     sync::{
         Arc,
@@ -21,18 +18,14 @@ use super::{
     hearing::StoreHearing,
     pressing::LiveLooks,
 };
-use crate::cmd::{
-    hook::longrun::{
-        InBackground,
-        LongRuns,
-    },
-    msg::Wait,
+use crate::cmd::hook::longrun::{
+    InBackground,
+    LongRuns,
 };
 use co_core::{
     At,
     CompanyRoles,
     Home,
-    Pid as OwnPid,
     Refusal,
     SessionRecord,
     SessionRecords,
@@ -43,7 +36,6 @@ use co_messages::{
     msg::held::Present as _,
 };
 use co_review::fresh::Over;
-use co_session::session::SessionId;
 use co_store::{
     action::Action,
     roster::Roster,
@@ -147,23 +139,7 @@ impl ChatProcesses {
         session: &str,
         live: &[SessionRecord],
     ) -> Result<Option<Vec<InBackground>>, Refusal> {
-        let left = self.hearing.left(session)?;
-        let wait = Wait::own(&self.home, session);
-        let mut behind = Vec::new();
-        for record in live {
-            let (Some(_), Some(pid)) = (&record.session_id, record.pid) else {
-                return Ok(None);
-            };
-            let ran = record
-                .conversations()
-                .chain(left.iter().map(String::as_str));
-            let ran: HashSet<SessionId> = ran
-                .map(str::parse)
-                .collect::<Result<_, _>>()
-                .map_err(Refusal::of)?;
-            behind.extend(LongRuns::running(&self.home, &ran, OwnPid(pid), &wait)?);
-        }
-        Ok(Some(behind))
+        LongRuns::of_chat(&self.home, (session, live), &self.hearing.left(session)?)
     }
 
     /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.

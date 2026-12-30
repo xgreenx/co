@@ -180,6 +180,10 @@ impl Freshness {
         let Some(mut due) = due.and_then(|due| due.leaving(left_open)) else {
             return Ok(None);
         };
+        // One at rest is asked how far its rows are once its rest ended.
+        if !due.is_summed() && roster.rest_of(&member.name).is_some() {
+            return Ok(None);
+        }
         if clears && due.clears() && matches!(due.over, Over::Took(_)) {
             let exchanges = Exchanges::of(company.build)?;
             if exchanges.is_some_and(|set| set.serves(member)) {
@@ -221,16 +225,21 @@ impl Freshness {
         Ok(())
     }
 
-    /// What runs in the background of the chat of `caller` and keeps it from its next piece.
+    /// What runs in the background of the chat of `caller` and keeps it from its next piece, or wakes it at rest.
     fn behind(&self, caller: &Caller) -> Result<KeepsChat, Refusal> {
         let session = self.identify.asking(caller)?.member;
         let roster = self.store.reading().roster()?;
         let chats = Exchanges::chats(&self.looks.settings(), &roster)?;
-        let behind = match chats.contains(session.as_str()) {
+        let member = roster.by_session(session.as_str());
+        let rests = member.is_some_and(|member| roster.rest_of(&member.name).is_some());
+        let behind = match rests || chats.contains(session.as_str()) {
             true => self.processes.behind(session.as_str())?,
             false => None,
         };
-        Ok(KeepsChat(behind.unwrap_or_default()))
+        Ok(KeepsChat {
+            commands: behind.unwrap_or_default(),
+            rests,
+        })
     }
 
     /// What is known of the actions that `caller` asks for.
