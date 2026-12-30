@@ -858,12 +858,7 @@ impl Mailroom {
 
     /// The open question that `ask` carries, handed on or not.
     pub fn question_of(&self, ask: MessageId) -> Option<QuestionId> {
-        let carries =
-            |open: &&Open| open.ask == ask || self.index.latest(open.ask) == ask;
-        self.questions()
-            .open()
-            .find(carries)
-            .map(|open| open.question.id)
+        self.index.question_of(ask)
     }
 
     /// The items on the owner's list, in the order added.
@@ -1171,14 +1166,6 @@ impl Mailroom {
     pub(crate) fn asker<'a>(&'a self, ask: &'a Ask) -> &'a str {
         let first = self.index.firsts.get(&ask.sent.id);
         first.map_or(&ask.sent.sender, |first| &first.asker)
-    }
-
-    /// The members that owe an answer to the ask `id`.
-    pub(crate) fn owing(&self, id: MessageId) -> Vec<String> {
-        let inboxes = self.index.inboxes.iter();
-        let owing =
-            inboxes.filter(|(_, inbox)| inbox.open().any(|ask| ask.sent.id == id));
-        owing.map(|(member, _)| member.clone()).collect()
     }
 
     /// Each open ask with the member that owes its answer, by member.
@@ -1724,6 +1711,14 @@ impl Index {
                     }
                 }
                 self.answers(sent);
+                let mut got = sent.to.iter().filter(|to| sent.asks(to)).peekable();
+                if self.asking
+                    && !sent.answer
+                    && got.peek().is_some()
+                    && let Some(question) = self.question_of(sent.id)
+                {
+                    self.questions.reached(question, got.cloned());
+                }
             }
             Record::Read(Read { id, reader, at }) => self.inbox(reader).read(*id, *at),
             Record::Parked(parked) | Record::ParkedNeed(parked) => {
@@ -1933,6 +1928,13 @@ impl Index {
 
     fn inbox(&mut self, member: &str) -> &mut Inbox {
         self.inboxes.entry(member.to_owned()).or_default()
+    }
+
+    /// The open question that `ask` carries, handed on or not.
+    fn question_of(&self, ask: MessageId) -> Option<QuestionId> {
+        let carries = |open: &&Open| open.ask == ask || self.latest(open.ask) == ask;
+        let open = self.questions.open().find(carries)?;
+        Some(open.question.id)
     }
 
     /// Takes `ask`, which carried a question until it went on, out of every queue: whoever it reached has it no more.

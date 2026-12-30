@@ -402,10 +402,13 @@ impl Scene {
             .map(str::to_owned)
     }
 
-    /// Whether `member` has `open` to answer, which its own asker never does: one of `got`, whom its ask went to, though it
-    /// rests or another came back since, and whoever has its role now.
-    fn has(&self, open: &Open, got: &[String], member: &str) -> bool {
-        let got = got.iter().any(|one| self.directory().heir(one) == member);
+    /// Whether `member` has `open` to answer, which its own asker never does: one whom its ask went to, though
+    /// it marked or answered that ask, rests or another came back since, and whoever has its role now.
+    fn has(&self, open: &Open, member: &str) -> bool {
+        let got = open
+            .got
+            .iter()
+            .any(|one| self.directory().heir(one) == member);
         (got || self.holding(&open.to).iter().any(|holder| holder == member))
             && !self.asked(open, member)
     }
@@ -1210,15 +1213,14 @@ impl Questioning {
 
 impl Waits for Questioning {
     fn waiting(&self, member: &str) -> Vec<Waiting> {
-        let open: Vec<(Open, Vec<String>)> = self.sending.room.read(|mailroom| {
-            let open = mailroom.questions().open();
-            open.map(|open| (open.clone(), mailroom.owing(open.ask)))
-                .collect()
-        });
+        let open: Vec<Open> = self
+            .sending
+            .room
+            .read(|mailroom| mailroom.questions().open().cloned().collect());
         let now = self.sending.clock.now();
         let mut waiting = Vec::new();
         let mut scenes = BTreeMap::new();
-        for (open, got) in open {
+        for open in open {
             let task = &open.question.about.task;
             let scene = scenes.entry(task.clone()).or_insert_with(|| {
                 self.scene(task)
@@ -1231,7 +1233,7 @@ impl Waits for Questioning {
                 continue;
             };
             let late = open.late(now);
-            let mine = scene.has(&open, &got, member);
+            let mine = scene.has(&open, member);
             let own = scene.asked(&open, member);
             if scene.task.open() && (mine || own && late) {
                 waiting.push(Waiting {
@@ -1382,8 +1384,7 @@ impl Answer<AnswerRoute> for Questioning {
         let scene = self.scene(&open.question.about.task)?;
         let me = by.member.as_str();
         let manages = scene.directory().is_manager(me);
-        let got = self.sending.room.read(|mailroom| mailroom.owing(open.ask));
-        let answers = manages || scene.has(&open, &got, me);
+        let answers = manages || scene.has(&open, me);
         match act {
             Reply::Decision { decision } if manages => {
                 self.decision(by, &scene, &open, decision)
