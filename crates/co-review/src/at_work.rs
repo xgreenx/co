@@ -104,30 +104,42 @@ impl fmt::Display for Hands<'_> {
 }
 
 impl InWork {
+    /// Whether the member began `one` of these: it took that, or let it go so lately that it stays with it, so that the row
+    /// reads free again.
+    fn begun(one: &FreeRow) -> bool {
+        one.row.taker().is_some() || one.row.free_for().is_some()
+    }
+
     /// The pieces that keep a member from `row` of `task`: those it began, and for a free row also those that the plan
     /// means for it. None that serves a feature of `row` keeps it, and none at all where it began one of those: the plan may
     /// mean every row of a feature for one member, who takes them one after another or into one request.
     fn against(&self, task: &Task, row: &Row) -> Vec<&FreeRow> {
-        let begun = |one: &FreeRow| one.row.taker().is_some();
         let beside = |one: &FreeRow| one.task == task.id && one.row.shares_feature(row);
-        if self.rows.iter().any(|one| begun(one) && beside(one)) {
+        if self
+            .rows
+            .iter()
+            .any(|one| InWork::begun(one) && beside(one))
+        {
             return Vec::new();
         }
-        let blocks =
-            |one: &&FreeRow| !beside(one) && (begun(one) || row.free_for().is_some());
+        let blocks = |one: &&FreeRow| {
+            !beside(one) && (InWork::begun(one) || row.free_for().is_some())
+        };
         self.rows.iter().filter(blocks).collect()
     }
 
     /// Why a take of `row` of `task` is refused to a member with this in work: any row that it began, one of the same feature
     /// too, else what the plan means for it.
     pub(crate) fn refuses(&self, task: &Task, row: &Row) -> Option<Refusal> {
-        let begun = self.rows.iter().filter(|one| one.row.taker().is_some());
+        let begun = self.rows.iter().filter(|one| InWork::begun(one));
         let begun: Vec<&FreeRow> = begun.collect();
         if !begun.is_empty() {
             return Some(Refusal::new(format!(
-                "you have {} in work: hand it in or park it with `co leave` before you take another row, but for one that \
-                 goes into its request (`--joins <that row>`) or mends what you broke live (`--mend \"<what broke>\"`).",
-                Hands(begun)
+                "you have {} in work: hand it in first, but for a row that goes into its request (`--joins <that row>`) or \
+                 mends what you broke live (`--mend \"<what broke>\"`); where it waits for somebody else, another row is \
+                 yours only after {}.",
+                Hands(begun),
+                self.bounds.stuck
             )));
         }
         let meant = self.against(task, row);

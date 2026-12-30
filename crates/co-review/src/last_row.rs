@@ -11,16 +11,21 @@ use std::{
 };
 
 use co_core::{
+    At,
     Body,
     ChangeName,
     Event,
     LastRows,
+    QuestionId,
     StaffLimits,
     TaskId,
 };
-use co_ledger::stages::{
-    Stages,
-    Standing,
+use co_ledger::{
+    stages::{
+        Stages,
+        Standing,
+    },
+    times::Waits as Times,
 };
 use co_store::{
     Plan,
@@ -29,12 +34,16 @@ use co_store::{
     Stage,
     Wait,
     Waits,
+    What,
     order::{
         Orders,
         Places,
         Subtask,
     },
-    raised::TaskQuestions,
+    raised::{
+        RaisedId,
+        TaskQuestions,
+    },
     roster::{
         Hold,
         Member,
@@ -54,9 +63,13 @@ use co_store::{
         Tasks,
     },
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::{
+    allowance::Bounds,
     at_rest::Moves,
     at_work::Known,
     beside::SmallRows,
@@ -70,6 +83,7 @@ use crate::{
         MemberNow,
         OwnRow,
         OwnRows,
+        Parked,
         WaitsFor,
     },
     plan::Ended,
@@ -211,11 +225,14 @@ impl OpenTask<'_> {
                     && !in_main(row)
                     && !asked(row)
             });
+            let waits = (!writes)
+                .then(|| WaitsFor::of(state.wait(), told.map(|standing| standing.stage)));
             OwnRow {
                 row: FreeRow::of(&self.task, row),
-                waits: (!writes).then(|| {
-                    WaitsFor::of(state.wait(), told.map(|standing| standing.stage))
-                }),
+                stays: waits
+                    .as_ref()
+                    .is_some_and(|waits| board.stays(&self.task, row, waits)),
+                waits,
                 held: !board.goes_on(&self.task, row),
             }
         };
@@ -257,17 +274,20 @@ impl Open {
 #[derive(Clone, Copy)]
 pub(crate) struct Crew<'r> {
     roster: &'r Roster,
-    allowance: u8,
+    bounds: Bounds,
+    /// When the board is read.
+    now: Timestamp,
     /// The owner's hold.
     hold: Option<&'r Hold>,
 }
 
 impl<'r> Crew<'r> {
-    /// Those of `roster`, each with up to `allowance` points in work.
-    pub(crate) fn of(roster: &'r Roster, allowance: u8) -> Crew<'r> {
+    /// Those of `roster` at `now`, each within `bounds`.
+    pub(crate) fn of(roster: &'r Roster, bounds: Bounds, now: Timestamp) -> Crew<'r> {
         Crew {
             roster,
-            allowance,
+            bounds,
+            now,
             hold: roster.hold.as_ref(),
         }
     }
@@ -296,8 +316,12 @@ pub(crate) struct Board<'r> {
     pub(crate) waits: Waits,
     /// The place of each row in the one order they are offered in.
     pub(crate) places: Places,
-    /// The points that a member may hold.
-    pub(crate) allowance: u8,
+    /// What a member may hold.
+    pub(crate) bounds: Bounds,
+    /// From then on a wait is so new that its member stays with the row.
+    pub(crate) lately: Timestamp,
+    /// Since when each question waits, or waited, for its answer.
+    asked: BTreeMap<QuestionId, At>,
     hold: Option<&'r Hold>,
     /// What it asks of a row that it offers.
     needs: OfferNeeds,
@@ -319,9 +343,18 @@ impl<'r> Board<'r> {
     ) -> Result<Board<'r>, StoreError> {
         let Crew {
             roster,
-            allowance,
+            bounds,
+            now,
             hold,
         } = crew;
+        let lately = now
+            .checked_sub(SignedDuration::from(bounds.stuck))
+            .unwrap_or(Timestamp::MIN);
+        let asked = told.all().filter_map(|raised| match &raised.id {
+            RaisedId::Question(id) => Some((*id, raised.since)),
+            RaisedId::Blocker(_) => None,
+        });
+        let asked = asked.collect();
         listing
             .tasks
             .sort_by(|one, other| orders.by_task(one, other));
@@ -352,7 +385,9 @@ impl<'r> Board<'r> {
             tasks,
             waits,
             places,
-            allowance,
+            bounds,
+            lately,
+            asked,
             hold,
             needs: OfferNeeds::default(),
             stages: None,
@@ -378,12 +413,76 @@ impl<'r> Board<'r> {
         self.stages.as_ref()?.rows.get(&subtask)
     }
 
+    /// Whether the member that took `row` of `task` stays with it although it waits for `waits`: for a run, or for somebody
+    /// else since a moment ago. One that was handed in keeps nobody.
+    fn stays(&self, task: &Task, row: &Row, waits: &WaitsFor) -> bool {
+        let (WaitsFor::Plan(wait), Some(take)) = (waits, task.take_of(row)) else {
+            return false;
+        };
+        let standing = self.standing(task, row);
+        if standing.is_some_and(|one| !one.requests.is_empty() && one.drafts.is_empty()) {
+            return false;
+        }
+        let needed = match wait {
+            Wait::For(needed) => needed.as_slice(),
+            Wait::State(_) => &[],
+        };
+        let mut since = take
+            .at
+            .max(standing.and_then(|one| one.moved).unwrap_or(take.at));
+        for one in needed {
+            match &one.need.what {
+                What::Run(_) => return true,
+                What::Question { id, .. } => {
+                    since = since.max(self.asked.get(id).copied().unwrap_or(since));
+                }
+                _ => {}
+            }
+        }
+        self.is_late(since)
+    }
+
+    /// Whether `at` is so late that who waits since then stays with its row.
+    pub(crate) fn is_late(&self, at: At) -> bool {
+        Timestamp::from(at) > self.lately
+    }
+
+    /// The rows that `member` let go for an answer so lately that it stays with them, and that nobody took since.
+    fn parked(&self, member: &Member) -> Vec<Parked> {
+        let let_go = |event: &Event| match &event.body {
+            Body::Left(left) => {
+                event.session == member.session
+                    && left.because.is_none()
+                    && !left.waits.is_empty()
+            }
+            _ => false,
+        };
+        let of = |open: &OpenTask<'_>| {
+            let rows = open.rows.iter().filter(|row| {
+                let mut events = open.task.events_of(row.id()).rev();
+                row.taker().is_none()
+                    && events
+                        .by_ref()
+                        .take_while(|(_, event)| self.is_late(event.at))
+                        .any(|(_, event)| let_go(event))
+            });
+            let parked = rows.map(|row| Parked {
+                row: FreeRow::of(&open.task, row),
+                waits: !self.waits.state(&open.task.id, row).ready(),
+            });
+            parked.collect::<Vec<Parked>>()
+        };
+        let going = self.tasks.iter().filter(|open| open.task.paused.is_none());
+        going.flat_map(of).collect()
+    }
+
     /// How `member` stands.
     pub(crate) fn now(&self, member: &Member) -> MemberNow {
         let own = self.tasks.iter().filter_map(|open| open.own(member, self));
         MemberNow {
             tasks: own.collect(),
-            allowance: self.allowance,
+            parked: self.parked(member),
+            bounds: self.bounds,
             put_to_rest: self.roster.rest_of(&member.name).cloned(),
         }
     }
@@ -525,8 +624,17 @@ impl<'r> Board<'r> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Those of `roster`.
-    pub(crate) fn crew<'r>(&self, roster: &'r Roster) -> Crew<'r> {
-        Crew::of(roster, self.config.routing.allowance)
+    pub(crate) fn crew<'r>(&self, roster: &'r Roster) -> Result<Crew<'r>, CompanyError> {
+        let now = self.store.as_ref().now();
+        Ok(Crew::of(roster, self.bounds()?, now))
+    }
+
+    /// What the company lets a member hold.
+    pub(crate) fn bounds(&self) -> Result<Bounds, CompanyError> {
+        Ok(Bounds {
+            allowance: self.config.routing.allowance,
+            stuck: Times::of(self.build)?.stuck,
+        })
     }
 
     /// What an offer of a row of `open` needs, with the steps that `store` holds.
@@ -550,7 +658,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| store.plan(id);
         let needs = self.offer_needs(store, &open);
-        let board = Board::of(self.crew(roster), open, plan, &told)?;
+        let board = Board::of(self.crew(roster)?, open, plan, &told)?;
         Ok(board.offering(needs).told(self.stages.stages()))
     }
 
@@ -565,7 +673,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Board<'r>, CompanyError> {
         let needs = self.offer_needs(write, &open);
         let plan = |id: &str| write.plan(id);
-        let board = Board::of(self.crew(roster), open, plan, &known.questions)?;
+        let board = Board::of(self.crew(roster)?, open, plan, &known.questions)?;
         Ok(board.offering(needs).told(known.stages))
     }
 

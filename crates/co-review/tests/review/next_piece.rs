@@ -25,7 +25,10 @@ use co_core::{
 use co_fixtures::{
     orders::Orders as _,
     pr,
-    tasks::pull,
+    tasks::{
+        AT,
+        pull,
+    },
 };
 use co_ledger::stages::{
     Stages,
@@ -33,7 +36,10 @@ use co_ledger::stages::{
 };
 use co_messages::messages::mailroom::OpenAsk;
 use co_review::{
-    at_rest::Moves,
+    at_rest::{
+        Moves,
+        OpenQuestion,
+    },
     at_work::SENT_BACK,
     leave::Leaving,
     next_piece::{
@@ -64,7 +70,10 @@ use co_store::{
     task::Tasks as _,
 };
 use co_sys::Used;
-use jiff::SignedDuration;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::fixture::{
     Desk,
@@ -445,17 +454,51 @@ fn a_run_for_one_row_hides_only_what_is_not_begun() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name a row whose member waits for an answer about it; or let an ask from before the take, or one that is
-/// answered, keep it silent.
+/// By the plan a row waits for another one, or for a run: the first frees its member after as long as the times say, the
+/// second never. Breaks: let either free it at once; or let the time free it from its own run.
+#[test]
+fn a_row_that_waits_by_the_plan_keeps_its_member_for_a_while() -> Outcome {
+    for (waits, minutes, expected) in [
+        ("`C`", 14, None),
+        ("`C`", 16, Some("B")),
+        ("`run 128`", 16, None),
+    ] {
+        let case = format!("{waits} after {minutes} minutes");
+        let mut desk = desk()?;
+        let free = "free (developer)";
+        desk.plan(&[
+            ("A", free, "any", "open"),
+            ("B", free, "any", "open"),
+            ("C", "dev-two", "any", "open"),
+        ])?;
+        desk.co("dev-row")
+            .take(desk.id(), alone("A", Moves::default()))?;
+        let plan = desk.file("plan.md");
+        let plan = plan.replacen("| any |", &format!("| {waits} |"), 1);
+        fs::write(desk.path("plan.md"), plan)?;
+        desk.go_to(AT.parse::<Timestamp>()? + Duration::from_secs(minutes * 60));
+        let named = desk.piece("dev-row", Ended)?;
+        assert_eq!(named.as_deref(), expected, "{case}");
+        let took = desk
+            .co("dev-row")
+            .take(desk.id(), alone("B", Moves::default()));
+        assert_eq!(took.is_ok(), expected.is_some(), "{case}");
+    }
+    Ok(())
+}
+
+/// Breaks: name a row whose member has long waited for an answer about it; or let an ask from before the take, or one that
+/// is answered, keep it silent.
 #[test]
 fn a_taken_row_is_not_named_while_its_member_waits_for_an_answer() -> Outcome {
-    let desk = desk()?;
+    let mut desk = desk()?;
     desk.plan(&[
         ("A", "dev-row", "any", "open"),
         ("B", "dev-row", "any", "open"),
     ])?;
     desk.co("dev-row").take(desk.id(), "A")?;
     let take = desk.store().load(&desk.task)?.row_takes["A"].at;
+    desk = desk.later();
     let second = Duration::from_secs(1);
     let about: Subtask = format!("{}/A", desk.task).parse()?;
     let named =
@@ -515,8 +558,8 @@ fn open_ask(at: At, about: Option<&Subtask>) -> Outcome<OpenAsk> {
 }
 
 /// What a turn's end names, `co take` lists and gives; what it refuses, neither names. A begun row keeps its member from
-/// another one, a run for it too, but for one that waits for an answer or a question that is about it.
-/// Breaks: let a run free its member; count an ask or a question for another row, or an ask that tells none, as one for this
+/// another one, a run for it too, but for one that has waited for an answer or a question about it for as long as the times
+/// say. Breaks: let a wait free its member at once, or never; let a run free its member; count an ask or a question for another row, or an ask that tells none, as one for this
 /// row; count none of them for it; or let the three answer by rules of their own.
 #[test]
 fn who_waits_for_an_answer_is_named_the_row_that_a_take_gives() -> Outcome {
@@ -526,9 +569,15 @@ fn who_waits_for_an_answer_is_named_the_row_that_a_take_gives() -> Outcome {
     let after = |desk: &Desk| -> Outcome<At> {
         Ok(desk.store().load(&desk.task)?.row_takes["A"].at + Duration::from_secs(1))
     };
-    let work = |desk: &Desk, of: Option<&str>| Moves {
-        work: BTreeSet::from([(desk.id().clone(), of.map(str::to_owned))]),
-        ..Moves::default()
+    let question = |desk: &Desk, of: Option<&str>| -> Outcome<Moves> {
+        Ok(Moves {
+            questions: BTreeSet::from([OpenQuestion {
+                task: desk.id().clone(),
+                row: of.map(str::to_owned),
+                at: after(desk)?,
+            }]),
+            ..Moves::default()
+        })
     };
     let runs = |desk: &Desk, of: Option<&str>| Moves {
         runs: BTreeSet::from([(desk.id().clone(), of.map(str::to_owned))]),
@@ -554,20 +603,31 @@ fn who_waits_for_an_answer_is_named_the_row_that_a_take_gives() -> Outcome {
             &|desk| Ok(asks(open_ask(after(desk)?, None)?)),
             Err("M-0007 waits for an answer and tells no row"),
         ),
-        (&|desk| Ok(work(desk, Some("A"))), Ok("a question of yours")),
-        (&|desk| Ok(work(desk, None)), Ok("a question of yours")),
+        (&|desk| question(desk, Some("A")), Ok("a question of yours")),
+        (&|desk| question(desk, None), Ok("a question of yours")),
         (&|desk| Ok(runs(desk, Some("A"))), Err("")),
         (&|desk| Ok(runs(desk, None)), Err("")),
-        (&|desk| Ok(work(desk, Some("B"))), Err("")),
+        (&|desk| question(desk, Some("B")), Err("")),
     ];
-    // Both rows are free, or the plan means them for the member.
-    for owner in ["free (developer)", "dev-row"] {
+    // Both rows are free, or the plan means them for the member; and it waits for less than the times say, or for longer.
+    let places = [
+        ("free (developer)", 10),
+        ("free (developer)", 20),
+        ("dev-row", 10),
+        ("dev-row", 20),
+    ];
+    for (owner, minutes) in places {
         for (number, (waits, expected)) in cases.iter().enumerate() {
-            let case = format!("case {number}, for {owner}");
-            let desk = desk()?;
+            let case = format!("case {number}, for {owner}, after {minutes} minutes");
+            let expected = match expected {
+                Ok(_) if minutes < 15 => &Err(""),
+                expected => expected,
+            };
+            let mut desk = desk()?;
             desk.plan(&[("A", owner, "any", "open"), ("B", owner, "any", "open")])?;
             desk.co("dev-row")
                 .take(desk.id(), alone("A", Moves::default()))?;
+            desk.go_to(AT.parse::<Timestamp>()? + Duration::from_secs(minutes * 60));
             let beside = Beside {
                 moves: waits(&desk)?,
                 ..Beside::default()
@@ -595,7 +655,6 @@ fn who_waits_for_an_answer_is_named_the_row_that_a_take_gives() -> Outcome {
                     let refused = took.err().ok_or("taken")?.to_string();
                     assert!(refused.contains("A in work"), "{case}: {refused}");
                     assert!(refused.contains(says), "{case}: {refused}");
-                    assert_eq!(refused.contains("M-0007"), !says.is_empty(), "{case}");
                 }
             }
         }
@@ -607,23 +666,29 @@ fn who_waits_for_an_answer_is_named_the_row_that_a_take_gives() -> Outcome {
 /// gathers all the rows of the task.
 #[test]
 fn a_question_for_the_whole_task_excuses_the_only_row_held_there() -> Outcome {
-    let desk = desk()?;
+    let mut desk = desk()?;
     let free = "free (developer)";
     desk.plan(&[
         ("A", free, "any", "open"),
         ("B", free, "any", "open"),
         ("C", free, "any", "open"),
     ])?;
-    let take = |row: &str| {
+    let at: At = AT.parse()?;
+    let take = |desk: &Desk, row: &str| {
         let moves = Moves {
-            work: BTreeSet::from([(desk.id().clone(), None)]),
+            questions: BTreeSet::from([OpenQuestion {
+                task: desk.id().clone(),
+                row: None,
+                at,
+            }]),
             ..Moves::default()
         };
         desk.co("dev-row").take(desk.id(), alone(row, moves))
     };
-    take("A")?;
-    take("B")?;
-    let refused = take("C").err().ok_or("taken")?.to_string();
+    take(&desk, "A")?;
+    desk = desk.later();
+    take(&desk, "B")?;
+    let refused = take(&desk, "C").err().ok_or("taken")?.to_string();
     assert!(refused.contains("A, "), "{refused}");
     assert!(refused.contains("names no row"), "{refused}");
     Ok(())
@@ -901,7 +966,7 @@ fn an_offer_to_all_anew_begins_its_time_again() -> Outcome {
         co.offered(&to.into_iter().map(told).collect::<Vec<_>>())?;
         Ok(())
     };
-    let since = |desk: &Desk| -> Outcome<(Vec<jiff::Timestamp>, usize)> {
+    let since = |desk: &Desk| -> Outcome<(Vec<Timestamp>, usize)> {
         let roster = Roster::of(desk.store())?;
         let untaken = desk.co("dev-row").untaken(&roster)?;
         let heard = untaken.iter().map(|one| one.heard.len()).sum();

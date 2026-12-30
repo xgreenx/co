@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use co_ledger::gripes::Minutes;
 use co_store::Row;
 
 use crate::free::FreeRow;
@@ -11,13 +12,23 @@ pub(crate) const ABOUT: u32 = 1;
 /// The most points of a row that nobody is asked to split.
 const SMALL: u32 = 3;
 
+/// What the company lets a member hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    /// The points it should come to ([`Routing::allowance`](co_core::Routing::allowance)).
+    pub allowance: u8,
+    /// So long it stays with a piece that waits for somebody else ([`Waits::stuck`](co_ledger::times::Waits::stuck)).
+    pub stuck: Minutes,
+}
+
 /// What a member can work on now, against the points it should come to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InWork {
-    /// Its rows that wait for nothing, less one of a task for each open pull request there that names no row.
+    /// Its rows that wait for nothing, less one of a task for each open pull request there that names no row, and those that
+    /// it stays with although they wait.
     pub(crate) rows: Vec<FreeRow>,
-    /// The points it should come to ([`Routing::allowance`](co_core::Routing::allowance)).
-    pub(crate) allowance: u8,
+    /// What it may hold.
+    pub(crate) bounds: Bounds,
 }
 
 impl InWork {
@@ -37,7 +48,7 @@ impl InWork {
 
     /// The points that are still missing.
     pub(crate) fn left(&self) -> u32 {
-        u32::from(self.allowance).saturating_sub(self.points())
+        u32::from(self.bounds.allowance).saturating_sub(self.points())
     }
 
     /// It without `row` of `task`.
@@ -68,7 +79,7 @@ impl InWork {
 
     /// Whether several rows go past the aim; one alone may be of any size.
     pub(crate) fn past(&self) -> bool {
-        self.rows.len() > 1 && self.points() > u32::from(self.allowance)
+        self.rows.len() > 1 && self.points() > u32::from(self.bounds.allowance)
     }
 }
 
@@ -84,7 +95,7 @@ impl fmt::Display for InWork {
             f,
             "{} of {} points in work: {}",
             self.points(),
-            self.allowance,
+            self.bounds.allowance,
             rows.join(", ")
         )
     }

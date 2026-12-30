@@ -41,8 +41,8 @@ struct Written {
     waits: Waits,
 }
 
-/// How long a call for a review waits for its readers, by `[waits]`; a time that the file leaves out is that of
-/// [`Waits::default`].
+/// How long a call for a review waits for its readers, and a member for somebody else, by `[waits]`; a time that the file
+/// leaves out is that of [`Waits::default`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Waits {
@@ -59,6 +59,9 @@ pub struct Waits {
     /// This long after the call the drafts of a design go out, whoever's is missing.
     #[serde(deserialize_with = "Waits::time")]
     pub draft: Minutes,
+    /// A member whose piece waits for somebody else has it alone for this long before it may take another.
+    #[serde(deserialize_with = "Waits::time")]
+    pub stuck: Minutes,
 }
 
 impl Default for Waits {
@@ -68,6 +71,7 @@ impl Default for Waits {
             next: Minutes(3),
             alone: Minutes(20),
             draft: Minutes(30),
+            stuck: Minutes(15),
         }
     }
 }

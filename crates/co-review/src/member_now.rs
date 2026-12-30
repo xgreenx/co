@@ -13,7 +13,10 @@ use co_store::{
 };
 
 use crate::{
-    allowance::InWork,
+    allowance::{
+        Bounds,
+        InWork,
+    },
     at_work::AtRest,
     free::FreeRow,
 };
@@ -81,6 +84,8 @@ pub(crate) struct OwnRow {
     pub(crate) row: FreeRow,
     /// What it waits for, whatever the owner's hold says; none for one that leaves its member something to write.
     pub(crate) waits: Option<WaitsFor>,
+    /// Whether its member stays with it although it waits: for a run, or for somebody else since a moment ago.
+    pub(crate) stays: bool,
     /// Whether the owner's hold stops it.
     pub(crate) held: bool,
 }
@@ -90,6 +95,15 @@ impl OwnRow {
     pub(crate) fn ready(&self) -> bool {
         self.waits.is_none() && !self.held
     }
+}
+
+/// A row that a member let go a moment ago for an answer.
+#[derive(Clone, Debug)]
+pub(crate) struct Parked {
+    /// The row, with its task.
+    pub(crate) row: FreeRow,
+    /// Whether it still waits.
+    pub(crate) waits: bool,
 }
 
 /// What a member has in one open task.
@@ -135,8 +149,10 @@ impl OwnRows {
 pub struct MemberNow {
     /// What it has in each open task, but for those where it has nothing.
     pub(crate) tasks: Vec<OwnRows>,
-    /// The points that it may hold.
-    pub(crate) allowance: u8,
+    /// The rows that it let go so lately that it stays with them.
+    pub(crate) parked: Vec<Parked>,
+    /// What it may hold.
+    pub(crate) bounds: Bounds,
     /// The rest that it was put to, with rows of its own or without.
     pub put_to_rest: Option<Rest>,
 }
@@ -161,19 +177,23 @@ impl MemberNow {
     }
 
     /// What it has in work, nothing of a paused task or under the owner's hold: a row with an open pull request, a held
-    /// one and one that waits don't count. Nothing tells which row a pull request without one is for, so it takes off the
-    /// largest.
+    /// one and one that waits don't count, but for one that it stays with. Nothing tells which row a pull request without
+    /// one is for, so it takes off the largest.
     pub(crate) fn in_work(&self) -> InWork {
         let of = |own: &OwnRows| {
+            let stays = |own: &&OwnRow| own.stays && !own.held;
             let ready = own.rows.iter().filter(|own| own.ready());
             let mut ready: Vec<&OwnRow> = ready.collect();
             ready.sort_by_key(|own| Reverse(InWork::weight(&own.row.row)));
             let rows = ready.into_iter().skip(own.rowless);
+            let rows = rows.chain(own.rows.iter().filter(stays));
             rows.map(|own| own.row.clone()).collect::<Vec<_>>()
         };
+        let parked = self.parked.iter().filter(|one| one.waits);
+        let parked = parked.map(|one| one.row.clone());
         InWork {
-            rows: self.going().flat_map(of).collect(),
-            allowance: self.allowance,
+            rows: self.going().flat_map(of).chain(parked).collect(),
+            bounds: self.bounds,
         }
     }
 
@@ -183,10 +203,11 @@ impl MemberNow {
         self.going().flat_map(|own| own.begun(OwnRow::ready))
     }
 
-    /// The same as if no hold of the owner's stood.
-    pub(crate) fn to_start_past_hold(&self) -> impl Iterator<Item = &FreeRow> {
+    /// The rows whose member has to know what it did for them: those it can work on now, as if no hold of the owner's stood,
+    /// and those it stays with.
+    pub(crate) fn remembered(&self) -> impl Iterator<Item = &FreeRow> {
         self.going()
-            .flat_map(|own| own.begun(|own| own.waits.is_none()))
+            .flat_map(|own| own.begun(|own| own.waits.is_none() || own.stays))
     }
 
     /// Its open pieces that leave it nothing to write, each with what it waits for.

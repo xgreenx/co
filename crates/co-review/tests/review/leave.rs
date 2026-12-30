@@ -5,6 +5,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::Path,
+    time::Duration,
 };
 
 use co_core::{
@@ -64,6 +65,7 @@ use co_store::{
         Tasks as _,
     },
 };
+use jiff::Timestamp;
 
 use crate::fixture::{
     Desk,
@@ -364,6 +366,42 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     let Took { row, .. } = desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(row.owner, "dev-9 (took; was free (developer))");
     assert!(busy()?, "dev-9 is at rest with the row it took back");
+    Ok(())
+}
+
+/// Who parks a row for an answer stays with it for as long as the times say: no other row and no empty conversation, then
+/// both. A row that was given back keeps nobody. Breaks: let a park free its member at once, or never.
+#[test]
+fn a_parked_row_keeps_its_member_for_a_while() -> Outcome {
+    let start: Timestamp = LATER.parse()?;
+    let taken = |leaving: Leaving, minutes: u64| -> Outcome<Result<String, String>> {
+        let mut desk = desk()?;
+        let plan = desk.file("plan.md");
+        let third = "| C. the bell | free (developer) | open | 1 |\n";
+        fs::write(desk.path("plan.md"), format!("{plan}{third}"))?;
+        desk.go_to(start);
+        desk.co("dev-9").leave(desk.id(), "A", leaving)?;
+        desk.questions
+            .0
+            .replace(Some(vec![question("Q-0012", unanswered())?]));
+        desk.go_to(start + Duration::from_secs(minutes * 60));
+        let alone = Wanted {
+            said: TakeSaid {
+                alone: Some("the bell rings".to_owned()),
+                ..TakeSaid::default()
+            },
+            ..Wanted::from("C")
+        };
+        let took = desk.co("dev-9").take(desk.id(), alone);
+        Ok(took
+            .map(|took| took.row.id().to_owned())
+            .map_err(|refused| refused.to_string()))
+    };
+    let refused = taken(leaving()?, 14)?.expect_err("it stays with A");
+    assert!(refused.contains("A in work"), "{refused}");
+    assert_eq!(taken(leaving()?, 16)?, Ok("C".to_owned()));
+    let back = Leaving::back("It needs a locksmith.".to_owned(), None)?;
+    assert_eq!(taken(back, 1)?, Ok("C".to_owned()));
     Ok(())
 }
 

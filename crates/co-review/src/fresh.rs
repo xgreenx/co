@@ -49,6 +49,7 @@ use serde::{
 };
 
 use crate::{
+    allowance::Bounds,
     at_rest::Moves,
     company::{
         Company,
@@ -61,7 +62,10 @@ use crate::{
         FreshReviews,
         LastCall,
     },
-    holds::TellsStages,
+    holds::{
+        TellsMoves,
+        TellsStages,
+    },
     last_row::{
         Board,
         Crew,
@@ -623,6 +627,8 @@ pub struct Tells<'a> {
     pub questions: &'a dyn TellsQuestions,
     /// How far the rows are.
     pub stages: &'a dyn TellsStages,
+    /// What moves the members' rows on beside their own work.
+    pub moves: &'a dyn TellsMoves,
 }
 
 /// Whose sessions begin an empty conversation once a row of their own has ended, they took their next piece, or they gave
@@ -788,14 +794,14 @@ impl FreshStart<'_> {
         &self,
         store: &ReadStore,
         tells: Tells<'_>,
-        allowance: u8,
+        bounds: Bounds,
         one: Option<&str>,
     ) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
         let ended = self.ended(store, one)?.into_iter();
         let over = ended
             .map(|(session, row)| (session, Over::Row(row)))
             .collect();
-        let unneeded = self.unneeded(store, over, tells, allowance)?.into_iter();
+        let unneeded = self.unneeded(store, over, tells, bounds)?.into_iter();
         let rows = unneeded.filter_map(|(session, due)| match due.over {
             Over::Row(row) => Some((session, row)),
             Over::Took(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => None,
@@ -804,16 +810,16 @@ impl FreshStart<'_> {
     }
 
     /// The members whose conversation is over and whose memory nothing needs any more; of `one` alone, where that names a
-    /// session. `allowance` is what a member may hold.
+    /// session. `bounds` say what a member may hold.
     pub fn due(
         &self,
         store: &ReadStore,
         tells: Tells<'_>,
-        allowance: u8,
+        bounds: Bounds,
         one: Option<&str>,
     ) -> Result<BTreeMap<String, Due>, CompanyError> {
         let over = self.over(store, one)?;
-        self.unneeded(store, over, tells, allowance)
+        self.unneeded(store, over, tells, bounds)
     }
 
     /// Those of `over` whose memory nothing needs any more: none that still writes a row which it can work on now, or could
@@ -825,7 +831,7 @@ impl FreshStart<'_> {
         store: &ReadStore,
         over: BTreeMap<String, Over>,
         tells: Tells<'_>,
-        allowance: u8,
+        bounds: Bounds,
     ) -> Result<BTreeMap<String, Due>, CompanyError> {
         if over.is_empty() {
             return Ok(BTreeMap::new());
@@ -834,16 +840,19 @@ impl FreshStart<'_> {
         let plan = |id: &str| store.plan(id);
         let open = Open::of(store)?;
         let told = tells.questions.named_in(store, open.tasks())?;
-        let board = Board::of(Crew::of(roster, allowance), open, plan, &told)?;
+        let board = Board::of(Crew::of(roster, bounds, store.now()), open, plan, &told)?;
         let board = board.told(tells.stages.stages());
         let listing = store.tasks()?;
+        let moves = tells.moves.moves();
         let mut due = BTreeMap::new();
         for (session, over) in over {
+            let own = roster.by_session(&session).map(|member| moves.of(member));
+            let own = own.unwrap_or_default();
             let keeps = match &over {
                 // Its take said that no row before it was in work.
                 Over::Took(_) => false,
                 Over::Row(_) | Over::Reviews(_) | Over::Rested(_) | Over::Long(_) => {
-                    self.keeps_memory(&board, &session)
+                    self.keeps_memory(&board, &own, &session)
                 }
             };
             let Some(member) = roster.by_session(&session).filter(|_| !keeps) else {
@@ -903,30 +912,33 @@ impl FreshStart<'_> {
         Ok((unsummed, summed))
     }
 
-    /// Whether `session` still writes a row on `board` that it took (a held one too), so that its memory is needed, or is not
-    /// running on the roster.
-    pub(crate) fn keeps_memory(&self, board: &Board<'_>, session: &str) -> bool {
+    /// Whether `session` still writes or stays with a row on `board` that it took (a held one too), which `moves` does not go
+    /// on with, so that its memory is needed, or is not running on the roster.
+    pub(crate) fn keeps_memory(
+        &self,
+        board: &Board<'_>,
+        moves: &Moves,
+        session: &str,
+    ) -> bool {
         let running = self.roster.running.contains_key(session);
         let Some(member) = self.roster.by_session(session).filter(|_| running) else {
             return true;
         };
-        board.writes(member, |_| true)
+        board.keeps(member, moves)
     }
 }
 
 impl Board<'_> {
-    /// Whether `member` took a row that `counts` and still writes it, or could without a hold of the owner's.
-    fn writes(&self, member: &Member, counts: impl Fn(&FreeRow) -> bool) -> bool {
-        self.now(member).to_start_past_hold().any(|row| {
+    /// Whether `member` still writes a row that it took, or could without a hold of the owner's, or stays with one that
+    /// waits. One that `moves` goes on with is none.
+    pub(crate) fn keeps(&self, member: &Member, moves: &Moves) -> bool {
+        let stands = self.now(member);
+        let writes = |row: &FreeRow| {
             let take = self.take(row);
-            take.is_some_and(|take| take.name == member.name) && counts(row)
-        })
-    }
-
-    /// Whether `member` goes on in the same conversation with a row that it takes now: it still writes one before it, which
-    /// `moves` does not go on with.
-    pub(crate) fn goes_on_beside(&self, member: &Member, moves: &Moves) -> bool {
-        self.writes(member, |row| !self.goes_on_alone(row, member, moves))
+            take.is_some_and(|take| take.name == member.name)
+                && !self.goes_on_alone(row, member, moves)
+        };
+        !stands.parked.is_empty() || stands.remembered().any(writes)
     }
 }
 
@@ -938,9 +950,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         roster: &Roster,
         one: Option<&str>,
     ) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
-        let (store, allowance) = (self.store.as_ref(), self.config.routing.allowance);
+        let (store, bounds) = (self.store.as_ref(), self.bounds()?);
         self.fresh_start(roster, None)
-            .awaiting(store, self.tells(), allowance, one)
+            .awaiting(store, self.tells(), bounds, one)
     }
 
     /// The members whose memory nothing needs any more, as [`FreshStart::due`] finds them; `one` alone, where that names a
@@ -950,12 +962,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         roster: &Roster,
         one: Option<&str>,
     ) -> Result<BTreeMap<String, Due>, CompanyError> {
-        let allowance = self.config.routing.allowance;
+        let bounds = self.bounds()?;
         let reviews = FreshReviews::of(self.build)?;
         self.fresh_start(roster, reviews.as_ref()).due(
             self.store.as_ref(),
             self.tells(),
-            allowance,
+            bounds,
             one,
         )
     }
@@ -974,8 +986,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let over = Over::Rested(Rested { since, cold });
         let over = BTreeMap::from([(session.to_owned(), over)]);
-        let (store, allowance) = (self.store.as_ref(), self.config.routing.allowance);
-        let mut due = fresh.unneeded(store, over, self.tells(), allowance)?;
+        let (store, bounds) = (self.store.as_ref(), self.bounds()?);
+        let mut due = fresh.unneeded(store, over, self.tells(), bounds)?;
         Ok(due.remove(session))
     }
 
@@ -983,6 +995,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Tells {
             questions: &*self.questions,
             stages: &*self.stages,
+            moves: &*self.moves,
         }
     }
 

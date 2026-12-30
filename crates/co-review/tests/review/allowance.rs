@@ -686,10 +686,7 @@ fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
     let at_work = desk(8, &rows)?;
     for row in ["B", "C"] {
         let refused = take(&at_work, row, None).expect_err(row).to_string();
-        assert!(
-            refused.contains("A in work: hand it in or park it"),
-            "{refused}"
-        );
+        assert!(refused.contains("A in work: hand it in first"), "{refused}");
     }
     assert_eq!(take(&at_work, "B", Some("the oven is cold"))?, "B");
 
