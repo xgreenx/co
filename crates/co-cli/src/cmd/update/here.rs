@@ -35,6 +35,9 @@ const MEMORY: Bytes = Bytes(24 * Bytes::GB);
 /// The most that a build's folder holds. A build from nothing leaves about 5 GB, estimated from the newest copy of each part,
 /// and each version after it adds about half a GB, so some thirty versions begin with what was compiled before.
 const FOLDER: Bytes = Bytes(30 * Bytes::GB);
+/// The most that the folder of the tests holds. A build begins without what was compiled before where that takes two thirds of
+/// it, 8 GB.
+const TESTS: Bytes = Bytes(12 * Bytes::GB);
 
 /// What builds a version here.
 #[derive(Clone, Copy)]
@@ -85,7 +88,8 @@ impl Here<'_> {
     pub fn tests(&self, commit: &Sha, scripts: &Path) -> Result<Results, Refusal> {
         let packed = self.clippy(commit)?;
         let folder = self.folder.join("tests");
-        let making = self.making(commit, &folder);
+        let mut making = self.making(commit, &folder);
+        making.bounds.folder = TESTS;
         let laid = making.lay(making.suites(&packed)?)?;
         let results = laid.run(Outside {
             compiler: &self.toolchain.join("bin"),

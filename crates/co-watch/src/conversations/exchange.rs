@@ -212,6 +212,9 @@ pub struct LaidCalls {
     pub marks: Marks,
     /// How many bytes the transcript has with them.
     pub length: u64,
+    /// Their commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
 }
 
 /// What opens an action in a chat.
@@ -269,9 +272,9 @@ impl Move {
         self.fits(told).then_some(keeper)
     }
 
-    /// Whether it opens a review, for which the daemon reads what may take long.
-    fn is_review(&self) -> bool {
-        matches!(self.action.act, Act::Review { .. })
+    /// Whether the daemon opens it, for which it reads what may take long.
+    fn is_opened(&self) -> bool {
+        matches!(self.action.act, Act::Review { .. } | Act::Work(_))
     }
 
     /// Whether the conversation that the chat ran lies there still, and no other one that came up there.
@@ -1140,21 +1143,21 @@ impl<C: Chats> Exchange<C> {
         }
         let opened = self.open(conversations, (session, one)).unwrap_or_else(|why| {
             tracing::warn!(session, action = %one.action, %why, "an action is not opened in the chat that came to it");
-            false
+            Vec::new()
         });
-        Ok(Some(self.wakes(&roster, (session, one), opened)))
+        Ok(Some(self.wakes(&roster, (session, one), &opened)))
     }
 
-    /// Opens the action of `one` in the conversation that was laid in the chat of `session`; whether that holds it now. A chat
+    /// Opens the action of `one` in the conversation that was laid in the chat of `session`: the commands that this holds now. A chat
     /// whose process runs reads nothing of what is written into its file.
     fn open(
         &self,
         conversations: &Conversations,
         (session, one): (&str, &Move),
-    ) -> Result<bool, Refusal> {
+    ) -> Result<Vec<String>, Refusal> {
         let roster = self.store.reading().roster()?;
         if roster.laid.get(session) != Some(&one.at) || self.chats.runs(session)? {
-            return Ok(false);
+            return Ok(Vec::new());
         }
         let conversation = &one.conversation;
         // By the moment of the exchange, so that its lines are known again after a stop.
@@ -1178,7 +1181,8 @@ impl<C: Chats> Exchange<C> {
         if transcript.has_calls(of).map_err(Refusal::of)? {
             // A stop may have come before they were written down.
             one.laid.iter().for_each(lands);
-            return Ok(true);
+            let laid = one.laid.iter().flat_map(|laid| &laid.commands);
+            return Ok(laid.cloned().collect());
         }
         let stands = || -> Result<(u64, u64), Refusal> {
             let file = fs::metadata(&one.file).map_err(Refusal::of)?;
@@ -1189,14 +1193,20 @@ impl<C: Chats> Exchange<C> {
         let Opened { calls, marks } = self.opens.opens(came)?;
         tracing::info!(session, action = %one.action, calls = calls.len(), took = ?began.elapsed(), "an action is opened for a chat");
         if calls.is_empty() {
-            return Ok(false);
+            return Ok(Vec::new());
         }
         let text = transcript.with_calls(&calls, of);
         let Some(text) = text.map_err(Refusal::of)? else {
             return Err(Refusal::new("nothing can follow its last line"));
         };
         let length = u64::try_from(text.len()).map_err(Refusal::of)?;
-        let laid = LaidCalls { marks, length };
+        let commands: Vec<String> =
+            calls.iter().map(|call| call.command.clone()).collect();
+        let laid = LaidCalls {
+            marks,
+            length,
+            commands: commands.clone(),
+        };
         let stored = Move {
             laid: Some(laid.clone()),
             ..one.clone()
@@ -1208,7 +1218,7 @@ impl<C: Chats> Exchange<C> {
         }
         one.file.replace_with(&text).map_err(Refusal::of)?;
         lands(&laid);
-        Ok(true)
+        Ok(commands)
     }
 
     /// What the lead is told of the chat of `session`, which does not come to the conversation of `action`; none where it knows.
@@ -1284,29 +1294,42 @@ impl<C: Chats> Exchange<C> {
         )
     }
 
-    /// The message that starts the chat of `session` again, where its action is `opened` in the conversation or not. It holds
+    /// The message that starts the chat of `session` again, whose conversation holds the commands `opened`. It holds
     /// nothing of what the action's commands print: a stranger may have written that, and a message is read as an order.
     fn wakes(
         &self,
         roster: &Roster,
         (session, one): (&str, &Move),
-        opened: bool,
+        opened: &[String],
     ) -> Tell {
+        // The texts of its rules lie there too.
+        let ran: Vec<&str> = opened
+            .iter()
+            .map(String::as_str)
+            .filter(|command| command.starts_with("co "))
+            .collect();
         let who = roster
             .by_session(session)
             .map(|member| format!("You are {}, {}. ", member.name, member.role));
         let action = &one.action;
         let next = match &action.act {
-            Act::Work(row) => format!(
-                "`co take {} {}` prints what it is, how far it is, what was decided of it and its steps",
-                row.task, row.row
-            ),
+            Act::Work(row) => match !ran.is_empty() {
+                true => format!(
+                    "`{}` was run for you: what each prints now stands above, so run none of it again. Messages that nobody read \
+                     come with your next step. Go on from there",
+                    ran.join("`, `")
+                ),
+                false => format!(
+                    "`co take {} {}` prints what it is, how far it is, what was decided of it and its steps",
+                    row.task, row.row
+                ),
+            },
             Act::Review { change, .. } => {
                 let kind = match change {
                     ChangeName::PullRequest(_) => "pr",
                     ChangeName::Number(_) => "change",
                 };
-                match opened {
+                match !ran.is_empty() {
                     true => format!(
                         "`co {kind} take {change}` was run for you, with each of its parts: all that it prints stands above, so \
                          run none of it again. Review it now, and hand it in by the form that the last part names"
@@ -1472,11 +1495,15 @@ impl<C: Chats> Duty for Exchange<C> {
             );
             tells.extend(self.stays(&roster, told, (session, action), &why));
         }
-        // What a pass tells goes out at its end: a chat that is ready is started before a review is read.
-        let (reviews, others): (Vec<_>, Vec<_>) =
-            moves.iter().partition(|(_, one)| one.is_review());
-        for (session, one) in others.into_iter().chain(reviews) {
-            if one.is_review() && !tells.is_empty() {
+        // What a pass tells goes out at its end: a chat that is ready is started before another one's action is read.
+        // A row goes before a review.
+        let mut order: Vec<_> = moves.iter().collect();
+        order.sort_by_key(|(_, one)| {
+            let is_row = matches!(one.action.act, Act::Work(_));
+            (one.is_opened(), !is_row)
+        });
+        for (session, one) in order {
+            if one.is_opened() && !tells.is_empty() {
                 self.looks_at = Some(now);
                 break;
             }

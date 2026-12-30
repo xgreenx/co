@@ -608,7 +608,7 @@ fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
 
 impl Case {
     /// The member has the rows `Page` and `Wire`, and its chat was given the first.
-    fn has_two_rows(&self) -> Outcome {
+    pub(crate) fn has_two_rows(&self) -> Outcome {
         let row = |row: &str| {
             format!(
                 "| **{row}. it** | dry-developer (took; was free (developer)) | open |\n"

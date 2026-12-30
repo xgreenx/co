@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use clap::Args;
 use co_core::{
     CompanyRoles,
+    HookRoom,
     Refusal,
     TaskId,
     daemon::ask,
@@ -133,7 +134,23 @@ impl Company<'_> {
         if owed.is_empty() {
             return String::new();
         }
-        let asks: String = owed.iter().map(Owed::to_string).collect();
+        // The oldest that fit, as of the messages that a hook brings.
+        let mut room = HookRoom::hook();
+        let mut asks = String::new();
+        let mut others = Vec::new();
+        for one in owed {
+            let text = one.to_string();
+            match others.is_empty() && room.take(&text) {
+                true => asks += &text,
+                false => others.push(one.id.to_string()),
+            }
+        }
+        if !others.is_empty() {
+            asks += &format!(
+                "\nMore wait, and `co msg show <id>` prints each: {}",
+                others.join(", ")
+            );
+        }
         format!(
             "Asks at {action} that were read and not answered. They wait for you now:{asks}\n"
         )

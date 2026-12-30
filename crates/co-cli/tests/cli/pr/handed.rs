@@ -1184,6 +1184,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     let laid = LaidCalls {
         marks,
         length: fs::metadata(heard.transcript())?.len(),
+        commands: Vec::new(),
     };
     reader.lands(came(folder), &laid)?;
     let own = heard.takes(&checkout.path());
