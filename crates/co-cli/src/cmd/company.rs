@@ -463,6 +463,22 @@ impl Post<'_, '_> {
         }
     }
 
+    /// Prompts whoever goes on with the open request `pr`, at the row that it is for, with `text`; else the lead of its task,
+    /// or the manager where no open task links it.
+    fn tell_author(
+        &mut self,
+        co: &Company<'_>,
+        pr: &PullRequestRef,
+        text: String,
+    ) -> Result<(), Refusal> {
+        let tasks = co.store.tasks()?;
+        let linked = tasks.iter().rows_for(pr).next();
+        match linked {
+            Some((task, rows)) => self.tell_piece(co, task, rows, text, Kind::Prompt),
+            None => self.tell(MANAGER, text, Kind::Prompt),
+        }
+    }
+
     /// Sends `text` to `member`, an action, a team lead or the manager, as `kind` and prints who got it.
     fn tell(&mut self, member: &str, text: String, kind: Kind) -> Result<(), Refusal> {
         let sent = self.place.send(member, text, kind)?;

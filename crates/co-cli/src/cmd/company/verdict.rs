@@ -1240,6 +1240,7 @@ impl Written<'_> {
     /// Tells the author of a change that no pull request shows, or who hears in its place, of the approve that was its last.
     fn ready(
         &self,
+        co: &Company<'_>,
         carry: &mut dyn Carries<Error = CarryError>,
         post: &mut Post<'_, '_>,
     ) -> Result<(), Refusal> {
@@ -1261,7 +1262,8 @@ impl Written<'_> {
                     true => Kind::Prompt,
                     false => Kind::Notice,
                 };
-                post.tell(to, text.to_string(), kind)
+                let rows = task.rows_of(change, Of::Work);
+                post.tell_piece(co, task, rows, text.to_string(), kind)
             }
             _ => Ok(()),
         }

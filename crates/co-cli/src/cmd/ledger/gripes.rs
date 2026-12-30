@@ -228,7 +228,7 @@ impl Answered {
         members.filter(move |member| no && *member != self.by)
     }
 
-    /// Tells `member` the reason. Answers who got it.
+    /// Says the reason at the row that `member` last named the gripe on. Answers who got it.
     pub fn tell(
         &self,
         member: &str,
@@ -240,6 +240,11 @@ impl Answered {
             id = gripe.id,
             text = gripe.text(),
         );
-        company.tell(member, text, Kind::Notice)
+        let named = gripe.named.iter().rev();
+        let row = named
+            .filter(|naming| naming.by == member)
+            .find_map(|naming| naming.row.as_ref());
+        let row = row.ok_or_else(|| Refusal::new("they named it on no row"))?;
+        company.tell(&row.to_string(), text, Kind::Notice)
     }
 }

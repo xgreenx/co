@@ -372,16 +372,7 @@ impl Command for JoinArgs {
         );
         if author != co.session.id {
             Post::landed(
-                co.rows_of(&url).map_err(Refusal::from).and_then(|rows| {
-                    let task = co.store.load(&rows.task)?;
-                    post.tell_piece(
-                        &co,
-                        &task,
-                        &rows.rows,
-                        piece.told(&url),
-                        Kind::Prompt,
-                    )
-                }),
+                post.tell_author(&co, &url, piece.told(&url)),
                 format!("the notice to the author of {url}"),
             );
         }
