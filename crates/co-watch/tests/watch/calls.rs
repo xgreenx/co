@@ -1836,7 +1836,7 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
         1,
         "{calls:?}"
     );
-    let names = format!("`co msg send <task/row> --verdict {URL} --body-file -`");
+    let names = format!("`co msg send {URL}#<role> --verdict {URL} --body-file -`");
     assert!(
         calls
             .iter()
@@ -1891,7 +1891,7 @@ fn the_last_seat_that_nobody_takes_is_the_leads_once_until_a_take() {
         format!("{URL} lacks one review alone, as developer"),
         "**Called:** dry-peer, dry-second.".to_owned(),
         "**Takes such reviews now:** dry-peer.".to_owned(),
-        format!("`co msg send <task/row> --verdict {URL} --body-file -`"),
+        format!("`co msg send {URL}#<role> --verdict {URL} --body-file -`"),
     ];
     for says in says {
         assert!(text.contains(&says), "{says}: {text}");

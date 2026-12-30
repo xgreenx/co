@@ -148,6 +148,7 @@ use crate::{
         settings::kept::KeptChecks,
     },
 };
+use co_review::own_piece::ActOn;
 
 /// What a verdict begins with: the link of a pull request whose form is handed in, or the task of the thing judged.
 #[derive(Clone, Debug)]
@@ -293,6 +294,19 @@ impl Command for VerdictArgs {
             }
             (Judges::Of(_), _) => None,
         }
+    }
+
+    fn acts_on(&self) -> Option<ActOn> {
+        let change = match (&self.judges, &self.subject) {
+            (Judges::Form(pr), _) => pr.clone().into(),
+            (Judges::Of(_), Some(Second::Subject(subject))) => subject.change()?,
+            (Judges::Of(_), _) => return None,
+        };
+        // Without a decision it prints the questions alone, and one for a subagent is the manager's.
+        let is_given = matches!(self.judges, Judges::Form(_))
+            || self.said.decision.is_some()
+            || self.said.findings.is_some();
+        is_given.then(|| ActOn::judges(change))
     }
 
     fn run(
