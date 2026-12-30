@@ -23,6 +23,7 @@ use co_core::{
     CompanySession,
     DEVELOPER,
     MANAGER,
+    Minute,
     Refusal,
     Refuses,
     TEAM_LEAD,
@@ -30,6 +31,7 @@ use co_core::{
     Whole as _,
     daemon::Serves,
 };
+use co_session::session::SessionId;
 use co_store::{
     action::{
         Action,
@@ -132,6 +134,34 @@ pub struct UnheardOf {
     pub ids: Vec<MessageId>,
 }
 
+/// A chat without a process that no call through another one started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UncalledChat {
+    /// The member whose chat it is.
+    pub member: CompanySession,
+    /// Since when it has no process, as the ringer first found it; none where that is not known.
+    pub since: Option<At>,
+    /// Why, as far as the ringer sees it.
+    pub why: Option<Unstarted>,
+}
+
+/// Why a member's chat does not start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unstarted {
+    /// The chat opens `opens`, of which no history lies on this machine.
+    Gone {
+        /// The conversation that the chat opens.
+        opens: SessionId,
+    },
+    /// The chat opens `opens`, and its member goes on in `runs`: a call would start it in the one that the member left.
+    Elsewhere {
+        /// The conversation that the chat opens.
+        opens: SessionId,
+        /// The one that its member goes on in.
+        runs: SessionId,
+    },
+}
+
 /// Who is told what the ringer sees, each in a notice from `co-watch`.
 pub trait TellsWakes: Send + Sync {
     /// Tells a member that its wake has ended, which messages it was woken for and which it sent since.
@@ -140,8 +170,8 @@ pub trait TellsWakes: Send + Sync {
     fn sized(&self, large: LargeWake) -> Result<SentTo, NoticeError>;
     /// Tells the team leads, or the managers of a company without one, that a wake of `member` failed.
     fn unwoken(&self, member: &CompanySession) -> Result<SentTo, NoticeError>;
-    /// Tells the managers that no call started the chat of `member`, whose process ended.
-    fn uncalled(&self, member: &CompanySession) -> Result<SentTo, NoticeError>;
+    /// Tells the managers of a chat that no call started.
+    fn uncalled(&self, chat: &UncalledChat) -> Result<SentTo, NoticeError>;
     /// Tells `member`, whose last turn its plan's limit ended, to go on: the plan answers again.
     fn limited(&self, member: &CompanySession) -> Result<SentTo, NoticeError>;
     /// Tells the sender of each message that the member still has not read, one notice a sender. A sender that is no member
@@ -251,12 +281,12 @@ impl TellsWakes for WakeNotices {
         self.post(&reach, notice)
     }
 
-    fn uncalled(&self, member: &CompanySession) -> Result<SentTo, NoticeError> {
+    fn uncalled(&self, chat: &UncalledChat) -> Result<SentTo, NoticeError> {
         let now: At = self.clock.now().into();
-        let reach = self.member(member)?;
+        let reach = self.member(&chat.member)?;
         let text = Uncalled {
-            name: reach.directory.label(member.as_str()),
-            member,
+            name: reach.directory.label(chat.member.as_str()),
+            chat,
         }
         .to_string();
         let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
@@ -945,17 +975,35 @@ impl fmt::Display for Unwoken<'_> {
 /// What the managers are told of a chat that no call started.
 struct Uncalled<'a> {
     name: &'a str,
-    member: &'a CompanySession,
+    chat: &'a UncalledChat,
 }
 
 impl fmt::Display for Uncalled<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "The chat of {} ({}) has no process, and no call through another chat started it. Its messages wake it \
-             without a window until it runs again. Open it in the app: what it shows there is the reason.",
-            self.name, self.member,
-        )
+        let UncalledChat { member, since, why } = self.chat;
+        write!(f, "The chat of {} ({member}) has no process", self.name)?;
+        if let Some(since) = since {
+            write!(f, " since {} UTC", Minute::from(*since))?;
+        }
+        match why {
+            None => f.write_str(", and no call through another chat started it.")?,
+            Some(Unstarted::Gone { opens }) => write!(
+                f,
+                ", and no call through another chat started it: it opens the conversation {opens}, of which no history lies \
+                 on this machine."
+            )?,
+            Some(Unstarted::Elsewhere { opens, runs }) => write!(
+                f,
+                ", and nothing calls it: it opens the conversation {opens}, and its member goes on in {runs}."
+            )?,
+        }
+        f.write_str(" Its messages wake it without a window until it runs again.")?;
+        match why {
+            None => {
+                f.write_str(" Open it in the app: what it shows there is the reason.")
+            }
+            Some(_) => Ok(()),
+        }
     }
 }
 

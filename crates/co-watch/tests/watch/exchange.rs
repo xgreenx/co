@@ -618,7 +618,8 @@ fn a_stop_behind_a_laid_review_leaves_it_written_down() -> Outcome {
 }
 
 /// The daemon stops behind each step, and the next one goes on from there. Breaks: begin again from the first step, lose the
-/// conversation that lies in no chat, or tell the lead of the same thing at each pass.
+/// conversation that lies in no chat, take the exchange for over once the log has it, or tell the lead of the same thing at each
+/// pass.
 #[test]
 fn a_stop_between_two_steps_loses_nothing() -> Outcome {
     let mut case = Case::open()?;
@@ -645,11 +646,13 @@ fn a_stop_between_two_steps_loses_nothing() -> Outcome {
     // Behind the line in the log: no conversation lies in the chat.
     assert_eq!(case.knows()?, [BELL]);
     assert!(!case.file().exists());
+    assert!(case.is_under_way()?, "a wake now would begin another one");
     case.set(|state| (state.stays, state.next) = (None, Vec::new()));
     case.told = Told::default();
     let tells = case.pass("2026-12-17T12:15:00Z")?;
     assert_eq!(tells[0].address, WORKER.session);
     let begun = found(&case.file())?;
+    assert!(!case.is_under_way()?, "it lies there");
     assert_eq!(found(&stored)?, talk);
     let ended = case.chats.0.lock().expect("no panic").ended;
     assert_eq!(ended, 1, "the one that came up in between");

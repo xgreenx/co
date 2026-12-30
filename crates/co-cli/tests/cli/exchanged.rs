@@ -581,14 +581,14 @@ fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
         let at_rest = case.asks::<BehindRoute>(&());
         running.kill()?;
         running.wait()?;
-        let at_rest = at_rest?.told().unwrap_or_default();
+        let at_rest = at_rest?.told(&[]).unwrap_or_default();
         assert!(
             at_rest.starts_with("You rest, ")
                 && at_rest.contains("that no open request or owed answer of yours needs")
                 && at_rest.contains("- `make all`, since "),
             "{at_rest}"
         );
-        let told = told?.told().unwrap_or_default();
+        let told = told?.told(&[]).unwrap_or_default();
         assert_eq!(
             told.contains("- `make all`, since "),
             is_exchanged,

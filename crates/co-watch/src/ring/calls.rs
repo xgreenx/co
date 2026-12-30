@@ -5,12 +5,17 @@
 use std::{
     cmp::Reverse,
     collections::BTreeSet,
+    ops::Not,
 };
 
 use co_core::{
     At,
     CompanySession,
     Sessions,
+};
+use co_messages::msg::notices::{
+    UncalledChat,
+    Unstarted,
 };
 use jiff::{
     SignedDuration,
@@ -26,6 +31,7 @@ use super::{
     RingState,
     Ringer,
     Staffed,
+    Wake,
 };
 
 /// How long a called chat has to start before the next call. One that starts has its process within two seconds, and seldom
@@ -80,7 +86,60 @@ impl Called {
     }
 }
 
+/// A member's chat that has no process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Down {
+    /// When the ringer first found it so.
+    pub since: At,
+    /// Whether its member was woken in another conversation than the chat opens, which no call starts it in.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub left: bool,
+    /// Whether the managers were told of that.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub told: bool,
+}
+
+impl Down {
+    /// One first found so at `now`.
+    pub(crate) fn since(now: Timestamp) -> Down {
+        Down {
+            since: At::from(now),
+            left: false,
+            told: false,
+        }
+    }
+}
+
+impl RingState {
+    /// Notes whether `wake` leaves its member's chat behind, which opens another conversation. One that only begins is noted
+    /// at the wake after it.
+    pub(crate) fn leaves(&mut self, wake: &Wake) {
+        let opens = self.chats.get(&wake.member);
+        let left = !wake.empty && opens.is_some_and(|opens| *opens != wake.claude);
+        if let Some(down) = self.down.get_mut(&wake.member)
+            && down.left != left
+        {
+            (down.left, down.told) = (left, false);
+        }
+    }
+}
+
 impl Ringer {
+    /// Why the chat of `member` does not start, as far as the state and the machine tell.
+    fn unstarted(&self, state: &RingState, member: &CompanySession) -> Option<Unstarted> {
+        let opens = state.chats.get(member)?.clone();
+        match state.resumed.get(member) {
+            Some(runs) if *runs != opens => Some(Unstarted::Elsewhere {
+                opens,
+                runs: runs.clone(),
+            }),
+            _ => {
+                let is_gone = self.processes.folder(&opens).is_none();
+                is_gone.then_some(Unstarted::Gone { opens })
+            }
+        }
+    }
+
     /// Forgets the calls older than [`CALLED_KEPT`], and notes through what the last call of a chat went that did not start in
     /// its time.
     pub(crate) fn expire_calls(&self, kept: &mut Kept) {
@@ -161,21 +220,30 @@ impl Ringer {
             .collect()
     }
 
-    /// The members whose chats none of their calls started, and whose managers do not know it.
-    pub(crate) fn uncalled(&self, kept: &Kept) -> Vec<CompanySession> {
+    /// The members whose chats none of their calls started, and whose managers do not know it, each with since when and why.
+    pub(crate) fn uncalled(&self, kept: &Kept) -> Vec<UncalledChat> {
         let now = self.clock.now();
-        let vain = kept
-            .state
-            .called
-            .iter()
-            .filter(|(_, called)| called.in_vain(now));
-        vain.map(|(member, _)| member.clone()).collect()
+        let RingState { called, down, .. } = &kept.state;
+        let vain = called.iter().filter(|(_, called)| called.in_vain(now));
+        let left = down.iter().filter(|(_, down)| down.left && !down.told);
+        let untold: BTreeSet<&CompanySession> = vain
+            .map(|(member, _)| member)
+            .chain(left.map(|(member, _)| member))
+            .collect();
+        untold
+            .into_iter()
+            .map(|member| UncalledChat {
+                member: member.clone(),
+                since: down.get(member).map(|down| down.since),
+                why: self.unstarted(&kept.state, member),
+            })
+            .collect()
     }
 
-    /// Tells the managers that no call started `member`'s chat, once for those calls, and again at a later tick where
-    /// that failed.
-    pub(crate) fn tell_uncalled(&self, member: &CompanySession) {
-        match self.notices.uncalled(member) {
+    /// Tells the managers of `chat`, once for its calls, and again at a later tick where that failed.
+    pub(crate) fn tell_uncalled(&self, chat: &UncalledChat) {
+        let member = &chat.member;
+        match self.notices.uncalled(chat) {
             Ok(sent) => {
                 tracing::warn!(
                     member = member.as_str(),
@@ -184,7 +252,10 @@ impl Ringer {
                 );
                 let mut kept = self.kept();
                 if let Some(called) = kept.state.called.get_mut(member) {
-                    called.told = true;
+                    called.told = called.tries >= CALLS;
+                }
+                if let Some(down) = kept.state.down.get_mut(member) {
+                    down.told = down.left;
                 }
                 if let Err(error) = kept.save() {
                     tracing::warn!(

@@ -4231,7 +4231,8 @@ fn the_managers_hear_of_the_last_review_while_nobody_of_the_task_is_at_work()
     Ok(())
 }
 
-/// Breaks: tell a manager outside the task of the command alone, which refuses them; or name one who left the staff.
+/// Breaks: tell a manager outside the task of the command alone, which refuses them; name one who left the staff, or a role that
+/// does not merge; or send them to one at rest while another who merges is at work.
 #[test]
 fn a_manager_outside_the_task_reads_who_merges_its_change() -> Result<(), Box<dyn Error>>
 {
@@ -4243,16 +4244,18 @@ fn a_manager_outside_the_task_reads_who_merges_its_change() -> Result<(), Box<dy
         fired(NOON, "dry-manager"),
         hired(NOON, "local_team-lead", "dry-team-lead", "team-lead"),
         Change::Rest(rest("dry-team-lead", NOON)).line()?,
+        hired(NOON, "local_developer", "dry-dev", "developer"),
     ];
     store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(staff.to_vec()))?;
     let (task, roster) = (store.load(id)?, Roster::of(store)?);
     let gone = roster.gone(&Build::compiled().limits()?);
     let change = "C-0001".parse()?;
-    let told = |to| {
+    let told = |to, owners: &[&'static str]| {
         let told = ReviewsIn {
             task: &task,
             change: &change,
             to,
+            owners: owners.to_vec(),
             merges_here: true,
             roster: &roster,
             gone: &gone,
@@ -4261,14 +4264,20 @@ fn a_manager_outside_the_task_reads_who_merges_its_change() -> Result<(), Box<dy
     };
     let merges =
         format!("{id}: every review of C-0001 is in. `co change merge C-0001` merges it");
-    assert_eq!(told("local_developer"), format!("{merges}."));
+    let owners = ["team-lead", "manager"];
+    assert_eq!(told("local_developer", &owners), format!("{merges}."));
     assert_eq!(
-        told(MANAGER),
+        told(MANAGER, &owners),
         format!(
-            "{merges}, for a member of {id} alone, and nobody who leads {id} is at work. `co staff rest dry-team-lead --end` \
+            "{merges}, for a team-lead or manager of {id} alone, and nobody who leads {id} is at work. `co staff rest dry-team-lead --end` \
              brings dry-team-lead back: then ask dry-team-lead to merge it. A manager joins {id} by taking a row that is \
              free for one: `co take {id} <row>`."
         )
+    );
+    let at_work = told(MANAGER, &["team-lead", "developer"]);
+    assert!(
+        at_work.ends_with(" dry-dev may and is at work: ask dry-dev to merge it."),
+        "{at_work}"
     );
     Ok(())
 }

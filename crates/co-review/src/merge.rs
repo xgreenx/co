@@ -1702,11 +1702,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         }
+        Ok(self.member_in(task, &staff, &self.merge_owners())?)
+    }
+
+    /// The roles that merge, by the settings.
+    pub fn merge_owners(&self) -> Vec<&str> {
         let gate = self.config.approvals.gate(GateName::Merge);
-        let owners: Vec<&str> = gate
-            .iter()
+        gate.iter()
             .flat_map(|gate| gate.owners.iter().map(String::as_str))
-            .collect();
-        Ok(self.member_in(task, &staff, &owners)?)
+            .collect()
     }
 }

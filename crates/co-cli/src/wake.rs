@@ -73,7 +73,8 @@ impl Waker for Resumer {
         let unread: Vec<String> = wake.unread.iter().map(ToString::to_string).collect();
         let woken = Woken {
             member: wake.member.as_str(),
-            claude: (!wake.empty).then_some(&claude),
+            claude: &claude,
+            empty: wake.empty,
             cwd: &wake.cwd,
             unread: &unread,
         };

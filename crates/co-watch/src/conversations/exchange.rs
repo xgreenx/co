@@ -511,12 +511,13 @@ impl Conversations {
         })
     }
 
-    /// Whether the exchange of the chat of `session` began and the staff log of `roster` does not have it yet. Where the chat
-    /// itself asks, it does not end: the process that it ends came up again with the conversation that it was to leave.
+    /// Whether the exchange of the chat of `session` began, and the staff log of `roster` does not have it yet or no conversation
+    /// lies in the chat: the log has the next one before that is laid. Where the chat itself asks, it does not end: the process
+    /// that it ends came up again with the conversation that it was to leave.
     pub fn is_under_way(&self, roster: &Roster, session: &str) -> Result<bool, Refusal> {
         let moves: BTreeMap<String, Move> = self.under_way(MOVES)?;
         let one = moves.get(session);
-        Ok(one.is_some_and(|one| !one.is_written(session, roster)))
+        Ok(one.is_some_and(|one| !one.is_written(session, roster) || !one.file.exists()))
     }
 
     /// Where the conversation goes that lies in the chat of `session`.

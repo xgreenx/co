@@ -75,6 +75,7 @@ use co_run::{
     OfPush,
     Reading,
     Runs,
+    Shut,
     State,
     What,
 };
@@ -1192,8 +1193,8 @@ fn a_push_whose_call_is_cut_off_goes_on_and_a_message_tells_its_end() {
     assert_eq!(reading(), Reading::Nobody);
 }
 
-/// Breaks: say nothing of the runs before it; or count one that is over, one that goes on, or one by hand, which was added before
-/// it and has its turn after it.
+/// Breaks: say nothing of the runs before it; or count one that is over, one that goes on, one that the other machine did not
+/// answer, or one by hand, which was added before it and has its turn after it.
 #[test]
 fn a_push_says_how_many_wait_before_it() {
     let pushes = Pushes::new();
@@ -1211,15 +1212,25 @@ fn a_push_says_how_many_wait_before_it() {
     };
     let check = || Some(OfPush::Checks(1));
     let (over, by_hand, before) = (waits(check()), waits(None), waits(check()));
+    let unanswered = waits(check());
     drop(over);
+    let runs = pushes.runs();
+    let mut shut = runs.one(5).expect("the run").entry;
+    shut.shut = Some(Shut {
+        at: At::from(Timestamp::now()),
+        newest: 5,
+        others: Vec::new(),
+    });
+    let shut = serde_json::to_vec(&shut).expect("a run");
+    fs::write(runs.folder().join("5.json"), shut).expect("its file");
     let call = pushes.call(&["push", "origin", "lights"]);
     let said = pushes.starts(call, "co: the push waits for ");
     let place =
-        "run 6, `cargo clippy --locked`, which waits in the queue behind 1 other\n";
+        "run 7, `cargo clippy --locked`, which waits in the queue behind 1 other\n";
     assert!(said.contains(place), "{said}");
-    drop((by_hand, before));
+    drop((by_hand, before, unanswered));
     fs::write(goes_on, "0\n").expect("it passes");
-    assert!(pushes.tells(5).starts_with("**Pushed: "));
+    assert!(pushes.tells(6).starts_with("**Pushed: "));
 }
 
 /// Break: wait for ever for a run that somebody took out, or say that it was pushed.

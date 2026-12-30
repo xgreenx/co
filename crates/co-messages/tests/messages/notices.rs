@@ -19,6 +19,7 @@ use co_core::{
     Clock,
     CompanySession,
     Limit,
+    Minute,
     Never,
     StaffLimits,
     daemon::{
@@ -75,11 +76,14 @@ use co_messages::{
         LargeWake,
         NoticeError,
         TellsWakes as _,
+        UncalledChat,
         UnheardOf,
+        Unstarted,
         WakeNotices,
         WatcherSends,
     },
 };
+use co_session::session::SessionId;
 use co_store::{
     called::called,
     publish::{
@@ -536,7 +540,7 @@ fn uncalled_tells_the_managers_of_a_chat_that_did_not_start() {
     let desk = Desk::new();
     let told: SentTo = desk
         .notices
-        .uncalled(&session(ME))
+        .uncalled(&chat(ME))
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(told.to, [recipient(BOSS, "manager")]);
     let notice = desk.room.logged(told.id);
@@ -549,8 +553,66 @@ fn uncalled_tells_the_managers_of_a_chat_that_did_not_start() {
         (notice.sender.as_str(), notice.notice, notice.wakes()),
         (WATCHER, true, Wake::Now)
     );
-    let stranger = desk.notices.uncalled(&session(STRANGER));
+    let stranger = desk.notices.uncalled(&chat(STRANGER));
     assert!(matches!(stranger, Err(NoticeError::NoMember(_))));
+}
+
+/// The chat of `member`, of which nothing else is known.
+fn chat(member: &str) -> UncalledChat {
+    UncalledChat {
+        member: session(member),
+        since: None,
+        why: None,
+    }
+}
+
+/// Break: name neither the conversation that the chat opens nor since when.
+#[test]
+fn uncalled_says_since_when_and_why_the_chat_does_not_start() {
+    let opens: SessionId = "11111111-1111-4111-8111-111111111111".parse().unwrap();
+    let runs: SessionId = "22222222-2222-4222-8222-222222222222".parse().unwrap();
+    let gone = Unstarted::Gone {
+        opens: opens.clone(),
+    };
+    let elsewhere = Unstarted::Elsewhere {
+        opens: opens.clone(),
+        runs: runs.clone(),
+    };
+    let cases = [
+        (
+            gone,
+            format!(
+                "no call through another chat started it: it opens the conversation {opens}, of which no history lies on \
+                 this machine."
+            ),
+        ),
+        (
+            elsewhere,
+            format!(
+                "nothing calls it: it opens the conversation {opens}, and its member goes on in {runs}."
+            ),
+        ),
+    ];
+    for (why, words) in cases {
+        let desk = Desk::new();
+        let since = "2026-12-30T12:47:38Z".parse::<Timestamp>().unwrap();
+        let told = desk
+            .notices
+            .uncalled(&UncalledChat {
+                member: session(ME),
+                since: Some(since.into()),
+                why: Some(why),
+            })
+            .unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(
+            desk.room.logged(told.id).text,
+            format!(
+                "The chat of me (local_me) has no process since {} UTC, and {words} Its messages wake it without a window \
+                 until it runs again.",
+                Minute::from(At::from(since))
+            )
+        );
+    }
 }
 
 /// A member its plan's limit stopped is told to go on, in a notice from `co-watch` that prompts it; a stranger is

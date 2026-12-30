@@ -77,6 +77,7 @@ use co_messages::{
             LargeWake,
             NoticeError,
             TellsWakes,
+            UncalledChat,
             UnheardOf,
         },
     },
@@ -496,7 +497,7 @@ struct Notices {
     handovers: Mutex<Vec<EndedWake>>,
     sized: Mutex<Vec<LargeWake>>,
     unwoken: Mutex<Vec<CompanySession>>,
-    uncalled: Mutex<Vec<CompanySession>>,
+    uncalled: Mutex<Vec<UncalledChat>>,
     /// Told of the first ask on a failed wake, which waits for the other's word.
     slow: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
     limited: Mutex<Vec<CompanySession>>,
@@ -554,8 +555,8 @@ impl TellsWakes for Notices {
         self.sent()
     }
 
-    fn uncalled(&self, member: &CompanySession) -> Result<SentTo, NoticeError> {
-        self.uncalled.lock().unwrap().push(member.clone());
+    fn uncalled(&self, chat: &UncalledChat) -> Result<SentTo, NoticeError> {
+        self.uncalled.lock().unwrap().push(chat.clone());
         self.sent()
     }
 

@@ -852,3 +852,30 @@ fn the_stop_places_a_push_by_the_settings_of_its_own_words() {
         assert!(refused.contains(&why), "{setting}: {refused}");
     }
 }
+
+/// Breaks: pair each address that git pushes to with the one at its place in the settings, though git leaves some of those out; or
+/// take one that an empty one took back, or the empty one, for an address of the remote.
+#[test]
+fn the_stop_places_a_push_that_goes_to_a_part_of_a_remotes_addresses() {
+    const BY_SSH_HOST_FOR_A_PUSH: &str =
+        "url.git@github-work:.pushInsteadOf=https://github.com/";
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    let mirror = "remote.both.url=https://gitlab.com/ada/mirror.git";
+    let engine = "remote.both.url=https://github.com/ada/engine.git";
+    for (settings, remote) in [
+        (&[mirror, engine, BY_SSH_HOST_FOR_A_PUSH][..], "both"),
+        (&[mirror, engine, BY_SSH_HOST], "both"),
+        (&[mirror, "remote.both.url=", engine, BY_SSH_HOST], "both"),
+        (&["remote.origin.pushurl=", BY_SSH_HOST], "origin"),
+    ] {
+        let mut words: Vec<&str> = settings
+            .iter()
+            .flat_map(|setting| ["-c", setting])
+            .collect();
+        words.extend(["push", remote, "lights"]);
+        let refused = case.refused("grace", &words);
+        let why = format!("{REQUEST} is for rows Lights of");
+        assert!(refused.contains(&why), "{settings:?}: {refused}");
+    }
+}

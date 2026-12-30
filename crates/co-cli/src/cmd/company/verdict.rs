@@ -1137,6 +1137,8 @@ pub struct ReviewsIn<'t> {
     pub change: &'t ChangeName,
     /// Who is told: a member of the task, or the role of the managers while nobody who may lead it is at work.
     pub to: &'t str,
+    /// The roles that merge it, by the settings.
+    pub owners: Vec<&'t str>,
     /// Whether `co change merge` merges it, as it does in a repository of this computer.
     pub merges_here: bool,
     /// The staff.
@@ -1156,12 +1158,28 @@ impl fmt::Display for ReviewsIn<'_> {
         if self.to != MANAGER {
             return f.write_str(".");
         }
+        let owners: Vec<String> = self
+            .owners
+            .iter()
+            .map(|role| called(role).to_string())
+            .collect();
         write!(
             f,
-            ", for a member of {id} alone, and nobody who leads {id} is at work."
+            ", for a {} of {id} alone, and nobody who leads {id} is at work.",
+            owners.join(" or ")
         )?;
-        let resting = self.task.heads().filter(|head| !self.gone.has(head));
-        let resting = resting.filter_map(|head| self.roster.by_session(head));
+        let at_work = self.task.holding(&self.owners, self.gone);
+        let mut at_work = at_work
+            .into_iter()
+            .filter_map(|member| self.roster.by_session(member));
+        if let Some(member) = at_work.next() {
+            let name = &member.name;
+            return write!(f, " {name} may and is at work: ask {name} to merge it.");
+        }
+        let resting = self.task.members.iter().filter(|(member, role)| {
+            self.owners.contains(&role.as_str()) && !self.gone.has(member)
+        });
+        let resting = resting.filter_map(|(member, _)| self.roster.by_session(member));
         for member in resting {
             let name = &member.name;
             write!(
@@ -1257,6 +1275,7 @@ impl Written<'_> {
                     task,
                     change,
                     to,
+                    owners: co.merge_owners(),
                     merges_here,
                     roster: self.roster,
                     gone: self.gone,

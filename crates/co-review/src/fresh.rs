@@ -20,7 +20,6 @@ use co_core::{
     PullRequestRef,
     TEAM_LEAD,
     TaskId,
-    VerdictAct,
     daemon::Route,
 };
 use co_messages::messages::left_open::LeftOpen;
@@ -168,11 +167,7 @@ impl WorkedOn {
                 task.rows_of(&*pr, Of::Any).to_vec()
             }
             Body::Verdict(verdict) => match verdict.subject.of(task).link() {
-                // The review that who wrote a change gives on it from a conversation of its own is no work on the row.
-                Some(pr)
-                    if verdict.act != Some(VerdictAct::Review)
-                        && WorkedOn::is_own(task, event, pr) =>
-                {
+                Some(pr) if WorkedOn::is_own(task, event, pr) => {
                     task.rows_of(pr, Of::Any).to_vec()
                 }
                 _ => Vec::new(),
