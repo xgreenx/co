@@ -49,6 +49,8 @@ mod machine;
 mod macos;
 mod nextest;
 mod offers;
+mod pack;
+mod run_folder;
 mod seen;
 mod sends;
 
@@ -76,6 +78,11 @@ use macos::MacCode;
 use nextest::Nextest;
 pub(crate) use offers::FILE;
 pub use offers::Offers;
+pub use pack::Pack;
+pub use run_folder::{
+    RunFolder,
+    RunFolderError,
+};
 pub use seen::Look;
 use seen::{
     GitHub,

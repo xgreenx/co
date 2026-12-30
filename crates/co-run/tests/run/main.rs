@@ -13,6 +13,7 @@ mod kept;
 mod lanes;
 mod machine;
 mod nextest;
+mod pack;
 mod pinned;
 mod report;
 mod starts;
