@@ -115,7 +115,7 @@ impl<'t> Source<'t> {
         Ok(self.texts(BTreeSet::from([file]))?.remove(file))
     }
 
-    /// A link that leads out of the folder is no file of it.
+    /// A link that leads out of the folder is no file of it, and neither is one to a file that may not be read by its own name.
     fn in_folder(&self, files: &[&str]) -> Result<Vec<Option<String>>, Refusal> {
         let failed = |path: &Path| {
             let path = path.display().to_string();
@@ -126,6 +126,12 @@ impl<'t> Source<'t> {
             let path = top.join(file);
             let real = path.canonicalize().if_there().map_err(failed(&path))?;
             let real = real.filter(|real| real.starts_with(&top) && real.is_file());
+            if let Some(real) = real.as_ref().filter(|real| **real != path) {
+                let own = real.strip_prefix(&top).ok().and_then(Path::to_str);
+                if !own.map_or(Ok(false), |own| self.may_read(own))? {
+                    return Ok(None);
+                }
+            }
             let text = real.map(|real| fs::read(&real).map_err(failed(&real)));
             let text = text.transpose()?;
             Ok(text.map(|text| String::from_utf8_lossy(&text).into_owned()))

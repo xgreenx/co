@@ -1,6 +1,7 @@
 //! `co code`: code by its name, as it stands in the folder, by the index of the last commit that has one.
 
 use std::{
+    env,
     error::Error,
     fs::{
         self,
@@ -31,7 +32,10 @@ use co_core::{
     Home,
     daemon::StoreId,
 };
-use co_fixtures::github::Repo as _;
+use co_fixtures::{
+    Program as _,
+    github::Repo as _,
+};
 use serde::Serialize;
 use tempfile::TempDir;
 
@@ -1048,6 +1052,18 @@ fn lines_bring_the_whole_functions_that_hold_them() -> Outcome {
     world.keeps(&[Of("long", "src/main.rs", [1, 1, 3_002], false, false, &[])])?;
     let part = world.code(&["src/main.rs:40-90"])?.stdout;
     assert_eq!(part.matches("a line of it").count(), 51, "{part}");
+
+    fs::create_dir(world.clone.join("other"))?;
+    for file in ["src/main.rs", "other/main.rs"] {
+        fs::write(world.clone.join(file), MAIN)?;
+    }
+    world.keeps(&[
+        Of("stop", "src/main.rs", [6, 6, 8], false, false, &[]),
+        Of("stop", "other/main.rs", [6, 6, 8], false, false, &[]),
+    ])?;
+    let files = world.code(&["main.rs:3-7"])?;
+    let told = "2 files end with `main.rs:3-7`:\n- other/main.rs\n- src/main.rs\n";
+    assert!(files.stdout.contains(told), "{files}");
     Ok(())
 }
 
@@ -1068,7 +1084,13 @@ fn a_file_without_code_is_read_where_git_tracks_it() -> Outcome {
     let past = world.code(&["Cargo.toml:30"])?;
     assert_eq!(past.code, Some(1), "{past}");
     assert!(past.stdout.contains("no code stands there"), "{past}");
-    for asked in [".env", ".env:1", "TOKEN="] {
+    // Git tracks the first link, but not what it leads to; the other one leads to a file that git tracks.
+    symlink(".env", world.clone.join("notes.md"))?;
+    symlink("Cargo.toml", world.clone.join("same.toml"))?;
+    world.clone.run(&["add", "notes.md", "same.toml"]);
+    let same = world.code(&["same.toml"])?;
+    assert!(same.stdout.contains(told), "{same}");
+    for asked in [".env", ".env:1", "notes.md", "notes.md:1", "TOKEN="] {
         let secret = world.code(&[asked])?;
         assert_eq!(secret.code, Some(1), "{secret}");
         assert!(!secret.stdout.contains("hidden"), "{asked}: {secret}");
@@ -1192,5 +1214,32 @@ fn what_many_functions_hold_stays_within_one_output() -> Outcome {
     assert!(lines.len() <= 30_000, "{} bytes", lines.len());
     assert!(lines.contains("    // xxx"), "{lines}");
     assert!(lines.contains("240 more places are left out"), "{lines}");
+    Ok(())
+}
+
+/// Break: ask git for the files of a text one by one.
+#[test]
+fn the_files_of_a_text_are_read_at_once() -> Outcome {
+    let world = World::new()?;
+    for nth in 0..20 {
+        let text = format!("one of many = {nth}\n");
+        fs::write(world.clone.join(format!("{nth}.toml")), text)?;
+    }
+    world.clone.commit_all("many files");
+    let bin = world.folder.path().join("bin");
+    let asked = world.folder.path().join("asked");
+    fs::create_dir(&bin)?;
+    bin.join("git").script(&format!(
+        "#!/bin/sh\nPATH=${{PATH#*:}}\necho \"$*\" >> '{}'\nexec git \"$@\"\n",
+        asked.display()
+    ))?;
+    let path = env::var_os("PATH").ok_or("no PATH")?;
+    let path = env::join_paths([bin].into_iter().chain(env::split_paths(&path)))?;
+    let mut command = world.command(&["code", "--at", "HEAD", "one of many"]);
+    let many = Done::of(command.env("PATH", path).output()?)?;
+    assert!(many.stdout.contains("20 lines hold that text"), "{many}");
+    let asked = fs::read_to_string(asked)?;
+    // The first asks for a file of that name.
+    assert_eq!(asked.matches("cat-file --batch").count(), 2, "{asked}");
     Ok(())
 }

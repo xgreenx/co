@@ -336,8 +336,17 @@ impl Indexed {
     /// What `word` means there; its path may begin with that of the clone.
     pub(crate) fn meant(&self, word: &str) -> Meant {
         let below = Path::new(word).strip_prefix(&self.folder).ok();
-        self.index
-            .meant(below.and_then(Path::to_str).unwrap_or(word))
+        let word = below.and_then(Path::to_str).unwrap_or(word);
+        let meant = self.index.meant(word);
+        // Of lines the index knows one alone: of several files with that name none is meant.
+        if meant == Meant::Nothing
+            && let Some((file, lines)) = word.rsplit_once(':')
+            && Asked::of(lines).is_some()
+            && let files @ Meant::Files(_) = self.index.meant(file)
+        {
+            return files;
+        }
+        meant
     }
 
     /// The first line: which commit tells the callers, and of which files it does not know the newest code.
@@ -514,14 +523,22 @@ impl Indexed {
         }
         let mut told = self.lacks(word, files.values().map(BTreeSet::len).sum());
         let mut found = Vec::new();
-        let mut files = files.iter();
-        for (file, lines) in files.by_ref() {
-            found.extend(self.on(source, (file, lines), (room, true))?);
+        let files: Vec<(&str, BTreeSet<u32>)> = files.into_iter().collect();
+        let mut left = files.len();
+        // One question to git reads the files of many places.
+        for some in files.chunks(LISTED) {
+            source.texts(some.iter().map(|(file, _)| *file).collect())?;
+            for (file, lines) in some {
+                if found.len() < LISTED {
+                    found.extend(self.on(source, (file, lines), (room, true))?);
+                    left -= 1;
+                }
+            }
             if found.len() >= LISTED {
                 break;
             }
         }
-        let files = files.count();
+        let files = left;
         let others = found.split_off(found.len().min(OTHERS));
         if !others.is_empty() {
             writeln!(told, "The first {OTHERS} places stand whole. The others:").ok();
