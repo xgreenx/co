@@ -324,7 +324,7 @@ impl CallBoard {
     }
 
     /// The session of the member that linked `pr`, where it is a draft.
-    fn drafted(&self, pr: &PullRequestRef) -> Option<String> {
+    pub fn drafted(&self, pr: &PullRequestRef) -> Option<String> {
         self.drafts.lock().whole().get(pr).cloned()
     }
 

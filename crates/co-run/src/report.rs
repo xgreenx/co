@@ -264,7 +264,7 @@ impl Program {
     }
 
     /// The one that `command` starts by itself.
-    fn of(command: &[String]) -> Option<Program> {
+    pub(crate) fn of(command: &[String]) -> Option<Program> {
         let words: Vec<&str> = command.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["cargo", "nextest", "run", ..] => Some(Program::Nextest),

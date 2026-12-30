@@ -195,7 +195,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 |---|---|
 | [`company.toml`](crates/co-fixtures/build/company.toml) | the owner, the company's repository, its GitHub App and its folders |
 | [`company.words`](crates/co-fixtures/build/company.words) | the words that name you, one a line, each a regular expression: `co names` finds them, your ids, credentials and paths under `/Users/` in a text, a folder or a push. Without it nothing is sent to a public repository |
-| [`names.toml`](crates/co-fixtures/build/names.toml) | files of others whose own words are no names, and what to write in place of a word |
+| [`names.toml`](crates/co-fixtures/build/names.toml) | files of others whose own words are no names, what to write in place of a word, and the made-up keys that a run may take to the build server |
 | [`roles.toml`](crates/co-fixtures/build/roles.toml), [`templates`](crates/co-fixtures/build/templates), [`briefs`](crates/co-fixtures/build/briefs), `docs/org.md` | the roles, and the texts their prompts are made from |
 | [`routing.toml`](crates/co-fixtures/build/routing.toml) | which reviews a change needs, who is asked, and which members hear of their next piece |
 | [`approvals.toml`](crates/co-fixtures/build/approvals.toml) | who merges and releases what, and what no stored text may hold |

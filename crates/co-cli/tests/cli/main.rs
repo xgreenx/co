@@ -33,6 +33,7 @@ mod deciding;
 mod desk;
 mod docker;
 mod done;
+mod draftreviews;
 mod duties;
 mod git;
 mod gitssh;

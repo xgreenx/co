@@ -23,6 +23,8 @@ co-shlex.workspace = true
 co-store.workspace = true
 # co-sys: cargo's own lock on its package cache, held while a half unpacked package goes aside.
 co-sys.workspace = true
+# hex and sha2: the sum of the lines on which a made-up credential stands.
+hex.workspace = true
 # indexmap: a token's permissions in the order written.
 indexmap.workspace = true
 # jiff's serde: an App token's `expires_at`, as RFC 3339 text.
@@ -36,6 +38,7 @@ serde.workspace = true
 serde_json.workspace = true
 # sha1: git's blob id of a file's bytes, compared with those `names.toml` lists.
 sha1.workspace = true
+sha2.workspace = true
 # signal-hook: the end of a command run under a limit, and a SIGTERM or SIGINT passed on to it.
 signal-hook.workspace = true
 thiserror.workspace = true

@@ -276,8 +276,8 @@ fn whoever_takes_a_big_row_is_asked_whether_part_of_it_can_go_to_somebody_else()
     assert_eq!(take("dev-8", &["Page", "--whole", "one mould"]), None);
 }
 
-/// Breaks: print a summary that nobody wrote; write one for a row of another; or join a request of a row that is not the
-/// member's.
+/// Breaks: print a summary that nobody wrote; write one for a row of another; name the row's task twice; or join a request
+/// of a row that is not the member's.
 #[test]
 fn a_member_writes_how_far_its_row_is_and_everybody_reads_it() {
     let case = Case::new();
@@ -298,7 +298,12 @@ fn a_member_writes_how_far_its_row_is_and_everybody_reads_it() {
     assert!(other.err.contains("only who built row A"), "{}", other.err);
     for text in ["The door stands.\n", "The lock is in.\n"] {
         let written = case.co("dev-9", &writes, text);
-        assert_eq!(written.code, Some(0), "{}", written.err);
+        assert_eq!(
+            written.out,
+            format!("{task}/A: its summary stands.\n"),
+            "{}",
+            written.err
+        );
     }
     let read = case.co("dev-10", &["summary", task, "A"], "");
     assert!(

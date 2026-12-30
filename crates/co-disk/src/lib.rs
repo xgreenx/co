@@ -12,7 +12,9 @@
 
 mod builds;
 mod clone;
+mod finished;
 mod images;
+mod lent;
 mod log;
 mod look;
 mod rules;
@@ -20,6 +22,17 @@ mod run;
 mod unpressed;
 mod users;
 
+pub use finished::{
+    Asks,
+    Ends,
+    EndsFolders,
+    Finished,
+    FinishedRules,
+    GIVEN_UP,
+    REASON,
+    Round,
+    Work,
+};
 pub use log::{
     Gone,
     Kept,
