@@ -28,7 +28,10 @@ use co_cli::cmd::{
         hearing::StoreHearing,
         locked::LockedSessions,
         pressing::LiveLooks,
-        ringer::OwnRinger,
+        ringer::{
+            LiveRinger,
+            OwnRinger,
+        },
     },
     hook::longrun::BehindRoute,
 };
@@ -466,8 +469,8 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
     Ok(())
 }
 
-/// The exchange noted that it is under way, and a tick had claimed a wake before. Breaks: end the chat beside the wake; or refuse
-/// the end where another member is woken.
+/// The exchange noted that it is under way, and a tick had claimed a wake before. Breaks: end the chat beside the wake, or
+/// while no ringer is open that could tell; or refuse the end where another member is woken.
 #[test]
 fn a_chat_whose_member_is_being_woken_does_not_end() -> Outcome {
     let case = Case::open()?;
@@ -495,6 +498,11 @@ fn a_chat_whose_member_is_being_woken_does_not_end() -> Outcome {
         Ok(chats.end(DEV).is_ok())
     };
     assert_eq!((ends(DEV)?, ends("local_other")?), (false, true));
+    let unopened = LiveChats {
+        ringer: Some(LiveRinger::default()),
+        ..case.chats()
+    };
+    assert!(unopened.end(DEV).is_err(), "an older ringer's may run");
     Ok(())
 }
 

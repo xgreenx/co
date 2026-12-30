@@ -124,10 +124,10 @@ struct Opened {
 pub struct LiveRinger(Arc<Mutex<Option<Arc<Ringer>>>>);
 
 impl LiveRinger {
-    /// Whether a wake of `member` is claimed or runs; none is while no ringer runs.
-    pub fn wakes(&self, member: &str) -> bool {
+    /// Whether a wake of `member` may be claimed or run: while no ringer is open here, an older one's may.
+    pub fn may_wake(&self, member: &str) -> bool {
         let live = self.0.lock().whole().clone();
-        live.is_some_and(|ringer| ringer.wakes(member))
+        live.is_none_or(|ringer| ringer.wakes(member))
     }
 
     fn is(&self, ringer: &Arc<Ringer>) {
