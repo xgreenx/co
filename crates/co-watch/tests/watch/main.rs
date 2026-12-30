@@ -9,6 +9,7 @@ mod alerts;
 mod alsochanged;
 mod appapprovals;
 mod approved;
+mod astray;
 mod authorless;
 mod cacheends;
 mod callersindex;
