@@ -297,7 +297,7 @@ impl Chunk {
 }
 
 /// Where lines stand after changes.
-pub(super) trait Moves {
+pub(crate) trait Moves {
     /// The number that `line` has then; none where it went.
     fn moved(&self, line: usize) -> Option<usize>;
 
