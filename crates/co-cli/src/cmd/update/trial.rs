@@ -61,7 +61,10 @@ use co_store::{
         self,
         Change,
     },
-    store::ReadStore,
+    store::{
+        ReadStore,
+        Store,
+    },
     task::Tasks as _,
 };
 use co_sys::FileLock;
@@ -77,9 +80,12 @@ use super::{
     CommandPath,
     FIRST,
     duties::{
+        self,
+        Fault,
         Handover,
         Left,
         Messages,
+        PACE,
         Sandbox,
     },
     version::Tail,
@@ -193,6 +199,9 @@ pub struct Trial {
     pub github: Option<String>,
     /// The program that serves, whose records the next one has to read; none there on a machine that no version serves.
     pub before: PathBuf,
+    /// The company's store, over a copy of which the program looks for requests that nobody was called for; none for a
+    /// trial that has no company.
+    pub store: Option<PathBuf>,
 }
 
 impl Trial {
@@ -202,6 +211,7 @@ impl Trial {
             home,
             github: None,
             before: main.join("bin").join(CURRENT),
+            store: Some(Store::company_folder(main)),
         }
     }
 
@@ -227,6 +237,32 @@ impl Trial {
         left.and_then(Left::read)
             .map(|records| Some(Passed::Read(records)))
             .map_err(|why| Refusal::new(format!("records: {why}")))
+    }
+}
+
+impl Trial {
+    /// Refused where the program of `place` leaves an open request of the company without a seat for the review that it
+    /// lacks, and without a reason.
+    fn seats(&self, place: &Place) -> Result<(), Refusal> {
+        let there = self.store.as_ref().filter(|store| store.exists());
+        let Some(store) = there else {
+            return Ok(());
+        };
+        let company = duties::Company {
+            home: &self.home,
+            store,
+            pace: PACE,
+        };
+        let seats = company
+            .seats(&place.program, &place.folder.join("s"), TURNS)
+            .map_err(|why| Refusal::new(format!("seats: {why}")))?;
+        if seats.unseated.is_empty() {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "seats: {}",
+            Fault::Unseated(seats.unseated)
+        )))
     }
 }
 
@@ -261,6 +297,9 @@ impl Tries for Trial {
             ))
         };
         let passed = self.reads(&place).map_err(stays)?;
+        if matches!(passed, Some(Passed::Read(_))) {
+            self.seats(&place).map_err(stays)?;
+        }
         place.steps().map_err(stays)?;
         fs::remove_dir_all(&folder).map_err(at)?;
         passed.ok_or_else(|| {

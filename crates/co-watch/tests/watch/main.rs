@@ -114,6 +114,7 @@ mod unbuilt;
 mod unjudged;
 mod unnamed;
 mod unreleased;
+mod unseated;
 mod versioncosts;
 mod waiting;
 mod watcher;

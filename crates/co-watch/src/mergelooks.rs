@@ -85,6 +85,10 @@ use crate::{
         StateError,
         StateFile,
     },
+    unseated::{
+        LacksReviews,
+        TellsLacks,
+    },
 };
 
 /// How long a judgement stands without an event: one may have been lost.
@@ -610,6 +614,26 @@ impl<J: LooksAtMerges> Movers for MergeLooks<J> {
             old: !made.names_the_mover() || !same,
             mover: made.awaits.mover,
         })
+    }
+}
+
+impl<J: LooksAtMerges> TellsLacks for MergeLooks<J> {
+    fn lacks(&self) -> BTreeMap<PullRequestRef, Option<LacksReviews>> {
+        let lacks = |awaits: Awaits| {
+            let groups = awaits
+                .lacks
+                .into_iter()
+                .filter_map(|lack| match lack.mover {
+                    Mover::Reviewers(groups) => Some(groups),
+                    _ => None,
+                });
+            LacksReviews {
+                head: awaits.head,
+                groups: groups.flatten().collect(),
+            }
+        };
+        let found = self.found().into_iter();
+        found.map(|(pr, awaits)| (pr, awaits.map(lacks))).collect()
     }
 }
 

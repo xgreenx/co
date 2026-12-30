@@ -1093,7 +1093,7 @@ impl Round<'_> {
 impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     /// Reads from GitHub each of `open` that is new, that an event named, that was judged since its last read, or whose last
     /// read is old.
-    fn look(&mut self, open: &[Open], now: Timestamp) -> Result<(), GitHubError> {
+    fn look(&mut self, open: &[Open], now: Timestamp) {
         let named = self.news.take();
         let looked = &mut self.looked.live;
         looked.retain(|pr, _| open.iter().any(|open| open.change == *pr));
@@ -1119,10 +1119,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .cloned()
             .collect();
         if due.is_empty() {
-            return Ok(());
+            return;
         }
-        let (heads, mut unread) =
-            Answers::past_limit(self.github.heads(&due), &due)?.apart();
+        // Where GitHub answers nothing, the store alone still tells what keeps some of them closed.
+        let (heads, mut unread) = Answers::of(self.github.heads(&due), &due).apart();
         let asked: Vec<PullRequestRef> = heads
             .iter()
             .filter(|(_, head)| Stage::of(head) == Stage::Ready)
@@ -1167,7 +1167,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             tracing::warn!(%unread, "co_watch::calls: how they stand is not known");
             self.wake(now + AGAIN);
         }
-        Ok(())
     }
 
     /// Every path `pr` changes, by a question of its own.
@@ -2106,7 +2105,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         told.follow(&open);
         self.looked.next = None;
         self.looked.rung.clear();
-        self.look(&open, now)?;
+        self.look(&open, now);
         let (vacant, unknown) = self.stand(&open, &set, now);
 
         let chats = Exchanges::chats(&set, &members.roster).unwrap_or_else(|error| {

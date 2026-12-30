@@ -76,6 +76,7 @@ mod train;
 mod trials;
 mod unbuilt;
 mod unjudged;
+mod unseated;
 mod weekly;
 
 use std::sync::Arc;
@@ -419,6 +420,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["unjudged-notes"],
         start: |starting| starting.unjudged(),
+    },
+    Timed {
+        names: &["unseated"],
+        start: |starting| starting.unseated(),
     },
     Timed {
         names: &["weekly"],

@@ -16,11 +16,14 @@ use std::{
 
 use co_cli::cmd::update::duties::{
     Company,
+    CopyInto as _,
     Fault,
     Handover,
+    PACE,
     PROFILE,
     Pace,
     Rehearsed,
+    Seats,
 };
 use co_core::{
     Home,
@@ -30,6 +33,7 @@ use co_fixtures::{
     Program as _,
     github::Repo as _,
     renamed::Renamed,
+    tasks::TaskFolder,
 };
 use tempfile::TempDir;
 
@@ -179,6 +183,37 @@ fn a_rehearsal_serves_a_copy_and_says_what_it_found() {
         fs::read_to_string(copy.join("staff/events.jsonl")).expect("the copy's staff");
     assert!(staff.contains("\"lifted\""), "{staff}");
     assert_eq!(copy.run(&["config", "--local", "user.name"]), "rehearsal");
+}
+
+/// The daemon of this build goes through the request of the store's task, and GitHub's silence is the reason why no seat is
+/// open. Breaks: take a daemon whose seats are never known for one that found nothing; or leave the copy lying.
+#[test]
+fn a_version_goes_through_the_open_requests_of_the_store() {
+    let company = Renamed::open().expect("a company");
+    let program = company.at("bin/co");
+    program
+        .copy_of(env!("CARGO_BIN_EXE_co").as_ref())
+        .expect("the program");
+    let (home, store) = (short_home(), store());
+    let tasks = TaskFolder::open();
+    let task = tasks.staffed().id;
+    let folder = home.path().join("s");
+    let (from, to) = (tasks.root().join(&task), store.path().join(&task));
+    from.copy_into(&to).expect("the task");
+    let over = Company {
+        home: &Home::at(home.path()),
+        store: store.path(),
+        pace: PACE,
+    };
+
+    let seats = over.seats(&program, &folder, Duration::from_secs(8));
+
+    let found = Seats {
+        looked: 1,
+        unseated: Vec::new(),
+    };
+    assert_eq!(seats.expect("it looked"), found);
+    assert!(!folder.exists());
 }
 
 /// A record that this build's daemon left, as an older one may have written it, stops the next one's trial by its

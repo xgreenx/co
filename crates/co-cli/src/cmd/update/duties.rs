@@ -51,6 +51,7 @@ use co_core::{
     HOST_SESSION,
     Home,
     IfThere as _,
+    PullRequestRef,
     Refusal,
     RunError,
     SANDBOX,
@@ -91,6 +92,7 @@ use co_watch::{
     lastmerge,
     resolved,
     state::StateError,
+    unseated::Unseated,
 };
 use jiff::{
     Timestamp,
@@ -185,7 +187,7 @@ const NOT_OF_THE_VERSION: [&str; 2] = [diskspace::NAME, LeftFree::NAME];
 const AT_REST: u32 = 5;
 
 /// What was wrong in a rehearsal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
     /// The daemon ended before its time; its log says why.
     Stopped,
@@ -202,6 +204,8 @@ pub enum Fault {
     Restless(u32),
     /// The watch over the runs left no record.
     NoRuns,
+    /// These requests lack a review, and there is neither a seat for it nor a reason why none is open.
+    Unseated(Vec<PullRequestRef>),
 }
 
 impl fmt::Display for Fault {
@@ -231,6 +235,15 @@ impl fmt::Display for Fault {
                 f,
                 "the watch over the runs left no record: its duty did not begin"
             ),
+            Fault::Unseated(requests) => {
+                let requests: Vec<String> =
+                    requests.iter().map(ToString::to_string).collect();
+                write!(
+                    f,
+                    "nobody was called for the review of {}, and nothing says why",
+                    requests.join(", ")
+                )
+            }
         }
     }
 }
@@ -276,7 +289,51 @@ pub struct Company<'a> {
     pub pace: Pace,
 }
 
+/// What a program under trial found of the reviews of the company's open requests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seats {
+    /// How many open requests it went through.
+    pub looked: usize,
+    /// Those that lack a review, with neither a seat for it nor a reason why none is open.
+    pub unseated: Vec<PullRequestRef>,
+}
+
+impl Seats {
+    /// As the duty that looks for them left it in `records`. Refused where it never looked: that nothing was found says
+    /// nothing then.
+    fn read(records: &Records) -> Result<Seats, Refusal> {
+        let told = records.told::<Unseated>().map_err(Refusal::of)?;
+        let looked = told.looked().ok_or_else(|| {
+            Refusal::new(
+                "which requests lack a seat for their review is not known: the duty that looks for them did not get to \
+                 it, and the daemon's log says why",
+            )
+        })?;
+        Ok(Seats {
+            looked,
+            unseated: told.requests().cloned().collect(),
+        })
+    }
+}
+
 impl Company<'_> {
+    /// Has the daemon of `program` go over the reviews of the open requests for `time`, in a copy in `folder`, which goes
+    /// but where that fails. GitHub answers nothing there: what the store alone tells is looked at.
+    pub fn seats(
+        &self,
+        program: &Path,
+        folder: &Path,
+        time: Duration,
+    ) -> Result<Seats, Refusal> {
+        let copy = Copy::lay(self, program, &tables(program), folder)?;
+        copy.turns(time)?;
+        let seats = Seats::read(&Records::of(&copy.home(), &copy.id))?;
+        let folder = &copy.folder;
+        fs::remove_dir_all(folder)
+            .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+        Ok(seats)
+    }
+
     /// Has `program` run the duties over a copy. The folder of one that found something, or that did not run through, stays.
     pub fn rehearse(&self, program: &Path) -> Result<Rehearsed, Refusal> {
         let folder = self
@@ -712,6 +769,10 @@ impl Copy {
         let records = Records::of(&self.home(), &self.id);
         if watched && !records.folder.join("runs.json").exists() {
             faults.push(Fault::NoRuns);
+        }
+        let unseated = Seats::read(&records)?.unseated;
+        if !unseated.is_empty() {
+            faults.push(Fault::Unseated(unseated));
         }
         Ok((faults, said))
     }

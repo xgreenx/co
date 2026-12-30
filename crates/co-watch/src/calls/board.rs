@@ -327,7 +327,8 @@ impl CallBoard {
         self.times.now()
     }
 
-    /// Shows `followed` and `drafts` in place of what the pass before left, and tells whether a review stands otherwise.
+    /// Shows `followed` and `drafts` in place of what the pass before left, and tells whether a review stands otherwise, or
+    /// nobody knew of any before.
     pub fn show(
         &self,
         followed: BTreeMap<ChangeName, Followed>,
@@ -336,11 +337,11 @@ impl CallBoard {
         let before = self.reviews();
         *self.followed.lock().whole() = followed;
         *self.drafts.lock().whole() = drafts;
-        self.filled.store(true, Ordering::Release);
+        let is_first = !self.filled.swap(true, Ordering::AcqRel);
         if !self.waiting().is_empty() {
             self.waits.bell.ring();
         }
-        self.reviews() != before
+        is_first || self.reviews() != before
     }
 
     /// Says of each of `shut` what keeps its seats closed, in place of what the pass before said.
@@ -370,6 +371,33 @@ impl CallBoard {
                 true => Shut::Reviewed { next: next() },
                 false => Shut::Changes(followed.changes),
             })
+    }
+
+    /// Those of `groups`, whose approves the merge of `change` lacks, that have no seat though nothing keeps it closed; none
+    /// where each has one or a reason. That it is over is none, for a request whose merge waits for a review.
+    pub(crate) fn unseated(
+        &self,
+        change: &ChangeName,
+        groups: &[Group],
+    ) -> Option<Vec<Group>> {
+        match self.shut(change, || None) {
+            Some(Shut::Reviewed { .. } | Shut::Over) => Some(groups.to_vec()),
+            Some(_) => None,
+            None => {
+                let followed = self.seats(change)?;
+                // Its author pushes first.
+                if !followed.changes.is_empty() {
+                    return None;
+                }
+                let has_seat = |group: &Group| {
+                    let mut seats = followed.seats.iter();
+                    seats.any(|seat| group.iter().any(|role| seat.group.contains(role)))
+                };
+                let without = groups.iter().filter(|group| !has_seat(group));
+                let without: Vec<Group> = without.cloned().collect();
+                (!without.is_empty()).then_some(without)
+            }
+        }
     }
 
     /// What has a duty look while a seat waits for the answer about its design; the first who asks takes it.
