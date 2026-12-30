@@ -1077,6 +1077,25 @@ impl Task {
         last.into_values().collect()
     }
 
+    /// Each `changes` that stands on a PR, in any role, and says of no finding how severe it is: its words alone tell what it
+    /// asks for.
+    pub fn asking_in_words(&self, pr: &impl NamesChange) -> Vec<Asking<'_>> {
+        let thread = self.thread(&pr.subject());
+        let roles: BTreeSet<&RoleKey> = thread
+            .iter()
+            .filter_map(|entry| Some(&entry.verdict()?.role))
+            .collect();
+        let asking = roles.into_iter().flat_map(|role| self.asking(pr, role));
+        asking
+            .filter(|one| {
+                one.verdict
+                    .findings
+                    .iter()
+                    .all(|tags| tags.severity.is_none())
+            })
+            .collect()
+    }
+
     /// Whether the last verdict of `voice` in `role` on a PR approves what its one before asked to change.
     pub fn corrected(
         &self,

@@ -1134,6 +1134,23 @@ fn a_run_that_nobody_waits_for_keeps_no_end_of_its_owner_back() {
     assert_eq!(wakes, [Wake::Now]);
 }
 
+/// Breaks: leave out the two sides of a comparison, for which its owner then opens the output; or tell them of each of many
+/// places, and the message is as long as the output.
+#[test]
+fn a_failed_run_tells_what_stands_under_its_first_places() {
+    let case = Case::new();
+    let panics = (1..=6).map(|nth| {
+        format!("thread 't{nth}' panicked at a.rs:{nth}:1:\nunlike\n  left: {nth}\n right: 0\n\n")
+    });
+    let output = panics.collect::<String>();
+    let what = Case::what(ADA, &["cargo", "test"]);
+    let text = case.told_of(what, &output, End::Failed(Some(101)));
+    let first = "\n  - a.rs:1:1 t1: unlike\n      left: 1\n     right: 0\n  - a.rs:2:1 t2: unlike\n";
+    assert!(text.contains(first), "{text}");
+    assert!(text.contains("\n      left: 5\n"), "{text}");
+    assert!(text.ends_with("\n  - a.rs:6:1 t6: unlike"), "{text}");
+}
+
 /// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; tell it of a run
 /// over what is private; leave out the `main` that the run was tested as merged with; or name one that it was not.
 #[test]

@@ -358,7 +358,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         ];
         for one in &open {
             lines.push(ToAnswer::of(task, &change.name, one).line()?);
-            lines.push(Self::listed(one.raised.finding, one.tags));
+            lines.push(one.tags.listed(one.raised.finding));
         }
         Ok(lines)
     }
@@ -374,7 +374,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let numbered = (1..).zip(&earlier.verdict.findings);
         let open = numbered.filter(|(number, _)| earlier.open.contains(number));
         open.map(|(number, found)| {
-            let mut line = Self::listed(number, found);
+            let mut line = found.listed(number);
             let one = known.iter().find(|one| {
                 one.raised.by == member
                     && one.raised.at == earlier.at
@@ -393,16 +393,5 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             line
         })
         .collect()
-    }
-
-    /// A finding: its number, severity, place and text, a later line of the text indented under the first.
-    fn listed(number: usize, found: &Tags) -> String {
-        let severity = found.severity.map(|severity| format!("{severity}, "));
-        format!(
-            "{number}. {}{}: {}",
-            severity.unwrap_or_default(),
-            found.place,
-            found.text.trim().replace('\n', "\n   ")
-        )
     }
 }

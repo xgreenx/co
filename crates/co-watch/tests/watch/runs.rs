@@ -950,8 +950,8 @@ mod held {
         assert_eq!(
             JobLog(clippy).places(&Runners::default()),
             [
-                "src/lamp.rs:3:7 error: unused `lamp`",
-                "src/bulb.rs:9:1 error[E0308]: mismatched"
+                failed_at("src/lamp.rs:3:7 error: unused `lamp`", &[]),
+                failed_at("src/bulb.rs:9:1 error[E0308]: mismatched", &[" types"]),
             ]
         );
         let tests = "test links::name ... FAILED\ntest links::wait ... FAILED\n\nthread 'links::name' (71) panicked at \
@@ -959,12 +959,62 @@ mod held {
         assert_eq!(
             JobLog(tests).places(&Runners::default()),
             [
-                "tests/links.rs:4:5 links::name: assertion failed: lit",
-                "links::wait"
+                failed_at("tests/links.rs:4:5 links::name: assertion failed: lit", &[]),
+                failed_at("links::wait", &[]),
             ]
         );
         let other = "one\n\ntwo\n";
-        assert_eq!(JobLog(other).places(&Runners::default()), ["one", "two"]);
+        assert_eq!(
+            JobLog(other).places(&Runners::default()),
+            [failed_at("one", &[]), failed_at("two", &[])]
+        );
+    }
+
+    /// The place that `line` names, with the lines under it.
+    fn failed_at(line: &str, below: &[&str]) -> FailedPlace {
+        FailedPlace {
+            line: line.to_owned(),
+            below: below.iter().map(|line| (*line).to_owned()).collect(),
+        }
+    }
+
+    /// Breaks: tell the first line of a panic alone, and the log is opened for the two sides; take the backtrace's note or the
+    /// next test for a part of it; quote the compiler's empty margins or its place again; or cut a long one in silence.
+    #[test]
+    fn a_failed_place_has_the_lines_under_it() {
+        let log = "thread 'turns::first' (71) panicked at tests/turns.rs:4:5:\nassertion `left == right` failed: the lamp\n  \
+                   left: 1\n right: 2\nnote: run with `RUST_BACKTRACE=1` environment variable\n\nthread 'turns::next' (72) \
+                   panicked at tests/turns.rs:9:5:\nno lamp\n\n---- turns::last stdout ----\nerror[E0308]: mismatched types\n  \
+                   --> src/bulb.rs:9:1\n   |\n9  |     lit()\n   |     ^^^^^ expected `u8`\n   |\n   = note: of the lamp\n\n\
+                   warning: unused\n";
+        assert_eq!(
+            JobLog(log).places(&Runners::default()),
+            [
+                failed_at(
+                    "tests/turns.rs:4:5 turns::first: assertion `left == right` failed: the lamp",
+                    &["  left: 1", " right: 2"]
+                ),
+                failed_at("tests/turns.rs:9:5 turns::next: no lamp", &[]),
+                failed_at(
+                    "src/bulb.rs:9:1 error[E0308]: mismatched types",
+                    &[
+                        "9  |     lit()",
+                        "   |     ^^^^^ expected `u8`",
+                        "   = note: of the lamp"
+                    ]
+                ),
+            ]
+        );
+        let long = format!(
+            "thread 'a' panicked at a.rs:1:1:\nwhy\n{}",
+            "more\n".repeat(9)
+        );
+        let mut below = vec!["more"; 8];
+        below.push("…");
+        assert_eq!(
+            JobLog(&long).places(&Runners::default()),
+            [failed_at("a.rs:1:1 a: why", &below)]
+        );
     }
 
     /// Break: count the words of a failed test that nextest rarely prints as no end, and one passed test beside it hides it.

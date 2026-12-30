@@ -124,8 +124,15 @@ const LAST_LINE: Wording = Wording::new(
     "Cleaning up orphan processes",
     "GitHub tells a job as completed while its log may still lack the last lines",
 );
+/// What stands under the words of a program's first panic.
+const BACKTRACE_NOTE: Wording = Wording::new(
+    "note: run with `RUST_BACKTRACE=",
+    "a panic's own words end above it, and a log is text alone",
+);
 /// How many lines below an error or a panic are searched for its place and its words.
 const UNDER: usize = 8;
+/// How many lines below the first one a failed place keeps.
+const BELOW: usize = 8;
 /// How many of its last lines stand for a log that names no place.
 const LAST: usize = 5;
 /// The longest name or line taken from a log, in bytes.
@@ -590,6 +597,45 @@ impl fmt::Display for Results {
     }
 }
 
+/// What failed at one place of a log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedPlace {
+    /// Where it is and what is wrong there; the name alone of a test whose place the log lacks.
+    pub line: String,
+    /// The lines under it that say more, such as the two sides of a comparison: [`BELOW`] at most, then `…` where more follow.
+    pub below: Vec<String>,
+}
+
+impl FailedPlace {
+    /// `line`, with those of `below` that say something.
+    fn of<'l>(line: String, below: impl Iterator<Item = &'l String>) -> FailedPlace {
+        // The compiler draws an empty margin around the code that it quotes.
+        let mut says = below.filter(|line| line.trim() != "|");
+        let mut kept: Vec<String> = says
+            .by_ref()
+            .take(BELOW)
+            .map(|line| JobLog::short(line.trim_end().to_owned()))
+            .collect();
+        if says.next().is_some() {
+            kept.push("…".to_owned());
+        }
+        FailedPlace {
+            line: JobLog::short(line),
+            below: kept,
+        }
+    }
+}
+
+impl From<String> for FailedPlace {
+    /// One of which nothing more is told.
+    fn from(line: String) -> FailedPlace {
+        FailedPlace {
+            line,
+            below: Vec::new(),
+        }
+    }
+}
+
 /// A job log: the output of each of its steps between GitHub's own lines.
 pub struct JobLog<'a>(pub &'a str);
 
@@ -619,46 +665,54 @@ impl JobLog<'_> {
             .collect()
     }
 
-    /// What failed, each with its place: the compiler's errors, the tests that panicked, and the other failed tests by name;
-    /// where it holds none of them, its last lines.
-    pub fn places(&self, runners: &Runners) -> Vec<String> {
+    /// What failed, each with its place and the lines under it: the compiler's errors, the tests that panicked, and the other
+    /// failed tests by name; where it holds none of them, its last lines.
+    pub fn places(&self, runners: &Runners) -> Vec<FailedPlace> {
         let lines: Vec<String> = self.lines().collect();
-        let mut places = Vec::new();
+        let mut places: Vec<FailedPlace> = Vec::new();
         let mut panicked = BTreeSet::new();
-        let mut add = |place: String| {
-            let place = JobLog::short(place);
+        let mut add = |place: FailedPlace| {
             // A crate's code and its tests are two builds, which name one place twice.
-            if !places.contains(&place) {
+            if places.iter().all(|had| had.line != place.line) {
                 places.push(place);
             }
         };
         for (at, line) in lines.iter().enumerate() {
-            let below = lines[at + 1..].iter().take(UNDER);
+            let after = &lines[at + 1..];
+            let below = after.iter().take(UNDER);
+            let says = |line: &&String| {
+                !line.trim().is_empty() && !ERROR.is_match(line) && !PANIC.is_match(line)
+            };
             if ERROR.is_match(line) {
                 let mut below = below.take_while(|line| !ERROR.is_match(line));
                 if let Some(found) = below.find_map(|line| ERROR_PLACE.captures(line)) {
-                    add(format!("{} {line}", &found[1]));
+                    let quoted = after.iter().take_while(says);
+                    let quoted = quoted.filter(|line| !ERROR_PLACE.is_match(line));
+                    add(FailedPlace::of(format!("{} {line}", &found[1]), quoted));
                 }
             } else if let Some(found) = PANIC.captures(line) {
-                let why = below.map(|line| line.trim()).find(|line| !line.is_empty());
+                let why = below
+                    .clone()
+                    .position(|line| !line.trim().is_empty())
+                    .unwrap_or_default();
+                let words = after.get(why).map_or("", |line| line.trim());
+                let rest = after.iter().skip(why + 1).take_while(says);
+                let rest = rest.take_while(|line| !BACKTRACE_NOTE.is_in(line));
                 panicked.insert(found[1].to_owned());
-                add(format!(
-                    "{} {}: {}",
-                    &found[2],
-                    &found[1],
-                    why.unwrap_or_default()
-                ));
+                let line = format!("{} {}: {words}", &found[2], &found[1]);
+                add(FailedPlace::of(line, rest));
             }
         }
         let named = self.failed_tests(runners).into_iter();
         for test in named.filter(|test| !panicked.iter().any(|name| test.contains(name)))
         {
-            add(test);
+            add(JobLog::short(test).into());
         }
         if places.is_empty() {
             let said = lines.iter().filter(|line| !line.trim().is_empty());
             let last: Vec<&String> = said.rev().take(LAST).collect();
-            places.extend(last.into_iter().rev().cloned().map(JobLog::short));
+            let last = last.into_iter().rev().cloned();
+            places.extend(last.map(|line| JobLog::short(line).into()));
         }
         places
     }
