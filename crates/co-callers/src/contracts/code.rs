@@ -8,6 +8,7 @@ use crate::{
         Role,
     },
     fence::Fence,
+    index::What,
 };
 use std::{
     cell::Cell,
@@ -197,10 +198,13 @@ impl<'t> Code<'t> {
         self.declared.get(&id).is_some_and(|one| one.node.is_type())
     }
 
-    /// Whether the declaration `id` is a variable or a constant.
-    pub(crate) fn is_value(&self, id: Id) -> bool {
-        let declared = self.declared.get(&id);
-        declared.is_some_and(|one| one.node.is("VariableDeclaration"))
+    /// What the declaration `id` is.
+    pub(crate) fn what(&self, id: Id) -> What {
+        match self.declared.get(&id).map(|one| one.node) {
+            Some(node) if node.is_type() => What::Type,
+            Some(node) if node.is("VariableDeclaration") => What::Value,
+            _ => What::Function,
+        }
     }
 
     /// The contract that declares `id`.

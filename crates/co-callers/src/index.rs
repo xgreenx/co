@@ -30,6 +30,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     io::Read,
     mem,
     ops::Not,
@@ -40,11 +41,10 @@ use std::{
 pub const MAKER: &str = env!("CO_CALLERS_CODE");
 
 /// The number of the form in which a file holds an [`Index`]. An older version's file is read as long as its number is this.
-pub(crate) const FORM: u32 = 9;
+pub(crate) const FORM: u32 = 10;
 
 /// Who calls whom at one commit. Whoever renames, removes or adds a field here or in a type that it holds, or gives one
-/// another sense, raises [`FORM`]: else an older file reads as if it held nothing there. [`Item::is_value`] did not: an
-/// older file tells each constant as a function, so whoever reads one stands among the callers until the new file is there.
+/// another sense, raises [`FORM`]: else an older file reads as if it held nothing there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     /// The commit.
@@ -115,6 +115,28 @@ impl<'i> Whole<'i> {
     }
 }
 
+/// What an item is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum What {
+    /// A function or a method.
+    Function,
+    /// A type or a trait: whoever names it may meet a change of it.
+    Type,
+    /// A constant or a variable, which is read and not called.
+    Value,
+}
+
+impl fmt::Display for What {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            What::Function => "function",
+            What::Type => "type",
+            What::Value => "value",
+        })
+    }
+}
+
 /// A function, a constant or a type.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Item {
@@ -126,11 +148,8 @@ pub(crate) struct Item {
     pub(crate) first: u32,
     /// Its last line.
     pub(crate) last: u32,
-    /// Whether it is a type or a trait, so that whoever names it may meet the change.
-    pub(crate) is_type: bool,
-    /// Whether it is a constant or a variable, which is read and not called.
-    #[serde(default, skip_serializing_if = "Not::not")]
-    pub(crate) is_value: bool,
+    /// What it is.
+    pub(crate) what: What,
     /// Whether it is a test, or serves tests alone.
     pub(crate) test: bool,
     /// What a person or a program knows it as.
@@ -179,12 +198,17 @@ impl How {
 
     /// Its place among several calls of one caller: the surest first.
     pub(crate) fn rank(self) -> (u32, bool) {
-        (self.steps(), self.unsure())
+        (self.steps(), self != How::Named)
     }
 
-    /// Whether another code may be meant.
-    pub(crate) fn unsure(self) -> bool {
-        self != How::Named
+    /// Whether a trait or a closure stands between, so that another code than the item, which is `what`, may be meant. Who names
+    /// a changed type means it; who names the type of a function may run that by another repository's trait.
+    pub(crate) fn unsure(self, what: What) -> bool {
+        match self {
+            How::Named => false,
+            How::Trait | How::Picked => true,
+            How::Type => what != What::Type,
+        }
     }
 }
 

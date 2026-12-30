@@ -1030,7 +1030,7 @@ fn a_damaged_index_is_made_anew() {
         .map(|n| {
             let name = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
             format!(
-                r#"{{"name":"f{name:x}","at":{{"file":"src/lib.rs","line":{n}}},"first":{n},"last":{n},"is_type":false,"test":false,"entry":null,"tested":false,"callers":[]}}"#
+                r#"{{"name":"f{name:x}","at":{{"file":"src/lib.rs","line":{n}}},"first":{n},"last":{n},"what":"function","test":false,"entry":null,"tested":false,"callers":[]}}"#
             )
         })
         .collect();
@@ -1659,7 +1659,7 @@ fn a_request_is_traced_by_the_index_of_its_head() {
     let desk = Desk::new();
     let (origin, _) = desk.main_of("o/r");
     desk.project(&["o/r"]);
-    let size = r#"{"name":"size","at":{"file":"src/lib.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
+    let size = r#"{"name":"size","at":{"file":"src/lib.rs","line":1},"first":1,"last":3,"what":"function","test":false,
         "entry":["command","fit"],"tested":true,"callers":[]}"#;
     desk.compiler.set(|given| given.items = size.to_owned());
     let head = Desk::head(&origin, 2);

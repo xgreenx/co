@@ -32,6 +32,7 @@ use co_cli::cmd::slack::{
         ChatTasks,
         TakesQuestions,
         TellsForgotten,
+        TellsForgottenTalk,
         TellsNews,
     },
 };
@@ -73,6 +74,7 @@ use co_slack::{
     ChatWords,
     Door,
     ForgottenRoute,
+    ForgottenTalkRoute,
     News,
     NewsKind,
     NewsRoute,
@@ -83,6 +85,7 @@ use co_slack::{
     SlackPlace,
     SlackSettings,
     SlackStanding,
+    TalkBefore,
     Team,
     TeamQuestion,
 };
@@ -687,6 +690,10 @@ impl Daemon for Through {
                 let tells = TellsForgotten(Arc::clone(&self.0));
                 ForgottenRoute::reply(ask, |messages| tells.serve(messages))
             }
+            ForgottenTalkRoute::NAME => {
+                let tells = TellsForgottenTalk(Arc::clone(&self.0));
+                ForgottenTalkRoute::reply(ask, |talk| tells.serve(talk))
+            }
             NewsRoute::NAME => {
                 let tells = TellsNews(Arc::clone(&self.0));
                 NewsRoute::reply(ask, |after| tells.serve(after))
@@ -727,6 +734,13 @@ fn a_question_goes_through_the_door_and_its_answer_comes_back() -> Outcome {
         .file
         .change(|handed| handed.forget([ask.message.clone()], now))?;
     assert!(door.forgot_any(&messages).expect("an answer"));
+    for (n, is_forgotten) in [(9, true), (1, false)] {
+        let talk = TalkBefore {
+            message: message(n),
+            thread: message(n),
+        };
+        assert_eq!(door.forgot_talk(&talk).expect("an answer"), is_forgotten);
+    }
     Ok(())
 }
 

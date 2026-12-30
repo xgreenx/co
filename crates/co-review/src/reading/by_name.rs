@@ -21,6 +21,7 @@ use co_core::{
 };
 
 use super::{
+    BY_TYPE,
     Group,
     Head,
     LINES,
@@ -280,7 +281,7 @@ impl<'a> ByName<'a> {
                      what stands at a line.\n";
             // Each kind has its share, so that many callers leave the tests theirs.
             let share = left / LINES / short.len();
-            let short = short.iter().flat_map(|group| group.in_lines(share));
+            let short = short.iter().flat_map(|group| group.in_lines(share).told);
             told.extend(short.map(|line| line.text));
         }
         told += &lines;
@@ -402,6 +403,7 @@ impl<'a> Group<'a> {
                 "What uses it",
                 reaches.users.iter().map(Piece::namer).collect(),
             ),
+            of(BY_TYPE, reaches.by_type.iter().map(Piece::namer).collect()),
             of("What it calls or reads", used.map(Piece::named).collect()),
             of("Tests by way of these helpers", by_helpers.collect()),
         ];

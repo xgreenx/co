@@ -19,6 +19,7 @@ use crate::{
         How,
         Index,
         Item,
+        What,
     },
 };
 use co_core::{
@@ -38,27 +39,6 @@ use std::{
     ops::Range,
     path::Path,
 };
-
-/// What an item is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum What {
-    /// A function or a method.
-    Function,
-    /// A type or a trait.
-    Type,
-    /// A constant or a variable.
-    Value,
-}
-
-impl fmt::Display for What {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            What::Function => "function",
-            What::Type => "type",
-            What::Value => "value",
-        })
-    }
-}
 
 /// An item of an index, as a list names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,11 +116,7 @@ impl Item {
             number,
             name: self.name.clone(),
             at: self.at.clone(),
-            what: match (self.is_type, self.is_value) {
-                (true, _) => What::Type,
-                (false, true) => What::Value,
-                (false, false) => What::Function,
-            },
+            what: self.what,
         }
     }
 
@@ -345,6 +321,7 @@ impl Index {
                 named: Vec::new(),
                 steps: Vec::new(),
                 users: Vec::new(),
+                by_type: Vec::new(),
                 gaps: Vec::new(),
             },
             tests: NearTests::default(),
@@ -523,14 +500,14 @@ impl Graph<'_> {
             (names.how != How::Type || starts.contains(item)) && !met.contains(&names.by)
         };
         for (item, names) in all.filter(counts) {
+            let step = self.step(item, &names);
             let one = over.entry(names.by).or_insert_with(|| Namer {
-                step: self.step(&names),
+                step: step.clone(),
                 uses: Vec::new(),
             });
             let name = self.name(item);
-            if !one.uses.iter().any(|known| known == name) {
-                one.uses.push(name.to_owned());
-            }
+            let is_new = !one.uses.iter().any(|known| known == name);
+            one.joins(step, is_new.then(|| name.to_owned()));
         }
         over
     }

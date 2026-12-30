@@ -4,7 +4,10 @@ use crate::{
     Compiled,
     Files,
     Place,
-    index::Item,
+    index::{
+        Item,
+        What,
+    },
     picks::LastName as _,
     testcode::TestFiles,
     texts::MOST_TEXT,
@@ -201,7 +204,7 @@ impl Uncalled {
     ) -> Vec<Uncalled> {
         let uncalled = (0..).zip(items).filter(|(number, own)| {
             let name = own.name.rsplit("::").next().unwrap_or_default();
-            !own.is_type
+            own.what != What::Type
                 && !own.test
                 && !own.off
                 && own.entry.is_none()

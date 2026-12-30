@@ -93,8 +93,9 @@ impl Of<'_> {
                 format!(r#"{{"by":{by},"line":{line},"how":"{how}"}}"#)
             })
             .collect();
+        let what = if *is_type { "type" } else { "function" };
         format!(
-            r#"{{"name":"{name}","at":{{"file":"{file}","line":{line}}},"first":{first},"last":{last},"is_type":{is_type},
+            r#"{{"name":"{name}","at":{{"file":"{file}","line":{line}}},"first":{first},"last":{last},"what":"{what}",
                 "test":{test},"tested":false,"callers":[{}]}}"#,
             callers.join(",")
         )

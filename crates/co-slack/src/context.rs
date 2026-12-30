@@ -10,6 +10,10 @@ use co_core::{
     SlackTime,
     attached::FileName,
 };
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -20,6 +24,38 @@ use crate::{
     words::ChatWords,
 };
 
+/// How long before a message that begins a thread its place is read.
+pub(crate) const DAY: SignedDuration = SignedDuration::from_hours(24);
+
+/// The talk before a message: a stretch of its conversation. It is told by times alone, since the chat shows a deleted
+/// message no more and what was said after that one may repeat it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TalkBefore {
+    /// The message.
+    pub message: ChatMessage,
+    /// The first message of its thread; itself where it begins one.
+    pub thread: ChatMessage,
+}
+
+impl TalkBefore {
+    /// Whether `other` was written in that stretch: since the thread began, or within [`DAY`] of a message that begins
+    /// one. A message of another thread, written meanwhile in the same conversation, counts too: its name tells no thread.
+    pub fn holds(&self, other: &ChatMessage) -> bool {
+        let ChatMessage::Slack { conversation, time } = &self.message;
+        let ChatMessage::Slack { time: thread, .. } = &self.thread;
+        let ChatMessage::Slack {
+            conversation: there,
+            time: written,
+        } = other;
+        let since = match thread == time {
+            true => Timestamp::from(*time) - DAY,
+            false => Timestamp::from(*thread),
+        };
+        there == conversation && written < time && Timestamp::from(*written) >= since
+    }
+}
+
 /// What was said before a message. Whatever is empty is not written, so a text without it reads as one that has none.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatContext {
@@ -29,8 +65,7 @@ pub struct ChatContext {
     /// What was said, the oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub before: Vec<SaidBefore>,
-    /// Each message that stood there, whoever wrote it. Once one of them is forgotten, `before` is too: what the
-    /// application said there may repeat it.
+    /// Each message that stood there, whoever wrote it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<ChatMessage>,
     /// How many of the oldest messages are left out, since all together are too long.
@@ -54,7 +89,7 @@ pub enum Seen {
     Place,
     /// Nowhere: Slack does not show it.
     Unread,
-    /// One of the messages there was forgotten, and all of it with that one.
+    /// A message of that time was forgotten, and all of it with that one.
     Forgotten,
 }
 
@@ -170,16 +205,16 @@ impl ChatContext {
         self
     }
 
-    /// Lets go of all of it where it holds `message`; whether it did.
-    pub fn forget(&mut self, message: &ChatMessage) -> bool {
-        let rests = self.after.contains(message);
-        if rests {
+    /// Lets go of all of it, since a message of that talk is forgotten; whether it held anything.
+    pub fn forget(&mut self) -> bool {
+        let holds = !self.before.is_empty() || !self.after.is_empty();
+        if holds {
             *self = ChatContext {
                 seen: Seen::Forgotten,
                 ..ChatContext::default()
             };
         }
-        rests
+        holds
     }
 
     /// Lets go of its words. The messages it rests on stay named.

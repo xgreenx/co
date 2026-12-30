@@ -1,7 +1,10 @@
 //! The team behind its one door, as the application sees it: words go in as a task, and news of that task comes back.
 
 use crate::{
-    context::ChatContext,
+    context::{
+        ChatContext,
+        TalkBefore,
+    },
     place::SlackPlace,
     settings::{
         SlackGrant,
@@ -293,6 +296,8 @@ pub trait Team: Send + Sync {
     fn rules(&self) -> Result<Arc<str>, TeamShut>;
     /// Whether one of `messages` is forgotten, though the news of it may still be on its way.
     fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut>;
+    /// Whether a message of `talk` is forgotten, also one that the chat shows no more.
+    fn forgot_talk(&self, talk: &TalkBefore) -> Result<bool, TeamShut>;
     /// Hands somebody's words in; none where their message was forgotten, and nothing of them is kept.
     fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut>;
     /// Asks the team what no source answers; none where the message was forgotten, and nothing of it is kept.

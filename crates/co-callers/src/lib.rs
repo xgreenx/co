@@ -84,7 +84,6 @@ pub use by_name::{
     Meant,
     NearTests,
     OnLines,
-    What,
 };
 pub use co_facts::Find;
 pub use compiled::{
@@ -105,6 +104,7 @@ pub use index::{
     Cut,
     Index,
     MAKER,
+    What,
 };
 pub use last_build::LastBuild;
 pub use lints::{

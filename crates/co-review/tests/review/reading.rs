@@ -319,6 +319,7 @@ fn each_part_is_read_whole_and_nothing_is_lost() -> Outcome {
     let places: Vec<Option<usize>> = [
         "about it",
         "a/app/src/one.rs",
+        "## What the changed functions call, whole",
         "### `called`",
         "`run` calls it",
         "### `Kind`",
@@ -572,6 +573,7 @@ fn reached() -> Outcome<Reaches> {
             },
         ],
         users: vec![namer("reader", 91, &["Kept"])],
+        by_type: vec![namer("holder", 95, &["Lock::drop"])],
         gaps: vec!["the tests did not compile".to_owned()],
     })
 }
@@ -654,6 +656,10 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     );
     let told = beside.lines.concat();
     assert!(told.contains("- `reader` a.rs:92 uses `Kept`\n"), "{told}");
+    assert!(
+        told.contains("as a `drop`: 1\n- `holder` a.rs:96 uses `Lock::drop`\n"),
+        "{told}"
+    );
     let none = Answer::NoIndex {
         head: at.head.clone(),
         why: None,
@@ -1046,9 +1052,9 @@ fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
         "{told}"
     );
     let told = shown(of.clone(), 0)?.callers_here;
-    // The user of a changed type has no line either.
+    // Neither the user of a changed type nor who may run the `drop` has a line.
     assert!(
-        told.contains("the code of 2 direct callers; 3 that call or use"),
+        told.contains("the code of 2 direct callers; 4 that call or use"),
         "{told}"
     );
     assert!(!told.contains("search for none"), "{told}");
@@ -1062,8 +1068,8 @@ fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell each of the many that use a changed type, and no room is left for the callers' code; or hide that some are
-/// not told.
+/// Breaks: tell each of the many that use a changed type, and no room is left for the callers' code; hide that some are not
+/// told; or leave who may run a changed `drop`, for whom they left no room, out of the number in the first lines.
 #[test]
 fn many_users_of_a_type_leave_room_for_the_callers() -> Outcome {
     let at = Shop::of(&lines(100))?;
@@ -1078,6 +1084,13 @@ fn many_users_of_a_type_leave_room_for_the_callers() -> Outcome {
     assert!(told.len() < most / 7, "{} of {most}", told.len());
     assert!(told.contains("changed type or constant: 20000\n"));
     assert!(told.contains(" more\n"));
+    assert!(!told.contains("`holder`"), "{told}");
+    let left_out = 20_001 - told.matches("\n- `").count();
+    let first = &beside.callers_here;
+    assert!(
+        first.contains(&format!(": {left_out} that call or use")),
+        "{left_out}: {first}"
+    );
     assert!(!told.contains("longer than"), "all code stands whole");
     assert_eq!(steps(&beside.callers).len(), 6);
     Ok(())
