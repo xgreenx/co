@@ -476,8 +476,12 @@ fn a_review_that_is_not_opened_is_taken_by_its_reader() -> Outcome {
 #[test]
 fn a_review_that_is_not_laid_is_written_down_for_nobody() -> Outcome {
     let mut case = Case::open()?;
+    let call = ShownCall {
+        command: "co pr take".to_owned(),
+        printed: "what a stranger wrote".to_owned(),
+    };
     case.set(|state| {
-        state.opens = Some(vec![shown("co pr take", "what a stranger wrote")]);
+        state.opens = Some(vec![call]);
         state.comes_up = true;
     });
     case.next(READS)?;
