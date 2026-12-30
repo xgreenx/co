@@ -1397,7 +1397,8 @@ pub struct Verdict {
     /// names none, which any change brings back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back: Vec<String>,
-    /// The act that speaks in it; none in a line from before it was written down, and for another subject than a change.
+    /// The act that speaks in it, where that is known for good. None for the review of one who wrote no
+    /// part of the change: a row of theirs may go into it later, and their verdict counts no more then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub act: Option<VerdictAct>,
     /// Since when its writer had the review; none where nobody was called to it, or the daemon did not tell.
@@ -1414,7 +1415,7 @@ pub struct Verdict {
 pub enum VerdictAct {
     /// The work on it: the word of who wrote the change, or a part of it, on what they wrote.
     Work,
-    /// The review of it.
+    /// The review of it, from a conversation that was begun for that alone.
     Review,
 }
 

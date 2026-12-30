@@ -16,14 +16,8 @@ use serde::{
 
 use super::Roster;
 use crate::{
-    action::{
-        Act,
-        Action,
-    },
-    task::{
-        Of,
-        Task,
-    },
+    action::Action,
+    task::Task,
 };
 
 /// All that the conversation of a chat knows since a moment. A later line on the same conversation takes the place of this
@@ -174,20 +168,6 @@ impl Roster {
             [action] => Some(action),
             _ => None,
         }
-    }
-
-    /// Whether the conversation that the chat of `session` runs knows the work on one of the rows that `change` is for, of
-    /// `task`.
-    pub fn knows_work(
-        &self,
-        session: &str,
-        task: &Task,
-        change: &impl NamesChange,
-    ) -> bool {
-        let rows = task.rows_of(change, Of::Any);
-        self.known_now(session).iter().any(|action| {
-            matches!(&action.act, Act::Work(row) if row.task.as_str() == task.id && rows.contains(&row.row))
-        })
     }
 
     /// What the conversation knows that the staff log says the chat of `session` runs.

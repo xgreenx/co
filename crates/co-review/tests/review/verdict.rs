@@ -53,6 +53,7 @@ use co_core::{
     Taken,
     Trigger,
     Verdict,
+    VerdictAct,
 };
 use co_fixtures::{
     Prepared,
@@ -114,9 +115,11 @@ use co_review::{
 use co_store::{
     log::LogRow as _,
     roster::{
+        Began,
         CLAUDE,
         Change,
         FOLDER,
+        Holds,
         Session,
     },
     store::StoreError,
@@ -545,6 +548,84 @@ fn who_took_a_row_that_the_request_carries_fills_no_review_seat() -> Outcome {
         Some(Decision::Approve),
         "a take after the merge is of what comes next"
     );
+    Ok(())
+}
+
+/// Breaks: record what an author says from the conversation of its work as a review, or its review as its self-review; let a
+/// self-review judge what the review found; or count the review where the author goes back to its work.
+#[test]
+fn an_author_works_reviews_apart_and_goes_back_to_its_work() -> Outcome {
+    let bench = Bench::seated(&["developer"])?;
+    bench.limits("")?;
+    bench.github.add(URL, HEAD, &["build/co/task.py"]);
+    let author = "local_developer";
+    bench.hire(author, "dev-1", "developer", CLAUDE)?;
+    let runs = |conversation: &str, actions: &[&str]| -> Outcome {
+        let at = "2026-12-17T10:00:00+00:00".parse()?;
+        let began = Change::Began(Began {
+            at,
+            session: author.to_owned(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        });
+        let actions = actions.iter().map(|action| action.parse());
+        let holds = Change::Holds(Holds {
+            at,
+            session: author.to_owned(),
+            conversation: conversation.to_owned(),
+            actions: actions.collect::<Result<_, _>>()?,
+        });
+        for change in [began, holds] {
+            let line = change.line()?;
+            let store = bench.folder.store();
+            store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
+        }
+        Ok(())
+    };
+    let gives = |doc: &Doc<'_>| -> Outcome<Verdict> {
+        let typed = bench.typed(doc)?;
+        let asked = Judgment {
+            typed: Some(&typed),
+            ..bench.ask()
+        };
+        let task = bench.verdict("developer", asked)?;
+        Ok(task.on_pr().pop().ok_or("no verdict")?)
+    };
+    let missing = || -> Outcome<Option<Decision>> {
+        let task = bench.load()?;
+        let mut carry = NoCarry;
+        let Ok(reviews) = task.turns(&mut carry).reviews(&pull(URL), Some(&AT_HEAD));
+        Ok(reviews.get("developer").map(|given| given.decision))
+    };
+    let work = format!("developer/work/{}/Menu", bench.task);
+    let review = "developer/review/ada/company#9";
+
+    runs("c-work", &[&work])?;
+    let own = gives(&Doc::of("approve", &[]))?;
+    assert_eq!(own.act, Some(VerdictAct::Work));
+    assert_eq!(missing()?, None, "a self-review fills no seat");
+
+    runs("c-review", &[review])?;
+    let changes = gives(&Doc::of("changes", &[KEPT]))?;
+    assert_eq!(
+        (changes.act, changes.beside),
+        (Some(VerdictAct::Review), None)
+    );
+    assert_eq!(missing()?, Some(Decision::Changes));
+
+    runs("c-work", &[&work])?;
+    let task = bench.load()?;
+    assert_eq!(task.faults_to_answer(&pull(URL)).len(), 1);
+    let judges = gives(&Doc::of("approve", &[]).after(&[FIXED]));
+    assert!(
+        judges.is_err(),
+        "the work does not end what the review found"
+    );
+    assert_eq!(missing()?, Some(Decision::Changes));
+
+    runs("c-review", &[review])?;
+    gives(&Doc::of("approve", &[]).after(&[FIXED]))?;
+    assert_eq!(missing()?, Some(Decision::Approve));
     Ok(())
 }
 

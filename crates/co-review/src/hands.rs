@@ -166,16 +166,11 @@ pub enum NotHanded {
         /// Why.
         why: String,
     },
-    /// A review by who wrote a part of the change, from another conversation than the one that was begun for it.
+    /// A review that says it is apart from any work, from another conversation than one that was begun for it.
     #[error(
-        "you wrote a part of {0}: only a conversation that was begun for its review, and holds nothing else, may review it"
+        "only a conversation that was begun for the review of {0}, and knows nothing else, reviews it apart from the work"
     )]
-    OwnReview(ChangeName),
-    /// A review from a conversation that worked on the change.
-    #[error(
-        "this conversation knows the work on {0}: its review is given from another one"
-    )]
-    KnowsWork(ChangeName),
+    NotApart(String),
     /// A word that a row does not work which is not whole, or is about a row that can't fail.
     #[error("{0}")]
     Fails(String),
@@ -499,8 +494,8 @@ impl Giver<'_> {
         self.holds(Hands::of(&event.body), path, event.body.kind())
     }
 
-    /// Refused where `verdict` says that it is a review, and this member's chat runs a conversation that knows the work on
-    /// the change. Who wrote a part of it reviews it only from the conversation that was begun for that review.
+    /// Refused where `verdict` says that it is a review apart from any work, and the conversation that this member's chat runs
+    /// was not begun for that review alone.
     fn may_review(
         &self,
         task: &str,
@@ -512,24 +507,15 @@ impl Giver<'_> {
         }
         let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
         let task = self.store.shared(task).map_err(|error| unread(&error))?;
-        let Some(change) = verdict.subject.of(&task).first().change() else {
-            return Ok(());
-        };
-        let tasks = self.store.tasks().map_err(|error| unread(&error))?;
         let staff = self.store.roster().map_err(|error| unread(&error))?;
         let own = self.asking.member.as_str();
-        let review = (&change, verdict.role.as_str());
-        let knows = || {
-            let mut tasks = tasks.tasks.iter();
-            tasks.any(|task| staff.knows_work(own, task, &change))
+        let apart = |change: &ChangeName| {
+            staff.reviews_apart(own, &task, (change, verdict.role.as_str()))
         };
-        let refused = match tasks.has_written(&change, task.member_id(own)) {
-            true if staff.reviews_apart(own, &task, review) => return Ok(()),
-            true => NotHanded::OwnReview,
-            false if knows() => NotHanded::KnowsWork,
-            false => return Ok(()),
-        };
-        Err(refused(change))
+        match verdict.subject.of(&task).first().change() {
+            Some(change) if apart(&change) => Ok(()),
+            _ => Err(NotHanded::NotApart(verdict.subject.to_string())),
+        }
     }
 
     /// Refused where `allows` refuses this member the record of a change of `task`.

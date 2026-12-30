@@ -661,7 +661,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let apart = pr.is_some_and(|on_pr| {
             let review = (on_pr.change, role.as_str());
-            asked.on_behalf.is_none()
+            wrote
+                && asked.on_behalf.is_none()
                 && staff.reviews_apart(&self.session.id, &task, review)
         });
         let wrote = wrote && !apart;
@@ -919,7 +920,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             judged,
             answered,
             back,
-            act: pr.map(|_| voice.act),
+            act: match (apart, wrote) {
+                (true, _) => Some(VerdictAct::Review),
+                (false, true) => Some(VerdictAct::Work),
+                (false, false) => None,
+            },
             taken: asked.taken,
         };
         let text = text.unwrap_or_else(|| asked.note.to_owned());

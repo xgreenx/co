@@ -988,8 +988,8 @@ fn an_author_hands_in_from_a_session_that_joined_as_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take the word of the command that it is a review; let who wrote the change review it from a conversation that
-/// knows more than the review; or let another review it from one that knows the work.
+/// Breaks: take the word of the command that it is a review apart from the work; or let a conversation give it that knows more
+/// than the review.
 #[test]
 fn a_review_is_handed_in_from_a_conversation_without_the_work() -> Outcome {
     let desk = Desk::open()?;
@@ -1027,7 +1027,7 @@ fn a_review_is_handed_in_from_a_conversation_without_the_work() -> Outcome {
             actions: actions.collect::<Result<_, _>>()?,
         }))
     };
-    let own = Err(NotHanded::OwnReview(pull(URL).into()));
+    let own = Err(NotHanded::NotApart(URL.to_owned()));
     assert_eq!(
         hands("developer", VerdictAct::Review)?,
         own,
@@ -1048,10 +1048,5 @@ fn a_review_is_handed_in_from_a_conversation_without_the_work() -> Outcome {
     );
     knows("developer", "c-2", &[&of_review])?;
     assert_eq!(hands("developer", VerdictAct::Review)?, Ok(()));
-
-    assert_eq!(hands("peer", VerdictAct::Review)?, Ok(()));
-    knows("peer", "c-3", &[&of_row])?;
-    let work = Err(NotHanded::KnowsWork(pull(URL).into()));
-    assert_eq!(hands("peer", VerdictAct::Review)?, work);
     Ok(())
 }
