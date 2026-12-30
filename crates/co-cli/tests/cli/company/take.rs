@@ -563,7 +563,7 @@ fn a_take_prints_each_row_that_its_rows_were_to_wait_for() {
     assert!(told.contains(&gone), "{told}");
 
     fs::remove_file(&theirs).expect("no plan");
-    fs::create_dir(&theirs).expect("a folder in its place");
+    symlink("plan.md", &theirs).expect("a link to itself");
     let told = take(&[]);
     let unread = format!("{waited}its plan was not read: ");
     assert!(told.contains(&unread), "{told}");
