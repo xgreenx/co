@@ -1,0 +1,339 @@
+//! What another machine is asked of a commit, and the one place where its answer is read. Whatever code was compiled there may
+//! have written that answer, so nothing in it is taken on trust.
+
+use crate::{
+    Build,
+    Feature,
+    Files,
+    Index,
+    index::{
+        Cut as _,
+        EachText as _,
+        Whole,
+    },
+    missing::Missing,
+    remarks::Remarks,
+    texts::Tree,
+};
+use co_core::{
+    AsSeen as _,
+    Refuses,
+    Repo,
+    RunError,
+    Sha,
+};
+use flate2::{
+    Compression,
+    read::GzDecoder,
+    write::GzEncoder,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::BTreeSet,
+    io::{
+        self,
+        BufReader,
+        BufWriter,
+        Read,
+        Write,
+    },
+    mem,
+};
+
+/// The most bytes of an answer as it comes. That of a workspace with 25 crates has 4 MB.
+pub const MOST_PACKED: u64 = 32 << 20;
+/// The most that they may unpack to. That one has 48 MB.
+const MOST: u64 = 256 << 20;
+
+/// What another machine is asked for, which it says again in its answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// The repository.
+    pub repo: Repo,
+    /// The commit, as this machine knows it.
+    pub commit: Sha,
+    /// The code that makes the index: [`MAKER`](crate::MAKER).
+    pub maker: String,
+    /// The features that are on beside those that cargo has on by itself.
+    pub features: BTreeSet<Feature>,
+    /// What the build gets beside the toolchain: the variable of each folder that it reads, and the place in the home folder
+    /// of each whose programs it starts.
+    pub lent: BTreeSet<String>,
+    /// The system that the code is compiled for, as the compiler names it: another one leaves out other code.
+    pub target: String,
+}
+
+/// What came of a commit there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Answered<I = Index> {
+    /// Its index, with its tests and what clippy says of it.
+    Index(I),
+    /// The commit gives none, and why.
+    Never(String),
+    /// Something else stood in the way, which may pass.
+    NotNow(String),
+}
+
+/// The form of the file.
+#[derive(Serialize, Deserialize)]
+struct Written<Q, I> {
+    question: Q,
+    answered: Answered<I>,
+}
+
+/// Why an answer was not read: nothing of it is kept, and nobody may take that for a commit without a find.
+#[derive(Debug, thiserror::Error)]
+pub enum NotRead {
+    /// It ended early, is too large, or has another form.
+    #[error("the answer does not read: {0}")]
+    Text(#[from] serde_json::Error),
+    /// It is of something else.
+    #[error("the answer is not of what was asked: {0}")]
+    Other(&'static str),
+    /// It lacks a part that each index of such a commit has.
+    #[error("the answer lacks {0}")]
+    Lacks(&'static str),
+    /// It names a file that is none of the commit.
+    #[error("the answer names `{0}`, which is no regular file of the commit")]
+    NoFile(String),
+    /// It names a lint that is not known here.
+    #[error("the answer names the lint `{0}`, which is not known here")]
+    NoLint(String),
+    /// One of its numbers leads nowhere.
+    #[error("the answer names a piece of code that it does not hold")]
+    NoItem,
+    /// Git gave no answer about the commit.
+    #[error(transparent)]
+    Git(#[from] RunError),
+}
+
+impl Refuses for NotRead {}
+
+/// Bytes of which only so many are read.
+struct Bounded<R> {
+    from: R,
+    left: u64,
+}
+
+impl<R: Read> Read for Bounded<R> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let read = self.from.read(into)?;
+        self.left = u64::try_from(read)
+            .ok()
+            .and_then(|read| self.left.checked_sub(read))
+            .ok_or_else(|| io::Error::other("it is larger than an answer may be"))?;
+        Ok(read)
+    }
+}
+
+impl Question {
+    /// Writes what was `answered` to it, packed by gzip.
+    pub fn answer(&self, answered: &Answered, to: impl Write) -> io::Result<()> {
+        let answered = match answered {
+            Answered::Index(index) => Answered::Index(Whole::of(index)),
+            Answered::Never(why) => Answered::Never(why.clone()),
+            Answered::NotNow(why) => Answered::NotNow(why.clone()),
+        };
+        let question = self;
+        let mut packed = BufWriter::new(GzEncoder::new(to, Compression::default()));
+        serde_json::to_writer(&mut packed, &Written { question, answered })?;
+        let packed = packed
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)?;
+        packed.finish()?.flush()
+    }
+
+    /// What `packed` answers to it, where `files` are those of its commit here and `lints` are the names of all lints. A gap or
+    /// a part that the commit keeps from the compiler stays told in the index.
+    pub fn read(
+        &self,
+        packed: impl Read,
+        files: &Files<'_>,
+        lints: &BTreeSet<&str>,
+    ) -> Result<Answered, NotRead> {
+        let packed = Bounded {
+            from: packed,
+            left: MOST_PACKED,
+        };
+        let text = Bounded {
+            from: GzDecoder::new(packed),
+            left: MOST,
+        };
+        let Written { question, answered }: Written<Question, Index> =
+            serde_json::from_reader(BufReader::new(text))?;
+        self.is_asked_by(&question)?;
+        Ok(match answered {
+            Answered::Index(index) => {
+                Answered::Index(self.checked(index, &files.tree()?, lints)?)
+            }
+            Answered::Never(mut why) => {
+                why.cut_says();
+                Answered::Never(why)
+            }
+            Answered::NotNow(mut why) => {
+                why.cut_says();
+                Answered::NotNow(why)
+            }
+        })
+    }
+
+    /// Refuses the answer to another `question`.
+    fn is_asked_by(&self, question: &Question) -> Result<(), NotRead> {
+        let same = [
+            (self.repo == question.repo, "another repository"),
+            (self.commit == question.commit, "another commit"),
+            (self.maker == question.maker, "another version made it"),
+            (self.features == question.features, "other features were on"),
+            (self.lent == question.lent, "the build got other folders"),
+            (
+                self.target == question.target,
+                "it was compiled for another system",
+            ),
+        ];
+        match same.into_iter().find(|(is_same, _)| !is_same) {
+            Some((_, other)) => Err(NotRead::Other(other)),
+            None => Ok(()),
+        }
+    }
+
+    /// `index`, once all that it names is of the commit with the files `tree`; its texts are cut.
+    fn checked(
+        &self,
+        index: Index,
+        tree: &Tree,
+        lints: &BTreeSet<&str>,
+    ) -> Result<Index, NotRead> {
+        let tests = index.tests.as_ref();
+        if index.commit != self.commit
+            || tests.is_some_and(|tests| tests.commit != self.commit)
+        {
+            return Err(NotRead::Other("its index is of another commit"));
+        }
+        let is_rust = Build::is_among(&tree.paths());
+        let parts = [
+            (index.files.is_some(), "the files that were read"),
+            (index.lints.is_some(), "what the lints find"),
+            (
+                index.remarks.is_some() || !is_rust,
+                "what clippy says of its Rust",
+            ),
+            // What that machine had not may be here, and a later try may give it: it is no fault of the commit.
+            (
+                !index.later && index.absent.is_empty(),
+                "a part that another try may give",
+            ),
+        ];
+        if let Some((_, part)) = parts.into_iter().find(|(is_there, _)| !is_there) {
+            return Err(NotRead::Lacks(part));
+        }
+        let is_clean = index.remarks.as_ref().is_some_and(Remarks::is_clean);
+        if is_clean && index.unread.keys().any(|part| Missing::is_of_root(part)) {
+            return Err(NotRead::Lacks("why clippy did not look at a part"));
+        }
+        index.stands_in(tree)?;
+        let found = index.lints.iter().flat_map(|found| found.names());
+        for name in found {
+            if !lints.contains(name) {
+                let mut name = name.to_owned();
+                name.cut();
+                return Err(NotRead::NoLint(name));
+            }
+        }
+        if !index.is_closed() {
+            return Err(NotRead::NoItem);
+        }
+        Ok(index.shown())
+    }
+}
+
+impl Tree {
+    /// Refuses `path` where it is none of its regular files.
+    fn holds(&self, path: &str) -> Result<(), NotRead> {
+        self.has(path).then_some(()).ok_or_else(|| {
+            let mut path = path.to_owned();
+            path.cut();
+            NotRead::NoFile(path)
+        })
+    }
+}
+
+impl Index {
+    /// Refuses it where a file that it names is none of `tree`. The code of a submodule is called, and nothing opens a file of
+    /// that by its name.
+    fn stands_in(&self, tree: &Tree) -> Result<(), NotRead> {
+        for item in &self.items {
+            if !tree.is_below_submodule(&item.at.file) {
+                tree.holds(&item.at.file)?;
+            }
+        }
+        let files = self.files.iter().flatten().map(String::as_str);
+        let shapes = self.shapes.iter().flatten().map(|one| one.file.as_str());
+        let lints = self.lints.iter().flat_map(|lints| lints.files());
+        let tests = self.tests.iter().flat_map(|tests| tests.code_files());
+        for file in files.chain(shapes).chain(lints).chain(tests) {
+            tree.holds(file)?;
+        }
+        let outside = self.outside.iter().flat_map(|outside| outside.keys());
+        let folders = outside.map(String::as_str);
+        let lints = self.lints.iter().flat_map(|lints| lints.folders());
+        let tests = self.tests.iter().flat_map(|tests| tests.places());
+        let remarks = self.remarks.iter().flat_map(|said| said.offers.keys());
+        let remarks = remarks.map(|folder| folder.to_str().unwrap_or("/"));
+        for place in folders.chain(lints).chain(tests).chain(remarks) {
+            if !Tree::is_inside(place) {
+                return Err(NotRead::NoFile(place.escape_debug().take(80).collect()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether each number in it is that of a piece of code which it holds.
+    fn is_closed(&self) -> bool {
+        let count = self.items.len();
+        let mut calls = self.items.iter().flat_map(|item| &item.callers);
+        let tests = self.tests.as_ref();
+        calls.all(|call| usize::try_from(call.by).is_ok_and(|by| by < count))
+            && tests.is_none_or(|tests| tests.links.is_closed())
+    }
+
+    /// It with its texts as a reader sees them, without a sign that a terminal obeys and none longer than such a text is.
+    fn shown(mut self) -> Index {
+        if let Some(lints) = &mut self.lints {
+            lints.each_text(&mut |text| text.cut_says());
+        }
+        for shape in self.shapes.iter_mut().flatten() {
+            shape.each_text(&mut |text| text.cut_says());
+        }
+        self.remarks = self.remarks.take().map(Remarks::shown);
+        self.cut()
+    }
+}
+
+impl Remarks {
+    /// They as a reader sees them, in no more bytes than those of one commit may take.
+    fn shown(mut self) -> Remarks {
+        let mut shown = Remarks {
+            more: self.more,
+            ..Remarks::default()
+        };
+        for text in &self.said {
+            shown.hear(&text.shown());
+        }
+        for (folder, remarks) in mem::take(&mut self.offers) {
+            for remark in &remarks {
+                shown.offer(&folder, remark);
+            }
+        }
+        let cut = |mut text: String| {
+            text.cut_says();
+            text
+        };
+        shown.unread = self.unread.into_iter().map(cut).collect();
+        shown.beside = self.beside.into_iter().map(|text| text.shown()).collect();
+        shown
+    }
+}
