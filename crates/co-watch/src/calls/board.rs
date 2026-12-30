@@ -618,15 +618,15 @@ impl CallBoard {
         seats.find(|seat| seat.group == *group).map(read)
     }
 
-    /// What the ask of who reads for the seat of `group` on `change` says; none while nobody does.
-    pub(crate) fn ask(&self, change: &ChangeName, group: &Group) -> Option<String> {
+    /// Who reads for another seat of `change` than that of `group`.
+    pub(crate) fn beside(&self, change: &ChangeName, group: &Group) -> BTreeSet<String> {
         let followed = self.followed.lock().whole();
-        let mut seats = followed
+        let seats = followed
             .get(change)
             .into_iter()
             .flat_map(|followed| &followed.seats);
-        let seat = seats.find(|seat| seat.group == *group && seat.to.is_some());
-        seat.map(|seat| seat.text.clone())
+        let others = seats.filter(|seat| seat.group != *group);
+        others.filter_map(|seat| seat.to.clone()).collect()
     }
 
     /// What the asks of all who read say.
@@ -1269,7 +1269,7 @@ impl SeatTakes {
         let ask = self.sends.ask_read(member, review, &text, &acts)?;
         // The next pass of the duty reads the time off the ask too.
         let asked = |mailroom: &Mailroom| {
-            let called = mailroom.called(member, review, &[&text])?;
+            let called = mailroom.called(member, review, slice::from_ref(&taken))?;
             (called.id == ask).then_some(called.at)
         };
         let since = self.sends.room.read(asked);

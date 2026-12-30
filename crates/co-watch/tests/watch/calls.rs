@@ -2246,7 +2246,8 @@ fn who_had_a_seat_before_its_ask_moved_gives_nothing_back() {
     let text = seats.take(FIRST, None).unwrap();
     seats.close(FIRST);
     let sends = &seats.desk.duties.sends;
-    sends.ask(SECOND, &text, &[], Wake::Now).unwrap();
+    let verdict = [AskedAct::Verdict(pull(URL).into())];
+    sends.ask(SECOND, &text, &verdict, Wake::Now).unwrap();
     assert!(seats.leave(FIRST, URL).unwrap_err().contains("no review"));
     assert_eq!(seats.open(SECOND), 1);
 }
@@ -2508,10 +2509,54 @@ fn a_seat_whose_call_stands_already_gets_no_second() {
         .desk
         .duties
         .sends
-        .ask(SECOND, &text, &[], Wake::Now)
+        .ask(
+            SECOND,
+            &text,
+            &[AskedAct::Verdict(pull(URL).into())],
+            Wake::Now,
+        )
         .unwrap();
     assert_eq!(seats.called(), [LEAD]);
     assert_eq!((seats.open(FIRST), seats.open(SECOND)), (0, 1));
+}
+
+/// Break: know the call by its words, and one that an earlier version worded otherwise, whose seat a stop left unwritten, is
+/// called again.
+#[test]
+fn a_seat_whose_call_says_other_words_gets_no_second() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Working);
+    let verdict = [AskedAct::Verdict(pull(URL).into())];
+    let sends = &seats.desk.duties.sends;
+    let worded = format!("{URL} is yours to review.");
+    sends.ask(SECOND, &worded, &verdict, Wake::Now).unwrap();
+    assert_eq!(seats.called(), [LEAD]);
+    assert_eq!((seats.open(FIRST), seats.open(SECOND)), (0, 1));
+    let followed = seats.duty.board.seats(&pull(URL)).unwrap();
+    let mut open = followed.seats.into_iter();
+    let read = open.find(|seat| seat.group == ["developer"]).unwrap();
+    assert_eq!(read.to.as_deref(), Some(SECOND));
+}
+
+/// Break: count the ask of one seat for another that its reader could fill too, and one reader holds both.
+#[test]
+fn the_ask_of_one_seat_is_none_for_another_of_the_same_reader() {
+    let mut seats = Seats::of(READY);
+    let before = seats.duty.settings.now();
+    let mut config = before.config.clone();
+    let either = vec!["architect".to_owned(), "developer".to_owned()];
+    let other = vec!["developer".to_owned(), "security-auditor".to_owned()];
+    config.routing.always = vec![either, other];
+    seats.duty.settings = configured(config, before.limits.clone());
+    seats.turn();
+    seats.take(FIRST, None).unwrap();
+    for _ in 0..2 {
+        seats.turn();
+        let followed = seats.duty.board.seats(&pull(URL)).unwrap();
+        let mut readers = followed.seats.into_iter().filter_map(|seat| seat.to);
+        assert_eq!(readers.next().as_deref(), Some(FIRST));
+        assert_eq!(readers.next(), None);
+    }
 }
 
 /// Break: take any ask that names the request for its call, and who was asked a question is never asked for a review.

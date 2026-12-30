@@ -84,7 +84,10 @@ use co_messages::{
     },
     messages::{
         mailroom::Mailroom,
-        record::Wake,
+        record::{
+            CALLS,
+            Wake,
+        },
         room::Part,
     },
     msg::{
@@ -561,6 +564,12 @@ pub(crate) struct Open {
 }
 
 impl Open {
+    /// Each name that an ask may call it by.
+    fn names(&self) -> Vec<ChangeName> {
+        let number = self.number.map(ChangeName::Number);
+        iter::once(self.change.clone()).chain(number).collect()
+    }
+
     /// Those of `index`, each once, by the task it belongs to.
     fn all(
         (index, gone): (&Index, &Absent),
@@ -704,8 +713,8 @@ pub(crate) struct Round<'a> {
     open: &'a Open,
     sha: &'a Sha,
     calling: Calling,
-    /// Whether it was a draft at the last pass and is ready now, or the other way round: who has an ask of then has none.
-    turned: bool,
+    /// Its calls so far.
+    before: &'a [Call],
     /// Whether our App or the owner opened it.
     ours: bool,
     members: &'a Members,
@@ -961,6 +970,12 @@ impl Round<'_> {
             role: CompanyRoles::position_of(&member.role).into(),
             act: self.open.act(draft, vacant.covers)?,
         })
+    }
+
+    /// Whether `session` was called so far to another seat than that of `group`.
+    fn beside(&self, session: &str, group: &Group) -> bool {
+        let mut others = self.before.iter().filter(|call| call.group != *group);
+        others.any(|call| call.to.as_deref() == Some(session))
     }
 
     /// Whom a call of `session` to the seat `vacant` is for.
@@ -1576,22 +1591,24 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         })
     }
 
-    /// Who has the open ask for `vacant` already, since when, and what it says: one of `texts`, which an earlier commit may
-    /// have had it say. No other ask counts, though it names the request: a question about it asks for no review.
-    fn asked(
-        &self,
-        round: &Round<'_>,
-        vacant: &Vacant,
-        texts: &[&str],
-    ) -> Option<(String, At, String)> {
+    /// Who has the open ask for `vacant` already, since when, and what it says. No other ask counts, though it names the
+    /// request: a question about it asks for no review, and that of who reads for another seat is for that one.
+    fn asked(&self, round: &Round<'_>, vacant: &Vacant) -> Option<(String, At, String)> {
+        // No verdict ends the call for a design.
+        let names = match round.calling {
+            Calling::Designs => Vec::new(),
+            Calling::Reviews | Calling::Nothing => round.open.names(),
+        };
+        let beside = self.board.beside(&round.open.change, &vacant.group);
         let mut readers = round
             .readers(vacant)
             .into_iter()
-            .filter(|member| !round.off(member));
+            .filter(|member| !round.off(member) && !beside.contains(member))
+            .filter(|member| !round.beside(member, &vacant.group));
         readers.find_map(|to| {
             let action = round.action(vacant, &to);
             let told = |mailroom: &Mailroom| {
-                let sent = mailroom.called(&to, action.as_ref(), texts)?;
+                let sent = mailroom.called(&to, action.as_ref(), &names)?;
                 Some((sent.at, sent.text.clone()))
             };
             let (at, text) = self.sends.room.read(told)?;
@@ -1630,7 +1647,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             && last.is_none()
             && vacant.last.is_none()
             && vacant.is_architects();
-        let reading = self.reading(round, vacant, &words, last);
+        let reading = self.reading(round, vacant, last);
         let mut late = last.map(|last| last.late.clone()).unwrap_or_default();
         let had = reading.as_ref().and_then(|reading| reading.to.clone());
         let mut tells = Vec::new();
@@ -1812,18 +1829,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         &self,
         round: &Round<'_>,
         vacant: &Vacant,
-        words: &Words,
         last: Option<&Call>,
     ) -> Option<Call> {
         let (pr, group) = (&round.open.change, &vacant.group);
         let last = last.filter(|call| call.to.is_some() && !call.nobody);
-        let taken = self.board.ask(pr, group).filter(|_| !round.turned);
-        let texts = [&words.first, &words.again]
-            .into_iter()
-            .chain(last.map(|call| &call.text))
-            .chain(&taken);
-        let texts: Vec<&str> = texts.map(String::as_str).collect();
-        let (to, at, text) = self.asked(round, vacant, &texts).or_else(|| {
+        let (to, at, text) = self.asked(round, vacant).or_else(|| {
             let last = last?;
             let to = last.to.clone()?;
             let sits = to == MANAGER || round.readers(vacant).contains(&to);
@@ -1873,7 +1883,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
 
 impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
     const REST: Duration = STORE_REST;
-    const NAME: &'static str = "calls";
+    const NAME: &'static str = CALLS;
     const EVERY: Duration = EVERY;
     const PAUSE: Duration = PAUSE;
     /// It reads the seats that the others wait for.
@@ -2013,7 +2023,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 open: one,
                 sha: &sha,
                 calling,
-                turned: before.iter().any(|call| call.draft != draft),
+                before: &before,
                 ours,
                 members: &members,
                 rows,

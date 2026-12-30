@@ -4,10 +4,12 @@
 use std::{
     collections::BTreeSet,
     path::PathBuf,
+    slice,
     sync::Arc,
 };
 
 use co_core::{
+    ChangeName,
     CompanyRoles,
     PullRequestRef,
     Refusal,
@@ -1322,14 +1324,16 @@ fn the_ask_of_who_took_a_review_is_found_and_taken_back_wherever_its_reader_work
     let desk = desk();
     let review = action_of(REVIEW);
     let text = "Review it.";
+    let change: ChangeName = LINK.parse::<PullRequestRef>().expect("a request").into();
+    let acts = [AskedAct::Verdict(change.clone())];
     desk.room.has(&[(REVIEW, ME)], &[]);
-    let taken = desk.sends().ask_read(ME, Some(&review), text, &[]);
+    let taken = desk.sends().ask_read(ME, Some(&review), text, &acts);
     let taken = taken.expect("an ask");
     assert_eq!(desk.room.logged(taken).to, [REVIEW]);
     let called = |who: &str| {
         let ask = |mailroom: &Mailroom| {
             mailroom
-                .called(who, Some(&review), &[text])
+                .called(who, Some(&review), slice::from_ref(&change))
                 .map(|sent| sent.id)
         };
         desk.room.read(ask)
@@ -1455,7 +1459,7 @@ fn a_call_for_a_review_lies_there_while_its_reader_is_on_the_way() {
     assert_eq!(desk.unread(ME), [], "it is not there yet");
     let called = |who: &str| {
         desk.room.read(|mailroom| {
-            let ask = mailroom.called(who, Some(&review), &[&text]);
+            let ask = mailroom.called(who, Some(&review), &[]);
             ask.map(|sent| sent.id)
         })
     };
