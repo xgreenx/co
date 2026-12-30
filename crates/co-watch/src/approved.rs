@@ -162,34 +162,27 @@ impl Followed {
         questions: &TaskQuestions,
     ) -> Vec<Followed> {
         let mut followed = Vec::new();
-        for task in index.tasks() {
-            for pr in task.unsettled_prs() {
-                let owner = index
-                    .task_of(&pr.into())
-                    .ok()
-                    .flatten()
-                    .is_some_and(|owner| owner.id == task.id);
-                let thread = task.thread(&pr.into());
-                let last = thread.iter().rev().find_map(|entry| entry.counted());
-                if !owner || last.is_none_or(|last| last.decision != Decision::Approve) {
-                    continue;
-                }
-                if questions.blocks(task, pr) {
-                    continue;
-                }
-                let links = index.tasks().filter(|task| task.prs.contains_key(pr));
-                followed.push(Followed {
-                    own: OwnChecks::<()>::allowed(table, pr, links),
-                    asking: index
-                        .tasks()
-                        .filter(|task| task.asks_owner(pr))
-                        .cloned()
-                        .collect(),
-                    pr: pr.clone(),
-                    task: task.clone(),
-                    lead: task.lead(gone).unwrap_or(MANAGER).to_owned(),
-                });
+        for one in index.unsettled() {
+            let Some(pr) = one.pr() else { continue };
+            let thread = one.task.thread(&pr.into());
+            let last = thread.iter().rev().find_map(|entry| entry.counted());
+            if last.is_none_or(|last| last.decision != Decision::Approve)
+                || one.is_blocked(questions)
+            {
+                continue;
             }
+            let links = index.tasks().filter(|task| task.prs.contains_key(pr));
+            followed.push(Followed {
+                own: OwnChecks::<()>::allowed(table, pr, links),
+                asking: index
+                    .tasks()
+                    .filter(|task| task.asks_owner(pr))
+                    .cloned()
+                    .collect(),
+                pr: pr.clone(),
+                task: Task::clone(one.task),
+                lead: one.task.lead(gone).unwrap_or(MANAGER).to_owned(),
+            });
         }
         followed
     }

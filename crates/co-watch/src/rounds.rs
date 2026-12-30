@@ -211,27 +211,18 @@ impl Open {
     /// Those of `index`, each once, by the task it belongs to. Whether one has `changes` is known where `seen` has as many
     /// events of its task.
     fn all(index: &Index, seen: &Seen) -> Vec<Open> {
-        let mut open = Vec::new();
-        for task in &index.shared() {
-            for change in task.unsettled() {
-                let known = seen
-                    .get(change)
-                    .is_some_and(|rests| rests.events == task.events.len());
-                let asked = || {
-                    let thread = task.thread(&change.subject());
-                    thread.iter().any(Open::asks)
-                };
-                let owner = || index.task_of(&change.subject()).ok().flatten();
-                if (known || asked()) && owner().is_some_and(|owner| owner.id == task.id)
-                {
-                    open.push(Open {
-                        change: change.clone(),
-                        task: Arc::clone(task),
-                    });
-                }
-            }
-        }
-        open
+        let asked = index.unsettled().filter(|one| {
+            let known = seen
+                .get(one.change)
+                .is_some_and(|rests| rests.events == one.task.events.len());
+            let thread = || one.task.thread(&one.change.subject());
+            known || thread().iter().any(Open::asks)
+        });
+        let open = asked.map(|one| Open {
+            change: one.change.clone(),
+            task: Arc::clone(one.task),
+        });
+        open.collect()
     }
 
     /// Whether `entry` is a review that asks for changes.

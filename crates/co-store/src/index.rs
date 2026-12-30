@@ -10,13 +10,17 @@ use std::{
 };
 
 use co_core::{
+    ChangeName,
     FileStamp,
+    NamesChange as _,
+    PullRequestRef,
     Subject,
     TaskId,
 };
 use thiserror::Error;
 
 use crate::{
+    raised::TaskQuestions,
     store::{
         ReadStore,
         StoreError,
@@ -36,6 +40,29 @@ pub struct Shared {
     pub subject: Subject,
     /// The open tasks holding it.
     pub tasks: Vec<String>,
+}
+
+/// A change that neither merged nor closed, by the task it belongs to.
+#[derive(Clone, Copy, Debug)]
+pub struct Unsettled<'i> {
+    /// The name by which its task links it.
+    pub change: &'i ChangeName,
+    /// The task, shared with the index.
+    pub task: &'i Arc<Task>,
+    /// The member who linked it.
+    pub author: &'i str,
+}
+
+impl<'i> Unsettled<'i> {
+    /// The pull request that it is or that shows it.
+    pub fn pr(&self) -> Option<&'i PullRequestRef> {
+        self.task.shown_by(self.change)
+    }
+
+    /// Whether an open blocker or blocking question of its task links it.
+    pub fn is_blocked(&self, questions: &TaskQuestions) -> bool {
+        self.pr().is_some_and(|pr| questions.blocks(self.task, pr))
+    }
 }
 
 /// The closed parts of a task's log, which never change, and what of the open one the task holds.
@@ -213,6 +240,22 @@ impl Index {
     /// The open tasks, in id order.
     pub fn open(&self) -> impl Iterator<Item = &Task> {
         self.tasks().filter(|task| task.open())
+    }
+
+    /// Each change that neither merged nor closed, once, by the task it belongs to; none that two open tasks hold.
+    pub fn unsettled(&self) -> impl Iterator<Item = Unsettled<'_>> {
+        let linked = self.tasks.values().flat_map(|task| {
+            let links = task.unsettled_links();
+            links.map(move |(change, by)| Unsettled {
+                change,
+                task,
+                author: task.member_id(by),
+            })
+        });
+        linked.filter(|one| {
+            let owner = self.task_of(&one.change.subject()).ok().flatten();
+            owner.is_some_and(|owner| owner.id == one.task.id)
+        })
     }
 
     /// The task that links a PR or holds verdicts on `subject`: the open one, else a closed one, since a PR only

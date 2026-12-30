@@ -578,73 +578,69 @@ impl Open {
         drafts: &DraftBox,
     ) -> Vec<Open> {
         let mut open = Vec::new();
-        for task in &index.shared() {
+        for listed in index.unsettled().filter(|one| !one.is_blocked(questions)) {
+            let (task, name, author) = (listed.task, listed.change, listed.author);
             let events = task.events.len();
-            for (name, author) in task.unsettled_links() {
-                let subject = name.subject();
-                let link = task.link_of(&subject);
-                let owner = index.task_of(&subject).ok().flatten();
-                let ours = owner.is_some_and(|owner| owner.id == task.id)
-                    && task.calls_reviewers(name, &set.config.routing);
-                let blocked = link.as_ref().is_some_and(|pr| questions.blocks(task, pr));
-                let Some(repo) = task.repo_of(name).filter(|_| ours && !blocked) else {
-                    continue;
-                };
-                let author = task.member_id(author);
-                let awaited = link.as_ref().map(|pr| {
-                    let seats = task.design_seats(pr).into_iter().flatten().cloned();
-                    drafts.awaited(pr, seats.collect())
-                });
-                let design: Vec<Group> = awaited
-                    .into_iter()
-                    .flatten()
-                    .map(|role| vec![role])
-                    .collect();
-                let own = link.as_ref().is_some_and(|pr| {
-                    let links = index.tasks().filter(|task| task.prs.contains_key(pr));
-                    OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links)
-                });
-                let named = link.as_ref().and_then(|pr| {
-                    let asking = index.tasks().any(|task| task.asks_owner(pr));
-                    Named::of(task, pr, asking)
-                });
-                let change = link.map_or_else(|| name.clone(), ChangeName::from);
-                let same = looked.vacant.get(&change).is_some_and(|known| {
+            let subject = name.subject();
+            let link = task.link_of(&subject);
+            let calls = task.calls_reviewers(name, &set.config.routing);
+            let Some(repo) = task.repo_of(name).filter(|_| calls) else {
+                continue;
+            };
+            let awaited = link.as_ref().map(|pr| {
+                let seats = task.design_seats(pr).into_iter().flatten().cloned();
+                drafts.awaited(pr, seats.collect())
+            });
+            let design: Vec<Group> = awaited
+                .into_iter()
+                .flatten()
+                .map(|role| vec![role])
+                .collect();
+            let own = link.as_ref().is_some_and(|pr| {
+                let links = index.tasks().filter(|task| task.prs.contains_key(pr));
+                OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links)
+            });
+            let named = link.as_ref().and_then(|pr| {
+                let asking = index.tasks().any(|task| task.asks_owner(pr));
+                Named::of(task, pr, asking)
+            });
+            let change = link.map_or_else(|| name.clone(), ChangeName::from);
+            let same =
+                looked.vacant.get(&change).is_some_and(|known| {
                     known.events == events && known.design == design
                 }) && looked.found_by(set);
-                let mut one = Open {
-                    number: match name {
-                        ChangeName::Number(number) => Some(*number),
-                        ChangeName::PullRequest(_) => None,
-                    },
-                    here: task.unshown(&subject).cloned(),
-                    repo,
-                    change,
-                    task: task.id.clone(),
-                    title: task.title.clone(),
-                    rows: task.rows_of(name, Of::Any).to_vec(),
-                    mends: task.request(name).and_then(LinkedRequest::mends).cloned(),
-                    author: author.to_owned(),
-                    outside: task.outside.get(name).cloned(),
-                    wrote: index
-                        .tasks()
-                        .flat_map(|task| task.writers(name))
-                        .map(str::to_owned)
-                        .collect(),
-                    lead: None,
-                    design,
-                    named,
-                    own,
-                    events,
-                    judged: (!same).then(|| Open::judged(task, name)).flatten(),
-                    changed: (!same).then(|| Arc::clone(task)),
-                };
-                let lead = task.lead(gone);
-                one.lead = lead
-                    .filter(|lead| !one.is_by(lead) && !one.wrote.contains(*lead))
-                    .map(str::to_owned);
-                open.push(one);
-            }
+            let mut one = Open {
+                number: match name {
+                    ChangeName::Number(number) => Some(*number),
+                    ChangeName::PullRequest(_) => None,
+                },
+                here: task.unshown(&subject).cloned(),
+                repo,
+                change,
+                task: task.id.clone(),
+                title: task.title.clone(),
+                rows: task.rows_of(name, Of::Any).to_vec(),
+                mends: task.request(name).and_then(LinkedRequest::mends).cloned(),
+                author: author.to_owned(),
+                outside: task.outside.get(name).cloned(),
+                wrote: index
+                    .tasks()
+                    .flat_map(|task| task.writers(name))
+                    .map(str::to_owned)
+                    .collect(),
+                lead: None,
+                design,
+                named,
+                own,
+                events,
+                judged: (!same).then(|| Open::judged(task, name)).flatten(),
+                changed: (!same).then(|| Arc::clone(task)),
+            };
+            let lead = task.lead(gone);
+            one.lead = lead
+                .filter(|lead| !one.is_by(lead) && !one.wrote.contains(*lead))
+                .map(str::to_owned);
+            open.push(one);
         }
         open
     }

@@ -584,6 +584,28 @@ fn an_open_task_linking_the_pr_comes_before_a_closed_one() -> Outcome {
     Ok(())
 }
 
+/// A request that waits stands once, by the task it belongs to: the open one that links it, else a closed one. Two open
+/// tasks leave it to none of them.
+#[test]
+fn a_waiting_request_is_listed_once_by_its_task() -> Outcome {
+    let listed = |logs: &Logs| -> Result<Vec<String>, Box<dyn Error>> {
+        let index = logs.store.index()?;
+        let shown = index.unsettled().map(|one| {
+            let pr = one.pr().map(ToString::to_string).unwrap_or_default();
+            format!("{} {pr} {}", one.task.id, one.author)
+        });
+        Ok(shown.collect())
+    };
+    let logs = readers()?;
+    assert_eq!(listed(&logs)?, [format!("T-0002 {URL} local_member")]);
+    let links = [("local_manager", created()), ("local_other", linked(URL))];
+    logs.write("T-0004", &links)?;
+    assert_eq!(listed(&logs)?, [format!("T-0004 {URL} local_other")]);
+    logs.write("T-0005", &links)?;
+    assert_eq!(listed(&logs)?, Vec::<String>::new());
+    Ok(())
+}
+
 /// A log with a line that does not load is named with its file, and every other task is read.
 #[test]
 fn a_log_that_does_not_load_is_named_beside_the_tasks_that_do() -> Outcome {

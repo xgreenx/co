@@ -282,32 +282,25 @@ impl Open {
         looked: &Looked,
     ) -> Vec<Open> {
         let mut open = Vec::new();
-        for task in &index.shared() {
+        for one in index.unsettled().filter(|one| !one.is_blocked(questions)) {
+            let Some(pr) = one.pr() else { continue };
+            let task = one.task;
             let events = task.events.len();
-            for (pr, author) in task.unsettled_pr_links() {
-                let owner = index.task_of(&pr.into()).ok().flatten();
-                if owner.is_none_or(|owner| owner.id != task.id)
-                    || questions.blocks(task, pr)
-                {
-                    continue;
-                }
-                let author = task.member_id(author);
-                let same = looked
-                    .waits
-                    .get(pr)
-                    .is_some_and(|(then, _)| *then == events);
-                open.push(Open {
-                    pr: pr.clone(),
-                    lead: task
-                        .lead(gone)
-                        .filter(|lead| *lead != author)
-                        .unwrap_or(MANAGER)
-                        .to_owned(),
-                    events,
-                    called: task.calls_reviewers(pr, routing),
-                    task: (!same).then(|| Arc::clone(task)),
-                });
-            }
+            let same = looked
+                .waits
+                .get(pr)
+                .is_some_and(|(then, _)| *then == events);
+            open.push(Open {
+                pr: pr.clone(),
+                lead: task
+                    .lead(gone)
+                    .filter(|lead| *lead != one.author)
+                    .unwrap_or(MANAGER)
+                    .to_owned(),
+                events,
+                called: task.calls_reviewers(pr, routing),
+                task: (!same).then(|| Arc::clone(task)),
+            });
         }
         open
     }
