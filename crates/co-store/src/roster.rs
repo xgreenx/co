@@ -202,6 +202,8 @@ pub enum Change {
     Began(Began),
     /// Which actions the conversation of a chat knows.
     Holds(Holds),
+    /// The daemon laid another conversation in the chat of a member, under the name of the one before.
+    Laid(Laid),
     /// A lead or the manager put a member to rest. An older co passes it over and goes on offering it work.
     Rest(Rest),
     /// The rest of a member ended.
@@ -223,6 +225,16 @@ pub struct Began {
     pub conversation: String,
     /// Whether it began with nothing said in it; else it was under way before `co` first heard of it.
     pub empty: bool,
+}
+
+/// Another conversation that the daemon laid in a chat. The daemon alone writes it: a person's stop from before was given to
+/// whoever ran the conversation then, and holds the chat no more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Laid {
+    /// When.
+    pub at: At,
+    /// The chat, by its member's session.
+    pub session: String,
 }
 
 /// The conversation a member's session runs.
@@ -548,6 +560,8 @@ pub struct Roster {
     pub running: BTreeMap<String, Running>,
     /// Which actions each conversation knows.
     holdings: Holdings,
+    /// By session, when the daemon last laid another conversation in its chat.
+    pub laid: BTreeMap<String, At>,
     /// The prompts that lifted a hold or a stop.
     pub lifts: BTreeSet<String>,
     /// The prompts and words that let rows go on under a hold: none of them lifts the hold itself.
@@ -738,6 +752,9 @@ impl Roster {
                 running.ended.remove(&running.conversation);
             }
             Change::Holds(holds) => self.holdings.add(holds),
+            Change::Laid(Laid { at, session }) => {
+                self.laid.insert(session, at);
+            }
             Change::Revoked { at, entry, words } => {
                 let revoke = Prompted {
                     uuid: entry,

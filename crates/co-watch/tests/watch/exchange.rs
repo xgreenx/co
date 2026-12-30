@@ -36,6 +36,7 @@ use co_store::{
     roster::{
         Began,
         Change,
+        Holds,
     },
 };
 use co_watch::{
@@ -74,6 +75,8 @@ struct State {
     /// Why no process ends.
     stays: Option<String>,
     up: bool,
+    /// What the chat's process says that it runs; else what the fixtures have it run.
+    live: Option<String>,
     /// How often processes were ended.
     ended: usize,
 }
@@ -85,6 +88,15 @@ impl Chats for Fake {
 
     fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
         Ok(self.0.lock().expect("no panic").keeps.clone())
+    }
+
+    fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
+        let state = self.0.lock().expect("no panic");
+        let own = [WORKER, READER]
+            .into_iter()
+            .find(|chat| chat.session == session);
+        let own = own.map(|chat| chat.conversation.to_owned());
+        Ok(state.live.clone().or(own).filter(|_| state.up))
     }
 
     fn runs(&self, _: &str) -> Result<bool, Refusal> {
@@ -390,7 +402,7 @@ fn a_chat_that_was_cleared_meanwhile_is_exchanged_as_it_is_now() -> Outcome {
         case.file().with_file_name(format!("{cleared}.jsonl")),
         "new",
     )?;
-    case.set(|state| state.keeps = None);
+    case.set(|state| (state.keeps, state.live) = (None, Some(cleared.to_owned())));
     assert_eq!(case.pass("2026-12-17T12:21:00Z")?.len(), 1);
     assert_eq!(found(&case.file())?, talk);
     let roster = case.folder.store().reading().roster()?;
@@ -449,5 +461,120 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     other.next(BELL)?;
     assert_eq!(other.pass(NOW)?, []);
     assert!(other.chats.0.lock().expect("no panic").up);
+    Ok(())
+}
+
+/// Breaks: go by what a member wrote down alone, and it takes the conversation of another chat away while that runs.
+#[test]
+fn a_member_that_names_the_conversation_of_another_chat_moves_nothing() -> Outcome {
+    let mut case = Case::open()?;
+    let file = READER.transcript(&Home::at(case.home.path()));
+    let review = found(&file)?;
+    let began = Change::Began(Began {
+        at: "2026-12-17T12:00:00+00:00".parse()?,
+        session: WORKER.session.to_owned(),
+        conversation: READER.conversation.to_owned(),
+        empty: false,
+    });
+    let lines = [began.line()?];
+    case.folder
+        .store()
+        .write(|write| write.add_lines("staff", &lines, "staff"))?;
+    case.next(BELL)?;
+    let tells = case.pass(NOW)?;
+    assert_eq!(
+        found(&file)?,
+        review,
+        "the reader's chat lost its conversation: {tells:?}"
+    );
+    Ok(())
+}
+
+/// Breaks: leave what the hooks know of a conversation behind as that steps aside, and the new one passes for having read it.
+#[test]
+fn a_new_conversation_past_the_cache_was_told_nothing() -> Outcome {
+    let mut case = Case::open()?;
+    let over = u64::from(WORKER.tokens) - 1;
+    let rule = format!(
+        "for = []\nafter = 13\nlatest = 15\n[rest]\nover = {over}\ncached = \"12h\"\n"
+    );
+    fs::write(case.build.path().join("fresh.toml"), rule)?;
+    let seen = case.duty.home.cache("co/seen").join(WORKER.conversation);
+    fs::write(&seen, "what it read")?;
+    let talk = found(&case.file())?;
+    case.next(BELL)?;
+    case.pass(NOW)?;
+    assert!(!seen.exists());
+    case.next(WORKER.action)?;
+    case.pass("2026-12-18T12:20:00Z")?;
+    assert_ne!(found(&case.file())?, talk, "it is a new one");
+    assert!(!seen.exists(), "the new one has what the old one read");
+    Ok(())
+}
+
+/// Breaks: keep the row that an exchange was first for while something keeps the chat.
+#[test]
+fn a_chat_whose_next_row_changed_meanwhile_goes_to_that_one() -> Outcome {
+    let mut case = Case::open()?;
+    case.next(BELL)?;
+    case.set(|state| state.keeps = Some("a person typed in it a moment ago".to_owned()));
+    assert_eq!(case.pass(NOW)?, []);
+    case.next("developer/work/T-0001/Fee")?;
+    case.set(|state| state.keeps = None);
+    let tells = case.pass("2026-12-17T12:21:00Z")?;
+    assert!(tells[0].text.contains("T-0001/Fee"), "{tells:?}");
+    Ok(())
+}
+
+/// Breaks: end the chat before its next conversation has a free place, and it has none at all; or go on in another one than that.
+#[test]
+fn a_row_left_in_a_cleared_conversation_with_another_one() -> Outcome {
+    let mut case = Case::open()?;
+    let old = "00000000-0000-4000-8000-00000000c1ea";
+    let began = |at: &str, conversation: &str| -> Outcome<String> {
+        Ok(Change::Began(Began {
+            at: at.parse()?,
+            session: WORKER.session.to_owned(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        })
+        .line()?)
+    };
+    let holds = |at: &str, conversation: &str, actions: &[&str]| -> Outcome<String> {
+        let actions: Result<Vec<Action>, _> =
+            actions.iter().map(|one| one.parse()).collect();
+        Ok(Change::Holds(Holds {
+            at: at.parse()?,
+            session: WORKER.session.to_owned(),
+            conversation: conversation.to_owned(),
+            actions: actions?,
+            begun: false,
+            given: Vec::new(),
+        })
+        .line()?)
+    };
+    let lines = [
+        began("2026-12-17T10:40:00+00:00", old)?,
+        holds("2026-12-17T10:41:00+00:00", old, &[WORKER.action, BELL])?,
+        began("2026-12-17T10:50:00+00:00", WORKER.conversation)?,
+        holds(
+            "2026-12-17T10:51:00+00:00",
+            WORKER.conversation,
+            &[WORKER.action],
+        )?,
+    ];
+    case.folder
+        .store()
+        .write(|write| write.add_lines("staff", &lines, "staff"))?;
+    fs::write(case.file().with_file_name(format!("{old}.jsonl")), "old")?;
+    case.next(BELL)?;
+    let tells = case.pass(NOW)?;
+    assert!(
+        case.file().exists(),
+        "the chat has no conversation: {tells:?}"
+    );
+    assert_eq!(tells[0].address, WORKER.session);
+    assert_eq!(fs::read_to_string(case.file())?, "old");
+    assert_eq!(case.knows()?, [BELL, WORKER.action]);
     Ok(())
 }

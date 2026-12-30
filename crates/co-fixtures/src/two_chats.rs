@@ -1,5 +1,5 @@
 //! Two chats of one role and what lies around them: one works on a row, the other reviews a request at its first version,
-//! which has a second one by now, and a message lies at the action of each.
+//! which has a second one by now.
 
 use std::{
     fs,
@@ -37,8 +37,6 @@ pub const REQUEST: &str = "https://github.com/acme/shop/pull/7";
 pub const FILE: &str = "menu.rs";
 /// The role of both.
 pub const ROLE: &str = "developer";
-/// Who wrote to them, by session and name.
-pub const LEAD: (&str, &str) = ("local_lead", "lead-1");
 /// When each was given its action.
 const GIVEN: &str = "2026-12-17T10:00:00+00:00";
 /// When the last call of each was answered.
@@ -232,29 +230,4 @@ impl Versions {
                 "placed":{{}},"changed":["{FILE}"]}},"parts":[["{MARK}"]]}}}}"#
         )
     }
-}
-
-/// An ask of [`LEAD`] at the worker's action, which the worker read and did not answer.
-pub const READ: &str = "M-0001";
-/// An ask of [`LEAD`] at the reader's action, which nobody read.
-pub const UNREAD: &str = "M-0002";
-
-/// The messages log with both.
-pub fn mail() -> String {
-    let (session, name) = LEAD;
-    let sent = |id: &str, action: &str, text: &str| {
-        format!(
-            r#"{{"v":1,"kind":"sent","id":"{id}","at":"2026-12-17T10:30:00+00:00","sender":"{session}","name":"{name}","to":["{action}"],"address":"{action}","text":"{text}"}}"#
-        ) + "\n"
-    };
-    let reader = WORKER.session;
-    let read = format!(
-        r#"{{"v":1,"kind":"read","id":"{READ}","reader":"{reader}","at":"2026-12-17T10:31:00+00:00"}}"#
-    );
-    [
-        sent(READ, WORKER.action, "Which soup?"),
-        sent(UNREAD, READER.action, "Does the tea belong here?"),
-        read + "\n",
-    ]
-    .concat()
 }

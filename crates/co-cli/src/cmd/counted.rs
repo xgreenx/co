@@ -66,11 +66,11 @@ impl Counted {
             .iter()
             .map(|(member, at)| (member.clone(), SystemTime::from(Timestamp::from(*at))))
             .collect();
-        // A stop from before the chat came to its conversation was of the chat that ran it then.
-        for (member, running) in &roster.running {
-            let since = SystemTime::from(Timestamp::from(running.since));
-            let last = lifted.entry(member.clone()).or_insert(since);
-            *last = since.max(*last);
+        // A stop from before the daemon laid the conversation in the chat was of the chat that ran it then.
+        for (member, at) in &roster.laid {
+            let laid = SystemTime::from(Timestamp::from(*at));
+            let last = lifted.entry(member.clone()).or_insert(laid);
+            *last = laid.max(*last);
         }
         Staff {
             projects,

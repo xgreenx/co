@@ -3,7 +3,7 @@
   store of conversations, where whoever takes that row next finds it, and the content of the next one takes its place. A
   chat stays as it is while a turn or a command runs in it, for ten minutes after a person typed there, and while a
   person's stop stands. Without the file nothing changes.
-- **A person's stop ends with the conversation it was given in:** one from before the chat began its conversation holds
-  the chat no more.
-- **What a conversation cost stays with it:** `co usage` reads another file under the same name as another transcript, also where
-  that one is longer.
+- **A person's stop ends with the conversation it was given in:** one from before the daemon laid the conversation in the
+  chat holds it no more.
+- **`co usage` tells two conversations under one name apart:** another file there is another transcript, also where it is longer.
+  One that lies in the store of conversations is not counted meanwhile.

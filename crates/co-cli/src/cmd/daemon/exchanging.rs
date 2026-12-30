@@ -126,6 +126,16 @@ impl ChatProcesses {
         Ok(None)
     }
 
+    /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.
+    pub fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
+        let live = self.live(session)?;
+        let first = live.first().and_then(|record| record.session_id.clone());
+        Ok(first.filter(|first| {
+            live.iter()
+                .all(|record| record.session_id.as_ref() == Some(first))
+        }))
+    }
+
     /// Whether a process of the chat runs.
     pub fn runs(&self, session: &str) -> Result<bool, Refusal> {
         Ok(!self.live(session)?.is_empty())
@@ -200,6 +210,10 @@ impl Chats for LiveChats {
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
         self.processes.keeps(session)
+    }
+
+    fn conversation(&self, session: &str) -> Result<Option<String>, Refusal> {
+        self.processes.conversation(session)
     }
 
     fn runs(&self, session: &str) -> Result<bool, Refusal> {
