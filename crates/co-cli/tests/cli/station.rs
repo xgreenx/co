@@ -84,7 +84,8 @@ impl World {
 }
 
 /// Breaks: start the program by its own name, where the daemon starts a link; take the newest compiler
-/// that is laid, or refuse a program whose own one is not.
+/// that is laid, or refuse a program whose own one is not, or that
+/// carries no clippy.
 #[test]
 fn a_program_makes_its_index_with_the_compiler_that_it_reads_with() -> Outcome {
     let world = World::new(
@@ -100,6 +101,9 @@ fn a_program_makes_its_index_with_the_compiler_that_it_reads_with() -> Outcome {
     let world = World::new("exit 3")?;
     fs::write(world.at("samples/compiler.txt"), "1.101.0")?;
     let why = "it reads code with Rust 1.101.0, which co has not laid here";
+    assert_eq!(world.run(), Ok(Indexed::NotTried(why.to_owned())));
+    fs::write(world.at("samples/compiler.txt"), "")?;
+    let why = "it carries no clippy to read code with";
     assert_eq!(world.run(), Ok(Indexed::NotTried(why.to_owned())));
     assert!(!world.at("told").exists(), "it was started");
     Ok(())

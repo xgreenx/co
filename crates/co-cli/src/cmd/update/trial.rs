@@ -98,6 +98,7 @@ use super::{
 };
 use crate::{
     cmd::{
+        daemon::compiler::Carried,
         hook::Block,
         toolchain::TOOLCHAINS,
     },
@@ -225,7 +226,7 @@ pub(crate) struct Samples;
 impl Samples {
     /// The words of the call by which a program lays its own, before the folder.
     const CALL: [&str; 2] = ["update", "samples"];
-    /// The number of the compiler that the program reads code with.
+    /// The number of the compiler that the program reads code with; empty where it carries no clippy of its own for that.
     const COMPILER: &str = "compiler.txt";
     const GITHUB: &str = "gh.sh";
     /// How the program is asked for an index.
@@ -237,7 +238,13 @@ impl Samples {
 
     /// Each file of this version.
     const FILES: [(&str, &str); 7] = [
-        (Samples::COMPILER, Compiler::SERVES.version()),
+        (
+            Samples::COMPILER,
+            match Carried::OURS.packed {
+                [] => "",
+                _ => Compiler::SERVES.version(),
+            },
+        ),
         (Samples::GITHUB, GITHUB),
         (Samples::INDEX, include_str!("trial/index.sh")),
         (Samples::PLAN, include_str!("trial/plan.md")),

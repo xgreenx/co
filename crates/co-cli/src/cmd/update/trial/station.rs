@@ -121,13 +121,18 @@ impl Station {
         let named = self.samples.join(Samples::COMPILER);
         let version = fs::read_to_string(&named)
             .map_err(|e| Refusal::new(format!("{}: {e}", named.display())))?;
+        let version = version.trim();
+        if version.is_empty() {
+            return Ok(Indexed::NotTried(
+                "it carries no clippy to read code with".to_owned(),
+            ));
+        }
         // A program that another machine built may read with a compiler that nothing laid here yet.
-        let toolchain = self.toolchains.join(version.trim());
+        let toolchain = self.toolchains.join(version);
         let Some(toolchain) = toolchain.canonicalize().if_there().map_err(self.at())?
         else {
             return Ok(Indexed::NotTried(format!(
-                "it reads code with Rust {}, which co has not laid here",
-                version.trim()
+                "it reads code with Rust {version}, which co has not laid here"
             )));
         };
         let free = self.folder.free_space().map_err(self.at())?;
