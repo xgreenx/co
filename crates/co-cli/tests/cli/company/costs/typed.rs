@@ -313,6 +313,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "unreleased"),
     typed("developer", "free-functions")
         .given(r#"{"lints":[],"bounds":{"lines":200,"words":50},"files":[]}"#),
+    typed("developer", "carried-clippy"),
     typed("developer", "settings acts ."),
     // It ends with 3: the sample's settings ask nothing about the ways to a change.
     typed("developer", "settings project || [ $? = 3 ]").then(&[grows(
@@ -455,6 +456,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "callers of",
     "callers tests",
     "callers traces",
+    "callers unsorted",
     "claude",
     "costs",
     "daemon",
@@ -517,6 +519,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "self-merge off",
     "self-merge on",
     "server check",
+    "server picked",
     "server prepare",
     "server run",
     "settings check",

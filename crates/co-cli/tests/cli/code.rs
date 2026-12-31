@@ -946,6 +946,8 @@ fn code_is_printed_as_it_stands_in_the_folder() -> Outcome {
     fs::write(world.clone.join("src/main.rs"), renamed)?;
     let stop = world.code(&["stop"])?;
     assert!(stop.stdout.contains("holds no `stop`"), "{stop}");
+    let start = world.code(&["--around", "start"])?;
+    assert!(!start.stdout.contains("`stop` src/main.rs"), "{start}");
     fs::write(world.clone.join("src/main.rs"), edited)?;
     let last = world.code(&["last"])?;
     assert_eq!(last.code, Some(1), "{last}");
@@ -1036,7 +1038,7 @@ fn a_word_names_a_file_a_line_or_an_item() -> Outcome {
 }
 
 /// Breaks: print more than a session shows of one output; leave a function out for the callers of another; leave a caller of many without its line or its count; or print
-/// the outline of a file without an end.
+/// the outline of a file without an end; or name a command that reads the folder where a commit was asked for.
 #[test]
 fn callers_without_room_stand_as_a_line() -> Outcome {
     let caller = |nth: usize| {
@@ -1080,6 +1082,13 @@ fn callers_without_room_stand_as_a_line() -> Outcome {
             .ok()
     });
     assert_eq!(whole + lines + more.unwrap_or_default(), 300, "{text}");
+
+    let at_commit = world.code(&["--at", "HEAD", "--around", "called"])?.stdout;
+    let command = format!("co code --at {}", &world.head[..7]);
+    let rest = format!(
+        "`{command} <name>` prints one by itself, and `{command} <file>:<line>` what"
+    );
+    assert!(at_commit.contains(&rest), "{at_commit}");
 
     let alone = world.code(&["called"])?.stdout;
     assert!(alone.len() <= 6_000, "{} bytes", alone.len());
@@ -1379,6 +1388,83 @@ fn code_is_read_at_the_commit_that_is_asked_for() -> Outcome {
     let lacks = world.code(&["--at", "nowhere", "stop"])?;
     assert_eq!(lacks.code, Some(1), "{lacks}");
     assert!(lacks.stderr.contains("has no commit `nowhere`"), "{lacks}");
+    Ok(())
+}
+
+/// Breaks: ask for a clone where the daemon has a copy; name commands that need one, or read another commit; refuse a commit that
+/// the copy lacks, whether the clone here holds it or the repository alone; or one that no index stands at or before, as a copy
+/// has no commit of its own; or take the beginning of an id, which another commit may share.
+#[test]
+fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
+    let world = World::adding()?;
+    let row = "[[repository]]\nname = \"this.computer/station\"\ncheckout = \"station\"\nmain = \"main\"\n\n[owner]";
+    let with_place = settings("company").replacen("[owner]", row, 1);
+    fs::write(
+        world.folder.path().join("company/bin/co-test.toml"),
+        with_place,
+    )?;
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let state = Home::at(world.folder.path()).state_dir(&id);
+    let indexes = state.join("indexes");
+    fs::rename(indexes.join("acme"), indexes.join("this.computer"))?;
+    let long = format!("fn long() {{\n    // {}\n}}\n", "x".repeat(18_000));
+    for name in ["one", "two"] {
+        fs::write(world.clone.join(format!("src/{name}.rs")), &long)?;
+    }
+    let head = world.clone.commit_all("two that are long");
+    let apart = world
+        .clone
+        .run(&["commit-tree", "HEAD^{tree}", "-m", "apart"]);
+    let apart = apart.trim();
+    world.clone.run(&["branch", "apart", apart]);
+    let copy = state.join("copies/callers/this.computer/station.git");
+    fs::create_dir_all(&copy)?;
+    copy.run(&["init", "-q", "--bare", "-b", "master", "."]);
+    let from = world.clone.display().to_string();
+    copy.run(&[
+        "fetch",
+        "-q",
+        &from,
+        "main:refs/heads/main",
+        "apart:refs/requests/1",
+    ]);
+    fs::write(
+        world.clone.join("src/main.rs"),
+        MAIN.replace("kept", "held"),
+    )?;
+    let newer = world.clone.commit_all("another");
+    let elsewhere = world.folder.path();
+    let ran = |folder: &Path, commit: &str, args: &[&str]| -> Outcome<Done> {
+        let at = format!("this.computer/station@{commit}");
+        let mut command = world.command(&[&["code", "--at", &at], args].concat());
+        Done::of(command.current_dir(folder).output()?)
+    };
+
+    for folder in [elsewhere, &copy, &world.clone] {
+        for (commit, line) in [(&*head, "kept"), (apart, "kept"), (&newer, "held")] {
+            let stop = ran(folder, commit, &["stop"])?;
+            let line = format!("     7      let {line} = Kept;\n");
+            assert!(stop.stdout.contains(&line), "{commit}: {stop}");
+        }
+    }
+    let by_place = ran(
+        elsewhere,
+        &head,
+        &["--in", "src", "src/main.rs:7", "let kept"],
+    )?;
+    assert!(by_place.stdout.contains(STOP), "{by_place}");
+    let both = ran(elsewhere, &head, &["src/one.rs", "src/two.rs"])?;
+    let again =
+        format!("`co code --at this.computer/station@{head} src/two.rs:2-3` prints them");
+    assert!(both.stdout.contains(&again), "{again}: {both}");
+    for (commit, why) in [
+        (&*"0".repeat(40), "it was not fetched"),
+        (&head[..7], "is in no clone of a repository"),
+    ] {
+        let refused = ran(elsewhere, commit, &["stop"])?;
+        assert_eq!(refused.code, Some(1), "{refused}");
+        assert!(refused.stderr.contains(why), "{why}: {refused}");
+    }
     Ok(())
 }
 
@@ -1764,6 +1850,8 @@ struct Plain<'w> {
     calls: Cell<usize>,
     /// How many characters of an output its session shows; none where that does not say it.
     shows: Option<usize>,
+    /// The folder that it stands in.
+    cwd: PathBuf,
 }
 
 impl Plain<'_> {
@@ -1772,6 +1860,7 @@ impl Plain<'_> {
             world,
             calls: Cell::new(0),
             shows: None,
+            cwd: world.clone.clone(),
         }
     }
 
@@ -1843,7 +1932,7 @@ impl Plain<'_> {
             transcript_path: asks.transcript(),
             hook_event_name: "PostToolUse",
             tool_use_id: format!("toolu_{}", self.calls.get()),
-            cwd: &self.world.clone,
+            cwd: &self.cwd,
             call,
         };
         let mut hook = self.world.command(&["hook", "post"]);
@@ -2174,6 +2263,33 @@ fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
     assert_eq!(told, "");
     let failed = Home::at(world.folder.path()).cache("co/plain/failed.jsonl");
     assert_eq!(fs::read_to_string(failed)?.lines().count(), 1);
+    Ok(())
+}
+
+/// Breaks: write a look down as failed where the conversation stands in no clone, or where a word such as an address names a commit
+/// that the clone lacks.
+#[test]
+fn a_look_with_nothing_to_find_is_no_failed_one() -> Outcome {
+    let world = World::adding()?;
+    let outside = world.folder.path().join("outside");
+    fs::create_dir(&outside)?;
+    let mut code = world.command(&["code", "stop"]);
+    let code = Done::of(code.current_dir(&outside).output()?)?;
+    assert!(code.stderr.contains("is in no clone"), "{code}");
+    let in_no_clone = Plain {
+        cwd: outside,
+        ..Plain::of(&world)
+    };
+    let in_a_clone = Plain::of(&world);
+    for (plain, command) in [
+        (in_no_clone, "sed -n 3,7p main.rs"),
+        (in_a_clone, "sed -n 3,7p https://example.org/main.rs"),
+    ] {
+        assert_eq!(plain.adds(command, &cut(3..8))?, "", "{command}");
+        let failed = Home::at(world.folder.path()).cache("co/plain/failed.jsonl");
+        let failed = fs::read_to_string(failed).unwrap_or_default();
+        assert_eq!(failed, "", "{command}");
+    }
     Ok(())
 }
 

@@ -31,6 +31,7 @@ use co_review::{
     pr_row::OpenRow,
 };
 use co_store::task::{
+    ByThread,
     Tasks as _,
     Turn,
 };
@@ -123,7 +124,11 @@ impl Command for OpenArgs {
             ),
             None => format!("{name} is branch {} at {at}.\n", branch.name),
         })?;
-        let turn = opened.task.turns(co.carry.as_mut()).turn(&name)?;
+        let turn = opened
+            .task
+            .turns(co.carry.as_mut())
+            .by(&ByThread)
+            .turn(&name)?;
         let missing = turn.map(|turn| turn.missing).unwrap_or_default();
         if !missing.is_empty() {
             let yes = co.asks_a_yes(&name, &branch.head)?;

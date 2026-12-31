@@ -116,6 +116,7 @@ use co_store::{
         StoreError,
     },
     task::{
+        ByThread,
         NoCarry,
         NoReviews,
         TaskFile,
@@ -683,6 +684,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     let judged = office.store.load(task)?;
     let turn = judged
         .turns(&mut NoCarry)
+        .by(&ByThread)
         .turn(&pull(FIRST))?
         .ok_or("no turn")?;
     assert_eq!(

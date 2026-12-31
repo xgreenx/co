@@ -27,6 +27,7 @@ use std::{
 use co_core::{
     At,
     Clock,
+    Group,
     PullRequestRef,
     Refusal,
     Repo,
@@ -54,10 +55,12 @@ use co_messages::{
 };
 use co_store::{
     Does,
+    Joint,
     Lack,
     LastMover,
     Mover,
     Movers,
+    board::TellsCarried,
     task::Task,
 };
 use jiff::{
@@ -80,7 +83,10 @@ use crate::{
     },
     hook::Kind,
     offers::Subject,
-    prs::Hears,
+    prs::{
+        Hears,
+        HearsSettings,
+    },
     state::{
         StateError,
         StateFile,
@@ -109,6 +115,12 @@ pub trait LooksAtMerges: Send + Sync + 'static {
 
     /// What would keep `pr` from merging by itself now, with what was read `ahead`.
     fn look(&self, pr: &PullRequestRef, ahead: &Self::Ahead) -> Result<Awaits, Refusal>;
+
+    /// The rows of `pr`, by the tasks alone, where it holds some of other members beside its author's.
+    fn joint(&self, pr: &PullRequestRef) -> Result<Option<Joint>, Refusal>;
+
+    /// Those of `prs` that GitHub shows as merged or closed: a task hears of that some seconds later.
+    fn ended(&self, prs: &[PullRequestRef]) -> Result<BTreeSet<PullRequestRef>, Refusal>;
 }
 
 /// What a request was found to wait for.
@@ -175,6 +187,8 @@ struct Says {
     subject: Subject,
     /// The owner's stop that holds its merge.
     stop: Option<String>,
+    /// The reviews that it needs of others than its author.
+    needs: Vec<Group>,
 }
 
 /// What is kept of one request.
@@ -201,6 +215,8 @@ struct Looks<J> {
     judge: J,
     room: Arc<Room>,
     staff: Arc<KeptStaff>,
+    /// Which reviews each request needs now.
+    turns: Box<TellsCarried>,
     clock: Arc<dyn Clock + Send + Sync>,
     slots: Mutex<BTreeMap<PullRequestRef, Slot>>,
     /// The words of the last judgement of each open request. Those of the daemon before are old: what came since is not known.
@@ -220,12 +236,12 @@ struct Begun {
 }
 
 impl<J: LooksAtMerges> MergeLooks<J> {
-    /// Those of the daemon before, kept at `path`, and each new one by `judge`.
+    /// Those of the daemon before, kept at `path`, and each new one by `judge`; `turns` tells which reviews each needs.
     pub fn of(
         path: PathBuf,
         judge: J,
         room: Arc<Room>,
-        staff: Arc<KeptStaff>,
+        (staff, turns): (Arc<KeptStaff>, Box<TellsCarried>),
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> Result<MergeLooks<J>, StateError> {
         let words = StateFile::open_or_set_aside(path, |error| {
@@ -235,6 +251,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
             judge,
             room,
             staff,
+            turns,
             clock,
             slots: Mutex::default(),
             words: Mutex::new(words),
@@ -265,13 +282,19 @@ impl<J: LooksAtMerges> MergeLooks<J> {
 
     /// What the store and the log say of `pr` now.
     fn says(&self, pr: &PullRequestRef) -> Result<Says, Refusal> {
-        let stop = self.0.staff.read(|index, roster| {
+        let turns = (self.0.turns)();
+        let (stop, needs) = self.0.staff.read(|index, roster| {
             let stop = roster.hold_of_merge(index.tasks(), pr);
-            stop.map(ToString::to_string)
+            // One that several open tasks link has no turn.
+            let task = index.task_of(&pr.into()).ok().flatten();
+            let needed = task.map(|task| task.needed_now(pr, &*turns));
+            let needs = needed.map(|needed| needed.of_others());
+            (stop.map(ToString::to_string), needs.unwrap_or_default())
         })?;
         Ok(Says {
             subject: Subject::on(&self.0.room, &self.0.staff, pr)?,
             stop,
+            needs,
         })
     }
 
@@ -430,6 +453,11 @@ impl<J: LooksAtMerges> MergeLooks<J> {
             .iter()
             .map(|(pr, slot)| (pr.clone(), found(slot)))
             .collect()
+    }
+
+    /// What judges the requests.
+    pub(crate) fn judge(&self) -> &J {
+        &self.0.judge
     }
 
     /// When the next judgement is due though nothing tells of a change; none where there is none.
@@ -698,6 +726,13 @@ impl<J: LooksAtMerges> HearsLints for MergeLooks<J> {
         if let Some(slot) = self.slots().get_mut(pr) {
             slot.moves(Moved::Own);
         }
+        self.rings();
+    }
+}
+
+impl<J: LooksAtMerges> HearsSettings for MergeLooks<J> {
+    /// Has the duty judge anew each request that needs other reviews now.
+    fn settings_moved(&self) {
         self.rings();
     }
 }

@@ -35,6 +35,7 @@ use co_callers::{
     Reaches,
 };
 use co_core::{
+    CodeAt,
     Env,
     PullRequestRef,
     Refusal,
@@ -49,6 +50,7 @@ use co_sys::OwnFolder as _;
 use crate::{
     change::Checkout,
     kept::{
+        Chunk,
         CodeAbove,
         Held,
         Known,
@@ -194,10 +196,12 @@ impl fmt::Display for Section {
         f.write_str(match self {
             Section::About => "What it is for, and what was found before",
             Section::Change => {
-                "The change, each changed function whole, deleted files too"
+                "The change, each changed function whole, deleted files too; each line behind its number in \
+                 the file, for `file:line`"
             }
             Section::Plain => {
-                "The change, its functions whole as far as there is room, deleted files too"
+                "The change, its functions whole as far as there is room, deleted files too; each line behind its \
+                 number in the file, for `file:line`"
             }
             Section::Called => "What the changed functions call, whole",
             Section::Callers => "Who calls what it changes, whole",
@@ -299,7 +303,7 @@ impl Parts {
     }
 
     /// Adds `texts` that belong together: they begin a part where the one before has no room for all and a part has.
-    fn add_together(&mut self, texts: &[Cow<'_, str>]) {
+    fn add_together(&mut self, texts: &[String]) {
         let size: usize = texts.iter().map(|text| text.len()).sum();
         if size <= self.most && !self.takes(size) {
             self.close();
@@ -421,6 +425,11 @@ impl<'d> OfFile<'d> {
             self.text.len(),
             self.path
         ))
+    }
+
+    /// The same with the numbers of its lines, as it is printed.
+    fn laid(&self) -> String {
+        Chunk::with_numbers(&self.shown())
     }
 
     /// Whether its name ends as that of a file of [`NO_TEXT`]. A name that git writes in quotes ends with one.
@@ -566,7 +575,7 @@ impl Reading {
             .partition(|file| file.path.is_test());
         let patches = |parts: &mut Parts, files: &[OfFile<'_>]| {
             for folder in files.chunk_by(|one, other| one.folder() == other.folder()) {
-                let texts: Vec<Cow<'_, str>> = folder.iter().map(OfFile::shown).collect();
+                let texts: Vec<String> = folder.iter().map(OfFile::laid).collect();
                 parts.add_together(&texts);
             }
         };
@@ -767,7 +776,7 @@ impl Room {
     /// The bytes of `diff` as it is read, with the other texts.
     fn with(&self, diff: &str) -> usize {
         let files = OfFile::all(diff);
-        let own: usize = files.iter().map(|file| file.shown().len()).sum();
+        let own: usize = files.iter().map(|file| file.laid().len()).sum();
         own + self.taken
     }
 }
@@ -859,7 +868,7 @@ impl Head<'_> {
         let users = reaches.map(|reaches| Group::users(reaches, room.length));
         let users = users.unwrap_or_default();
         let named_size = NAMED - small;
-        let mut mixed = Mixed::of(patches);
+        let mut mixed = Mixed::of(patches, &self.code());
         let marked = mixed.text();
         let shown = Shown::of(&OfFile::all(&marked));
         let free = most.saturating_sub(room.with(&marked) + named_size);
@@ -1116,17 +1125,15 @@ impl Head<'_> {
         if pieces > 0 && own > most {
             told += "Its functions stand here by their changed lines alone.\n\n";
         } else if pieces > 0 {
+            let command = match knows {
+                true => format!("For each `{} <file>:<line>`", self.code()),
+                false => "The command in the head of each".to_owned(),
+            };
             let _ = write!(
                 told,
-                "For the length of a review {pieces} changed places in {} files stand here by their changed lines alone. {} \
-                 prints its functions whole, typed in a clone of {} at {}.\n\n",
-                cut.len(),
-                match knows {
-                    true => "For each `co code <file>:<line>`",
-                    false => "The command in the head of each",
-                },
-                self.pr.repo,
-                self.commit
+                "For the length of a review {pieces} changed places in {} files stand here by their changed lines alone. \
+                 {command} prints its functions whole, typed in any folder.\n\n",
+                cut.len()
             );
         }
         told
@@ -1188,8 +1195,17 @@ impl Head<'_> {
         ))
     }
 
-    /// The command that prints the code of the first of `names`, ready to run, and where: it reads the commit of the clone that it
-    /// is typed in. The reviewed code chose them, so the shell gets
+    /// The command that prints code of the commit, before its names and places: it needs no clone. Another commit may begin with
+    /// the same signs, so it has the full id.
+    fn code(&self) -> String {
+        CodeAt {
+            repo: &self.pr.repo,
+            commit: self.commit,
+        }
+        .command()
+    }
+
+    /// The command that prints the code of the first of `names`, ready to run. The reviewed code chose them, so the shell gets
     /// each as one word; one that can't be a word is left out.
     fn code_of<'n>(&self, names: impl Iterator<Item = &'n str>) -> String {
         let names = names.filter_map(|name| shlex::try_quote(name).ok());
@@ -1198,10 +1214,7 @@ impl Head<'_> {
             true => "<name>".to_owned(),
             false => names.join(" "),
         };
-        format!(
-            "`co code {names}`, typed in a clone of {} at {}",
-            self.pr.repo, self.commit
-        )
+        format!("`{} {names}`, typed in any folder", self.code())
     }
 
     /// That nothing of the code around the change stands here, and what prints it for the names that `known` has.

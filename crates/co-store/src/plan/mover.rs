@@ -2,13 +2,18 @@
 
 use std::fmt;
 
-use crate::task::Turn;
+use crate::{
+    order::Subtask,
+    task::{
+        TellsTurns,
+        Turn,
+    },
+};
 use co_core::{
     At,
     Group,
     PullRequestRef,
 };
-use co_github::Carried;
 use serde::{
     Deserialize,
     Serialize,
@@ -93,6 +98,15 @@ pub struct Lack {
     pub approve: bool,
 }
 
+/// A request that holds rows of other members beside its author's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joint {
+    /// The author's own row in it.
+    pub own: Subtask,
+    /// Whether nothing of those others keeps its author from handing it in: each said how to see their row live.
+    pub filled: bool,
+}
+
 /// Whose move a request was found to wait for last.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastMover {
@@ -144,8 +158,8 @@ impl Movers for Unjudged {
 pub struct Judged<'j> {
     /// How each was judged.
     pub movers: &'j dyn Movers,
-    /// Which verdicts of earlier commits count in its thread.
-    pub carried: &'j Carried,
+    /// Which verdicts of earlier commits count in its thread, and which reviews it needs.
+    pub carried: &'j dyn TellsTurns,
     /// The time.
     pub now: At,
 }

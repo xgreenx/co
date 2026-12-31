@@ -33,7 +33,7 @@ use std::{
 };
 
 use co_core::{
-    MergeTable,
+    Config,
     PrState,
     PullRequestRef,
     Repo,
@@ -255,8 +255,8 @@ pub struct WaitingSources {
 pub struct Outside<'r> {
     /// The company's store.
     pub store: &'r ReadStore,
-    /// Whose merge a request is.
-    pub merge: &'r MergeTable,
+    /// Whose merge a request is, and which reviews it needs.
+    pub config: &'r Config,
     /// GitHub.
     pub github: &'r (dyn GitHub + Sync),
     /// The checks at each request's head.
@@ -285,9 +285,9 @@ impl Waiting {
         }
     }
 
-    /// What waits on the owner by the tasks in `store`, from memory alone. Refused until GitHub told a first time, and
+    /// What waits on the owner by the tasks in `store` and the settings `config`, from memory alone. Refused until GitHub told a first time, and
     /// once no look ended well for [`ANSWERS`].
-    pub fn needs(&self, store: &ReadStore) -> Result<Needs, NeedsError> {
+    pub fn needs(&self, store: &ReadStore, config: &Config) -> Result<Needs, NeedsError> {
         let now = store.now();
         let (memory, read) = self
             .whole
@@ -303,11 +303,12 @@ impl Waiting {
             source: Source::Memory(memory),
             now,
         };
+        let told = self.requests.told();
         Needs::of(
             &Reads {
                 store,
                 github: &look,
-                carried: self.requests.told().carried(),
+                carried: &told.by(config),
             },
             now.into(),
         )
@@ -323,7 +324,7 @@ impl Waiting {
                     let set = sources.settings.now();
                     let outside = Outside {
                         store: &sources.store,
-                        merge: &set.config.approvals.merge,
+                        config: &set.config,
                         github: &*sources.github,
                         checks: &*sources.checks,
                         follows: &|repo, age| sources.carry.follows(repo, age),
@@ -361,7 +362,7 @@ impl Waiting {
         let reads = Reads {
             store: outside.store,
             github: &look,
-            carried: told.carried(),
+            carried: &told.by(outside.config),
         };
         Needs::of(&reads, now.into())?;
         let memory = Arc::new(self.memory().clone());
@@ -689,7 +690,7 @@ impl Tells for Look<'_> {
             (Some(outside), _) => outside,
         };
         let judge = Judge {
-            table: outside.merge,
+            table: &outside.config.approvals.merge,
             github: outside.github,
         };
         let requests = self.kept.requests.told();

@@ -102,7 +102,11 @@ impl Common<'_> {
                 build: self.daemon.build.clone(),
                 settings: self.daemon.settings.clone(),
                 parts: Arc::clone(&self.daemon.parts),
-                calls: self.calls.clone(),
+                hearers: vec![
+                    Arc::new(self.calls.clone()),
+                    Arc::new(self.merge_looks.clone()),
+                    Arc::clone(&self.standings) as _,
+                ],
             }),
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),

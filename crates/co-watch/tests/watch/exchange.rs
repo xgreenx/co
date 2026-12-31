@@ -35,6 +35,7 @@ use co_core::{
 };
 use co_fixtures::{
     tasks::{
+        HEAD,
         TaskFolder,
         session,
     },
@@ -168,6 +169,7 @@ impl Opens for Fake {
         state.up = state.comes_up;
         let marks = Marks {
             parts: calls.iter().map(|call| call.printed.clone()).collect(),
+            head: Some(HEAD.parse().map_err(Refusal::of)?),
             ..Marks::default()
         };
         Ok(Opened {
@@ -459,7 +461,7 @@ struct Lies {
 
 /// A chat comes to a review, leaves it for a row and comes back. Breaks: start the chat without the review; lay it over what
 /// stands there; hang it on no line; put its text into the message, which is read as an order; name the take again though it
-/// was run; or leave unsaid what the conversation has.
+/// was run; leave out the command that reads the code under review; or leave unsaid what the conversation has.
 #[test]
 fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
     let mut case = Case::open()?;
@@ -481,6 +483,8 @@ fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
         return Err(format!("{tells:?}").into());
     };
     assert!(tell.text.contains("was run for you"), "{}", tell.text);
+    let code = format!("@{HEAD} <name, file:lines or 'text'>…`");
+    assert!(tell.text.contains(&code), "{}", tell.text);
     assert!(!tell.text.contains("stranger"), "{}", tell.text);
     let there = fs::read_to_string(case.file())?;
     let lines = |text: &str| -> Outcome<Vec<Lies>> {

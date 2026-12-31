@@ -50,6 +50,7 @@ use crate::{
             Indexed,
             Plain,
             Reader,
+            Unread,
         },
         hook::{
             call::ToolCall,
@@ -234,7 +235,7 @@ impl<'l> Line<'l> {
     }
 
     /// The number that `line` begins with, and what stands behind it.
-    fn numbered(line: &'l str) -> Option<(usize, &'l str)> {
+    pub(crate) fn numbered(line: &'l str) -> Option<(usize, &'l str)> {
         let line = line.trim_start();
         let digits = line.find(|sign: char| !sign.is_ascii_digit())?;
         let (number, rest) = line.split_at(digits);
@@ -425,7 +426,12 @@ impl BesideHook {
             let whole = |file: &String| cwd.join(file).to_string_lossy().into_owned();
             files = files.iter().map(whole).collect();
         }
-        let indexed = Indexed::at(&folder, commit.as_deref(), &ctx.company, |_| None)?;
+        let indexed =
+            match Indexed::at(&folder, commit.as_deref(), &ctx.company, |_| None) {
+                // A conversation may stand anywhere, and a word before a `:` may be no commit, as that of an address.
+                Err(Unread::NoClone(_) | Unread::NoCommit { .. }) => return Ok(None),
+                indexed => indexed?,
+            };
         let Some(indexed) = indexed else {
             return Ok(None);
         };

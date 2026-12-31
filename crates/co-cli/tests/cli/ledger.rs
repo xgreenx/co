@@ -80,6 +80,7 @@ use co_core::{
     PrLinked,
     Refusal,
     ReposAdded,
+    StaffLimits,
     TaskId,
     Verdict,
     Way,
@@ -101,6 +102,7 @@ use co_core::{
 use co_fixtures::{
     github::FakeGitHub,
     member_name,
+    settings::configured,
     staff::hired,
     tasks::{
         TaskFolder,
@@ -453,7 +455,7 @@ impl Desk {
         let (store, github) = (self.folder.store(), &self.github);
         waiting.look(Outside {
             store: store.reading(),
-            merge: &self.config.approvals.merge,
+            config: &self.config,
             github,
             checks: &|prs| github.checks(prs),
             follows: &|_, _| false,
@@ -462,6 +464,7 @@ impl Desk {
             waiting: Arc::new(waiting),
             store: Arc::clone(store.reading()),
             build: self.folder.build().clone(),
+            settings: configured(self.config.clone(), StaffLimits::default()),
         })
     }
 

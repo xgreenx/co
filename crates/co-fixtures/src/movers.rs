@@ -16,7 +16,7 @@ use co_store::{
 
 /// That no verdict of an earlier commit counts.
 pub fn none_carried() -> Box<TellsCarried> {
-    Box::new(|| Arc::new(Box::new(Carried::default())))
+    Box::new(|| Arc::new(Carried::default()))
 }
 
 /// One answer for every request, as a test says it.

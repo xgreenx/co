@@ -294,9 +294,7 @@ pub trait Team: Send + Sync {
     fn shelf(&self) -> Result<Arc<Shelf>, TeamShut>;
     /// What an answer keeps to now, in the team's words.
     fn rules(&self) -> Result<Arc<str>, TeamShut>;
-    /// Whether one of `messages` is forgotten, though the news of it may still be on its way.
-    fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut>;
-    /// Those of `messages` that are forgotten.
+    /// Those of `messages` that are forgotten, though the news of it may still be on its way.
     fn forgotten(&self, messages: &[ChatMessage]) -> Result<Vec<ChatMessage>, TeamShut>;
     /// Whether a message of `talk` is forgotten, also one that the chat shows no more.
     fn forgot_talk(&self, talk: &TalkBefore) -> Result<bool, TeamShut>;

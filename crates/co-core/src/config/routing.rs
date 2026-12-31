@@ -406,6 +406,14 @@ impl Routing {
         rules.flat_map(|rule| self.importance.get(&rule.importance).into_iter().flatten())
     }
 
+    /// Whether a path rule gives a PR of `repo` that changes `file` one of `importances`.
+    pub fn gives(&self, repo: &str, file: &str, importances: &[String]) -> bool {
+        let repo = repo.to_lowercase();
+        self.paths.iter().any(|rule| {
+            importances.contains(&rule.importance) && rule.matches(&repo, file)
+        })
+    }
+
     /// Whom `role` escalates to, or the topic's owner where a topic is named.
     pub fn escalate(
         &self,

@@ -41,6 +41,7 @@ use co_core::{
 use co_store::{
     called::called,
     task::{
+        ByThread,
         Cast,
         NoCarry,
         Task,
@@ -380,7 +381,7 @@ impl Company<'_> {
             )
         };
         let mut nothing = NoCarry;
-        let mut turns = task.turns(&mut nothing);
+        let mut turns = task.turns(&mut nothing).by(&ByThread);
         let turn = turns.turn(name).map_err(Refusal::of)?;
         // The turn is at `head`: no pull request shows the change, so it stands where its author opened it last.
         match turn {

@@ -34,14 +34,11 @@ struct Piece {
     plain: String,
     whole: String,
     is_whole: bool,
+    /// The bytes that it takes more where it stands whole, printed with the numbers of its lines.
+    grows: usize,
 }
 
 impl Piece {
-    /// The bytes that it takes more where it stands whole.
-    fn grows(&self) -> usize {
-        self.whole.len().saturating_sub(self.plain.len())
-    }
-
     fn text(&self) -> &str {
         match self.is_whole {
             true => &self.whole,
@@ -178,7 +175,7 @@ impl<'d> Placed<'d> {
 
 impl<'d> InPieces<'d> {
     /// By both patches of a file. None where they do not show the same change piece by piece, or are not read line by line.
-    fn of(plain: &OfFile<'d>, whole: &OfFile<'d>) -> Option<InPieces<'d>> {
+    fn of(plain: &OfFile<'d>, whole: &OfFile<'d>, code: &str) -> Option<InPieces<'d>> {
         plain.lines()?;
         let (short, behind) = Placed::all(plain.text);
         let (long, _) = Placed::all(whole.text);
@@ -203,7 +200,7 @@ impl<'d> InPieces<'d> {
                 of_one.push(one);
                 if let Some(end) = end {
                     let own = mem::take(&mut of_one);
-                    pieces.push(Piece::of(plain.path, &chunk, start..end, &own));
+                    pieces.push(Piece::of((plain.path, code), &chunk, start..end, &own));
                     start = end;
                 }
             }
@@ -218,9 +215,9 @@ impl<'d> InPieces<'d> {
 }
 
 impl Piece {
-    /// The `lines` of `chunk` in the file at `path`, whose changed lines stand in the chunks `plain`.
+    /// The `lines` of `chunk` in the file at `path`, whose changed lines stand in the chunks `plain`. `code` prints a place.
     fn of(
-        path: &str,
+        (path, code): (&str, &str),
         chunk: &Placed<'_>,
         lines: Range<usize>,
         plain: &[Placed<'_>],
@@ -237,13 +234,16 @@ impl Piece {
             let place = place.filter(|_| !is_same);
             match place.as_deref().map(shlex::try_quote) {
                 Some(Ok(place)) => {
-                    format!("{head} … in part: `co code {place}`\n{lines}")
+                    format!("{head} … in part: `{code} {place}`\n{lines}")
                 }
                 Some(Err(_)) | None => format!("{head}\n{lines}"),
             }
         });
+        let plain: String = plain.collect();
+        let printed = |text: &str| Chunk::with_numbers(text).len();
         Piece {
-            plain: plain.collect(),
+            grows: printed(&whole).saturating_sub(printed(&plain)),
+            plain,
             whole,
             // Then nothing of it is left out.
             is_whole: is_same,
@@ -269,14 +269,14 @@ enum Mixable<'d> {
 }
 
 impl<'d> Mixed<'d> {
-    /// With no function whole that can stand by its changed lines.
-    pub(crate) fn of(patches: Patches<'d>) -> Mixed<'d> {
+    /// With no function whole that can stand by its changed lines, whose heads name `code`, the command that prints a place.
+    pub(crate) fn of(patches: Patches<'d>, code: &str) -> Mixed<'d> {
         let (plain, whole) = (OfFile::all(patches.plain), OfFile::all(patches.whole));
         let is_same = plain.len() == whole.len();
         let mut whole = whole.iter();
         let files = plain.iter().map(|file| {
             let whole = whole.next().filter(|one| is_same && one.path == file.path);
-            match whole.and_then(|whole| InPieces::of(file, whole)) {
+            match whole.and_then(|whole| InPieces::of(file, whole, code)) {
                 Some(pieces) => Mixable::Pieces(pieces),
                 None => Mixable::Plain {
                     path: file.path,
@@ -302,9 +302,9 @@ impl<'d> Mixed<'d> {
             file.pieces.iter_mut().map(move |piece| (is_test, piece))
         });
         let mut pieces: Vec<(bool, &mut Piece)> = pieces.collect();
-        pieces.sort_by_key(|(is_test, piece)| (*is_test, piece.grows()));
+        pieces.sort_by_key(|(is_test, piece)| (*is_test, piece.grows));
         for (_, piece) in pieces {
-            if let Some(less) = left.checked_sub(piece.grows()) {
+            if let Some(less) = left.checked_sub(piece.grows) {
                 left = less;
                 piece.is_whole = true;
             }

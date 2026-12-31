@@ -1,0 +1,7 @@
+fn main() {
+    depart("two 'long words'");
+}
+
+fn depart(train: &str) {
+    println!("{}: {}", env!("TRAIN"), co_shlex::Lexer::split(train).count());
+}

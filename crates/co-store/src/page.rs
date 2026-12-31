@@ -210,8 +210,8 @@ impl Page {
             carried,
             now,
         } = *judged.unwrap_or(&by_thread);
-        let mut carry = AsTold(carried);
-        let mut turns = task.turns(&mut carry);
+        let mut carry = AsTold(carried.as_ref());
+        let mut turns = task.turns(&mut carry).by(carried);
         for pr in task.unsettled_prs() {
             let Ok(turn) = turns.turn(pr);
             if let Some(turn) = turn {

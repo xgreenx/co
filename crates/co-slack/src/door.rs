@@ -86,7 +86,8 @@ impl Route for ShelfRoute {
     const WRITES: bool = false;
 }
 
-/// Whether one of some messages is forgotten.
+/// Whether one of some messages is forgotten. Only an application of an earlier version asks it; this one asks
+/// [`WhichForgottenRoute`].
 pub struct ForgottenRoute;
 
 impl Route for ForgottenRoute {
@@ -246,10 +247,6 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
             by: by.clone(),
         };
         self.call::<CancelRoute>(&cancels, ANSWER)
-    }
-
-    fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut> {
-        self.call::<ForgottenRoute>(&messages.to_vec(), ANSWER)
     }
 
     fn forgotten(&self, messages: &[ChatMessage]) -> Result<Vec<ChatMessage>, TeamShut> {

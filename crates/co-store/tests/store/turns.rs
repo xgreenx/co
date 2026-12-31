@@ -79,6 +79,7 @@ use co_store::{
     task::{
         Asks,
         Ballots,
+        ByThread,
         Carries,
         NoCarry,
         Seated,
@@ -477,13 +478,17 @@ impl Case {
 
     /// The turn of the PR at `url`; none once it is settled.
     fn open_turn(&self, url: &str) -> Option<Turn> {
-        let Ok(turn) = self.task().turns(&mut NoCarry).turn(&pull(url));
+        let Ok(turn) = self
+            .task()
+            .turns(&mut NoCarry)
+            .by(&ByThread)
+            .turn(&pull(url));
         turn
     }
 
     /// What the review of PR 9 waits for at its head, where no approve is due.
     fn asks(&self) -> Option<Asks> {
-        let Ok(asks) = self.task().turns(&mut NoCarry).asks(
+        let Ok(asks) = self.task().turns(&mut NoCarry).by(&ByThread).asks(
             &pull(URL),
             Some(&commit_id(HEAD)),
             Some(&[]),
@@ -559,9 +564,11 @@ fn a_review_asks_its_author_the_lead_or_an_objector_beside_the_approves_it_lacks
         (Some(&auditor[..]), Asks::Missing(auditor.clone())),
         (None, Asks::Missing(Vec::new())),
     ] {
-        let Ok(asked) =
-            task.turns(&mut NoCarry)
-                .asks(&pull(URL), Some(&commit_id(HEAD)), due);
+        let Ok(asked) = task.turns(&mut NoCarry).by(&ByThread).asks(
+            &pull(URL),
+            Some(&commit_id(HEAD)),
+            due,
+        );
         assert_eq!(asked, Some(asks), "an approve is due");
     }
     case.verdict("peer", Decision::Changes, on);
@@ -817,6 +824,7 @@ fn the_owners_approve_waits_for_the_self_review() {
     let Ok(seats) = case
         .task()
         .turns(&mut NoCarry)
+        .by(&ByThread)
         .seats(&pull(URL), &Seating::default());
     let states: Vec<Seated> = seats.iter().map(|seat| seat.state).collect();
     assert_eq!(states, [Seated::Approved, Seated::Approved]);
@@ -1419,6 +1427,7 @@ fn the_turn_stays_at_the_head_while_older_commits_are_spoken_of() {
     let task = case.task();
     let Ok(seats) = task
         .turns(&mut NoCarry)
+        .by(&ByThread)
         .seats(&pull(URL), &Seating::default());
     let seated: BTreeSet<Vec<String>> =
         seats.into_iter().map(|seat| seat.group).collect();
@@ -2142,6 +2151,6 @@ fn the_lead_that_wrote_a_change_is_none_that_judged_it() {
     case.verdict_as("other-lead", TEAM_LEAD, Decision::Approve, on());
     let task = case.task();
     let mut carry = NoCarry;
-    let Ok(leads) = task.turns(&mut carry).leads(&pull(URL));
+    let Ok(leads) = task.turns(&mut carry).by(&ByThread).leads(&pull(URL));
     assert_eq!(leads, ["local_other-lead"]);
 }

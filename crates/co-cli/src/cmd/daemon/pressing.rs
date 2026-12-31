@@ -32,6 +32,7 @@ use co_core::{
     Env,
     Home,
     Live,
+    PrState,
     PullRequestRef,
     Refusal,
     Sha,
@@ -50,6 +51,7 @@ use co_github::{
     Copies,
     FileDiff,
     Gh,
+    GitHub as _,
     Known,
     MainRow,
     Mirrors,
@@ -123,6 +125,7 @@ use co_review::{
     state::Kept,
 };
 use co_store::{
+    Joint,
     action::Action,
     assignments::Assignments,
     called::called,
@@ -417,6 +420,22 @@ impl LooksAtMerges for LiveLines {
             let found = &company.tried(&*self.looks.github, by, pr)?;
             Ok(Tried { url: pr, found }.awaits())
         })
+    }
+
+    fn joint(&self, pr: &PullRequestRef) -> Result<Option<Joint>, Refusal> {
+        Ok(self.looks.company(&self.looks.settings()).joint(pr)?)
+    }
+
+    fn ended(&self, prs: &[PullRequestRef]) -> Result<BTreeSet<PullRequestRef>, Refusal> {
+        let states = self.looks.github.pr_states(prs).map_err(Refusal::of)?;
+        let (states, unread) = states.apart();
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co daemon: whether these ended is not known");
+        }
+        let ended = states
+            .into_iter()
+            .filter(|(_, state)| *state != PrState::Open);
+        Ok(ended.map(|(pr, _)| pr).collect())
     }
 }
 
@@ -753,6 +772,7 @@ impl Daemon {
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
+        requests: &Arc<OpenRequests>,
     ) -> Result<MergeLooks<LiveLines>, StateError> {
         let judge = LiveLines {
             looks: self.looks(room, &self.github(), Arc::clone(staff) as _),
@@ -762,7 +782,7 @@ impl Daemon {
             self.home.state_dir(&self.id).join("merge-looks.json"),
             judge,
             Arc::clone(room),
-            Arc::clone(staff),
+            (Arc::clone(staff), requests.turns(&self.settings)),
             Arc::new(SystemClock),
         )
     }

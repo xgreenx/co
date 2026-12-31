@@ -14,6 +14,7 @@ use super::Starting;
 use crate::cmd::{
     daemon::{
         common::Common,
+        copies::CopyUse,
         exchanging::{
             ChatProcesses,
             LiveChats,
@@ -80,6 +81,7 @@ impl Starting<'_> {
                         store: Arc::clone(&daemon.store),
                         build: daemon.build.clone(),
                         env: Env::current(),
+                        copies: daemon.mirrors(CopyUse::Callers),
                     },
                     seat: self.common.own_seat.clone(),
                 },

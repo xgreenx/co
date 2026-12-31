@@ -164,7 +164,12 @@ pub use mends::{
 };
 pub use parts::Parts;
 pub use picked::{
+    BuiltTests,
+    Digests,
+    Lister,
     NamesBeside,
+    NoDigests,
+    NoLister,
     PickedTests,
 };
 pub use pinned::{

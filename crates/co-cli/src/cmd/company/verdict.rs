@@ -103,10 +103,16 @@ use co_store::{
     },
     store::Store,
     task::{
+        ByThread,
         Carries,
         CarryError,
+        Facts,
+        FactsAt,
+        Needs,
         Of,
+        OwnChecks,
         ROUND,
+        TAKE_BACK,
         Task,
         Tasks as _,
         Voice,
@@ -127,6 +133,7 @@ use super::{
     Recorded,
     Rows,
     form::{
+        Anew,
         Forms,
         HandIn,
     },
@@ -171,7 +178,8 @@ impl FromStr for Judges {
 
 /// Record this session's role verdict, which answers the PR author's open ask for that review: `co verdict <link>` hands in
 /// the form that `co pr take <link>` wrote, and `co verdict <link> approve` fills it in first, by what the line says. A form
-/// with gaps, or of an earlier head, records nothing and says why.
+/// with gaps, or of an earlier head, records nothing and says why. After the verdict, `co verdict <link>` writes a form for
+/// another one at the same commit, which judges the findings of the first.
 #[derive(Debug, Args)]
 pub struct VerdictArgs {
     /// The link of the pull request whose form you filled in, alone; or the task, before what you judge of it.
@@ -258,7 +266,7 @@ pub(crate) struct Said {
 pub enum Leaves {
     /// It is recorded, and its giver has nothing more to say.
     Nothing,
-    /// What was printed asks for more; of a form handed in it may stand in place of the verdict.
+    /// What was printed asks for more.
     More,
 }
 
@@ -311,6 +319,10 @@ impl Command for VerdictArgs {
         let store = ctx.company.store(&checked)?;
         match self.judged(&ctx.company, store)? {
             Judged::Form(form) => ctx.run(*form),
+            Judged::Anew(anew) => {
+                Judged::Anew(anew).on_github(ctx, &checked)?;
+                Ok(ExitCode::SUCCESS)
+            }
             Judged::Given(given) => {
                 let request = given.subject.pull_request().cloned();
                 let judged = request.zip(given.said.sha.clone());
@@ -330,6 +342,8 @@ pub enum Judged {
     Given(Box<Given>),
     /// What a form says.
     Form(Box<HandIn>),
+    /// Nothing yet: its form was handed in, and another one is to be written.
+    Anew(Anew),
 }
 
 impl Judged {
@@ -365,6 +379,7 @@ impl Judged {
         let leaves = match self {
             Judged::Given(given) => given.write(place, store, reads, out)?,
             Judged::Form(form) => form.record(place, store, reads, out)?,
+            Judged::Anew(anew) => return Err(anew.written(place, store, &reads)),
         };
         // The verdict is recorded: a question that can't be read holds nothing up.
         let Ok(overlooked) = place.acting(store)?.overlooked() else {
@@ -413,7 +428,13 @@ impl VerdictArgs {
             }
             (Judges::Form(pr), None) => {
                 let forms = Forms::of(place, store, said.on_behalf.clone())?;
-                Ok(Judged::Form(Box::new(HandIn::of(&forms, &pr, said)?)))
+                match forms.is_absent(&pr) {
+                    true => Ok(Judged::Anew(Anew {
+                        pr,
+                        on_behalf: said.on_behalf,
+                    })),
+                    false => Ok(Judged::Form(Box::new(HandIn::of(&forms, &pr, said)?))),
+                }
             }
             (Judges::Form(pr), Some(Second::Decision(Decision::Approve))) => {
                 let forms = Forms::of(place, store, said.on_behalf.clone())?;
@@ -1069,18 +1090,40 @@ impl Given {
         }
         let roster = Roster::of(store)?;
         let gone = roster.gone(&place.build().limits().map_err(Refusal::of)?);
+        let at = live.as_ref().zip(self.said.sha.as_ref());
+        let at = at.and_then(|(live, sha)| Some((sha, live.at(sha)?)));
+        let head = at.map(|(_, head)| head);
+        let now = match pr.zip(at) {
+            Some((pr, (sha, head))) => {
+                let table = &config.approvals.merge;
+                // The other tasks that link it are read only where this one lets its author stand for them.
+                let own = table.on_own_checks(&pr.repo, &task.id) && {
+                    let listing = store.tasks()?;
+                    let links = listing.iter().filter(|task| task.prs.contains_key(pr));
+                    OwnChecks::<()>::allowed(table, pr, links)
+                };
+                Some(FactsAt {
+                    sha,
+                    facts: Facts {
+                        config,
+                        repo: &pr.repo,
+                        paths: Some(&head.files),
+                        own,
+                        is_merged: false,
+                    },
+                })
+            }
+            None => None,
+        };
         let written = Written {
             task: &task,
             change,
             thread: store.root().join(&task.id).join(Task::thread_path(change)),
             roster: &roster,
             gone: &gone,
+            now,
         };
         out.print(format_args!("thread: {}\n", written.thread.display()))?;
-        let head = live
-            .as_ref()
-            .zip(self.said.sha.as_ref())
-            .and_then(|(live, sha)| live.at(sha));
         if approves
             && let Some((pr, head)) = pr.zip(head)
             && let Some(asked) = co.decision_to_name(&task, (pr, member), &head.files)
@@ -1193,6 +1236,8 @@ struct Written<'t> {
     roster: &'t Roster,
     /// Who has no part in the round.
     gone: &'t Absent,
+    /// What the write read of it at the commit it names; none where it read no files.
+    now: Option<FactsAt<'t>>,
 }
 
 impl Written<'_> {
@@ -1240,9 +1285,10 @@ impl Written<'_> {
         }) {
             out.print(format_args!(
                 "{} hears of your changes by itself: once every seat has its verdict, or {} minutes after the first \
-                 changes at this commit\n",
+                 changes at this commit, and {} minutes after yours at the earliest\n",
                 self.named(to),
-                ROUND.as_secs() / 60
+                ROUND.as_secs() / 60,
+                TAKE_BACK.as_secs() / 60
             ))?;
         }
         Ok(())
@@ -1256,7 +1302,12 @@ impl Written<'_> {
     ) -> Result<(), Refusal> {
         let (task, change) = (self.task, self.change);
         match task.hears_of(change, self.gone) {
-            Some(to) if task.turns(co.carry.as_mut()).complete(change)? => {
+            Some(to)
+                if task
+                    .turns(co.carry.as_mut())
+                    .by(&ByThread)
+                    .complete(change)? =>
+            {
                 let opened = task.unshown(&change.subject());
                 let here = |repo: &Repo| places().iter().any(|place| place.repo == *repo);
                 let merges_here = opened.is_some_and(|opened| here(&opened.repo));
@@ -1340,7 +1391,11 @@ impl Written<'_> {
             out.print(format_args!("{}: no one to wake\n", settled.body.state))?;
             return Ok(());
         }
-        let Some(turn) = task.turns(carry).turn(pr)? else {
+        let needs: &dyn Needs = match &self.now {
+            Some(now) => now,
+            None => &ByThread,
+        };
+        let Some(turn) = task.turns(carry).by(needs).turn(pr)? else {
             return Ok(());
         };
         if turn.is_complete() {
