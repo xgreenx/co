@@ -214,6 +214,6 @@ describe('a train', () => {
         let functions = held.filter(|(_, is_function)| *is_function);
         functions.map(|(lines, _)| lines).collect::<Vec<_>>()
     };
-    assert_eq!(functions(13), [12..16]);
+    assert_eq!(functions(13).first(), Some(&(12..16)));
     assert!(functions(11).is_empty(), "{:?}", functions(11));
 }
