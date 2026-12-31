@@ -228,7 +228,7 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
-        of: "leftover",
+        of: "left-findings",
         first: &[LOG, STAMP],
         again: &[],
     },

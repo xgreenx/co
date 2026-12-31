@@ -24,6 +24,7 @@ use co_core::{
     Groups as _,
     Leftover,
     MANAGER,
+    Mend,
     Message,
     NamesChange,
     PullRequestRef,
@@ -469,6 +470,8 @@ pub struct OpenFinding<'t> {
     pub raised: Raised,
     /// How severe its reviewer calls it.
     pub severity: Severity,
+    /// What becomes of it: [`Mend::Now`] or [`Mend::Later`].
+    pub mend: Mend,
     /// The verdict that raised it.
     pub verdict: &'t Verdict,
     /// The act that speaks in that verdict.
@@ -987,7 +990,8 @@ impl Task {
         }
     }
 
-    /// The findings on a PR that say how severe they are and that no later verdict judged and no row of the plan holds.
+    /// The findings on a PR that say how severe they are and that no later verdict judged and no row of a plan holds, without
+    /// those that their reviewer leaves as they are.
     pub fn open_findings(&self, pr: &impl NamesChange) -> Vec<OpenFinding<'_>> {
         let mut open: Vec<OpenFinding<'_>> = Vec::new();
         for entry in self.thread(&pr.subject()) {
@@ -1002,7 +1006,9 @@ impl Task {
                     .all(|judged| judged.raised != one.raised)
             });
             for (number, tags) in (1..).zip(&verdict.findings) {
-                if let Some(severity) = tags.severity {
+                if let (Some(severity), Some(mend)) = (tags.severity, tags.mends())
+                    && mend != Mend::Leave
+                {
                     let raised = Raised {
                         by: self.member_id(&entry.event.session).to_owned(),
                         at: entry.event.at,
@@ -1011,6 +1017,7 @@ impl Task {
                     open.push(OpenFinding {
                         raised,
                         severity,
+                        mend,
                         verdict,
                         act: entry.act,
                         tags,
@@ -1048,7 +1055,7 @@ impl Task {
     }
 
     /// The change whose merge brings `change`: the one it went into, and so on, else itself.
-    fn merges_with(&self, change: ChangeName) -> ChangeName {
+    pub(crate) fn merges_with(&self, change: ChangeName) -> ChangeName {
         let mut passed = vec![change];
         while let Some(into) = passed.last().and_then(|last| self.went_into.get(last)) {
             if passed.iter().any(|had| self.is_one(had, into)) {
@@ -1059,44 +1066,12 @@ impl Task {
         passed.swap_remove(passed.len() - 1)
     }
 
-    /// The merged changes of the task that left a finding open, in the order of their first verdict with one; one that went
-    /// into another counts as that one.
-    pub fn left_open(&self) -> Vec<ChangeName> {
-        let is_kept = |tags: &Tags| tags.severity.is_some();
-        let mut changes: IndexSet<ChangeName> = IndexSet::new();
-        for given in self.verdicts() {
-            if given.body.findings.iter().any(is_kept)
-                && let Some(change) = given.body.subject.of(self).first().change()
-            {
-                let change = self.merges_with(change);
-                if self.merged(&change) {
-                    changes.insert(change);
-                }
-            }
-        }
-        changes.retain(|change| !self.kept_findings(change).is_empty());
-        changes.into_iter().collect()
-    }
-
-    /// The lines that say which findings a row of the plan holds, in order: a row that took more later has several.
+    /// The lines that say which findings a row of a plan holds, in order: a row that took more later has several.
     pub fn held_in_rows(&self) -> impl Iterator<Item = &Leftover> {
         let events = self.held.iter().filter_map(|&at| self.events.get(at));
         events.filter_map(|event| match &event.body {
             Body::Leftover(held) => Some(&**held),
             _ => None,
-        })
-    }
-
-    /// Whether a medium or a high finding is among those that `held` names.
-    pub fn is_serious(&self, held: &Leftover) -> bool {
-        self.verdicts().any(|given| {
-            let by = self.member_id(given.session);
-            (1..).zip(&given.body.findings).any(|(number, tags)| {
-                tags.severity > Some(Severity::Low)
-                    && held.findings.iter().any(|one| {
-                        one.by == by && one.at == given.at && one.finding == number
-                    })
-            })
         })
     }
 

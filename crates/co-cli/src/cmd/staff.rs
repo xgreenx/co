@@ -657,7 +657,7 @@ impl Company<'_> {
 
     /// The members of `store` and the one this session runs as; refused unless it holds one of `roles`: `what` belongs
     /// to them.
-    fn seated(
+    pub(crate) fn seated(
         &self,
         store: &ReadStore,
         roles: &[&str],

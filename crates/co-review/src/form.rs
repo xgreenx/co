@@ -68,6 +68,7 @@ use crate::{
 mod draft;
 mod line;
 mod request;
+mod rounds;
 mod writing;
 
 pub use draft::DraftWords;
@@ -82,6 +83,8 @@ pub use request::{
     ToMerge,
     Unfilled,
 };
+use rounds::Rounds;
+pub(crate) use rounds::TakenBack;
 pub use writing::FormAt;
 
 /// What a review is called where a field of it is wrong.
@@ -193,6 +196,9 @@ pub struct ReviewForm {
     /// What the reviewer says of each thing that its earlier reviews missed.
     #[serde(default)]
     met: Vec<Box<RawValue>>,
+    /// How far it is, for a review that is asked in rounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rounds: Option<Rounds>,
     /// The parts of the change that its reviewer did not have printed yet, as the change lay beside it when it was read.
     #[serde(skip)]
     unread: BTreeSet<usize>,
@@ -438,7 +444,13 @@ impl ReviewForm {
             Some(_) => self.checks,
             None => Check::kept(self.checks, &old.checks),
         };
+        // At another head the change is read from the first round on.
+        let rounds = match moved {
+            Some(_) => self.rounds,
+            None => self.rounds.map(|begun| old.rounds.unwrap_or(begun)),
+        };
         Ok(ReviewForm {
+            rounds,
             checks,
             clone: old.clone.or(self.clone),
             critical: old.critical,
@@ -905,6 +917,7 @@ impl Known<'_> {
             checks: self.checks()?,
             critical: None,
             met: Vec::new(),
+            rounds: None,
             unread: BTreeSet::new(),
             review: self.review()?,
         })

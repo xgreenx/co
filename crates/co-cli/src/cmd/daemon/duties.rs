@@ -253,7 +253,7 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.left_rows(),
     },
     Timed {
-        names: &["leftover"],
+        names: &["left-findings"],
         start: |starting| starting.leftover(),
     },
     Timed {

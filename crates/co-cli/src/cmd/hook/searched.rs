@@ -78,23 +78,31 @@ pub trait Searches {
     /// The names that it looks for in files, as code writes them. A search in what another program prints has none.
     fn searched(&self) -> Vec<String>;
 
+    /// Whether it searches files, for whatever text.
+    fn searches(&self) -> bool;
+
+    /// Whether it reads code by its name, with `co code`.
+    fn reads_by_name(&self) -> bool;
+
     /// The folder that it works in, by its own words, else `cwd`, where its shell stands.
     fn works_in(&self, cwd: Option<&str>, home: &Home) -> Option<PathBuf>;
 }
 
 impl Searches for ToolCall {
+    fn searches(&self) -> bool {
+        !self.patterns().is_empty()
+    }
+
+    fn reads_by_name(&self) -> bool {
+        let typed: Vec<&str> = self.tool_input.typed().collect();
+        typed
+            .windows(2)
+            .any(|two| two[0].rsplit('/').next() == Some("co") && two[1] == "code")
+    }
+
     fn searched(&self) -> Vec<String> {
-        let patterns: Vec<&str> = match &*self.tool_name {
-            "Grep" => self.tool_input.pattern.as_deref().into_iter().collect(),
-            "Bash" => {
-                let line = self.tool_input.command.as_deref().unwrap_or_default();
-                let line = line.split("<<").next().unwrap_or_default();
-                line.split([';', '&', '\n']).filter_map(pattern).collect()
-            }
-            _ => Vec::new(),
-        };
         let mut names: Vec<String> = Vec::new();
-        for name in patterns.into_iter().flat_map(names_in) {
+        for name in self.patterns().into_iter().flat_map(names_in) {
             if !names.contains(&name) {
                 names.push(name);
             }
@@ -228,6 +236,21 @@ impl Valued {
     }
 }
 
+impl ToolCall {
+    /// What it searches files for, each search of it.
+    fn patterns(&self) -> Vec<&str> {
+        match &*self.tool_name {
+            "Grep" => self.tool_input.pattern.as_deref().into_iter().collect(),
+            "Bash" => {
+                let line = self.tool_input.command.as_deref().unwrap_or_default();
+                let line = line.split("<<").next().unwrap_or_default();
+                line.split([';', '&', '\n']).filter_map(pattern).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// What `command` searches files for; none where it is no search, or searches what a program before it prints.
 fn pattern(command: &str) -> Option<&str> {
     let command = command.trim_start();
@@ -344,11 +367,7 @@ impl Lines {
         (call, cwd): (&ToolCall, Option<&str>),
         (home, fits): (&Home, impl FnOnce(&str) -> bool),
     ) -> Option<String> {
-        let typed: Vec<&str> = call.tool_input.typed().collect();
-        let uses = typed
-            .windows(2)
-            .any(|two| two[0].rsplit('/').next() == Some("co") && two[1] == "code");
-        if uses {
+        if call.reads_by_name() {
             self.marks(conversation, KNOWN);
             return None;
         }

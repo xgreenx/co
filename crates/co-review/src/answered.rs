@@ -265,7 +265,7 @@ impl Answering<'_> {
         }
     }
 
-    /// Refused where the author approves and leaves a finding of a medium or high severity without an answer in `now`.
+    /// Refused where the author approves and leaves a finding that is mended now without an answer in `now`.
     pub(crate) fn whole(&self, now: &[Answered]) -> Result<(), Refusal> {
         let mut open = self.task.faults_to_answer(self.change);
         open.retain(|one| now.iter().all(|said| said.raised != one.raised));
@@ -277,7 +277,7 @@ impl Answering<'_> {
             .map(|one| ToAnswer::of(self.task, self.change, one).line());
         let lines: Vec<String> = lines.collect::<Result<_, _>>()?;
         Err(Refusal::new(format!(
-            "your own review answers each finding of the others of a medium or high severity, and these have no answer: {}. Write \
+            "your own review answers each finding of the others that is to be mended now, and these have no answer: {}. Write \
              under `answered`, each with the full id of the `commit` that mends it, and a `test` where one shows it, or with \
              `stays`, why it is left as it is: [{}]",
             self.listed(&open),

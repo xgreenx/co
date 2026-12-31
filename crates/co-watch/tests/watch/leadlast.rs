@@ -181,6 +181,7 @@ impl Asks {
             findings: vec![Tags {
                 place: "src/count.rs:12".into(),
                 severity: None,
+                mend: None,
                 trigger: Trigger::Realistic,
                 fix: Fix::Small,
                 rule: "RC-01".into(),

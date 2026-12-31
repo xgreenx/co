@@ -453,5 +453,6 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         back: Vec::new(),
         act: None,
         taken: None,
+        rounds: Vec::new(),
     }
 }

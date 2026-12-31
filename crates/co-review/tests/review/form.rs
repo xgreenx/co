@@ -590,6 +590,7 @@ fn a_form_brought_to_a_new_head_keeps_what_still_stands() -> Outcome {
         place,
         text: "it waits for ever",
         severity: "medium",
+        mend: "now",
         trigger: "realistic",
         fix: "small",
         rule: "none",

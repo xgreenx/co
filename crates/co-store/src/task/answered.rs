@@ -3,8 +3,8 @@
 use co_core::{
     Answer,
     Decision,
+    Mend,
     NamesChange,
-    Severity,
     Verdict,
 };
 
@@ -59,10 +59,10 @@ impl Task {
         own.filter_map(|entry| entry.verdict()).collect()
     }
 
-    /// The open findings on `pr` of a medium or high severity: an approve over one is refused.
+    /// The open findings on `pr` that are mended before its merge: an approve over one is refused.
     pub fn open_faults(&self, pr: &impl NamesChange) -> Vec<OpenFinding<'_>> {
         let mut open = self.open_findings(pr);
-        open.retain(|one| one.severity > Severity::Low);
+        open.retain(|one| one.mend == Mend::Now);
         open
     }
 
@@ -71,9 +71,7 @@ impl Task {
     pub fn faults_to_answer(&self, pr: &impl NamesChange) -> Vec<OpenFinding<'_>> {
         let author = self.self_reviewer(pr);
         let mut open = self.kept_findings(pr);
-        open.retain(|one| {
-            one.severity > Severity::Low && !one.voice().is_authors(author)
-        });
+        open.retain(|one| one.mend == Mend::Now && !one.voice().is_authors(author));
         open
     }
 }

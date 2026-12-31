@@ -38,6 +38,7 @@ use crate::{
     conclusion::Conclusion,
     config::Group,
     details::Details,
+    ids::TaskId,
     named,
     orbit::Orbit,
     point::AnsweredPoint,
@@ -186,6 +187,20 @@ pub enum Severity {
 
 crate::named!(Severity);
 
+/// What becomes of a finding, as its reviewer sorts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mend {
+    /// It is mended before the merge.
+    Now,
+    /// It is written down, and somebody comes back to it.
+    Later,
+    /// It is true, and stays as it is.
+    Leave,
+}
+
+crate::named!(Mend);
+
 /// How much of a PR a typed review read: the whole change, or the change since its reviewer's own last verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -205,6 +220,9 @@ pub struct Tags {
     /// What it costs; none in a line of an earlier version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub severity: Option<Severity>,
+    /// What becomes of it, as its reviewer said; none in a line of an earlier version, of which [`Tags::mends`] tells it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mend: Option<Mend>,
     /// Who can reach it.
     pub trigger: Trigger,
     /// What its fix costs.
@@ -217,13 +235,25 @@ pub struct Tags {
 }
 
 impl Tags {
-    /// The finding as a list shows it under its `number`: its severity, place and text, a later line of the text indented
-    /// under the first.
+    /// What becomes of the finding: what its reviewer said, else a medium or a high one is mended now and a low one later.
+    /// None where it says no severity, as in a line of an earlier version.
+    pub fn mends(&self) -> Option<Mend> {
+        let by_severity = match self.severity? {
+            Severity::Low => Mend::Later,
+            Severity::Medium | Severity::High => Mend::Now,
+        };
+        Some(self.mend.unwrap_or(by_severity))
+    }
+
+    /// The finding as a list shows it under its `number`: its severity, what its reviewer said becomes of it, its place and
+    /// its text, a later line of the text indented under the first.
     pub fn listed(&self, number: usize) -> String {
         let severity = self.severity.map(|severity| format!("{severity}, "));
+        let mend = self.mend.map(|mend| format!("{mend}, "));
         format!(
-            "{number}. {}{}: {}",
+            "{number}. {}{}{}: {}",
             severity.unwrap_or_default(),
+            mend.unwrap_or_default(),
             self.place,
             self.text.trim().replace('\n', "\n   ")
         )
@@ -311,6 +341,9 @@ pub struct Answered {
 pub struct Leftover {
     /// The change.
     pub url: Stored<ChangeName>,
+    /// The task whose plan has the row, where that is another one than the change's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
     /// The row's id.
     pub row: String,
     /// The findings.
@@ -1447,6 +1480,35 @@ pub struct Verdict {
     /// Since when its writer had the review; none where nobody was called to it, or the daemon did not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken: Option<At>,
+    /// The rounds of the review, for one that was asked in rounds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rounds: Vec<ReviewRound>,
+}
+
+/// One round of a review: from the answer to the one before it, or the take of the review, to its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewRound {
+    /// How many findings it added.
+    pub found: usize,
+    /// How many findings its reviewer took back in it.
+    #[serde(default)]
+    pub withdrawn: usize,
+    /// How long it took.
+    pub minutes: u64,
+    /// What its reviewer did meanwhile; none where the conversation did not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worked: Option<Worked>,
+}
+
+/// What a member did in a stretch of its conversation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worked {
+    /// How many steps it made: answers of its model.
+    pub steps: usize,
+    /// How often it read code by its name, with `co code`.
+    pub code: usize,
+    /// How often it searched files by hand.
+    pub searched: usize,
 }
 
 /// Which act of a member speaks in a verdict on a change. One member may do both on one change, each in a conversation of

@@ -25,6 +25,7 @@ use co_core::{
     PushRef,
     Refusal,
     Refuses,
+    ReviewRound,
     RoleKey,
     SECURITY_AUDITOR,
     Scope,
@@ -130,6 +131,8 @@ pub struct Judgment<'a> {
     pub clone: Option<&'a Checkout>,
     /// Since when the session has the review.
     pub taken: Option<At>,
+    /// The rounds of the review; empty for one that was not asked in rounds.
+    pub rounds: &'a [ReviewRound],
     /// Who has a seat of the change now.
     pub reading: &'a [HasSeat],
     /// Every task, where the caller has read them; with none the write reads them.
@@ -449,7 +452,7 @@ impl Company<'_> {
     /// On a PR, the member that linked it records its self-review and every other member a review. A standing
     /// member reviews a PR or a push of any task in its role's position, under its staff name. The text is
     /// the verdict's thread message, written in the same commit; without it the note is. An approve of a PR names its
-    /// live head and, plain or typed, leaves no finding of its role above a low severity open. A typed review
+    /// live head and, plain or typed, leaves no finding of its role open that is mended now. A typed review
     /// (`co verdict --findings`), at the live head, gives the decision and the message: a
     /// review in a role `reviews.toml` lists as a seat, by a member in Claude Code, is one, but for an approve that
     /// agrees with the team lead's decision over its `changes`. A typed read of the change since its reviewer's own
@@ -932,6 +935,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 (false, false) => None,
             },
             taken: asked.taken,
+            rounds: asked.rounds.to_vec(),
         };
         let text = text.unwrap_or_else(|| asked.note.to_owned());
         self.append(write, task_id, body.into(), Some(&text))
@@ -1059,7 +1063,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(listed && staff.is_claude(&self.session.id))
     }
 
-    /// Why `member` does not approve the change in `role`: a finding of more than a low severity is open there that `judged`
+    /// Why `member` does not approve the change in `role`: a finding that is mended now is open there that `judged`
     /// does not end. Of the change's author only its own count, and nobody else answers for those.
     fn still_open(
         task: &Task,
@@ -1091,7 +1095,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             })
             .collect();
         Some(Refusal::new(format!(
-            "approve with open finding(s) of a medium or high severity: {}. They are mended in this request, so the \
+            "approve with open finding(s) to be mended now: {}. They are mended in this request, so the \
              decision is changes, unless your review in `--findings <file.json>` says for each what ended it, under `prior`, or \
              under `lifts` for another's",
             open.join("; ")

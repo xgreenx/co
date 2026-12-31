@@ -1,9 +1,9 @@
 //! A review as typed fields, which `co verdict <task> <PR> --sha <head> --findings <file.json>` records: the decision,
-//! each finding with its severity, its trigger and its fix, the components the diff can affect and, after the reviewer's own
+//! each finding with its severity, what becomes of it, its trigger and its fix, the components the diff can affect and, after the reviewer's own
 //! verdicts, its judgement of each finding still open there (`given` names the verdict where it is not the last of them):
 //! `fixed`, `withdrawn` by who raised it, `wrong` by the team lead's word, left by the owner's `decision`, or, with none of
 //! these, still open: one from before findings said a severity is then written as a finding of this review too, at the same
-//! file. An approve holds findings of a low severity alone. `lifts` judges the findings of other members of its role the
+//! file. An approve holds no finding that is mended now. `lifts` judges the findings of other members of its role the
 //! same way, and ends their `changes` ([`crate::lifts`]). The change's author answers each finding of the others in
 //! `answered` ([`crate::answered`]). co checks the fields, renders the thread text and keeps the tags on the verdict.
 //! `read` is the reviewer's own word on what it read: the whole change, or only the change since its own last verdict.
@@ -17,7 +17,8 @@
 //! ```json
 //! {"decision": "changes",
 //!  "read": "whole",
-//!  "findings": [{"where": "src/lib.rs:120", "text": "…", "severity": "medium", "trigger": "realistic", "fix": "small",
+//!  "findings": [{"where": "src/lib.rs:120", "text": "…", "severity": "medium", "mend": "now", "trigger": "realistic",
+//!                "fix": "small",
 //!                "rule": "AB-01"}],
 //!  "components": [{"name": "co verdict's callers", "held": true, "why": "…", "shown": ["src/verdict.rs:40"]},
 //!                 {"name": "the stored lines", "held": false, "finding": 1}],
@@ -51,6 +52,7 @@ use co_core::{
     DecisionId,
     Fix,
     Judged,
+    Mend,
     Raised,
     Refusal,
     Scope,
@@ -73,7 +75,10 @@ use serde::{
         IntoDeserializer,
     },
 };
-use serde_json::value::RawValue;
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 use thiserror::Error;
 
 use crate::{
@@ -91,6 +96,7 @@ use crate::{
         Entries,
         Fields,
         Gaps,
+        TakenBack,
         WrongFields,
     },
     verdict::Said,
@@ -103,11 +109,11 @@ const BREAKS: [char; 7] = [
     '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 /// A finding as its writer puts it into a review.
-pub const FINDING: &str = r#"{"where": "path:line", "text": "…", "severity": "low|medium|high", "trigger": "realistic|crafted", "fix": "small|costly", "rule": "a rule's id, or none"}"#;
+pub const FINDING: &str = r#"{"where": "path:line", "text": "…", "severity": "low|medium|high", "mend": "now|later|leave", "trigger": "realistic|crafted", "fix": "small|costly", "rule": "a rule's id, or none"}"#;
 /// A component as its writer puts it into a review: one that holds, and one that does not.
 pub const COMPONENT: &str = r#"{"name": "…", "held": true, "why": "…", "shown": ["path:line"]}, or {"name": "…", "held": false, "finding": 1}"#;
 /// The tags the thread prints under a finding's text, which a line of the text must not forge.
-const TAGS: [&str; 3] = ["Severity:", "Trigger:", "Fix:"];
+const TAGS: [&str; 4] = ["Severity:", "Mend:", "Trigger:", "Fix:"];
 
 /// Why a findings file cannot be read as one.
 #[derive(Debug, Error)]
@@ -294,9 +300,13 @@ impl<'a> Place<'a> {
 /// the person sees, its severity, and its trigger and fix tags.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {
+    /// Its number in the document, those that its reviewer took back counted too.
+    number: usize,
     place: Line,
     text: Body,
     severity: Word<Severity>,
+    /// What becomes of it; none until its reviewer sorts it.
+    mend: Option<Word<Mend>>,
     trigger: Word<Trigger>,
     fix: Word<Fix>,
     rule: Line,
@@ -309,28 +319,111 @@ struct FindingFile {
     place: Option<Box<RawValue>>,
     text: Option<Box<RawValue>>,
     severity: Option<Box<RawValue>>,
+    mend: Option<Box<RawValue>>,
     trigger: Option<Box<RawValue>>,
     fix: Option<Box<RawValue>>,
     rule: Option<Box<RawValue>>,
+    /// Why its reviewer takes it back.
+    withdrawn: Option<Box<RawValue>>,
     #[serde(flatten)]
     unknown: BTreeMap<String, IgnoredAny>,
 }
 
+/// Which findings of a document are taken back, and how the others are numbered without them.
+struct Kept(Vec<Option<usize>>);
+
+/// The finding that an entry names.
+#[derive(Deserialize)]
+struct NamesFinding {
+    finding: Option<usize>,
+}
+
+impl Kept {
+    /// Of `findings`. One without a reason is not taken back: it reads as a gap.
+    fn of(findings: &[Box<RawValue>]) -> Kept {
+        let mut number = 0;
+        let numbers = findings.iter().map(|raw| {
+            let said = serde_json::from_str::<TakenBack>(raw.get()).ok();
+            let why = said.and_then(|said| said.withdrawn);
+            let stays = why.is_none_or(|why| why.trim().is_empty());
+            number += usize::from(stays);
+            stays.then_some(number)
+        });
+        Kept(numbers.collect())
+    }
+
+    /// Whether none is taken back.
+    fn is_whole(&self) -> bool {
+        self.0.iter().all(Option::is_some)
+    }
+
+    /// The entries `raw` of the list `name`, each with the new number of the finding that it names. One that names a finding
+    /// that is taken back is a gap.
+    fn renumbered(&self, gaps: &mut Gaps, (name, raw): (&str, &mut [Box<RawValue>])) {
+        for (at, raw) in raw.iter_mut().enumerate() {
+            let names = serde_json::from_str::<NamesFinding>(raw.get()).ok();
+            let Some(number) = names.and_then(|names| names.finding) else {
+                continue;
+            };
+            let Some(kept) = number.checked_sub(1).and_then(|at| self.0.get(at)) else {
+                continue;
+            };
+            let Some(kept) = kept else {
+                gaps.wrong(
+                    &format!(".{name}[{at}].finding"),
+                    format_args!(
+                        "finding {number} is withdrawn: say what holds without it"
+                    ),
+                );
+                continue;
+            };
+            let entry =
+                serde_json::from_str::<BTreeMap<String, Box<RawValue>>>(raw.get());
+            let renumbered = entry.and_then(|mut entry| {
+                entry.insert("finding".to_owned(), to_raw_value(kept)?);
+                to_raw_value(&entry)
+            });
+            match renumbered {
+                Ok(entry) => *raw = entry,
+                Err(why) => gaps.wrong(&format!(".{name}[{at}]"), why),
+            }
+        }
+    }
+}
+
 impl Finding {
-    /// The finding `raw` at `at`; none where a field of it is wrong, each of which goes into `gaps`.
-    fn read(gaps: &mut Gaps, at: &str, raw: &RawValue) -> Option<Finding> {
+    /// The finding `raw`, of this `number`; none where a field of it is wrong, each of which goes into `gaps`.
+    fn read(gaps: &mut Gaps, number: usize, raw: &RawValue) -> Option<Finding> {
+        let at = &format!(".findings[{}]", number.saturating_sub(1));
         let file: FindingFile = gaps.one(at, raw)?;
         let mut fields = Fields::of(gaps, at);
         let place = fields.one("where", file.place.as_deref());
         let text = fields.one("text", file.text.as_deref());
         let severity = fields.one("severity", file.severity.as_deref());
+        let mend = fields.given("mend", file.mend.as_deref());
         let trigger = fields.one("trigger", file.trigger.as_deref());
         let fix = fields.one("fix", file.fix.as_deref());
         let rule = fields.one("rule", file.rule.as_deref());
+        // One that is taken back is not read: what stands here lacks its reason.
+        let _: Option<Line> = fields.given("withdrawn", file.withdrawn.as_deref());
         fields.end(&file.unknown, FINDING);
+        if let (Some(Word(severity)), Some(Word(Mend::Later | Mend::Leave))) =
+            (severity, mend)
+            && severity > Severity::Low
+        {
+            gaps.wrong(
+                &format!("{at}.mend"),
+                format_args!(
+                    "one of a {severity} severity is mended in this request: write `now`"
+                ),
+            );
+            return None;
+        }
         Some(Finding {
+            number,
             place: place?,
             text: text?,
+            mend,
             severity: severity?,
             trigger: trigger?,
             fix: fix?,
@@ -343,6 +436,7 @@ impl Finding {
         Tags {
             place: self.place.0.clone(),
             severity: Some(self.severity.0),
+            mend: self.mend.map(|mend| mend.0),
             trigger: self.trigger.0,
             fix: self.fix.0,
             rule: self.rule.0.clone(),
@@ -732,15 +826,32 @@ impl Entries {
     pub(crate) fn findings(&self, gaps: &mut Gaps) -> Option<Findings> {
         let decision = gaps.one(".decision", &self.decision);
         let read = gaps.one(".read", &self.read);
-        let findings = gaps.each("findings", &self.findings, Finding::read);
-        let components = gaps.each("components", &self.components, Component::read);
+        let kept = Kept::of(&self.findings);
+        let mut whole = self.clone();
+        if !kept.is_whole() {
+            for named in [
+                ("components", &mut whole.components),
+                ("answers", &mut whole.answers),
+                ("own", &mut whole.own),
+                ("traces", &mut whole.traces),
+                ("bonds", &mut whole.bonds),
+            ] {
+                kept.renumbered(gaps, (named.0, named.1));
+            }
+        }
+        let findings = (1..).zip(self.findings.iter().zip(&kept.0));
+        let findings = findings.filter(|(_, (_, kept))| kept.is_some());
+        let findings = findings
+            .filter_map(|(number, (raw, _))| Finding::read(gaps, number, raw))
+            .collect();
+        let components = gaps.each("components", &whole.components, Component::read);
         let prior = gaps.list("prior", &self.prior);
         let lifts = Lift::list(gaps, &self.lifts);
         let answered = gaps.list("answered", &self.answered);
-        let answers: Vec<Entry> = gaps.list("answers", &self.answers);
-        let own = gaps.list("own", &self.own);
-        let traces = gaps.list("traces", &self.traces);
-        let bonds = gaps.list("bonds", &self.bonds);
+        let answers: Vec<Entry> = gaps.list("answers", &whole.answers);
+        let own = gaps.list("own", &whole.own);
+        let traces = gaps.list("traces", &whole.traces);
+        let bonds = gaps.list("bonds", &whole.bonds);
         let back = self.back.as_ref();
         let back = back.and_then(|back| gaps.one(".back", back));
         decision.zip(read).map(|(decision, read)| Findings {
@@ -885,8 +996,9 @@ impl Findings {
                 fence.trim_end()
             )));
         }
-        for (number, finding) in (1..).zip(&self.findings) {
+        for finding in &self.findings {
             if !finding.reaches(files) {
+                let number = finding.number;
                 why.push(Refusal::new(format!(
                     "finding {number}: where {:?} names no file of the diff: name the file:line, or the file of the \
                      diff whose caller reaches the code",
@@ -919,14 +1031,21 @@ impl Findings {
                 one.name
             )));
         }
-        let heavy = (1..)
-            .zip(&self.findings)
-            .filter(|(_, finding)| finding.severity.0 > Severity::Low);
-        let heavy = Numbers::distinct(heavy.map(|(number, _)| number));
+        let unsorted = self.findings.iter().filter(|one| one.mend.is_none());
+        let unsorted = Numbers::distinct(unsorted.map(|one| one.number));
+        if !unsorted.is_empty() {
+            why.push(Refusal::new(format!(
+                "finding(s) {unsorted} have no `mend`: `now` for what is mended before the merge, `later` for what somebody \
+                 comes back to, `leave` for what is true and stays as it is",
+            )));
+        }
+        let now = self.findings.iter();
+        let now = now.filter(|one| one.tags().mends() == Some(Mend::Now));
+        let now = Numbers::distinct(now.map(|one| one.number));
         match self.decision.0 {
-            Decision::Approve if !heavy.is_empty() => why.push(Refusal::new(format!(
-                "approve with finding(s) {heavy} of a medium or high severity: they are mended in this request, so the \
-                 decision is changes. An approve holds low ones alone, and co makes a row of those left at the merge",
+            Decision::Approve if !now.is_empty() => why.push(Refusal::new(format!(
+                "approve with finding(s) {now} to be mended now: that is in this request, so the decision is changes. An \
+                 approve holds those for later alone, of which co makes rows, and those that stay as they are",
             ))),
             Decision::Changes if self.findings.is_empty() && !self.leaves_open() => {
                 why.push(Refusal::new(
@@ -1037,10 +1156,13 @@ impl Findings {
         }
         for (number, f) in (1..).zip(&self.findings) {
             parts.push(format!(
-                "{number}. {}\n   Where: {}\n   Severity: {}\n   Trigger: {}\n   Fix: {}\n   Rule: {}",
+                "{number}. {}\n   Where: {}\n   Severity: {}\n{}   Trigger: {}\n   Fix: {}\n   Rule: {}",
                 f.text.indented(),
                 f.place,
                 f.severity.0,
+                f.mend
+                    .map(|mend| format!("   Mend: {}\n", mend.0))
+                    .unwrap_or_default(),
                 f.trigger.0,
                 f.fix.0,
                 f.rule

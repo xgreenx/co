@@ -199,6 +199,7 @@ fn found() -> Tags {
     Tags {
         place: "a.txt:3".into(),
         severity: None,
+        mend: None,
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".into(),

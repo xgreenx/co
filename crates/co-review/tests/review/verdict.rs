@@ -37,6 +37,7 @@ use co_core::{
     Joined,
     Left,
     MANAGER,
+    Mend,
     PathRule,
     PrJoined,
     PrLinked,
@@ -326,6 +327,7 @@ impl Bench {
             judged: &[],
             clone: None,
             taken: None,
+            rounds: &[],
             reading: &[],
             tasks: None,
         }
@@ -821,13 +823,14 @@ fn a_seat_records_typed_fields_with_no_run_file() -> Outcome {
         },
     )?;
     assert!(bench.thread().contains(
-        "1. drops the row.\n   Where: build/co/task.py:3\n   Severity: medium\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
+        "1. drops the row.\n   Where: build/co/task.py:3\n   Severity: medium\n   Mend: now\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
          Components:\n- `task.py`'s callers: held because the change reaches none. (`build/co/task.py:3`)"
     ));
     let [verdict] = task.on_pr().try_into().map_err(|_| "one verdict")?;
     let tags = Tags {
         place: "build/co/task.py:3".into(),
         severity: Some(Severity::Medium),
+        mend: Some(Mend::Now),
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".into(),
@@ -1329,9 +1332,7 @@ fn a_seat_judges_each_of_its_findings_and_approves_over_no_serious_one() -> Outc
     );
     let refused = refused.refused();
     assert!(
-        refused.starts_with(
-            "approve with open finding(s) of a medium or high severity: medium 2 of"
-        ),
+        refused.starts_with("approve with open finding(s) to be mended now: medium 2 of"),
         "{refused}"
     );
     let mended = Judged {
@@ -1369,7 +1370,7 @@ fn a_plain_approve_answers_for_the_open_findings_too() -> Outcome {
 
         let refused = bench.verdict("peer", bench.approve()).refused();
         assert!(
-            refused.starts_with("approve with open finding(s) of a medium or high")
+            refused.starts_with("approve with open finding(s) to be mended now")
                 && refused.contains("--findings"),
             "{harness}: {refused}"
         );
@@ -3127,11 +3128,9 @@ fn for_names_the_manager_s_subagent_s_position() -> Outcome {
         "since: {}, the head of your last developer verdict",
         clone.heads[4]
     )));
-    assert!(
-        printed.contains(
-            "are open; `prior` judges each:\n1. medium, a.txt:3: drops the row."
-        )
-    );
+    assert!(printed.contains(
+        "are open; `prior` judges each:\n1. medium, now, a.txt:3: drops the row."
+    ));
     Ok(())
 }
 
@@ -3148,7 +3147,7 @@ fn both_print_the_findings_of_the_caller_s_own_last_changes() -> Outcome {
     };
     clone.typed("peer", &clone.heads[4], changes)?;
     let listed = "these findings of your developer verdicts are open; `prior` judges each:\n\
-                  1. medium, a.txt:3: drops the row.\n   Twice.\n\n";
+                  1. medium, now, a.txt:3: drops the row.\n   Twice.\n\n";
     for since in [false, true] {
         assert!(
             clone.diff("peer", since, None)?.contains(listed),

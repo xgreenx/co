@@ -119,6 +119,7 @@ impl OwnersYes {
                 back: Vec::new(),
                 act: None,
                 taken: None,
+                rounds: Vec::new(),
             };
             let task = task.id.clone();
             company.append(write, &task, yes.into(), Some("Yes."))?;

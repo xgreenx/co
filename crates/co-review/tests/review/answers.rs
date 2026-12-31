@@ -718,6 +718,7 @@ impl Case {
             judged: &[],
             clone: None,
             taken: None,
+            rounds: &[],
             reading: &[],
             tasks: None,
         };

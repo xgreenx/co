@@ -180,6 +180,7 @@ impl On<'_> {
             back: Vec::new(),
             act: None,
             taken: None,
+            rounds: Vec::new(),
         }
     }
 }
@@ -384,6 +385,7 @@ impl Case {
             back: Vec::new(),
             act: None,
             taken: None,
+            rounds: Vec::new(),
         }
     }
 
@@ -1451,6 +1453,7 @@ fn found() -> Tags {
     Tags {
         place: "a.txt:3".into(),
         severity: None,
+        mend: None,
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".into(),
@@ -1559,6 +1562,7 @@ fn a_finding_is_open_until_a_verdict_or_a_row_names_it() {
     assert_eq!(open(&mut case), [1, 3]);
     let row = Leftover {
         url: ChangeName::from(pull(URL)).into(),
+        task: None,
         row: "Small9".to_owned(),
         findings: vec![raised[0].clone()],
     };

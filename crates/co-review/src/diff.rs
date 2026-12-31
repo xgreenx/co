@@ -12,11 +12,11 @@ use co_core::{
     ChangeOpened,
     Decision,
     MANAGER,
+    Mend,
     NotASha,
     Refusal,
     Repo,
     SECURITY_AUDITOR,
-    Severity,
     Sha,
 };
 use co_github::PullRequest;
@@ -374,7 +374,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             lines.push(String::new());
             let says = match one.verdict.decision {
                 Decision::Changes => "asks for changes",
-                Decision::Approve => "left small findings open",
+                Decision::Approve => "left findings for later open",
             };
             lines.push(format!(
                 "{by} {says} as {whom}; a review that judges each of these ends that: \
@@ -435,8 +435,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             };
             match task.answer_to(change, one) {
                 Some(answer) => line += &format!("\n   its author says: {answer}"),
-                None if one.severity == Severity::Low => {
-                    line += "\n   its author says nothing: open at the merge, it becomes a row of the task";
+                None if one.mend == Mend::Later => {
+                    line += "\n   its author says nothing: open at the merge, it goes into a row for later";
                 }
                 None => {}
             }

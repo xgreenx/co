@@ -176,6 +176,7 @@ fn approve(url: &str) -> Body {
         back: Vec::new(),
         act: None,
         taken: None,
+        rounds: Vec::new(),
         findings: Vec::new(),
         read: None,
         since_base: None,

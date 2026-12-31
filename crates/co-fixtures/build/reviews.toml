@@ -1,4 +1,5 @@
-# The roles that review, developer first, and the standing review task.
+# The roles that review, developer first, and the standing review task. `later = "T-0005"` names an open task whose plan takes
+# the rows of the findings that reviews left for later; without it each goes into the plan of the request's own task.
 task = "T-0004"
 
 roles = ["developer", "architect", "security-auditor", "performance-engineer", "release-operator", "team-lead"]
@@ -13,3 +14,7 @@ tokens_per_1000_characters = 400
 callers_whole = 1
 # Whether the head of each changed file stands beside the change, with a line for each item that it leaves as it is.
 outline = false
+
+# Each `[[round]]` with a `text` is one more question to the first review of a request by its reviewer: `co verdict` answers
+# with it once the review is handed in, and records the verdict with the last one. `roles` makes it a question of these roles
+# alone, which are then asked none of the others. Without any, a review is one round.
