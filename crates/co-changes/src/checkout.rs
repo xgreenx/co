@@ -148,6 +148,12 @@ impl Checkout {
         Ok(Note::part(&notes))
     }
 
+    /// The newest version's part of the changelog, as long as the text of a release may be. One that is longer ends after
+    /// an item, with the link `whole` to the changelog.
+    pub fn told(&self, whole: &str) -> Result<String, Refused> {
+        Ok(self.log()?.told(whole))
+    }
+
     /// Writes the next version's part into the changelog under the number `version` and deletes the notes.
     pub fn cut(&self, version: &str) -> Result<(), Refused> {
         let notes = self.notes()?;

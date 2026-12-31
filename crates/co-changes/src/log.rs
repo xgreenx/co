@@ -3,7 +3,11 @@
 use std::str::FromStr;
 
 use crate::{
-    checkout::Refused,
+    checkout::{
+        LOG,
+        Refused,
+    },
+    notes::Section,
     number,
 };
 
@@ -15,6 +19,10 @@ pub(crate) const LINE_ENDS: [char; 9] = [
 
 /// How the heading of a version begins.
 const HEAD: &str = "## ";
+
+/// The most bytes of a version's part that its release tells. GitHub takes a text of 125,000 characters, and the release
+/// puts its download lines and the lines of the pin around the part.
+const MOST: usize = 120_000;
 
 /// The changelog, cut above its first version.
 pub(crate) struct Log {
@@ -42,6 +50,33 @@ impl FromStr for Log {
 }
 
 impl Log {
+    /// The newest version's part as its release tells it: whole, or its first items and then the link `whole` to all.
+    pub(crate) fn told(&self, whole: &str) -> String {
+        let lines = self.versions.split_inclusive(LINE_ENDS).skip(1);
+        let part: String = lines.take_while(|line| !line.starts_with(HEAD)).collect();
+        if part.len() <= MOST {
+            return part;
+        }
+        let mut at = 0;
+        let mut end = 0;
+        for line in part.split_inclusive('\n') {
+            if line.starts_with("- ") {
+                end = at;
+            }
+            at += line.len();
+            if at > MOST {
+                break;
+            }
+        }
+        let first = part[..end].trim_end();
+        // The heading of a section none of whose items fits.
+        let first = Section::ALL
+            .into_iter()
+            .find_map(|section| first.strip_suffix(section.title()))
+            .map_or(first, str::trim_end);
+        format!("{first}\n\n**There is more:** [{LOG}]({whole}) tells every change.\n")
+    }
+
     /// The changelog with `part` above its versions, under the number `version`.
     pub(crate) fn cut(&self, version: &str, part: &str) -> Result<String, Refused> {
         if number::places(version).is_none() {

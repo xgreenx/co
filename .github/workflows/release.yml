@@ -345,17 +345,15 @@ jobs:
           cp LICENSE.md "$release"
           sh .github/again.sh sh clippy/fetch.sh "$(sh .github/rust.sh)"
           cargo run --release --locked --quiet -p co-licences aarch64-apple-darwin > "$release/co-licences.txt"
+          if [ "$VERSION" = yes ]; then
+            # The newest part of the changes, without its heading and no longer than GitHub takes.
+            cargo run --release --locked --quiet -p co-changes text \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$TAG/CHANGELOG.md"
+          else
+            echo "The state of \`main\` at $GITHUB_SHA. It has no number, and is deleted after a day."
+          fi > "$release/notes.md"
           cd "$release"
           shasum -a 256 "$PROGRAM" > "$PROGRAM.sha256"
-          {
-            if [ "$VERSION" = yes ]; then
-              # The newest part of the changes, without its heading.
-              awk '/^## / { part++; next } part == 1' "$GITHUB_WORKSPACE/CHANGELOG.md"
-            else
-              echo "The state of \`main\` at $GITHUB_SHA. It has no number, and is deleted after a day."
-            fi
-          } > "$RUNNER_TEMP/notes.md"
-          mv "$RUNNER_TEMP/notes.md" .
           ls -l
 
       - name: Hand them on
