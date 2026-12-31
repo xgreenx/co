@@ -32,6 +32,8 @@ use co_callers::{
     OnLines,
     Place,
     Shelf,
+    What,
+    is_script,
 };
 use co_core::{
     Ancestry as _,
@@ -66,7 +68,9 @@ use co_review::{
     },
     reading::{
         ByName,
+        Cuts as _,
         Level,
+        Outside,
         Printed,
         Wanted,
     },
@@ -123,7 +127,7 @@ const OUTLINE: usize = 400;
 const OTHERS: usize = 8;
 /// The most bytes of code that stand whole around a line of it, where it is in no item or at the end of the lines asked for:
 /// about 150 lines.
-const NEW: usize = 6_000;
+const NEW: usize = Outside::MOST;
 /// The most bytes that one name or one text takes that stands in several places: all of their code, else a line for each.
 const SEVERAL: usize = 8_000;
 /// The most bytes that the other lines take which hold a name, behind its code: some 40 of them.
@@ -764,13 +768,13 @@ impl Indexed {
         source: &mut Source<'_>,
         (file, lines): (&str, &BTreeSet<u32>),
     ) -> Result<Vec<Wanted>, Refusal> {
-        let Some(text) = source.text(file)? else {
+        let Some(whole) = source.text(file)? else {
             return Ok(Vec::new());
         };
-        let text: Vec<&str> = text.lines().collect();
+        let text: Vec<&str> = whole.lines().collect();
         let text = Text(&text);
         let there = lines.iter().copied().filter(|line| text.has(*line));
-        let OnLines { items, bare } = self.index.on(file, there);
+        let Standing { items, loose, bare } = self.standing((file, &whole), there);
         let mut found: Vec<(u32, Wanted)> = Vec::new();
         for item in &items {
             let around = self.index.alone(item);
@@ -778,8 +782,8 @@ impl Indexed {
             let start = own.map_or(0, |own| own.body.start);
             found.push((start, self.wanted(item, around)));
         }
-        let mut plain: BTreeSet<(u32, u32)> = BTreeSet::new();
-        for line in bare.into_iter().flatten() {
+        let mut plain: BTreeSet<(u32, u32)> = loose.into_iter().collect();
+        for line in bare {
             // A line such as `impl Kept {` is in no item, and what it opens holds some.
             let around = text.opened(line).or_else(|| {
                 let around = self.index.between(file, line)?;
@@ -792,6 +796,88 @@ impl Indexed {
         found.extend(plain.map(|(from, to)| (from, self.lines(file, from..to))));
         found.sort_by_key(|(from, _)| *from);
         Ok(found.into_iter().map(|(_, wanted)| wanted).collect())
+    }
+
+    /// What holds the `lines` of `file`, whose text is `text`. Of a script the lines in no function and no type have their statements,
+    /// and of a constant that is long those stand which are near.
+    fn standing(
+        &self,
+        (file, text): (&str, &str),
+        lines: impl IntoIterator<Item = u32>,
+    ) -> Standing {
+        let lines: Vec<u32> = lines.into_iter().collect();
+        let OnLines { items, bare } = self.index.on(file, lines.iter().copied());
+        let bare: Vec<u32> = bare.into_iter().flatten().collect();
+        let mut standing = Standing::default();
+        let mut parts: Vec<Range<u32>> = Vec::new();
+        // Few files have such lines, and a script is parsed for them.
+        if items.iter().all(|item| item.what != What::Value)
+            && (bare.is_empty() || !is_script(file))
+        {
+            return Standing {
+                items,
+                bare,
+                ..standing
+            };
+        }
+        let outside = Outside::of(file, text);
+        for item in items {
+            let own = self.index.alone(&item).reaches.changed.into_iter();
+            let own = own.map(|own| own.body).find(|_| item.what == What::Value);
+            let near = own.map(|own| {
+                let held = lines.iter().filter(|line| own.contains(line));
+                let near = held.map(|line| outside.near(*line, own.clone()));
+                (near.collect::<Vec<_>>(), own)
+            });
+            match near {
+                Some((near, own)) if near.iter().any(|near| *near != own) => {
+                    parts.extend(near)
+                }
+                _ => standing.items.push(item),
+            }
+        }
+        for line in bare {
+            match outside.around(line) {
+                Some(around) => parts.push(around),
+                None => standing.bare.push(line),
+            }
+        }
+        parts.sort_by_key(|part| part.start);
+        for part in parts {
+            match standing.loose.last_mut() {
+                Some((_, end)) if part.start <= *end => *end = part.end.max(*end),
+                _ => standing.loose.push((part.start, part.end)),
+            }
+        }
+        standing
+    }
+
+    /// `around` of `item`, whose code is whole also where it is a constant of a script, of which the index knows the line of its
+    /// name alone. Of a long constant those lines stand that are `near` a line of it, where one is given.
+    fn constant(
+        &self,
+        source: &mut Source<'_>,
+        (item, near): (&Listed, Option<u32>),
+        mut around: Around,
+    ) -> Result<Around, Refusal> {
+        let own = around.reaches.changed.first_mut();
+        let Some(own) = own.filter(|_| item.what == What::Value) else {
+            return Ok(around);
+        };
+        let file = &*item.at.file;
+        let Some(text) = source.text(file)? else {
+            return Ok(around);
+        };
+        let outside = Outside::of(file, &text);
+        let there = match near {
+            None => outside.statement(item.at.line),
+            Some(line) => {
+                let there = outside.around(line);
+                there.or_else(|| Some(outside.near(line, own.body.clone())))
+            }
+        };
+        own.body = there.unwrap_or_else(|| own.body.clone());
+        Ok(around)
     }
 
     /// The `lines` of `file` as they stand, whatever they hold.
@@ -1063,9 +1149,9 @@ impl Indexed {
             let text = Text(&text);
             for one in self.on(source, (file, &lines.keys().copied().collect()))? {
                 let bodies = || one.around.reaches.changed.iter().map(|own| &own.body);
-                // Its place says all of it already.
+                // Their places say all of it already.
                 let is_told = |body: &Range<u32>| {
-                    body.len() == 1 && lines.get(&body.start) == Some(&true)
+                    body.clone().all(|line| lines.get(&line) == Some(&true))
                 };
                 if bodies().all(is_told) {
                     continue;
@@ -1134,9 +1220,9 @@ impl Indexed {
             }
             let meant = self.meant(word, within);
             is_found |= meant != Meant::Nothing;
-            let is_place = word
-                .rsplit_once(':')
-                .is_some_and(|(_, line)| Asked::of(line).is_some());
+            let lines = word.rsplit_once(':');
+            let lines = lines.and_then(|(_, lines)| Asked::of(lines));
+            let is_place = lines.is_some();
             if matches!(meant, Meant::One(..) | Meant::Several(_))
                 && !is_place
                 && !names.contains(&&**word)
@@ -1145,7 +1231,12 @@ impl Indexed {
             }
             match meant {
                 Meant::One(item, others) => {
-                    found.add_one(self, (word, &place), item, &others);
+                    let near = match lines {
+                        Some(Asked::Line(line)) => Some(line),
+                        _ => None,
+                    };
+                    let near = (&mut source, near);
+                    found.add_one(self, (word, &place), (item, &others), near)?;
                 }
                 Meant::Several(all) => {
                     found.add_several(self, (word, &place), &all, &mut source)?;
@@ -1218,6 +1309,11 @@ impl Indexed {
                 .ok();
             }
             found.items.extend(code);
+        }
+        if level.around || level.callers.takes(1) {
+            for item in &mut found.items {
+                item.around.cut(|files| source.texts(files))?;
+            }
         }
         let (none, others) =
             self.elsewhere(&source, (&names, within), (&found, level))?;
@@ -1334,14 +1430,15 @@ impl Found {
             })
     }
 
-    /// Adds the one `item` that `word` means in `place`, beside `others` whose names end so.
+    /// Adds the one `item` that `word` means in `place`, beside `others` whose names end so; of a long constant the lines
+    /// `near` one of it, where that is given.
     fn add_one(
         &mut self,
         indexed: &Indexed,
         (word, place): (&str, &str),
-        item: Listed,
-        others: &Vec<Listed>,
-    ) {
+        (item, others): (Listed, &Vec<Listed>),
+        (source, near): (&mut Source<'_>, Option<u32>),
+    ) -> Result<(), Refusal> {
         if !others.is_empty() {
             let title = format!("Others whose names end with `{word}`{place}");
             self.lists.push(List {
@@ -1354,9 +1451,11 @@ impl Found {
         }
         if !self.named.contains(&item) {
             let around = indexed.index.around(&item);
+            let around = indexed.constant(source, (&item, near), around)?;
             self.items.push(indexed.wanted(&item, around));
             self.named.push(item);
         }
+        Ok(())
     }
 
     /// Adds `all` that have a name which ends with `word` in `place`: whole where they are short, else a line for each.
@@ -1505,10 +1604,13 @@ impl Indexed {
         for word in names {
             match self.meant(word, None) {
                 Meant::One(item, others) if callers => {
-                    found.add_one(self, (word, ""), item, &others);
+                    let near = (&mut *source, Some(item.at.line));
+                    found.add_one(self, (word, ""), (item, &others), near)?;
                 }
                 Meant::One(item, _) if !found.named.contains(&item) => {
                     let around = self.index.alone(&item);
+                    let around =
+                        self.constant(source, (&item, Some(item.at.line)), around)?;
                     found.items.push(self.wanted(&item, around));
                     found.named.push(item);
                 }
@@ -1524,10 +1626,19 @@ impl Indexed {
             }
         }
         // Where it showed most stands first: what comes last may find no room.
-        let mut cut: Vec<(usize, Listed)> = Vec::new();
+        let mut cut: Vec<(usize, Wanted, Option<Listed>)> = Vec::new();
         for (file, shown) in read.lines() {
             let lines = shown.iter().filter_map(|line| u32::try_from(*line).ok());
-            for item in self.index.on(file, lines).items {
+            let text = source.text(file)?.unwrap_or_default();
+            let Standing { items, loose, .. } = self.standing((file, &text), lines);
+            for (from, to) in loose {
+                let there = (from..to).filter_map(|line| usize::try_from(line).ok());
+                let has = there.filter(|line| shown.contains(line)).count();
+                if has < (from..to).len() {
+                    cut.push((has, self.lines(file, from..to), None));
+                }
+            }
+            for item in items {
                 let bodies = self.index.alone(&item).reaches.changed;
                 let lines = bodies.into_iter().flat_map(|own| own.body);
                 let lines = lines.filter_map(|line| usize::try_from(line).ok());
@@ -1536,16 +1647,16 @@ impl Indexed {
                 let (has, lacks): (Vec<usize>, Vec<usize>) =
                     lines.partition(|line| shown.contains(line));
                 if lacks.iter().any(|line| *line >= first) {
-                    cut.push((has.len(), item));
+                    let around = self.index.alone(&item);
+                    cut.push((has.len(), self.wanted(&item, around), Some(item)));
                 }
             }
         }
-        cut.sort_by_key(|(shown, _)| Reverse(*shown));
-        for (_, item) in cut {
-            if !found.named.contains(&item) {
-                let around = self.index.alone(&item);
-                found.items.push(self.wanted(&item, around));
-                found.named.push(item);
+        cut.sort_by_key(|(shown, ..)| Reverse(*shown));
+        for (_, wanted, item) in cut {
+            if item.as_ref().is_none_or(|item| !found.named.contains(item)) {
+                found.items.push(wanted);
+                found.named.extend(item);
             }
         }
         let Found {
@@ -1620,10 +1731,12 @@ impl Indexed {
         if all.len() > LISTED {
             return Ok(None);
         }
-        let few = all
-            .iter()
-            .map(|item| self.wanted(item, self.index.alone(item)));
-        let few: Vec<Wanted> = few.collect();
+        let mut few = Vec::new();
+        for item in all {
+            let around = self.index.alone(item);
+            let around = self.constant(source, (item, None), around)?;
+            few.push(self.wanted(item, around));
+        }
         Ok((self.size(source, &few)? <= SEVERAL).then_some(few))
     }
 }
@@ -1677,6 +1790,17 @@ impl Asked {
             _ => format!("{file}:{}-{}", lines.start, lines.end - 1),
         }
     }
+}
+
+/// What holds some lines of a file.
+#[derive(Default)]
+struct Standing {
+    /// The items that stand whole.
+    items: Vec<Listed>,
+    /// The first line of each piece of code that holds others of the lines, and the one behind its last.
+    loose: Vec<(u32, u32)>,
+    /// The lines of which neither is known.
+    bare: Vec<u32>,
 }
 
 /// The lines of a file, counted from 1.

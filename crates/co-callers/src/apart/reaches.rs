@@ -269,6 +269,8 @@ pub struct Named {
     pub added: bool,
     /// Whether it is a type or a trait.
     pub is_type: bool,
+    /// Whether it is a constant.
+    pub is_value: bool,
 }
 
 /// One step up the call stack.

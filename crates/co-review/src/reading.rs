@@ -73,6 +73,7 @@ use crate::{
 
 mod by_name;
 mod mixed;
+mod outside;
 
 pub use by_name::{
     ByName,
@@ -82,6 +83,10 @@ pub use by_name::{
 };
 use mixed::Mixed;
 pub use mixed::Patches;
+pub use outside::{
+    Cuts,
+    Outside,
+};
 
 /// The title of the callers that changed too and stand in the change.
 const IN_CHANGE: &str = "Callers that changed too, whose code stands above in the change";
@@ -850,7 +855,16 @@ impl Head<'_> {
             Some(Answer::Reaches(reaches)) => Some(reaches),
             Some(Answer::NoIndex { .. }) | None => None,
         };
-        let reaches = known.filter(|_| !is_alone);
+        let at = Files {
+            clone: self.clone.path(),
+            commit: self.commit,
+            runner: &System::default(),
+        };
+        let mut around = known.filter(|_| !is_alone).cloned();
+        if let Some(around) = &mut around {
+            around.cut(|files| at.texts(files).map_err(Refusal::of))?;
+        }
+        let reaches = around.as_ref();
         let groups = reaches
             .map(|reaches| {
                 let mut groups = Group::all(reaches, steps);
@@ -864,11 +878,6 @@ impl Head<'_> {
         let (beyond, groups): (Vec<_>, Vec<_>) =
             groups.into_iter().partition(|group| group.is_beyond(steps));
         let calls = groups.iter().flat_map(|group| &group.pieces);
-        let at = Files {
-            clone: self.clone.path(),
-            commit: self.commit,
-            runner: &System::default(),
-        };
         let paths = Paths::of(at.paths().map_err(Refusal::of)?);
         let named = match is_alone {
             true => Vec::new(),

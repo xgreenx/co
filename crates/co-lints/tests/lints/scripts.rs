@@ -163,3 +163,57 @@ fn a_script_is_known_by_its_name() {
         assert!(!Script::is_at(path), "{path}");
     }
 }
+
+/// Breaks: give the whole file for a line outside of its functions; leave a comment without its statement, or give a statement that of
+/// the one before it; go into the name before a long argument on one line; or call a function one of its own that only
+/// hands others on.
+#[test]
+fn a_line_is_held_by_its_statement_and_by_each_node_in_it() {
+    let text = "// The fares.
+import fs from 'fs'; // read
+
+/* Each week. */
+// In coins.
+export const FARES = [
+  { week: 1 },
+  { week: 2 },
+];
+
+describe('a train', () => {
+  it('departs', async () => {
+    ring();
+    await leaves();
+  });
+});
+// The end.
+";
+    let script = Script::of("a.mjs", text).expect("it is read");
+    let held = |line| {
+        let holders = script.around(line).into_iter();
+        let lines = holders.map(|one| (one.lines, one.is_function));
+        lines.collect::<Vec<_>>()
+    };
+    let outer = |line| held(line).first().map(|(lines, _)| lines.clone());
+    for (line, lines) in [
+        (1, Some(1..3)),
+        (2, Some(2..3)),
+        (3, None),
+        (4, Some(4..10)),
+        (8, Some(6..10)),
+        (11, Some(11..17)),
+        (13, Some(11..17)),
+        (17, Some(17..18)),
+        (18, None),
+    ] {
+        assert_eq!(outer(line), lines, "{line}");
+    }
+    assert!(held(8).contains(&(8..9, false)), "{:?}", held(8));
+    assert!(held(6).contains(&(6..10, false)), "{:?}", held(6));
+    let functions = |line| {
+        let held = held(line).into_iter();
+        let functions = held.filter(|(_, is_function)| *is_function);
+        functions.map(|(lines, _)| lines).collect::<Vec<_>>()
+    };
+    assert_eq!(functions(13), [12..16]);
+    assert!(functions(11).is_empty(), "{:?}", functions(11));
+}

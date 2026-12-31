@@ -627,6 +627,7 @@ fn named(name: &str, line: u32) -> Named {
         body: line..line + 3,
         added: false,
         is_type: false,
+        is_value: false,
     }
 }
 
@@ -1725,6 +1726,64 @@ fn a_caller_that_a_rename_leaves_as_it_was_is_not_called_shown() -> Outcome {
     assert!(
         text.contains("above in the change: 1\n- `last` a.rs:28 uses `asks`, `inner`\n"),
         "{text}"
+    );
+    Ok(())
+}
+
+/// Breaks: print a whole script beside a change for one call or one constant at its top level; or say that all that a caller holds of a
+/// changed function stands here where a part of a script does.
+#[test]
+fn of_a_script_the_statements_stand_beside_a_change() -> Outcome {
+    let mut shop = Shop::of("")?;
+    let script = "import { called } from './a';\n\nconst RATES = {\n  day: 1,\n};\n\nstart(\n  called(RATES),\n);\n\nlast();\n";
+    shop.path.put("till.ts", script)?;
+    shop.head = commit_id(&shop.path.commit_all("a script"));
+    let at = |line| Place {
+        file: "till.ts".to_owned(),
+        line,
+    };
+    let step = Step {
+        name: "till.ts".to_owned(),
+        at: at(8),
+        body: 1..12,
+        unsure: false,
+    };
+    let mut of = reached()?;
+    of.changed.truncate(1);
+    for one in &mut of.changed {
+        one.callers = vec![Caller {
+            step: step.clone(),
+            way: None,
+        }];
+    }
+    of.steps.truncate(1);
+    for one in &mut of.steps {
+        one.types.clear();
+        one.callers = vec![Namer {
+            step: step.clone(),
+            uses: vec!["called".to_owned()],
+        }];
+    }
+    of.named = vec![Named {
+        at: at(3),
+        body: 3..4,
+        added: true,
+        is_value: true,
+        ..named("till.ts::RATES", 3)
+    }];
+    let told = shop.beside("", Some(&Answer::Reaches(of)), room(0))?;
+    let callers = told.callers.concat();
+    let call = "     7  start(\n     8    called(RATES),\n     9  );\n";
+    assert!(callers.contains(call), "{callers}");
+    for left_out in ["import", "last()"] {
+        assert!(!callers.contains(left_out), "{callers}");
+    }
+    let rates = "     3  const RATES = {\n     4    day: 1,\n     5  };\n";
+    assert!(told.called.concat().contains(rates), "{:?}", told.called);
+    assert!(
+        !told.callers_here.contains("Every caller"),
+        "{}",
+        told.callers_here
     );
     Ok(())
 }

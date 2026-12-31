@@ -53,6 +53,7 @@ pub use lints::{
 };
 pub use project::Project;
 pub use script::{
+    Holder,
     Script,
     Unparsed,
 };
