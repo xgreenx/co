@@ -146,6 +146,11 @@ fn watches(main: &Path, rows: &str) -> Result<Vec<Watch>, String> {
     Watch::all(&Build::at(build)).map_err(|e| e.to_string())
 }
 
+/// Where each of `sent` went.
+fn addresses(sent: &[Sent]) -> Vec<&str> {
+    sent.iter().map(|one| &*one.address).collect()
+}
+
 /// The one message among `tells`.
 fn one(tells: &[Tell]) -> &Tell {
     match tells {
@@ -366,15 +371,19 @@ fn a_table_that_names_one_twice_or_an_unknown_key_is_refused() {
     assert!(refused(&SITE.replace("\"show\"", "\"../show\"")).contains("no name"));
 }
 
-/// Breaks: take an address that nobody reads, and the alarm is lost; or refuse a role, whose word a lead hears.
+/// Breaks: take an address that nobody reads, and the alarm is lost; or refuse a role, one of the company's
+/// own among them, and no watch runs.
 #[test]
 fn a_table_whose_alarm_nobody_would_read_is_refused() {
     let bench = Bench::new(SITE);
+    let roles = Build::compiled().path().join("roles.toml");
+    fs::copy(roles, bench.at("build/roles.toml")).expect("the roles");
     let read = |to: &str| {
         let rows = SITE.replace("\"manager\"", &format!("{to:?}"));
         watches(bench.main.path(), &rows)
     };
-    for to in ["manager", "release-operator", RESEARCH] {
+    let own = "on-call/research/T-0001/Site";
+    for to in ["manager", "release-operator", "on-call", RESEARCH, own] {
         assert_eq!(read(to).expect("it is read").len(), 1, "{to}");
     }
     for to in [
@@ -432,6 +441,29 @@ fn a_lead_hears_an_alarm_that_nobody_read() {
     }
 }
 
+/// Break: forget with an alarm that a lead heard it, and the lead goes on with a fault that is another one or over.
+#[test]
+fn a_lead_who_heard_an_alarm_hears_its_change_and_its_end() {
+    let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{RESEARCH:?}")));
+    bench.desk.works(&[], &[]);
+    bench.sent_at(0, "no answer");
+    assert_eq!(addresses(&bench.sent_at(3, "no answer")), [TEAM_LEAD]);
+    let both = [RESEARCH, TEAM_LEAD];
+    assert_eq!(addresses(&bench.sent_at(4, "no disk")), both);
+    assert_eq!(bench.calls(), [RESEARCH]);
+    assert_eq!(addresses(&bench.sent_at(5, "")), both);
+    assert_eq!(addresses(&bench.sent_at(6, "no answer")), [RESEARCH]);
+}
+
+/// Break: send the end to the research alone, where an alarm went to a lead since it was not known who works on what.
+#[test]
+fn an_alarm_before_it_is_known_who_works_goes_to_a_lead_with_its_end() {
+    let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{RESEARCH:?}")));
+    assert_eq!(addresses(&bench.sent_at(0, "no answer")), [TEAM_LEAD]);
+    bench.desk.works(&[], &[]);
+    assert_eq!(addresses(&bench.sent_at(1, "")), [TEAM_LEAD]);
+}
+
 /// Break: tell a research that its watch can't read, by a notice, which calls nobody there.
 #[test]
 fn a_lead_hears_of_a_watch_for_a_research_that_cannot_read() {
@@ -448,6 +480,7 @@ fn a_lead_hears_of_a_watch_for_a_research_that_cannot_read() {
 fn an_alarm_of_a_slow_watch_is_looked_at_again_after_its_patience() {
     let rows = SITE.replace("\"manager\"", &format!("{RESEARCH:?}"));
     let bench = Bench::new(&rows.replace("\"1m\"", "\"1h\""));
+    bench.desk.works(&[], &[]);
     fs::write(bench.at("site"), "no answer").expect("the site");
     let mut duty = bench.duty(System::default());
     let told = duty.pass(&mut WatchesTold::default(), noon());
@@ -455,14 +488,16 @@ fn an_alarm_of_a_slow_watch_is_looked_at_again_after_its_patience() {
     assert_eq!(duty.every(noon()), Duration::from_secs(180));
 }
 
-/// Break: leave an alarm at a research of no open task, where nobody comes and it ends unread.
+/// Breaks: leave an alarm at a research of no open task, where nobody comes and it ends unread; or its end.
 #[test]
 fn a_lead_hears_an_alarm_for_a_research_of_no_open_task() {
     let gone = "developer/research/T-9999/Site";
     let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{gone:?}")));
     bench.desk.works(&[], &[]);
     let alarm = bench.sent_at(0, "no answer");
-    assert_eq!(alarm.len(), 1, "{alarm:#?}");
-    assert_eq!(alarm[0].address, TEAM_LEAD);
+    assert_eq!(addresses(&alarm), [TEAM_LEAD]);
     assert_eq!(bench.calls(), [""; 0]);
+    let over = bench.sent_at(1, "");
+    assert_eq!(addresses(&over), [TEAM_LEAD]);
+    assert!(over[0].text.contains("all is well again"), "{over:#?}");
 }

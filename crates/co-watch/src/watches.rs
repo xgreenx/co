@@ -6,8 +6,10 @@
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashSet,
     },
+    mem,
     num::NonZeroU32,
     panic,
     path::PathBuf,
@@ -27,7 +29,10 @@ use co_core::{
 };
 use co_messages::{
     members::Standing,
-    messages::record::Wake,
+    messages::{
+        mailroom::Mailroom,
+        record::Wake,
+    },
     msg::notices::{
         NoticeError,
         WatcherSends,
@@ -148,9 +153,9 @@ impl Watch {
             if !names.insert(&watch.name) {
                 return Err(WatchesFileError::Twice(watch.name.clone()));
             }
-            let role = watch.research().map(|research| research.role);
-            if !CompanyRoles::known(role.as_ref().map_or(&watch.to, |role| role.as_str()))
-            {
+            let research = watch.research();
+            let role = research.as_ref().map_or(&*watch.to, |on| on.role.as_str());
+            if !CompanyRoles::known(role) && !build.roles()?.has(role) {
                 return Err(WatchesFileError::Unheard {
                     name: watch.name.clone(),
                     to: watch.to.clone(),
@@ -186,6 +191,9 @@ struct Stands {
     /// Its alarm, where that waits at a research.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asked: Option<Asked>,
+    /// The addresses that heard an alarm of it since all was well: each hears what it changes to, and its end.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    heard: BTreeSet<String>,
 }
 
 /// An alarm that waits at a research for a member of its role.
@@ -195,7 +203,7 @@ struct Asked {
     text: String,
     /// When it was told.
     at: Timestamp,
-    /// Whether a lead heard it too, since nobody read it.
+    /// Whether a lead heard that nobody read it.
     lead: bool,
 }
 
@@ -217,6 +225,7 @@ impl Stands {
             since: now,
             differ: None,
             asked: None,
+            heard: BTreeSet::new(),
         }
     }
 
@@ -311,46 +320,65 @@ impl<R> Watches<R> {
         }
     }
 
-    /// The messages of `tell`, by which `watch` stands otherwise than `asked` at `now`: that alarm is taken back, and the one
-    /// for a research waits there until somebody answers it.
+    /// The messages of `tell`, by which `watch` stands otherwise than before at `now`: its alarm of before is taken back, and
+    /// whoever heard one since all was well hears this too.
     fn tells(
         &self,
         watch: &Watch,
         tell: Tell,
-        asked: &mut Option<Asked>,
+        stands: &mut Stands,
         now: Timestamp,
     ) -> Result<Vec<Tell>, NoticeError> {
-        let before = asked.take();
-        if let Some(before) = &before {
+        if let Some(before) = stands.asked.take() {
             self.sends.take_back(&before.text)?;
         }
-        let Some(research) = watch.research() else {
-            return Ok(vec![tell]);
-        };
+        let mut heard = mem::take(&mut stands.heard);
         if tell.notice {
-            // A lead who heard the alarm hears its end.
-            let lead = before.filter(|before| before.lead);
-            let lead = lead.map(|_| Tell::notice(TEAM_LEAD, &tell.text, tell.wake));
-            return Ok([tell].into_iter().chain(lead).collect());
+            // A record of before says nothing of who heard it.
+            if heard.is_empty() {
+                return Ok(vec![tell]);
+            }
+            let over = heard.iter();
+            let over = over.map(|to| Tell::notice(to, &tell.text, tell.wake));
+            return Ok(over.collect());
+        }
+        let research = watch.research();
+        let waits_there = research.as_ref().is_some_and(|on| self.is_read_at(on));
+        let alarm = match (research, waits_there) {
+            (Some(_), true) => {
+                stands.asked = Some(Asked {
+                    text: tell.text.clone(),
+                    at: now,
+                    lead: false,
+                });
+                Tell::owed(&watch.to, &tell.text, tell.wake)
+            }
+            (Some(_), false) => Tell::act(TEAM_LEAD, &tell.text, tell.wake),
+            (None, _) => tell.clone(),
+        };
+        let others = heard.iter().filter(|to| **to != alarm.address);
+        let others = others.map(|to| Tell::notice(to, &tell.text, tell.wake));
+        let mut tells: Vec<Tell> = others.collect();
+        heard.insert(alarm.address.clone());
+        stands.heard = heard;
+        tells.insert(0, alarm);
+        Ok(tells)
+    }
+
+    /// Whether somebody comes to an alarm at `research`: its task is open, and it is known who works on what. A lead hears it
+    /// otherwise.
+    fn is_read_at(&self, research: &Action) -> bool {
+        if !self.sends.room.read(Mailroom::knows_runners) {
+            return false;
         }
         let set = self.sends.settings.now();
-        let is_read = match self.sends.staff.told(&research, &set) {
+        match self.sends.staff.told(research, &set) {
             Ok(told) => told.standing == Standing::Open,
             Err(error) => {
-                tracing::warn!(watch = %watch.name, %error, "co daemon: a lead hears the alarm, since its research does not read");
+                tracing::warn!(%research, %error, "co daemon: a lead hears an alarm, since its research does not read");
                 false
             }
-        };
-        if !is_read {
-            // What waits at a research of a closed task ends unread, and one of no task has nobody to lead it.
-            return Ok(vec![Tell::act(TEAM_LEAD, tell.text, tell.wake)]);
         }
-        *asked = Some(Asked {
-            text: tell.text.clone(),
-            at: now,
-            lead: false,
-        });
-        Ok(vec![Tell::owed(&watch.to, tell.text, tell.wake)])
     }
 
     /// The word to a lead of the alarm `asked` of `watch`, where nobody read it within the patience of that at `now`; else how
@@ -477,7 +505,7 @@ impl<R: CommandRunner + Send + Sync + 'static> Duty for Watches<R> {
             match read {
                 Ok(text) => {
                     if let Some(tell) = stands.after(watch, text, now) {
-                        tells.extend(self.tells(watch, tell, &mut stands.asked, now)?);
+                        tells.extend(self.tells(watch, tell, stands, now)?);
                     }
                 }
                 Err(error) => {
@@ -486,9 +514,14 @@ impl<R: CommandRunner + Send + Sync + 'static> Duty for Watches<R> {
             }
         }
         for watch in &self.watches {
-            let stands = told.0.get_mut(&watch.name);
-            if let Some(asked) = stands.and_then(|stands| stands.asked.as_mut()) {
+            let Some(stands) = told.0.get_mut(&watch.name) else {
+                continue;
+            };
+            if let Some(asked) = &mut stands.asked {
                 let (tell, left) = self.unread(watch, asked, now);
+                stands
+                    .heard
+                    .extend(tell.iter().map(|tell| tell.address.clone()));
                 tells.extend(tell);
                 next = left.map_or(next, |left| next.min(left));
             }
