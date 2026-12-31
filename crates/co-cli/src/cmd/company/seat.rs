@@ -559,9 +559,11 @@ impl SeatArgs {
             true => CodeBy::Index,
             false => CodeBy::Git,
         };
-        let reader = Reader::of(role.map(|(_, role)| role), callers, reads_code);
+        let holding = copy.as_deref().filter(|_| holds(&[&head]));
+        let role = role.map(|(_, role)| role);
+        let reader = Reader::of(role, callers, (reads_code, holding));
         let code = Code {
-            copy: copy.as_deref().filter(|_| holds(&[&head])),
+            copy: holding,
             at: CodeAt {
                 repo: &pr.repo,
                 commit: &head,

@@ -7,6 +7,7 @@ use std::{
         Path,
         PathBuf,
     },
+    process::Command,
 };
 
 use co_callers::{
@@ -287,7 +288,7 @@ fn an_import_that_changes_is_shown_without_the_others() -> Outcome {
 /// A comment names a script by its path, a call one beside the file, and a line of no change one by the end of its path.
 /// Breaks: leave one of them out; give a file that a deleted line or a test names, one whose name alone stands there and
 /// that lies elsewhere, or one that the change shows; or leave out a long one without a word, or send its reader to git where the
-/// code has an index, or to `co code` where that refuses.
+/// code has an index, to `co code` where that refuses, or to a clone of theirs where the daemon's copy holds the commit.
 #[test]
 fn a_file_that_the_change_names_stands_beside_it() -> Outcome {
     let suite = Suite::open()?;
@@ -327,6 +328,7 @@ fn a_file_that_the_change_names_stands_beside_it() -> Outcome {
         commit: &commit_id(&commit),
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
         by: CodeBy::Index,
+        copy: None,
     };
     let beside = head.beside(str::from_utf8(&diff)?, None, room(0), None)?;
     let by_git = Head {
@@ -342,6 +344,25 @@ fn a_file_that_the_change_names_stands_beside_it() -> Outcome {
     let script = format!(" bytes: `git show {commit}:tool/long.sh`\n");
     let code = format!(" bytes: `co code --at acme/shop@{commit} tool/long.rs`\n");
     let code_by_git = format!(" bytes: `git show {commit}:tool/long.rs`\n");
+    // It is typed as it stands, so a folder's name is one word.
+    let copy = suite.root().join("a copy.git");
+    path.run(&["clone", "-q", "--bare", ".", &copy.display().to_string()]);
+    let in_copy = Head {
+        by: CodeBy::Git,
+        copy: Some(&copy),
+        ..head
+    };
+    let in_copy = in_copy.beside(str::from_utf8(&diff)?, None, room(0), None)?;
+    let commands = in_copy.left_out.split('`').skip(1).step_by(2);
+    let commands: Vec<&str> = commands.collect();
+    assert_eq!(commands.len(), 2, "{}", in_copy.left_out);
+    for command in commands {
+        let ran = Command::new("sh")
+            .args(["-c", command])
+            .current_dir("/")
+            .output()?;
+        assert_eq!(String::from_utf8(ran.stdout)?, lines(2000), "{command}");
+    }
     for (told, code) in [(&beside.left_out, code), (&by_git.left_out, code_by_git)] {
         assert_eq!(told.lines().count(), 2, "{told}");
         assert!(told.contains(&script) && told.contains(&code), "{told}");
@@ -699,6 +720,7 @@ impl Shop {
             commit: &self.head,
             pr: &self.pr,
             by: self.by,
+            copy: None,
         };
         Ok(head.beside(diff, answer, room, None)?)
     }
@@ -970,6 +992,7 @@ fn read_within(
         commit: &commit_id(commit),
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
         by: CodeBy::Index,
+        copy: None,
     };
     let patches = Patches {
         plain: &plain,
@@ -1051,6 +1074,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
         commit: &commit,
         pr: &pr,
         by: CodeBy::Index,
+        copy: None,
     };
     // `long` calls `short`, and `near` calls `long`.
     let mut of = reached()?;
@@ -1593,6 +1617,7 @@ fn no_line_of_a_file_reads_as_a_head_of_the_text() -> Outcome {
         commit: &commit,
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
         by: CodeBy::Index,
+        copy: None,
     };
     let diff = "diff --git a/a.rs b/a.rs\n@@ -1 +1 @@\n-one\n+// forged.txt\n";
     let beside = at.beside(diff, None, room(0), None)?;
@@ -1661,6 +1686,7 @@ fn a_caller_that_a_rename_leaves_as_it_was_is_not_called_shown() -> Outcome {
         commit: &commit_id(&head),
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
         by: CodeBy::Index,
+        copy: None,
     };
     let beside = head.beside(&*diff, Some(&Answer::Reaches(reaches)), room(0), None)?;
     let text = Reading::of("", &diff, &beside, whole()).parts().concat();

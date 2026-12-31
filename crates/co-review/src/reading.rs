@@ -788,7 +788,7 @@ impl Room {
 pub enum CodeBy {
     /// `co code`, in any folder: the repository has an index.
     Index,
-    /// Git, in a clone that holds the commit: without an index `co code` refuses.
+    /// Git, in the daemon's copy or a clone that holds the commit: without an index `co code` refuses.
     Git,
 }
 
@@ -803,6 +803,8 @@ pub struct Head<'a> {
     pub pr: &'a PullRequestRef,
     /// What prints its code.
     pub by: CodeBy,
+    /// The daemon's copy that holds it, which git reads from any folder; none where that lacks it.
+    pub copy: Option<&'a Path>,
 }
 
 impl Head<'_> {
@@ -1225,6 +1227,13 @@ impl Head<'_> {
         .command()
     }
 
+    /// Git where it finds the commit: in the daemon's copy, else in the clone where it is typed.
+    fn git(&self) -> String {
+        let copy = self.copy.map(|copy| copy.display().to_string());
+        let copy = copy.as_deref().and_then(|copy| shlex::try_quote(copy).ok());
+        copy.map_or_else(|| "git".to_owned(), |copy| format!("git -C {copy}"))
+    }
+
     /// The command that prints the file at `path`: of code that has an index its `lines`, or its outline where none are given.
     /// The change named the file, so the shell gets it as one word; none where it can't be one.
     fn prints(&self, path: &str, lines: Option<&str>) -> Option<String> {
@@ -1233,7 +1242,10 @@ impl Head<'_> {
                 let lines = lines.map(|lines| format!(":{lines}"));
                 (self.code(), format!("{path}{}", lines.unwrap_or_default()))
             }
-            CodeBy::Git => ("git show".to_owned(), format!("{}:{path}", self.commit)),
+            CodeBy::Git => (
+                format!("{} show", self.git()),
+                format!("{}:{path}", self.commit),
+            ),
         };
         let place = shlex::try_quote(&place).ok()?;
         Some(format!("{command} {place}"))
@@ -1243,15 +1255,15 @@ impl Head<'_> {
     fn prints_any(&self) -> String {
         match self.by {
             CodeBy::Index => format!("{} <file>:<line>", self.code()),
-            CodeBy::Git => format!("git show '{}:<file>'", self.commit),
+            CodeBy::Git => format!("{} show '{}:<file>'", self.git(), self.commit),
         }
     }
 
     /// Where such a command is typed.
     fn typed_in(&self) -> &'static str {
-        match self.by {
-            CodeBy::Index => "typed in any folder",
-            CodeBy::Git => "typed in a clone that holds the commit",
+        match (self.by, self.copy) {
+            (CodeBy::Index, _) | (CodeBy::Git, Some(_)) => "typed in any folder",
+            (CodeBy::Git, None) => "typed in a clone that holds the commit",
         }
     }
 

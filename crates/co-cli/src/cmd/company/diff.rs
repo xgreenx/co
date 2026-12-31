@@ -110,26 +110,29 @@ pub struct DiffArgs {
 
 /// Who reads a change.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Reader {
+pub(crate) struct Reader<'c> {
     /// Whether they read it as a team lead, who gets the change alone.
     pub(crate) leads: bool,
     /// Up to which step callers stand whole, where they asked for a level.
     pub(crate) callers: Option<WholeSteps>,
     /// What prints the code to them that the review leaves out.
     pub(crate) by: CodeBy,
+    /// The daemon's copy that holds the commit under review; none where that lacks it.
+    pub(crate) copy: Option<&'c Path>,
 }
 
-impl Reader {
+impl<'c> Reader<'c> {
     /// One of the review that counts for `role`.
     pub(crate) fn of(
         role: Option<&RoleKey>,
         callers: Option<WholeSteps>,
-        by: CodeBy,
-    ) -> Reader {
+        (by, copy): (CodeBy, Option<&'c Path>),
+    ) -> Reader<'c> {
         Reader {
             leads: role.is_some_and(|role| *role == TEAM_LEAD),
             callers,
             by,
+            copy,
         }
     }
 
@@ -231,7 +234,7 @@ impl Asked {
         self,
         said: &str,
         followed: Option<InClone>,
-        (printed, room, by): (Printed, Room, CodeBy),
+        (printed, room, reader): (Printed, Room, Reader<'_>),
         look: Option<&Look>,
     ) -> Result<ToRead, Refusal> {
         let Asked { pull, clone, told } = self;
@@ -261,7 +264,8 @@ impl Asked {
             clone,
             commit: head,
             pr,
-            by,
+            by: reader.by,
+            copy: reader.copy,
         };
         let about = told.about();
         let room = Room {
@@ -330,7 +334,7 @@ impl DiffArgs {
         pull: PullRequest,
         (said, wanted): (&str, Scope),
         behind: (Printed, usize),
-        (reader, look): (Reader, Option<&Look>),
+        (reader, look): (Reader<'_>, Option<&Look>),
     ) -> Result<ToRead, Refusal> {
         let asked = DiffArgs {
             change: ChangeName::PullRequest(pull.reference.clone()),
@@ -347,7 +351,7 @@ impl DiffArgs {
         place: &crate::Company<'_>,
         pull: PullRequest,
         (said, look): (&str, Option<&Look>),
-        ((printed, taken), reader): ((Printed, usize), Reader),
+        ((printed, taken), reader): ((Printed, usize), Reader<'_>),
     ) -> Result<ToRead, Refusal> {
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
@@ -373,7 +377,7 @@ impl DiffArgs {
             (&cwd, &state, linted, &runs),
             true,
         )?;
-        asked.reading(said, followed, (printed, room, reader.by), look)
+        asked.reading(said, followed, (printed, room, reader), look)
     }
 
     /// What was named; a number whose change has a pull request stands for that one.
