@@ -91,6 +91,8 @@ impl Way {
             board: self.case.board.clone(),
             store: Arc::clone(self.case.folder.shared()),
             identify: Arc::new(Own(member)),
+            exchanges: (self.duty.home.clone(), self.duty.id.clone()),
+            build: self.duty.build.clone(),
         }
     }
 
@@ -238,6 +240,42 @@ fn a_question_reaches_a_member_whose_chat_a_command_keeps() -> Outcome {
     assert_eq!(to, [THIRD], "the peer still owes an answer");
     assert_eq!(way.takes_on(THIRD, &wire)?, None);
     assert_eq!(way.unread_by(THIRD)?, ["Which wire?"]);
+    assert_eq!(way.unread_by(PEER)?, ["Which fee?"]);
+    Ok(())
+}
+
+/// The peer's chat is on its way to the question: its process has ended, and the staff log does not say so yet. Break: name the
+/// question to another member meanwhile, or let that one take it on, and two answer it.
+#[test]
+fn a_question_that_a_chat_is_on_its_way_to_is_nobody_else_s() -> Outcome {
+    let mut way = Way::open(false)?;
+    way.has_rows()?;
+    way.case.hires(THIRD, "dry-third")?;
+    way.begins(THIRD, "the third's own")?;
+    let fees: Action = format!("developer/research/{}/Fees", way.case.task).parse()?;
+    assert_eq!(way.unread_by(PEER)?, [""; 0], "who works on what is known");
+    way.asks(&fees, "Which fee?")?;
+    assert_eq!(
+        way.questions(THIRD).unanswered(THIRD)?,
+        slice::from_ref(&fees)
+    );
+
+    way.duty.chats.stop().left = Some(usize::MAX);
+    way.duty
+        .pass(&mut way.told.clone(), at("09:10")?.into())
+        .ok();
+    assert!(way.duty.chats.stop().stopped, "no process ended");
+    way.duty.chats.stop().left = None;
+    assert_eq!(way.case.roster()?.begun_for(PEER), None);
+    assert_eq!(way.questions(THIRD).unanswered(THIRD)?, []);
+    assert!(
+        way.takes_on(THIRD, &fees)?.is_some(),
+        "the peer's chat comes"
+    );
+
+    let tells = way.goes("09:11", None)?;
+    let to: Vec<&str> = tells.iter().map(|tell| &*tell.address).collect();
+    assert_eq!(to, [PEER]);
     assert_eq!(way.unread_by(PEER)?, ["Which fee?"]);
     Ok(())
 }

@@ -3,16 +3,22 @@
 use std::sync::Arc;
 
 use co_core::{
+    Build,
     CompanyRoles,
+    Home,
     Refusal,
     daemon::{
         Caller,
         Handler,
         Reply,
         Route,
+        StoreId,
     },
 };
-use co_messages::answer::Identify;
+use co_messages::{
+    answer::Identify,
+    messages::mailroom::AskedResearch,
+};
 use co_store::{
     action::Action,
     exchanges::Exchanges,
@@ -24,6 +30,7 @@ use co_store::{
 };
 use co_watch::{
     calls::CallBoard,
+    conversations::Conversations,
     next::WaitingQuestions,
 };
 use serde_json::value::RawValue;
@@ -49,9 +56,24 @@ pub struct Questions {
     pub store: Arc<Store>,
     /// Which member asks.
     pub identify: Arc<dyn Identify>,
+    /// The home and the name of the store, below which the chats' exchanges stand.
+    pub exchanges: (Home, StoreId),
+    /// The settings that say where.
+    pub build: Build,
 }
 
 impl Questions {
+    /// The researches where a question waits that nobody works on and no chat is on its way to, the one that waits longest first.
+    fn waiting(&self) -> Result<Vec<AskedResearch>, Refusal> {
+        let mut waiting = self.looks.unrun_research();
+        let (home, id) = &self.exchanges;
+        let conversations =
+            Conversations::of(home, id, &self.build).map_err(Refusal::of)?;
+        let going = conversations.going()?;
+        waiting.retain(|one| !going.contains(&one.action));
+        Ok(waiting)
+    }
+
     /// Whether `member` can answer a question of its role now: it has no other work, and its chat changes its conversation.
     fn is_free(&self, member: &Member, roster: &Roster) -> Result<bool, Refusal> {
         let session = &member.session;
@@ -88,7 +110,7 @@ impl Questions {
         if roster.answers(session).any(|one| one == research) {
             return Ok(());
         }
-        let waiting = self.looks.unrun_research();
+        let waiting = self.waiting()?;
         if !waiting.iter().any(|one| one.action == *research) {
             return Err(Refusal::new(format!(
                 "no question waits at {research}, or somebody works on it"
@@ -108,7 +130,7 @@ impl Questions {
 
 impl WaitingQuestions for Questions {
     fn unanswered(&self, session: &str) -> Result<Vec<Action>, Refusal> {
-        let mut waiting = self.looks.unrun_research();
+        let mut waiting = self.waiting()?;
         let roster = self.store.reading().roster()?;
         let Some(member) = roster.by_session(session) else {
             return Ok(Vec::new());

@@ -589,6 +589,12 @@ impl Conversations {
         })
     }
 
+    /// The actions that chats are on their way to; one that arrived a moment ago may stand here still.
+    pub fn going(&self) -> Result<BTreeSet<Action>, Refusal> {
+        let moves: BTreeMap<String, Move> = self.under_way(MOVES)?;
+        Ok(moves.into_values().map(|one| one.action).collect())
+    }
+
     /// Whether the exchange of the chat of `session` began, and the staff log of `roster` does not have it yet or no conversation
     /// lies in the chat: the log has the next one before that is laid. Where the chat itself asks, it does not end: the process
     /// that it ends came up again with the conversation that it was to leave.

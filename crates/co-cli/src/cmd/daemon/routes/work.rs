@@ -116,6 +116,8 @@ impl Common<'_> {
             board: self.board.clone(),
             store: Arc::clone(&self.daemon.store),
             identify: self.identify.clone(),
+            exchanges: (self.daemon.home.clone(), self.daemon.id.clone()),
+            build: self.daemon.build.clone(),
         }
     }
 
