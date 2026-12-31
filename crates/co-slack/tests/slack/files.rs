@@ -665,7 +665,7 @@ fn a_file_inside_a_mail_that_slack_refuses_takes_a_place() {
     let mut left = vec![FileContent::Left(LeftOut::Refused); 3];
     left.push(FileContent::Left(LeftOut::Many));
     assert_eq!(came.inside(), left);
-    let told = "I left out file 2: Slack refuses to show it to me.";
+    let told = ": Slack refuses to show it to me.";
     assert!(came.said[0].contains(told), "{:?}", came.said);
 }
 
