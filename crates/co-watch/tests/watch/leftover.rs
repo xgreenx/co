@@ -1,9 +1,12 @@
 //! The duty that has a merged request's open findings written down as a row: which requests it hands over, and a write
 //! that fails.
 
-use std::sync::{
-    Arc,
-    Mutex,
+use std::{
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_core::{
@@ -182,7 +185,7 @@ fn who_has_a_row_hears_of_the_findings_that_came_to_it() {
     assert_eq!(ids.len(), 2);
     for (id, url) in ids.into_iter().zip([SMALL, LARGE]) {
         let sent = desk.room.logged(id);
-        assert_eq!(sent.to, [work.clone()]);
+        assert_eq!(sent.to, slice::from_ref(&work));
         for part in [url, "your row Left9", "`co take T-0001 Left9`"] {
             assert!(sent.text.contains(part), "{part}: {}", sent.text);
         }
