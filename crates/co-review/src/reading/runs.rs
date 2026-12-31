@@ -496,8 +496,15 @@ impl<'t> Scan<'t> {
             return sign.len_utf8();
         }
         let rest = self.rest();
-        if self.open.from.is_none() && sign == '\\' {
-            // A command of `psql` ends with its line.
+        if sign == '\\' {
+            // A command of `psql` ends with its line, and some send the statement before them, as a `;` does.
+            let command = rest.split(char::is_whitespace).next().unwrap_or_default();
+            let sends = command.starts_with("\\g")
+                || ["\\;", "\\crosstabview", "\\watch"].contains(&command);
+            if let Some(from) = self.open.from.filter(|_| sends) {
+                self.mark(from, self.at + 1, Kind::Text);
+                self.open = Open::default();
+            }
             return rest.find('\n').unwrap_or(rest.len());
         }
         let from = *self.open.from.get_or_insert(self.at);

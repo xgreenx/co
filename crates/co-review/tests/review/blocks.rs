@@ -172,6 +172,13 @@ fn a_statement_of_sql_is_whole_across_its_blank_lines() {
         is_whole("one.sql", before, text, behind);
     }
     is_whole("one.sql", "\\set it's\n\n", "SELECT 1\n\nFROM two\n", "");
+    // Commands of `psql` that send a statement end it.
+    is_whole(
+        "one.sql",
+        "SELECT 'a' AS b \\gset\n\n",
+        "SELECT format('%I', a)\n\nFROM two\n\\gexec\n",
+        "\n\\if :one\nSELECT 1;\n",
+    );
     // A column may have the name of a word that opens a body.
     is_whole("one.sql", "", "CREATE TABLE four (begin int);\n", behind);
 }
