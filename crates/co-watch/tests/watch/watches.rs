@@ -2,11 +2,15 @@
 
 use std::{
     fs,
-    path::Path,
-    time::{
-        Duration,
-        Instant,
+    path::{
+        Path,
+        PathBuf,
     },
+    sync::{
+        Condvar,
+        Mutex,
+    },
+    time::Duration,
 };
 
 use co_core::{
@@ -66,7 +70,7 @@ impl Bench {
         }
     }
 
-    fn at(&self, name: &str) -> std::path::PathBuf {
+    fn at(&self, name: &str) -> PathBuf {
         self.main.path().join(name)
     }
 
@@ -203,12 +207,24 @@ fn a_watch_that_fails_keeps_its_pace() {
     assert_eq!([0, 1, 59, 60].map(&mut tried_at), [2, 1, 1, 2]);
 }
 
-/// A runner under which each program takes a while.
-struct Slow;
+/// A runner under which no program goes on before as many have begun.
+struct Together {
+    all: usize,
+    begun: Mutex<usize>,
+    more: Condvar,
+}
 
-impl CommandRunner for Slow {
+impl CommandRunner for Together {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
-        std::thread::sleep(Duration::from_millis(400));
+        let mut begun = self.begun.lock().expect("the count");
+        *begun += 1;
+        self.more.notify_all();
+        let (begun, waited) = self
+            .more
+            .wait_timeout_while(begun, Duration::from_secs(10), |begun| *begun < self.all)
+            .expect("the count");
+        drop(begun);
+        assert!(!waited.timed_out(), "the others wait for this one's end");
         System::default().run(command)
     }
 }
@@ -216,21 +232,20 @@ impl CommandRunner for Slow {
 /// Break: run them in turn, and one that hangs holds up each other one by its whole deadline.
 #[test]
 fn the_watches_of_a_pass_read_side_by_side() {
-    let rows: String = ["a", "b", "c", "d", "e"]
+    let names = ["a", "b", "c", "d", "e"];
+    let rows: String = names
         .map(|name| SITE.replace("name = \"site\"", &format!("name = \"{name}\"")))
         .concat();
     let bench = Bench::new(&rows);
     fs::write(bench.at("site"), "").expect("the site");
-    let mut duty = bench.duty(Slow);
-    let began = Instant::now();
+    let mut duty = bench.duty(Together {
+        all: names.len(),
+        begun: Mutex::default(),
+        more: Condvar::new(),
+    });
     duty.pass(&mut WatchesTold::default(), noon())
         .expect("a pass");
-    assert_eq!(duty.tried().len(), 5);
-    assert!(
-        began.elapsed() < Duration::from_millis(1_600),
-        "{:?}",
-        began.elapsed()
-    );
+    assert_eq!(duty.tried().len(), names.len());
 }
 
 /// Breaks: let two rows share a name, and one's end is the other's; pass over a key that is misspelt.
