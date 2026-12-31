@@ -2,13 +2,19 @@
 
 use co_core::{
     Left,
+    PushRef,
     Stored,
+    Summed,
 };
+use co_fixtures::tasks::linked;
 
 use super::*;
 
 /// Who writes to the piece.
 const LEAD: &str = "local_manager";
+/// Where the work of its second member stands.
+const STANDS: &str =
+    "branch `page` at 1a2b3c4, with 1 changed and not committed, in /work/peer/page";
 /// The rows that its first two members go on with.
 const NEXT: [&str; 2] = ["Wire", "Roof"];
 
@@ -27,6 +33,27 @@ fn back(name: &str) -> Left {
         because: None,
         back: Some("another one goes on".to_owned()),
         handed_on: Stored::default(),
+    }
+}
+
+/// `co` lets the row of the member `name` go, whose request was sent back while they are on the next piece.
+fn sent_back(name: &str) -> Left {
+    Left {
+        back: None,
+        because: Some(
+            "is on the next piece while its reviewers ask for changes".to_owned(),
+        ),
+        left: "answer the changes".to_owned(),
+        done: STANDS.to_owned(),
+        branch: Some(PushRef {
+            repo: pull(URL).repo,
+            branch: "page".to_owned(),
+        }),
+        handed_on: [(pull(URL).into(), name.to_owned())]
+            .into_iter()
+            .collect::<BTreeMap<_, _>>()
+            .into(),
+        ..back(name)
     }
 }
 
@@ -75,8 +102,9 @@ impl Way {
 }
 
 /// A piece goes through three members. Messages and a decision come while it lies stored; its second member reads them, leaves the
-/// ask among them unanswered, and more comes before the third takes it. Breaks: keep any of it from the third, bring it a
-/// message that the conversation has read, or name what waits twice.
+/// ask among them unanswered, sums the work up and hands it in; its request is sent back, and more comes before the third takes
+/// it. Breaks: keep any of it from the third, where the second one's work stands and what the review found among it, also
+/// beside a summary; bring it a message that the conversation has read; or name what waits twice.
 #[test]
 fn a_piece_handed_on_twice_brings_all_that_came_for_it_once() -> Outcome {
     let mut way = Way::open(false)?;
@@ -105,7 +133,21 @@ fn a_piece_handed_on_twice_brings_all_that_came_for_it_once() -> Outcome {
     assert_eq!(way.unread_by(PEER)?, came);
     let [heard, ..] = way.hears_as(PEER)?;
     way.turn(PEER, "09:22", &heard)?;
-    way.writes_as(PEER, "09:30", back(peer))?;
+    way.writes_as(PEER, "09:23", linked(URL))?;
+    let its_row = PrRow {
+        url: pull(URL).into(),
+        row: ROW.to_owned(),
+        beside: Vec::new(),
+    };
+    way.writes_as(PEER, "09:24", its_row)?;
+    let changes = verdict_of("team-lead", Decision::Changes);
+    way.writes_as("local_team-lead", "09:25", changes)?;
+    way.writes_as("co-watch", "09:30", sent_back(peer))?;
+    let summed = Summed {
+        row: ROW.to_owned(),
+        text: "The page is half done.".to_owned(),
+    };
+    way.writes_as(PEER, "09:30", summed)?;
     way.holds([None, Some(dev), Some(peer)])?;
     way.takes((PEER, peer), NEXT[1], "09:31")?;
     way.goes("09:32", None)?;
@@ -122,6 +164,10 @@ fn a_piece_handed_on_twice_brings_all_that_came_for_it_once() -> Outcome {
         "Is the page wide?",
         "the page is blue",
         "the page has a frame",
+        STANDS,
+        "Branch: page of ",
+        "asks for changes in words",
+        "The page is half done.",
     ] {
         assert_eq!(laid.matches(waits).count(), 1, "{waits}: {laid}");
     }

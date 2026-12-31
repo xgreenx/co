@@ -686,7 +686,8 @@ impl BeforeCode<'_> {
             }
             (None, None) => writeln!(f, "{name} let it go:")?,
         }
-        if !sums_left {
+        // The summary is its member's; what `co` found of the work stands beside it.
+        if !sums_left || because.is_some() {
             for (what, said) in left.parts() {
                 writeln!(f, "  {what}: {said}")?;
             }

@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use co_core::Refusal;
+use co_core::{
+    Refusal,
+    System,
+};
 use co_watch::rounds::{
     Looked,
     RoundTells,
@@ -25,6 +28,9 @@ impl Starting<'_> {
             carry: Arc::clone(&daemon.carry),
             settings: daemon.settings.clone(),
             turns: self.common.tells_carried(),
+            work: daemon.home.work(),
+            home: daemon.home.clone(),
+            runner: Arc::new(System::default()),
             looked: Looked::default(),
         };
         self.start(rounds)

@@ -1,8 +1,12 @@
 //! The rounds of review: when the author of a change hears of the `changes` asked there, and of which.
 
-use std::sync::{
-    Arc,
-    Mutex,
+use std::{
+    fs,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_core::{
@@ -10,9 +14,11 @@ use co_core::{
     ChangeName,
     Decision,
     Group,
+    Home,
     PrRow,
     PrSettled,
     PrState,
+    PushRef,
     Refusal,
     Sha,
     StaffLimits,
@@ -22,10 +28,15 @@ use co_core::{
     VerdictAct,
 };
 use co_fixtures::{
+    AnySystem,
     github::FakeGitHub,
     movers::none_carried,
     settings::settings,
     staff,
+    store::{
+        Clones,
+        git,
+    },
     tasks::{
         HEAD,
         URL,
@@ -48,6 +59,7 @@ use co_store::{
     roster::Change,
     task::{
         HandedOver,
+        Handover,
         Task,
     },
 };
@@ -91,8 +103,8 @@ const ARCHITECT: (&str, &str) = ("architect", "architect");
 #[derive(Default)]
 pub(crate) struct Hands {
     handed: Option<HandedOver>,
-    /// What is still to do, as each ask said it.
-    left: Arc<Mutex<Vec<String>>>,
+    /// What whoever goes on begins with, as each ask said it.
+    begins: Arc<Mutex<Vec<Handover>>>,
 }
 
 impl HandsOver for Hands {
@@ -100,9 +112,9 @@ impl HandsOver for Hands {
         &self,
         _: &TaskId,
         _: &ChangeName,
-        left: &str,
+        begins: &Handover,
     ) -> Result<HandedOver, Refusal> {
-        self.left.lock().expect("the asks").push(left.to_owned());
+        self.begins.lock().expect("the asks").push(begins.clone());
         Ok(self.handed.unwrap_or(HandedOver::Stays))
     }
 }
@@ -132,6 +144,9 @@ impl Reviews {
             carry: desk.carry(&Arc::new(github)),
             settings: settings(StaffLimits::default()),
             turns: none_carried(),
+            work: desk.tasks.root().with_file_name("work"),
+            home: Home::at("/nowhere"),
+            runner: Arc::new(AnySystem),
             looked: Looked::default(),
         }
     }
@@ -242,21 +257,97 @@ fn an_author_on_the_next_piece_hears_that_somebody_else_goes_on() {
             false => reviews.changes(LEAD),
         }
         let told = reviews.told(SOON);
-        let left = reviews.duty.hands.left.lock().expect("the asks").clone();
-        (told, left)
+        let begins = reviews.duty.hands.begins.lock().expect("the asks").clone();
+        (told, begins)
     };
-    let (told, left) = sent_back(HandedOver::Now, false);
+    let (told, begins) = sent_back(HandedOver::Now, false);
     let [(to, text)] = &told[..] else {
         panic!("{told:?}")
     };
     assert_eq!(to, AUTHOR);
     assert!(text.contains("whoever is free goes on with it"), "{text}");
-    assert_eq!(left.len(), 1);
-    assert!(left[0].contains("answer the changes"), "{left:?}");
+    let [begins] = &begins[..] else {
+        panic!("{begins:?}")
+    };
+    assert!(begins.left.contains("answer the changes"), "{begins:?}");
+    assert_eq!(
+        (begins.done.as_str(), &begins.branch),
+        ("", &None),
+        "no clone holds it"
+    );
 
-    let (told, left) = sent_back(HandedOver::Now, true);
+    let (told, begins) = sent_back(HandedOver::Now, true);
     assert!(told[0].1.contains("before the round ended"), "{told:?}");
-    assert_eq!(left, [""; 0]);
+    assert_eq!(begins, []);
+}
+
+/// The author has two clones, and a peer one, that hold the commit which was sent back. Breaks: name none of them; the one whose
+/// work went on, or the peer's; take a clone of another repository; or leave out what nobody committed there. Once the work
+/// went on in the only one left, that one is named.
+#[test]
+fn whoever_goes_on_reads_where_the_author_s_work_stands() {
+    let clones = Clones::open();
+    let own = clones.dir().join("work/dry-developer");
+    for folder in [&own, &clones.dir().join("work/dry-peer")] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let repo = pull(URL).repo;
+    let clone = |name: &str, repo: &str| {
+        let clone = clones.clone(&format!("work/{name}"));
+        git(&clone, &["checkout", "-q", "-b", "page"]);
+        git(&clone, &["push", "-q", "origin", "page"]);
+        let url = format!("https://github.com/{repo}.git");
+        git(&clone, &["remote", "set-url", "origin", &url]);
+        clone
+    };
+    let page = clone("dry-developer/page", repo.as_str());
+    let next = clone("dry-developer/next", repo.as_str());
+    clone("dry-developer/other", "acme/other");
+    clone("dry-peer/page", repo.as_str());
+    fs::write(page.join("draft.md"), "not yet").unwrap();
+    git(&next, &["commit", "-q", "--allow-empty", "-m", "more"]);
+    let head: Sha = git(&page, &["rev-parse", "HEAD"]).trim().parse().unwrap();
+    let short = |clone: &Path| {
+        git(clone, &["rev-parse", "--short", "HEAD"])
+            .trim()
+            .to_owned()
+    };
+
+    let begins = || {
+        let mut reviews = Reviews::new();
+        reviews.duty.hands.handed = Some(HandedOver::Now);
+        reviews.duty.work = clones.dir().join("work");
+        reviews.duty.home = Home::at(clones.dir());
+        for (who, decision) in [
+            (DEVELOPER, Decision::Approve),
+            (ARCHITECT, Decision::Approve),
+            (AUDITOR, Decision::Approve),
+            (LEAD, Decision::Approve),
+            (PEER, Decision::Changes),
+        ] {
+            reviews.says_at(head.clone(), who, decision);
+        }
+        assert_eq!(reviews.told(SOON).len(), 1);
+        let begins = reviews.duty.hands.begins.lock().expect("the asks").clone();
+        (begins[0].done.clone(), begins[0].branch.clone())
+    };
+    let place = |clone: &Path, more: &str| {
+        format!(
+            "branch `page` at {}{more}, in {}",
+            short(clone),
+            clone.display()
+        )
+    };
+    let pushed = PushRef {
+        repo: repo.clone(),
+        branch: "page".to_owned(),
+    };
+    let changed = ", with 1 changed and not committed";
+    assert_eq!(begins(), (place(&page, changed), Some(pushed)));
+
+    fs::remove_dir_all(&page).unwrap();
+    let unpushed = ", which origin does not have";
+    assert_eq!(begins(), (place(&next, unpushed), None));
 }
 
 /// Breaks: say nothing where a daemon ended between the let-go and its message; or say it again at each later `changes`.

@@ -7,7 +7,10 @@ use co_core::{
     Refusal,
     TaskId,
 };
-use co_store::task::HandedOver;
+use co_store::task::{
+    HandedOver,
+    Handover,
+};
 use co_watch::{
     rounds::HandsOver,
     rowfree::TakesBack,
@@ -33,9 +36,9 @@ impl HandsOver for LiveLooks {
         &self,
         task: &TaskId,
         change: &ChangeName,
-        left: &str,
+        begins: &Handover,
     ) -> Result<HandedOver, Refusal> {
         let set = self.settings();
-        Ok(self.company(&set).hand_over(task, change, left)?)
+        Ok(self.company(&set).hand_over(task, change, begins)?)
     }
 }

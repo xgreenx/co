@@ -6,7 +6,7 @@
 //! says what `co` knows of the work, the member and the task's lead hear it, and the duty over the rows that wait no more
 //! offers it.
 
-mod clones;
+pub(crate) mod clones;
 mod still;
 
 use std::{

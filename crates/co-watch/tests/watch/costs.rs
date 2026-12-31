@@ -612,6 +612,9 @@ impl Company {
             carry: self.desk.carry(&self.github),
             settings: settings(StaffLimits::default()),
             turns: none_carried(),
+            work: self.desk.tasks.root().with_file_name("work"),
+            home: Home::at("/nowhere"),
+            runner: Arc::new(AnySystem),
             looked: rounds::Looked::default(),
         }
     }
