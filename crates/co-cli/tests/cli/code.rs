@@ -70,6 +70,7 @@ use crate::{
 };
 
 mod followed;
+mod looks;
 mod sandbox;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -1405,7 +1406,8 @@ fn a_text_brings_the_whole_functions_that_hold_it() -> Outcome {
     ] {
         assert_eq!(kept.stdout.matches(told).count(), 1, "{told}: {kept}");
     }
-    assert!(!kept.stdout.contains("     1  a = 1"), "{kept}");
+    let block = "     1  a = 1\n     2  let kept = 2\n";
+    assert!(kept.stdout.contains(block), "{kept}");
     let (places, code) = (kept.stdout.find("set.toml:2:"), kept.stdout.find(STOP));
     assert!(places < code, "{kept}");
     let block = world.code(&["impl Rings for"])?.stdout;
@@ -1630,12 +1632,14 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     let again =
         format!("`co code --at this.computer/station@{head} src/two.rs:2-3` prints them");
     assert!(both.stdout.contains(&again), "{again}: {both}");
-    for (commit, code, why) in [
-        (&*"0".repeat(40), 1, "it was not fetched"),
-        (&head[..7], 2, "name the commit by its full id"),
+    let short = ran(elsewhere, &head[..9], &["stop"])?;
+    assert!(short.stdout.contains(STOP), "{short}");
+    for (commit, why) in [
+        (&*"0".repeat(40), "it was not fetched"),
+        (&"0".repeat(9), "by its full id it is fetched"),
     ] {
         let refused = ran(elsewhere, commit, &["stop"])?;
-        assert_eq!(refused.code, Some(code), "{refused}");
+        assert_eq!(refused.code, Some(1), "{refused}");
         assert!(refused.stderr.contains(why), "{why}: {refused}");
     }
     Ok(())

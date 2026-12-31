@@ -71,10 +71,15 @@ use crate::{
     },
 };
 
+mod block;
 mod by_name;
 mod mixed;
 mod outside;
 
+pub use block::{
+    Block,
+    Blocks,
+};
 pub use by_name::{
     ByName,
     Level,
@@ -169,7 +174,14 @@ impl Printed {
 
     /// The most bytes of one part.
     pub fn part(self) -> usize {
-        self.shown - AROUND
+        self.shown.saturating_sub(AROUND)
+    }
+
+    /// The same once `taken` bytes of the output are given away.
+    pub fn without(self, taken: usize) -> Printed {
+        Printed {
+            shown: self.shown.saturating_sub(taken),
+        }
     }
 }
 
@@ -357,6 +369,9 @@ impl Parts {
         fewest.whole
     }
 }
+
+/// Where a command that prints code at a commit is typed.
+const TYPED_IN: &str = "typed in any folder";
 
 /// Git as a command begins with it, which finds the commit in the daemon's copy at this place, else in the clone where it is typed.
 #[derive(Clone, Copy, Debug, Default)]
@@ -811,15 +826,6 @@ impl Room {
     }
 }
 
-/// What prints the code of a commit that its review leaves out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CodeBy {
-    /// `co code`, in any folder: the repository has an index.
-    Index,
-    /// Git, in the daemon's copy or a clone that holds the commit: without an index `co code` refuses.
-    Git,
-}
-
 /// The commit that a change leads to.
 #[derive(Clone, Copy, Debug)]
 pub struct Head<'a> {
@@ -829,8 +835,6 @@ pub struct Head<'a> {
     pub commit: &'a Sha,
     /// The change's request.
     pub pr: &'a PullRequestRef,
-    /// What prints its code.
-    pub by: CodeBy,
     /// The daemon's copy that holds it, which git reads from any folder; none where that lacks it.
     pub copy: Option<&'a Path>,
 }
@@ -906,10 +910,7 @@ impl Head<'_> {
         let texts = at.texts(wanted).map_err(Refusal::of)?;
         let left_out = left_out.into_iter().map(|path| {
             let size = sizes.get(path).copied().unwrap_or_default();
-            let is_code = path.ends_with(".rs") || is_script(path) || path.is_solidity();
-            // The index names no other file.
-            let by = if is_code { self.by } else { CodeBy::Git };
-            let command = Head { by, ..*self }.prints(path, None);
+            let command = self.prints(path, None);
             let command = command.map(|command| format!(": `{command}`"));
             format!("- {path}, {size} bytes{}\n", command.unwrap_or_default())
         });
@@ -1183,16 +1184,11 @@ impl Head<'_> {
                 true => format!("For each `{}`", self.prints_any()),
                 false => "The command in the head of each".to_owned(),
             };
-            let what = match self.by {
-                CodeBy::Index => "its functions",
-                CodeBy::Git => "its file",
-            };
             let _ = write!(
                 told,
                 "For the length of a review {pieces} changed places in {} files stand here by their changed lines alone. \
-                 {command} prints {what} whole, {}.\n\n",
-                cut.len(),
-                self.typed_in()
+                 {command} prints its functions whole, {TYPED_IN}.\n\n",
+                cut.len()
             );
         }
         told
@@ -1267,62 +1263,35 @@ impl Head<'_> {
     /// The command that prints the file at `path`: of code that has an index its `lines`, or its outline where none are given.
     /// The change named the file, so the shell gets it as one word; none where it can't be one.
     fn prints(&self, path: &str, lines: Option<&str>) -> Option<String> {
-        let (command, place) = match self.by {
-            CodeBy::Index => {
-                let lines = lines.map(|lines| format!(":{lines}"));
-                (self.code(), format!("{path}{}", lines.unwrap_or_default()))
-            }
-            CodeBy::Git => (
-                format!("{} show", Git(self.copy)),
-                format!("{}:{path}", self.commit),
-            ),
-        };
+        let lines = lines.map(|lines| format!(":{lines}"));
+        let place = format!("{path}{}", lines.unwrap_or_default());
         let place = shlex::try_quote(&place).ok()?;
-        Some(format!("{command} {place}"))
+        Some(format!("{} {place}", self.code()))
     }
 
     /// The same for a place that its reader fills in.
     fn prints_any(&self) -> String {
-        match self.by {
-            CodeBy::Index => format!("{} <file>:<line>", self.code()),
-            CodeBy::Git => format!("{} show '{}:<file>'", Git(self.copy), self.commit),
-        }
-    }
-
-    /// Where such a command is typed.
-    fn typed_in(&self) -> &'static str {
-        match (self.by, self.copy) {
-            (CodeBy::Index, _) | (CodeBy::Git, Some(_)) => "typed in any folder",
-            (CodeBy::Git, None) => "typed in a clone that holds the commit",
-        }
+        format!("{} <file>:<line>", self.code())
     }
 
     /// The command that prints the code of the first of `names`, ready to run. The reviewed code chose them, so the shell gets
     /// each as one word; one that can't be a word is left out.
     fn code_of<'n>(&self, names: impl Iterator<Item = &'n str>) -> String {
-        if self.by == CodeBy::Git {
-            return format!("`{}`, {}", self.prints_any(), self.typed_in());
-        }
         let names = names.filter_map(|name| shlex::try_quote(name).ok());
         let names: Vec<_> = names.take(USES).collect();
         let names = match names.is_empty() {
             true => "<name>".to_owned(),
             false => names.join(" "),
         };
-        format!("`{} {names}`, {}", self.code(), self.typed_in())
+        format!("`{} {names}`, {TYPED_IN}", self.code())
     }
 
     /// That nothing of the code around the change stands here, and what prints it for the names that `known` has.
     fn alone(&self, known: Option<&Reaches>) -> String {
         let names = known.into_iter().flat_map(|reaches| &reaches.changed);
-        let what = match self.by {
-            CodeBy::Index => {
-                "a function whole with the places that call it, and `--around` adds the callers whole, its types and its tests"
-            }
-            CodeBy::Git => "a file whole",
-        };
         format!(
-            "The change stands here without the code around it: {}, prints {what}.\n\n",
+            "The change stands here without the code around it: {}, prints a function whole with the places that call it, and \
+             `--around` adds the callers whole, its types and its tests.\n\n",
             self.code_of(names.map(|one| one.name.as_str()))
         )
     }

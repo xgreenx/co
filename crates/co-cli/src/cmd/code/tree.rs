@@ -17,6 +17,7 @@ use std::{
 
 use co_callers::MOST_TEXT;
 use co_core::{
+    Done,
     Globs,
     IfThere as _,
     Refusal,
@@ -49,10 +50,68 @@ const NO_NAME: [ErrorKind; 3] = [
 pub(crate) struct Within {
     /// The files, folders and patterns, as they were typed.
     pub(crate) places: Vec<String>,
+    /// Those that hold no file, beside others that do.
+    pub(crate) empty: Vec<String>,
     /// The files of the tree that these hold.
     pub(crate) files: BTreeSet<String>,
     /// Those of the files that git does not track, which are code.
     untracked: BTreeSet<String>,
+}
+
+/// A folder of a tree.
+pub(crate) struct Folder {
+    /// Its path from the top, with a `/` at its end; `./` for the top itself.
+    pub(crate) path: String,
+    /// The files at any depth below it, by their paths from the top, each with its bytes.
+    files: BTreeMap<String, u64>,
+}
+
+impl Folder {
+    /// The most files that have a line each.
+    const FILES: usize = 200;
+
+    /// What stands before the list of what it holds.
+    pub(crate) fn head(&self, command: &str) -> String {
+        let Folder { path, files } = self;
+        let bytes: u64 = files.values().sum();
+        let of = match self.is_large() {
+            true => format!(
+                ". That is too many for a line each: here are the folders in it, with all below them, and its own files. \
+                 `{command}` with one of these paths goes on"
+            ),
+            false => String::new(),
+        };
+        format!(
+            "\n{} holds {} files, {bytes} bytes{of}:\n",
+            path.escape_debug(),
+            files.len()
+        )
+    }
+
+    fn is_large(&self) -> bool {
+        self.files.len() > Folder::FILES
+    }
+
+    /// A line for each file, or in a large one for each folder in it and each file of its own.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let top = if self.path == "./" { "" } else { &*self.path };
+        let mut held: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
+        for (file, bytes) in &self.files {
+            let below = file.get(top.len()..).and_then(|below| below.find('/'));
+            let end = below.filter(|_| self.is_large());
+            let name = end.map_or(&**file, |end| &file[..=top.len() + end]);
+            let one = held.entry(name).or_default();
+            *one = (one.0 + 1, one.1 + bytes);
+        }
+        let lines = held.into_iter().map(|(name, (count, bytes))| {
+            let files = match name.ends_with('/') {
+                true => format!("{count} files, "),
+                false => String::new(),
+            };
+            format!("- {}  {files}{bytes} bytes\n", name.escape_debug())
+        });
+        lines.collect()
+    }
 }
 
 /// The files of a tree.
@@ -111,6 +170,8 @@ pub(crate) enum Sought<'w> {
     Names(&'w [&'w str]),
     /// One of those that a text names with a `|` between them.
     Choice(Choice<'w>),
+    /// The same, or a text that no line holds sign for sign, whatever letters are large in it.
+    Loose(Choice<'w>),
 }
 
 /// A text such as `a|b` or `a\|b`, read as `git grep` reads it.
@@ -141,6 +202,25 @@ impl<'w> Choice<'w> {
             return None;
         };
         (!has_empty).then_some(Choice { word, form })
+    }
+
+    /// `word` for a second look, where no line holds it as it is written: as the choice that it is, as a pattern where it has
+    /// the signs of one, else as a text.
+    pub(crate) fn loose(word: &'w str) -> Choice<'w> {
+        let is_pattern = ["\\", ".*", ".+", "["]
+            .iter()
+            .any(|sign| word.contains(sign));
+        let form = if is_pattern && !word.contains('|') {
+            "-P"
+        } else {
+            "-F"
+        };
+        Choice::of(word).unwrap_or(Choice { word, form })
+    }
+
+    /// Whether it is read as a pattern.
+    pub(crate) fn is_pattern(self) -> bool {
+        self.form != "-F"
     }
 
     /// Whether nothing stands at a side of one of the `|` by which `-P` reads `word` as a choice, or outside of all groups
@@ -337,7 +417,7 @@ impl<'t> Source<'t> {
     }
 
     /// The files that `path` may name, as somebody types it in the folder `from`.
-    fn places(&self, path: &str, from: &Path) -> impl Iterator<Item = String> {
+    pub(super) fn places(&self, path: &str, from: &Path) -> impl Iterator<Item = String> {
         let below = from.below(self.top).unwrap_or_default();
         let starts = [Path::new(&below), Path::new("")];
         starts
@@ -371,6 +451,83 @@ impl<'t> Source<'t> {
         Ok(None)
     }
 
+    /// The folder that `path` names, as somebody types it in the folder `from`, else at the top; none where it names none.
+    pub(crate) fn folder(
+        &self,
+        path: &str,
+        from: &Path,
+    ) -> Result<Option<Folder>, Refusal> {
+        if path.is_empty() || path.contains('\n') {
+            return Ok(None);
+        }
+        let below = from.below(self.top).unwrap_or_default();
+        let whole = Path::new(path).below(self.top);
+        let starts = match &whole {
+            Some(whole) => vec![PathBuf::from(whole)],
+            None => vec![Path::new(&below).join(path), PathBuf::from(path)],
+        };
+        for start in starts {
+            let is_top = start.components().all(|part| part == Component::CurDir);
+            let place = match Source::plain(&start) {
+                Some(place) => place + "/",
+                None if is_top => "./".to_owned(),
+                None => continue,
+            };
+            let files = self.below(place.trim_start_matches("./"))?;
+            if !files.is_empty() {
+                return Ok(Some(Folder { path: place, files }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The files below `folder`, which is empty for the top or ends with a `/`, each with its bytes.
+    fn below(&self, folder: &str) -> Result<BTreeMap<String, u64>, Refusal> {
+        let Tree::Commit(at) = self.tree else {
+            let place = match folder {
+                "" => ":(top)".to_owned(),
+                folder => format!(":(top,literal){}", folder.trim_end_matches('/')),
+            };
+            let mut files = self.names(&["ls-files", "-z", "--cached", "--", &place])?;
+            let others = [
+                "ls-files",
+                "-z",
+                "--others",
+                "--exclude-standard",
+                "--",
+                &place,
+            ];
+            let others = self.names(&others)?;
+            files.extend(others.into_iter().filter(|file| self.is_code(file)));
+            let there = files.into_iter().filter(|file| file.starts_with(folder));
+            // One that was deleted here has no size and is no file of the folder.
+            let sized = there.filter_map(|file| {
+                let size = self.top.join(&file).symlink_metadata().ok()?.len();
+                Some((file, size))
+            });
+            return Ok(sized.collect());
+        };
+        let mut asked = vec!["ls-tree", "-r", "-l", "-z", "--full-tree", at.as_str()];
+        if !folder.is_empty() {
+            asked.extend(["--", folder]);
+        }
+        let done = self.lent.git(&asked).map_err(Refusal::of)?;
+        let done = done.checked().map_err(Refusal::of)?;
+        let told = String::from_utf8_lossy(&done.stdout);
+        let files = told.split('\0').filter_map(|line| {
+            let (what, file) = line.split_once('\t')?;
+            // Of another repository inside it git tells no size.
+            let size = what.split_whitespace().last()?.parse().unwrap_or_default();
+            Some((file.to_owned(), size))
+        });
+        Ok(files.collect())
+    }
+
+    /// What git answers to `asked`, a question about its commits.
+    pub(super) fn asks(&self, asked: &[&str]) -> Result<Done, RunError> {
+        self.lent.git(asked)
+    }
+
     /// Whether `file` is one with code, by its name.
     pub(crate) fn is_code(&self, file: &str) -> bool {
         let end = Path::new(file).extension().and_then(|end| end.to_str());
@@ -390,8 +547,8 @@ impl<'t> Source<'t> {
         Ok(!listed.stdout.is_empty())
     }
 
-    /// The files that `places` hold, each typed in the folder `from`; none where there are no places. A place that holds no file
-    /// is refused.
+    /// The files that `places` hold, each typed in the folder `from`; none where there are no places. Refused where none of them
+    /// holds a file.
     pub(crate) fn within(
         &self,
         places: &[String],
@@ -404,22 +561,31 @@ impl<'t> Source<'t> {
         let listed = &tracked | &untracked;
         let below = from.below(self.top).unwrap_or_default();
         let mut files = BTreeSet::new();
+        let (mut full, mut empty) = (Vec::new(), Vec::new());
         for place in places {
             // A whole path is told from the top, wherever it is typed.
             let held = match Path::new(place).below(self.top) {
                 Some(place) => Source::held(&listed, &place, Path::new(""))?,
                 None => Source::held(&listed, place, Path::new(&below))?,
             };
-            if held.is_empty() {
-                return Err(Refusal::new(format!(
-                    "co code: `--in {place}` holds no file here: it takes a file, the end of its path, a folder, or a pattern such as \
-                     `crates/*/src`"
-                )));
-            }
+            let of = if held.is_empty() {
+                &mut empty
+            } else {
+                &mut full
+            };
+            of.push(place.clone());
             files.extend(held.into_iter().map(str::to_owned));
         }
+        if full.is_empty() {
+            return Err(Refusal::new(format!(
+                "co code: `--in {}` holds no file here: it takes a file, the end of its path, a folder, or a pattern such as \
+                 `crates/*/src`",
+                empty.join("`, `--in ")
+            )));
+        }
         Ok(Some(Within {
-            places: places.to_vec(),
+            places: full,
+            empty,
             untracked: &files & &untracked,
             files,
         }))
@@ -558,14 +724,18 @@ impl<'t> Source<'t> {
     ) -> Result<Lines, Refusal> {
         let (form, words) = match &sought {
             Sought::Texts(words) | Sought::Names(words) => ("-F", *words),
-            Sought::Choice(Choice { word, form }) => (*form, slice::from_ref(word)),
+            Sought::Choice(Choice { word, form })
+            | Sought::Loose(Choice { word, form }) => (*form, slice::from_ref(word)),
         };
         let mut asked = vec!["grep", "-z", "-n", "-I", form, "--no-color"];
+        if matches!(sought, Sought::Loose(_)) {
+            asked.push("-i");
+        }
         asked.extend(words.iter().flat_map(|word| ["-e", word]));
         asked.extend(of);
         asked.push("--");
         asked.extend(paths.iter().map(String::as_str));
-        let is_choice = matches!(sought, Sought::Choice(_));
+        let is_choice = matches!(sought, Sought::Choice(_) | Sought::Loose(_));
         let is_names = matches!(sought, Sought::Names(_));
         let unread = |why: String| {
             Ok(Lines {

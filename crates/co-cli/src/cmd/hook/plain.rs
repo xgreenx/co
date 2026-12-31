@@ -429,7 +429,8 @@ impl BesideHook {
                 Err(Unread::NoClone(_) | Unread::NoCommit { .. }) => return Ok(None),
                 indexed => indexed?,
             };
-        let Some(indexed) = indexed else {
+        // Without an index nothing belongs to what it showed.
+        let Some(indexed) = indexed.filter(|indexed| !indexed.is_blank()) else {
             return Ok(None);
         };
         let runner = SteadyGit::default();

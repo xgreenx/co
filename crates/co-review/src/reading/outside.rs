@@ -23,10 +23,56 @@ use co_lints::{
 
 use super::Printed;
 
+/// The bytes that the lines of a file take in an answer: those before each one, and at the end those of all.
+pub(super) struct Sizes(Vec<usize>);
+
+impl Sizes {
+    pub(super) fn of(text: &str) -> Sizes {
+        let mut before = vec![0];
+        let mut size = 0;
+        before.extend(text.lines().map(|line| {
+            size += Printed::line(line);
+            size
+        }));
+        Sizes(before)
+    }
+
+    /// The bytes that `lines` take.
+    pub(super) fn size(&self, lines: &Range<u32>) -> usize {
+        let until = |line: u32| {
+            let before = usize::try_from(line).unwrap_or(usize::MAX);
+            let before = before.saturating_sub(1).min(self.0.len() - 1);
+            self.0.get(before).copied().unwrap_or_default()
+        };
+        until(lines.end).saturating_sub(until(lines.start))
+    }
+
+    /// Those of the lines `within` that stand nearest to `line`, as many as `most` bytes take; all where these are no more.
+    pub(super) fn near(&self, line: u32, within: Range<u32>, most: usize) -> Range<u32> {
+        if self.size(&within) <= most {
+            return within;
+        }
+        let mut near = line..line + 1;
+        loop {
+            let above = near.start.saturating_sub(1).max(within.start)..near.end;
+            let below = near.start..(near.end + 1).min(within.end);
+            let before = near.clone();
+            for wider in [above, below] {
+                let wider = wider.start.min(near.start)..wider.end.max(near.end);
+                if self.size(&wider) <= most {
+                    near = wider;
+                }
+            }
+            if near == before {
+                return near;
+            }
+        }
+    }
+}
+
 /// The text of a file, for what stands in no function by a name.
 pub struct Outside<'t> {
-    /// The bytes that the lines before each one take in an answer, and at the end those of all.
-    before: Vec<usize>,
+    sizes: Sizes,
     /// None for a file that is no script, or that does not read as one.
     script: Option<Script<'t>>,
 }
@@ -38,26 +84,10 @@ impl<'t> Outside<'t> {
     /// That of the file at `path`, which holds `text`.
     pub fn of(path: &str, text: &'t str) -> Outside<'t> {
         let script = Script::is_at(path).then(|| Script::of(path, text));
-        let mut before = vec![0];
-        let mut size = 0;
-        before.extend(text.lines().map(|line| {
-            size += Printed::line(line);
-            size
-        }));
         Outside {
-            before,
+            sizes: Sizes::of(text),
             script: script.and_then(Result::ok),
         }
-    }
-
-    /// The bytes that `lines` take in an answer.
-    fn size(&self, lines: &Range<u32>) -> usize {
-        let until = |line: u32| {
-            let before = usize::try_from(line).unwrap_or(usize::MAX);
-            let before = before.saturating_sub(1).min(self.before.len() - 1);
-            self.before.get(before).copied().unwrap_or_default()
-        };
-        until(lines.end).saturating_sub(until(lines.start))
     }
 
     /// The whole statement at the top of a script that holds `line`.
@@ -77,8 +107,9 @@ impl<'t> Outside<'t> {
         };
         let asked = lines.iter().map(|line| usize::try_from(*line));
         let asked: Vec<usize> = asked.map(Result::unwrap_or_default).collect();
-        let fits =
-            |lines: &Range<usize>| self.size(&numbered(lines.clone())) <= Outside::MOST;
+        let fits = |lines: &Range<usize>| {
+            self.sizes.size(&numbered(lines.clone())) <= Outside::MOST
+        };
         let holders = script.around(&asked, fits).into_iter();
         let chosen = holders.zip(lines).map(|(holder, line)| {
             Some(match holder? {
@@ -91,24 +122,7 @@ impl<'t> Outside<'t> {
 
     /// Those of the lines `within` that stand nearest to `line`, as many as [`Outside::MOST`] bytes take; all where these are no more.
     pub fn near(&self, line: u32, within: Range<u32>) -> Range<u32> {
-        if self.size(&within) <= Outside::MOST {
-            return within;
-        }
-        let mut near = line..line + 1;
-        loop {
-            let above = near.start.saturating_sub(1).max(within.start)..near.end;
-            let below = near.start..(near.end + 1).min(within.end);
-            let before = near.clone();
-            for wider in [above, below] {
-                let wider = wider.start.min(near.start)..wider.end.max(near.end);
-                if self.size(&wider) <= Outside::MOST {
-                    near = wider;
-                }
-            }
-            if near == before {
-                return near;
-            }
-        }
+        self.sizes.near(line, within, Outside::MOST)
     }
 }
 

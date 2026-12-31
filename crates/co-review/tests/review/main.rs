@@ -13,6 +13,7 @@ mod at_rest;
 mod before_code;
 mod beside;
 mod block;
+mod blocks;
 mod bonded;
 mod bonds;
 mod briefs;

@@ -1,0 +1,384 @@
+//! What `co code` tells beside names: folders, blocks of files that are no code, histories, and a repository without an index.
+
+use std::{
+    fmt::Write as _,
+    fs,
+    io::Write as _,
+    process::{
+        Command,
+        Stdio,
+    },
+};
+
+use co_fixtures::github::Repo as _;
+
+use super::{
+    Done,
+    MAIN,
+    Of,
+    Outcome,
+    STOP,
+    World,
+};
+
+const TERRAFORM: &str = "provider \"aws\" {\n  region = \"eu\"\n}\n\n# Mail.\nresource \"queue\" \"mail\" {\n  name = \"mail\"\n\n  \
+                         retry {\n    after = 3\n  }\n}\n";
+
+impl World {
+    /// Writes `text` to `file` of the clone and commits it with `message`.
+    fn commits(&self, (file, text): (&str, &str), message: &str) -> Outcome<String> {
+        let path = self.clone.join(file);
+        fs::create_dir_all(path.parent().ok_or("a folder")?)?;
+        fs::write(path, text)?;
+        Ok(self.clone.commit_all(message))
+    }
+
+    /// What the command answers that stands in `told` behind `before`, up to the next backtick.
+    fn types(&self, told: &str, before: &str) -> Outcome<Done> {
+        let (_, rest) = told
+            .split_once(before)
+            .ok_or_else(|| format!("{before}: {told}"))?;
+        let (command, _) = rest.split_once('`').ok_or("its end")?;
+        let words = shlex::split(command).ok_or("words")?;
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        assert_eq!(words[..2], ["co", "code"], "{command}");
+        self.code(&words[2..])
+    }
+}
+
+/// Breaks: refuse a repository without an index; keep silent on what is not known there; or say that a name is not there because no
+/// index holds it.
+#[test]
+fn a_repository_without_an_index_is_read_by_git_alone() -> Outcome {
+    let world = World::with(MAIN)?;
+    let head = world.commits(("infra/main.tf", TERRAFORM), "The mail queue")?;
+    let whole = "     5  # Mail.\n     6  resource \"queue\" \"mail\" {\n     7    name = \"mail\"\n";
+    let bytes = TERRAFORM.len();
+    let listed = format!(
+        "\ninfra/ holds 1 files, {bytes} bytes:\n- infra/main.tf  {bytes} bytes\n"
+    );
+    for (asked, told) in [
+        (
+            vec!["stop"],
+            "`stop` is looked for as a text. 2 lines hold that text:",
+        ),
+        (vec!["fn stop"], STOP),
+        (vec!["src/main.rs:7"], STOP),
+        (vec!["infra/main.tf"], whole),
+        (vec!["after = 3"], whole),
+        (vec!["infra/"], &*listed),
+        (vec!["infra"], "\ninfra/ holds 1 files"),
+        (vec!["--history", "infra/main.tf"], ": The mail queue\n"),
+        (vec!["--at", &head[..8], "after = 3"], whole),
+    ] {
+        let done = world.code(&asked)?;
+        assert_eq!(done.code, Some(0), "{asked:?}: {done}");
+        assert!(done.stdout.contains(told), "{asked:?} {told}: {done}");
+        let begins = "by git alone: acme/station has no index at or before";
+        assert!(done.stdout.contains(begins), "{asked:?}: {done}");
+    }
+    let none = world.code(&["nowhere at all"])?;
+    assert_eq!(none.code, Some(1), "{none}");
+    assert!(!none.stdout.contains("The index of"), "{none}");
+    Ok(())
+}
+
+/// Breaks: leave out a file of a folder, or its size; name each of a large one; take a folder for what a name means, or keep silent
+/// on it; or print a command that means the folder where a text was looked for.
+#[test]
+fn a_folder_tells_its_files() -> Outcome {
+    let world = World::new()?;
+    world.commits(
+        ("stop/one.md", "One stop.\n"),
+        "A folder called as a function",
+    )?;
+    let name = world.code(&["stop"])?.stdout;
+    assert!(name.contains(STOP), "{name}");
+    assert!(
+        name.contains("`stop` is a folder too: `co code stop/` lists it."),
+        "{name}"
+    );
+    let folder = world.types(&name, "is a folder too: `")?.stdout;
+    assert!(
+        folder.contains("stop/ holds 1 files, 10 bytes:\n- stop/one.md  10 bytes\n"),
+        "{folder}"
+    );
+    let text = world.types(&name, "files with such: 1. `")?.stdout;
+    assert!(text.contains("stop/one.md:1: One stop.\n"), "{text}");
+
+    for nth in 0..201 {
+        let place = world.clone.join(format!("many/{}", nth % 3));
+        fs::create_dir_all(&place)?;
+        fs::write(place.join(format!("{nth}.md")), "ab")?;
+    }
+    let head = world.commits(("many/own.md", "abc"), "Many files")?;
+    fs::write(world.clone.join("many/.env"), "TOKEN=hidden")?;
+    for at in [&["many/"][..], &["--at", &head, "many/"], &["./many"]] {
+        let many = world.code(at)?;
+        assert_eq!(many.code, Some(0), "{many}");
+        for told in [
+            "many/ holds 202 files, 405 bytes.",
+            "- many/0/  67 files, 134 bytes\n",
+            "- many/own.md  3 bytes\n",
+        ] {
+            assert!(many.stdout.contains(told), "{told}: {many}");
+        }
+        assert!(!many.stdout.contains(".env"), "{many}");
+    }
+    let one = world.code(&["many/0/"])?.stdout;
+    assert_eq!(one.matches("  2 bytes\n").count(), 67, "{one}");
+    let top = world.code(&["."])?.stdout;
+    assert!(top.contains("\n./ holds "), "{top}");
+    assert!(top.contains("- many/  202 files, 405 bytes\n"), "{top}");
+    Ok(())
+}
+
+/// Breaks: tell the line of a place in a file that is no code without its block; print a long block whole, or a part of it without
+/// what it is of and the command for all; or print a block twice for two places in it.
+#[test]
+fn a_text_brings_the_block_that_holds_it() -> Outcome {
+    let world = World::new()?;
+    world.commits(("infra/main.tf", TERRAFORM), "The mail queue")?;
+    let keys: String = (0..400).fold(String::new(), |mut keys, nth| {
+        writeln!(keys, "  key_{nth} = \"some value\"").ok();
+        keys
+    });
+    world.commits(
+        ("infra/long.tf", &format!("locals {{\n{keys}}}\n")),
+        "Many keys",
+    )?;
+    let both = world.code(&["name = \"mail\"", "after = 3"])?.stdout;
+    let block = "     9    retry {\n    10      after = 3\n    11    }\n    12  }\n";
+    assert_eq!(both.matches(block).count(), 1, "{both}");
+
+    let part = world.code(&["key_200 "])?.stdout;
+    assert!(
+        part.contains("   202    key_200 = \"some value\"\n"),
+        "{part}"
+    );
+    assert!(!part.contains("     2    key_0 "), "{part}");
+    let head = "A part of the 402 lines of `locals {`: `";
+    let all = world.types(&part, head)?.stdout;
+    assert!(all.contains("     2    key_0 = "), "{all}");
+    let line = world.code(&["infra/long.tf:202"])?.stdout;
+    assert!(line.contains(head) && line.contains("key_200 "), "{line}");
+    Ok(())
+}
+
+/// Breaks: tell of an item only the commits that change how often its name stands; of a text those that leave it; lose a path that
+/// is gone; read lines of a folder that changed since as those of the last commit; or refuse a call without a name.
+#[test]
+fn a_history_tells_what_changed_there() -> Outcome {
+    let mut world = World::new()?;
+    let held = MAIN.replace("let kept = Kept;", "let held = Kept;");
+    world.commits(
+        ("src/main.rs", &held),
+        "Hold it\n\nIt is held now.\n\nSigned-off-by: one <one@acme.test>",
+    )?;
+    let first = format!("//! A station.\n\n{held}");
+    world.commits(("src/main.rs", &first), "Say what it is")?;
+    world.commits(("notes/old.md", "Gone soon.\n"), "A note")?;
+    fs::remove_file(world.clone.join("notes/old.md"))?;
+    world.head = world.clone.commit_all("No note");
+    world.keeps(&[Of("stop", "src/main.rs", [8, 8, 10], false, false, &[])])?;
+    // The folder moved on, and its history has not.
+    fs::write(world.clone.join("src/main.rs"), format!("\n\n\n{first}"))?;
+
+    let item = world.code(&["--history", "stop"])?;
+    assert_eq!(item.code, Some(0), "{item}");
+    let changed = ": Hold it\n    It is held now.\n  src/main.rs:\n    -    let kept = Kept;\n    +    let held = Kept;\n";
+    let told = &item.stdout;
+    assert!(told.contains("that changed src/main.rs:8-10:\n"), "{told}");
+    assert!(
+        told.contains(changed) && told.contains(": a station\n"),
+        "{told}"
+    );
+    assert!(told.contains("These are all."), "{told}");
+    assert!(
+        !told.contains("Say what it is") && !told.contains("Signed-off"),
+        "{told}"
+    );
+
+    let text = world.code(&["--history", "let kept"])?.stdout;
+    assert!(text.contains("that add or remove this text:\n"), "{text}");
+    assert!(text.contains("    -    let kept = Kept;\n"), "{text}");
+    assert!(!text.contains("let held"), "{text}");
+
+    for (what, told) in [
+        ("notes/old.md", "    -Gone soon.\n"),
+        (
+            "src/main.rs",
+            ": Say what it is\n  src/main.rs:\n    +//! A station.\n",
+        ),
+        ("src/main.rs:1-2", "    +//! A station.\n"),
+        ("src/", "    src/main.rs: +2 -0\n"),
+    ] {
+        let history = world.code(&["--history", what])?;
+        assert_eq!(history.code, Some(0), "{what}: {history}");
+        assert!(history.stdout.contains(told), "{what} {told}: {history}");
+    }
+
+    let all = world.code(&[
+        "stop",
+        "--history",
+        "nobody wrote this",
+        "--history",
+        "stop",
+    ])?;
+    let told = &all.stdout;
+    let places = [
+        "## `stop`, function",
+        "`nobody wrote this`",
+        "\nNone.",
+        "## History of `stop`",
+    ];
+    let places = places.map(|part| told.find(part));
+    assert!(
+        places.is_sorted() && places[0].is_some(),
+        "{places:?}: {told}"
+    );
+    assert_eq!(world.code(&[])?.code, Some(2));
+    Ok(())
+}
+
+/// Breaks: end a long history without a word, or with a command that goes on elsewhere; or call the history of a clone all that has
+/// only the newer part.
+#[test]
+fn a_history_that_is_cut_says_how_it_goes_on() -> Outcome {
+    let world = World::with(MAIN)?;
+    for nth in 0..25 {
+        world.commits(("count.md", &format!("{nth}\n")), &format!("Count {nth}"))?;
+    }
+    let first = world.code(&["--history", "count.md"])?.stdout;
+    assert!(
+        first.contains(": Count 24\n") && first.contains(": Count 5\n"),
+        "{first}"
+    );
+    assert!(
+        !first.contains(": Count 4\n") && !first.contains("These are all"),
+        "{first}"
+    );
+    let rest = world.types(&first, "Older ones: `")?.stdout;
+    assert!(
+        rest.contains(": Count 4\n") && rest.contains(": Count 0\n"),
+        "{rest}"
+    );
+    assert!(!rest.contains(": Count 5\n"), "{rest}");
+    assert!(rest.contains("These are all.\n"), "{rest}");
+
+    let part = world.folder.path().join("part");
+    let from = format!("file://{}", world.clone.display());
+    let made = Command::new("git")
+        .args(["clone", "-q", "--depth", "3", &from])
+        .arg(&part)
+        .status()?;
+    assert!(made.success());
+    let mut asked = world.command(&["code", "--history", "count.md"]);
+    let told = Done::of(asked.current_dir(&part).output()?)?.stdout;
+    assert!(
+        told.contains("the newer part of the history alone"),
+        "{told}"
+    );
+    Ok(())
+}
+
+/// Break: take one of several commits whose ids begin the same, or say that there is none.
+#[test]
+fn a_short_id_of_several_commits_is_refused_with_their_names() -> Outcome {
+    let world = World::new()?;
+    let mut git = Command::new("git")
+        .args(["fast-import", "--quiet"])
+        .current_dir(&world.clone)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let mut commits = String::new();
+    for nth in 0..2_000 {
+        let message = nth.to_string();
+        writeln!(
+            commits,
+            "commit refs/heads/many\ncommitter a <a@acme.test> {} +0000\ndata {}\n{message}\n",
+            1_700_000_000 + nth,
+            message.len()
+        )?;
+    }
+    let mut stdin = git.stdin.take().ok_or("no standard input")?;
+    stdin.write_all(commits.as_bytes())?;
+    drop(stdin);
+    assert!(git.wait()?.success());
+    let all = world.clone.run(&["rev-list", "many"]);
+    let mut all: Vec<&str> = all.lines().collect();
+    all.sort_unstable();
+    let twins = all.windows(2).find(|two| two[0][..4] == two[1][..4]);
+    let [one, other] = twins.ok_or("no two that begin the same")? else {
+        return Err("two".into());
+    };
+    let refused = world.code(&["--at", &one[..4], "stop"])?;
+    assert_eq!(refused.code, Some(1), "{refused}");
+    for told in [&format!("commits begin with `{}`", &one[..4]), *one, *other] {
+        assert!(refused.stderr.contains(told), "{told}: {refused}");
+    }
+    let whole = world.code(&["--at", one, "."])?;
+    assert_ne!(whole.code, Some(2), "{whole}");
+    Ok(())
+}
+
+/// Break: end the whole call at one question that git does not answer.
+#[test]
+fn a_question_without_an_answer_takes_no_other_with_it() -> Outcome {
+    let world = World::new()?;
+    let line = format!("// {}\n", "x".repeat(997));
+    fs::write(world.clone.join("large.rs"), line.repeat(70_000))?;
+    let told = world.code(&["xxxx", "let kept", "stop"])?;
+    assert_eq!(told.code, Some(0), "{told}");
+    assert!(
+        told.stdout.contains("Where `xxxx` stands is not told: "),
+        "{told}"
+    );
+    assert!(
+        told.stdout
+            .contains("holds no `let kept`. One line holds that text:"),
+        "{told}"
+    );
+    assert!(told.stdout.contains(STOP), "{told}");
+    Ok(())
+}
+
+/// Breaks: find nothing for a pattern without a `|` or for other letters, or keep silent that the text is read so; read one so
+/// that stands there as it is written; or refuse all places where one holds no file.
+#[test]
+fn a_text_that_stands_nowhere_as_written_is_looked_for_once_more() -> Outcome {
+    let world = World::new()?;
+    for (word, told) in [
+        (
+            r"fn stop\b",
+            "a pattern in large or small letters: One line holds that text:\nsrc/main.rs:6: fn stop() {",
+        ),
+        (
+            "LET KEPT",
+            " In other letters: One line holds that text:\nsrc/main.rs:7: ",
+        ),
+        (
+            "LET KEPT|let gone",
+            "a pattern in large or small letters: One line",
+        ),
+    ] {
+        let found = world.code(&[word])?;
+        assert_eq!(found.code, Some(0), "{word}: {found}");
+        assert!(found.stdout.contains(told), "{word} {told}: {found}");
+    }
+    let written = world.code(&["let kept"])?.stdout;
+    assert!(!written.contains("as it is written"), "{written}");
+    let places = world.code(&["--in", "nowhere", "--in", "src", "let kept"])?;
+    assert_eq!(places.code, Some(0), "{places}");
+    assert!(
+        places.stdout.contains("`--in nowhere` holds no file here."),
+        "{places}"
+    );
+    assert!(places.stdout.contains(STOP), "{places}");
+    let none = world.code(&["--in", "nowhere", "let kept"])?;
+    assert!(
+        none.stderr.contains("`--in nowhere` holds no file here"),
+        "{none}"
+    );
+    Ok(())
+}
