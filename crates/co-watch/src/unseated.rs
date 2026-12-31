@@ -80,6 +80,8 @@ pub struct LacksReviews {
     pub head: Option<Sha>,
     /// Whose approve the merge lacks.
     pub missing: Missing,
+    /// How many answers of its author wait for the judgement of these, where that is all that their approves lack; else 0.
+    pub answers: usize,
 }
 
 /// Whose approve a merge lacks.
@@ -131,6 +133,7 @@ impl LacksReviews {
         Some(LacksReviews {
             head: turn.sha,
             missing: Missing::of(iter::once(groups))?,
+            answers: 0,
         })
     }
 }
@@ -237,11 +240,12 @@ impl Unseated {
         })?)
     }
 
-    /// What the lead of a request reads that lacked the approves of `groups` at `head` for `alone`. Leads give theirs without a
+    /// What the lead of a request reads that lacked the approves of `groups` at `head` for `alone`, or the judgement by them of so
+    /// many `answers`. Leads give theirs without a
     /// seat, and no message waits for one at a review.
     fn asks(
         pr: &PullRequestRef,
-        (groups, head): (&[Group], Option<&Sha>),
+        (groups, head, answers): (&[Group], Option<&Sha>, usize),
         alone: Minutes,
     ) -> String {
         let of = Turn::positions(groups);
@@ -254,8 +258,14 @@ impl Unseated {
                 role => format!("`co msg send {pr}#{role} --verdict {pr} --body-file -` opens the seat of the {role}"),
             })
             .collect();
+        let lacks = match answers {
+            0 => format!("lacks a review as {of}"),
+            _ => format!(
+                "has {answers} answer(s) of its author that wait for the judgement of {of}, which comes with their next approve"
+            ),
+        };
         format!(
-            "{pr} lacks a review as {of}{at}, and for {} minutes `co` has neither an open seat for it nor a reason why none is \
+            "{pr} {lacks}{at}, and for {} minutes `co` has neither an open seat for it nor a reason why none is \
              open. That is a fault of `co`: nobody was called.\nCall for it: {}. And tell who works on `co` of it. A seat, a \
              reason or a new commit ends this ask.",
             alone.0,
@@ -320,9 +330,9 @@ impl Duty for Unseated {
             };
             let unseated = lacks.and_then(|lacks| {
                 let groups = self.board.unseated(&change, lacks.missing)?;
-                Some((lacks.head, groups))
+                Some((lacks.head, groups, lacks.answers))
             });
-            let Some((head, groups)) = unseated else {
+            let Some((head, groups, answers)) = unseated else {
                 continue;
             };
             // One of an older commit stays behind, and its ask is taken back.
@@ -337,7 +347,8 @@ impl Duty for Unseated {
             if unseen.told.is_none() {
                 let due = Timestamp::from(unseen.since) + SignedDuration::from(alone);
                 if due <= now {
-                    let text = Unseated::asks(&pr, (&groups, head.as_ref()), alone);
+                    let text =
+                        Unseated::asks(&pr, (&groups, head.as_ref(), answers), alone);
                     tells.push(Tell::owed(lead, &text, Wake::Now));
                     unseen.told = Some(text);
                 } else {

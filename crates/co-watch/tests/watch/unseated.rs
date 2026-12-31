@@ -79,7 +79,11 @@ impl Judged {
     /// It lacks `missing` at `sha` from now on.
     fn misses(&self, sha: &str, missing: Missing) {
         let head = Some(commit_id(sha));
-        let lacks = LacksReviews { head, missing };
+        let lacks = LacksReviews {
+            head,
+            missing,
+            answers: 0,
+        };
         *self.0.lock().unwrap() = Some(ReviewsJudged::Lacks(lacks));
     }
 
@@ -158,6 +162,28 @@ fn a_request_that_nobody_was_called_for_is_told_once_until_its_seat_opens() {
     let before = seats.open(LEAD);
     assert_eq!(seats.told_of(&judged, "11:26:00"), []);
     assert_eq!(seats.open(LEAD), before - 1, "the seat ends the ask");
+}
+
+/// The role approved already. Break: say that it lacks a review, and its lead finds that approve in the thread.
+#[test]
+fn answers_that_wait_for_their_judgement_are_told_as_such() {
+    let seats = passed_over();
+    let judged = Judged::default();
+    let lacks = LacksReviews {
+        head: Some(commit_id(HEAD)),
+        missing: Missing::Of(vec![vec!["developer".to_owned()]]),
+        answers: 2,
+    };
+    *judged.0.lock().unwrap() = Some(ReviewsJudged::Lacks(lacks));
+    assert_eq!(seats.told_of(&judged, "10:05:00"), []);
+    let told = seats.told_of(&judged, "10:25:00");
+    let text = &told[0].1;
+    let says = "has 2 answer(s) of its author that wait for the judgement of developer";
+    assert!(
+        text.contains(says) && !text.contains("lacks a review"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("{URL}#developer")), "{text}");
 }
 
 /// Break: go by the merge judge alone, which a rehearsal does not run.

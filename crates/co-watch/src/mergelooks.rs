@@ -666,6 +666,12 @@ impl<J: LooksAtMerges> TellsLacks for MergeLooks<J> {
     fn lacks(&self) -> BTreeMap<PullRequestRef, ReviewsJudged> {
         let judged = |awaits: Awaits| {
             let approves = awaits.lacks.into_iter().filter(|lack| lack.approve);
+            let approves: Vec<Lack> = approves.collect();
+            let answers = match approves.iter().all(|lack| lack.answers > 0) {
+                true => approves.iter().map(|lack| lack.answers).sum(),
+                false => 0,
+            };
+            let approves = approves.into_iter();
             let groups = approves.filter_map(|lack| match lack.mover {
                 Mover::Reviewers(groups) => Some(groups),
                 _ => None,
@@ -674,6 +680,7 @@ impl<J: LooksAtMerges> TellsLacks for MergeLooks<J> {
                 Some(missing) => ReviewsJudged::Lacks(LacksReviews {
                     head: awaits.head,
                     missing,
+                    answers,
                 }),
                 None => ReviewsJudged::Whole,
             }

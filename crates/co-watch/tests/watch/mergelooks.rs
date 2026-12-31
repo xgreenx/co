@@ -191,6 +191,7 @@ fn lacking(text: &str, lacks: &[(Mover, &str)]) -> Awaits {
         fault: (*why).to_owned(),
         unoffered: false,
         approve: *why == APPROVE,
+        answers: 0,
     };
     Awaits {
         text: text.to_owned(),
@@ -1546,7 +1547,11 @@ fn what_a_request_lacks_of_its_reviews_is_told_by_its_approves_alone() {
     let of = |role: &str| Mover::Reviewers(vec![vec![role.to_owned()]]);
     let lacks = |missing: Missing| {
         let head = Some(commit_id(HEAD));
-        ReviewsJudged::Lacks(LacksReviews { head, missing })
+        ReviewsJudged::Lacks(LacksReviews {
+            head,
+            missing,
+            answers: 0,
+        })
     };
     assert_eq!(reviews(&[(any.clone(), APPROVE)]), lacks(Missing::Any));
     assert_eq!(
@@ -1558,4 +1563,20 @@ fn what_a_request_lacks_of_its_reviews_is_told_by_its_approves_alone() {
     assert_eq!(reviews(&twice), architect);
     let beside = [(any, APPROVE), (of("architect"), APPROVE)];
     assert_eq!(reviews(&beside), architect);
+
+    // Whether an approve lacks, or the judgement of answers alone.
+    let answers = |lacks: [usize; 2]| {
+        let desk = Desk::open();
+        let mut said = lacking("first", &twice);
+        for (lack, answers) in said.lacks.iter_mut().zip(lacks) {
+            lack.answers = answers;
+        }
+        desk.says.send(Ok(said)).expect("the judge listens");
+        desk.told();
+        match desk.looks.lacks().remove(&pull(URL)) {
+            Some(ReviewsJudged::Lacks(lacks)) => lacks.answers,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!([answers([2, 1]), answers([2, 0])], [3, 0]);
 }

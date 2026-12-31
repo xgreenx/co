@@ -78,6 +78,7 @@ use super::{
     Judgement,
     NoCallers,
     PointJudge as _,
+    PointsWait,
     Question,
     RowBody,
     SetName,
@@ -189,6 +190,8 @@ pub(crate) struct AnswersWait {
     pub(crate) why: String,
     /// Who clears it.
     pub(crate) by: Mover,
+    /// How many answers wait for a judgement; 0 where it waits for something else.
+    pub(crate) answers: usize,
 }
 
 /// A file of a change with its text at the head.
@@ -615,12 +618,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let of_author = |why| AnswersWait {
             why,
             by: Mover::Author(Does::Clear),
+            answers: 0,
         };
         let mut texts = HeadTexts::new(github, at);
         let head = self.head_now(&mut texts, &questions, Sides::Unread)?;
         let changed = head.as_ref().map_or(&[][..], |head| &head.changed);
-        if let Some(why) = self.owners_answers(at.task_id, changed)?.waits() {
-            return Ok(Some(of_author(why)));
+        if let Some(waits) = self.owners_answers(at.task_id, changed)?.waits() {
+            return Ok(Some(AnswersWait {
+                why: waits.why,
+                by: waits.by,
+                answers: 0,
+            }));
         }
         // GitHub is asked for the files only where a lint that asks has not looked.
         let unlooked = head
@@ -672,6 +680,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     by: Mover::Reviewers(
                         roles.iter().map(|role| vec![(*role).to_owned()]).collect(),
                     ),
+                    answers: open.len(),
                 })
             }
         })
@@ -1217,7 +1226,7 @@ impl Company<'_, Store> {
                 names.join(", ")
             ));
         }
-        if let Some(why) = agreed.waits() {
+        if let Some(PointsWait { why, .. }) = agreed.waits() {
             weighed.refused = Some(Refusal::new(format!(
                 "approve refused: {why}. What differs from the owner's words merges once he agreed."
             )));
