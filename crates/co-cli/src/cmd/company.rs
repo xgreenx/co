@@ -452,15 +452,39 @@ impl Post<'_, '_> {
         Ok(ask::<ApprovedRoute>(self.place.daemon()?, pr, ANSWER)?)
     }
 
-    /// Sends `text` as `kind` to the first open one of `rows` of `task` that is not the caller's, where whoever works on it
-    /// reads it, or to the lead who has it; else to the task's lead. A caller who leads the task reads it in this command's output.
+    /// Sends `text` as `kind` to the [`Post::reader`] of `rows`.
     fn tell_piece(
         &mut self,
         co: &Company<'_>,
-        Rows { task, rows }: Rows<'_>,
+        rows: Rows<'_>,
         text: String,
         kind: Kind,
     ) -> Result<(), Refusal> {
+        let me = rows.task.member_id(&co.session.id);
+        let reader = Post::reader(co, rows)?;
+        self.tell_reader(me, &reader, text, kind)
+    }
+
+    /// Sends `text` as `kind` to `reader`; a caller `me` who is that one reads it in this command's output.
+    fn tell_reader(
+        &mut self,
+        me: &str,
+        reader: &str,
+        text: String,
+        kind: Kind,
+    ) -> Result<(), Refusal> {
+        match reader == me {
+            true => self.out.print(format_args!("{text}\n")),
+            false => self.tell(reader, text, kind),
+        }
+    }
+
+    /// Where a word about `rows` of `task` is read: at the first open one that is not the caller's, or by the lead who has it;
+    /// else by the task's lead.
+    fn reader(
+        co: &Company<'_>,
+        Rows { task, rows }: Rows<'_>,
+    ) -> Result<String, Refusal> {
         let me = task.member_id(&co.session.id);
         let plan = co.store.plan(&task.id)?;
         let roster = co.store.roster()?;
@@ -472,13 +496,9 @@ impl Post<'_, '_> {
             }
         });
         if let Some(at) = at {
-            return self.tell(&at, text, kind);
+            return Ok(at);
         }
-        let gone = co.gone()?;
-        match task.lead(&gone).unwrap_or(MANAGER) {
-            lead if lead == me => self.out.print(format_args!("{text}\n")),
-            lead => self.tell(lead, text, kind),
-        }
+        Ok(task.lead(&co.gone()?).unwrap_or(MANAGER).to_owned())
     }
 
     /// Tells in a notice that `row` of `task` is over, which was `member`'s: that member where they lead work, else the task's
