@@ -104,7 +104,8 @@ impl Desk {
     fn left_over_of(&self, url: &str) -> Outcome<Option<String>> {
         let change = ChangeName::from(pull(url));
         let rows = self.co("manager").leave_over(self.id(), &change)?;
-        Ok((!rows.is_empty()).then(|| rows.join(", ")))
+        let ids: Vec<&str> = rows.iter().map(|one| one.row.as_str()).collect();
+        Ok((!ids.is_empty()).then(|| ids.join(", ")))
     }
 
     /// The request `url` of dev-9 for the row `row`.
@@ -408,6 +409,40 @@ fn a_row_under_review_or_over_takes_no_finding() -> Outcome {
         let took = desk.merges_with(pr!(22), "peer", gate())?;
         assert_eq!(took.as_deref(), Some("Left22"), "over: {is_over}");
     }
+    Ok(())
+}
+
+/// Breaks: leave out who has the row that takes a finding, and its builder never hears of it; or name somebody for a new row.
+#[test]
+fn a_row_that_takes_a_finding_names_who_has_it() -> Outcome {
+    let desk = desk("")?;
+    let gate = || finding(Severity::Low, "src/gate.rs:3");
+    desk.merges_with(ONE, "peer", vec![gate()])?;
+    let line = desk.row_line("Left21");
+    let taken = line.replace("| dev-9 |", "| dev-9 (took; was dev-9) |");
+    assert_ne!(taken, line);
+    let plan = desk.file("plan.md").replace(&line, &taken);
+    fs::write(desk.path("plan.md"), plan)?;
+
+    let url = pr!(22);
+    desk.requests(url, "A")?;
+    let left = Verdict {
+        findings: vec![gate(), finding(Severity::Low, "src/lock.rs:9")],
+        ..approve(url, "developer", &["developer"])
+    };
+    desk.write_as("peer", left)?;
+    let merged = PrSettled {
+        url: pull(url).into(),
+        state: PrState::Merged,
+    };
+    desk.write_as("manager", merged)?;
+    let change = ChangeName::from(pull(url));
+    let rows = desk.co("manager").leave_over(desk.id(), &change)?;
+    let rows: Vec<(&str, Option<&str>)> = rows
+        .iter()
+        .map(|one| (one.row.as_str(), one.taker.as_deref()))
+        .collect();
+    assert_eq!(rows, [("Left21", Some("dev-9")), ("Left22", None)]);
     Ok(())
 }
 

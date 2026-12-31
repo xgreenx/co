@@ -276,6 +276,15 @@ pub struct Handover {
     pub branch: Option<PushRef>,
 }
 
+/// A row of the plan that took findings which a merge left open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TookFindings {
+    /// Its id.
+    pub row: String,
+    /// The name of the member who had taken it before; none for a new row, and for one that nobody has.
+    pub taker: Option<String>,
+}
+
 /// What came of a request that its reviewers sent back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandedOver {

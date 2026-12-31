@@ -29,10 +29,17 @@ use co_fixtures::{
         verdict_of,
     },
 };
-use co_messages::members::KeptStaff;
-use co_watch::leftover::{
-    LeftoverDuty,
-    WritesLeftover,
+use co_messages::{
+    members::KeptStaff,
+    messages::mailroom::Runners,
+};
+use co_store::task::TookFindings;
+use co_watch::{
+    duty::Passed,
+    leftover::{
+        LeftoverDuty,
+        WritesLeftover,
+    },
 };
 
 use crate::duties::Desk;
@@ -48,17 +55,23 @@ const NOW: &str = "2026-12-18T00:00:00Z";
 struct Asked {
     changes: Arc<Mutex<Vec<String>>>,
     refuses: bool,
+    /// The rows that took them.
+    rows: Vec<TookFindings>,
 }
 
 impl WritesLeftover for Asked {
-    fn write(&self, task: &TaskId, change: &ChangeName) -> Result<Vec<String>, Refusal> {
+    fn write(
+        &self,
+        task: &TaskId,
+        change: &ChangeName,
+    ) -> Result<Vec<TookFindings>, Refusal> {
         self.changes
             .lock()
             .unwrap()
             .push(format!("{task} {change}"));
         match self.refuses {
             true => Err(Refusal::new("the plan is locked")),
-            false => Ok(vec!["Left31".to_owned()]),
+            false => Ok(self.rows.clone()),
         }
     }
 }
@@ -99,6 +112,7 @@ fn desk() -> Desk {
                 .unwrap();
         }
     }
+    desk.knows(Runners::default());
     desk
 }
 
@@ -143,4 +157,34 @@ fn a_write_that_fails_is_kept_as_tried() {
     assert_eq!(keys, handed);
     let error = duty.tried[0].failed.as_deref();
     assert_eq!(error, Some("the plan is locked"));
+}
+
+/// Breaks: say nothing to who has the row that took a finding; or say it of a new row, or of one that nobody has.
+#[test]
+fn who_has_a_row_hears_of_the_findings_that_came_to_it() {
+    let desk = desk();
+    let work = format!("developer/work/{TASK}/Left9");
+    desk.hire("local_peer", "dry-peer", "developer");
+    desk.works(&[(&work, "local_peer")], &[(&work, "local_peer")]);
+    let row = |row: &str, taker: Option<&str>| TookFindings {
+        row: row.to_owned(),
+        taker: taker.map(str::to_owned),
+    };
+    let asked = Asked {
+        rows: vec![row("Left9", Some("dry-peer")), row("Left31", None)],
+        ..Asked::default()
+    };
+    desk.at(NOW);
+    let Passed::Told(ids) = desk.duties.turn(&mut desk.hands_over(asked)) else {
+        panic!("the turn did not run")
+    };
+    // One for each of the two requests that merged.
+    assert_eq!(ids.len(), 2);
+    for (id, url) in ids.into_iter().zip([SMALL, LARGE]) {
+        let sent = desk.room.logged(id);
+        assert_eq!(sent.to, [work.clone()]);
+        for part in [url, "your row Left9", "`co take T-0001 Left9`"] {
+            assert!(sent.text.contains(part), "{part}: {}", sent.text);
+        }
+    }
 }

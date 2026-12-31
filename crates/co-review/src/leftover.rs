@@ -46,6 +46,7 @@ use co_store::{
         OpenFinding,
         Task,
         Tasks as _,
+        TookFindings,
     },
 };
 
@@ -325,12 +326,12 @@ impl<'t> Left<'t> {
 impl Company<'_> {
     /// Writes the findings that the merged `change` of `task_id` left open into the plan, with the lines that name them, all in
     /// one write: those that an open row of such findings [takes](Left::joining) go into it, the others make one row, the
-    /// gravest first, which stands before the task's other rows where one is medium or high. Answers the rows' ids.
+    /// gravest first, which stands before the task's other rows where one is medium or high. Answers the rows.
     pub fn leave_over(
         &mut self,
         task_id: &TaskId,
         change: &ChangeName,
-    ) -> Result<Vec<String>, CompanyError> {
+    ) -> Result<Vec<TookFindings>, CompanyError> {
         let store = self.store;
         let staff = self.staff()?;
         let steps: Vec<StepText> = STEPS
@@ -378,7 +379,14 @@ impl Company<'_> {
             for (id, part) in &joining {
                 self.append(write, task_id.as_str(), part.held_by(id).into(), None)?;
             }
-            let mut rows: Vec<String> = joining.into_keys().collect();
+            let taker = |id: &str| held.open_row(id)?.taker().map(str::to_owned);
+            let mut rows: Vec<TookFindings> = joining
+                .into_keys()
+                .map(|row| TookFindings {
+                    taker: taker(&row),
+                    row,
+                })
+                .collect();
             if !has_own {
                 return Ok(rows);
             }
@@ -394,7 +402,10 @@ impl Company<'_> {
                 self.put_within(write, &Put::Row { row, at }, None)?;
             }
             self.append(write, task_id.as_str(), left.held_by(&id).into(), None)?;
-            rows.push(id);
+            rows.push(TookFindings {
+                row: id,
+                taker: None,
+            });
             Ok(rows)
         })
     }

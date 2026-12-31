@@ -220,6 +220,7 @@ pub use turn::{
     Seated,
     SinceSize,
     TAKE_BACK,
+    TookFindings,
     Turn,
     Turns,
 };

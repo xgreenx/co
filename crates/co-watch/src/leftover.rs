@@ -9,12 +9,19 @@ use std::{
 
 use co_core::{
     ChangeName,
+    CompanyRoles,
     Refusal,
     TaskId,
 };
 use co_messages::{
     members::KeptStaff,
+    messages::record::Wake,
     msg::notices::WatcherSends,
+};
+use co_store::{
+    action::Action,
+    order::Subtask,
+    task::TookFindings,
 };
 use jiff::Timestamp;
 
@@ -25,6 +32,7 @@ use crate::{
         PassError,
         STORE_REST,
         Tell,
+        To,
         news::CountNews,
     },
     tried::{
@@ -41,8 +49,12 @@ const HEARS: &str = co_core::MANAGER;
 
 /// Writes the rows into the plans.
 pub trait WritesLeftover: Send + 'static {
-    /// Writes what the merged `change` of `task` left open into its plan, and answers the ids of the rows that hold it.
-    fn write(&self, task: &TaskId, change: &ChangeName) -> Result<Vec<String>, Refusal>;
+    /// Writes what the merged `change` of `task` left open into its plan, and answers the rows that hold it.
+    fn write(
+        &self,
+        task: &TaskId,
+        change: &ChangeName,
+    ) -> Result<Vec<TookFindings>, Refusal>;
 }
 
 /// The duty: one pass at each change of a task.
@@ -57,12 +69,38 @@ pub struct LeftoverDuty<W> {
     pub tried: Vec<Tried>,
 }
 
+impl<W> LeftoverDuty<W> {
+    /// What the member hears who has the row `took` of `task`, to which findings of `change` came; none where nobody has it.
+    fn tells(
+        &self,
+        task: &str,
+        change: &ChangeName,
+        took: &TookFindings,
+    ) -> Result<Option<Tell>, PassError> {
+        let TookFindings { row, taker } = took;
+        let (Some(taker), Ok(id)) = (taker, task.parse()) else {
+            return Ok(None);
+        };
+        let member = self.staff.read(|_, roster| roster.member(taker).cloned())?;
+        Ok(member.map(|member| {
+            let of = Subtask {
+                task: id,
+                row: row.clone(),
+            };
+            let action = Action::work(CompanyRoles::position_of(&member.role), of);
+            let text = format!(
+                "The merge of {change} left small findings on a file of your row {row}. They stand at the end of its line in the \
+                 plan now, and are mended with it: `co take {task} {row}` prints them."
+            );
+            Tell::notice(To::action(&member.session, action), text, Wake::Now)
+        }))
+    }
+}
+
 impl<W: WritesLeftover> Duty for LeftoverDuty<W> {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "leftover";
     const EVERY: Duration = EVERY;
-    /// It tells nobody.
-    const WAITS: bool = false;
     type Told = ();
     type Error = PassError;
 
@@ -73,6 +111,7 @@ impl<W: WritesLeftover> Duty for LeftoverDuty<W> {
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, PassError> {
         let tasks = self.staff.read(|index, _| index.shared())?;
         let mut tries = Tries::default();
+        let mut tells = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
             for change in task.left_open() {
                 let written = task
@@ -83,7 +122,12 @@ impl<W: WritesLeftover> Duty for LeftoverDuty<W> {
                 match &written {
                     Ok(rows) if rows.is_empty() => {}
                     Ok(rows) => {
-                        tracing::info!(task = %task.id, %change, rows = rows.join(", "), "co_watch::leftover: its open findings are in the plan");
+                        let ids: Vec<&str> =
+                            rows.iter().map(|one| one.row.as_str()).collect();
+                        tracing::info!(task = %task.id, %change, rows = ids.join(", "), "co_watch::leftover: its open findings are in the plan");
+                        for one in rows {
+                            tells.extend(self.tells(&task.id, &change, one)?);
+                        }
                     }
                     Err(error) => {
                         tracing::warn!(task = %task.id, %change, %error, "co_watch::leftover: they are tried again at the next pass");
@@ -98,7 +142,7 @@ impl<W: WritesLeftover> Duty for LeftoverDuty<W> {
             }
         }
         self.tried = tries.all();
-        Ok(Vec::new())
+        Ok(tells)
     }
 
     fn tried(&self) -> &[Tried] {

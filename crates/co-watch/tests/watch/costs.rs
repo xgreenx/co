@@ -110,6 +110,7 @@ use co_store::task::{
     NoCarry,
     Step,
     Tasks as _,
+    TookFindings,
 };
 use co_watch::{
     acted::Acted,
@@ -226,7 +227,7 @@ const OPEN_REQUESTS: &str = "open-requests";
 struct Unwritten;
 
 impl WritesLeftover for Unwritten {
-    fn write(&self, _: &TaskId, _: &ChangeName) -> Result<Vec<String>, Refusal> {
+    fn write(&self, _: &TaskId, _: &ChangeName) -> Result<Vec<TookFindings>, Refusal> {
         Ok(Vec::new())
     }
 }
