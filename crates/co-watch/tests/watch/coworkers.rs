@@ -10,11 +10,14 @@ use std::{
 };
 
 use co_core::{
+    Became,
     Body,
     Decision,
     GoesOut,
+    Judged,
     OwedEnd,
     OwedEnded,
+    OwedItem,
     PrCoworkers,
     PrOutside,
     PrSettled,
@@ -416,6 +419,37 @@ fn a_finding_told_off_the_request_that_was_not_mended_is_named_by_its_place() {
         watched.writes(LEAD, OwedEnded { url, item, end });
         assert!(watched.task().owed(&pull(URL), &[]).is_empty());
     }
+}
+
+/// Break: count only what was told on the request, and its author goes on mending what they heard of in a call; or put it into the
+/// comment, where nobody may read of it.
+#[test]
+fn a_finding_told_apart_and_then_withdrawn_reaches_the_lead() {
+    let mut watched = Watched::with(Vec::new());
+    watched.finds(&[("The door opens to anyone.", GoesOut::Yes)]);
+    let item = watched.task().owed(&pull(URL), &[]).remove(0).item;
+    let OwedItem::Finding(raised) = item.clone() else {
+        panic!("{item:?}");
+    };
+    let ended = OwedEnded {
+        url: pull(URL),
+        item,
+        end: OwedEnd::Kept("told in a call".to_owned()),
+    };
+    watched.writes(LEAD, ended);
+    assert!(watched.task().owed(&pull(URL), &[]).is_empty());
+    let withdraws = Verdict {
+        judged: vec![Judged {
+            raised,
+            became: Became::Withdrawn("I misread the line.".to_owned()),
+        }],
+        ..verdict_of("security-auditor", Decision::Approve)
+    };
+    watched.writes("local_security-auditor", withdraws);
+    let ask = watched.ask(watched.after(16));
+    assert!(ask.contains("No longer asked for: 0."), "{ask}");
+    let stays = "`a.txt:3`, no longer asked for: it stayed off the request before";
+    assert!(ask.contains(stays), "{ask}");
 }
 
 /// Break: pass over a finding that its reviewer found not mended, and its author waits for us while we wait for them.

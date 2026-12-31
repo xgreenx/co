@@ -179,7 +179,7 @@ impl Entry {
             About::StillOpen(tags, _) => {
                 (EntryKind::Now, tags.place.clone(), tags.text.clone())
             }
-            About::TakenBack(tags, _) => {
+            About::TakenBack(tags, ..) => {
                 (EntryKind::TakenBack, tags.place.clone(), tags.text.clone())
             }
             About::Word(word) => (
@@ -196,7 +196,7 @@ impl Entry {
             _ if stays == Some(Stays::Closed) => String::new(),
             About::Finding(tags) => tags.text.trim().to_owned(),
             About::StillOpen(tags, _) => format!("Still open: {}", tags.text.trim()),
-            About::TakenBack(_, why) => why.trim().to_owned(),
+            About::TakenBack(_, why, _) => why.trim().to_owned(),
             About::Word(_) => {
                 let answer = task.word_answer(request, &owed.item);
                 answer.unwrap_or_default().trim().to_owned()
@@ -480,7 +480,7 @@ impl Withheld<'_> {
             }
             let (About::Finding(tags)
             | About::StillOpen(tags, _)
-            | About::TakenBack(tags, _)) = &one.about
+            | About::TakenBack(tags, ..)) = &one.about
             else {
                 continue;
             };

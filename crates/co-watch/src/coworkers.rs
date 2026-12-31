@@ -572,7 +572,7 @@ impl<G: GitHub> Coworkers<G> {
                 (About::StillOpen(tags, _), OwedItem::StillOpen { raised, .. }) => {
                     (tags, raised, ", still open")
                 }
-                (About::TakenBack(tags, _), OwedItem::TakenBack(raised)) => {
+                (About::TakenBack(tags, ..), OwedItem::TakenBack(raised)) => {
                     (tags, raised, ", no longer asked for")
                 }
                 (About::Finding(_) | About::StillOpen(..) | About::TakenBack(..), _) => {
