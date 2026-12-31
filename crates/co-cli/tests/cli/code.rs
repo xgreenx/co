@@ -2640,8 +2640,8 @@ fn a_read_in_the_daemon_s_copy_brings_its_functions() -> Outcome {
 
 /// Breaks: read the folder where the commit stands in a name, before a function's own argument or before `--`; lose the folder or
 /// the file that a name holds; go to the shell's folder where git is given another; take a line of `git grep` for that of a
-/// file called after the commit; take any word before a file for a commit; or take the pattern of a search behind `-A 1`, or a `*`
-/// in quotes, for a file of the folder.
+/// file called after the commit; take any word before a file for a commit; or take the pattern of a search behind `-A 1`, a `*` in
+/// quotes, or one for which the shell puts other files, for a file of the folder.
 #[test]
 fn a_name_that_holds_the_commit_the_folder_or_the_file_is_read() -> Outcome {
     let lines = cut(3..8);
@@ -2720,6 +2720,16 @@ fn a_name_that_holds_the_commit_the_folder_or_the_file_is_read() -> Outcome {
         ),
         (
             "git show <head>:src/main.rs | sed -n -e 's/gone.*//' -e 3,7p",
+            &lines,
+            true,
+        ),
+        (
+            "N=$((1 * 7)); git show <head>:src/main.rs | sed -n \"3,${N}p\"",
+            &lines,
+            true,
+        ),
+        (
+            "git show <head>:src/main.rs | sed -n 3,7p; wc -l docs/*.md out/*",
             &lines,
             true,
         ),
@@ -2803,6 +2813,23 @@ fn a_commit_that_the_command_does_not_tell_brings_nothing() -> Outcome {
             "7:    let kept = Kept;",
         ),
         ("git show HEAD:src/main.rs | head -0; cat src/*.rs", lines),
+        (
+            "git show HEAD:src/main.rs | head -0; cat src/{main,all}.rs",
+            lines,
+        ),
+        (
+            "git show HEAD:src/main.rs | head -0; cat src/mai?.rs",
+            lines,
+        ),
+        (
+            "git show HEAD:src/main.rs | head -0; cat src/mai[mn].rs",
+            lines,
+        ),
+        ("git show HEAD:src/main.rs | head -0; cat ./src/*.rs", lines),
+        (
+            "git show HEAD:src/main.rs | head -0; cd src && cat *.rs",
+            lines,
+        ),
         (
             "git show HEAD:src/main.rs | head -0; tail -q src/*.rs",
             lines,
