@@ -1,6 +1,9 @@
 //! Which reviews an open request needs, as each part of the daemon names them while the settings change.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::Duration,
+};
 
 use co_core::{
     Config,
@@ -137,12 +140,15 @@ impl Parts {
 }
 
 /// Breaks: go by what the last verdict wrote down, in the turn or in the queue, and nobody there waits for the architect
-/// who is called; or keep a task's reading while the settings change, and the request stays at its merge.
+/// who is called; keep a task's reading while the settings change, and the request stays at its merge; or let files that
+/// came after a look wait for the next one's time.
 #[test]
 fn a_changed_rule_calls_the_reader_whom_the_page_and_the_queue_name() {
     let mut parts = Parts::approved();
     let mut config = parts.seats.duty.settings.now().config.clone();
     let settings = parts.goes_by(config.clone());
+    let soon = Duration::from_secs(15);
+    assert_eq!(parts.requests.told().rest(), soon, "its files are new");
     assert_eq!(parts.seats.called(), Vec::<String>::new());
     assert!(parts.is_at_merge());
     assert_eq!(parts.waits(&settings), [Vec::<Group>::new(), Vec::new()]);
@@ -153,6 +159,7 @@ fn a_changed_rule_calls_the_reader_whom_the_page_and_the_queue_name() {
         importance: "design".to_owned(),
     });
     let settings = parts.goes_by(config);
+    assert!(parts.requests.told().rest() > soon, "its files are known");
     assert_eq!(parts.seats.called(), [ARCHITECT]);
     assert!(!parts.is_at_merge());
     let architect = vec![vec!["architect".to_owned()]];

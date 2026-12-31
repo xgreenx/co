@@ -133,10 +133,12 @@ impl Known {
     }
 }
 
-/// Whose move PR 9 of `case` waits for by what `now` tells; none for its merge.
-fn mover(case: &Case, now: &dyn Needs) -> Option<Mover> {
-    let Ok(turn) = case.task().turns(&mut NoCarry).by(now).turn(&pull(URL));
-    turn.expect("an open request").mover(case.at)
+impl Case {
+    /// Whose move PR 9 waits for by what `now` tells; none for its merge.
+    fn mover(&self, now: &dyn Needs) -> Option<Mover> {
+        let Ok(turn) = self.task().turns(&mut NoCarry).by(now).turn(&pull(URL));
+        turn.expect("an open request").mover(self.at)
+    }
 }
 
 /// PR 9 with the approves of its author, a peer and the lead, who wrote down that it needs `required`.
@@ -184,11 +186,11 @@ fn an_author_on_own_checks_is_the_only_reader() {
     };
     let mut case = Case::new();
     case.verdict("developer", Decision::Changes, On::pr(HEAD, EVERY));
-    assert_eq!(mover(&case, &now), Some(Mover::Author(Does::Review)));
+    assert_eq!(case.mover(&now), Some(Mover::Author(Does::Review)));
 
     case.verdict("developer", Decision::Approve, On::pr(HEAD, EVERY));
     assert_eq!(known.lacks(&case), Lacks::all(&[]));
-    assert_eq!(mover(&case, &now), None);
+    assert_eq!(case.mover(&now), None);
 }
 
 /// Break: work a pinned line's reviews out anew, and a developer and a lead are asked beside the one that judged it.
@@ -233,7 +235,7 @@ fn files_of_another_commit_tell_nothing_of_this_one() {
         (named(&[&["architect"]]), named(&[&["architect"]]))
     );
     assert_eq!(
-        mover(&case, &ByThread),
+        case.mover(&ByThread),
         Some(Mover::Reviewers(named(&[&["architect"]])))
     );
 }
