@@ -1,6 +1,7 @@
 //! The duty that has the tests of the fence run for each new commit.
 
 use std::{
+    fs,
     io,
     path::PathBuf,
     sync::{
@@ -34,6 +35,7 @@ use co_watch::{
     prs::Hears as _,
 };
 use jiff::Timestamp;
+use serde::Deserialize;
 use tempfile::TempDir;
 
 use crate::deploys::event;
@@ -215,6 +217,52 @@ fn tests_that_give_way_for_hours_are_tried_again_and_told_once() {
     case.after(ran('a', &[]));
     let since = Timestamp::from_second(case.ended).expect("a time");
     assert_eq!(case.after(End::GaveWay { since }).1, []);
+}
+
+/// How far a call came, as a version reads it that knows of no tests that gave way.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+enum EndBefore {
+    Ran {},
+    NotRun { commit: Option<Sha>, why: String },
+}
+
+/// The same of the whole file.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LastCallBefore {
+    at: Timestamp,
+    end: EndBefore,
+}
+
+/// Breaks: write a kind of end that the version before does not know, and after a step back to it each call refuses; read
+/// tests that gave way as ones that did not run; or take what an earlier call left for the last one's end.
+#[test]
+fn tests_that_gave_way_read_in_the_version_before_too() {
+    let case = Case::open();
+    let file = &case.file;
+    let [first, second] =
+        [1, 2].map(|second| Timestamp::from_second(second).expect("a time"));
+    let gave_way = LastCall {
+        at: second,
+        end: End::GaveWay { since: first },
+    };
+    gave_way.keep(file).expect("the end");
+    assert_eq!(LastCall::read(file).expect("the end"), Some(gave_way));
+    let text = fs::read(file).expect("the file");
+    let before: LastCallBefore = serde_json::from_slice(&text).expect("it reads");
+    assert_eq!(before.at, second);
+    assert!(
+        matches!(&before.end, EndBefore::NotRun { commit: None, why } if !why.is_empty()),
+        "{before:?}"
+    );
+
+    let later = LastCall {
+        at: Timestamp::from_second(3).expect("a time"),
+        end: not_run(),
+    };
+    later.keep(file).expect("the end");
+    assert_eq!(LastCall::read(file).expect("the end"), Some(later));
 }
 
 /// A commit may have landed while the last one's tests ran. Break: wait an hour for it.

@@ -92,6 +92,28 @@ pub struct LastCall {
     pub end: End,
 }
 
+/// Since when the tests give way, as the call that ended `at` left it beside its end. A version that does not know
+/// [`End::GaveWay`] reads that end as [`End::NotRun`], and nothing of this.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Waits {
+    at: Timestamp,
+    since: Timestamp,
+}
+
+impl Waits {
+    /// Where it stands beside the end in `file`.
+    fn beside(file: &Path) -> PathBuf {
+        file.with_extension("waits.json")
+    }
+
+    /// The one beside `file`; none where no call gave way yet.
+    fn read(file: &Path) -> io::Result<Option<Waits>> {
+        let text = fs::read(Waits::beside(file)).if_there()?;
+        Ok(text.map(|text| serde_json::from_slice(&text)).transpose()?)
+    }
+}
+
 impl LastCall {
     /// The one in `file`; none before the first call ended.
     pub fn read(file: &Path) -> io::Result<Option<LastCall>> {
@@ -99,7 +121,14 @@ impl LastCall {
         else {
             return Ok(None);
         };
-        Ok(Some(serde_json::from_slice(&text)?))
+        let mut last: LastCall = serde_json::from_slice(&text)?;
+        if matches!(last.end, End::NotRun { .. })
+            && let Some(waits) = Waits::read(file)?
+            && waits.at == last.at
+        {
+            last.end = End::GaveWay { since: waits.since };
+        }
+        Ok(Some(last))
     }
 
     /// Where the program writes what the tests said, for a call that writes to `file`.
@@ -107,9 +136,18 @@ impl LastCall {
         file.with_extension("txt")
     }
 
-    /// Writes it to `file`.
+    /// Writes it to `file`, and before it what [`Waits`] holds of tests that gave way.
     pub fn keep(&self, file: &Path) -> io::Result<()> {
-        file.replace_with(&serde_json::to_vec(self)?)
+        let End::GaveWay { since } = self.end else {
+            return file.replace_with(&serde_json::to_vec(self)?);
+        };
+        let waits = Waits { at: self.at, since };
+        Waits::beside(file).replace_with(&serde_json::to_vec(&waits)?)?;
+        let end = End::NotRun {
+            commit: None,
+            why: "the build of a version went first".to_owned(),
+        };
+        file.replace_with(&serde_json::to_vec(&LastCall { at: self.at, end })?)
     }
 }
 
