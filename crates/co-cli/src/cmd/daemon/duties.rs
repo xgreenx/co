@@ -13,6 +13,7 @@ mod closed_places;
 mod conflicts;
 mod content_seats;
 mod costs;
+mod coworkers;
 mod crowded;
 mod days;
 mod deploys;
@@ -239,6 +240,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["app-approvals"],
         start: |starting| starting.app_approvals(),
+    },
+    Timed {
+        names: &["coworkers"],
+        start: |starting| starting.coworkers(),
     },
     Timed {
         names: &["left-approvals"],

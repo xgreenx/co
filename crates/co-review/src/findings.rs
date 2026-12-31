@@ -51,6 +51,7 @@ use co_core::{
     Decision,
     DecisionId,
     Fix,
+    GoesOut,
     Judged,
     Mend,
     Raised,
@@ -110,6 +111,9 @@ const BREAKS: [char; 7] = [
 ];
 /// A finding as its writer puts it into a review.
 pub const FINDING: &str = r#"{"where": "path:line", "text": "…", "severity": "low|medium|high", "mend": "now|later|leave", "trigger": "realistic|crafted", "fix": "small|costly", "rule": "a rule's id, or none"}"#;
+/// What each finding says besides on a request that a coworker opened.
+pub const GOES_OUT: &str = "`goes_out`: `yes`; or `money` where somebody takes funds by it, `keys` for a key or a credential, `design` for a design \
+                             that is not told yet, and it stays with us";
 /// A component as its writer puts it into a review: one that holds, and one that does not.
 pub const COMPONENT: &str = r#"{"name": "…", "held": true, "why": "…", "shown": ["path:line"]}, or {"name": "…", "held": false, "finding": 1}"#;
 /// The tags the thread prints under a finding's text, which a line of the text must not forge.
@@ -307,6 +311,8 @@ pub struct Finding {
     severity: Word<Severity>,
     /// What becomes of it; none until its reviewer sorts it.
     mend: Option<Word<Mend>>,
+    /// Whether a coworker reads it on their request; none until its reviewer says.
+    goes_out: Option<Word<GoesOut>>,
     trigger: Word<Trigger>,
     fix: Word<Fix>,
     rule: Line,
@@ -320,6 +326,7 @@ struct FindingFile {
     text: Option<Box<RawValue>>,
     severity: Option<Box<RawValue>>,
     mend: Option<Box<RawValue>>,
+    goes_out: Option<Box<RawValue>>,
     trigger: Option<Box<RawValue>>,
     fix: Option<Box<RawValue>>,
     rule: Option<Box<RawValue>>,
@@ -401,6 +408,7 @@ impl Finding {
         let text = fields.one("text", file.text.as_deref());
         let severity = fields.one("severity", file.severity.as_deref());
         let mend = fields.given("mend", file.mend.as_deref());
+        let goes_out = fields.given("goes_out", file.goes_out.as_deref());
         let trigger = fields.one("trigger", file.trigger.as_deref());
         let fix = fields.one("fix", file.fix.as_deref());
         let rule = fields.one("rule", file.rule.as_deref());
@@ -424,6 +432,7 @@ impl Finding {
             place: place?,
             text: text?,
             mend,
+            goes_out,
             severity: severity?,
             trigger: trigger?,
             fix: fix?,
@@ -437,11 +446,17 @@ impl Finding {
             place: self.place.0.clone(),
             severity: Some(self.severity.0),
             mend: self.mend.map(|mend| mend.0),
+            goes_out: self.goes_out.map(|out| out.0),
             trigger: self.trigger.0,
             fix: self.fix.0,
             rule: self.rule.0.clone(),
             text: self.text.0.clone(),
         }
+    }
+
+    /// Its number, where its reviewer does not say whether it goes out.
+    fn unsaid(&self) -> Option<usize> {
+        self.goes_out.is_none().then_some(self.number)
     }
 
     /// Whether `where` names a file of the diff, itself or as the caller it reaches the code through.
@@ -1160,6 +1175,24 @@ impl Findings {
             files.swap_remove(at);
         }
         None
+    }
+
+    /// Why a verdict on a coworker's request can't be taken with them: whoever sends them to the author has to know of each
+    /// whether it goes out.
+    pub(crate) fn may_go_out(&self) -> Result<(), Refusal> {
+        let unsaid: Vec<String> = self
+            .findings
+            .iter()
+            .filter_map(Finding::unsaid)
+            .map(|number| number.to_string())
+            .collect();
+        match unsaid.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::new(format!(
+                "a coworker opened this request, and a team lead sends them your findings: give finding {} the field {GOES_OUT}.",
+                unsaid.join(", ")
+            ))),
+        }
     }
 
     /// The verdict's thread message: each finding numbered with its tags, the components, then the judgements of earlier

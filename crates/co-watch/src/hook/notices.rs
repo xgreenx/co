@@ -633,8 +633,19 @@ impl<G: GitHub> Teller<G> {
             }
         };
         let mut untold = Ok(());
+        // The duty `coworkers` asks the lead for an answer to a coworker's words, and for nothing else that people write there.
+        let is_coworkers = self.linking(pr).iter().any(|task| task.is_coworkers(pr));
         for told in &told {
-            untold = self.say(&linked, &url, told).and(untold);
+            let left = match is_coworkers {
+                true => told.beside_words(),
+                false => Some(told.clone()),
+            };
+            let Some(told) = left else {
+                continue;
+            };
+            let lead = is_coworkers.then(|| self.lead_of(pr)).flatten();
+            let hears = lead.as_ref().unwrap_or(&linked);
+            untold = self.say(hears, &url, &told).and(untold);
         }
         self.tell_reviewers(pr, &told).and(untold)
     }
@@ -795,6 +806,18 @@ impl<G: GitHub> Teller<G> {
     /// `note` without its words where they hold a credential.
     fn cleaned(&self, note: Note) -> Note {
         note.cleaned(|text| self.reads.settings.secret(text).is_some())
+    }
+
+    /// The open task linking `pr` and its lead; none where they do not read.
+    fn lead_of(&self, pr: &PullRequestRef) -> Option<Linked> {
+        let lead = self.reads.present(|index, present| {
+            let (task, _) = Linked::find(index.open(), pr)?;
+            Linked::lead(task, present)
+        });
+        lead.unwrap_or_else(|error| {
+            tracing::warn!(%pr, %error, "co watch.github: the lead of its task was not read");
+            None
+        })
     }
 
     /// The open task linking `pr` and who hears of it.

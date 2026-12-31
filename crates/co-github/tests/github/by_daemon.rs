@@ -346,6 +346,7 @@ fn full() -> FakeGitHub {
         .insert(url(), vec![note()]);
     let spoken = Spoken {
         review: Some(9),
+        at_line: None,
         note: note(),
     };
     github.inline.insert(url(), vec![spoken]);

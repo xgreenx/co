@@ -721,6 +721,7 @@ impl Case {
             typed: Some(typed),
             words: &[],
             judged: &[],
+            answers: &[],
             clone: None,
             taken: None,
             rounds: &[],

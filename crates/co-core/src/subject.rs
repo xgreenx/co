@@ -264,6 +264,16 @@ impl FromStr for PullRequestRef {
     }
 }
 
+impl PullRequestRef {
+    /// Whether `link` is that of something on its page, such as a comment. GitHub writes the letters of a repository as its owner
+    /// does.
+    pub fn holds(&self, link: &str) -> bool {
+        link.split_once('#').is_some_and(|(page, part)| {
+            !part.is_empty() && page.parse::<PullRequestRef>().is_ok_and(|pr| pr == *self)
+        })
+    }
+}
+
 crate::as_text!(PullRequestRef);
 
 impl fmt::Display for PullRequestRef {

@@ -50,6 +50,7 @@ use crate::{
         Seen,
         Stood,
         WaitsOn,
+        comment::OnConversation,
         program::{
             Programs,
             Runnable as _,
@@ -116,6 +117,9 @@ impl Act {
     /// It as GitHub takes it; none for an act of several steps.
     fn on_github(&self) -> Option<Box<dyn OnGitHub + '_>> {
         if let Some(on) = OnPull::of(self) {
+            return Some(Box::new(on));
+        }
+        if let Some(on) = OnConversation::of(self) {
             return Some(Box::new(on));
         }
         if let Some(on) = OnRun::of(self) {

@@ -216,6 +216,12 @@ pub trait GitHub: Sync {
     /// What people of the repository wrote on the PR, oldest first: comments, reviews and what those say of single lines. None of
     /// the company's own, and no commit. The lines are read only where a person gave a review.
     fn spoken(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>> {
+        let mut written = self.written(pr)?;
+        written.retain(|one| one.note.asks());
+        Ok(written)
+    }
+    /// The same with what the company and everybody else wrote there.
+    fn written(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>> {
         let read = self.activity(slice::from_ref(pr))?.whole()?;
         // The activity holds the newest hundred alone, and anybody could write a person's words out of it: it names the edits
         // of reviews and nothing else.
@@ -225,22 +231,24 @@ pub trait GitHub: Sync {
             Some(activity) => activity.in_conversation(all).notes,
             None => all,
         };
-        let mut spoken: Vec<Spoken> = all
+        let mut written: Vec<Spoken> = all
             .into_iter()
-            .filter(Note::asks)
             .map(|note| Spoken {
                 review: PostId::review(&note.url),
+                at_line: None,
                 note,
             })
             .collect();
-        if spoken.iter().any(|one| one.review.is_some()) {
-            let inline = self.inline(pr)?.into_iter();
-            spoken.extend(inline.filter(|one| one.note.asks()));
+        if written
+            .iter()
+            .any(|one| one.review.is_some() && one.note.asks())
+        {
+            written.extend(self.inline(pr)?);
         }
         // A review without words of its own says only what stands at its lines.
-        spoken.retain(|one| !one.note.text.trim().is_empty());
-        spoken.sort_by_key(|one| one.note.at);
-        Ok(spoken)
+        written.retain(|one| !one.note.text.trim().is_empty());
+        written.sort_by_key(|one| one.note.at);
+        Ok(written)
     }
     /// Whether one of the repository's own people or our App wrote `posted` on `pr`, as GitHub tells this account.
     fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool>;

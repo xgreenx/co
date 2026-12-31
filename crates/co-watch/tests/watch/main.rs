@@ -21,6 +21,7 @@ mod contracts;
 mod conversations;
 mod costs;
 mod covers;
+mod coworkers;
 mod crowded;
 mod daemoncost;
 mod dayreader;

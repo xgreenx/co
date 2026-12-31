@@ -12,6 +12,7 @@ use co_core::{
 use co_messages::messages::mailroom::AskedResearch;
 use co_store::{
     action::Action,
+    assignments::Room,
     roster::Roster,
 };
 
@@ -107,7 +108,7 @@ impl Offers<'_> {
                     session: session.clone(),
                     action: action.clone(),
                     // One that knows more is the chat's own work.
-                    apart: true,
+                    room: Room::Apart,
                     read: Vec::new(),
                 });
             }

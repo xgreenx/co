@@ -15,6 +15,7 @@ use co_core::{
     Group,
     MANAGER,
     NamesChange,
+    PrCoworkers,
     PrHolds,
     PrLinked,
     PrRow,
@@ -74,6 +75,8 @@ pub struct Link {
     pub from: LinkedFrom,
     /// The push whose verdicts count on it ([`Company::read_on_push`]).
     pub pushed: Option<PushCounts>,
+    /// Whether a coworker opened it: a person outside the staff whom GitHub names one of its repository's own people.
+    pub coworkers: bool,
 }
 
 /// A link's outcome: the task after the steps the link decided, and whether the link gave it co's own route.
@@ -227,7 +230,11 @@ impl Company<'_> {
             .into(),
         };
         let routed = task.route.is_some();
-        let task = self.append(write, task_id, named, None)?;
+        let mut task = self.append(write, task_id, named, None)?;
+        if link.coworkers && !task.is_coworkers(pr) {
+            let theirs = PrCoworkers { url: pr.clone() };
+            task = self.append(write, task_id, theirs.into(), None)?;
+        }
         self.reads_kind(write, task, pr, &link.files)?;
         if let Some(pushed) = &link.pushed {
             self.append(write, task_id, pushed.clone().into(), None)?;

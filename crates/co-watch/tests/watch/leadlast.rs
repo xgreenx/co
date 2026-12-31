@@ -182,6 +182,7 @@ impl Asks {
                 place: "src/count.rs:12".into(),
                 severity: None,
                 mend: None,
+                goes_out: None,
                 trigger: Trigger::Realistic,
                 fix: Fix::Small,
                 rule: "RC-01".into(),

@@ -85,6 +85,7 @@ pub(crate) fn finding(severity: Severity, place: &str) -> Tags {
         place: place.into(),
         severity: Some(severity),
         mend: None,
+        goes_out: None,
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".into(),

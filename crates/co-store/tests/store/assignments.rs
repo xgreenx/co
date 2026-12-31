@@ -14,6 +14,8 @@ use co_core::{
     ChangeOpened,
     ChangeShown,
     Decision,
+    PrCoworkers,
+    PrOutside,
     PrSettled,
     PrState,
     TakeSaid,
@@ -35,6 +37,7 @@ use co_store::{
         Assignment,
         Assignments,
         Goes,
+        Room,
     },
     log::LogRow as _,
     roster::{
@@ -60,6 +63,12 @@ const NUMBER: &str = "C-0001";
 const BUILDER: &str = "local_builder";
 const READER: &str = "local_reader";
 const OTHER: &str = "local_other";
+/// In a conversation that knows the review, whatever else that knows.
+const ANY: Goes = Goes::Itself { room: Room::Any };
+/// In one that knows nothing else.
+const APART: Goes = Goes::Itself { room: Room::Apart };
+/// In the one that was begun for it.
+const OWN: Goes = Goes::Itself { room: Room::Own };
 
 /// A task with a row that its builder took and whose request is linked, and a staff of developers whose chats all change their
 /// conversation. Each line is written a minute after the one before.
@@ -399,20 +408,34 @@ fn a_reader_goes_where_the_review_is_known_and_an_author_where_nothing_else_is()
     let goes = |case: &Case| -> Outcome<Option<Goes>> {
         Ok(case.reader()?.and_then(|one| one.goes))
     };
-    assert_eq!(goes(&case)?, Some(Goes::Itself { apart: false }));
+    assert_eq!(goes(&case)?, Some(ANY));
     case.begins(READER, "cleared")?;
     assert_eq!(goes(&case)?, None, "its member chose this one");
     case.knows(READER, "cleared", false, &["Bell", URL])?;
     case.assigns(READER, URL)?;
-    assert_eq!(
-        goes(&case)?,
-        Some(Goes::Itself { apart: false }),
-        "what is new of it is laid there"
-    );
+    assert_eq!(goes(&case)?, Some(ANY), "what is new of it is laid there");
 
     case.knows(BUILDER, "first", false, &["Menu", URL])?;
     case.assigns(BUILDER, URL)?;
-    assert_eq!(goes(&case)?, Some(Goes::Itself { apart: true }));
+    assert_eq!(goes(&case)?, Some(APART));
+    Ok(())
+}
+
+/// Breaks: send the reader of a coworker's request wherever the review is known; or take a stranger for a coworker.
+#[test]
+fn the_review_of_a_coworkers_request_has_a_conversation_of_its_own() -> Outcome {
+    let case = Case::open()?;
+    let opened = PrOutside {
+        url: pull(URL),
+        author: "ada".to_owned(),
+    };
+    case.write("co-watch", opened)?;
+    case.assigns(READER, URL)?;
+    let goes =
+        || -> Outcome<Option<Goes>> { Ok(case.reader()?.and_then(|one| one.goes)) };
+    assert_eq!(goes()?, Some(ANY));
+    case.write("co-watch", PrCoworkers { url: pull(URL) })?;
+    assert_eq!(goes()?, Some(OWN));
     Ok(())
 }
 
@@ -473,6 +496,6 @@ fn what_a_conversation_knows_gives_its_member_nothing() -> Outcome {
     assert!(have.iter().all(|one| one.session != BUILDER));
     case.assigns(BUILDER, URL)?;
     let reads = case.reader()?.ok_or("a reader")?;
-    assert_eq!(reads.goes, Some(Goes::Itself { apart: true }));
+    assert_eq!(reads.goes, Some(APART));
     Ok(())
 }

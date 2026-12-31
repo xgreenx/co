@@ -95,6 +95,7 @@ fn desk() -> Desk {
             place: "a.txt:3".into(),
             severity: Some(severity),
             mend: None,
+            goes_out: None,
             trigger: Trigger::Realistic,
             fix: Fix::Small,
             rule: "none".into(),

@@ -29,12 +29,19 @@ use co_core::{
     Home,
     PullRequestRef,
     Refuses,
+    RoleKey,
     Scope,
     Sha,
     TaskId,
+    WordAnswered,
     replace::Replace as _,
 };
-use co_store::task::Earlier;
+use co_github::Spoken;
+use co_store::task::{
+    Earlier,
+    Task,
+    owed,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -208,8 +215,26 @@ pub struct ReviewForm {
     /// The parts of the change that its reviewer did not have printed yet, as the change lay beside it when it was read.
     #[serde(skip)]
     unread: BTreeSet<usize>,
+    /// Whether a coworker opened the request, so that each finding says whether it goes out.
+    #[serde(skip)]
+    pub is_coworkers: bool,
+    /// What the coworker who opened the request wrote to the reviewer's role, each with the answer that the reviewer writes: a team
+    /// lead reads it before it goes out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    coworker: Vec<WordPut>,
     /// The review.
     review: Entries,
+}
+
+/// Words of a coworker that wait for an answer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WordPut {
+    page: String,
+    since: At,
+    says: String,
+    #[serde(default)]
+    answer: String,
 }
 
 /// A form that its reviewer filled in.
@@ -223,6 +248,8 @@ pub struct Filled {
     pub critical: Option<String>,
     /// What the reviewer says of each thing that its earlier reviews missed.
     pub met: Vec<MetAnswer>,
+    /// Its answers to the coworker who opened the request.
+    pub answers: Vec<WordAnswered>,
 }
 
 impl Filled {
@@ -262,6 +289,7 @@ impl Filled {
             checks: passed,
             critical: critical.clone(),
             met,
+            answers: Vec::new(),
         })
     }
 }
@@ -489,7 +517,15 @@ impl ReviewForm {
             Some(_) => self.rounds,
             None => self.rounds.map(|begun| old.rounds.unwrap_or(begun)),
         };
+        let mut coworker = self.coworker;
+        for one in &mut coworker {
+            let same = |had: &&WordPut| (&had.page, had.since) == (&one.page, one.since);
+            if let Some(had) = old.coworker.iter().find(same) {
+                one.answer.clone_from(&had.answer);
+            }
+        }
         Ok(ReviewForm {
+            coworker,
             rounds,
             gave,
             checks,
@@ -560,7 +596,47 @@ impl ReviewForm {
                 "put what still holds of it into the fields, then take it out",
             );
         }
+        for (at, one) in self.coworker.iter().enumerate() {
+            if one.answer.trim().is_empty() {
+                gaps.empty(
+                    &format!(".coworker[{at}].answer"),
+                    "the answer to these words of the request's author, as they will read it",
+                );
+            }
+        }
+        let answers = self.coworker.iter().map(|one| WordAnswered {
+            url: self.request.clone(),
+            page: one.page.clone(),
+            since: one.since,
+            text: one.answer.clone(),
+        });
+        let filled = filled.map(|filled| Filled {
+            answers: answers.collect(),
+            ..filled
+        });
         gaps.none_in(filled)
+    }
+
+    /// Puts to the reviewer in `role` what the coworker who opened the request wrote to that role, where people `spoke` there and
+    /// `task` links it: each of their words that nobody of the role answered yet.
+    pub fn puts_words(&mut self, task: &Task, role: &RoleKey, spoken: &[Spoken]) {
+        let request = &self.request;
+        let owed = task.owed(request, spoken).into_iter();
+        let words = owed.filter_map(|one| {
+            let is_open = task.word_answer(request, &one.item).is_none();
+            let is_of_role = one.role.as_ref() == Some(role);
+            match one.about {
+                owed::About::Word(word) if is_open && is_of_role => Some(WordPut {
+                    page: word.note.url.clone(),
+                    since: word.note.since(),
+                    says: word.note.text,
+                    answer: String::new(),
+                }),
+                _ => None,
+            }
+        });
+        self.coworker = words.collect();
+        self.is_coworkers = true;
     }
 }
 
@@ -959,6 +1035,7 @@ impl Known<'_> {
             position: position.map(str::to_owned),
             draft: false,
             words: None,
+            coworker: Vec::new(),
             clone,
             checks: self.checks()?,
             critical: None,
@@ -966,6 +1043,7 @@ impl Known<'_> {
             rounds: None,
             gave: None,
             unread: BTreeSet::new(),
+            is_coworkers: false,
             review: self.review()?,
         })
     }

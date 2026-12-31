@@ -57,6 +57,7 @@ use co_store::{
         Act,
         Action,
     },
+    assignments::Room,
     exchanges::Exchanges,
     log::LogRow as _,
     roster::{
@@ -343,7 +344,7 @@ impl Case {
             state.next = vec![Next {
                 session: chat.session.to_owned(),
                 action,
-                apart: false,
+                room: Room::Any,
                 read,
             }];
         });
@@ -1720,7 +1721,12 @@ fn a_review_apart_that_a_chat_left_is_one_still() -> Outcome {
     });
     case.logs(&[begun.line()?])?;
     case.next(READER.action)?;
-    case.set(|state| state.next.iter_mut().for_each(|next| next.apart = true));
+    case.set(|state| {
+        state
+            .next
+            .iter_mut()
+            .for_each(|next| next.room = Room::Apart)
+    });
     assert_eq!(case.pass(NOW)?.len(), 1);
     assert_eq!(fs::read_to_string(case.file())?, "the review");
     let roster = case.folder.store().reading().roster()?;
@@ -1765,7 +1771,12 @@ fn a_review_apart_of_another_author_vouches_for_no_other_conversation() -> Outco
             reviews_line(then, &READER, READER.conversation, true)?,
         ])?;
         case.next(READER.action)?;
-        case.set(|state| state.next.iter_mut().for_each(|next| next.apart = true));
+        case.set(|state| {
+            state
+                .next
+                .iter_mut()
+                .for_each(|next| next.room = Room::Apart)
+        });
         assert_eq!(case.pass(NOW)?.len(), 1);
         assert_ne!(
             fs::read_to_string(case.file())?,
@@ -1805,7 +1816,12 @@ fn a_review_apart_vouches_for_none_that_the_store_has() -> Outcome {
     let again = "2026-12-17T12:12:00+00:00";
     case.logs(&[reviews_line(again, &READER, READER.conversation, false)?])?;
     case.next(READER.action)?;
-    case.set(|state| state.next.iter_mut().for_each(|next| next.apart = true));
+    case.set(|state| {
+        state
+            .next
+            .iter_mut()
+            .for_each(|next| next.room = Room::Apart)
+    });
     assert_eq!(case.pass("2026-12-17T12:21:00Z")?.len(), 1);
     assert_ne!(fs::read_to_string(case.file())?, talk);
     Ok(())

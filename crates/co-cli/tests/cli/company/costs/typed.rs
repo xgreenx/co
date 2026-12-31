@@ -282,6 +282,9 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
     typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
+    typed("developer", "pr words $PR").may(&[ASKED_OF_GITHUB, GH_AND_GIT]),
+    // It ends with 1: a member opened the request.
+    typed("team-lead", "pr reply $PR || [ $? = 1 ]").may(&[LOGS, STAMPS]),
     typed("architect", "verdict $TASK $PR --sha $HEAD --findings $REVIEW").may(&[
         LOGS,
         grows(

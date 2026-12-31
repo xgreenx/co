@@ -536,6 +536,48 @@ fn the_app_approves_on_its_own_sign_in() {
     assert_eq!(token, "made-up");
 }
 
+/// Breaks: post a comment that is there; take one from before the start, or somebody else's with the same words, for it; or post anew after
+/// a stop.
+#[test]
+fn a_comment_is_found_again_and_posted_once() {
+    let says = |id: u32, by: &str| {
+        format!(
+            r#"{{"html_url":"{PR}#issuecomment-{id}","user":{{"login":"{by}","type":"Bot"}},"created_at":"2026-12-03T08:00:05Z",
+                "updated_at":"2026-12-03T08:00:05Z","author_association":"NONE","body":"Two findings.\r\n\r\nOne is small."}}"#
+        )
+    };
+    let there = |all: &[String]| Answer::ok(format!("[{}]", all.join(",")));
+    let act = Act::Comment {
+        pr: PR.parse().expect("a pull request"),
+        head: sha(HEAD),
+        text: "Two findings.\n\nOne is small.\n".to_owned(),
+    };
+    let old = [says(40, BOT_LOGIN), says(41, "ada")];
+    let [first, second] = &old;
+    let after = [first.clone(), second.clone(), says(42, BOT_LOGIN)];
+    let first = there(&old[..1]);
+    let script = ScriptedGh::new(&[
+        first,
+        there(&old),
+        Answer::ok("{}"),
+        there(&after),
+        there(&after),
+        there(&after),
+    ]);
+    let company = Company::new(script.gh());
+    let (doers, app) = (company.doers(), doer("app"));
+    let before = doers.before(&act, &app, false).expect("it can start");
+    assert_eq!(before.newest, Some(40));
+    let done = Seen::Done {
+        link: Some(format!("{PR}#issuecomment-42")),
+        by: Some(BOT_LOGIN.to_owned()),
+    };
+    assert_eq!(doers.start(&act, &app, &before), done);
+    assert_eq!(doers.seen(&act, &before, None), done);
+    assert_eq!(doers.start(&act, &app, &before), done);
+    assert_eq!(script.writes(), 1);
+}
+
 /// GitHub's call merges over a rule that doesn't bind the account; its button doesn't. Break: leave the rules to the
 /// call.
 #[test]

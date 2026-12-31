@@ -3,6 +3,8 @@
 //! that come later are told by themselves. But for a newer commit, the last of them rest for [`TAKE_BACK`] first. An author
 //! who is on the next piece by then keeps that, and whoever is free goes on with the request.
 //!
+//! A coworker, who is no member, hears on their request of what `coworkers` has the team lead send.
+//!
 //! The team lead's approve ends the `changes` given before it, so those are told to nobody.
 
 use std::{
@@ -189,6 +191,32 @@ struct Given {
     by: String,
     role: String,
     at: At,
+}
+
+/// What says when a round is over.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RoundEnds {
+    /// When the first `changes` at its commit were given.
+    pub(crate) first: Option<At>,
+    /// When the last were.
+    pub(crate) last: Option<At>,
+    /// Whether every seat has its verdict.
+    pub(crate) is_whole: bool,
+}
+
+impl RoundEnds {
+    /// When it is over: the last `changes` rest for [`TAKE_BACK`], and a seat without a verdict has until [`ROUND`] after the
+    /// first ones. One that lacks a time is over `now`.
+    pub(crate) fn over(self, now: Timestamp) -> Timestamp {
+        let after = |at: Option<At>, rest: Duration| {
+            at.map_or(now, |at| Timestamp::from(at) + rest)
+        };
+        let settled = after(self.last, TAKE_BACK);
+        match self.is_whole {
+            true => settled,
+            false => settled.max(after(self.first, ROUND)),
+        }
+    }
 }
 
 /// What ended a round.
@@ -378,14 +406,15 @@ impl Open {
                     .chain(asked.iter().map(|(given, _)| given.at))
                     .min();
                 let last = asked.iter().map(|(given, _)| given.at).max();
-                let after = |at: Option<At>, rest: Duration| {
-                    at.map_or(now, |at| Timestamp::from(at) + rest)
-                };
-                let settled = after(last, TAKE_BACK);
                 let seats = turns.unanswered(change)?;
+                let ends = RoundEnds {
+                    first,
+                    last,
+                    is_whole: seats.is_empty(),
+                };
                 let (over, end) = match seats.as_slice() {
-                    [] => (settled, End::Whole),
-                    seats => (settled.max(after(first, ROUND)), End::Late(seats)),
+                    [] => (ends.over(now), End::Whole),
+                    seats => (ends.over(now), End::Late(seats)),
                 };
                 if over <= now {
                     tell(&mut round, head, asked, end);

@@ -32,6 +32,7 @@ use crate::{
         main_ref,
     },
     git_dir::GitDir,
+    globs::Globs,
     heard::{
         Seen,
         heard,
@@ -55,6 +56,7 @@ use crate::{
         MANAGER,
         RoleNames,
     },
+    row_id::DecisionId,
     subject::Repo,
 };
 
@@ -501,6 +503,12 @@ impl Build {
         Ok(asked.collect())
     }
 
+    /// What stays with us of the reviews of coworkers' requests by a decision of the owner, as `reviews.toml` lists it.
+    pub fn kept_back(&self) -> Result<Vec<ClosedPaths>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().kept_back)
+    }
+
     /// The importances of `routing.toml` whose paths need none of those questions, as `reviews.toml` lists them.
     pub fn skipped_rounds(&self) -> Result<Vec<String>, ConfigError> {
         let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
@@ -902,6 +910,20 @@ struct Reviews {
     /// The importances of `routing.toml` whose paths need none of these rounds.
     #[serde(default)]
     skip_rounds: Vec<String>,
+    #[serde(default)]
+    kept_back: Vec<ClosedPaths>,
+}
+
+/// What no coworker reads on a request before the owner says so, as `reviews.toml` lists it under `[[kept_back]]`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClosedPaths {
+    /// The repository.
+    pub repo: Repo,
+    /// The files whose findings stay with us.
+    pub paths: Globs,
+    /// The owner's decision that closes them.
+    pub decision: DecisionId,
 }
 
 /// One more round of a review, as `reviews.toml` lists it under `[[round]]`.

@@ -4,6 +4,7 @@ use std::{
     env,
     path::Path,
     process::ExitCode,
+    slice,
 };
 
 use clap::Args;
@@ -20,6 +21,7 @@ use co_core::{
     TaskId,
 };
 use co_github::{
+    Answers,
     GitHub,
     GitReads as _,
     PullRequest,
@@ -202,12 +204,19 @@ impl LinkArgs {
         };
         let files = github.changed_files(&pr)?;
         let pushed = co.read_on_push(github, id.as_str(), &pr, &files)?;
+        let coworkers = pr.outside() && {
+            let of = &pr.reference;
+            let heads = github.heads(slice::from_ref(of)).and_then(Answers::whole);
+            // The daemon asks again where GitHub gives no answer.
+            heads.is_ok_and(|heads| heads.get(of).is_some_and(|head| head.member))
+        };
         Ok(Link {
             files,
             default,
             pr,
             from,
             pushed,
+            coworkers,
         })
     }
 }

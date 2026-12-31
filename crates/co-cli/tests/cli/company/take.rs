@@ -494,6 +494,7 @@ fn a_take_prints_what_the_reviews_of_its_request_still_ask() {
             place: "docs/flow.md:3".into(),
             severity: Some(Severity::High),
             mend: None,
+            goes_out: None,
             trigger: Trigger::Realistic,
             fix: Fix::Small,
             rule: "none".into(),

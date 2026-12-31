@@ -1969,6 +1969,7 @@ impl Index {
                             self.approved_runs.entry(run).or_default().insert(by);
                         }
                         Act::Approve { .. }
+                        | Act::Comment { .. }
                         | Act::StartWorkflow { .. }
                         | Act::Rerun { .. }
                         | Act::Cancel { .. }
