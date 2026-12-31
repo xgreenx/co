@@ -236,6 +236,8 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "tell $TASK --body-file -")
         .given("hello")
         .may(&[NAMED]),
+    typed("developer", "findings known").may(&[LOGS, STAMPS]),
+    typed("developer", "findings known --weeks").may(&[LOGS, STAMPS]),
     typed("developer", "gripe slow").may(&[NAMED]),
     typed("developer", "gripes").may(&[NAMED]),
     typed("manager", "gripes end --no 'it is quick' G-0001").may(&[NAMED]),

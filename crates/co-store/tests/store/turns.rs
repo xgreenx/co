@@ -23,7 +23,6 @@ use co_core::{
     Created,
     Decision,
     Event,
-    Fix,
     Joined,
     Judged,
     Leftover,
@@ -42,7 +41,6 @@ use co_core::{
     StepTaken,
     TEAM_LEAD,
     Tags,
-    Trigger,
     Unassigned,
     Verdict,
     VerdictAct,
@@ -58,6 +56,7 @@ use co_fixtures::{
     tasks::{
         TaskFolder,
         commit_id,
+        found,
         pull,
         subject,
     },
@@ -1446,19 +1445,6 @@ fn the_turn_stays_at_the_head_while_older_commits_are_spoken_of() {
         Some(commit_id(&older)),
         "the turn never moves back"
     );
-}
-
-/// A finding a typed review names.
-fn found() -> Tags {
-    Tags {
-        place: "a.txt:3".into(),
-        severity: None,
-        mend: None,
-        trigger: Trigger::Realistic,
-        fix: Fix::Small,
-        rule: "none".into(),
-        text: "drops the row.".into(),
-    }
 }
 
 /// Break: drop the member or the role filter in `Task::verdicts_of`, and another member's or position's verdict is

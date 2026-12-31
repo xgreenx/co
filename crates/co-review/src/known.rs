@@ -120,6 +120,41 @@ pub struct Known {
 }
 
 impl Known {
+    /// Adds what `review` of `task`, on a request of `repo`, left of its `findings`.
+    fn add(
+        &mut self,
+        task: &Task,
+        (repo, review): (&Repo, &MergedReview<'_>),
+        findings: &[MergedFinding<'_>],
+    ) {
+        let given = &review.given;
+        let left = findings
+            .iter()
+            .filter(|one| one.became.is_none() && one.held.is_none());
+        for one in left {
+            let part = match one.mend {
+                Mend::Leave => &mut self.issues,
+                // Those of a closed task from before the word go nowhere: it closed over them.
+                Mend::Later if task.open() || one.tags.mend.is_some() => {
+                    &mut self.waiting
+                }
+                Mend::Later | Mend::Now => continue,
+            };
+            let shown = task.shown_by(&review.change);
+            let request =
+                shown.map_or_else(|| review.change.to_string(), ToString::to_string);
+            let by = task.member_id(given.session);
+            part.entry(repo.clone()).or_default().push(LeftThere {
+                place: one.tags.place.clone(),
+                text: one.tags.text.clone(),
+                request,
+                sha: given.body.sha.clone(),
+                reviewer: task.reviewer(by, given.body).to_owned(),
+                merged: review.day(),
+            });
+        }
+    }
+
     /// Writes the `part` of it under `head`, a repository after the other.
     fn part(
         f: &mut fmt::Formatter<'_>,
@@ -169,6 +204,29 @@ pub struct Week {
     pub leave: usize,
 }
 
+impl Week {
+    /// The Monday of the week in which the request of `review` merged.
+    fn of(review: &MergedReview<'_>) -> Date {
+        let merged = review.day();
+        let since_monday = merged.weekday().to_monday_zero_offset();
+        merged.saturating_sub(i64::from(since_monday).days())
+    }
+
+    /// Counts a finding of that kind.
+    fn add(&mut self, mend: Mend, is_mended: bool) {
+        let kind = match mend {
+            Mend::Now => &mut self.now,
+            Mend::Later => &mut self.later,
+            Mend::Leave => {
+                self.leave += 1;
+                return;
+            }
+        };
+        kind.found += 1;
+        kind.mended += usize::from(is_mended);
+    }
+}
+
 /// What one round of the reviews found and took, all reviews together.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RoundSum {
@@ -212,6 +270,18 @@ pub struct Weeks {
     pub weeks: BTreeMap<Date, Week>,
     /// The rounds of the reviews that were asked in rounds, the first one first.
     pub rounds: Vec<RoundSum>,
+}
+
+impl Weeks {
+    /// Counts the `rounds` of one review, each with those of its number.
+    fn add(&mut self, rounds: &[ReviewRound]) {
+        if self.rounds.len() < rounds.len() {
+            self.rounds.resize(rounds.len(), RoundSum::default());
+        }
+        for (sum, round) in self.rounds.iter_mut().zip(rounds) {
+            sum.add(round);
+        }
+    }
 }
 
 /// `sum` for each of `count`, with one place behind the point.
@@ -310,32 +380,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let tasks: Vec<Arc<Task>> = self.store.as_ref().tasks()?.tasks;
         for task in &tasks {
             for (repo, review, findings) in asked.of(task) {
-                let is_left =
-                    |one: &&MergedFinding<'_>| one.became.is_none() && one.held.is_none();
-                for one in findings.iter().filter(is_left) {
-                    let part = match one.mend {
-                        Mend::Leave => &mut known.issues,
-                        // Those of a closed task from before the word go nowhere: it closed over them.
-                        Mend::Later if task.open() || one.tags.mend.is_some() => {
-                            &mut known.waiting
-                        }
-                        Mend::Later | Mend::Now => continue,
-                    };
-                    let shown = task.shown_by(&review.change);
-                    let given = &review.given;
-                    let by = task.member_id(given.session);
-                    part.entry(repo.clone()).or_default().push(LeftThere {
-                        place: one.tags.place.clone(),
-                        text: one.tags.text.clone(),
-                        request: shown.map_or_else(
-                            || review.change.to_string(),
-                            ToString::to_string,
-                        ),
-                        sha: given.body.sha.clone(),
-                        reviewer: task.reviewer(by, given.body).to_owned(),
-                        merged: review.day(),
-                    });
-                }
+                known.add(task, (&repo, &review), &findings);
             }
         }
         for left in known.issues.values_mut().chain(known.waiting.values_mut()) {
@@ -355,39 +400,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let tasks: Vec<Arc<Task>> = self.store.as_ref().tasks()?.tasks;
         for task in &tasks {
             for (_, review, findings) in asked.of(task) {
-                let merged = review.day();
-                let since_monday = merged.weekday().to_monday_zero_offset();
-                let monday = merged.saturating_sub(i64::from(since_monday).days());
-                let week = weeks.weeks.entry(monday).or_default();
+                let week = weeks.weeks.entry(Week::of(&review)).or_default();
                 // Several tasks may link one request.
                 if seen.insert(review.change.clone()) {
                     week.requests += 1;
                     week.sent_back += task.rounds(&review.change).len();
                 }
                 for one in findings {
-                    let kind = match one.mend {
-                        Mend::Now => &mut week.now,
-                        Mend::Later => &mut week.later,
-                        Mend::Leave => {
-                            week.leave += 1;
-                            continue;
-                        }
-                    };
-                    kind.found += 1;
                     let is_mended = match (one.became, one.held) {
                         (Some(became), _) => *became == Became::Fixed,
                         (None, Some(held)) => plans.done(task, held)?,
                         (None, None) => false,
                     };
-                    kind.mended += usize::from(is_mended);
+                    week.add(one.mend, is_mended);
                 }
-                let rounds = &review.given.body.rounds;
-                if weeks.rounds.len() < rounds.len() {
-                    weeks.rounds.resize(rounds.len(), RoundSum::default());
-                }
-                for (sum, round) in weeks.rounds.iter_mut().zip(rounds) {
-                    sum.add(round);
-                }
+                weeks.add(&review.given.body.rounds);
             }
         }
         Ok(weeks)

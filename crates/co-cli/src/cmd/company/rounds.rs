@@ -23,17 +23,17 @@ use crate::cmd::hook::{
 };
 
 /// The questions of a review of `pr`, each of which opens a round after the first.
-pub(super) struct Questions<'q> {
-    pub(super) pr: &'q PullRequestRef,
+pub(crate) struct Questions<'q> {
+    pub(crate) pr: &'q PullRequestRef,
     /// The file of its form.
-    pub(super) form: &'q Path,
+    pub(crate) form: &'q Path,
     /// What the settings ask.
-    pub(super) texts: Vec<String>,
+    pub(crate) texts: Vec<String>,
 }
 
 impl Questions<'_> {
     /// The one that opens `round`; none for the first, and past the last.
-    pub(super) fn opens(&self, round: usize) -> Option<Question<'_>> {
+    pub(crate) fn opens(&self, round: usize) -> Option<Question<'_>> {
         Some(Question {
             pr: self.pr,
             form: self.form,
@@ -45,7 +45,7 @@ impl Questions<'_> {
 }
 
 /// The question of a round, as its reviewer reads it.
-pub(super) struct Question<'q> {
+pub(crate) struct Question<'q> {
     pr: &'q PullRequestRef,
     form: &'q Path,
     round: usize,
@@ -80,7 +80,7 @@ impl fmt::Display for Question<'_> {
 }
 
 /// What a member does in its conversation.
-pub(super) trait Works {
+pub(crate) trait Works {
     /// What it did there from `since` on; none where that does not read, logged.
     fn worked(&self, since: Timestamp) -> Option<Worked>;
 }

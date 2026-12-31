@@ -32,7 +32,6 @@ use co_core::{
     Clock,
     Config,
     Decision,
-    Fix,
     Group,
     Left,
     Live,
@@ -58,7 +57,6 @@ use co_core::{
     Tags,
     TakeSaid,
     Taken,
-    Trigger,
     Verdict,
     WATCHER,
     company::OWNER_WORD,
@@ -82,6 +80,7 @@ use co_fixtures::{
         URL,
         blocker,
         commit_id,
+        found,
         linked,
         pull,
         session,
@@ -193,19 +192,6 @@ use crate::{
     },
     duties::Desk,
 };
-
-/// A finding of a review.
-fn found() -> Tags {
-    Tags {
-        place: "a.txt:3".into(),
-        severity: None,
-        mend: None,
-        trigger: Trigger::Realistic,
-        fix: Fix::Small,
-        rule: "none".into(),
-        text: "drops the row.".into(),
-    }
-}
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose developer linked PR 9 on the 17th at 10:00.
 pub(crate) const TASK: &str = "T-0001";

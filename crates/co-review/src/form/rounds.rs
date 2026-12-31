@@ -27,7 +27,7 @@ use super::{
 /// How far a review is that is asked in rounds.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Rounds {
+pub(crate) struct Rounds {
     /// When the open round began.
     since: At,
     /// The place of each finding that the form held as the last round ended.
@@ -46,7 +46,7 @@ pub(crate) struct TakenBack {
 
 impl Rounds {
     /// The first one, begun at `now`.
-    pub(super) fn begun(now: Timestamp) -> Rounds {
+    pub(crate) fn begun(now: Timestamp) -> Rounds {
         Rounds {
             since: now.into(),
             held: Vec::new(),

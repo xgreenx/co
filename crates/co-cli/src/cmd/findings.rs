@@ -76,8 +76,8 @@ impl Command for FindingsArgs {
             since: known.since,
         };
         let company = &ctx.company;
-        let store = company.store(&checked)?;
         let told = if known.row {
+            let store = company.store(&checked)?;
             let what = "to have findings written into a row at once belongs";
             company.seated(store, &[MANAGER, TEAM_LEAD], what)?;
             let rows = company.acting(store)?.leave_all_for_later(asked.repo)?;
@@ -86,9 +86,9 @@ impl Command for FindingsArgs {
                 false => format!("written: {}\n", rows.join(", ")),
             }
         } else if known.weeks {
-            company.acting(store)?.reviewed_by_weeks(asked)?.to_string()
+            company.looking()?.reviewed_by_weeks(asked)?.to_string()
         } else {
-            company.acting(store)?.known_issues(asked)?.to_string()
+            company.looking()?.known_issues(asked)?.to_string()
         };
         ctx.out.print(told)?;
         Ok(ExitCode::SUCCESS)

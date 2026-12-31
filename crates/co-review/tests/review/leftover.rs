@@ -128,7 +128,7 @@ impl Desk {
     }
 
     /// From now on it is a day after the merges.
-    pub(crate) fn next_day(&mut self) -> Outcome {
+    fn next_day(&mut self) -> Outcome {
         let merged: Timestamp = AT.parse()?;
         self.go_to(merged + SignedDuration::from_hours(24));
         Ok(())

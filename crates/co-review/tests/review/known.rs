@@ -16,19 +16,18 @@ use co_fixtures::{
     pr,
     tasks::pull,
 };
-use co_review::{
-    known::{
-        Asked,
-        Mended,
-        RoundSum,
-    },
-    leftover::Which,
+use co_review::known::{
+    Asked,
+    LeftThere,
+    Mended,
+    RoundSum,
 };
 use co_store::task::Tasks as _;
 use jiff::Timestamp;
 
 use crate::{
     fixture::{
+        Desk,
         LATER,
         Outcome,
         approve,
@@ -66,7 +65,7 @@ fn the_known_issues_are_told_apart_from_what_waits_for_a_row() -> Outcome {
     desk.write_as("peer", open)?;
     let co = desk.co("manager");
     let known = co.known_issues(Asked::default())?;
-    let places = |part: Vec<&co_review::known::LeftThere>| -> Vec<String> {
+    let places = |part: Vec<&LeftThere>| -> Vec<String> {
         part.into_iter().map(|one| one.place.clone()).collect()
     };
     assert_eq!(
@@ -182,10 +181,9 @@ fn a_week_counts_what_was_found_and_what_is_mended() -> Outcome {
         "{told}"
     );
 
-    desk.next_day()?;
-    let task = desk.id().clone();
-    desk.co("manager").leave_for_later(&task, Which::Due)?;
-    let mended = |desk: &crate::fixture::Desk| -> Outcome<usize> {
+    let rows = desk.co("manager").leave_all_for_later(None)?;
+    assert_eq!(rows, [format!("{}/Later1", desk.task)]);
+    let mended = |desk: &Desk| -> Outcome<usize> {
         let weeks = desk.co("manager").reviewed_by_weeks(Asked::default())?;
         Ok(weeks.weeks.values().map(|week| week.later.mended).sum())
     };
