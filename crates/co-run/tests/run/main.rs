@@ -476,8 +476,9 @@ impl Machine {
         let (up, go) = (self.pipe("server.up"), self.pipe("server.go"));
         let mut what = self.talking(name);
         let program = std::env::current_exe().expect("this program");
+        // The lock of the build is its standard input, which a shell takes from what it starts beside itself.
         let server = format!(
-            "{UP}='{}' {GO}='{}' '{}' --exact a_server --ignored & ",
+            "{{ {UP}='{}' {GO}='{}' '{}' --exact a_server --ignored <&3 & }} 3<&0; ",
             up.display(),
             go.display(),
             program.display()
