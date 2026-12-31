@@ -3837,7 +3837,7 @@ fn a_deleted_branch_gives_its_place_to_the_next() {
 
     crowding.judge.0.line.hear(&GitHubEvent {
         branch: Some("oven".to_owned()),
-        head: Some("0".repeat(40).parse().expect("no commit")),
+        head: None,
         ..event(Kind::Push, None)
     });
 

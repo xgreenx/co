@@ -1338,23 +1338,22 @@ impl Hears for PlaceLine {
     fn hear(&self, event: &GitHubEvent) {
         let mut gone = false;
         let mut asks = false;
-        if let (Kind::Push, Some(branch), Some(head)) =
-            (event.kind, &event.branch, &event.head)
-        {
-            let moved =
-                |one: &Finished| one.is(&event.repo, branch) && one.tip.head != *head;
+        if let (Kind::Push, Some(branch)) = (event.kind, &event.branch) {
+            let moved = |one: &Finished| {
+                one.is(&event.repo, branch) && Some(&one.tip.head) != event.head.as_ref()
+            };
             if self.line.lock().whole().state().iter().any(moved) {
                 let now = self.clock.now().into();
-                let deleted = event.deletes_branch();
-                gone = deleted;
+                gone = event.head.is_none();
                 self.change(|line| {
                     line.retain_mut(|one| {
                         if !moved(one) {
                             return true;
                         }
-                        if deleted {
+                        // The branch was deleted.
+                        let Some(head) = &event.head else {
                             return false;
-                        }
+                        };
                         one.pushed(head, now);
                         asks |= one.before.is_some();
                         // Those that were to go into it wait for places of their own again.
