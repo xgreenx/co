@@ -107,7 +107,7 @@ fn added_in(
     let posted = Posted {
         shown: Shown {
             whole: vec![message],
-            named: Vec::new(),
+            ..Shown::default()
         },
         pending: true,
         log,

@@ -75,7 +75,10 @@ use co_messages::{
             Runs,
             Sitting,
         },
-        shown::Shown,
+        shown::{
+            Shown,
+            TooLongFor,
+        },
     },
 };
 use co_store::{
@@ -517,7 +520,7 @@ impl Way {
             messages.push(Received::of(sent, &directory)?);
         }
         let hook = HookRoom::hook();
-        let (shown, 0) = Shown::fitting(messages, hook, hook) else {
+        let (shown, 0) = Shown::fitting(messages, hook, hook, TooLongFor::Now) else {
             return Err("a message did not fit".into());
         };
         let brought =

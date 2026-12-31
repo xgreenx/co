@@ -11,6 +11,7 @@
     clippy::unwrap_used
 )]
 
+mod added;
 mod backwards;
 pub mod call;
 mod content;
@@ -33,5 +34,6 @@ pub mod transcript;
 pub mod turns;
 pub mod typed;
 
+pub use added::Added;
 pub use content::Content;
 pub use context::Call;

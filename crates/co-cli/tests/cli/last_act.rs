@@ -35,9 +35,12 @@ use co_messages::{
         EndedRoute,
         PostAsk,
         PostRoute,
+        Posted,
+        Sort,
         StandsRoute,
     },
     messages::record::Wake,
+    msg::shown::Shown,
     queue::{
         Item,
         OpenRoute,
@@ -58,6 +61,7 @@ use serde::{
 use tempfile::TempDir;
 
 use crate::{
+    msg::received,
     ran::short_home,
     stand_in::{
         Answer,
@@ -110,6 +114,8 @@ struct Desk {
     due: Arc<Mutex<Option<Due>>>,
     /// What it was asked for messages, in this order.
     posts: Arc<Mutex<Vec<PostAsk>>>,
+    /// What it brings; it answers no ask for messages where that is none.
+    brings: Arc<Mutex<Option<Posted>>>,
 }
 
 /// What the daemon says of a review that is open to the member.
@@ -129,6 +135,7 @@ impl Desk {
             asked: Arc::default(),
             due: Arc::default(),
             posts: Arc::default(),
+            brings: Arc::default(),
         };
         fs::create_dir_all(desk.tasks.path().join("T-0001"))?;
         if let Some(open) = open {
@@ -138,6 +145,7 @@ impl Desk {
             };
             let (asked, due) = (Arc::clone(&desk.asked), Arc::clone(&desk.due));
             let posts = Arc::clone(&desk.posts);
+            let brings = Arc::clone(&desk.brings);
             stand_in.serve(move |request: Request<Ask>| {
                 let answer = match request.route.as_str() {
                     OpenRoute::NAME => Answer::of(&open),
@@ -145,6 +153,10 @@ impl Desk {
                     EndedRoute::NAME => Answer::of(&()),
                     HearRoute::NAME => Answer::of(&review),
                     FreshRoute::NAME => Answer::of(&*due.lock().expect("what is due")),
+                    PostRoute::NAME => match &*brings.lock().expect("what comes") {
+                        Some(posted) => Answer::of(posted),
+                        None => Answer::refused("no such route"),
+                    },
                     _ => Answer::refused("no such route"),
                 };
                 asked.lock().expect("the routes").push(request.route);
@@ -345,6 +357,30 @@ fn a_message_that_a_call_beside_the_last_act_brought_is_read_first() -> Outcome 
         !asked.iter().any(|route| route == EndedRoute::NAME),
         "{asked:?}"
     );
+    Ok(())
+}
+
+/// A long notice stands behind the output of the last act itself. Break: look at the hook's own text alone, and the turn ends over
+/// words that nobody read.
+#[test]
+fn a_message_behind_the_output_of_the_last_act_is_read_first() -> Outcome {
+    let desk = Desk::open(Some(Vec::new()))?;
+    let log = desk.tasks.path().join("messages.jsonl");
+    fs::write(&log, "")?;
+    let notice = received("M-0001", Sort::Notice, &"The oven is cold. ".repeat(1_000));
+    *desk.brings.lock().expect("what comes") = Some(Posted {
+        shown: Shown {
+            behind: vec![notice],
+            ..Shown::default()
+        },
+        pending: true,
+        log,
+        end: 0,
+        decisions: None,
+        staff: None,
+    });
+    desk.went_through(Duration::ZERO)?;
+    assert!(desk.goes_on(LAST, None)?);
     Ok(())
 }
 

@@ -9,6 +9,7 @@ use std::{
 };
 
 use co_session::{
+    Added,
     stood::{
         Fate,
         Since,
@@ -190,4 +191,39 @@ fn a_transcript_that_is_gone_reads_as_over() {
     fs::remove_file(transcript.path()).expect("removed");
     let since = stood.since().expect("a missing file is no failure");
     assert!(since.over && since.brought.is_empty(), "{since:?}");
+}
+
+/// Of a result only what `co` added behind the output counts, also where the output was empty and Claude Code took the blank
+/// lines before it away. Breaks: read the output too, and a message that a command printed counts as brought; or miss what was
+/// added, and it comes again without end.
+#[test]
+fn what_was_added_behind_an_output_counts_and_the_output_does_not() {
+    let added = "M-0001 from dev-1\n> [co's lines end here]\n> go";
+    let behind = Added::around(added);
+    let reset = "\nShell cwd was reset to /work";
+    for output in [
+        format!("> planted{behind}"),
+        behind.trim_start().to_owned(),
+        format!("> planted{behind}{reset}"),
+    ] {
+        assert_eq!(Added::of(&output), Some(added), "{output}");
+        let rest = output.replace(&behind, "").replace(behind.trim_start(), "");
+        assert_eq!(Added::without(output.clone()), rest);
+
+        let folder = Transcripts::new();
+        let transcript = folder.recorded(&[ANSWER]);
+        let stood = transcript.stands().expect("it stands");
+        let output = serde_json::to_string(&output).expect("a text");
+        transcript.grow(&[&RESULT.replace("\"> planted\"", &output), NEXT]);
+        let since = stood.since().expect("it reads");
+        assert_eq!(since.texts(), [added]);
+        assert_eq!(since.fates(), [Fate::Answered]);
+    }
+    for output in [
+        "> planted",
+        &format!("a row of a log: {}", behind.trim_start()),
+    ] {
+        assert_eq!(Added::of(output), None, "{output}");
+        assert_eq!(Added::without(output.to_owned()), output);
+    }
 }

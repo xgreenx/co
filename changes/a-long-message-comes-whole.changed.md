@@ -1,0 +1,1 @@
+- **A message longer than a hook's text comes whole behind the output of the next command.** A prompt tells that it follows. It is named with `co msg show` only at the end of a turn, or where no output has the room.

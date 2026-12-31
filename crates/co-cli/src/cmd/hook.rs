@@ -60,7 +60,10 @@ use co_messages::{
         PostRoute,
         StandsRoute,
     },
-    msg::shown::Shown,
+    msg::shown::{
+        Shown,
+        TooLongFor,
+    },
     queue::{
         Item,
         OpenRoute,
@@ -518,6 +521,7 @@ impl StopHook {
                     room,
                     runs: BTreeSet::new(),
                     settings: SettingsStamp::in_env(ctx.company.env()),
+                    long: TooLongFor::Now,
                 };
                 // A daemon that does not say what they hold leaves each named in the list.
                 ask::<PostRoute>(&daemon, &asked, by.deadline())

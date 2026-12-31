@@ -23,7 +23,10 @@ use co_core::{
     Refusal,
     SettingsStamp,
 };
-use co_messages::envelope::PostAsk;
+use co_messages::{
+    envelope::PostAsk,
+    msg::shown::TooLongFor,
+};
 use co_review::reading::Printed;
 use serde::Deserialize;
 
@@ -212,10 +215,15 @@ impl FailedHook {
                     room,
                     runs: BTreeSet::new(),
                     settings: SettingsStamp::in_env(ctx.company.env()),
+                    long: TooLongFor::Call,
                 };
                 match additions.post(&asked) {
-                    Ok(shown) => steps
-                        .extend(additions.add_messages(&shown, None, room, &mut added)),
+                    Ok(shown) => steps.extend(additions.add_messages(
+                        &shown,
+                        None,
+                        room,
+                        (&mut added, &mut None),
+                    )),
                     Err(skipped) => {
                         writeln!(
                             io::stderr(),

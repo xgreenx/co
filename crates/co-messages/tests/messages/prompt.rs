@@ -97,6 +97,10 @@ use co_messages::{
             WAKE_HOLD,
         },
         reads::Reading,
+        shown::{
+            Behind,
+            TooLongFor,
+        },
         stamps::Stamps,
         wait::{
             GRACE,
@@ -111,7 +115,10 @@ use co_messages::{
         OpenRoute,
     },
 };
-use co_session::session::SessionId;
+use co_session::{
+    Added as FromCo,
+    session::SessionId,
+};
 use co_store::roster::Directory;
 use jiff::{
     SignedDuration,
@@ -373,6 +380,7 @@ fn post_ask(conversation: &str, room: HookRoom) -> PostAsk {
         room,
         runs: BTreeSet::new(),
         settings: None,
+        long: TooLongFor::Now,
     }
 }
 
@@ -547,6 +555,15 @@ impl Desk {
         }
     }
 
+    /// The same, with `long` for what no hook's text can hold.
+    fn posted_with(&self, long: TooLongFor) -> Posted {
+        let ask = PostAsk {
+            long,
+            ..post_ask(CONVERSATION, HookRoom::hook())
+        };
+        self.posting_ask(As(JOINED), now(), Arc::new(self.ear), ask)
+    }
+
     /// The joined session's next post at [`now`], whole.
     fn posted_now(&self) -> Posted {
         self.posting(As(JOINED), now(), Arc::new(self.ear), HookRoom::hook())
@@ -661,6 +678,10 @@ enum Line {
     User {
         message: Said,
     },
+    #[serde(rename = "user")]
+    Result {
+        message: Said<[Block; 1]>,
+    },
     #[serde(rename_all = "camelCase")]
     Assistant {
         message: Said,
@@ -672,10 +693,20 @@ enum Line {
 }
 
 #[derive(Serialize)]
-struct Said {
+struct Said<C = String> {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<&'static str>,
-    content: String,
+    content: C,
+}
+
+/// The result of a command.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Block {
+    ToolResult {
+        tool_use_id: &'static str,
+        content: String,
+    },
 }
 
 /// The text a hook added, one text to a list.
@@ -692,6 +723,19 @@ impl Line {
             message: Said {
                 id: None,
                 content: text.to_owned(),
+            },
+        }
+    }
+
+    /// The `output` of a command.
+    fn result(output: String) -> Line {
+        Line::Result {
+            message: Said {
+                id: None,
+                content: [Block::ToolResult {
+                    tool_use_id: "toolu_1",
+                    content: output,
+                }],
             },
         }
     }
@@ -1193,6 +1237,7 @@ fn an_ask_naming_a_session_is_refused() {
             room: HookRoom::hook(),
             runs: BTreeSet::new(),
             settings: None,
+            long: TooLongFor::Now,
         },
         session: "local_7d0c1f9e-5b2a-4c3d-8e4f-000000000000",
     };
@@ -1515,6 +1560,47 @@ fn a_message_too_long_for_any_delivery_is_named_once_and_stays_unread() {
     let after = desk.posted_now();
     assert!(after.shown.is_empty() && !after.pending, "{after:?}");
     assert_eq!(desk.prompt(), Delivery::Nothing);
+}
+
+/// Breaks: name it where a command may bring it whole; hold up a short one behind it; take one that was only told to come for
+/// delivered; put it where it has no room; or read none of it behind an output, and it comes again.
+#[test]
+fn a_long_message_comes_whole_behind_a_command() {
+    let long = "x".repeat(12_000);
+    let desk = Desk::new(&[
+        sent(1, LEAD, QUIET * 2, &long),
+        sent(2, LEAD, QUIET * 2, "Which base?"),
+    ]);
+    desk.transcribe(&[Line::user("go"), Line::answer("msg_1")]);
+    let begins = desk.posted_with(TooLongFor::Turn);
+    assert_eq!(begins.shown.ids().collect::<Vec<_>>(), [id(2)]);
+    assert!(begins.pending);
+    let said = begins.said();
+    assert!(said.contains("your next command"), "{said}");
+    assert!(!said.contains(&long));
+
+    let most = HookRoom::of(100_000);
+    let full = TooLongFor::Hook(Behind {
+        left: HookRoom::of(12_000),
+        most,
+    });
+    for waits in [TooLongFor::Call, full] {
+        let posted = desk.posted_with(waits);
+        assert!(posted.shown.is_empty() && posted.pending, "{posted:?}");
+    }
+    let free = TooLongFor::Hook(Behind { left: most, most });
+    let brought = desk.posted_with(free);
+    assert_eq!(brought.shown.ids().collect::<Vec<_>>(), [id(1)]);
+    let (beside, behind) = brought.shown.apart();
+    assert!(beside.is_empty());
+    let output = format!("built{}", FromCo::around(&behind.to_string()));
+    desk.transcribe(&[Line::result(output), Line::answer("msg_2")]);
+    desk.open();
+    assert!(!desk.unread().contains(&id(1)));
+
+    let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, &"x".repeat(100_000))]);
+    let named = desk.posted_with(free).shown.named;
+    assert_eq!(named.len(), 1, "no command could bring it");
 }
 
 /// Break: hold a name for good once it went, and one the turn's end cut off is never given again.

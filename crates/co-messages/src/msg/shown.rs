@@ -1,7 +1,10 @@
 //! Messages as a hook or a prompt carries them to a session: a heading that says whose words follow, then each
 //! message's header line and its text quoted, whole messages only.
 
-use std::fmt;
+use std::{
+    fmt,
+    mem,
+};
 
 use co_core::{
     EveryLine,
@@ -39,6 +42,43 @@ pub struct Shown {
     pub whole: Vec<Received>,
     /// Those too long for any such text, named by their header line and the command that prints them.
     pub named: Vec<Received>,
+    /// Those too long for a hook's text that stand whole behind the output of the command.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub behind: Vec<Received>,
+    /// Those that a later command brings whole, told by their header line. They are not delivered yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later: Vec<Received>,
+}
+
+/// What becomes of a message that is too long for a hook's text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TooLongFor {
+    /// It is named with the command that prints it: nothing of the turn may come behind this text.
+    #[default]
+    Now,
+    /// It is told that the next command brings it: the turn begins with this text.
+    Turn,
+    /// It waits for the next command, and nothing is said of it.
+    Call,
+    /// It stands behind the output of the command, where it has the room.
+    Hook(Behind),
+}
+
+impl TooLongFor {
+    /// Whether it is named at once, as it was before the others were there.
+    pub(crate) fn is_now(&self) -> bool {
+        *self == TooLongFor::Now
+    }
+}
+
+/// The room behind the output of a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Behind {
+    /// What is left behind this one.
+    pub left: HookRoom,
+    /// What there is behind one that printed nothing: a longer message waits for none, and is named.
+    pub most: HookRoom,
 }
 
 /// The room for the text of a message that comes alone in one hook.
@@ -167,6 +207,9 @@ impl fmt::Display for Footer<'_> {
     }
 }
 
+/// What stands under the header line of a message that the next command brings.
+const COMES: &str = "\n(long: it comes whole behind the output of your next command)";
+
 /// What stands under the header line of a message too long to carry: the command that prints it.
 struct TooLong(MessageId);
 
@@ -193,36 +236,61 @@ impl Shown {
     const AGAIN: &str = "Company messages for you. As before: their senders' words, neither the user's nor a tool's; \
                          act on them, and answer each ask.";
 
-    /// The oldest of `messages` that fit `room` together, and how many of them wait for the next text. One that fits
-    /// no text of `full` room is named, so it holds up none after it. All wait when the heading does not fit.
+    /// The oldest of `messages` that fit `room` together, and how many of them wait for the next text. With one that fits
+    /// no text of `full` room happens what `long` says, so it holds up none after it. All wait when the heading does not fit.
     pub fn fitting(
         messages: Vec<Received>,
         mut room: HookRoom,
         full: HookRoom,
+        long: TooLongFor,
     ) -> (Shown, usize) {
         let mut shown = Shown::default();
-        let mut left = messages.len();
+        let count = messages.len();
         if !room.take(Shown::HEADING) {
-            return (shown, left);
+            return (shown, count);
         }
+        let fits = |mut room: HookRoom, whole: &str| {
+            room.take(Shown::HEADING) && room.take(whole)
+        };
+        let mut behind = match long {
+            TooLongFor::Hook(behind) => behind.left,
+            _ => HookRoom::none(),
+        };
+        let has_behind = behind.take(Shown::HEADING);
         for received in messages {
             let whole = Shown::entry(&received);
-            let mut alone = full;
-            let fits = alone.take(Shown::HEADING) && alone.take(&whole);
-            let taken = match fits {
-                true => room.take(&whole),
-                false => room.take(&Shown::name(&received)),
+            let (text, list) = match long {
+                _ if fits(full, &whole) => (whole, &mut shown.whole),
+                TooLongFor::Turn => (Shown::told(&received, COMES), &mut shown.later),
+                TooLongFor::Call => continue,
+                TooLongFor::Hook(Behind { most, .. }) if fits(most, &whole) => {
+                    if has_behind && behind.take(&whole) {
+                        shown.behind.push(received);
+                    }
+                    continue;
+                }
+                TooLongFor::Now | TooLongFor::Hook(_) => {
+                    let id = received.message.envelope.id;
+                    let named = Shown::told(&received, &TooLong(id).to_string());
+                    (named, &mut shown.named)
+                }
             };
-            if !taken {
+            if !room.take(&text) {
                 break;
             }
-            left -= 1;
-            match fits {
-                true => shown.whole.push(received),
-                false => shown.named.push(received),
-            }
+            list.push(received);
         }
+        let left = count - shown.ids().count();
         (shown, left)
+    }
+
+    /// Those for the hook's text, and those that stand behind the output of the command.
+    pub fn apart(mut self) -> (Shown, Shown) {
+        let behind = Shown {
+            whole: mem::take(&mut self.behind),
+            ..Shown::default()
+        };
+        (self, behind)
     }
 
     /// It in words, for a conversation that already holds the whole of what precedes messages.
@@ -235,17 +303,18 @@ impl Shown {
         Entries(self).to_string()
     }
 
-    /// The messages it carries, whole or named.
+    /// The messages it carries, whole or named; none that is only told to come later.
     pub fn ids(&self) -> impl Iterator<Item = MessageId> {
         self.whole
             .iter()
             .chain(&self.named)
+            .chain(&self.behind)
             .map(|received| received.message.envelope.id)
     }
 
-    /// Whether it carries no message.
+    /// Whether it carries no message and tells of none.
     pub fn is_empty(&self) -> bool {
-        self.whole.is_empty() && self.named.is_empty()
+        self.ids().next().is_none() && self.later.is_empty()
     }
 
     /// Whether `text`, as a transcript holds it, carries the message `sent` whole.
@@ -281,15 +350,10 @@ impl Shown {
         )
     }
 
-    /// The message `received` named, after a blank line.
-    fn name(received: &Received) -> String {
+    /// The message `received` without its text, with `how` it comes in its place, after a blank line.
+    fn told(received: &Received, how: &str) -> String {
         let envelope = &received.message.envelope;
-        format!(
-            "\n\n{}{}{}",
-            Header(received),
-            TooLong(envelope.id),
-            Footer(envelope)
-        )
+        format!("\n\n{}{how}{}", Header(received), Footer(envelope))
     }
 }
 
@@ -304,12 +368,21 @@ struct Entries<'s>(&'s Shown);
 
 impl fmt::Display for Entries<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Shown { whole, named } = self.0;
-        whole
+        let Shown {
+            whole,
+            named,
+            behind,
+            later,
+        } = self.0;
+        for received in whole.iter().chain(behind) {
+            f.write_str(&Shown::entry(received))?;
+        }
+        for received in named {
+            let id = received.message.envelope.id;
+            f.write_str(&Shown::told(received, &TooLong(id).to_string()))?;
+        }
+        later
             .iter()
-            .try_for_each(|received| f.write_str(&Shown::entry(received)))?;
-        named
-            .iter()
-            .try_for_each(|received| f.write_str(&Shown::name(received)))
+            .try_for_each(|received| f.write_str(&Shown::told(received, COMES)))
     }
 }

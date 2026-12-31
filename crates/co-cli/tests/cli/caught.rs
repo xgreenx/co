@@ -19,6 +19,7 @@ use std::{
 
 use co_core::{
     CLAUDE_CHILD,
+    HookRoom,
     Whole as _,
     daemon::{
         Request,
@@ -28,6 +29,7 @@ use co_core::{
 use co_messages::{
     envelope::{
         MessageId,
+        PostAsk,
         PostRoute,
         Posted,
         ReadRoute,
@@ -73,7 +75,24 @@ struct Said {
 #[serde(rename_all = "camelCase")]
 struct Added {
     hook_event_name: String,
+    #[serde(default)]
     additional_context: String,
+    #[serde(default)]
+    updated_tool_output: Option<Printed>,
+}
+
+/// What a command printed.
+#[derive(Deserialize)]
+struct Printed {
+    stdout: String,
+}
+
+/// What a hook asks the daemon.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Ask {
+    Post(PostAsk),
+    Other(IgnoredAny),
 }
 
 /// A member's chat that one message waits for, and a daemon that keeps which were marked read.
@@ -86,17 +105,19 @@ struct Chat {
 impl Chat {
     /// The chat, its daemon answering until the test ends.
     fn open() -> Result<Chat, Box<dyn Error>> {
+        Chat::with(WORDS)
+    }
+
+    /// The same, whose message says `words`.
+    fn with(words: &str) -> Result<Chat, Box<dyn Error>> {
         let (home, tasks) = (short_home(), tempfile::tempdir()?);
         fs::create_dir_all(tasks.path().join("T-0001"))?;
         let log = tasks.path().join("messages.jsonl");
         fs::write(&log, "")?;
         let marked = Arc::new(Mutex::new(Vec::new()));
-        let message = received("M-74001", Sort::Ask, WORDS);
+        let message = received("M-74001", Sort::Ask, words);
         let posted = Posted {
-            shown: Shown {
-                whole: vec![message.clone()],
-                named: Vec::new(),
-            },
+            shown: Shown::default(),
             pending: true,
             log,
             end: 0,
@@ -108,7 +129,7 @@ impl Chat {
             tasks: tasks.path(),
         };
         let reads = Arc::clone(&marked);
-        stand_in.serve(move |request: Request<IgnoredAny>| {
+        stand_in.serve(move |request: Request<Ask>| {
             let mut read = reads.lock().whole();
             match request.route.as_str() {
                 OpenRoute::NAME => {
@@ -124,7 +145,18 @@ impl Chat {
                     read.push(message.message.envelope.id);
                     Answer::of(&*read)
                 }
-                PostRoute::NAME => Answer::of(&posted),
+                PostRoute::NAME => {
+                    let Ask::Post(ask) = request.ask else {
+                        return Answer::refused("no ask for messages");
+                    };
+                    let full = HookRoom::hook();
+                    let message = vec![message.clone()];
+                    let (shown, _) = Shown::fitting(message, ask.room, full, ask.long);
+                    Answer::of(&Posted {
+                        shown,
+                        ..posted.clone()
+                    })
+                }
                 _ => Answer::refused("no such route"),
             }
         });
@@ -170,16 +202,29 @@ impl Chat {
 
     /// What the hook behind a call that failed adds for the input `more` beside its conversation.
     fn failed(&self, more: &str) -> Result<String, Box<dyn Error>> {
+        let input = format!(
+            r#"{{"session_id":"{CONVERSATION}","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{{"command":"./land.sh"}},"error":"Exit code 1"{more}}}"#
+        );
+        self.hook("failed", &input)
+    }
+
+    /// What the hook behind a call of `tool` that answered `response` adds.
+    fn answered(&self, tool: &str, response: &str) -> Result<String, Box<dyn Error>> {
+        let input = format!(
+            r#"{{"session_id":"{CONVERSATION}","transcript_path":"/work/a.jsonl","hook_event_name":"PostToolUse","tool_name":"{tool}","tool_use_id":"toolu_1","tool_input":{{}},"tool_response":{response}}}"#
+        );
+        self.hook("post", &input)
+    }
+
+    /// What the hook `name` prints for `input`.
+    fn hook(&self, name: &str, input: &str) -> Result<String, Box<dyn Error>> {
         let mut hook = self
             .command(env!("CARGO_BIN_EXE_co"))
-            .args(["hook", "failed"])
+            .args(["hook", name])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        let input = format!(
-            r#"{{"session_id":"{CONVERSATION}","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{{"command":"./land.sh"}},"error":"Exit code 1"{more}}}"#
-        );
         let mut stdin = hook.stdin.take().ok_or("no standard input")?;
         stdin.write_all(input.as_bytes())?;
         drop(stdin);
@@ -242,5 +287,45 @@ fn a_refusal_in_a_chat_names_the_message_alone() -> Result<(), Box<dyn Error>> {
 fn a_helpers_failed_call_brings_no_message() -> Result<(), Box<dyn Error>> {
     let chat = Chat::open()?;
     assert_eq!(chat.failed(r#","agent_id":"a91""#)?, "");
+    Ok(())
+}
+
+/// Breaks: name a long message to a chat whose next command can bring it; put it behind an output that no hook can replace, or
+/// that has no room for it; or cut it, the output, or say nothing of whose words these are.
+#[test]
+fn a_long_message_stands_whole_behind_the_next_output() -> Result<(), Box<dyn Error>> {
+    let words = "Merge nothing. ".repeat(2_000);
+    let chat = Chat::with(&words)?;
+    let quoted = format!("\n> {}", words.trim_end());
+
+    let prompt = format!(
+        r#"{{"session_id":"{CONVERSATION}","hook_event_name":"UserPromptSubmit","prompt":"Go on."}}"#
+    );
+    let said: Said = serde_json::from_str(&chat.hook("prompt", &prompt)?)?;
+    let told = said.hook_specific_output.additional_context;
+    assert!(told.contains("M-74001 from "), "{told}");
+    assert!(
+        told.contains("behind the output of your next command"),
+        "{told}"
+    );
+
+    let content = r#"{"file":{"content":"a"}}"#;
+    let long = "a".repeat(120_000);
+    let no_room = format!(r#"{{"stdout":"{long}"}}"#);
+    for (tool, response) in [("Read", content), ("Edit", "{}"), ("Bash", &no_room)] {
+        let added = chat.answered(tool, response)?;
+        assert!(!added.contains("M-74001"), "{tool}");
+    }
+    assert_eq!(chat.failed("")?, "");
+
+    let printed = r#"{"stdout":"built","stderr":"","interrupted":false}"#;
+    let said: Said = serde_json::from_str(&chat.answered("Bash", printed)?)?;
+    let said = said.hook_specific_output;
+    assert_eq!(said.additional_context, "");
+    let stdout = said.updated_tool_output.ok_or("no other output")?.stdout;
+    assert!(stdout.starts_with("built\n"));
+    let added = co_session::Added::of(&stdout).ok_or("nobody's words")?;
+    assert!(added.starts_with("Company messages for you."), "{added}");
+    assert!(added.contains(&quoted));
     Ok(())
 }

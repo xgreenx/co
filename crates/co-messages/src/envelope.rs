@@ -56,7 +56,10 @@ use crate::{
     msg::{
         acted::AskedAct,
         decisions::LogEnd,
-        shown::Shown,
+        shown::{
+            Shown,
+            TooLongFor,
+        },
     },
 };
 
@@ -612,6 +615,9 @@ pub struct PostAsk {
     /// The stamp of the settings its session runs with; none where they have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<SettingsStamp>,
+    /// What becomes of a message that is too long for the hook's text.
+    #[serde(default, skip_serializing_if = "TooLongFor::is_now")]
+    pub long: TooLongFor,
 }
 
 /// What `msg.post` answers: the messages it posted, and how far into its log and the decisions log the daemon read,

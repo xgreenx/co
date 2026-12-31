@@ -17,10 +17,12 @@ use co_core::{
     HookRoom,
     ToolUseId,
 };
+use co_messages::msg::shown::Behind;
 use co_review::{
     kept::mark,
     reading::Printed,
 };
+use co_session::Added;
 use serde::{
     Deserialize,
     Serialize,
@@ -160,17 +162,14 @@ pub(crate) struct Roomy {
     /// Where the answer holds what the tool showed.
     field: &'static [&'static str],
     printed: String,
+    /// The room behind a command that printed nothing.
+    empty: HookRoom,
     room: HookRoom,
     /// What stands behind the output, each text by itself.
     behind: Vec<String>,
 }
 
 impl Roomy {
-    /// What stands before and behind the added text, so that nobody takes it for the command's.
-    const FRAME: (&str, &str) = (
-        "\n\n[co adds the lines from here on, the command did not print them]\n",
-        "\n[co's lines end here]",
-    );
     /// What Claude Code shows of an answer of the Grep tool: 19,008 stand whole in 2.1.354, of 58,600 its first 2 KB.
     const GREP: usize = 20_000;
     /// The characters that stay free, for what Claude Code itself writes beside an output.
@@ -201,29 +200,27 @@ impl Roomy {
             true => answered.text(Answered::BEHIND)?,
             false => String::new(),
         };
-        let (begins, ends) = Roomy::FRAME;
-        let taken =
-            [&printed, &behind, begins, ends].map(|text| text.encode_utf16().count());
-        let room = HookRoom::of(most).less(taken.iter().sum::<usize>() + Roomy::RESERVE);
+        let frame = Added::around("");
+        let empty = HookRoom::of(most).less(frame.len() + Roomy::RESERVE);
+        let taken = [&printed, &behind].map(|text| text.encode_utf16().count());
+        let room = empty.less(taken.iter().sum());
         Some(Roomy {
             answered,
             field,
             printed,
+            empty,
             room,
             behind: Vec::new(),
         })
     }
 
-    /// `output`, as a transcript holds it, without what `co` added behind it.
-    pub(crate) fn without(mut output: String) -> String {
-        let (begins, ends) = Roomy::FRAME;
-        // The code between them may hold either line itself.
-        if let (Some(from), Some(to)) = (output.find(begins), output.rfind(ends))
-            && from < to
-        {
-            output.replace_range(from..to + ends.len(), "");
-        }
-        output
+    /// The rooms that a company message too long for a hook has behind it; none behind a tool whose output Claude Code numbers or
+    /// cuts itself, where nobody could tell that it arrived.
+    pub(crate) fn for_message(&self) -> Option<Behind> {
+        (self.field == [Answered::PRINTED]).then(|| Behind {
+            left: self.room(),
+            most: self.empty.less(GAP.len()),
+        })
     }
 
     /// The room left for another text.
@@ -245,9 +242,7 @@ impl Roomy {
         if self.behind.is_empty() {
             return None;
         }
-        let (begins, ends) = Roomy::FRAME;
-        let told = self.behind.join(GAP);
-        let text = format!("{}{begins}{told}{ends}", self.printed);
+        let text = format!("{}{}", self.printed, Added::around(&self.behind.join(GAP)));
         self.answered.with_at(self.field, &text)
     }
 }

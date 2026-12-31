@@ -8,7 +8,10 @@ use std::{
     },
 };
 
-use co_session::Content;
+use co_session::{
+    Added,
+    Content,
+};
 use jiff::Timestamp;
 use serde::Deserialize;
 
@@ -18,7 +21,6 @@ use crate::cmd::hook::{
         ToolInput,
         ToolResponse,
     },
-    long::Roomy,
     triggers::{
         called::Call,
         event::Event,
@@ -261,7 +263,7 @@ impl Used {
                 tool_name: self.name,
                 tool_input: self.input.given,
                 tool_response: output.map(|output| ToolResponse {
-                    stdout: Some(Roomy::without(output)),
+                    stdout: Some(Added::without(output)),
                     ..ToolResponse::default()
                 }),
                 error,
