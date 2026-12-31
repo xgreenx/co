@@ -381,6 +381,19 @@ impl Indexed {
             false => self.subjects(source, question)?,
         };
         let mut told = Histories::default();
+        let is_name = !question.is_text
+            && matches!(
+                self.meant(what, question.within),
+                Meant::One(..) | Meant::Several(_)
+            );
+        if is_name && source.has_folder(what) {
+            let below = self.command(&["--history", &format!("{what}/")]);
+            writeln!(
+                told.text,
+                "\n`{what}` is a folder too: `{below}` tells its history."
+            )
+            .ok();
+        }
         if subjects.is_empty() {
             writeln!(
                 told.text,

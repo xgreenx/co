@@ -100,7 +100,7 @@ fn a_repository_without_an_index_is_read_by_git_alone() -> Outcome {
 }
 
 /// Breaks: leave out a file of a folder, or its size; print git's own bytes of a folder as the text of a file; name each of a large one; take a folder for what a name means, or keep silent
-/// on it; or print a command that means the folder where a text was looked for.
+/// on it, in a history too; or print a command that means the folder where a text was looked for.
 #[test]
 fn a_folder_tells_its_files() -> Outcome {
     let world = World::new()?;
@@ -119,6 +119,13 @@ fn a_folder_tells_its_files() -> Outcome {
         folder.contains("stop/ holds 1 files, 10 bytes:\n- stop/one.md  10 bytes\n"),
         "{folder}"
     );
+    let history = world.code(&["--history", "stop"])?.stdout;
+    assert!(
+        history.contains("that changed src/main.rs:6-8:\n"),
+        "{history}"
+    );
+    let below = world.types(&history, "`stop` is a folder too: `")?.stdout;
+    assert!(below.contains("that changed the folder stop/"), "{below}");
     let text = world.types(&name, "files with such: 1. `")?.stdout;
     assert!(text.contains("stop/one.md:1: One stop.\n"), "{text}");
 
