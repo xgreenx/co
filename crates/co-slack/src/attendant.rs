@@ -2,7 +2,10 @@
 //! team, or stays silent. Everything it did stands in the record, so that a death in between repeats nothing.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     slice,
     sync::{
         Mutex,
@@ -652,8 +655,9 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             .before
             .iter()
             .filter_map(|remark| remark.passed_on.clone());
-        let copied: Vec<_> = named.collect();
-        // One question for all of them: a forgotten one is rare.
+        let copied: BTreeSet<_> = named.collect();
+        let copied: Vec<_> = copied.into_iter().collect();
+        // One question for all of them: a forgotten one is rare. Then one for each message, however many copies it has.
         if !copied.is_empty() && self.team.forgot_any(&copied)? {
             let mut forgotten = Vec::new();
             for message in copied {
