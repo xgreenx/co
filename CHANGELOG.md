@@ -4,6 +4,83 @@ What each version changes for a company, and what the company has to do. `co --v
 
 The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
 
+## 0.12.1
+
+**Changed**
+
+- **A finished clone stays while any repository beside the members' folders borrows its objects,** also one in a folder that
+  `clones` of `disk.toml` does not name. Before, such a clone went, and git in its borrower missed objects. Beside a folder
+  of `clones` at the home's own top nothing is looked for.
+- **The application in Slack reads an e-mail that was forwarded into a channel,** when it is asked in the e-mail's thread: its
+  sender, its subject and its text as Slack lists them, and the files inside it. The team gets it as a quote of somebody else,
+  which `co slack thread` prints. A file that is not read says whether Slack does not offer it, its download failed or it came
+  in another size.
+- **A lead is asked of their own finished folders alone:** the letter about a worker's folder no longer goes to a lead, who can't
+  judge it. `co disk --finished` lists such a folder at each round, those too that a lead was asked of before.
+- **`co code <name>` tells the other lines that hold the name too:** those of a README, a manifest, a comment or a string. They
+  stand behind the code and its calls, with their count and the first ones, whole words and files that are no code first.
+- **`co code --text <name>` looks for a name as a text:** every line that holds it, and not its callers.
+- **Whoever goes on with a request that was sent back reads where its author's work stands:** the branch, the commit, the clone,
+  and how much there is not committed. `co take` names it, also beside a summary.
+- **A main branch that was renamed is read by its new name at the next look,** also while the open requests are not known, as
+  after a start of the daemon. The copy kept the old name, whose last commit passed for the newest one for up to an hour.
+- **A review names the daemon's copy also at a long file that goes,** so that the command which prints its lines runs in any
+  folder.
+- **A line at the top level of a script brings its statement,** not the whole file: `co code`, the code that a hook adds behind a
+  plain read or search, and the text beside a review cut JavaScript and TypeScript at the import, constant, type or call that
+  holds the line. Of a long one, as a file of tests or a table, the largest part up to about 150 lines stands, and never a part of a function.
+- **A long constant stands as far as it is near the line that was asked for.** `co code <name>` prints it whole.
+- **What stands around a line of a script is chosen before the next line is read,** so the work of `co code` and of the text beside a
+  review has a bound.
+- **A commit of `co` that changes tests or workflows alone brings no version:** the next one that changes more brings it along, and
+  `next.log` names the commit that was passed over.
+- **The answer to a question lies at the research that its asker answers beside other work.** It went to a row of the asker's before,
+  where another conversation read it.
+- **The word that a rest is over goes to the member's row** where another member has taken on its research meanwhile.
+- **`co next` names a question to who asked it** where no other member of the role can come, as `co free` and `co take` do. A member
+  whose conversation is not known counts for none of them.
+- **`co code` finds a function by its bare name where its contract has several of that name,** and a name that begins with `crate::`
+  or with the folder of its package, such as `gate_keeper::` for `crates/gate-keeper`.
+- **A verdict with `--last` leaves the turn open where other reviewers ask for a change,** so that its writer can answer whether it
+  stands.
+- **Who is told that every review of a branch is in reads who merges it:** the roles of the merge gate, a manager alone, or the
+  owner first, as the merge itself decides.
+- **A message about something that fails quotes the last lines of the error,** which say why, and the one about its end no longer
+  names a watch as one that tells no alarm.
+- **Who heard the alarm of a watch hears its change and its end too:** with several leads, those went to whichever was free,
+  while the first went on with a fault that was over.
+- **An alarm of a watch that nobody read goes to a lead at work:** where the lead who heard the alarm before it is off since,
+  another lead hears it. Before, the managers got it in that lead's place.
+- **Each finding of a review says what becomes of it:** `mend` is `now`, `later` or `leave`. `now` stops the merge, a small one
+  too, and one of a high or medium severity is always `now`. A review that asks for changes names one for `now`. `later` goes
+  into rows of up to eight findings, written once eight wait or the oldest merge is a day old, into the task that `later` of
+  `reviews.toml` names. `leave` makes no row.
+- **`co findings known` lists the known issues that merged requests left,** and what waits for a row, with `--since` a day.
+  `--weeks` counts the findings of each kind and how many are mended. `--row` has a team lead write those that wait at once.
+- **A review can be asked in rounds:** `co verdict <link>` answers with the next `[[round]]` of `reviews.toml`, and
+  `co verdict <link> --round <n>` hands in its answer. The last round records the verdict.
+- **An alarm of a watch goes on without a lead who heard it and is off since:** another lead hears its changes and its end, or
+  the managers do, once each. Before, the managers got them in that lead's place, twice where no other lead was there.
+- **The daemon repeats less work while nothing changes:** the folders that runs compiled for ended requests are looked for once for all
+  repositories, and no run is read where none is to go; the runs since a moment are found without a look through the
+  whole folder of runs; and the asks that a write can end are compared only with the writes on
+  what they wait for.
+- **A change is not blamed for a folder that git ignores and that the commit before it lacked too.** The index of that commit is no longer read
+  to tell so.
+- **The managers hear each change of a watch's alarm once** while nobody else can read it, since nobody has its role, or all of
+  it rest or are off. They got it twice before, as an alarm and as a notice.
+- **The daemon asks GitHub less about open pull requests:** one question for the open requests of all repositories of an account,
+  one look for the events of one push or merge, and none for a label or another text, unless it names another head, base or
+  draft state than the one known.
+- **The tests for macOS alone that give way are told:** where the build of a version goes first, the daemon tries them again
+  after ten minutes, and a team lead hears of it once they gave way for three hours.
+- **A setting of cargo that co does not know is refused:** a light command names the key, as a later cargo may start a program
+  by it.
+- **The compiler of the next version stays:** the program before it removes no compiler while a kept version names one that it
+  does not know.
+- **A launcher that launchd still has is unloaded first:** the commands for a person name `launchctl bootout` before
+  `launchctl bootstrap`.
+
 ## 0.12.0
 
 **What you have to do**
