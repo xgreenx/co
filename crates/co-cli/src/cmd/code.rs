@@ -993,7 +993,7 @@ impl Indexed {
         (paths, from): (&BTreeSet<String>, &Path),
     ) -> Result<BTreeMap<String, String>, Refusal> {
         let languages = self.index.languages();
-        let mut texts = BTreeMap::new();
+        let mut asked = Vec::new();
         for path in paths {
             let end = Path::new(path).extension().and_then(|end| end.to_str());
             if !end.is_some_and(|end| languages.contains(end)) {
@@ -1004,6 +1004,12 @@ impl Indexed {
                 Some(below) => (below, &*self.folder),
                 None => (path.as_str(), from),
             };
+            asked.push((path, from));
+        }
+        // One ask for all: at a commit each is a call of git.
+        source.reads(&asked)?;
+        let mut texts = BTreeMap::new();
+        for (path, from) in asked {
             if let Some(file) = source.file(path, from)?
                 && let Some(text) = source.text(&file)?
             {
@@ -1070,16 +1076,12 @@ impl Indexed {
             }
         }
         cut.sort_by_key(|(shown, _)| Reverse(*shown));
-        let left = cut.split_off(cut.len().min(LISTED)).len();
         for (_, item) in cut {
             if !found.named.contains(&item) {
                 let around = self.index.alone(&item);
                 found.items.push(self.wanted(&item, around));
                 found.named.push(item);
             }
-        }
-        if left > 0 {
-            writeln!(found.told, "\n{left} more functions have a hit: search in fewer files to have them whole.").ok();
         }
         let Found {
             told, items, lists, ..
@@ -1117,7 +1119,7 @@ impl Indexed {
         if told.is_empty() && lists.is_empty() && of_items.text.is_empty() {
             return Ok(beside);
         }
-        let text = format!("{begins}{told}{lists}{}", of_items.text);
+        let text = format!("{begins}{told}{}{lists}", of_items.text);
         let look = of_items.look((&self.repo, &text), &code);
         look.write(&reader.looks).map_err(Refusal::of)?;
         Ok(Beside {
