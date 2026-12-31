@@ -98,6 +98,7 @@ use co_watch::{
             Came,
             Chats,
             Exchange,
+            Kept,
             LaidCalls,
             Next,
             Opened,
@@ -196,7 +197,7 @@ impl Chats for Stops {
         self.asked()?.next(going, begins)
     }
 
-    fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
+    fn keeps(&self, session: &str) -> Result<Option<Kept>, Refusal> {
         self.asked()?.keeps(session)
     }
 

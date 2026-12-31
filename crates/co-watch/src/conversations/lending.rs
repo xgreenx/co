@@ -494,7 +494,7 @@ impl<C: Chats> Exchange<C> {
     ) -> Result<bool, Refusal> {
         let why = self.chats.keeps(session)?;
         if let Some(why) = &why {
-            loan.stays(session, why, now);
+            loan.stays(session, &why.to_string(), now);
         }
         Ok(why.is_some())
     }

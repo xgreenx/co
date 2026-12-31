@@ -818,18 +818,20 @@ impl KeptStaff {
         }
         // By the daemon's own word alone, which no member's line of its chat says.
         for member in roster.members() {
-            if let Some(action) = roster.begun_for(&member.session)
-                && matches!(action.act, Act::Research(_))
-                // Another one of the role answers meanwhile.
-                && roster.rest_of(&member.name).is_none()
-                && action.role.as_str() == CompanyRoles::position_of(&member.role)
-                && !endings.is_over(action).map_err(Refusal::of)?
-            {
-                has.push(Has {
-                    action: action.clone(),
-                    session: member.session.clone(),
-                    ahead: false,
-                });
+            // Another one of the role answers while it rests.
+            if roster.rest_of(&member.name).is_some() {
+                continue;
+            }
+            let role = CompanyRoles::position_of(&member.role);
+            let own = roster.answers(&member.session);
+            for action in own.filter(|action| action.role.as_str() == role) {
+                if !endings.is_over(action).map_err(Refusal::of)? {
+                    has.push(Has {
+                        action: action.clone(),
+                        session: member.session.clone(),
+                        ahead: false,
+                    });
+                }
             }
         }
         let known = Known::of(&roster);

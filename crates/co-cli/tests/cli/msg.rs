@@ -556,12 +556,14 @@ fn a_send_to_a_piece_of_work_says_who_works_on_it_or_comes_to_it_or_that_nobody_
         (
             Vec::new(),
             vec!["dev-3"],
-            "nobody works on it now, and dev-3 goes on with it once free",
+            "nobody works on it now. dev-3 goes on with it once free, and hears of it before where a command in the \
+             background keeps their chat",
         ),
         (
             Vec::new(),
             vec!["dev-3", "dev-4"],
-            "nobody works on it now, and the first free one of dev-3, dev-4 goes on with it",
+            "nobody works on it now. The first free one of dev-3, dev-4 goes on with it, or hears of it where a command in \
+             the background keeps their chat",
         ),
         (
             vec![recipient("dev-3", false)],

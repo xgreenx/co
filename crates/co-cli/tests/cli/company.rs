@@ -60,6 +60,7 @@ use co_cli::{
         },
         daemon::{
             Daemon,
+            questions::TakeResearchRoute,
             untaken::LeftFree,
         },
         hook::longrun::{
@@ -309,6 +310,7 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::{
@@ -1126,6 +1128,55 @@ fn a_command_that_shows_starts_neither_git_nor_gh() {
         let started = fs::read_to_string(&started).unwrap_or_default();
         assert_eq!(started, "", "co {line}");
     }
+}
+
+/// Breaks: take the name of a research for a task; ask the daemon for another one; leave out what waits there; or drop, unsaid, the row
+/// that stands beside a research, or that a task lacks.
+#[test]
+fn a_question_is_taken_on_by_the_name_of_its_research() {
+    let case = Case::new();
+    case.hire("dev-9", "developer");
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let heard = Arc::clone(&asked);
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(
+        move |one: Request<Box<RawValue>>| match one.route.as_str() {
+            TakeResearchRoute::NAME => {
+                let research = one.ask.get().to_owned();
+                heard.lock().expect("the asks").push(research);
+                Answer::of(&())
+            }
+            OwedAtRoute::NAME => Answer::of(&[Owed {
+                id: "M-0014".parse().expect("an id"),
+                from: "lead-1".to_owned(),
+                text: "Which oven?".to_owned(),
+            }]),
+            _ => Answer::of(&Vec::<Item>::new()),
+        },
+    );
+
+    let research = format!("developer/research/{}/Oven", case.task);
+    let took = case.co("dev-9", &["take", &research], "");
+    assert_eq!(took.code, Some(0), "{}", took.err);
+    let said = format!("{research} is yours, in this conversation");
+    assert!(
+        took.out.contains(&said) && took.out.contains("Which oven?"),
+        "{}",
+        took.out
+    );
+    for (args, why) in [
+        (["take", &research, "A"].as_slice(), "leave out `A`"),
+        (&["take", &case.task], "name the row"),
+    ] {
+        let refused = case.co("dev-9", args, "");
+        assert_eq!(refused.code, Some(2), "{args:?}: {}", refused.out);
+        assert!(refused.err.contains(why), "{args:?}: {}", refused.err);
+    }
+    let asked = asked.lock().expect("the asks");
+    assert_eq!(*asked, [format!("\"{research}\"")]);
 }
 
 /// Break: let a forward step through when no daemon answers, and the row is taken with the taker's queue unread.

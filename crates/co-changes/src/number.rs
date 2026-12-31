@@ -11,10 +11,13 @@ use serde::Deserialize;
 use tempfile::tempdir;
 use thiserror::Error;
 
-use crate::checkout::{
-    Checkout,
-    LOG,
-    Refused,
+use crate::{
+    checkout::{
+        Checkout,
+        LOG,
+        Refused,
+    },
+    notes::Section,
 };
 
 const MANIFEST: &str = "crates/co-cli/Cargo.toml";
@@ -188,7 +191,7 @@ impl Checkout {
         let Some([first, middle, end]) = places(&last) else {
             return Err(Refused::NoVersion(last).into());
         };
-        let next = if told.iter().any(|note| note.ends_with(".do.md")) {
+        let next = if told.contains(&Section::Do) {
             format!("{first}.{}.0", middle + 1)
         } else {
             format!("{first}.{middle}.{}", end + 1)
@@ -298,13 +301,13 @@ impl Checkout {
             })
     }
 
-    /// The notes that `rev` holds.
-    fn notes_at(&self, rev: &str) -> Result<Vec<String>, Refused> {
+    /// The section of each note that `rev` holds.
+    fn notes_at(&self, rev: &str) -> Result<Vec<Section>, Refused> {
         let names = self.ran("git", &["ls-tree", "--name-only", rev, "changes/"])?;
-        let notes = names
-            .split_whitespace()
-            .filter(|name| name.ends_with(".md"));
-        Ok(notes.map(str::to_owned).collect())
+        let files = names
+            .lines()
+            .filter_map(|name| name.strip_prefix("changes/"));
+        Ok(files.filter_map(Section::of).collect())
     }
 }
 

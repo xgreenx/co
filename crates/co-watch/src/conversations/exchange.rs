@@ -9,6 +9,7 @@ use std::{
         BTreeSet,
     },
     ffi::OsStr,
+    fmt,
     fs,
     io,
     ops::Not,
@@ -138,6 +139,27 @@ pub struct Next {
     pub read: Vec<MessageId>,
 }
 
+/// What keeps a chat as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// A turn, whose end rings.
+    Turn,
+    /// A command in its background, which may run for hours: its member alone can end it.
+    Background,
+    /// Anything else, in words: it passes, or a person ends it.
+    Other(String),
+}
+
+impl fmt::Display for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Kept::Turn => "a turn runs in it",
+            Kept::Background => "a command runs in its background",
+            Kept::Other(why) => why,
+        })
+    }
+}
+
 /// What is told of chats, and the end of their processes.
 pub trait Chats: Send + 'static {
     /// The chats whose next piece begins, where those of `going` are on their way to one, by session. `begins` tells of a session
@@ -150,7 +172,7 @@ pub trait Chats: Send + 'static {
 
     /// What keeps the chat of `session` as it is now, such as a turn that runs; none where nothing does. Where something does, the
     /// duty looks again as soon as a turn or a process of the chat ends, also one that ended since this looked.
-    fn keeps(&self, session: &str) -> Result<Option<String>, Refusal>;
+    fn keeps(&self, session: &str) -> Result<Option<Kept>, Refusal>;
 
     /// Has the duty look again as soon as a turn or a process of the chat ends. What ended before this call rings nothing.
     fn awaits(&self, session: &str) -> Result<(), Refusal>;
@@ -352,6 +374,29 @@ pub struct Told {
     /// When old stored conversations were looked for last.
     #[serde(default)]
     pub(crate) looked: Option<Timestamp>,
+    /// The question that the member of each kept chat heard of, by session.
+    #[serde(default)]
+    offered: BTreeMap<String, Action>,
+}
+
+impl Told {
+    /// What the member of `session` hears of the question at `action`, to which its chat does not go while a command runs in its
+    /// background; none where something else keeps the chat, or where it heard so already.
+    fn offers(&mut self, session: &str, action: &Action, keeps: &Kept) -> Option<Tell> {
+        if *keeps != Kept::Background
+            || !matches!(action.act, Act::Research(_))
+            || self.offered.get(session) == Some(action)
+        {
+            return None;
+        }
+        self.offered.insert(session.to_owned(), action.clone());
+        let text = format!(
+            "A question waits at {action}, and nobody works on it. This chat goes there by itself once nothing runs in its \
+             background. Where what runs there has to go on, `co take {action}` takes the question on in this conversation."
+        );
+        let to = To::called(session, action.clone());
+        Some(Tell::notice(to, text, Wake::Now))
+    }
 }
 
 /// The duty that exchanges the conversations of chats.
@@ -486,7 +531,7 @@ impl Conversations {
         folder: &str,
     ) -> Result<BTreeMap<String, T>, Refusal> {
         let folder = self.stored.join(folder);
-        let unread = |path: &Path, why: &dyn std::fmt::Display| {
+        let unread = |path: &Path, why: &dyn fmt::Display| {
             Refusal::new(format!("{} does not read: {why}", path.display()))
         };
         let entries = match fs::read_dir(&folder) {
@@ -545,6 +590,12 @@ impl Conversations {
         written().map_err(|error| {
             Refusal::new(format!("{} was not written: {error}", path.display()))
         })
+    }
+
+    /// The actions that chats are on their way to; one that arrived a moment ago may stand here still.
+    pub fn going(&self) -> Result<BTreeSet<Action>, Refusal> {
+        let moves: BTreeMap<String, Move> = self.under_way(MOVES)?;
+        Ok(moves.into_values().map(|one| one.action).collect())
     }
 
     /// Whether the exchange of the chat of `session` began, and the staff log of `roster` does not have it yet or no conversation
@@ -1056,11 +1107,16 @@ impl<C: Chats> Exchange<C> {
 
     /// Whether something keeps the chat of `session` as it is. The duty looks again as that ends.
     pub(crate) fn is_kept(&self, session: &str) -> Result<bool, Refusal> {
+        Ok(self.kept(session)?.is_some())
+    }
+
+    /// The same, with what does.
+    fn kept(&self, session: &str) -> Result<Option<Kept>, Refusal> {
         let why = self.chats.keeps(session)?;
         if let Some(why) = &why {
-            tracing::debug!(session, why, "a chat keeps its conversation for now");
+            tracing::debug!(session, %why, "a chat keeps its conversation for now");
         }
-        Ok(why.is_some())
+        Ok(why)
     }
 
     /// Ends a process of the chat of `session` that came up while no conversation lay there; true where something keeps it.
@@ -1542,6 +1598,7 @@ impl<C: Chats> Duty for Exchange<C> {
         });
         let mut asleep: Vec<(String, Action)> = Vec::new();
         let mut kept: BTreeSet<String> = BTreeSet::new();
+        let mut offers = Vec::new();
         if let Some(set) = Exchanges::of(&self.build).map_err(Refusal::of)?
             && set.members.is_anybody()
         {
@@ -1559,6 +1616,8 @@ impl<C: Chats> Duty for Exchange<C> {
                 .iter()
                 .map(|next| (next.session.clone(), next.action.clone()))
                 .collect();
+            told.offered
+                .retain(|session, action| wanted.get(session) == Some(action));
             for next in all {
                 let Next {
                     session,
@@ -1593,9 +1652,14 @@ impl<C: Chats> Duty for Exchange<C> {
                 };
                 // It may be kept past the end of the cache: until it is free another chat may sum up what it goes on in.
                 // One of which that does not read is told of below, and holds up no other.
-                if ended.is_none() && self.is_kept(session).unwrap_or(false) {
+                let keeps = match ended {
+                    Some(_) => None,
+                    None => self.kept(session).unwrap_or_default(),
+                };
+                if let Some(keeps) = keeps {
                     self.waits = true;
                     wanted.remove(session);
+                    offers.extend(told.offers(session, action, &keeps));
                     kept.insert(next.session);
                     continue;
                 }
@@ -1632,6 +1696,7 @@ impl<C: Chats> Duty for Exchange<C> {
                 || asleep.iter().any(|(other, _)| other == session)
         });
         let mut tells = self.go_on_all(&conversations, (&roster, told), &mut loans, now);
+        tells.extend(offers);
         for (session, action) in &asleep {
             let why = Refusal::new(
                 "no process of the chat runs, and which conversation it ran or in which folder is not known",
