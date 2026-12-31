@@ -1,6 +1,9 @@
 //! The questions that wait at a research nobody works on, and the member that takes one on in the conversation its chat runs.
 
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+};
 
 use co_core::{
     Build,
@@ -15,10 +18,7 @@ use co_core::{
         StoreId,
     },
 };
-use co_messages::{
-    answer::Identify,
-    messages::mailroom::AskedResearch,
-};
+use co_messages::answer::Identify;
 use co_store::{
     action::Action,
     exchanges::Exchanges,
@@ -63,15 +63,12 @@ pub struct Questions {
 }
 
 impl Questions {
-    /// The researches where a question waits that nobody works on and no chat is on its way to, the one that waits longest first.
-    fn waiting(&self) -> Result<Vec<AskedResearch>, Refusal> {
-        let mut waiting = self.looks.unrun_research();
+    /// The researches that chats are on their way to.
+    fn going(&self) -> Result<BTreeSet<Action>, Refusal> {
         let (home, id) = &self.exchanges;
         let conversations =
             Conversations::of(home, id, &self.build).map_err(Refusal::of)?;
-        let going = conversations.going()?;
-        waiting.retain(|one| !going.contains(&one.action));
-        Ok(waiting)
+        conversations.going()
     }
 
     /// Whether `member` can answer a question of its role now: it has no other work, and its chat changes its conversation.
@@ -110,10 +107,15 @@ impl Questions {
         if roster.answers(session).any(|one| one == research) {
             return Ok(());
         }
-        let waiting = self.waiting()?;
-        if !waiting.iter().any(|one| one.action == *research) {
+        let waiting = self.looks.unrun_research();
+        let Some(asked) = waiting.iter().find(|one| one.action == *research) else {
             return Err(Refusal::new(format!(
                 "no question waits at {research}, or somebody works on it"
+            )));
+        };
+        if !self.looks.may_answer(asked, session, &roster)? {
+            return Err(Refusal::new(format!(
+                "you ask at {research} yourself: another member of your role answers there"
             )));
         }
         if !self.is_free(member, &roster)? {
@@ -124,13 +126,14 @@ impl Questions {
         let set = self.looks.settings();
         let mut company = self.looks.company(&set);
         company.store = &self.store;
-        Ok(company.answers_beside((session, &conversation), research)?)
+        let goes = || Ok(self.going()?.contains(research));
+        Ok(company.answers_beside((session, &conversation), research, goes)?)
     }
 }
 
 impl WaitingQuestions for Questions {
     fn unanswered(&self, session: &str) -> Result<Vec<Action>, Refusal> {
-        let mut waiting = self.waiting()?;
+        let mut waiting = self.looks.unrun_research();
         let roster = self.store.reading().roster()?;
         let Some(member) = roster.by_session(session) else {
             return Ok(Vec::new());
@@ -142,7 +145,9 @@ impl WaitingQuestions for Questions {
         if waiting.is_empty() || !self.is_free(member, &roster)? {
             return Ok(Vec::new());
         }
-        Ok(waiting.into_iter().map(|one| one.action).collect())
+        let going = self.going()?;
+        let waiting = waiting.into_iter().map(|one| one.action);
+        Ok(waiting.filter(|action| !going.contains(action)).collect())
     }
 }
 

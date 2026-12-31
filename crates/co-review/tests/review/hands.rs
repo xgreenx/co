@@ -61,6 +61,7 @@ use co_store::{
     action::Action,
     log::LogRow as _,
     roster::{
+        Answers,
         Assigned,
         Began,
         Change,
@@ -1275,7 +1276,8 @@ fn a_member_names_the_conversation_that_its_own_chat_runs_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let a member hand in the daemon's word that it began their conversation, and they write their own proof; or that they
+/// Breaks: let a member hand in the daemon's word that it began their conversation, or that they answer a question beside other
+/// work, and they write their own proof; or that they
 /// have a review, or that their conversation knows one that nobody gave them, and they read its mail.
 #[test]
 fn the_daemon_alone_says_what_it_began_and_who_has_a_review() -> Outcome {
@@ -1319,7 +1321,14 @@ fn the_daemon_alone_says_what_it_began_and_who_has_a_review() -> Outcome {
     refuses(&case, &Change::from(released).line()?)?;
     case.desk.staff(assigned.into())?;
     assert_eq!(case.adds("developer", path, &line(false)?)?, Ok(()));
-    refuses(&case, &line(true)?)
+    refuses(&case, &line(true)?)?;
+    let answers = Change::Answers(Answers {
+        at: AT.parse()?,
+        session: "local_developer".to_owned(),
+        conversation: "c-1".to_owned(),
+        researches: vec!["developer/research/T-0001/Fees".parse()?],
+    });
+    refuses(&case, &answers.line()?)
 }
 
 /// Break: go by the date that a member writes, and its take stays the newest whoever takes the row after it.
