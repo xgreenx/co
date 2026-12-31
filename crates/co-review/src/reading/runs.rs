@@ -1,7 +1,12 @@
 //! The lines of a file that belong to what a line above them began, however deep they stand: a text in quotes, a document in a
 //! script, a long note, a statement of SQL, a fenced part of a page.
 
-use std::collections::BTreeSet;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
+
+use crate::fence::FENCE;
 
 /// What a line goes on with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,22 +103,31 @@ impl Span {
         if self.has_holes {
             return Span::template_len(inner).map(|len| self.open.len() + len);
         }
-        let inner = match self.kind {
-            Some(_) => inner,
-            None => inner.lines().next().unwrap_or_default(),
+        let Some(first) = self.close.chars().next() else {
+            return Some(self.open.len());
+        };
+        let is_short = self.kind.is_none();
+        let stops = |sign| {
+            sign == first || self.has_escapes && sign == '\\' || is_short && sign == '\n'
         };
         let mut from = 0;
         loop {
-            let ahead = inner.get(from..)?;
-            let close = from + ahead.find(self.close)?;
-            let escape = self.has_escapes.then(|| ahead.find('\\')).flatten();
-            match escape.map(|escape| from + escape) {
-                Some(escape) if escape < close => {
-                    let escaped = inner.get(escape + 1..)?.chars().next()?;
-                    from = escape + 1 + escaped.len_utf8();
-                }
-                _ => return Some(self.open.len() + close + self.close.len()),
+            let at = from + inner.get(from..)?.find(stops)?;
+            let ahead = inner.get(at..)?;
+            if ahead.starts_with(self.close) {
+                return Some(self.open.len() + at + self.close.len());
             }
+            let mut signs = ahead.chars();
+            let sign = signs.next()?;
+            let escaped = (self.has_escapes && sign == '\\').then(|| signs.next());
+            let escaped = match escaped {
+                Some(escaped) => Some(escaped?),
+                None => None,
+            };
+            if is_short && [Some(sign), escaped].contains(&Some('\n')) {
+                return None;
+            }
+            from = at + sign.len_utf8() + escaped.map_or(0, char::len_utf8);
         }
     }
 
@@ -229,6 +243,7 @@ const PYTHON: Syntax = Syntax {
 const RUST: Syntax = Syntax {
     spans: &[
         NOTE,
+        Span::long("r###\"", "\"###", false),
         Span::long("r##\"", "\"##", false),
         Span::long("r#\"", "\"#", false),
         Span::long("r\"", "\"", false),
@@ -249,6 +264,7 @@ const SHELL: Syntax = Syntax {
     notes: &["#"],
     spans: &[
         Span::plain("<<<"),
+        Span::long("$'", "'", true),
         Span::long("'", "'", false),
         Span::long("\"", "\"", true),
     ],
@@ -294,8 +310,10 @@ const YAML: Syntax = Syntax {
 };
 
 /// The languages by the ends of their files' names; the others write nothing that runs on past its depth.
-const LANGUAGES: [(&str, Syntax); 22] = [
+const LANGUAGES: [(&str, Syntax); 25] = [
+    ("cjs", SCRIPT),
     ("css", STYLE),
+    ("cts", SCRIPT),
     ("go", GO),
     ("hcl", TERRAFORM),
     ("js", SCRIPT),
@@ -303,6 +321,7 @@ const LANGUAGES: [(&str, Syntax); 22] = [
     ("md", FENCED),
     ("mjs", SCRIPT),
     ("move", RUST),
+    ("mts", SCRIPT),
     ("nr", RUST),
     ("proto", LINED),
     ("py", PYTHON),
@@ -334,7 +353,7 @@ impl Syntax {
             Some(begin)
         });
         let begins: Vec<usize> = begins.collect();
-        let scan = Scan {
+        let mut scan = Scan {
             syntax: self,
             text,
             at: 0,
@@ -344,9 +363,21 @@ impl Syntax {
             },
             begins,
             missing: BTreeSet::new(),
+            failed: BTreeMap::new(),
+            tags: match self.whole {
+                Whole::Statements => text.tags(),
+                _ => BTreeMap::new(),
+            },
+            ends: BTreeMap::new(),
+            is_sum: false,
             documents: Vec::new(),
             open: Open::default(),
         };
+        if self.has_documents {
+            for (at, line) in text.lines().enumerate() {
+                scan.ends.entry(line.trim()).or_default().push(at);
+            }
+        }
         match self.whole {
             Whole::Fences => scan.fences(),
             Whole::Bodies => scan.bodies(),
@@ -357,8 +388,14 @@ impl Syntax {
     /// Whether `line` goes on by its first word with the block above it at the same depth.
     pub(crate) fn joins(&self, line: &str) -> bool {
         let is_word = |sign: char| sign.is_alphanumeric() || sign == '_';
-        let word = line.trim_start().split(|sign| !is_word(sign)).next();
-        word.is_some_and(|word| !word.is_empty() && self.joins.contains(&word))
+        let line = line.trim_start();
+        let end = line.find(|sign| !is_word(sign)).unwrap_or(line.len());
+        let (word, behind) = line.split_at(end);
+        // Of a name such as `done=0` it is the beginning alone.
+        let is_whole = |sign: char| sign.is_whitespace() || "(){;:|&<>".contains(sign);
+        !word.is_empty()
+            && self.joins.contains(&word)
+            && behind.chars().next().is_none_or(is_whole)
     }
 
     /// Whether `line` begins the body of what `above` says, the nearest line above it that stands no deeper.
@@ -403,6 +440,14 @@ struct Scan<'t> {
     runs: Runs,
     /// The signs that nothing further down closes.
     missing: BTreeSet<&'t str>,
+    /// The signs that nothing on their line closes, each with the byte where that line ends.
+    failed: BTreeMap<&'static str, usize>,
+    /// Where each sign such as `$body$` stands in a text of SQL.
+    tags: BTreeMap<&'t str, Vec<usize>>,
+    /// The lines that hold a word alone, by it: one ends a document.
+    ends: BTreeMap<&'t str, Vec<usize>>,
+    /// Whether a sum of a script is open, in which `<<` moves bits.
+    is_sum: bool,
     /// The documents that begin on the next line.
     documents: Vec<Document<'t>>,
     open: Open,
@@ -433,9 +478,30 @@ impl<'t> Scan<'t> {
         self.runs.unclosed.insert(line);
     }
 
+    /// Notes that nothing on this line closes `sign`.
+    fn fails(&mut self, sign: &'static str) {
+        let rest = self.rest();
+        let end = self.at + rest.find('\n').unwrap_or(rest.len());
+        self.failed.insert(sign, end);
+        // It goes on below, as some languages let it.
+        if self
+            .text
+            .get(..end)
+            .is_some_and(|line| line.ends_with('\\'))
+        {
+            self.lacks_end(self.at);
+        }
+    }
+
+    /// Whether nothing on this line closes `sign`, by an earlier one there.
+    fn has_failed(&self, sign: &str) -> bool {
+        self.failed.get(sign).is_some_and(|end| self.at < *end)
+    }
+
     fn all(mut self) -> Runs {
         while let Some(sign) = self.rest().chars().next() {
             let read = if sign == '\n' {
+                self.is_sum = false;
                 self.documents(1)
             } else {
                 self.note()
@@ -480,6 +546,9 @@ impl<'t> Scan<'t> {
                 self.lacks_end(self.at);
                 continue;
             }
+            if span.kind.is_none() && self.has_failed(span.close) {
+                continue;
+            }
             match (span.len(rest), span.kind) {
                 (Some(len), kind) => {
                     if kind != Some(Kind::Note) {
@@ -494,31 +563,27 @@ impl<'t> Scan<'t> {
                     self.missing.insert(span.close);
                     self.lacks_end(self.at);
                 }
-                // It goes on below, as some languages let it.
-                (None, None)
-                    if rest.lines().next().is_some_and(|line| line.ends_with('\\')) =>
-                {
-                    self.lacks_end(self.at);
-                }
-                (None, None) => {}
+                (None, None) => self.fails(span.close),
             }
         }
         None
     }
 
     /// The bytes of a pattern such as `/["'`]/`, whose signs begin no text.
-    fn pattern(&self) -> Option<usize> {
+    fn pattern(&mut self) -> Option<usize> {
         let inner = self.rest().strip_prefix('/')?;
+        if !self.syntax.has_patterns || self.has_failed("/") {
+            return None;
+        }
         let before = self.text.get(..self.at)?.trim_end();
         // Behind a value a `/` divides.
         let begins = |sign| "(,=:[!&|?{;>".contains(sign);
-        let is_first =
-            before.is_empty() || before.ends_with(begins) || before.ends_with("return");
-        if !self.syntax.has_patterns || !is_first {
+        if !before.is_empty() && !before.ends_with(begins) && !before.ends_with("return")
+        {
             return None;
         }
         let mut is_choice = false;
-        let mut signs = inner.lines().next()?.char_indices();
+        let mut signs = inner.char_indices().take_while(|(_, sign)| *sign != '\n');
         while let Some((at, sign)) = signs.next() {
             match sign {
                 '\\' => {
@@ -530,29 +595,22 @@ impl<'t> Scan<'t> {
                 _ => {}
             }
         }
+        self.fails("/");
         None
     }
 
     /// The bytes of a text of SQL between two signs such as `$$` or `$body$`.
     fn quoted(&mut self) -> Option<usize> {
-        let rest = self.rest();
-        let named = rest.strip_prefix('$')?;
-        if self.syntax.whole != Whole::Statements {
-            return None;
-        }
-        let name = named.find(|sign: char| !sign.is_alphanumeric() && sign != '_')?;
-        let is_sign = named.get(name..)?.starts_with('$')
-            && !named.starts_with(|sign: char| sign.is_ascii_digit());
-        let (sign, inner) = rest.split_at_checked(name + 2).filter(|_| is_sign)?;
-        let known = self.missing.contains(sign);
-        let Some(close) = inner.find(sign).filter(|_| !known) else {
-            self.missing.insert(sign);
+        let sign = self.rest().tag()?;
+        let inner = self.at + sign.len();
+        let ends = self.tags.get(sign)?;
+        let end = ends.get(ends.partition_point(|end| *end < inner));
+        let Some(end) = end.map(|end| end + sign.len()) else {
             self.lacks_end(self.at);
             return None;
         };
-        let len = sign.len() + close + sign.len();
-        self.mark(self.at, self.at + len, Kind::Text);
-        Some(len)
+        self.mark(self.at, end, Kind::Text);
+        Some(end - self.at)
     }
 
     /// The bytes that name a document, which begins on the next line.
@@ -561,11 +619,7 @@ impl<'t> Scan<'t> {
         let named = rest
             .strip_prefix("<<")
             .filter(|_| self.syntax.has_documents)?;
-        let before = self.begins.get(self.line_of(self.at));
-        let before = before.and_then(|begin| self.text.get(*begin..self.at));
-        let sum = before.and_then(|before| before.rsplit_once("(("));
-        // In a sum the sign moves bits.
-        if self.syntax.is_shell && sum.is_some_and(|(_, sum)| !sum.contains("))")) {
+        if self.is_sum {
             return None;
         }
         // In Terraform it may in each form.
@@ -585,32 +639,32 @@ impl<'t> Scan<'t> {
 
     /// The bytes of the documents that begin `skipped` bytes from here, with these.
     fn documents(&mut self, skipped: usize) -> usize {
-        let mut read = skipped;
+        let mut until = self.at + skipped;
         for Document {
             from,
             name,
             is_deep,
         } in std::mem::take(&mut self.documents)
         {
-            if self.missing.contains(name) {
-                self.lacks_end(from);
-                continue;
-            }
-            let rest = self.rest().get(read..).unwrap_or_default();
-            let mut until = read;
-            let last = rest.split_inclusive('\n').find(|line| {
-                until += line.len();
-                line.trim() == name && (is_deep || line.starts_with(name))
-            });
-            if last.is_some() {
-                self.mark(from, self.at + until, Kind::Text);
-                read = until;
+            let first = self.begins.partition_point(|begin| *begin < until);
+            let ends = self.ends.get(name).filter(|_| !self.missing.contains(name));
+            let ends = ends.map_or(&[][..], Vec::as_slice);
+            let mut below = ends.iter().skip(ends.partition_point(|line| *line < first));
+            let is_end = |line: &&usize| {
+                let begin = self.begins.get(**line);
+                let line = begin.and_then(|begin| self.text.get(*begin..));
+                is_deep || line.is_some_and(|line| line.starts_with(name))
+            };
+            if let Some(last) = below.find(is_end) {
+                let next = self.begins.get(last + 1);
+                until = next.copied().unwrap_or(self.text.len());
+                self.mark(from, until, Kind::Text);
             } else {
                 self.missing.insert(name);
                 self.lacks_end(from);
             }
         }
-        read
+        until - self.at
     }
 
     /// The bytes of what begins with `sign` and is neither a text nor a note.
@@ -619,6 +673,10 @@ impl<'t> Scan<'t> {
         if self.syntax.is_shell && sign == '\\' {
             let escaped = self.rest().chars().nth(1).filter(|sign| *sign != '\n');
             return len + escaped.map_or(0, char::len_utf8);
+        }
+        if self.syntax.is_shell && ['(', ')'].contains(&sign) {
+            self.is_sum |= self.rest().starts_with("((");
+            self.is_sum &= !self.rest().starts_with("))");
         }
         match self.syntax.whole {
             Whole::Brackets => {
@@ -685,7 +743,21 @@ impl<'t> Scan<'t> {
         } else if is_routine && is(&["begin", "case"]) {
             self.open.depth += 1;
         } else if is_routine && is(&["end"]) {
-            self.open.depth = self.open.depth.saturating_sub(1);
+            let behind = rest.get(word.len()..).unwrap_or_default().trim_start();
+            let end = behind.find(|sign: char| !sign.is_alphanumeric() && sign != '_');
+            let next = behind
+                .get(..end.unwrap_or(behind.len()))
+                .unwrap_or_default();
+            let ends =
+                |words: &[&str]| words.iter().any(|one| next.eq_ignore_ascii_case(one));
+            // What these end has opened nothing here.
+            let is_inner = ends(&["if", "loop", "repeat", "while"]);
+            if !is_inner {
+                self.open.depth = self.open.depth.saturating_sub(1);
+            }
+            if is_inner || ends(&["case"]) {
+                return rest.len() - behind.len() + next.len();
+            }
         }
         word.len()
     }
@@ -693,15 +765,20 @@ impl<'t> Scan<'t> {
     /// The same of a page, whose fenced parts begin and end with a row of ticks.
     fn fences(mut self) -> Runs {
         let mut open: Option<(usize, &str)> = None;
-        for (line, from) in self.text.split_inclusive('\n').zip(self.begins.clone()) {
-            let line = line.trim();
-            let sign = line.chars().next().filter(|sign| ['`', '~'].contains(sign));
-            let behind = sign.map_or(line, |sign| line.trim_start_matches(sign));
-            let row = line.strip_suffix(behind).filter(|row| row.len() >= 3);
-            match (open, row) {
-                (None, Some(row)) if !behind.contains('`') => open = Some((from, row)),
-                (Some((begun, first)), Some(row))
-                    if behind.is_empty() && row.starts_with(first) =>
+        for (line, from) in self.text.lines().zip(self.begins.clone()) {
+            let Some(fence) = FENCE.captures(line) else {
+                continue;
+            };
+            let row = fence.get(2).map_or("", |row| row.as_str());
+            let behind = fence.get(3).map_or("", |behind| behind.as_str().trim());
+            match open {
+                None if !(row.starts_with('`') && behind.contains('`')) => {
+                    open = Some((from, row));
+                }
+                Some((begun, first))
+                    if behind.is_empty()
+                        && fence.get(1).is_none()
+                        && row.starts_with(first) =>
                 {
                     self.mark(begun, from + 1, Kind::Text);
                     open = None;
@@ -739,5 +816,34 @@ impl<'t> Scan<'t> {
             open = (is_named && !full.starts_with('#')).then_some((at, depth));
         }
         self.runs
+    }
+}
+
+/// A text of SQL.
+trait Tagged {
+    /// The sign such as `$$` or `$body$` with which it begins.
+    fn tag(&self) -> Option<&str>;
+
+    /// Each such sign in it, with the bytes where it stands.
+    fn tags(&self) -> BTreeMap<&str, Vec<usize>>;
+}
+
+impl Tagged for str {
+    fn tag(&self) -> Option<&str> {
+        let named = self.strip_prefix('$')?;
+        let name = named.find(|sign: char| !sign.is_alphanumeric() && sign != '_')?;
+        let is_sign = named.get(name..)?.starts_with('$')
+            && !named.starts_with(|sign: char| sign.is_ascii_digit());
+        self.get(..name + 2).filter(|_| is_sign)
+    }
+
+    fn tags(&self) -> BTreeMap<&str, Vec<usize>> {
+        let mut tags: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (at, _) in self.match_indices('$') {
+            if let Some(tag) = self.get(at..).and_then(Tagged::tag) {
+                tags.entry(tag).or_default().push(at);
+            }
+        }
+        tags
     }
 }

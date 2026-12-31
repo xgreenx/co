@@ -95,7 +95,10 @@ use serde::{
 };
 
 use self::{
-    history::Histories,
+    history::{
+        Histories,
+        WithinLine as _,
+    },
     tree::{
         Choice,
         Folder,
@@ -1037,11 +1040,12 @@ impl Indexed {
             let mut wanted = self.lines(file, lines.clone());
             if let Some(of) = of.filter(|of| *of != lines) {
                 let command = self.command(&[&Asked::written(file, &of)]);
+                let head = blocks.head(&of).unwrap_or(file);
                 writeln!(
                     wanted.head,
                     "A part of the {} lines of `{}`: `{command}` prints all.",
                     of.len(),
-                    blocks.head(&of).trim()
+                    head.trim().within_line()
                 )
                 .ok();
             }

@@ -168,6 +168,7 @@ fn a_statement_of_sql_is_whole_across_its_blank_lines() {
         "-- Two.\nCREATE TABLE two (\n  id int,\n\n  -- it's a name; or none\n  name text\n);\n",
         "INSERT INTO two VALUES (1, 'a;\n\nb');\n",
         "SELECT 1 /* one;\n\ntwo */ + 1;\n",
+        "CREATE PROCEDURE a()\nBEGIN\n  IF b THEN c;\n  END IF;\n\n  CASE d WHEN 1 THEN e; END CASE;\n\n  f;\nEND;\n",
         "CREATE FUNCTION three() RETURNS int\nBEGIN ATOMIC\n  SELECT CASE WHEN true THEN 1 END;\n\n  SELECT 2;\nEND;\n",
     ] {
         is_whole("one.sql", before, text, behind);
@@ -193,6 +194,12 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
     is_whole("main.tf", "", &terraform.replace("<<EOF", "<<-EOF"), "");
     let shell = "pays() {\n  cat <<'END' | sed \"s/a/b/\"\n  END\n}\nit's\nEND\n  psql -c \"\nSELECT 1\n\" # it's\n}\n";
     is_whole("run.sh", "set -e\n", shell, "echo $((1 << two))\n");
+    is_whole(
+        "run.sh",
+        "a\n",
+        "one() {\n  b $'it\\'s'\n}\n",
+        "done=0\nc 'd'\n",
+    );
     let looped = "for a in 1 2\ndo\n  if b; then\n    c\n  else\n    d\n  fi\ndone\n";
     for line in [1, 2, 8] {
         assert_eq!(around("run.sh", looped, line), Some(1..9), "{line}");
@@ -222,6 +229,12 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
         "b()\n",
     );
     is_whole(
+        "one.cts",
+        "a()\n",
+        "function one() {\n  return `\n}\n`\n}\n",
+        "b()\n",
+    );
+    is_whole(
         "one.go",
         "var a = 1\n",
         "func one() string {\n\treturn `\n}\n`\n}\n",
@@ -236,7 +249,7 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
     is_whole(
         "one.rs",
         "use one;\n",
-        "fn one<T>(a: T)\nwhere\n    T: Two,\n{\n    let quote = '\"';\n    let b = r#\"\n}\n\"\n\"#;\n}\n",
+        "fn one<T>(a: T)\nwhere\n    T: Two,\n{\n    let quote = '\"';\n    let b = r#\"\n}\n\"\n\"#;\n    let c = r###\"\n}\n\"##\n\"###;\n}\n",
         "use two;\n",
     );
     is_whole(
@@ -250,6 +263,12 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
         "One.\n\n",
         "```sh\n# two\n\n- three\n```\n",
         "\nFour.\n",
+    );
+    is_whole(
+        "one.md",
+        "- ```sh\n  one\n  ```\n\n",
+        "Two.\n",
+        "\n```sh\nthree\n```\n",
     );
 }
 
@@ -279,6 +298,30 @@ fn a_block_that_may_be_cut_says_so() {
         ("one.py", "def one():\n    a = 'b\\\nc'\n", 1, 1..3, Some(2)),
         ("one.js", "one(() => {\n  a = `${`b`\n", 1, 1..3, Some(2)),
         ("one.json", "{\n  \"a\": [\n    1\n  ,\n", 3, 1..5, Some(1)),
+        (
+            "one.py",
+            "def one(\n    a: int,\n) -> int:\n    return a\n",
+            1,
+            1..5,
+            None,
+        ),
+        (
+            "one.py",
+            "def one(\n        a, b):\n    return a\n",
+            1,
+            1..4,
+            None,
+        ),
+        ("one.py", "one(\n    a=1,\n    b=2)\n", 1, 1..4, None),
+        (
+            "one.ts",
+            "const a = (\n  b: string,\n): string =>\n  b + 1;\n",
+            1,
+            1..5,
+            None,
+        ),
+        ("one.yml", "a: [\n  b,\n  c]\n", 1, 1..4, None),
+        ("run.sh", "a=(\n  b\n  c)\n", 1, 1..4, None),
         ("one.toml", "[one]\na = [\n1,\n", 2, 1..4, Some(2)),
         ("one.md", "```\none\n\ntwo\n", 2, 1..3, Some(1)),
     ] {
@@ -286,8 +329,13 @@ fn a_block_that_may_be_cut_says_so() {
         assert_eq!((block.lines, block.unclosed), (lines, unclosed), "{text}");
     }
     let long = "A line of a file without a shape.\n".repeat(200);
-    let part = Blocks::of("one.txt", &long).around(100).expect("a block");
+    let blocks = Blocks::of("one.txt", &long);
+    let part = blocks.around(100).expect("a block");
     assert_eq!(part.of, Some(1..201));
+    assert_eq!(blocks.head(&(1..201)), None);
+
+    let edge = Blocks::of("one.sol", "contract One {\nuint a;\n}\n");
+    assert_eq!(edge.opens(1), None);
 }
 
 /// Break: take a line of a text in YAML that looks like a note for one on the name below that text.
@@ -301,10 +349,23 @@ fn a_note_in_a_text_of_yaml_belongs_to_the_text() {
     assert_eq!(lines(10), Some(10..13));
 }
 
-/// Break: look for the end of a text from each sign that begins one, though none stands below.
+/// Break: look for the end of a text from each sign that begins one, though none stands below or on its line; or read all of the
+/// file or of a long line for each text that ends at once.
 #[test]
-fn many_signs_that_nothing_closes_take_no_longer_each() {
+fn many_texts_and_signs_take_no_longer_each() {
     let begins = Instant::now();
+    let each = |one: &dyn Fn(usize) -> String| (0..40_000).map(one).collect::<String>();
+    for (file, text) in [
+        ("one.js", format!("a = \"{}", "\\\"".repeat(40_000))),
+        ("one.js", "=/[".repeat(40_000)),
+        ("one.js", "a(\"b\", /c/);".repeat(40_000)),
+        ("one.rs", "a(\"b\");\n".repeat(40_000)),
+        ("run.sh", each(&|nth| format!("a <<A{nth}\n"))),
+        ("run.sh", "a <<b ".repeat(40_000)),
+        ("one.sql", each(&|nth| format!("$a{nth}$ "))),
+    ] {
+        Blocks::of(file, &text).around(1);
+    }
     for (file, line) in [
         ("main.tf", "a = <<EOF\n"),
         ("one.sql", "SELECT $a$ || $b;\n"),
