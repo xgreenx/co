@@ -149,8 +149,8 @@ impl Answers {
         (text, marks): (&str, Vec<String>),
         now: Timestamp,
     ) -> io::Result<()> {
-        for path in self.waiting()? {
-            if Answers::since(&path).is_none_or(|since| since + STAYS < now) {
+        for path in self.files()? {
+            if Answers::since(&path).is_some_and(|since| since + STAYS < now) {
                 fs::remove_file(path).if_there()?;
             }
         }
@@ -164,11 +164,16 @@ impl Answers {
         Answers::write(&self.folder.join(name), &answer)
     }
 
-    /// The files of those that wait, the oldest first.
-    fn waiting(&self) -> io::Result<Vec<PathBuf>> {
+    /// All files there, that of a hook which was cut off as it took one too.
+    fn files(&self) -> io::Result<Vec<PathBuf>> {
         let listed = fs::read_dir(&self.folder).if_there()?;
         let paths = listed.into_iter().flatten().map(|one| Ok(one?.path()));
-        let mut paths = paths.collect::<io::Result<Vec<_>>>()?;
+        paths.collect()
+    }
+
+    /// The files of those that wait, the oldest first.
+    fn waiting(&self) -> io::Result<Vec<PathBuf>> {
+        let mut paths = self.files()?;
         paths.retain(|path| path.extension().is_some_and(|end| end == FILE));
         paths.sort();
         Ok(paths)
@@ -295,7 +300,12 @@ impl Taker {
         let awaited = self.answers.awaited(&self.thread)?;
         let (mut left, mut is_full) = (0, false);
         for path in waiting {
-            let Some(answer) = self.claimed(&path, &awaited)? else {
+            // One that does not read keeps none of the others back.
+            let claimed = self.claimed(&path, &awaited).unwrap_or_else(|error| {
+                tracing::warn!(path = %path.display(), %error, "co hook: an answer of co code does not read");
+                None
+            });
+            let Some(answer) = claimed else {
                 continue;
             };
             is_full = is_full || !put(&answer.text);

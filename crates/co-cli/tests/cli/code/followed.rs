@@ -42,6 +42,9 @@ struct Input<'a> {
     tool_response: Option<Response<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a str>,
+    /// How long the call took.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<u64>,
 }
 
 #[derive(Default, Serialize)]
@@ -384,7 +387,60 @@ fn an_answer_from_the_background_comes_with_a_later_call() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let two hooks that run at once take the same answer, or neither.
+/// Breaks: count an answer as read behind a call whose turn ended before it, which nobody reads; or bring with a line what the same
+/// line answered in a call that was cut off long before.
+#[test]
+fn an_answer_that_nobody_read_is_none_that_was_read() -> Outcome {
+    let world = World::new()?;
+    let chat = Chat::open(&world)?;
+    let line = "\"$CO\" code stop";
+    let ended = world.folder.path().join(".cache/co/lines").join(Asks::NAME);
+    fs::create_dir_all(&ended)?;
+    let ended = ended.join("turn.ended");
+    for hook in ["post", "failed"] {
+        chat.runs(line)?;
+        fs::write(&ended, "2999-01-01T00:00:00Z")?;
+        let input = Input {
+            hook_event_name: "PostToolUse",
+            tool_name: "Bash",
+            tool_use_id: "toolu_1",
+            tool_input: Typed { command: line },
+            tool_response: Some(Response::default()),
+            duration_ms: Some(60_000),
+            ..Input::default()
+        };
+        let over = chat.hook(hook, input)?;
+        let over = over.updated_tool_output.stdout + &over.additional_context;
+        assert!(!over.contains(STOP), "{hook}: {over}");
+        fs::remove_file(&ended)?;
+        let told = chat.behind("ls", "", None)?.updated_tool_output.stdout;
+        assert!(told.contains(STOP), "{hook}: {told}");
+        Asks(&world).goes_on(r#"{"type":"system","subtype":"compact_boundary"}"#)?;
+    }
+
+    chat.runs(line)?;
+    let answers = world
+        .folder
+        .path()
+        .join(".cache/co/answers")
+        .join(Asks::NAME);
+    let kept = fs::read_dir(&answers)?.next().ok_or("no answer")??.path();
+    fs::rename(&kept, answers.join("01000000000000000000-1.json"))?;
+    let input = Input {
+        hook_event_name: "PostToolUse",
+        tool_name: "Bash",
+        tool_use_id: "toolu_1",
+        tool_input: Typed { command: line },
+        tool_response: Some(Response::default()),
+        duration_ms: Some(10),
+        ..Input::default()
+    };
+    let told = chat.hook("post", input)?.updated_tool_output.stdout;
+    assert_eq!(told, "");
+    Ok(())
+}
+
+/// Breaks: let two hooks that run at once take the same answer, or neither; or keep all back behind one that does not read.
 #[test]
 fn calls_side_by_side_take_each_answer_once() -> Outcome {
     let world = World::new()?;
@@ -393,6 +449,12 @@ fn calls_side_by_side_take_each_answer_once() -> Outcome {
     for _ in 0..4 {
         chat.runs(line)?;
     }
+    let answers = world
+        .folder
+        .path()
+        .join(".cache/co/answers")
+        .join(Asks::NAME);
+    fs::write(answers.join("0-1.json"), "{")?;
     let told: Vec<String> = thread::scope(|scope| {
         let hooks: Vec<_> = (0..8)
             .map(|_| {
