@@ -469,6 +469,23 @@ impl<'a> Lines<'a> {
     }
 }
 
+/// What an edit past `co` left in a plan, which the next write of `co plan` is judged for too; none where nobody made one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PastCo(pub(crate) Option<Edited>);
+
+impl PastCo {
+    /// `refusal` of a write over that plan, which names the edit too.
+    pub(crate) fn beside(&self, refusal: Refusal) -> Refusal {
+        match &self.0 {
+            Some(edited) => refusal.and(Refusal::new(format!(
+                "plan.md was edited past `co plan`, and this write is judged for that too: {edited}. Put it right in a \
+                 write of the whole plan."
+            ))),
+            None => refusal,
+        }
+    }
+}
+
 /// A hand file `co plan` wrote: the text it replaced and the text written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Planned {

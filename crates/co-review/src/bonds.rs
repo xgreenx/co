@@ -36,6 +36,7 @@ use crate::{
     },
     plan::{
         HandFile,
+        PastCo,
         Planned,
         Rewrite,
     },
@@ -283,10 +284,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         match self.unshared(task, (&planned.before, &planned.after))? {
             None => Ok(planned),
-            Some(rows) => Err(Refusal::new(format!(
-                "nothing is written: a new row may be one side of a thing that two repositories do together.\n{rows}"
-            ))
-            .into()),
+            Some(rows) => {
+                let refusal = Refusal::new(format!(
+                    "nothing is written: a new row may be one side of a thing that two repositories do together.\n{rows}"
+                ));
+                Err(PastCo(planned.took_over).beside(refusal).into())
+            }
         }
     }
 

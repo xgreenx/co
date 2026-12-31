@@ -34,8 +34,8 @@ use crate::{
 
 /// The one place whose files the application asks for, and so the one that gets its token with a file's address.
 pub(crate) const FILES: &str = "https://files.slack.com/";
-/// The most files of a message and its thread that anybody is told of.
-const NAMED: usize = 10;
+/// The most files that anybody is told of, of a message and its thread or beside the words of one e-mail.
+pub(crate) const NAMED: usize = 10;
 
 /// Where a file's bytes lie, as Slack says.
 #[derive(Clone, PartialEq, Eq)]

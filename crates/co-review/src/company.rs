@@ -165,6 +165,7 @@ use crate::{
     live::ReadFirst,
     plan::{
         HandFile,
+        PastCo,
         Planned,
         Rewrite,
     },
@@ -850,25 +851,13 @@ impl Company<'_> {
             .transpose()?;
         let id = rewrite.task_id.as_str();
         let last = self.edited_plan(rewrite)?;
-        let edited = match &last {
-            Some(last) => last.edited(&self.store.text(id, file)?),
-            None => None,
-        };
+        let past = self.past_co(rewrite)?;
         // What an edit past `co` left was judged by nobody yet, so each check compares with the plan before it.
         let before = match &last {
             Some(last) => last.text().to_owned(),
             None => write.text(id, file)?,
         };
-        let refused = |refusal: Refusal| -> CompanyError {
-            match &edited {
-                Some(edited) => refusal.and(Refusal::new(format!(
-                    "plan.md was edited past `co plan`, and this write is judged for that too: {edited}. Put it right in a \
-                     write of the whole plan."
-                ))),
-                None => refusal,
-            }
-            .into()
-        };
+        let refused = |refusal: Refusal| CompanyError::from(past.beside(refusal));
         let names = self.build.role_names()?;
         // A missing plan reads as an empty text, so each fault here is one of the store.
         let others = |id: &str| Ok::<_, CompanyError>(self.store.as_ref().plan(id)?);
@@ -901,9 +890,12 @@ impl Company<'_> {
                 let text = over(&held)?;
                 let split = rewrite
                     .split_line(&task, &before, &text)
-                    .map_err(Box::new)?;
-                if let Some(split) = &split {
-                    self.answers_near(rewrite, split, (&before, &text))?;
+                    .map_err(|lacks| Box::new(lacks.after(past.clone())))?;
+                if let Some(split) = &split
+                    && let Some(lacks) =
+                        self.answers_near(rewrite, split, (&before, &text))?
+                {
+                    return Err(Box::new(lacks.after(past.clone())).into());
                 }
                 split
             }
@@ -963,6 +955,15 @@ impl Company<'_> {
         let last = LastPlanned::of(self.store, id)?;
         let is_edited = !last.is(&self.store.text(id, TaskFile::Plan)?);
         Ok(is_edited.then_some(last))
+    }
+
+    /// What an edit past `co` left in the plan that `rewrite` goes over.
+    pub(crate) fn past_co(&self, rewrite: &Rewrite<'_>) -> Result<PastCo, CompanyError> {
+        let Some(last) = self.edited_plan(rewrite)? else {
+            return Ok(PastCo::default());
+        };
+        let held = self.store.text(rewrite.task_id.as_str(), TaskFile::Plan)?;
+        Ok(PastCo(last.edited(&held)))
     }
 
     /// What `rewrite` over `held` is judged by: the text of [`Company::edited_plan`] where there is one, else `held`.
