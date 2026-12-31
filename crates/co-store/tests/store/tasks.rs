@@ -970,9 +970,10 @@ fn a_change_keeps_its_history_under_its_number_once_a_link_shows_it() {
         subject: subject(on).into(),
         ..verdict_of("developer", Decision::Approve)
     };
+    const READ: &str = "read whole\n\n## With a heading of its own";
     for on in ["C-0001", link, URL] {
         folder
-            .append(&task.id, &author, given(on).into(), Some("read whole"))
+            .append(&task.id, &author, given(on).into(), Some(READ))
             .expect("a write");
     }
     let task = folder.store().load(&task.id).expect("a task");
@@ -988,6 +989,11 @@ fn a_change_keeps_its_history_under_its_number_once_a_link_shows_it() {
     assert!(!task.holds(&subject("C-0002")));
     let thread = folder.file(&task.id, "threads/C-0001.md");
     assert_eq!(thread.matches("read whole").count(), 2, "{thread}");
+    let texts = task.thread_texts(&subject(link), &thread);
+    assert_eq!(texts.len(), 2, "{thread}");
+    for (entry, text) in texts {
+        assert_eq!(text, format!("{}\n\n{READ}", task.heading(&entry)));
+    }
 }
 
 #[test]
@@ -1010,7 +1016,9 @@ fn the_status_links_the_thread_and_says_whose_turn() {
         "- **Thread**: [threads/{0}](threads/{0})",
         thread_name()
     )));
-    assert!(status.contains("- **Waiting on**: author since"));
+    assert!(
+        status.contains("- **Waiting on**: its author: review it yourself first, since")
+    );
 }
 
 /// A change with a number stands once in the status: its author, whose turn it is and its verdicts, whichever name each was
@@ -1031,7 +1039,7 @@ fn the_status_shows_a_numbered_change_with_its_turn_and_verdicts() {
     let unread = status();
     let (_, unread) = unread.split_once(title).expect("the change");
     assert!(
-        unread.contains("- **Waiting on**: author since"),
+        unread.contains("- **Waiting on**: its author: review it yourself first, since"),
         "{unread}"
     );
 

@@ -13,6 +13,7 @@ use co_core::{
     Conclusion,
     Decision,
     MergesWithoutOwner,
+    PrOutside,
     PrRow,
     PrState,
     PrTagged,
@@ -96,6 +97,7 @@ use co_review::{
 use co_store::{
     Comes,
     Does,
+    Lack,
     Mover,
     roster::Change,
 };
@@ -602,6 +604,54 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     Ok(())
 }
 
+/// Breaks, each in turn: have the owner merge what the auditor may still leave to the company; or ask the auditor again who
+/// approved without the word.
+#[test]
+fn a_merge_waits_for_the_auditors_word_before_it_is_the_owners() -> Outcome {
+    let waits_for = |audited: bool| -> Outcome<(bool, bool)> {
+        let mut request = Complete::open()?;
+        request.changes(".github/workflows/ci.yaml");
+        if audited {
+            let audit = approve(URL, "security-auditor", &["security-auditor"]);
+            request.desk.write_as("security-auditor", audit)?;
+        }
+        let lacks = request.tried()?.lacks;
+        let of = |mover: &Mover| lacks.iter().any(|lack| lack.mover == *mover);
+        let auditor = Mover::Reviewers(vec![vec!["security-auditor".to_owned()]]);
+        let approve = |lack: &&Lack| lack.approve;
+        assert_eq!(
+            lacks.iter().filter(approve).count(),
+            usize::from(!audited),
+            "{lacks:?}"
+        );
+        Ok((of(&auditor), of(&Mover::Owner)))
+    };
+    assert_eq!(waits_for(false)?, (true, false));
+    assert_eq!(waits_for(true)?, (false, true));
+    Ok(())
+}
+
+/// Break: say of the approve that a request from outside lacks, while nobody judged it, no more than of an answer that waits.
+#[test]
+fn a_request_from_outside_without_a_verdict_lacks_an_approve_of_any_reviewer() -> Outcome
+{
+    let mut request = Complete::open()?;
+    request.desk = Complete::on(Desk::open()?)?;
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "grace".to_owned(),
+    };
+    request.desk.write_as("developer", outside)?;
+    let lacks = request.tried()?.lacks;
+    let approves: Vec<&Mover> = lacks
+        .iter()
+        .filter(|lack| lack.approve)
+        .map(|lack| &lack.mover)
+        .collect();
+    assert_eq!(approves, [&Mover::Reviewers(Vec::new())], "{lacks:?}");
+    Ok(())
+}
+
 /// Break: count a merge that the owner decided as one that waits for them, and the managers' list of merges lacks it.
 #[test]
 fn a_merge_that_the_owner_decided_is_handed_to_a_manager_with_the_decision() -> Outcome {
@@ -822,7 +872,8 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
         }),
         ("(build/approvals.toml): ", Mover::Owner, |request| {
             request.changes(".github/workflows/ci.yaml");
-            Ok(())
+            let audit = approve(URL, "security-auditor", &["security-auditor"]);
+            request.desk.write_as("security-auditor", audit)
         }),
         (RUN, Mover::Author(Does::HandIn), |request| {
             request.changes("build/checks.toml");
@@ -1778,7 +1829,7 @@ fn a_read_that_fails_merges_nothing_by_itself() -> Outcome {
 #[test]
 fn a_request_waits_for_each_reviewer_its_files_and_its_decision_ask_for() -> Outcome {
     let mut read = Complete::open()?;
-    read.desk = Complete::on(Desk::open()?.audited("src/**")?)?;
+    read.desk = Complete::on(Desk::open()?)?.audited("src/**")?;
     read.changes("src/oven.rs");
     let needs = ["developer", "team-lead", "security-auditor"];
     for key in ["developer", "peer"] {

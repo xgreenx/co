@@ -35,7 +35,7 @@ serde_json.workspace = true
 serde_path_to_error.workspace = true
 # sha2: the mark of a function's code.
 sha2.workspace = true
-# co-sys: the folders of a draft's words and of merged requests, for this user alone.
+# co-sys: the folders of merged requests, for this user alone, and a form opened as a regular file.
 co-sys.workspace = true
 # shlex: the call `co finish` asks to send again, quoted for the shell.
 shlex.workspace = true

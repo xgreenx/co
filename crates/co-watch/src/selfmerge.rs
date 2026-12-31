@@ -39,11 +39,14 @@ use co_messages::{
         },
         self_merges::StartedMerge,
     },
-    msg::self_merge::{
-        Complete,
-        MergeEnd,
-        NotStarted,
-        Standing,
+    msg::{
+        acted::AskedAct,
+        self_merge::{
+            Complete,
+            MergeEnd,
+            NotStarted,
+            Standing,
+        },
     },
     send::Sending,
 };
@@ -63,6 +66,7 @@ use crate::{
         Duty,
         News,
         Tell,
+        To,
     },
     offers::{
         Named,
@@ -124,6 +128,8 @@ struct Read {
     failed: u32,
     /// Since when nothing but its checks is waited for.
     runs: Option<Timestamp>,
+    /// What it brought to tell. It counts once that went out, as the record of the duty then holds.
+    news: Vec<String>,
 }
 
 /// What the sender of a request's line was told last, at whatever head.
@@ -390,6 +396,7 @@ impl<G, J, A> SelfMerging<G, J, A> {
             base: false,
             failed: 0,
             runs: None,
+            news: Vec::new(),
         };
         let why = match looked {
             Ok(Standing::ByHand) => {
@@ -541,11 +548,21 @@ where
             return Ok(Vec::new());
         }
         let stands = |pr: &PullRequestRef| lines.iter().any(|(line, _)| line.pr == *pr);
-        self.judged.reads.retain(|pr, _| stands(pr));
+        // A turn whose words did not go out leaves its record as it was: what it judged is judged again.
+        let went_out = |pr: &PullRequestRef, read: &Read| {
+            let told = told.get(pr);
+            read.news
+                .iter()
+                .all(|why| told.is_some_and(|told| told.why.contains(why)))
+        };
+        self.judged
+            .reads
+            .retain(|pr, read| stands(pr) && went_out(pr, read));
         told.retain(|pr, _| stands(pr));
-        let mut left: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        // By whom it goes to and its request, at which it lies.
+        let mut left: BTreeMap<(String, PullRequestRef), Vec<String>> = BTreeMap::new();
         // What a reviewer has to compare again.
-        let mut again: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut again: BTreeMap<(String, PullRequestRef), Vec<String>> = BTreeMap::new();
         let is_due = |(line, subject): &(MergeLine, Subject)| {
             let read = self.judged.reads.get(&line.pr);
             read.is_none_or(|read| read.is_due(&line.pr, subject, &named, now))
@@ -568,11 +585,8 @@ where
             if !self.is_on() {
                 break;
             }
-            if !self
-                .sending
-                .room
-                .read(|mailroom| mailroom.line_stands(&line))
-            {
+            let stands = |mailroom: &Mailroom| mailroom.line_stands(&line);
+            if !self.sending.room.read(stands) || self.is_over(&line.pr)? {
                 // It was merged or taken back while it was judged.
                 self.judged.reads.remove(&line.pr);
                 continue;
@@ -586,32 +600,44 @@ where
                 _ => BTreeMap::new(),
             };
             let why = self.keep(&line, subject, looked, now);
-            for why in told.entry(line.pr.clone()).or_default().news(why) {
+            let news = told.entry(line.pr.clone()).or_default().news(why);
+            if let Some(read) = self.judged.reads.get_mut(&line.pr) {
+                read.news.clone_from(&news);
+            }
+            for why in news {
                 let reader = readers.get(&why);
                 let why = self.sending.secrets.clean(why);
                 let why = why.trim_end().replace('\n', "\n  ");
                 let said = format!("- {} at {}: {why}", line.pr, line.sha);
                 if let Some(reader) = reader {
-                    again.entry(reader.clone()).or_default().push(said.clone());
+                    let again = again.entry((reader.clone(), line.pr.clone()));
+                    again.or_default().push(said.clone());
                 }
-                left.entry(line.by.clone()).or_default().push(said);
+                let left = left.entry((line.by.clone(), line.pr.clone()));
+                left.or_default().push(said);
             }
         }
-        let tell = |(sender, left): (String, Vec<String>)| {
+        let directory = self.sending.staff.reach()?.directory;
+        let tell = |((sender, pr), left): ((String, PullRequestRef), Vec<String>)| {
             let (to, whose) = match sender.as_str() {
                 // Nobody reads what goes to the daemon.
-                WATCHER => (TEAM_LEAD.to_owned(), "The daemon's"),
-                _ => (sender, "Your"),
+                WATCHER => (TEAM_LEAD.to_owned(), "The daemon".to_owned()),
+                _ => {
+                    let name = directory.label(&sender).to_owned();
+                    (sender, name)
+                }
             };
             let text = format!(
-                "{whose} merge line does not merge by itself:\n{}\n{BY_HAND}",
+                "{whose}'s merge line does not merge by itself:\n{}\n{BY_HAND}",
                 left.join("\n")
             );
-            Tell::notice(to, text, Wake::Now)
+            Tell::notice(To::piece(to, [pr]), text, Wake::Now)
         };
-        let compare = |(reader, again): (String, Vec<String>)| {
+        let compare = |((reader, pr), again): ((String, PullRequestRef), Vec<String>)| {
             let text = format!("{MOVED}\n{}", again.join("\n"));
-            Tell::notice(reader, text, Wake::Now)
+            // A verdict answers it, so it never goes to the work of the request's author.
+            let acts = [AskedAct::Verdict(pr.clone().into())];
+            Tell::notice(To::piece(reader, [pr]), text, Wake::Now).answered_by(&acts)
         };
         let compare = again.into_iter().map(compare);
         Ok(left.into_iter().map(tell).chain(compare).collect())
@@ -636,12 +662,22 @@ impl<G, J, A> SelfMerging<G, J, A> {
         for line in asked {
             let authors = followed.get(&line.pr).and_then(Subject::line);
             if authors.is_none_or(|authors| authors.id == line.id)
+                && !self.is_over(&line.pr)?
                 && let Some(subject) = followed.remove(&line.pr)
             {
                 lines.push((line, subject));
             }
         }
         Ok(lines)
+    }
+
+    /// Whether its task has `pr` as merged or closed. A line of the daemon's own stands until the log of the messages tells of
+    /// that too.
+    fn is_over(&self, pr: &PullRequestRef) -> Result<bool, Refusal> {
+        self.staff.read(|index, _| {
+            let task = index.task_of(&pr.into()).ok().flatten();
+            task.is_some_and(|task| task.recorded_state(pr) != PrState::Open)
+        })
     }
 
     /// Whether a merge in `repo` was started and has not ended.

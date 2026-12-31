@@ -2,7 +2,10 @@
 
 use std::{
     cell::OnceCell,
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     io,
     path::PathBuf,
     slice,
@@ -22,12 +25,14 @@ use std::{
 use co_core::{
     Acts,
     ActsError,
+    At,
     Build,
     ChangeName,
     Config,
     Env,
     Home,
     Live,
+    PrState,
     PullRequestRef,
     Refusal,
     Sha,
@@ -46,6 +51,7 @@ use co_github::{
     Copies,
     FileDiff,
     Gh,
+    GitHub as _,
     Known,
     MainRow,
     Mirrors,
@@ -59,13 +65,20 @@ use co_messages::{
         Buttons,
         fixed::Look,
     },
+    envelope::Received,
     members::{
         KeptStaff,
         Staff,
     },
     messages::{
-        mailroom::Mailroom,
-        record::MergeLine,
+        mailroom::{
+            AskedResearch,
+            Mailroom,
+        },
+        record::{
+            MergeLine,
+            MessageId,
+        },
         room::Room,
     },
     msg::{
@@ -112,8 +125,15 @@ use co_review::{
     state::Kept,
 };
 use co_store::{
+    Joint,
+    action::Action,
+    assignments::Assignments,
     called::called,
-    roster::Session,
+    exchanges::Exchanges,
+    roster::{
+        Roster,
+        Session,
+    },
     settings::{
         Settings,
         SettingsSet,
@@ -157,6 +177,10 @@ use super::{
     Daemon,
     copies::CopyUse,
     headtests::HeadRuns,
+    moving::{
+        Moving,
+        RoomMoves,
+    },
     serves::Serves,
 };
 use crate::{
@@ -183,6 +207,8 @@ pub struct LiveLooks {
     room: Arc<Room>,
     staff: Arc<dyn Staff>,
     stages: LiveStages,
+    /// What moves the members' rows on.
+    moving: Moving,
     pub(crate) lints: HeadLooks,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
@@ -256,6 +282,54 @@ impl LiveLooks {
         self.settings.now()
     }
 
+    /// Who of `roster` has which row and which seat, and where its chat goes on with that.
+    pub fn assignments(&self, roster: &Roster) -> Result<Assignments, Refusal> {
+        let chats = Exchanges::chats(&self.settings(), roster).map_err(Refusal::of)?;
+        Assignments::of(self.store.reading(), (roster, &chats)).map_err(Refusal::of)
+    }
+
+    /// The messages that the member of `session` read since `at`.
+    pub fn read_since(&self, session: &str, at: At) -> Vec<MessageId> {
+        self.room
+            .read(|mailroom| mailroom.inbox(session).read_since(at))
+    }
+
+    /// The same, but for what the watcher's `duty` told it.
+    pub fn read_beside(
+        &self,
+        duty: &str,
+        session: &str,
+        at: At,
+    ) -> Result<Vec<MessageId>, Refusal> {
+        self.room.read_beside(duty, session, at)
+    }
+
+    /// The messages `ids` as a session receives them.
+    pub fn received(&self, ids: &[MessageId]) -> Result<Vec<Received>, Refusal> {
+        self.room.received(ids, &self.staff.reach()?.directory)
+    }
+
+    /// Whether the member of `session` may answer at `one`, by the settings of whose chats change their conversation.
+    pub fn may_answer(
+        &self,
+        one: &AskedResearch,
+        session: &str,
+        roster: &Roster,
+    ) -> Result<bool, Refusal> {
+        let chats = Exchanges::chats(&self.settings(), roster).map_err(Refusal::of)?;
+        Ok(one.may_answer(session, roster, |other| chats.contains(other)))
+    }
+
+    /// Each research that something waits at and nobody works on, the one that waits longest first.
+    pub fn unrun_research(&self) -> Vec<AskedResearch> {
+        self.room.read(Mailroom::unrun_research)
+    }
+
+    /// Each action that something waits at, whoever works on it.
+    pub fn waited_at(&self) -> BTreeSet<Action> {
+        self.room.read(Mailroom::waited_at)
+    }
+
     /// The company over the daemon's own mailroom, by the settings `set`.
     pub fn company<'a>(&'a self, set: &'a SettingsSet) -> Company<'a> {
         Company {
@@ -274,7 +348,11 @@ impl LiveLooks {
             }),
             questions: Box::new(&*self.room),
             stages: Box::new(&self.stages),
-            moves: Box::new(Untold),
+            moves: Box::new(RoomMoves {
+                store: self.store.reading(),
+                moving: &self.moving,
+            }),
+            conversation: Box::new(Untold),
         }
     }
 
@@ -353,6 +431,22 @@ impl LooksAtMerges for LiveLines {
             let found = &company.tried(&*self.looks.github, by, pr)?;
             Ok(Tried { url: pr, found }.awaits())
         })
+    }
+
+    fn joint(&self, pr: &PullRequestRef) -> Result<Option<Joint>, Refusal> {
+        Ok(self.looks.company(&self.looks.settings()).joint(pr)?)
+    }
+
+    fn ended(&self, prs: &[PullRequestRef]) -> Result<BTreeSet<PullRequestRef>, Refusal> {
+        let states = self.looks.github.pr_states(prs).map_err(Refusal::of)?;
+        let (states, unread) = states.apart();
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co daemon: whether these ended is not known");
+        }
+        let ended = states
+            .into_iter()
+            .filter(|(_, state)| *state != PrState::Open);
+        Ok(ended.map(|(pr, _)| pr).collect())
     }
 }
 
@@ -510,22 +604,24 @@ impl LineJudges for LiveLines {
             }
             let env = Env::current();
             let proofs = self.proofs(&env);
-            // The end of the look has it judged again.
-            Ok(match proofs.unwatched(complete.act.head())? {
-                None => standing,
-                Some(before) => Standing::Left {
-                    why: match proofs.stopped()? {
-                        true => vec![format!(
-                            "{before}, which serves, has not passed its look (a {}: \
-                             `co version back`, or `co version next --seen \"<why>\"`)",
-                            called(TEAM_LEAD)
-                        )],
-                        false => Vec::new(),
-                    },
-                    base: true,
-                    bond: false,
-                    readers: BTreeMap::new(),
-                },
+            let head = complete.act.head();
+            let why = match proofs.unwatched(head)? {
+                // Where they failed the way closes the request.
+                None if proofs.unchecked(head)? => Vec::new(),
+                None => return Ok(standing),
+                Some(before) if proofs.stopped()? => vec![format!(
+                    "{before}, which serves, has not passed its look (a {}: \
+                     `co version back`, or `co version next --seen \"<why>\"`)",
+                    called(TEAM_LEAD)
+                )],
+                Some(_) => Vec::new(),
+            };
+            // The end of the look, or of the checks, has it judged again.
+            Ok(Standing::Left {
+                why,
+                base: true,
+                bond: false,
+                readers: BTreeMap::new(),
             })
         })
     }
@@ -648,6 +744,14 @@ impl Daemon {
             .ok()
     }
 
+    /// What moves the members' rows on, by the asks and the questions of `room` and by their runs.
+    pub(crate) fn moving(&self, room: &Arc<Room>) -> Moving {
+        Moving {
+            room: Arc::clone(room),
+            runs: Arc::clone(&self.own_runs),
+        }
+    }
+
     /// What reads an act or a merge line over `room` and from `github`.
     pub fn looks(
         &self,
@@ -665,6 +769,7 @@ impl Daemon {
             room: Arc::clone(room),
             staff,
             stages: self.stages.clone(),
+            moving: self.moving(room),
             lints: self.head_looks.clone(),
             mirrors: self.mirrors(CopyUse::Presses),
             copies: Arc::clone(&self.linter.copies),
@@ -678,6 +783,7 @@ impl Daemon {
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
+        requests: &Arc<OpenRequests>,
     ) -> Result<MergeLooks<LiveLines>, StateError> {
         let judge = LiveLines {
             looks: self.looks(room, &self.github(), Arc::clone(staff) as _),
@@ -687,7 +793,7 @@ impl Daemon {
             self.home.state_dir(&self.id).join("merge-looks.json"),
             judge,
             Arc::clone(room),
-            Arc::clone(staff),
+            (Arc::clone(staff), requests.turns(&self.settings)),
             Arc::new(SystemClock),
         )
     }

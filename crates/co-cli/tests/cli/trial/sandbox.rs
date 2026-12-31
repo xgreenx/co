@@ -42,7 +42,7 @@ fn a_trial_reads_the_records_of_the_version_that_serves() {
         .map_err(|why| why.to_string());
 
     assert!(
-        matches!(passed, Ok(Passed::Read(records)) if records > 3),
+        matches!(passed, Ok(Passed::Read { records, .. }) if records > 3),
         "{passed:?}"
     );
     assert!(!tried.folder().exists());

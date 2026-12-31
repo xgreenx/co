@@ -485,10 +485,9 @@ impl Stood {
         }
     }
 
-    /// Whether it leaves the member of a row with these `requests` something to write. One that waits doesn't. A draft
-    /// among them does, whatever another waits for, until each of the row's `steps` before the merge is done; one of a row
-    /// without steps does until it is ready.
-    pub fn writes(&self, requests: &[RowRequest], steps: Option<&Steps>) -> bool {
+    /// Whether it leaves the member of a row with these `requests` something to do. One that waits doesn't. A draft among
+    /// them does until its member hands it in, whatever another waits for.
+    pub fn writes(&self, requests: &[RowRequest]) -> bool {
         if self.waits {
             return false;
         }
@@ -498,22 +497,19 @@ impl Stood {
             | Next::Build(_)
             | Next::Mend
             | Next::Solve
+            | Next::Finish
+            | Next::HandIn
             | Next::Answer => true,
             Next::Lift(_) | Next::Come(_) => false,
             Next::Place
             | Next::Theirs
-            | Next::Finish
             | Next::Approve(_)
-            | Next::HandIn
             | Next::Check
             | Next::Rests(_)
             | Next::Merge
             | Next::Serve
             | Next::Confirm
-            | Next::Look => {
-                requests.iter().any(|one| one.stands == Requested::Draft)
-                    && steps.is_none_or(|steps| steps.to_write().is_some())
-            }
+            | Next::Look => requests.iter().any(|one| one.stands == Requested::Draft),
         }
     }
 }

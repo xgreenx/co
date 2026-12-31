@@ -119,6 +119,10 @@ impl Mind for Model {
         }
     }
 
+    fn weigh(&self, _: &mut [GivenFile], _: &SlackSettings) {
+        panic!("a trial's files are its caller's own")
+    }
+
     fn clean(&self, _: &mut [GivenFile], _: &SlackSettings) {
         panic!("a trial hands nothing on")
     }

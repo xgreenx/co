@@ -12,9 +12,11 @@ use std::{
 
 use co_core::IfThere as _;
 use serde::Deserialize;
+use thiserror::Error;
 
 use crate::{
     entry::What,
+    report::Program,
     tree::{
         Files,
         TreeError,
@@ -57,7 +59,38 @@ pub struct Lacking {
     parts: Vec<String>,
 }
 
+/// Why the tests of a commit can't start the clippy that a run brings them: it links the libraries of the compiler that built it,
+/// and beside those of another one it ends with a signal in the middle of the run.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error(
+    "its commit names Rust {named}, and this version of co brings its tests a clippy built with Rust {clippy}. A branch behind \
+     main takes main in; else a version of co that is built with Rust {named} has to serve first"
+)]
+pub struct OtherRust {
+    named: String,
+    clippy: &'static str,
+}
+
 impl What {
+    /// Whether it runs the tests of a commit that names another Rust than `clippy`, the one that built the clippy they get.
+    pub fn other_rust(
+        &self,
+        clippy: &'static str,
+    ) -> Result<Option<OtherRust>, TreeError> {
+        let tests = matches!(
+            Program::of(&self.command),
+            Some(Program::Cargo | Program::Nextest)
+        );
+        if !self.of_commit || !tests {
+            return Ok(None);
+        }
+        let pinned = self.pinned()?.filter(|pinned| pinned.channel != clippy);
+        Ok(pinned.map(|pinned| OtherRust {
+            named: pinned.channel,
+            clippy,
+        }))
+    }
+
     /// The toolchain that the nearest file of its tree names, from its folder up to the clone's top; none where no file does,
     /// or where it names one by its path or in a way that only rustup judges.
     pub fn pinned(&self) -> Result<Option<Pinned>, TreeError> {

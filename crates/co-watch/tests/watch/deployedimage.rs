@@ -44,6 +44,8 @@ use jiff::{
     Timestamp,
 };
 
+use crate::duties::store_id;
+
 const ROW: &str = r#"
 [[check]]
 name = "oven"
@@ -329,7 +331,7 @@ impl Staging {
                 store: Arc::new(ReadStore::folder("/nowhere")),
                 labels: Box::new(|| Ok(None)),
             },
-            costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
+            costs: Box::new(OwnCosts::of(&Home::at("/nowhere"), &store_id('0'))),
             github: Arc::new(self.github()),
         };
         let checks = Check::all(&Build::at(root.path())).expect("the check");

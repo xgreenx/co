@@ -7,6 +7,7 @@ use std::{
     fs,
     path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
 
 use co_command::{
@@ -84,6 +85,10 @@ impl AppSignIn for Signs {
     }
 }
 
+/// How long a merge waits for the end of another press of it: a merge is over in a few seconds, and GitHub is asked again for
+/// fifteen.
+const WAITS: Duration = Duration::from_secs(60);
+
 /// The company's doers, over the `gh` that whoever starts an act holds.
 pub struct CompanyDoers {
     github: Arc<Gh>,
@@ -145,6 +150,7 @@ impl CompanyDoers {
             },
             locks: self.locks.clone(),
             again: AskAgain::default(),
+            waits: WAITS,
             clock: SystemClock,
         }
     }

@@ -190,6 +190,17 @@ impl Digested for [u8] {
 }
 
 impl Links {
+    /// Whether each number in them is that of one of their pieces.
+    pub(crate) fn is_closed(&self) -> bool {
+        let count = self.pieces.len();
+        let mut numbers = self.pieces.iter().flat_map(|piece| {
+            let stands_for = piece.stands_for.iter();
+            let stands_for = stands_for.flat_map(|one| one.of.iter().chain(&one.needs));
+            piece.uses.iter().chain(&piece.by_trait).chain(stands_for)
+        });
+        numbers.all(|number| usize::try_from(*number).is_ok_and(|at| at < count))
+    }
+
     /// Those of `crates`, and what each piece says, in their order.
     pub(crate) fn of(
         crates: &BTreeMap<Target, Vec<Facts>>,

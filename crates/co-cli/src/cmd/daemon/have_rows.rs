@@ -1,9 +1,13 @@
 //! Which members have a row to work on, as the company tells it.
 
-use std::collections::BTreeSet;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 use co_core::Refusal;
 use co_messages::msg::held::HaveRows;
+use co_store::roster::InHand;
 
 use super::pressing::LiveLooks;
 
@@ -13,5 +17,12 @@ impl HaveRows for LiveLooks {
         let company = self.company(&set);
         let roster = company.store.reading().roster()?;
         Ok(company.with_rows(&roster)?)
+    }
+
+    fn in_hand(&self) -> Result<BTreeMap<String, InHand>, Refusal> {
+        let set = self.settings();
+        let company = self.company(&set);
+        let roster = company.store.reading().roster()?;
+        Ok(company.in_hand(&roster)?)
     }
 }

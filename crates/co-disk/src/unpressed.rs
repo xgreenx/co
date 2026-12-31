@@ -36,7 +36,7 @@ use crate::{
 };
 
 /// The files of a clone's git folder that git writes as somebody works in the clone.
-const WORKED: [&str; 2] = ["index", "HEAD"];
+pub(crate) const WORKED: [&str; 2] = ["index", "HEAD"];
 
 /// `[by_itself]` of `disk.toml`: when a run begins without a press, and what goes in it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -72,6 +72,12 @@ impl TryFrom<Written> for ByItself {
         if kinds.contains(&KindName::Images) {
             return Err(
                 "`kinds` of `[by_itself]` names `images`, which go at a press alone"
+                    .to_owned(),
+            );
+        }
+        if kinds.contains(&KindName::Folders) {
+            return Err(
+                "`kinds` of `[by_itself]` names `folders`, for which `[finished]` is"
                     .to_owned(),
             );
         }

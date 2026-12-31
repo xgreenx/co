@@ -427,6 +427,8 @@ impl<S: Spending> Duty for Pace<S> {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "weekly-pace";
     const EVERY: Duration = AGAIN;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     type Told = PaceTold;
     type Error = PaceError;

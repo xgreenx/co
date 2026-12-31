@@ -31,8 +31,8 @@ use co_ledger::{
 };
 use co_store::roster::Change;
 use co_watch::{
+    attendance::Attendance,
     duty::Passed,
-    unbegun::Attendance,
     unjudged::Unjudged,
 };
 
@@ -179,41 +179,41 @@ fn live() -> Move {
 }
 
 /// A note sent back waits as one never read does. Breaks: leave out one that was sent back; hand a note to its writer; ask
-/// a member that is off or no developer; or ask again as the daemon starts anew.
+/// a member that is off or no team lead; or ask again as the daemon starts anew.
 #[test]
 fn the_notes_that_wait_go_to_one_member_who_wrote_none() -> Outcome {
     let case = Case::of(&[
-        ("dev-a", "developer", Presence::Idle),
-        ("dev-b", "developer", Presence::Working),
-        ("dev-c", "developer", Presence::Idle),
-        ("dev-d", "developer", Presence::Off),
+        ("lead-a", "team-lead", Presence::Idle),
+        ("lead-b", "team-lead", Presence::Working),
+        ("lead-c", "team-lead", Presence::Idle),
+        ("lead-d", "team-lead", Presence::Off),
         ("arch-a", "architect", Presence::Idle),
     ]);
     assert_eq!(case.asks(DAY_ONE)?, [], "none waits");
     let [back, new, shown] = [
-        case.note("dev-a")?,
-        case.note("dev-a")?,
-        case.note("dev-a")?,
+        case.note("lead-a")?,
+        case.note("lead-a")?,
+        case.note("lead-a")?,
     ];
     for id in [back, shown] {
         case.moves(id, live())?;
     }
     case.moves(back, Move::Waiting)?;
     let both = vec![back.to_string(), new.to_string()];
-    assert_eq!(case.asks(DAY_ONE)?, [("local_dev-c".to_owned(), both)]);
-    assert_eq!(case.waits("dev-c"), 1);
+    assert_eq!(case.asks(DAY_ONE)?, [("local_lead-c".to_owned(), both)]);
+    assert_eq!(case.waits("lead-c"), 1);
     assert_eq!(case.asks(LATER)?, [], "once a day");
     case.moves(back, live())?;
     case.moves(new, live())?;
     assert_eq!(case.asks(LATER)?, []);
-    assert_eq!(case.waits("dev-c"), 0, "its notes are read");
+    assert_eq!(case.waits("lead-c"), 0, "its notes are read");
     assert_eq!(case.asks(DAY_TWO)?, []);
     let alone = Case::of(&[
-        ("dev-a", "developer", Presence::Idle),
-        ("dev-d", "developer", Presence::Off),
+        ("lead-a", "team-lead", Presence::Idle),
+        ("lead-d", "team-lead", Presence::Off),
         ("arch-a", "architect", Presence::Idle),
     ]);
-    alone.note("dev-a")?;
+    alone.note("lead-a")?;
     assert_eq!(alone.asks(DAY_ONE)?, [], "only its writer could read it");
     Ok(())
 }
@@ -223,20 +223,20 @@ fn the_notes_that_wait_go_to_one_member_who_wrote_none() -> Outcome {
 #[test]
 fn what_is_still_unread_goes_to_somebody_else_the_next_day() -> Outcome {
     let case = Case::of(&[
-        ("dev-a", "developer", Presence::Idle),
-        ("dev-b", "developer", Presence::Idle),
+        ("lead-a", "team-lead", Presence::Idle),
+        ("lead-b", "team-lead", Presence::Idle),
     ]);
-    let [a, b] = [case.note("dev-a")?, case.note("dev-b")?];
+    let [a, b] = [case.note("lead-a")?, case.note("lead-b")?];
     assert_eq!(
         case.asks(DAY_ONE)?,
-        [("local_dev-a".to_owned(), vec![b.to_string()])]
+        [("local_lead-a".to_owned(), vec![b.to_string()])]
     );
     assert_eq!(
         case.asks(DAY_TWO)?,
-        [("local_dev-b".to_owned(), vec![a.to_string()])]
+        [("local_lead-b".to_owned(), vec![a.to_string()])]
     );
     assert_eq!(
-        (case.waits("dev-a"), case.waits("dev-b")),
+        (case.waits("lead-a"), case.waits("lead-b")),
         (0, 1),
         "yesterday's is taken back"
     );
@@ -246,8 +246,8 @@ fn what_is_still_unread_goes_to_somebody_else_the_next_day() -> Outcome {
 /// Break: ask while the owner's stop leaves some rows out.
 #[test]
 fn nobody_is_asked_while_the_owner_stops_work() -> Outcome {
-    let case = Case::of(&[("dev-a", "developer", Presence::Idle)]);
-    let note = case.note("dev-b")?;
+    let case = Case::of(&[("lead-a", "team-lead", Presence::Idle)]);
+    let note = case.note("lead-b")?;
     let held = Change::Held {
         at: DAY_ONE.parse()?,
         entry: "u-1".into(),
@@ -265,7 +265,7 @@ fn nobody_is_asked_while_the_owner_stops_work() -> Outcome {
     case.desk.roster(lifted, "staff lift");
     assert_eq!(
         case.asks(DAY_THREE)?,
-        [("local_dev-a".to_owned(), vec![note.to_string()])]
+        [("local_lead-a".to_owned(), vec![note.to_string()])]
     );
     Ok(())
 }

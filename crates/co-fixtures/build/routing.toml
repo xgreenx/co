@@ -3,8 +3,7 @@
 # `asks_steps` refuses a new row of a plan without the steps in which it is built, and offers one without them to
 # nobody.
 # From the moment in `named_rows_free` a row that names a member who has not begun it is open to the others of its role.
-# For a pull request linked from the moment in `reviewers_called` on, `co` calls each reviewer it needs once it is no
-# draft.
+# From the moment in `reviewers_called` on, `co` calls each reviewer that an open pull request needs once it is no draft.
 
 # The sample company's routing: the triage questions, the reviews by path and importance, and who is asked next.
 
@@ -14,8 +13,6 @@ asks_split = false
 asks_steps = false
 # The members that hear of their next piece of work as a turn ends: a list of names, or "all".
 next_piece = []
-# The members that begin an empty conversation once a row of their own has ended: a list of names, or "all".
-fresh_start = ["dev-2"]
 
 [[triage.question]]
 key = "multi-repo"

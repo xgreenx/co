@@ -5,6 +5,7 @@ use co_core::{
     Build,
     Config,
     LintsPassed,
+    PrOutside,
     Sha,
     ShortSha as _,
     StaffLimits,
@@ -169,6 +170,32 @@ fn what_a_later_try_may_read_is_no_fault_of_the_commit_before() {
         .looks
         .stops(&pull(URL).into(), &head, &UnreadFiles::default());
     assert!(matches!(stop, Some(Gap::Tool(_))), "{stop:?}");
+}
+
+/// Breaks: tell a team lead of a request from outside that a task follows, of which nothing is compiled by itself and which its
+/// author merges; or pass over one of ours that no task calls a stranger's.
+#[test]
+fn nobody_hears_of_the_gaps_of_a_request_from_outside() {
+    for outside in [true, false] {
+        let mut case = Case::new();
+        let mut told = LintGapsTold::default();
+        if outside {
+            let opened = PrOutside {
+                url: pull(URL),
+                author: "someone".to_owned(),
+            };
+            let by = session("local_team-lead");
+            let tasks = &case.desk.tasks;
+            tasks
+                .append("T-0001", &by, opened.into(), None)
+                .expect("whose it is");
+        }
+        let head = case.hindered();
+        case.pass(&head);
+        let sent = [0, 1, 2].map(|_| case.gaps_told(&mut told).len());
+        let expected = if outside { [0, 0, 0] } else { [0, 1, 0] };
+        assert_eq!(sent, expected, "outside {outside}");
+    }
 }
 
 /// Breaks: ask a team lead for the files that they let pass between the first look and the second.

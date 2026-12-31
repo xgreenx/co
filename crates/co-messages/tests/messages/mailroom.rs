@@ -29,7 +29,6 @@ use co_core::At;
 use co_messages::messages::{
     HELD,
     WATCHER,
-    inbox::Inbox,
     mailroom::{
         History,
         Line,
@@ -88,6 +87,7 @@ pub(crate) fn sent(n: u32, sender: &str, to: &str) -> Record {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     })
 }
@@ -182,7 +182,8 @@ fn chained(body: &str, before: &[u8]) -> String {
 trait Look {
     /// The ids of `member`'s unread messages.
     fn unread(&self, member: &str) -> Vec<MessageId>;
-    fn inbox(&self, member: &str) -> Inbox;
+    /// Whether `member` has the same mail there as `other` has here.
+    fn alike(&self, other: &Room, member: &str) -> bool;
     /// The log as written so far.
     fn written(&self) -> Written;
     /// Message `id`'s line.
@@ -194,8 +195,8 @@ impl Look for Room {
         self.read(|mailroom| mailroom.inbox(member).unread().map(|m| m.id).collect())
     }
 
-    fn inbox(&self, member: &str) -> Inbox {
-        self.read(|mailroom| mailroom.inbox(member).clone())
+    fn alike(&self, other: &Room, member: &str) -> bool {
+        self.read(|here| other.read(|there| here.inbox(member) == there.inbox(member)))
     }
 
     fn written(&self) -> Written {
@@ -553,14 +554,16 @@ fn a_backlog_read_in_one_call_marks_every_message_read_in_log_order_and_reopens_
     assert_eq!(marked, (4..=404).map(id).collect::<Vec<_>>());
     assert_eq!(room.unread(DEV), Vec::<MessageId>::new());
     assert_eq!(room.unread(LEAD), vec![id(3), id(405)]);
-    let read = room.inbox(DEV);
-    assert_eq!(read.load(), read.queue().count());
+    room.read(|mailroom| {
+        let read = mailroom.inbox(DEV);
+        assert_eq!(read.load(), read.queue().count());
+    });
     assert_eq!(log.lines().len(), before + 401);
     room.add(vec![sent(406, LEAD, DEV)]).expect("an append");
     assert_eq!(room.unread(DEV), vec![id(406)]);
     let reopened = log.opened();
-    assert_eq!(reopened.inbox(DEV), room.inbox(DEV));
-    assert_eq!(reopened.inbox(LEAD), room.inbox(LEAD));
+    assert!(reopened.alike(&room, DEV));
+    assert!(reopened.alike(&room, LEAD));
 }
 
 fn ids(messages: &[Sent]) -> Vec<MessageId> {

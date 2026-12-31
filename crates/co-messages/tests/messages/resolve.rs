@@ -189,8 +189,8 @@ const CALLER: Caller = Caller {
 const PR: &str = "https://github.com/ada/company/pull/12";
 
 /// Two developers, their lead and the manager, each standing; two sessions that left the staff; and a task's member with
-/// a standing one's name.
-fn directory() -> Directory {
+/// a standing one's name. The developers lead a task too, so everybody is written to by name.
+pub(crate) fn directory() -> Directory {
     let names = [
         (ME, "me"),
         (LEAD, "lead-1"),
@@ -209,6 +209,10 @@ fn directory() -> Directory {
                 [ME, OTHER].map(str::to_owned).into(),
             ),
             ("manager".to_owned(), [BOSS].map(str::to_owned).into()),
+            (
+                "team-lead".to_owned(),
+                [LEAD, ME, OTHER].map(str::to_owned).into(),
+            ),
         ]
         .into(),
         aliases: Default::default(),
@@ -1114,7 +1118,6 @@ impl Desk {
             address: to.to_owned(),
             text: text.to_owned(),
             kind: Kind::Ask(by),
-            no_deadline: false,
             about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
@@ -1128,7 +1131,6 @@ impl Desk {
             address: to.to_owned(),
             text: text.to_owned(),
             kind: Kind::Notice,
-            no_deadline: false,
             about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
@@ -1147,7 +1149,6 @@ impl Desk {
             address: "me".to_owned(),
             text: format!("Merge {}.", merge.pr),
             kind: Kind::Ask(AnsweredBy::Merge(merge)),
-            no_deadline: false,
             about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), LEAD, &line)
@@ -1467,7 +1468,7 @@ fn an_answer_to_a_member_that_is_off_closes_its_ask() {
 }
 
 /// The answer "main" to `item`, addressed to `to`.
-fn re(item: MessageId, to: &str) -> Resolve {
+pub(crate) fn re(item: MessageId, to: &str) -> Resolve {
     Resolve::Re {
         item,
         to: to.to_owned(),
@@ -2335,7 +2336,6 @@ fn a_new_message_may_ask_for_words_and_keeps_that_when_handed_on() {
         address: "me".to_owned(),
         text: format!("is {PR} the right base?"),
         kind: Kind::Ask(AnsweredBy::Words),
-        no_deadline: false,
         about: None,
     };
     let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &question)
@@ -2375,7 +2375,6 @@ fn an_ask_for_acts_keeps_them_when_handed_on_and_one_from_before_asks_for_words(
         address: "me".to_owned(),
         text: "Is it the right base?".to_owned(),
         kind: Kind::Ask(AnsweredBy::Acts(acts.clone())),
-        no_deadline: false,
         about: None,
     };
     let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &ask)
@@ -2637,7 +2636,7 @@ fn a_hold_for_a_finding_ends_by_the_word_of_who_found_it() {
 }
 
 /// Breaks: take a role for a member, and any of several lets it go; take the address alone, and a finding that a message
-/// tells has nobody; keep the caller as the finder, and its own hold asks it for a message of its own.
+/// tells has nobody; forget that a finding is the caller's own; or ask the caller for a message of its own to end that hold.
 #[test]
 fn a_hold_names_one_member_whose_finding_it_is() {
     let desk = Desk::new();
@@ -2650,7 +2649,12 @@ fn a_hold_names_one_member_whose_finding_it_is() {
         Ok::<_, String>(holds.into_iter().next().and_then(|hold| hold.finder))
     };
     assert_eq!(finder(Finding::In(told)), Ok(Some("other".to_owned())));
-    assert_eq!(finder(Finding::Of("me".to_owned())), Ok(None));
+    for own in [Finding::Own, Finding::Of("me".to_owned())] {
+        assert_eq!(finder(own), Ok(Some("me".to_owned())));
+    }
+    desk.hold_for(ME, "it loses a verdict", Some(Finding::Own))
+        .expect("a hold");
+    assert_eq!(desk.unhold(ME), Ok(vec!["me".to_owned()]));
     for nobody in [
         Finding::Of("developer".to_owned()),
         Finding::Of("nobody".to_owned()),

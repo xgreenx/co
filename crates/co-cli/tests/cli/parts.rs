@@ -16,7 +16,7 @@ use co_fixtures::logs::Warnings;
 use co_watch::diskspace::Room;
 
 /// Each file with a thing the log says where it does not read.
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 8] = [
     (
         "alerts.toml",
         "the site alerts and the daily line do not run",
@@ -27,6 +27,7 @@ const FILES: [(&str, &str); 7] = [
     ("issues.toml", "no watched issue is told"),
     ("runs.toml", "no main branch is watched"),
     ("runs.toml", "the run watch does not run"),
+    ("watches.toml", "the company's own watches do not run"),
 ];
 
 /// The small company leaves out every file of an optional part: its daemon logs no error at its start, and one line

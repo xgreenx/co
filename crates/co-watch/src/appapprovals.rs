@@ -178,20 +178,14 @@ struct Open {
 impl Open {
     /// The open requests of `index`, each by the task it belongs to.
     fn all(index: &Index, gone: &Absent) -> Vec<Open> {
-        let mut open = Vec::new();
-        for task in &index.shared() {
-            for pr in task.unsettled_prs() {
-                let owner = index.task_of(&pr.into()).ok().flatten();
-                if owner.is_some_and(|owner| owner.id == task.id) {
-                    open.push(Open {
-                        pr: pr.clone(),
-                        lead: task.lead(gone).unwrap_or(MANAGER).to_owned(),
-                        events: task.events.len(),
-                    });
-                }
-            }
-        }
-        open
+        let shown = index.unsettled().filter_map(|one| {
+            Some(Open {
+                pr: one.pr()?.clone(),
+                lead: one.task.lead(gone).unwrap_or(MANAGER).to_owned(),
+                events: one.task.events.len(),
+            })
+        });
+        shown.collect()
     }
 }
 
@@ -372,6 +366,8 @@ where
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "app-approvals";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = Kept;
     type Error = PassError;
 

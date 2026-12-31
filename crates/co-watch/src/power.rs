@@ -209,6 +209,8 @@ pub struct PowerTold {
 impl<S: Supply> Duty for Power<S> {
     const NAME: &'static str = "power";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     type Told = PowerTold;
     type Error = S::Error;

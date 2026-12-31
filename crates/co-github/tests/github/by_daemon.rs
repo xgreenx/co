@@ -69,6 +69,7 @@ use co_github::{
     ReviewState,
     RollupState,
     Settlement,
+    Spoken,
     Title,
     Told,
     Touched,
@@ -343,6 +344,11 @@ fn full() -> FakeGitHub {
         .lock()
         .expect("no panic")
         .insert(url(), vec![note()]);
+    let spoken = Spoken {
+        review: Some(9),
+        note: note(),
+    };
+    github.inline.insert(url(), vec![spoken]);
     github.by_insiders.insert(PostId::Review(9), true);
     github.guarded.insert("b/c".to_owned());
     github.branch_checks.insert(
@@ -428,6 +434,7 @@ fn each_read_comes_back_whole_and_starts_no_gh() {
     both.same(|github| github.touched(&pr));
     both.same(|github| github.checks(prs));
     both.same(|github| github.merge_states(prs));
+    both.same(|github| github.activity(prs));
     both.same(|github| github.heads(prs));
     both.same(|github| github.pr_states(prs));
     both.same(|github| github.looks(prs));
@@ -443,6 +450,8 @@ fn each_read_comes_back_whole_and_starts_no_gh() {
     both.same(|github| github.merged_below(&pr));
     both.same(|github| github.reviews(&pr));
     both.same(|github| github.conversation(&pr));
+    both.same(|github| github.inline(&pr));
+    both.same(|github| github.spoken(&pr));
     both.same(|github| github.by_insider(&pr, PostId::Review(9)));
     both.same(|github| github.pr_text(&pr));
     both.same(|github| github.repo_default_branch(&r));

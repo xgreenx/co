@@ -20,6 +20,7 @@ use serde::{
 };
 
 use crate::{
+    added::Added,
     backwards::Backwards,
     content::Content,
     loose::JsonLine,
@@ -46,8 +47,8 @@ pub struct Stood {
 /// What a transcript took since it [`Stood`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Since {
-    /// The texts the session was brought: each prompt, hook feedback and text a hook added, in order. A tool's own
-    /// result is none of them, nor is what a hook printed.
+    /// The texts the session was brought: each prompt, hook feedback and text a hook added, in order. Of a tool's
+    /// own result only what `co` added behind it, and nothing of what a hook printed.
     pub brought: Vec<Brought>,
     /// Whether a request made since ended, answered or refused: a text delivered before it is in `brought`, or never
     /// came.
@@ -104,12 +105,19 @@ enum Attachment {
     Other,
 }
 
-/// One block of a list: a plain text, a text block, or another kind.
+/// One block of a list: a plain text, a text block, a tool's result, or another kind.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Block {
     Plain(String),
-    Text { text: String },
+    Text {
+        text: String,
+    },
+    Result {
+        #[serde(rename = "tool_use_id")]
+        _call: IgnoredAny,
+        content: Content<Block>,
+    },
     Other(IgnoredAny),
 }
 
@@ -120,9 +128,15 @@ impl Content<Block> {
             Content::Text(text) => vec![text],
             Content::Blocks(blocks) => blocks
                 .into_iter()
-                .filter_map(|block| match block {
-                    Block::Plain(text) | Block::Text { text } => Some(text),
-                    Block::Other(IgnoredAny) => None,
+                .flat_map(|block| match block {
+                    Block::Plain(text) | Block::Text { text } => vec![text],
+                    Block::Result { content, .. } => {
+                        let texts = content.texts().into_iter();
+                        let added =
+                            texts.filter_map(|text| Added::of(&text).map(str::to_owned));
+                        added.collect()
+                    }
+                    Block::Other(IgnoredAny) => Vec::new(),
                 })
                 .collect(),
         }

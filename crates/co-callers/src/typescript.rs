@@ -283,7 +283,7 @@ impl Reader for TypeScript<'_> {
                     programs.script.clone(),
                     code.clone(),
                 ];
-                let within = (bounds, Instant::now());
+                let within = (self.whose.wall(), bounds, Instant::now());
                 let fence = Fence::around(&folder, reads, within, at.runner)
                     .map_err(|error| NoPart::ForNow(error.to_string()))?;
                 let may = May {

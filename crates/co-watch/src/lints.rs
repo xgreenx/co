@@ -107,6 +107,7 @@ use crate::{
         PassError,
         RETRY,
         Tell,
+        To,
     },
     guests::{
         FromOutside as _,
@@ -1221,18 +1222,19 @@ impl<G: GitHub> Lints<G> {
         let text = |go_on: &str| {
             format!("**The lints ask about {name}.** {go_on}\nAt {sha}:\n{asked}")
         };
+        let to = To::piece(author, [name.change()]);
         Some(match linted.asks(rules) {
             true => {
                 let text = text(
                     "Mend it, then open it again: `co change open`. Where the code is right as it is, tell its reviewers why.",
                 );
-                Tell::act(author, text, Wake::Now)
+                Tell::act(to, text, Wake::Now)
             }
             false => {
                 let text = text(
                     "Where they are right, mend it, then open it again: `co change open`. Its merge waits for no answer.",
                 );
-                Tell::notice(author, text, Wake::Now)
+                Tell::notice(to, text, Wake::Now)
             }
         })
     }
@@ -1309,7 +1311,8 @@ impl<G: GitHub> Lints<G> {
         for head in asked {
             match self.turns.answers(&head) {
                 Ok(sessions) => tells.extend(sessions.into_iter().map(|session| {
-                    Tell::act(session.to_string(), Self::merges_now(&head), Wake::Now)
+                    let to = To::piece(session.to_string(), [head.name.change()]);
+                    Tell::act(to, Self::merges_now(&head), Wake::Now)
                 })),
                 // The ask stands for the next pass.
                 Err(error) => {
@@ -1430,7 +1433,8 @@ impl<G: GitHub> Lints<G> {
                         let beside = linted.asked(&rules).filter(|_| pr.is_none());
                         let text =
                             Self::refused(&request.name, &request.head, &why, beside);
-                        (Some(Tell::act(author.clone(), text, Wake::Now)), link)
+                        let to = To::piece(author, [request.name.change()]);
+                        (Some(Tell::act(to, text, Wake::Now)), link)
                     }
                     _ if is_told(&found) => (None, found),
                     _ => {

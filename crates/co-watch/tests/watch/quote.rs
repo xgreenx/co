@@ -19,6 +19,19 @@ fn a_long_quote_is_cut_and_marked() {
     assert_eq!(quoted, format!("> {}…", "é".repeat(299)));
 }
 
+/// Break: keep the first lines, or the first characters of a long last one, and the error itself is lost.
+#[test]
+fn a_quote_of_an_end_keeps_the_last_lines() {
+    assert_eq!(
+        Quote::end("one\ntwo\nthree\r\nno route\n").to_string(),
+        "> two\n> three\n> no route"
+    );
+    let long = format!("{}: no route", "é".repeat(400));
+    let quoted = Quote::end(&long).to_string();
+    assert_eq!(quoted, format!("> …{}: no route", "é".repeat(289)));
+    assert_eq!(Quote::end("no route").to_string(), "> no route");
+}
+
 /// A text of only whitespace, a no-break space and a line separator included, quotes as nothing.
 #[test]
 fn a_blank_text_quotes_as_nothing() {

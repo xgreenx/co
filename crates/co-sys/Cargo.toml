@@ -17,12 +17,21 @@ unsafe_allowed = true
 test = false
 bench = false
 
+[features]
+# test-helpers: a clone by path and a mount over a folder, by which the tests of the lock ask for what it refuses.
+test-helpers = ["dep:objc2-core-foundation", "dep:objc2-disk-arbitration"]
+
 [dependencies]
 libc.workspace = true
 # rustix: a disk's free space, and a folder held open.
 rustix.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { workspace = true, optional = true, features = ["CFDate", "CFRunLoop", "CFString", "CFURL", "std"] }
+objc2-disk-arbitration = { workspace = true, optional = true, features = ["DADisk", "DADissenter", "DASession", "libc"] }
+
 [dev-dependencies]
+co-sys = { path = ".", features = ["test-helpers"] }
 tempfile.workspace = true
 
 [lints.cargo]

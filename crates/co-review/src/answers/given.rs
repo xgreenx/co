@@ -9,6 +9,9 @@
 //!              {"set": "calls", "place": 1, "question": "refusing", "finding": 2}]}
 //! ```
 //!
+//! `shown` takes a reason in words too, where no line fits: it says the same as in `cannot`. Places alone are no reason:
+//! one line goes into each entry.
+//!
 //! An entry of the set `bonds` holds `compared` instead: what of the other side its author compared. One of the set
 //! `points` holds `shown` where the owner's point is built as he asked, `"changed": {"proposed": "…", "why": "…"}`, or
 //! `"in": {"row": "…", "why": "…"}` where another row builds it.
@@ -54,6 +57,7 @@ use co_github::GitHub;
 use serde::{
     Deserialize,
     Deserializer,
+    Serialize,
     de::IgnoredAny,
 };
 use thiserror::Error;
@@ -313,14 +317,83 @@ impl TryFrom<BondFields> for GivenBond {
     }
 }
 
+/// Why an entry about a point of the owner is refused that gives a reason alone.
+pub(crate) const UNBUILT: &str = "an entry of `points` answers with shown, one `file:line`, where it is built as asked, changed with \
+                       proposed and why, or in with row and why; not with cannot, nor with a reason alone";
+
 impl GivenGrounds {
+    /// The words that join places or stand before the number of a line, and give no reason.
+    const BESIDE_PLACES: [&str; 5] = ["and", "or", "&", "line", "lines"];
+
+    const BRACKETS: [char; 6] = ['(', ')', '[', ']', '{', '}'];
+
+    /// Those that `text`, the field `shown` of an entry, gives: a line, or a reason of several words. One word that is no
+    /// `file:line` is a line written wrong, and so are several words that hold places alone.
+    fn shown(text: Line) -> Result<GivenGrounds, String> {
+        let said = text.as_str();
+        if let Some(place) = GivenGrounds::place(said) {
+            return Ok(place);
+        }
+        if said.split_whitespace().nth(1).is_none() {
+            return Err(format!(
+                "shown is one `file:line`, or a reason in words where no line fits, not {said:?}"
+            ));
+        }
+        if GivenGrounds::names_places_alone(said) {
+            return Err(format!(
+                "shown is one `file:line` without a space, or a reason in words where no line fits, not {said:?}: one line \
+                 goes into each entry"
+            ));
+        }
+        Ok(GivenGrounds::Cannot(text))
+    }
+
+    /// The line that `text` names, where it is one `file:line` and nothing else.
+    fn place(text: &str) -> Option<GivenGrounds> {
+        let (file, line) = text.rsplit_once(':')?;
+        let line = line.parse().ok().filter(|line| *line > 0)?;
+        let is_path = !file.is_empty() && !file.contains(char::is_whitespace);
+        is_path.then(|| GivenGrounds::Shown {
+            file: file.to_owned(),
+            line,
+        })
+    }
+
+    /// Whether each word of `text` is a `file:line`, a path, a number, a range of them or one of
+    /// [`GivenGrounds::BESIDE_PLACES`], also in brackets or where a space stands beside a colon. A bracket inside a word
+    /// belongs to its path, as in `app/(marketing)/page.tsx`.
+    fn names_places_alone(text: &str) -> bool {
+        let is_bracket = |letter: char| GivenGrounds::BRACKETS.contains(&letter);
+        let is_edge = |letter: char| letter.is_whitespace() || is_bracket(letter);
+        let parts: Vec<&str> = text
+            .split(':')
+            .map(|part| part.trim_matches(is_edge))
+            .collect();
+        let joined = parts.join(":");
+        let mut words =
+            joined.split(|letter: char| letter.is_whitespace() || ",;".contains(letter));
+        words.all(|word| {
+            let word = word
+                .trim_start_matches(is_bracket)
+                .trim_end_matches(|letter| is_bracket(letter) || letter == '.');
+            GivenGrounds::place(word).is_some()
+                || word.contains(['/', '.'])
+                || word
+                    .chars()
+                    .all(|letter| letter.is_ascii_digit() || letter == '-')
+                || GivenGrounds::BESIDE_PLACES
+                    .iter()
+                    .any(|beside| word.eq_ignore_ascii_case(beside))
+        })
+    }
+
     /// Those of an entry with one of the two fields; none for both or neither.
     fn either(
         shown: Option<Line>,
         cannot: Option<Line>,
     ) -> Option<Result<GivenGrounds, String>> {
         match (shown, cannot) {
-            (Some(shown), None) => Some(shown.to_string().parse()),
+            (Some(shown), None) => Some(GivenGrounds::shown(shown)),
             (None, Some(why)) => Some(Ok(GivenGrounds::Cannot(why))),
             _ => None,
         }
@@ -331,6 +404,9 @@ impl GivenGrounds {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Fields {
+    /// Its number in the form, for who names it in a call.
+    #[serde(default, rename = "number")]
+    _number: IgnoredAny,
     set: SetName,
     place: Places,
     /// The place, the question and its answer, for who reads the file.
@@ -349,7 +425,7 @@ struct Fields {
 }
 
 /// The places of an entry, by their numbers.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub(crate) enum Places {
     One(usize),
@@ -400,17 +476,14 @@ impl TryFrom<Fields> for Entry {
             }
         };
         if points && fields.cannot.is_some() {
-            return Err(
-                "an entry of `points` answers with shown where it is built as asked, changed with proposed and why, or \
-                 in with row and why; not with cannot"
-                    .to_owned(),
-            );
+            return Err(UNBUILT.to_owned());
         }
         let words = fields.cannot.or(fields.compared);
         let says = match (fields.shown, words, point, fields.held, fields.finding) {
-            (Some(shown), None, None, None, None) => {
-                Says::Answer(shown.to_string().parse()?)
-            }
+            (Some(shown), None, None, None, None) => match GivenGrounds::shown(shown)? {
+                GivenGrounds::Cannot(_) if points => return Err(UNBUILT.to_owned()),
+                grounds => Says::Answer(grounds),
+            },
             (None, Some(why), None, None, None) => {
                 Says::Answer(GivenGrounds::Cannot(why))
             }
@@ -452,21 +525,6 @@ impl GivenGrounds {
             GivenGrounds::Point(answer) => Some(answer.clone()),
             GivenGrounds::Cannot(_) => None,
         }
-    }
-}
-
-impl FromStr for GivenGrounds {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<GivenGrounds, String> {
-        let place = text.rsplit_once(':').and_then(|(file, line)| {
-            let line = line.parse().ok().filter(|line| *line > 0)?;
-            (!file.is_empty()).then(|| GivenGrounds::Shown {
-                file: file.to_owned(),
-                line,
-            })
-        });
-        place.ok_or_else(|| format!("shown is one `file:line`, not {text:?}"))
     }
 }
 

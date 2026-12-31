@@ -195,13 +195,13 @@ Each file of the settings, those it leaves out too, is explained in its example,
 |---|---|
 | [`company.toml`](crates/co-fixtures/build/company.toml) | the owner, the company's repository, its GitHub App and its folders |
 | [`company.words`](crates/co-fixtures/build/company.words) | the words that name you, one a line, each a regular expression: `co names` finds them, your ids, credentials and paths under `/Users/` in a text, a folder or a push. Without it nothing is sent to a public repository |
-| [`names.toml`](crates/co-fixtures/build/names.toml) | files of others whose own words are no names, and what to write in place of a word |
+| [`names.toml`](crates/co-fixtures/build/names.toml) | files of others whose own words are no names, what to write in place of a word, and the made-up keys that a run may take to the build server |
 | [`roles.toml`](crates/co-fixtures/build/roles.toml), [`templates`](crates/co-fixtures/build/templates), [`briefs`](crates/co-fixtures/build/briefs), `docs/org.md` | the roles, and the texts their prompts are made from |
 | [`routing.toml`](crates/co-fixtures/build/routing.toml) | which reviews a change needs, who is asked, and which members hear of their next piece |
 | [`approvals.toml`](crates/co-fixtures/build/approvals.toml) | who merges and releases what, and what no stored text may hold |
 | [`app.toml`](crates/co-fixtures/build/app.toml) | the GitHub App's id, key file and installations, and the port where its webhook arrives |
 | [`aws.toml`](crates/co-fixtures/build/aws.toml) | the AWS accounts a member gets short sessions of, and what cuts each |
-| [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, what a member never takes, and the words that keep an ask with its reader |
+| [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, how long the text of a review is, and what a member never takes |
 | [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
 | [`asks.toml`](crates/co-fixtures/build/asks.toml) | whose turn is held while a reply asks the owner something that stands on no list |
 | [`consents.toml`](crates/co-fixtures/build/consents.toml) | the lists whose new entries somebody agrees to before they merge |
@@ -209,12 +209,15 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`issues.toml`](crates/co-fixtures/build/issues.toml), [`runs.toml`](crates/co-fixtures/build/runs.toml), [`alerts.toml`](crates/co-fixtures/build/alerts.toml) | the issues, workflow runs and alerts a role is told of, the main branches that are watched, and how many pull requests of a repository may be ready at once |
 | [`deploys.toml`](crates/co-fixtures/build/deploys.toml) | the workflows whose runs deploy something |
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
+| [`watches.toml`](crates/co-fixtures/build/watches.toml) | what the daemon watches on a timer, and who hears an alarm and its end |
 | [`prices.toml`](crates/co-fixtures/build/prices.toml) | what a million tokens of a model cost, beside [the list prices of the usual ones](crates/co-usage/src/prices.toml) |
 | [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
+| [`server.toml`](crates/co-fixtures/build/server.toml) | what the rented machine for builds and tests has; what each repository's runs need of it stands there too, and the runs read it once `[usual]` is there |
 | [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests tells how many ran, by its report or its last line, beside those that `co` [knows](crates/co-run/src/runners.toml) |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points, and how long a call for a review waits |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, where programs are looked for, which commands are refused, and the folders macOS keeps from them |
+| [`sizes.toml`](crates/co-fixtures/build/sizes.toml) | the sizes of the company, `co staff size`: how many members of each role take work, and the others rest |
 | [`slack.toml`](crates/co-fixtures/build/slack.toml) | who may ask and give tasks through the company's application in Slack |
 | [`memory.toml`](crates/co-fixtures/build/memory.toml), [`notes.toml`](crates/co-fixtures/build/notes.toml), [`reader.toml`](crates/co-fixtures/build/reader.toml) | the notes that members leave each other |
 | [`outside.toml`](crates/co-fixtures/build/outside.toml) | the questions about calls to other services |
@@ -222,7 +225,8 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`questions.toml`](crates/co-fixtures/build/questions.toml) | the questions about a whole change |
 | [`scopes.toml`](crates/co-fixtures/build/scopes.toml) | what a change touches, such as SQL, a lock or a stored shape |
 | [`unreleased.toml`](crates/co-fixtures/build/unreleased.toml) | why each switch that is off is off, what it needs and who turns it on, and each trial's last day and lead |
-| [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | after how many reviews a member's conversation begins anew, and from what length one at rest or a team lead's does |
+| [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | how long the cache holds a conversation, how long before that ends its summaries are asked for, from what length one past it is not gone on with, and from what length a team lead's begins anew |
+| [`exchange.toml`](crates/co-fixtures/build/exchange.toml) | whose chats go on with their next row or review in the conversation of that one, under the name of the one before, and as what a new one begins |
 | [`page.toml`](crates/co-fixtures/build/page.toml) | what the owner's page shows and who gets in |
 | [`version.toml`](crates/co-fixtures/build/version.toml) | what `co version` tries before a version serves and looks at after it |
 | `web.toml` | the owner's page: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program, starts the page's server again and asks it at `/commit` which commit it serves: where it does not answer with that one within a minute, the page before stands again until the file names another commit; [The owner's page](#the-owners-page) says what stands in the folder; without the file, a browser gets answers alone |
@@ -257,9 +261,19 @@ ln -s ../build/company.toml /path/to/company/bin/co-current.toml
 ```
 A company whose program stands at `bin/co` moves it first, with its neighbours: `mv bin/co bin/co-current`, `mv bin/co.toml bin/co-current.toml` and, where it stands, `mv bin/co.acts bin/co-current.acts`. `settings lay` never writes over a program. The first `co update` puts its own link at `bin/co-current`; `bin/co-current.toml` may go then.
 
-**A newer version:** `bin/co update` in the company's folder takes the newest numbered release, checks its SHA-256 and, where `gh` is signed in, GitHub's signed record, and turns `bin/co-current` to it. A version that you try goes by its number, an older one too: `bin/co update --to <version>`. One that does not read the company's settings and tables is not taken, and the one that serves goes on. After each move `co` prints the full path of the program before, and that one leads back also where the new one does not start. 0.11.0 and the versions before it can't update themselves: from one of them go on with the program before, `/path/to/company/bin/co-<name> update`. After a merge git's hook runs `co update --keep`, which takes the new settings and leaves the version. A release has a program for a Mac with an Apple chip alone: on any other machine build the version and put it at `bin/co-current`.
+**A newer version:** `bin/co update` in the company's folder takes the newest numbered release, checks its SHA-256 and, where `gh` is signed in, GitHub's signed record, and turns `bin/co-current` to it. A version that you try goes by its number, an older one too: `bin/co update --to <version>`. One that does not read the company's settings and tables is not taken, and the one that serves goes on. After each move `co` prints the full path of the program before, and that one leads back also where the new one does not start. To come back from 0.11.0 or an older one, run the newer program by that path, `/path/to/company/bin/co-<name> update`: those take no newer version by themselves. After a merge git's hook runs `co update --keep`, which takes the new settings and leaves the version. A release has a program for a Mac with an Apple chip alone: on any other machine build the version and put it at `bin/co-current`.
 
-A company that `co init` of 0.11.0 or an earlier one made does the first step by hand, since that program ends there with an error of git's. In `.gitignore`, write `/bin/co-*` and `/bin/.co-*` in place of `/bin/co-current*`. [Download](#download) the newest, move it over `bin/co-current`, and run `bin/co-current settings lay` and `bin/co-current settings lay --hooks`.
+**From 0.11.0 or an earlier version,** do first what [the changelog](CHANGELOG.md) asks for before the update. A company that names its version in `build/co/Cargo.toml` names the new one there, on its main branch, and runs `bin/co update` as before. `co version` of these versions refuses it: it tries a program by a command that is gone.
+
+Without that file, as in a company that `co init` made, their `co update` ends with an error of git's, and the first step goes by hand. In `.gitignore`, write `/bin/co-*` and `/bin/.co-*` in place of `/bin/co-current*`. [Download](#download) the newest program and check it. Then, in the company's folder:
+```sh
+mv /path/to/co-aarch64-apple-darwin bin/co-current
+ln -sf ../build/company.toml bin/co-current.toml
+bin/co-current settings lay
+bin/co-current settings lay --hooks
+bin/co-current update
+```
+The last line puts co's own link at `bin/co-current` and starts the jobs of launchd anew; a daemon that runs in a terminal you start again yourself. Then commit what changed.
 
 **A version of the company's choice:** to have every change of the version reviewed like code, name it in `build/co/Cargo.toml`. `co update` then installs that one alone, once GitHub, by the login of `gh`, says that the checks of its commit passed. The commit and the SHA-256 stand on the release's page.
 ```toml
@@ -398,7 +412,7 @@ Launchd starts `bin/co daemon` at each login and again whenever it ends; a Claud
 
 and start it now with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/example.co.daemon.plist`. A command that waits for the daemon to start says so after three seconds, and waits a minute at most. The daemon takes no argument here and serves `.tasks`; it runs once `bin/co msg inbox` answers. A settings file you left out keeps its part of the daemon off; started with `RUST_LOG=info`, the daemon names those parts in one line. On GitHub it works through the [`gh`](https://cli.github.com) command.
 
-`bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. The team leads get a notice when a wake fails, or the managers where nobody leads. Sign in with `claude` itself: a wake gets no key or token from your environment.
+The daemon wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. The team leads get a notice when a wake fails, or the managers where nobody leads. Sign in with `claude` itself: a wake gets no key or token from your environment.
 
 ### Claude Code's hooks
 
@@ -422,7 +436,7 @@ A persona is a few sentences on which angle a member takes first. `bin/co staff 
 
 Without the desktop app, a member's id is its conversation's, and `/clear` begins another one, which `co` does not take for the member. Close the session instead and go on with `claude --resume <its session id>`.
 
-**A reviewer** is the third member. The sample's `routing.toml` asks a developer's review for each pull request, which its author cannot give, so `co` links no request of a company's only developer where others work beside it. With one member in all, [you say yes](#one-member) in place of the review. A reviewer counts as a developer there, and once hired it may review a request of any task, with no `assign`. Start a third session the same way and hire it:
+**A reviewer** is the third member. The sample's `routing.toml` asks a developer's review for each pull request. Its author is called for it like any other member of the role, and gives it only from a conversation that `co` began for that review. A table that asks a peer's review alone may so be met by the author's own: a company that wants a second reader names another role in `gate.merge.requires` of `approvals.toml`. `co` links no request of a company's only developer where others work beside it. With one member in all, [you say yes](#one-member) in place of the review. A reviewer counts as a developer there, and once hired it may review a request of any task, with no `assign`. Start a third session the same way and hire it:
 ```sh
 bin/co staff hire <its session id> reviewer --name rev-1
 ```
@@ -433,9 +447,11 @@ bin/co staff hire <its session id> reviewer --name rev-1
 
 ### Build server
 
+`co server prepare <user>@<address>` makes an empty Ubuntu 24.04 the machine, by [`server.toml`](crates/co-fixtures/build/server.toml). Give the user that the machine came with: root, or one that becomes root without a password, whom a key of yours lets in. It shows the machine's fingerprint: compare it with the one in your provider's panel before you type yes. The machine then lets in that user and the runs' alone, by key, at port 22. Run it again at any time; another address replaces the machine once the new one lacks nothing. `co server check` prints what the machine lacks. Neither clears the folders of old branches, which stay until you remove them.
+
 `[leaves]` in [`lanes.toml`](crates/co-fixtures/build/lanes.toml) names the folder with the address and the keys of another machine. The queue of `co run add` sends it the runs of every repository but those that `here` in that table names. Each branch has a folder there that stays, so a run compiles only what changed since the one before. A private repository goes there too, once a search found no key in its files: [`server/`](server/README.md) says how they get there and who can read them. Where that machine does not answer, the run starts here and says so. A commit of an open request from a stranger's fork starts nowhere before the manager starts it by hand.
 
-A `git push` of a member has its commit checked there first. It waits for the checks, says what it waits for, and prints all that they found, then whether the commit was pushed; it succeeds only then. A call that is cut off loses nothing: the checks go on, the push goes out once they pass, and a message tells its end to the member who started it. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them. With `clippy = "here"` in that row the daemon says what Clippy finds, by the build of the commit's index on this machine, and that check waits for no other run; name it in the step before the tests, which are picked by the list that this build makes. The same answer has what `lints.toml` refuses, so that both are mended at once, with what the lints ask and which commands, routes and handlers lead to what the push changes. Where it runs Clippy, the manager alone starts that by hand. With `by_hand = "named"` in that row a member starts only tests by their names before the push.
+A `git push` of a member has its commit checked there first. It waits for the checks, says what it waits for, and prints all that they found, then whether the commit was pushed; it succeeds only then. A call that is cut off loses nothing: the checks go on, the push goes out once they pass, and a message tells its end to the member who started it. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them. With `clippy = "here"` in that row the daemon says what Clippy finds, by the build of the commit's index on this machine, and that check waits for no other run. Where `machine` under `[leaves]` names another machine, it does so without that word for each repository that `here` does not keep and that has no submodules, and that machine builds the index; a command with other words than `--workspace`, `--all-targets`, `--locked` and `-- -D warnings` is a run as before. In both cases name Clippy in the step before the tests, which are picked by the list that this build makes. The same answer has what `lints.toml` refuses, so that both are mended at once, with what the lints ask and which commands, routes and handlers lead to what the push changes. Where it runs Clippy, the manager alone starts that by hand. With `by_hand = "named"` in that row a member starts only tests by their names before the push.
 
 ### Page
 
@@ -463,6 +479,7 @@ It names each language that the newest commit holds, what the project gets, and 
 
 | What the project gets | Where it comes from |
 |---|---|
+| **Code by its name:** `co code <name>…` prints a function, a type or a constant as it stands in the folder, with the places that call or use it, each with its line. Behind them it counts the other lines that hold the name, such as those of a manifest, a comment or a string, and prints the first ones; `--text` looks for a name as a text. `co code "<text>"` prints a line for each place that holds it, `file:line` and the line itself, then the whole functions while there is room; `one|other` is a choice, and settings, notes and other files that are no code are searched and read too. `--in <file, folder or pattern>` looks there alone, for a name and for a text. `--callers 1`, `2` or `all` prints callers whole up to that step, and `--around` adds the types, the tests and what it calls. A name of several places brings all of their code where that is short, else a line for each. An answer takes about 7,000 tokens at most, and with callers or `--around` 30,000: what is left out is counted, with the command that prints it. Code that stands in the conversation above is only named, but for what changed since. It takes `<file>:<line>` and `<file>:40-90` too, and prints the outline of a file. `--at <commit>` reads a commit of the clone, and `--at <owner>/<name>@<commit>` in any folder one of the daemon's copy, by its full id | the same index: that of the last commit, or of the nearest one before it that has one, with its lines moved to where they stand in the folder now. A member who searches the code for a name that the index holds is told of the command once in a conversation |
 | **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left where `lints.toml` says `refuse`, and while the last commit waits for its first build | the same compile, by a clippy that `co` carries; the project needs nothing |
 | **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the daemon compiles the newest commit of the main branch and of each open pull request on its own machine, in a sandbox, and passes over what changes no code. The main branch is read while a pull request is open there, where a member holds a row that works in the repository, and for four days after a member ran something in a clone or a branch was pushed. The last holds for each repository on an account that your App is installed on, with no line in any file, and for each other one that a task or `projects.toml` names; a folder kept for each request makes the next commit compile only what it changed. In any other clone `co callers of`, `traces`, `uses`, `tests` and `lints` have the daemon read the change that they are asked about |
 | **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
@@ -518,7 +535,7 @@ A program that updates itself is tried by the version that serves, before that i
   with: { do: try }
 ```
 
-The command gets a file of each version that may serve, the newest first, and fails where one would refuse the change. It needs Python 3.11 and `gh`, which GitHub's machines have.
+The command gets a file of each version that may serve, the newest first, and fails where one would refuse the change. Its program is built of this repository first, so it needs `rustup`'s `cargo`, and `gh`: GitHub's machines have both.
 
 ## Describe a change
 
@@ -527,11 +544,13 @@ A change that somebody who uses `co` notices adds a file to `changes/`, so that 
 `co pr merge` prints each `.do.md` that a change brings or changes and merges once `--done "<what you did>"` answers it: what was prepared, or who does what once the version serves. Such a change does not merge by itself: it waits for whoever merges by hand. A version stops at each such note that has no answer yet, as where a change merged on GitHub, until `co version next --done` gives it. The request of a version shows each such note with its answer.
 
 ```sh
-python3 -I changes/changes.py             # prints the next version's part
-python3 -I changes/changes.py cut 0.3.0   # writes it into CHANGELOG.md and deletes the files
+cargo run -p co-changes             # prints the next version's part
+cargo run -p co-changes cut 0.3.0   # writes it into CHANGELOG.md and deletes the files
 ```
 
-`python3 -I changes/number.py` gives `co` its next number: once a state of `main` with a note has served, it opens a draft with every note at the tip, and the draft's merge publishes the version. A note that ends with `.do.md` grows the middle number, any other the last one. The script's own text names the steps after it.
+The release of a version tells its part. GitHub takes 125,000 characters: a longer part ends after the last item that fits, with a link to `CHANGELOG.md` at the version's tag.
+
+`cargo run -p co-changes number` gives `co` its next number: once a state of `main` with a note has served, it opens a draft with every note at the tip, and the draft's merge publishes the version. A note that ends with `.do.md` grows the middle number, any other the last one. `cargo run -p co-changes -- --help` names the steps after it.
 
 ## Layout
 

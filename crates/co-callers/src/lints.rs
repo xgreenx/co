@@ -43,6 +43,7 @@ use crate::{
     facts::Crates,
     index::{
         Cut as _,
+        EachText,
         Index,
         Item,
     },
@@ -162,6 +163,21 @@ impl Index {
     }
 }
 
+impl EachText for Lints {
+    /// Those that say what was found: a file and a lint are known by their whole names.
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String)) {
+        for find in &mut self.finds {
+            mend(&mut find.key);
+            mend(&mut find.says);
+        }
+        let uncalled = self.uncalled.iter_mut().map(Uncalled::name_mut);
+        uncalled.for_each(&mut *mend);
+        for places in self.scripts.iter_mut().chain(&mut self.contracts) {
+            places.each_text(mend);
+        }
+    }
+}
+
 impl Lints {
     /// Those of a repository's `compiled` crates, whose joined `items` tell who calls each and stand in the packages of a
     /// program where `served` says so. What code that was not read names is `named`, and `rules` are the project's
@@ -253,6 +269,32 @@ impl Lints {
             read_word,
             ..Lints::default()
         }
+    }
+
+    /// Each file that they name.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &str> {
+        let finds = self.finds.iter().map(|find| find.file.as_str());
+        let uncalled = self.uncalled.iter().map(Uncalled::file);
+        let places = self.scripts.iter().chain(&self.contracts);
+        let read = self.built.iter().chain(&self.parsed).chain(&self.read_word);
+        finds
+            .chain(self.copies.files())
+            .chain(uncalled)
+            .chain(places.flat_map(Places::files))
+            .chain(read.map(String::as_str))
+            .chain(self.guards.iter().flat_map(Guard::files))
+    }
+
+    /// The folders of the projects whose contracts have a check.
+    pub(crate) fn folders(&self) -> impl Iterator<Item = &str> {
+        self.guards.iter().map(Guard::folder)
+    }
+
+    /// The name of the lint of each place.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        let places = self.scripts.iter().chain(&self.contracts);
+        let finds = self.finds.iter().map(|find| find.lint.as_str());
+        finds.chain(places.flat_map(Places::names))
     }
 
     /// Whether a compiler read the script, the build script or the contracts in `file` for them.

@@ -81,10 +81,14 @@ use co_review::{
     merge::MergeRequest,
     verdict::Judgment,
 };
-use co_store::task::{
-    NoReviews,
-    TaskFile,
-    Tasks,
+use co_store::{
+    Joint,
+    task::{
+        NoReviews,
+        TaskFile,
+        Tasks,
+        Voice,
+    },
 };
 use serde::Serialize;
 
@@ -514,7 +518,11 @@ impl Case {
             role => role,
         };
         let member = format!("local_{key}");
-        let prior = task.prior(&pull(URL), &member, &role.into());
+        let voice = match task.self_reviewer(&pull(URL)) == Some(member.as_str()) {
+            true => Voice::work(&member),
+            false => Voice::review(&member),
+        };
+        let prior = task.prior(&pull(URL), voice, &role.into());
         let open = prior.iter().flat_map(|one| &one.open);
         let open: Vec<Judged> = open
             .map(|finding| Judged {
@@ -763,7 +771,7 @@ fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> O
         .to_string();
     assert_eq!(places(&why), [first], "{why}");
     let rung = waits.rings.ok_or("nobody is rung")?;
-    assert_eq!(rung.member, "local_developer");
+    assert!(rung.contains("waits for its author's answers"), "{rung}");
 
     let done = case.link("developer", Some(&ANSWERS))?;
     assert_eq!(done, format!("each question on {URL} is answered.\n"));
@@ -910,6 +918,7 @@ fn the_task_of_a_new_pull_request_is_that_of_the_row_its_author_took() -> Outcom
         row: "A".to_owned(),
         repos: vec![SECOND_REPO.to_owned()],
         word: None,
+        leaves: None,
         said: TakeSaid::default(),
     };
     case.desk.write_to(&second, "developer", elsewhere)?;
@@ -1300,7 +1309,8 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
 
 /// Whoever looks at a row at the end knows how from the request on. Breaks: open a request with a row that nobody said how to
 /// see live; ask it of a row that changes no program, or that ended; let one row's words stand for another, or replace them;
-/// take the words of a member for another's row, or of a request that closed unmerged; or write twice what is said again.
+/// take the words of a member for another's row, or of a request that closed unmerged; write twice what is said again; or call
+/// a request joint without a row of another member's, or filled before that member said theirs.
 #[test]
 fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live()
 -> Outcome {
@@ -1346,6 +1356,12 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
     case.link("developer", Some(&ANSWERS))?;
     of_rows("Words", &["Roof"])?;
     assert_eq!(stays()?, None, "nothing of it is to be seen live");
+    let joint = || case.desk.co("peer").joint(&pull(URL));
+    let of_two = |filled| -> Outcome<Option<Joint>> {
+        let own = format!("{}/Lock", case.desk.task).parse()?;
+        Ok(Some(Joint { own, filled }))
+    };
+    assert_eq!(joint()?, None);
 
     of_rows("Lock", &["Door", "Words"])?;
     let why = stays()?.ok_or("it is open")?;
@@ -1374,8 +1390,10 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
         left.contains("- Door") && !left.contains("- Lock"),
         "{left}"
     );
+    assert_eq!(joint()?, of_two(false)?);
     say("peer", &["Door"], "the door")?;
     assert_eq!(stays()?, None);
+    assert_eq!(joint()?, of_two(true)?);
     let events = task()?.events.len();
     say("peer", &["Door"], "the door")?;
     assert_eq!(task()?.events.len(), events, "said twice, written once");

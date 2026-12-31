@@ -544,6 +544,8 @@ impl<O: Owner> StillNeeded<O> {
 impl<O: Owner> Duty for StillNeeded<O> {
     const NAME: &'static str = "still-needed";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = StillNeededTold;
     type Error = StillNeededError;
 

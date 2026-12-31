@@ -3,6 +3,7 @@
 mod apart;
 mod growth;
 mod layers;
+mod notes;
 mod rules;
 mod scripts;
 mod tree;

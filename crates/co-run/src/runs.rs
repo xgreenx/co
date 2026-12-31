@@ -393,6 +393,11 @@ impl Runs {
         &self.folder
     }
 
+    /// The folder that keeps which commits may go to another machine.
+    pub fn searched(&self) -> PathBuf {
+        self.folder.join("searched")
+    }
+
     pub(crate) fn file(&self, id: u64, kind: &str) -> PathBuf {
         self.folder.join(format!("{id}.{kind}"))
     }

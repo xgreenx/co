@@ -21,6 +21,7 @@ use co_cli::cmd::slack::{
 };
 use co_core::{
     ChatTaskId,
+    Chatted,
     Clock as _,
     KeptBack,
     PrLinked,
@@ -41,11 +42,14 @@ use co_messages::{
     },
 };
 use co_slack::{
+    Before,
     Cancelled,
+    ChatContext,
     Handover,
     News,
     NewsId,
     NewsKind,
+    Seen,
     SlackLink,
     TaskNews,
     TaskNewsKind,
@@ -55,11 +59,13 @@ use jiff::SignedDuration;
 
 use crate::chat_tasks::{
     ADA,
+    BEN,
     LEAD,
     MANAGER,
     Office,
     Outcome,
     message,
+    said,
     wish,
     words,
 };
@@ -164,6 +170,43 @@ fn only_a_tasks_lead_and_the_manager_speak_in_its_thread() -> Outcome {
     assert_eq!(desk.says(DEVELOPER, &id, "Blue?")?, no(&id));
     assert_eq!(desk.says(LEAD, &id, "Blue?")?, None);
     assert_eq!(desk.said()?, ["Which door?", "Blue?"]);
+    Ok(())
+}
+
+/// Break: name a message of a task that took several by its number alone, which is let go after a month.
+#[test]
+fn a_row_names_the_message_whose_work_it_does() -> Outcome {
+    let desk = Desk::open()?;
+    let id = desk.office.opens(&message(1))?.to_string();
+    desk.tasks().hand(&words(ADA, 2, 2, "Paint the wall"))?;
+    let handed = desk.tasks().file.read()?;
+    let second = handed.given().last().ok_or("nobody gave it")?.id;
+    let of_wall = Chatted {
+        row: Some("Wall".to_owned()),
+        ..handed.chatted(second)?
+    };
+    desk.office.writes(&id, of_wall)?;
+    let refused = desk.says(MANAGER, &id, "Blue?")?.ok_or("it was said")?;
+    assert!(refused.contains(&format!("{id}/<row>")), "{refused}");
+    let door = format!("{id}/Door");
+    assert_eq!(
+        desk.says(MANAGER, &door, "Blue?")?,
+        Some(format!("nobody named {door} for a message of the chat."))
+    );
+    assert_eq!(desk.says(MANAGER, &format!("{id}/Wall"), "Blue?")?, None);
+    let threads: Vec<_> = desk
+        .hears()?
+        .into_iter()
+        .filter_map(|what| match what {
+            NewsKind::Task(TaskNews {
+                thread,
+                kind: TaskNewsKind::Says { .. },
+                ..
+            }) => Some(thread),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(threads, [message(2)]);
     Ok(())
 }
 
@@ -278,7 +321,7 @@ fn a_task_the_manager_drops_ends_and_its_thread_hears_it() -> Outcome {
     let refused = desk.office.opens(&message(1)).err().ok_or("it opened")?;
     assert_eq!(refused.to_string(), dropped);
     let more = desk.tasks().hand(&words(ADA, 2, 1, "In blue"))?;
-    assert_eq!(more, Handover::Over);
+    assert_eq!(more, Some(Handover::Over));
 
     let open = Desk::open()?;
     let id = open.office.opens(&message(1))?;
@@ -413,5 +456,94 @@ fn a_forgotten_message_leaves_no_words_and_the_application_hears_of_it() -> Outc
     );
     // The task itself still waits to be opened.
     desk.office.opens(&message(1))?;
+    Ok(())
+}
+
+/// Slack returns the forgotten reply no longer, and what was said after it may repeat it. Breaks: go by the names that Slack
+/// returns alone; look in threads alone; let go of every talk of the conversation; or of another thread's where
+/// the link names the reply's own; or trust an earlier link as the record.
+#[test]
+fn nothing_said_since_a_reply_deleted_in_slack_too_is_kept() -> Outcome {
+    let task = |n: u32, thread: u32| {
+        let mut task = words(ADA, n, thread, "Task: mend it");
+        task.context = ChatContext {
+            seen: Seen::Thread,
+            before: vec![said(Before::Asker, n - 1, "The safe is open.")],
+            after: vec![message(n - 1)],
+            ..ChatContext::default()
+        };
+        task
+    };
+    let forgets_in = |desk: &Desk, query: &str| -> Outcome<Vec<ChatTaskId>> {
+        let link = "https://acme.slack.com/archives/C0TEAM/p1766000012000100";
+        let reply = format!("{link}{query}").parse()?;
+        let manager = member(MANAGER)?;
+        Ok(Answer::<ForgetRoute>::answer(
+            &desk.members,
+            &manager,
+            reply,
+        )?)
+    };
+    let forgets = |desk: &Desk| forgets_in(desk, "");
+    let seen = |desk: &Desk| -> Outcome<Vec<Seen>> {
+        let handed = desk.tasks().file.read()?;
+        let given = handed.given()[1..].iter();
+        Ok(given.map(|given| given.context.seen).collect())
+    };
+    let desk = Desk::open()?;
+    desk.tasks().hand(&task(15, 11))?;
+    // Ben may give no task, so nothing of his was kept.
+    let refused = words(BEN, 14, 11, "Task: open it");
+    assert_eq!(desk.tasks().hand(&refused)?, Some(Handover::NoRight));
+    // The message that brought the talk to the team quotes it still.
+    assert_eq!(forgets(&desk)?, ["S-0002".parse()?]);
+    assert_eq!(seen(&desk)?, [Seen::Forgotten, Seen::Unsaid]);
+    for (what, n, thread, left) in [
+        ("later in the thread", 16, 11, Seen::Forgotten),
+        ("the first of a thread", 18, 18, Seen::Forgotten),
+        ("in a thread that began later", 25, 21, Seen::Thread),
+        ("before the forgotten reply", 9, 5, Seen::Thread),
+    ] {
+        let desk = Desk::open()?;
+        forgets(&desk)?;
+        let taken = desk.tasks().hand(&task(n, thread))?;
+        assert_eq!(taken, Some(Handover::Taken), "{what}");
+        assert_eq!(seen(&desk)?, [left], "{what}");
+    }
+    // The link names the reply's thread, so another one that ran then keeps its talk, before and after.
+    let hands = |desk: &Desk, n, thread| -> Outcome {
+        // A day takes two tasks.
+        desk.office.clock.on(SignedDuration::from_hours(25));
+        let taken = desk.tasks().hand(&task(n, thread))?;
+        assert_eq!(taken, Some(Handover::Taken), "{n} in {thread}");
+        Ok(())
+    };
+    let desk = Desk::open()?;
+    hands(&desk, 14, 10)?;
+    hands(&desk, 15, 11)?;
+    let quoted = forgets_in(&desk, "?thread_ts=1766000011.000100&cid=C0TEAM")?;
+    assert_eq!(quoted, ["S-0003".parse()?]);
+    hands(&desk, 16, 9)?;
+    assert_eq!(seen(&desk)?, [Seen::Thread, Seen::Forgotten, Seen::Thread]);
+    // So does one whose thread is told later, or is known from the reply itself, which came as a task.
+    let told_later = Desk::open()?;
+    forgets(&told_later)?;
+    forgets_in(&told_later, "?thread_ts=1766000011.000100")?;
+    hands(&told_later, 16, 9)?;
+    assert_eq!(seen(&told_later)?, [Seen::Thread]);
+    // A link may name a wrong thread. The next one takes that back, whether it names the right one or none.
+    for right in ["?thread_ts=1766000011.000100", ""] {
+        let mended = Desk::open()?;
+        hands(&mended, 15, 11)?;
+        forgets_in(&mended, "?thread_ts=1766000010.000100")?;
+        assert_eq!(seen(&mended)?, [Seen::Thread]);
+        assert_eq!(forgets_in(&mended, right)?, ["S-0002".parse()?], "{right}");
+        assert_eq!(seen(&mended)?, [Seen::Forgotten], "{right}");
+    }
+    let known = Desk::open()?;
+    hands(&known, 12, 11)?;
+    forgets(&known)?;
+    hands(&known, 16, 9)?;
+    assert_eq!(seen(&known)?, [Seen::Unsaid, Seen::Thread]);
     Ok(())
 }

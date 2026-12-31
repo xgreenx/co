@@ -41,6 +41,7 @@ use crate::{
         Tell,
     },
     tried::{
+        PATIENCE,
         Tried,
         TryKey,
     },
@@ -110,6 +111,8 @@ impl fmt::Display for Listed<'_> {
 impl Duty for LeftRows {
     const NAME: &'static str = "left-rows";
     const EVERY: Duration = DAY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = LeftTold;
     type Error = PassError;
 
@@ -147,6 +150,7 @@ impl Duty for LeftRows {
                     TaskFile::Plan
                 ),
                 to: task.lead.clone(),
+                patience: PATIENCE,
                 failed: plan.as_ref().err().map(ToString::to_string),
             });
             let plan = match plan {

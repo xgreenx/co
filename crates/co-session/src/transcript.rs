@@ -5,7 +5,11 @@ use std::{
         self,
         File,
     },
-    io,
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+    },
     path::{
         Path,
         PathBuf,
@@ -75,6 +79,12 @@ impl Prompts {
     }
 }
 
+/// A transcript line's working folder.
+#[derive(Deserialize)]
+struct Cwd {
+    cwd: Option<String>,
+}
+
 /// A Claude Code session's transcript: one JSON entry per line, appended as the session runs.
 pub struct Transcript {
     path: PathBuf,
@@ -119,6 +129,20 @@ impl Transcript {
     /// Where the transcript is.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The first folder that it names: the one its session began in.
+    pub fn folder(&self) -> io::Result<Option<String>> {
+        for line in BufReader::new(File::open(&self.path)?).lines() {
+            let line = line?;
+            if !line.contains("\"cwd\":") {
+                continue;
+            }
+            if let Ok(Cwd { cwd: Some(cwd) }) = serde_json::from_str(&line) {
+                return Ok(Some(cwd));
+            }
+        }
+        Ok(None)
     }
 
     /// The markers and prompts past `after`, or all of them when `after` is none or no longer holds: the file was

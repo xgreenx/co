@@ -11,7 +11,7 @@ use super::tree::{
     Id,
     Invocation,
     Located,
-    Place,
+    Span,
     Statement,
     Unit,
 };
@@ -47,6 +47,7 @@ use std::{
         HashSet,
     },
     fmt::Write as _,
+    iter,
 };
 
 /// The word a block has while the guard with switch 0 is off, which none has: the tests run as they are. The next one
@@ -288,6 +289,20 @@ impl Switched {
 }
 
 impl Guard {
+    /// The folder of its project.
+    pub(crate) fn folder(&self) -> &str {
+        &self.folder
+    }
+
+    /// Its file, and the one that its switch goes into.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &str> {
+        let into = match &self.off {
+            Off::Modifier { into, .. } => Some(into.0.as_str()),
+            Off::Statement(_) | Off::Condition(..) => None,
+        };
+        iter::once(self.file.as_str()).chain(into)
+    }
+
     /// Those in the files of `project`, in their order. What `units` hold beside them are libraries, whose files can't be
     /// changed.
     pub(crate) fn all(
@@ -475,7 +490,7 @@ struct Twin {
 
 impl Twin {
     /// The parts of the modifier at `whole` in `text`; none where it does anything after the function's body.
-    fn of(text: &str, whole: Place) -> Option<Twin> {
+    fn of(text: &str, whole: Span) -> Option<Twin> {
         let text = text.get(whole.start..whole.start + whole.length)?;
         let (head, body) = text.split_once('{')?;
         let head = head.trim_start().strip_prefix("modifier")?.trim_start();
@@ -707,7 +722,7 @@ impl<'t> Walk<'t, '_> {
             false => (path, whole, 0),
         };
         let into = format!("{}{into}", self.project.folder);
-        let Place { start, length, .. } = named.modifier_name.src;
+        let Span { start, length, .. } = named.modifier_name.src;
         // What stands behind the name: `(60)`.
         let given = self
             .text

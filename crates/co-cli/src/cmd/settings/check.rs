@@ -42,6 +42,7 @@ use co_core::{
     Refusal,
     Routing,
     SettingsStamp,
+    TEAM_LEAD,
     company::{
         OWNER,
         Settings,
@@ -59,13 +60,17 @@ use co_memory::{
     SearchFiles,
 };
 use co_reader::ReaderToml;
+use co_review::reading::Printed as Shown;
 use co_roles::roles::Templates;
 use co_run::{
     Lanes,
     RECORDER,
 };
 use co_slack::SlackSettings;
-use co_store::hooks::HookFolder;
+use co_store::{
+    hooks::HookFolder,
+    roster::Sizes,
+};
 use co_usage::{
     Prices,
     prices::Unpriced,
@@ -190,6 +195,7 @@ impl Found {
         found.tables(&build, expected.as_ref())?;
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
+        found.sizes(&build);
         found.recorder(&build);
         found.programs(&build);
         found.started(&root, &build);
@@ -371,6 +377,29 @@ impl Found {
             .extend(gone.map(|entry| format!("{file}: {entry}")));
     }
 
+    /// Each role that a size of the company names is one of its roles, and each size keeps a team lead where there is one.
+    fn sizes(&mut self, build: &Build) {
+        // A file that does not read is told where the files are.
+        let (Ok(Some(sizes)), Ok(roles)) = (Sizes::of(build), build.roles()) else {
+            return;
+        };
+        let leaderless = sizes.without(TEAM_LEAD).filter(|_| roles.has(TEAM_LEAD));
+        self.wrong.extend(leaderless.map(|size| {
+            format!(
+                "build/{}: {size} has no place for a {TEAM_LEAD}, who hears what no other member at work can",
+                Sizes::FILE
+            )
+        }));
+        let unknown = sizes.named_roles().filter(|(_, role)| !roles.has(role));
+        self.wrong.extend(unknown.map(|(size, role)| {
+            format!(
+                "build/{}: {size} names {role}, no role of build/{}",
+                Sizes::FILE,
+                Build::ROLES
+            )
+        }));
+    }
+
     /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`
     /// who left; a line may name one who left for a case of the past. None of it is wrong, but a word of the lock or of a list
     /// in `routing.toml` that is no role either: one spelled wrong locks a member who stands outside, frees one that the lock
@@ -412,11 +441,7 @@ impl Found {
             who.listed().iter().map(move |name| (place.clone(), name))
         });
         let served = routing.iter().flat_map(|routing| {
-            [
-                ("next_piece", &routing.next_piece),
-                ("news", &routing.news),
-                ("fresh_start", &routing.fresh_start),
-            ]
+            [("next_piece", &routing.next_piece), ("news", &routing.news)]
         });
         let served = served.flat_map(|(key, whom)| {
             let place = format!("build/{}: {key}", Setting::Routing);
@@ -631,6 +656,7 @@ impl Found {
                 .push(format!("{SETTINGS}: `disableAllHooks` turns each hook off"));
         }
         self.compactions(build, &hooks);
+        self.output(&hooks);
         let printed = Printed::of(build, &company.checkout);
         let Some(printed) = self.hold("build/roles.toml", printed) else {
             return;
@@ -664,6 +690,19 @@ impl Found {
                 "{SETTINGS}: `{name}` is \"{stamp}\" and has to be \"{fits}\": `co settings stamp`, run in this checkout, writes it"
             )),
             Some(_) => {}
+        }
+    }
+
+    /// No text that co prints for a session is longer than the session shows: the rest of it would go to a file.
+    fn output(&mut self, standings: &Standings) {
+        let said = standings.env.shown.as_deref();
+        if Shown::said(said).is_past(standings.output) {
+            let least = Shown::LEAST;
+            self.wrong.push(format!(
+                "{SETTINGS}: a session shows less of an output than co prints at once: `bashOutputMaxChars`, {least} where it \
+                 is missing, has to be at least the `{}` of `env`, {least} where that is missing",
+                Shown::VARIABLE
+            ));
         }
     }
 

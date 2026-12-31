@@ -14,7 +14,10 @@ use std::{
         Write,
     },
     os::unix::fs::symlink,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::{
         Command,
         ExitCode,
@@ -58,6 +61,10 @@ use co_core::{
     SessionRecords,
     SystemClock,
     company::REPOSITORY,
+    daemon::{
+        Request,
+        StoreId,
+    },
 };
 use co_fixtures::{
     Program,
@@ -75,6 +82,7 @@ use co_fixtures::{
     },
 };
 use co_messages::queue::{
+    Item,
     QueueCheck,
     Stop,
 };
@@ -93,9 +101,16 @@ use co_store::{
     },
 };
 
+use serde::de::IgnoredAny;
+use tempfile::TempDir;
+
 use crate::{
     ran::short_home,
     settings::settings,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
 };
 
 /// Where the headless claude writes the session it runs as.
@@ -583,60 +598,81 @@ pub(crate) fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// A new company, its repository with the sample's settings, no store and no daemon: `co task new` makes the store with
-/// its first task, managed by the caller; the next forward step waits for a daemon.
-///
-/// Breaks: ask the daemon for the queue of a store that holds nothing, and the first task is refused; ask it of none,
-/// and the second task opens unasked; or fetch main's head from the settings' address, and a clone of another
-/// repository, as `co`'s own with the sample's settings, opens no task.
-#[test]
-fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
-    let suite = Suite::open().expect("a folder");
-    let main = suite.root().join("main");
-    git(
-        suite.root(),
-        &["init", "-q", "--bare", "-b", "main", "origin.git"],
-    );
-    git(suite.root(), &["init", "-q", "-b", "main", "main"]);
-    copy(Build::compiled().path(), &main.join("build"));
-    main.commit_paths(&["."], "The settings");
-    let origin = suite.root().join("origin.git");
-    let address = format!("https://github.com/{REPOSITORY}.git");
-    git(&main, &["remote", "add", "origin", &address]);
-    git(
-        &main,
-        &[
-            "config",
-            &format!("url.{}.insteadOf", origin.display()),
-            &address,
-        ],
-    );
-    git(&main, &["push", "-q", "origin", "main"]);
-    git(
-        &main,
-        &[
-            "remote",
-            "set-url",
-            "origin",
-            "https://github.com/acme/site.git",
-        ],
-    );
-    let tasks = suite.root().join("tasks");
-    let home = short_home();
-    let path = std::env::var_os("PATH").expect("a PATH");
-    let vars = env(&[
-        ("CO_STORE", &tasks),
-        ("HOME", home.path()),
-        ("PATH", Path::new(&path)),
-        (NAMED, &origin),
-    ]);
-    let mut out = Vec::new();
-    let mut open = |title: &str| {
+/// A new company, its repository with the sample's settings, no store and no daemon.
+struct NewCompany {
+    _suite: Suite,
+    home: TempDir,
+    main: PathBuf,
+    tasks: PathBuf,
+    vars: Env,
+}
+
+impl NewCompany {
+    fn open() -> NewCompany {
+        let suite = Suite::open().expect("a folder");
+        let main = suite.root().join("main");
+        git(
+            suite.root(),
+            &["init", "-q", "--bare", "-b", "main", "origin.git"],
+        );
+        git(suite.root(), &["init", "-q", "-b", "main", "main"]);
+        copy(Build::compiled().path(), &main.join("build"));
+        main.commit_paths(&["."], "The settings");
+        let origin = suite.root().join("origin.git");
+        let address = format!("https://github.com/{REPOSITORY}.git");
+        git(&main, &["remote", "add", "origin", &address]);
+        git(
+            &main,
+            &[
+                "config",
+                &format!("url.{}.insteadOf", origin.display()),
+                &address,
+            ],
+        );
+        git(&main, &["push", "-q", "origin", "main"]);
+        git(
+            &main,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/acme/site.git",
+            ],
+        );
+        let tasks = suite.root().join("tasks");
+        let home = short_home();
+        let path = std::env::var_os("PATH").expect("a PATH");
+        let vars = env(&[
+            ("CO_STORE", &tasks),
+            ("HOME", home.path()),
+            ("PATH", Path::new(&path)),
+            (NAMED, &origin),
+        ]);
+        NewCompany {
+            _suite: suite,
+            home,
+            main,
+            tasks,
+            vars,
+        }
+    }
+
+    /// `co task new` of `title`, as `with` changes it: what it prints.
+    fn opens(
+        &self,
+        title: &str,
+        with: impl FnOnce(&mut NewArgs),
+    ) -> Result<String, Refusal> {
+        let mut out = Vec::new();
         let mut ctx = Context {
-            company: Company::new(&vars, Build::at(main.join("build")), SystemClock),
+            company: Company::new(
+                &self.vars,
+                Build::at(self.main.join("build")),
+                SystemClock,
+            ),
             out: &mut out,
         };
-        ctx.run(TaskArgs::Task(TaskCommand::New(NewArgs {
+        let mut new = NewArgs {
             title: title.to_owned(),
             repos: vec![REPO.to_owned()],
             pin: None,
@@ -644,22 +680,75 @@ fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
             goal: Some(format!("{title} is done.")),
             differs: None,
             into: None,
-        })))
-    };
-    assert_eq!(
-        open("Set up the company").expect("the first task opens"),
-        ExitCode::SUCCESS
-    );
-    let task = Store::folder(&tasks)
+            row: None,
+        };
+        with(&mut new);
+        let ran = ctx.run(TaskArgs::Task(TaskCommand::New(new)))?;
+        assert_eq!(ran, ExitCode::SUCCESS);
+        Ok(String::from_utf8(out).expect("text"))
+    }
+}
+
+/// `co task new` makes the store with its first task, managed by the caller; the next forward step waits for a daemon.
+///
+/// Breaks: ask the daemon for the queue of a store that holds nothing, and the first task is refused; ask it of none,
+/// and the second task opens unasked; or fetch main's head from the settings' address, and a clone of another
+/// repository, as `co`'s own with the sample's settings, opens no task.
+#[test]
+fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
+    let company = NewCompany::open();
+    company
+        .opens("Set up the company", |_| ())
+        .expect("the first task opens");
+    let task = Store::folder(&company.tasks)
         .load("T-0001")
         .expect("the first task");
     assert_eq!(task.title, "Set up the company");
     assert_eq!(task.role_of(&session("local_x")), Some(MANAGER));
-    let refused = open("The second").expect_err("no daemon says what waits");
+    let refused = company
+        .opens("The second", |_| ())
+        .expect_err("no daemon says what waits");
     assert!(
         refused.to_string().starts_with("cannot read your queue: "),
         "{refused}"
     );
+}
+
+/// Break: say of a message without a row only that the task takes it, and its writer waits for news that never come.
+#[test]
+fn a_message_filed_without_a_row_says_what_its_thread_hears() {
+    for (row, says) in [
+        (
+            None,
+            "No row is named, so its thread hears nothing until T-0001 is over: `co task thread T-0001/<row>`",
+        ),
+        (Some("Menu"), "Its thread hears of T-0001/Menu alone"),
+    ] {
+        let company = NewCompany::open();
+        company
+            .opens("Set up the company", |_| ())
+            .expect("the first task opens");
+        let plan = "| task | owner | state |\n|---|---|---|\n| Menu | free (developer) | open |\n";
+        fs::write(company.tasks.join("T-0001/plan.md"), plan).expect("a plan");
+        let id = StoreId::of(&company.tasks).expect("the store");
+        let folder = Home::at(company.home.path()).state_dir(&id);
+        fs::create_dir_all(&folder).expect("the daemon's folder");
+        let given = include_str!("../fixtures/slack_given.json");
+        fs::write(folder.join("slack.json"), given).expect("a message");
+        let stand_in = StandIn {
+            home: company.home.path(),
+            tasks: &company.tasks,
+        };
+        stand_in.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
+        let printed = company
+            .opens("Menu", |new| {
+                new.slack = Some("S-0001".parse().expect("a number"));
+                new.into = Some("T-0001".to_owned());
+                new.row = row.map(str::to_owned);
+            })
+            .expect("the task takes the message");
+        assert!(printed.contains(says), "{printed}");
+    }
 }
 
 /// The store gets a repository of its own only where no locked command writes to it: decisions read their record there.

@@ -1,6 +1,8 @@
 //! The author's answer to each finding of its change, which its own review gives in `answered`: the commit that mends it,
 //! with the test that shows it where there is one, or why it stays.
 
+use std::fmt;
+
 use co_core::{
     Answer,
     Answered,
@@ -15,7 +17,9 @@ use co_store::task::{
 };
 use serde::{
     Deserialize,
+    Deserializer,
     Serialize,
+    de::Error as _,
 };
 use thiserror::Error;
 
@@ -31,21 +35,45 @@ struct AnswerFile {
     by: Line,
     given: At,
     finding: usize,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "Unfilled::or")]
     commit: Option<Sha>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "Unfilled::or")]
     test: Option<Line>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "Unfilled::or")]
     stays: Option<Line>,
+}
+
+/// A field that `co` wrote empty and its author left so.
+struct Unfilled;
+
+impl Unfilled {
+    /// The field's value; none where it is empty.
+    fn or<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: TryFrom<String, Error: fmt::Display>,
+    {
+        let text = Option::<String>::deserialize(deserializer)?;
+        let text = text.filter(|text| !text.is_empty());
+        text.map(T::try_from).transpose().map_err(D::Error::custom)
+    }
 }
 
 /// Why an answer cannot be taken.
 #[derive(Debug, Error)]
-#[error(
-    "the answer to finding {0} names the `commit` that mends it, with a `test` where one shows it, or `stays`, why it stays \
-     as it is"
-)]
-pub(crate) struct AnswerError(usize);
+pub(crate) enum AnswerError {
+    /// It names neither a commit nor a reason, or both.
+    #[error(
+        "the answer to finding {0} names the `commit` that mends it, with a `test` where one shows it, or `stays`, why it \
+         stays as it is"
+    )]
+    Grounds(usize),
+    /// Its test is a line of a file.
+    #[error(
+        "the answer to finding {0} gives in `test` the name of a test, as `a_page_is_read_once`, not the place {1:?}"
+    )]
+    Placed(usize, String),
+}
 
 /// The author's answer to a finding, which it names by who raised it, when, and its number there.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -69,13 +97,19 @@ impl TryFrom<AnswerFile> for GivenAnswer {
             test,
             stays,
         } = file;
+        if let Some(place) = test.as_ref().map(Line::as_str).filter(|test| {
+            test.rsplit_once(':')
+                .is_some_and(|(_, line)| line.parse::<usize>().is_ok())
+        }) {
+            return Err(AnswerError::Placed(finding, place.to_owned()));
+        }
         let answer = match (commit, test, stays) {
             (Some(commit), test, None) => Answer::Mended {
                 commit,
                 test: test.map(|test| test.to_string()),
             },
             (None, None, Some(why)) => Answer::Stays(why.to_string()),
-            _ => return Err(AnswerError(finding)),
+            _ => return Err(AnswerError::Grounds(finding)),
         };
         Ok(GivenAnswer {
             by,
@@ -103,14 +137,14 @@ impl GivenAnswer {
     }
 }
 
-/// An answer as the author writes it into its file, with the last one that it gave.
+/// An answer as the author writes it into its file, with the last one that it gave; each field is empty where it gave none.
 #[derive(Serialize)]
 pub(crate) struct ToAnswer<'t> {
     by: &'t str,
     given: At,
     finding: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    commit: Option<&'t Sha>,
+    commit: Option<&'t str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     test: Option<&'t str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,10 +160,10 @@ impl<'t> ToAnswer<'t> {
     ) -> ToAnswer<'t> {
         let (commit, test, stays) = match task.last_answer_to(change, one) {
             Some(Answer::Mended { commit, test }) => {
-                (Some(commit), test.as_deref(), None)
+                (Some(commit.as_str()), test.as_deref(), None)
             }
             Some(Answer::Stays(why)) => (None, None, Some(why.as_str())),
-            None => (None, None, None),
+            None => (Some(""), Some(""), Some("")),
         };
         ToAnswer {
             by: task.reviewer(&one.raised.by, one.verdict),
@@ -162,7 +196,7 @@ impl Answering<'_> {
     pub(crate) fn kept(&self, given: &[GivenAnswer]) -> Result<Vec<Answered>, Refusal> {
         let author = self.task.self_reviewer(self.change);
         let mut open = self.task.kept_findings(self.change);
-        open.retain(|one| Some(one.raised.by.as_str()) != author);
+        open.retain(|one| !one.voice().is_authors(author));
         let mut kept: Vec<Answered> = Vec::new();
         for answer in given {
             let Some(one) = open.iter().find(|one| answer.names(self.task, one)) else {

@@ -418,10 +418,14 @@ impl Only {
                 };
                 let rehearsed = company.rehearse(&program)?;
                 match rehearsed.faults.as_slice() {
-                    [] => Ok(format!(
-                        "{} passed the rehearsal of its duties\n",
-                        program.display()
-                    )),
+                    [] => {
+                        let seats = rehearsed.seats.map(|seats| format!(" and {seats}"));
+                        Ok(format!(
+                            "{} passed the rehearsal of its duties{}\n",
+                            program.display(),
+                            seats.unwrap_or_default()
+                        ))
+                    }
                     _ => Err(Refusal::of(rehearsed)),
                 }
             }
@@ -503,6 +507,19 @@ impl CommandPath {
         }
         every.sort();
         every
+    }
+
+    /// The commands in `printed`, which a binary's `co commands` printed.
+    fn listed(printed: &str) -> impl Iterator<Item = CommandPath> {
+        printed.lines().map(|line| {
+            let Ok(path) = line.parse::<CommandPath>();
+            path
+        })
+    }
+
+    /// Whether `printed`, which a binary's `co commands` printed, has the command of these `words`.
+    fn is_listed(printed: &str, words: &[&str]) -> bool {
+        CommandPath::listed(printed).any(|path| path.0 == words)
     }
 
     /// The arguments that ask this command for its help: its words, then `--help`.

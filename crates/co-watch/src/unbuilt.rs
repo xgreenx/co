@@ -40,6 +40,7 @@ use crate::{
         Duty,
         PassError,
         Tell,
+        To,
     },
     lints::HeadLooks,
 };
@@ -125,7 +126,8 @@ impl Duty for Unbuilt {
                     Compiler::SERVES.version(),
                     request.head
                 );
-                tells.push(Tell::act(author.session.clone(), text, Wake::Now));
+                let to = To::piece(&author.session, [request.name.change()]);
+                tells.push(Tell::act(to, text, Wake::Now));
             }
             told.0.insert(link, request.head.clone());
         }

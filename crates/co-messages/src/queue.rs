@@ -388,15 +388,17 @@ pub struct HoldPr {
     pub pr: PullRequestRef,
     /// Why it must not merge.
     pub reason: String,
-    /// Whose finding it stands for; none for the caller's own.
+    /// The finding it stands for; none where it stops the merge alone, such as for a landing order.
     #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
     pub finding: Option<Finding>,
 }
 
-/// Another member's finding, as a hold names it.
+/// The finding of a member, as a hold names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Finding {
+    /// The caller's own.
+    Own,
     /// By the member's address.
     Of(String),
     /// By the message that tells it.
@@ -454,7 +456,7 @@ pub struct HeldPr {
     pub at: At,
     /// Why.
     pub reason: String,
-    /// Whose finding it stands for, where that is another member's.
+    /// Whose finding it stands for; none where it stops the merge alone.
     #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
     pub finder: Option<String>,
 }
@@ -496,8 +498,10 @@ impl fmt::Display for HeldPr {
             finder,
         } = self;
         write!(f, "{} holds {pr} since {at}", called(by))?;
-        if let Some(finder) = finder {
-            write!(f, ", for a finding of {}", called(finder))?;
+        match finder {
+            Some(finder) if finder == by => f.write_str(", for a finding of its own")?,
+            Some(finder) => write!(f, ", for a finding of {}", called(finder))?,
+            None => {}
         }
         write!(f, ": {reason}")
     }

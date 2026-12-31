@@ -41,6 +41,7 @@ use serde::{
 };
 
 use crate::{
+    attendance::Attendance,
     duty::{
         Duty,
         News,
@@ -48,7 +49,6 @@ use crate::{
         news::CountNews,
     },
     safeguards::Staffed,
-    unbegun::Attendance,
 };
 
 /// How long a question stands before anybody hears of it: a person at the window answers most within that.
@@ -212,6 +212,8 @@ impl fmt::Display for Named<'_> {
 impl<A: Attendance, S: Staffed + Send + 'static> Duty for Stuck<A, S> {
     const NAME: &'static str = "stuck";
     const EVERY: Duration = IDLE;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = StuckTold;
     type Error = Refusal;
 

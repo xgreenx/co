@@ -42,6 +42,8 @@ use co_watch::{
 use jiff::Timestamp;
 use serde::Deserialize;
 
+use crate::duties::store_id;
+
 const HOUR: u64 = 3600;
 const MIB: u64 = 1024 * 1024;
 
@@ -347,7 +349,7 @@ fn the_bar_of_an_earlier_version_reads() {
 fn the_work_is_that_of_the_hours_that_began_since() {
     let home = tempfile::tempdir().expect("a home");
     let home = Home::at(home.path());
-    let folder = home.state().join("costs");
+    let folder = home.state_dir(&store_id('1')).join("costs");
     fs::create_dir_all(&folder).expect("the folder");
     let hour = |hours: u64, version: &str, own_us: u64, runs: usize| {
         let hour = Stretch {
@@ -368,7 +370,7 @@ fn the_work_is_that_of_the_hours_that_began_since() {
     hour(1, "main at a", 1_000_000, 1);
     hour(2, "main at a", 2_000_000, 20);
     hour(3, "main at b", 3_000_000, 300);
-    let costs = OwnCosts::of(&home);
+    let costs = OwnCosts::of(&home, &store_id('1'));
     let worked = costs.worked(at(2)).expect("the hours read");
     let own = Duration::from_secs(5);
     assert_eq!(worked, Worked { own, commands: 320 });
@@ -422,7 +424,7 @@ fn a_cost_that_does_not_read_is_a_failed_check_that_stays_due() {
 /// Break: read another process.
 #[test]
 fn this_process_reads_its_own_cost() {
-    let own = OwnCosts::of(&Home::at("/nowhere"));
+    let own = OwnCosts::of(&Home::at("/nowhere"), &store_id('0'));
     let memory = own.memory().expect("its memory");
     assert!((MIB / 4..16 * 1024 * MIB).contains(&memory), "{memory}");
     let started = own.started().expect("its start");

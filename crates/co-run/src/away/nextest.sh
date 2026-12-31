@@ -12,34 +12,13 @@ fi
 # An older bash takes an empty list for an unset one, hence the `+` below.
 picked=()
 if [ "$digests" ]; then
-  # The names of the built tests whose digest is asked for, a line each.
-  named='
-import base64, hashlib, json, sys
-asked = base64.b64decode(sys.argv[1])
-asked = {asked[at:at + 3] for at in range(0, len(asked), 3)}
-told = sys.stdin.read()
-if sys.argv[2] == "nextest":
-    names = {name for suite in json.loads(told)["rust-suites"].values() for name in suite["testcases"]}
-else:
-    names = {line[:-len(": test")] for line in told.splitlines() if line.endswith(": test")}
-built = {name: hashlib.sha256(name.encode()).digest()[:3] for name in sorted(names)}
-for name, digest in built.items():
-    if digest in asked:
-        print(name)
-missing = len(asked.difference(built.values()))
-if missing:
-    print(
-        f"{missing} of the {len(asked)} tests that this run keeps to are not built here by that name and do not run:"
-        " code for another system, or a test that a macro names",
-        file=sys.stderr,
-    )
-'
+  # This `co` prints the names of the built tests whose digest is asked for, a line each.
   if [ "$#" = 0 ]; then
     built=$("${own[@]}" -- --list) || exit
-    names=$(python3 -Ic "$named" "$digests" cargo <<< "$built") || exit
+    names=$("$CO_PROGRAM" server picked "$digests" cargo <<< "$built") || exit
   else
     built=$(cargo nextest list --message-format json "${@:6}") || exit
-    names=$(python3 -Ic "$named" "$digests" nextest <<< "$built") || exit
+    names=$("$CO_PROGRAM" server picked "$digests" nextest <<< "$built") || exit
   fi
   if [ ! "$names" ]; then
     echo "none of the tests that this run keeps to is built here" >&2

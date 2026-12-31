@@ -626,5 +626,6 @@ fn a_start_reads_no_plan_more_often_than_its_line_says() {
         );
     }
     assert!(!many.contains_key("disk-clean"), "it frees no disk");
+    assert!(!many.contains_key("finished-folders"), "it ends no folder");
     assert!(!many.contains_key("guard-runs"), "it adds no run");
 }

@@ -209,6 +209,14 @@ impl ByFile<'_> {
 }
 
 impl Copies {
+    /// Each file that holds one.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().flat_map(|alike| {
+            let stands = alike.stands.iter().map(|one| one.file.as_str());
+            stands.chain(alike.blocks.iter().map(|one| one.file.as_str()))
+        })
+    }
+
     /// The longest block at each place of `runs` that stands somewhere else in them too, but for one inside another.
     pub(crate) fn among(runs: &[&Run]) -> Copies {
         let runs = Runs(runs);

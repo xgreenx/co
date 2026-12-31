@@ -432,10 +432,10 @@ fn a_kept_folder_goes_with_its_request() -> Outcome {
     Ok(())
 }
 
-/// Breaks: remove output while there is room; remove what a run uses, or a build beside the queue at which somebody is; or
-/// take main's before a request's, such a build before main's, or a newer one before an older.
+/// Breaks: let what was compiled go so that a run has room, that of a lane, of a request or of main; or start the run all the
+/// same.
 #[test]
-fn output_goes_between_the_runs_while_the_disk_is_short() -> Outcome {
+fn a_run_without_room_does_not_start_and_all_that_was_compiled_stays() -> Outcome {
     let runs = OfLines::new()?;
     let commit = runs.commit("one ")?;
     for line in [Line::Main, Line::Request(7)] {
@@ -443,38 +443,6 @@ fn output_goes_between_the_runs_while_the_disk_is_short() -> Outcome {
     }
     let of_lane = runs.queue.path("copies/main/target");
     fs::create_dir_all(&of_lane)?;
-    let beside = ["one", "two"].map(|name| KeptBuild {
-        folder: runs.queue.path(name),
-        lock: runs.queue.path(name).with_extension("lock"),
-    });
-    for build in &beside {
-        fs::create_dir_all(build.folder.join("target"))?;
-    }
-    let builds = FileLock::open(&beside[0].lock)?;
-    let queue = &runs.queue.runs;
-    assert!(queue.keep_room(&runs.lanes, &beside)?.is_empty());
-    let lanes = runs.short_of_room()?;
-    let went = queue.keep_room(&lanes, &beside)?;
-    let two = beside[1].folder.clone();
-    assert_eq!(went, [of_lane, runs.kept("r7"), runs.kept("trunk"), two]);
-    assert!(beside[0].folder.exists());
-    drop(builds);
-    assert!(went.iter().all(|folder| !folder.exists()));
-    Ok(())
-}
-
-/// A lock keeps from a member what a run of a commit compiled. Breaks: end its run with that refusal in place of how much is
-/// free; or let the output of a lane stay with it.
-#[test]
-fn a_run_that_may_not_touch_a_kept_folder_goes_by_what_is_free() -> Outcome {
-    let runs = OfLines::new()?;
-    let commit = runs.commit("one ")?;
-    runs.finds(&commit, Some(Line::Main))?;
-    let of_lane = runs.queue.path("copies/main/target");
-    fs::create_dir_all(&of_lane)?;
-    let shut = runs.kept("trunk");
-    let shut = shut.parent().ok_or("a folder")?;
-    fs::set_permissions(shut, Permissions::from_mode(0o500))?;
     let copies =
         runs.short_of_room()?
             .copies(&"acme/tool".parse()?, Lane::Main, &runs.queue.runs);
@@ -482,14 +450,13 @@ fn a_run_that_may_not_touch_a_kept_folder_goes_by_what_is_free() -> Outcome {
         lane: Lane::Main,
         ..runs.queue.what(&["true"])
     };
-    let ended = runs.queue.ends(what, copies.ok_or("no copies")?);
-    fs::set_permissions(shut, Permissions::from_mode(0o700))?;
-    let ended = ended?;
+    let ended = runs.queue.ends(what, copies.ok_or("no copies")?)?;
     assert!(
         matches!(&ended, State::Ended(End::Unstarted(why)) if why.contains("GB free on the disk")),
         "{ended:?}"
     );
-    assert!(!of_lane.exists());
+    let compiled = [of_lane, runs.kept("r7"), runs.kept("trunk")];
+    assert_eq!(compiled.map(|folder| folder.exists()), [true; 3]);
     Ok(())
 }
 

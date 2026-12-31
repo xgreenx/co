@@ -20,11 +20,7 @@ use crate::cmd::daemon::{
 struct LiveLeftover(LiveLooks);
 
 impl WritesLeftover for LiveLeftover {
-    fn write(
-        &self,
-        task: &TaskId,
-        change: &ChangeName,
-    ) -> Result<Option<String>, Refusal> {
+    fn write(&self, task: &TaskId, change: &ChangeName) -> Result<Vec<String>, Refusal> {
         let set = self.0.settings();
         Ok(self.0.company(&set).leave_over(task, change)?)
     }

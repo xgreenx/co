@@ -22,9 +22,13 @@ use co_review::{
     merge::FilesRoute,
     settled::SettledStates,
     state::{
+        Brief,
+        BriefsRoute,
         Head,
         Kept,
         OldReads,
+        OpenRequest,
+        OpenRequestsRoute,
         Partly,
         Remembered,
         State,
@@ -73,11 +77,61 @@ impl Answer<StateRoute> for States {
             next: self.movers.mover(&pr),
             at: state.at,
             head: Some(Head::from(&state.standing.ci)),
+            facts: Some(state.facts()),
         }))
     }
 }
 
+impl Answer<OpenRequestsRoute> for States {
+    fn answer(
+        &self,
+        _: &Asking,
+        asked: Vec<PullRequestRef>,
+    ) -> Result<Vec<OpenRequest>, Refusal> {
+        let told = self.standings.told();
+        let open = asked.into_iter().filter_map(|request| {
+            let standing = told.of(&request).filter(|standing| standing.open())?;
+            Some(OpenRequest {
+                next: self.movers.mover(&request),
+                files: standing.files(),
+                request,
+            })
+        });
+        Ok(open.collect())
+    }
+}
+
+impl Answer<BriefsRoute> for States {
+    fn answer(
+        &self,
+        _: &Asking,
+        asked: Vec<PullRequestRef>,
+    ) -> Result<Vec<Brief>, Refusal> {
+        let set = self.looks.settings();
+        let (told, company) = (self.standings.told(), self.looks.company(&set));
+        let briefs = asked.iter().filter_map(|pr| {
+            // One that does not read keeps no other from its line.
+            self.brief(&company, &told, pr).unwrap_or_else(|why| {
+                tracing::warn!(%pr, %why, "co daemon: how a request stands does not read");
+                None
+            })
+        });
+        Ok(briefs.collect())
+    }
+}
+
 impl States {
+    /// How the request `pr` stands in a line, by what GitHub `told`; none where that is untold.
+    pub(crate) fn brief(
+        &self,
+        company: &Company<'_>,
+        told: &Told,
+        pr: &PullRequestRef,
+    ) -> Result<Option<Brief>, Refusal> {
+        let state = self.told_state(company, told, pr)?;
+        Ok(state.map(|(state, old)| state.brief(pr, &old, self.movers.mover(pr))))
+    }
+
     /// Where the open request `pr` stands by what GitHub `told`, asking it nothing; none where that does not tell all of
     /// it, or tells of none that is open.
     pub(crate) fn open_state(
@@ -114,7 +168,7 @@ impl States {
         let Some(kept) = Self::kept(told, standing, since) else {
             return Ok(None);
         };
-        let (merge, checks) = standing.old_reads(now);
+        let (merge, checks) = told.old_reads(pr, now);
         let old = OldReads {
             merge: merge.map(At::from),
             checks: checks.map(At::from),

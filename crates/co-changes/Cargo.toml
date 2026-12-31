@@ -1,0 +1,31 @@
+[package]
+name = "co-changes"
+description = "The notes of the changes that no version has yet: their check, their part of CHANGELOG.md, and the request of the next number."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 0
+
+[lib]
+test = false
+bench = false
+
+[[bin]]
+name = "co-changes"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

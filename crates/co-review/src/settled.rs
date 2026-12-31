@@ -148,6 +148,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             at,
             // A later push to its branch is none of its own.
             head: None,
+            facts: None,
         }))
     }
 }

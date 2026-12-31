@@ -19,6 +19,7 @@ use co_core::{
 use co_reader::{
     Ask,
     AskError,
+    Earlier,
     FileContent,
     GivenFile,
     Leaving,
@@ -43,6 +44,7 @@ use co_slack::{
     News,
     NewsId,
     SlackSettings,
+    TalkBefore,
     Team,
     TeamQuestion,
     TeamShut,
@@ -179,8 +181,8 @@ pub struct Office {
     pub ask: Ask,
     /// Whether a source shows the answer.
     pub knows: bool,
-    pub handover: Handover,
-    pub asked: Asked,
+    pub handover: Option<Handover>,
+    pub asked: Option<Asked>,
     pub cancelled: Cancelled,
     /// Where a reply waits: it says that it began, and goes on when it is told to.
     pub pause: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
@@ -190,13 +192,23 @@ pub struct Office {
     pub shut: Mutex<u32>,
     /// How often it takes no task and no question before it does.
     pub full: Mutex<u32>,
+    /// The messages that the team forgot.
+    pub forgotten: Vec<ChatMessage>,
     /// The numbers of the files that show a credential.
     pub credentials: Vec<u32>,
+    /// Whether a question that no source answers needs a file that was not read.
+    pub needs_file: bool,
+    /// The numbers of the files that cost too much to read.
+    pub heavy: Vec<u32>,
     /// The files that each question came with, as the model got them.
     read: Mutex<Vec<Vec<GivenFile>>>,
+    /// What was said before each question, as the model got it.
+    threads: Mutex<Vec<Vec<Earlier>>>,
     did: Mutex<Vec<Did>>,
     /// How often somebody looked through files.
     looks: Mutex<u32>,
+    /// The messages of each question which are forgotten.
+    forgot: Mutex<Vec<Vec<ChatMessage>>>,
 }
 
 /// What the team or the model was asked.
@@ -214,23 +226,38 @@ impl Office {
         Office {
             ask,
             knows: true,
-            handover: Handover::Taken,
-            asked: Asked::Taken,
+            handover: Some(Handover::Taken),
+            asked: Some(Asked::Taken),
             cancelled: Cancelled::Cancelled,
             pause: Mutex::default(),
             news: Mutex::default(),
             shut: Mutex::default(),
             full: Mutex::default(),
+            forgotten: Vec::new(),
             credentials: Vec::new(),
+            needs_file: false,
+            heavy: Vec::new(),
             read: Mutex::default(),
+            threads: Mutex::default(),
             did: Mutex::default(),
             looks: Mutex::default(),
+            forgot: Mutex::default(),
         }
+    }
+
+    /// The messages of each question which are forgotten.
+    pub fn forgot(&self) -> Vec<Vec<ChatMessage>> {
+        self.forgot.lock().expect("the questions").clone()
     }
 
     /// The files of each question that the model answered.
     pub fn read(&self) -> Vec<Vec<GivenFile>> {
         self.read.lock().expect("the files").clone()
+    }
+
+    /// What was said before each question that the model answered.
+    pub fn threads(&self) -> Vec<Vec<Earlier>> {
+        self.threads.lock().expect("the threads").clone()
     }
 
     /// How often somebody looked through files.
@@ -279,13 +306,25 @@ impl Team for &Office {
         Ok(Arc::from("Name the unit."))
     }
 
-    fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut> {
+    fn forgotten(&self, messages: &[ChatMessage]) -> Result<Vec<ChatMessage>, TeamShut> {
+        let mut forgot = self.forgot.lock().expect("the questions");
+        forgot.push(messages.to_vec());
+        let mut asked = messages.to_vec();
+        asked.retain(|one| self.forgotten.contains(one));
+        Ok(asked)
+    }
+
+    fn forgot_talk(&self, talk: &TalkBefore) -> Result<bool, TeamShut> {
+        Ok(self.forgotten.iter().any(|one| talk.holds(one)))
+    }
+
+    fn hand(&self, task: &ChatTask) -> Result<Option<Handover>, TeamShut> {
         self.has_room()?;
         self.note(Did::Handed(task.clone()));
         Ok(self.handover.clone())
     }
 
-    fn ask(&self, question: &TeamQuestion) -> Result<Asked, TeamShut> {
+    fn ask(&self, question: &TeamQuestion) -> Result<Option<Asked>, TeamShut> {
         self.has_room()?;
         self.note(Did::Asked(question.clone()));
         Ok(self.asked.clone())
@@ -320,6 +359,10 @@ impl Mind for &Office {
             .lock()
             .expect("the files")
             .push(asked.files.to_vec());
+        self.threads
+            .lock()
+            .expect("the threads")
+            .push(asked.thread.to_vec());
         if let Some((began, goes_on)) = self.pause.lock().expect("the pause").take() {
             began.send(()).expect("the test waits");
             goes_on.recv().expect("the test goes on");
@@ -327,10 +370,19 @@ impl Mind for &Office {
         Ok(Replied {
             reply: match self.knows {
                 true => Answer::Told(Leaving::from("At six.")),
+                false if self.needs_file => Answer::Unread,
                 false => Answer::Unknown,
             },
             spent: Default::default(),
         })
+    }
+
+    fn weigh(&self, files: &mut [GivenFile], _: &SlackSettings) {
+        for file in files {
+            if self.heavy.contains(&file.number) {
+                file.content = FileContent::Left(LeftOut::Heavy);
+            }
+        }
     }
 
     fn clean(&self, files: &mut [GivenFile], _: &SlackSettings) {

@@ -2,7 +2,10 @@
 //! company's messages hold.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
 };
 
@@ -21,9 +24,12 @@ use serde::{
     Serialize,
 };
 
-use crate::task::{
-    Recorded,
-    Task,
+use crate::{
+    order::Subtask,
+    task::{
+        Recorded,
+        Task,
+    },
 };
 
 /// What names a thing raised in a task.
@@ -150,6 +156,9 @@ pub struct TaskQuestions {
     /// How each ended question was answered, by its id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     answers: BTreeMap<QuestionId, Answer>,
+    /// The rows that a message waits at.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    asks_wait: BTreeSet<Subtask>,
 }
 
 impl FromIterator<(TaskId, Raised)> for TaskQuestions {
@@ -188,13 +197,26 @@ impl TaskQuestions {
         self
     }
 
+    /// These, with each of `rows` noted as one that a message waits at.
+    pub fn with_asks_at(mut self, rows: impl IntoIterator<Item = Subtask>) -> Self {
+        self.asks_wait.extend(rows);
+        self
+    }
+
+    /// The rows that a message waits at.
+    pub fn asks_wait(&self) -> &BTreeSet<Subtask> {
+        &self.asks_wait
+    }
+
     /// How `question` was answered; none while it is open.
     pub fn answer(&self, question: &QuestionId) -> Option<&Answer> {
         self.answers.get(question)
     }
 
-    /// These, with the line of each open question of `task` replaced by one that says who may read it.
+    /// These, with the line of each open question of `task` replaced by one that says who may read it, and without its rows
+    /// that a message waits at.
     pub fn without_texts(mut self, task: &TaskId) -> TaskQuestions {
+        self.asks_wait.retain(|row| row.task != *task);
         for raised in self.asked.get_mut(task).into_iter().flatten() {
             if let Stands::Open { what, beside, .. } = &mut raised.stands {
                 *what = format!("its text stays with the members of {task}");

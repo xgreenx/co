@@ -11,13 +11,20 @@ use std::{
 };
 
 use co_core::{
+    Ancestry as _,
     Env,
+    Holds,
     IfThere as _,
     NOTE_ASKS,
     NOTES,
     Refusal,
     Replace as _,
-    company::PROGRAM_REPOSITORY,
+    Sha,
+    company::{
+        ORIGIN_MAIN,
+        PROGRAM_REPOSITORY,
+        REPOSITORY,
+    },
 };
 use co_github::{
     Commit,
@@ -32,7 +39,14 @@ use co_sys::FileLock;
 
 use super::{
     next::Known,
-    proofs::Proofs,
+    pin::{
+        PIN,
+        Pin,
+    },
+    proofs::{
+        Proofs,
+        Tried,
+    },
 };
 use crate::git_in::GitIn;
 
@@ -63,6 +77,20 @@ impl Note {
 impl fmt::Display for Note {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.text.trim())
+    }
+}
+
+/// That a version lies behind the one that main names.
+pub(crate) struct Behind {
+    pub(crate) version: Commit,
+    pub(crate) named: Commit,
+}
+
+impl From<Behind> for Refusal {
+    fn from(Behind { version, named }: Behind) -> Refusal {
+        Refusal::new(format!(
+            "{version} lies behind {named}, which main names. `co version back` takes main back to the version before"
+        ))
     }
 }
 
@@ -105,6 +133,65 @@ impl<'a> Kept<'a> {
         ])?;
         drop(lock);
         Ok(history)
+    }
+
+    /// Whether `version` lies behind `named`: that one is another commit and holds it.
+    pub(crate) fn is_behind(
+        &self,
+        version: &Commit,
+        named: &Commit,
+    ) -> Result<bool, Refusal> {
+        if version == named {
+            return Ok(false);
+        }
+        let history = self.history(named)?;
+        let holds = GitIn::of(&history, self.env)
+            .holds(named.rev.as_str(), version.rev.as_str())
+            .map_err(Refusal::of)?;
+        Ok(holds == Holds::Yes)
+    }
+
+    /// Refused where the merge of `head` into the company's main has it name a version that lies behind the one it names now,
+    /// but for the request that `co version back` made.
+    fn keeps_version(&self, head: &Sha) -> Result<(), Refusal> {
+        let main = GitIn::of(self.checkout, self.env);
+        main.fetched()?;
+        let address = main.address()?;
+        main.git(&[
+            "fetch",
+            "--quiet",
+            "--no-write-fetch-head",
+            &address,
+            head.as_str(),
+        ])?;
+        // A branch from before main's last move holds an older pin and does not change it.
+        let changed = main.git(&[
+            "diff",
+            "--name-only",
+            "--diff-filter=M",
+            &format!("{ORIGIN_MAIN}...{head}"),
+            "--",
+            PIN,
+        ])?;
+        if changed.trim().is_empty() {
+            return Ok(());
+        }
+        let pin = |rev: &str| {
+            let manifest = main.git(&["show", &format!("{rev}:{PIN}")])?;
+            Ok::<_, Refusal>(Pin::of(&manifest).map_err(Refusal::of)?.map(Pin::source))
+        };
+        let (Some(version), Some(named)) = (pin(head.as_str())?, pin(&ORIGIN_MAIN)?)
+        else {
+            return Ok(());
+        };
+        let tried = Tried::of(&self.folder, &version)?;
+        if tried.is_some_and(|tried| tried.back && tried.head == *head) {
+            return Ok(());
+        }
+        match self.is_behind(&version, &named)? {
+            true => Err(Behind { version, named }.into()),
+            false => Ok(()),
+        }
     }
 
     /// Where the repository of `of` is fetched from.
@@ -219,7 +306,8 @@ impl GitIn<'_> {
     }
 }
 
-/// The question of `co pr merge` about the notes that a merge into co's repository brings.
+/// The question of `co pr merge` about the notes that a merge into co's repository brings. It refuses a merge that takes the
+/// company back to an older version, unless `co version back` made the request or the call names the merge it takes back.
 pub struct MergeNotes<'a> {
     kept: Kept<'a>,
     /// What was prepared, or who does what once the version serves; none where the call does not say.
@@ -244,6 +332,13 @@ impl Asks for MergeNotes<'_> {
     fn lets(&self, request: &MergeRequest) -> Result<Option<Asked>, Refusal> {
         let MergeRequest { pr, sha, .. } = request;
         let refused = |why: String| Refusal::new(format!("{pr} is not merged: {why}"));
+        // `--reverts` goes by the owner's yes.
+        if pr.repo.as_str().eq_ignore_ascii_case(&REPOSITORY) && request.reverts.is_none()
+        {
+            self.kept
+                .keeps_version(sha)
+                .map_err(|why| refused(why.to_string()))?;
+        }
         let brings = pr.repo.as_str().eq_ignore_ascii_case(&PROGRAM_REPOSITORY);
         let brought = brings.then(|| {
             self.kept.brought(&Commit {

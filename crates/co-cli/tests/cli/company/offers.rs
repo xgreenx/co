@@ -2,6 +2,10 @@
 
 use co_fixtures::cost::Cost;
 use co_messages::msg::acted::AskedAct;
+use co_store::roster::{
+    Began,
+    Holds,
+};
 
 use super::*;
 
@@ -431,6 +435,26 @@ fn a_row_given_back_is_offered_at_once_to_all_but_its_member() {
     );
 }
 
+impl Case {
+    /// The member `key` has an open request for `row`.
+    fn requested(&self, key: &str, row: &str) {
+        let linked = PrLinked {
+            url: pull(URL).into(),
+            author: String::new(),
+        };
+        let its_row = PrRow {
+            url: pull(URL).into(),
+            row: row.to_owned(),
+            beside: Vec::new(),
+        };
+        let writer = session(&format!("local_{key}"));
+        for body in [Body::from(linked), Body::from(its_row)] {
+            let written = self.folder.append(&self.task, &writer, body, None);
+            written.expect("the open request for the row");
+        }
+    }
+}
+
 /// Breaks: rank whoever goes on with the open request of a row given back like every other taker; or tell them nothing.
 #[test]
 fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
@@ -444,21 +468,7 @@ fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
     ));
     let ran = case.co("dev-new", &["take", &case.task, "C"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    let linked = PrLinked {
-        url: pull(URL).into(),
-        author: String::new(),
-    };
-    let its_row = PrRow {
-        url: pull(URL).into(),
-        row: "C".to_owned(),
-        beside: Vec::new(),
-    };
-    for body in [Body::from(linked), Body::from(its_row)] {
-        let written =
-            case.folder
-                .append(&case.task, &session("local_dev-new"), body, None);
-        written.expect("dev-new's open PR for the row");
-    }
+    case.requested("dev-new", "C");
     let mut offers = case.offers();
     let row = format!("{}/C", case.task);
     let back = [
@@ -471,8 +481,8 @@ fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
     ];
     let ran = case.co("dev-new", &back, "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    let [(kind, told)] = &post.mail("dev-two")[..] else {
-        panic!("one message to dev-two");
+    let [(kind, told)] = &post.mail(&row)[..] else {
+        panic!("one message at the row");
     };
     let row = format!("{}/C", case.task).parse().unwrap();
     assert_eq!(
@@ -495,6 +505,55 @@ fn a_row_given_back_is_offered_first_to_whoever_goes_on_with_its_request() {
         .expect("the row");
     let offer = case.offer("C", freed, &["dev-two"]);
     assert_eq!(offers.next(), [("dev-two".to_owned(), offer)]);
+}
+
+/// Breaks: pass over the member whose chat is on the row because another one of theirs is in work; or offer it to somebody else
+/// beside them.
+#[test]
+fn a_row_given_back_is_offered_to_whoever_mends_it_though_they_have_another() {
+    let case = Case::new();
+    case.daemon();
+    for key in ["dev-new", "dev-ring", "dev-two"] {
+        case.hire(key, "developer");
+    }
+    case.plan(&format!(
+        "{POINTED}| B. bell | free (developer) | `build/co/bell.py` | 5 | open |\n\
+         | C. ring | free (developer) | `build/co/cli.py` | 5 | open |\n"
+    ));
+    for (key, row) in [("dev-two", "B"), ("dev-new", "C")] {
+        let ran = case.co(key, &["take", &case.task, row], "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+    }
+    case.requested("dev-new", "C");
+    let row = format!("{}/C", case.task);
+    let at: At = "2026-12-17T10:00:00+00:00".parse().expect("a moment");
+    case.staff(Change::Began(Began {
+        at,
+        session: "local_dev-two".to_owned(),
+        conversation: "c-two".to_owned(),
+        empty: true,
+    }));
+    case.staff(Change::Holds(Holds {
+        at,
+        session: "local_dev-two".to_owned(),
+        conversation: "c-two".to_owned(),
+        actions: vec![format!("developer/work/{row}").parse().expect("its work")],
+        begun: false,
+        given: Vec::new(),
+    }));
+    let mut offers = case.offers();
+    let back = [
+        "leave",
+        &row,
+        "--back",
+        "dev-two mends it.",
+        "--request",
+        "dev-two",
+    ];
+    let ran = case.co("dev-new", &back, "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let told: Vec<String> = offers.next().into_iter().map(|(key, _)| key).collect();
+    assert_eq!(told, ["dev-two"]);
 }
 
 /// Break: wait for a taker to come to rest, and no lead learns that only the member who lost the row could take it.
@@ -549,6 +608,7 @@ fn who_was_put_to_rest_is_not_free_between_two_turns() {
         name: "dev-rest".to_owned(),
         by: "local_manager".to_owned(),
         why: "little is left of its plan".to_owned(),
+        size: None,
     }));
     case.plan(POINTED);
     case.commit_plan();

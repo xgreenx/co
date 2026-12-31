@@ -8,7 +8,6 @@ use super::{
         Deployed,
     },
     tree::{
-        self,
         Function,
         FunctionKind,
         Mutability,
@@ -26,6 +25,7 @@ use crate::{
         tree::{
             Node,
             Role,
+            Span,
         },
     },
     lints::Place,
@@ -35,7 +35,7 @@ use std::collections::BTreeSet;
 /// A loop over a list in storage that anybody makes longer, so that the call it stands in runs out of gas one day.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Open<'t> {
-    pub(crate) at: tree::Place,
+    pub(crate) at: Span,
     /// The list, as a person writes it.
     pub(crate) list: String,
     /// What makes it longer.

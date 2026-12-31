@@ -191,7 +191,7 @@ impl Fact for Shown {
 /// and the owner has no button.
 #[test]
 fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
-    let desk = Desk::open()?;
+    let desk = Desk::open()?.audited("**")?;
     let act = merge(MergeMethod::Squash, false)?;
     let shown = desk.ready(&github(), &act)?;
     assert_eq!(shown.fact("Goes into"), Some("main"));
@@ -199,7 +199,8 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
     assert_eq!(shown.fact("Approved by"), None);
     assert_eq!(shown.notes, ["No approval counts for this version yet."]);
 
-    let needs = ["team-lead", "security-auditor"];
+    let needs = ["developer", "team-lead", "security-auditor"];
+    desk.write_as("peer", approve(URL, "developer", &needs))?;
     desk.write_as("team-lead", approve(URL, "team-lead", &needs))?;
     let shown = desk.ready(&github(), &act)?;
     let lacks =
@@ -220,7 +221,7 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
 #[test]
 fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
     for (sha, on_base, by, notes) in [
-        (OLD, true, Some("dry-team-lead"), &[][..]),
+        (OLD, true, Some("dry-peer, dry-team-lead"), &[][..]),
         (
             HEAD,
             false,
@@ -229,11 +230,13 @@ fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
         ),
     ] {
         let desk = Desk::open()?;
-        let given = Verdict {
-            sha: Some(commit_id(sha)),
-            ..approve(URL, "team-lead", &["team-lead"])
-        };
-        desk.write_as("team-lead", given)?;
+        for (key, role) in [("peer", "developer"), ("team-lead", "team-lead")] {
+            let given = Verdict {
+                sha: Some(commit_id(sha)),
+                ..approve(URL, role, &["developer", "team-lead"])
+            };
+            desk.write_as(key, given)?;
+        }
         let mut co = desk.co("manager");
         co.carry = Box::new(MainMerge { on_base });
         let buttons = Buttons::of(co.build)?;

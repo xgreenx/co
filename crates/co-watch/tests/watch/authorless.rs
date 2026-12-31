@@ -19,6 +19,7 @@ use co_fixtures::{
         FakeGitHub,
         ci_at,
     },
+    movers::none_carried,
     pr,
     settings::settings,
     tasks::{
@@ -73,6 +74,7 @@ impl Orphans {
             settings: settings(StaffLimits::default()),
             github: Arc::new(FakeGitHub::default()),
             known: Known::new(desk.tasks.root().join("known")),
+            turns: none_carried(),
             unread: false,
         };
         let mut orphans = Orphans { desk, duty };

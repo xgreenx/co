@@ -69,6 +69,8 @@ use co_store::{
     Mover,
     Movers,
     Row,
+    Waits as RowWaits,
+    action::Action,
     order::Subtask,
     raised::TaskQuestions,
     roster::{
@@ -86,16 +88,18 @@ use co_store::{
         StoreError,
     },
     task::{
+        ByThread,
         Carries,
         MergeState,
         Merger,
         Merges,
         Moves,
+        Needs,
+        Of,
         Step,
         Task,
         TaskFile,
         Tasks as _,
-        Who,
     },
 };
 use jiff::Timestamp;
@@ -115,8 +119,16 @@ use crate::{
         OpenRequests,
         PERIOD,
         Told,
+        ToldBy,
     },
 };
+
+/// Tells the questions that a member can take on.
+pub trait WaitingQuestions: Send + Sync {
+    /// Each research that a question of somebody else waits at, that nobody works on and that the member of `session` is free
+    /// for, the one that waits longest first.
+    fn unanswered(&self, session: &str) -> Result<Vec<Action>, Refusal>;
+}
 
 /// `watch.next`: what waits on the caller.
 pub struct NextRoute;
@@ -152,6 +164,8 @@ pub struct Nexts {
     pub ledger: KeptLedger,
     /// Who has the caller's messages.
     pub taken: Arc<dyn Takers>,
+    /// The questions that nobody works on.
+    pub unanswered: Arc<dyn WaitingQuestions>,
     /// The duties' records, for the conflicts.
     pub records: Records,
 }
@@ -172,7 +186,7 @@ impl Answer<NextRoute> for Nexts {
             store: &self.store,
             staff: Some(&self.staff),
             limits: &set.limits,
-            told: Some(&told),
+            told: Some(told.by(&set.config)),
             movers: Some(&*self.movers),
             conflicts: conflicts.as_ref().ok(),
             holds: &|prs| self.holds.answer(asking, prs),
@@ -180,8 +194,13 @@ impl Answer<NextRoute> for Nexts {
         };
         let next = Next::of(asking.session.as_str(), &reads, items)?;
         let next = next.asked(self.questions.waiting(asking.member.as_str()));
+        let unanswered = self.unanswered.unanswered(asking.member.as_str());
+        let unanswered = unanswered.inspect_err(|error| {
+            tracing::warn!(%error, "co_watch::next::Nexts::answer: the questions that nobody works on were not read");
+        });
         Ok(Next {
             taken: self.taken.taken(asking.member.as_str())?,
+            unanswered: unanswered.unwrap_or_default(),
             ..next
         })
     }
@@ -533,12 +552,30 @@ pub struct Next {
     /// Who has a message of its own and says no more to it, of the last while.
     #[serde(default)]
     pub taken: Vec<TakenBy>,
+    /// The open rows that it took and can go on with now, and for which no request shows yet that they were begun.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own: Vec<Subtask>,
+    /// The open rows that it took and that wait for nothing but its own question to the owner about a point.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resting: Vec<Resting>,
+    /// The researches of its role where a question waits that nobody works on, while it is free for one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unanswered: Vec<Action>,
     /// The rows that others took in the last while on the tasks it leads, or manages where nobody leads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<RowTaken>,
     /// The owner's hold line while one stands; none while work goes on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<String>,
+}
+
+/// A row that rests until its member asks the owner about a point that it would build otherwise than he said.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resting {
+    /// The row.
+    pub row: Subtask,
+    /// What it waits for, with the command that ends it, in words.
+    pub wait: String,
 }
 
 /// A row that a member took in the last while, for whoever leads its task.
@@ -676,8 +713,8 @@ pub struct Reads<'r> {
     pub staff: Option<&'r KeptStaff>,
     /// What the members never take, which says who is off.
     pub limits: &'r StaffLimits,
-    /// What GitHub last told of the open requests.
-    pub told: Option<&'r Told>,
+    /// What GitHub last told of the open requests, with the settings that tell which reviews each needs.
+    pub told: Option<ToldBy<'r>>,
     /// Whose move each open request waits for; none where nobody judges them.
     pub movers: Option<&'r dyn Movers>,
     /// The requests that conflict with their base; none where the record of them did not read.
@@ -707,7 +744,7 @@ impl Reads<'_> {
             })
             .filter(|(_, conflict, _)| !conflict.untold);
         conflicts
-            .filter(|(.., author)| leads || *author == member)
+            .filter(|(pr, _, author)| leads || *author == member && !task.is_let_go(*pr))
             .map(|(pr, conflict, author)| Conflicting {
                 task: task.id.clone(),
                 pr: pr.clone(),
@@ -862,14 +899,14 @@ impl Next {
             .by_session(member)
             .is_some_and(|one| one.role == MANAGER)
             || open.iter().any(|task| task.managed_by(member));
-        let mut carry = reads.told.map(Told::carried);
+        let told = reads.told.map(ToldBy::told);
+        let mut carry = told.map(Told::carried);
+        let needs: &dyn Needs = reads.told.as_ref().map_or(&ByThread, |told| told);
         let gone = &around.gone;
-        let merging = Merging::read(reads, member, gone, &tasks, &mut carry);
+        let merging = Merging::read(reads, member, gone, &tasks, (&mut carry, needs));
         let mut next = Next {
             conflicts_unread: reads.conflicts.is_none(),
-            behind: reads
-                .told
-                .and_then(|told| Behind::of(told, reads.store.now())),
+            behind: told.and_then(|told| Behind::of(told, reads.store.now())),
             hold: around.roster.hold.as_ref().map(ToString::to_string),
             ..Next::default()
         };
@@ -885,6 +922,7 @@ impl Next {
             .filter_map(|task| task.id.parse().ok())
             .collect();
         let questions = (reads.questions)(ids)?;
+        (next.own, next.resting) = around.own(&tasks, member, &questions)?;
         for task in &open {
             let rows = around.rows(task, member)?;
             let moves = Moves {
@@ -892,9 +930,15 @@ impl Next {
                 rows: &rows,
                 merges: &merging,
                 questions: &questions,
+                now: reads.store.now().into(),
             };
-            let owners = task.turns(&mut carry).next_owners(&moves);
+            let owners = task.turns(&mut carry).by(needs).next_owners(&moves);
             let on = owners.on.get(member).into_iter().flatten();
+            // What went on to whoever is free is no move of its author's.
+            let is_theirs = |pr: &ChangeName| {
+                task.self_reviewer(pr) != Some(member) || !task.is_let_go(pr)
+            };
+            let on = on.filter(|(pr, _)| pr.as_ref().is_none_or(is_theirs));
             next.moves.extend(on.map(|(pr, why)| Move {
                 task: task.id.clone(),
                 pr: pr.clone(),
@@ -952,7 +996,7 @@ impl Next {
                 }));
             }
         }
-        if let Some(told) = reads.told {
+        if let Some(told) = told {
             next.read_ci(told);
         }
         // One line says it of all.
@@ -1017,6 +1061,8 @@ impl fmt::Display for Next {
             && self.questions.is_empty()
             && self.conflicts.is_empty()
             && self.held.is_empty();
+        let none = none && self.own.is_empty() && self.resting.is_empty();
+        let none = none && self.unanswered.is_empty();
         let read =
             self.unread.is_empty() && !self.conflicts_unread && self.behind.is_none();
         if none && self.red.is_empty() && read {
@@ -1039,6 +1085,21 @@ impl fmt::Display for Next {
         }
         for ask in &self.asks {
             writeln!(f, "{}", Unanswered(ask))?;
+        }
+        for Subtask { task, row } in &self.own {
+            writeln!(
+                f,
+                "yours: {task}/{row}: `co take {task} {row}` goes on with it"
+            )?;
+        }
+        for Resting { row, wait } in &self.resting {
+            writeln!(f, "yours: {row} {wait}")?;
+        }
+        for action in &self.unanswered {
+            writeln!(
+                f,
+                "a question waits: {action}: `co take {action}` takes it on"
+            )?;
         }
         for task in &self.learned {
             writeln!(
@@ -1111,6 +1172,68 @@ struct Around<'s> {
 }
 
 impl Around<'_> {
+    /// The open rows of `tasks` that `member` took, that no request is for and that wait for nothing, by the answers of
+    /// `questions`; then those, with a request or without, that wait for their member's question to the owner alone.
+    fn own(
+        &self,
+        tasks: &[Arc<Task>],
+        member: &str,
+        questions: &TaskQuestions,
+    ) -> Result<(Vec<Subtask>, Vec<Resting>), StoreError> {
+        let (mut own, mut resting) = (Vec::new(), Vec::new());
+        let Some(member) = self.roster.by_session(member) else {
+            return Ok((own, resting));
+        };
+        let has_none =
+            |task: &Task, row: &str| task.requests_of(row, Of::Any).next().is_none();
+        let may_rest = |task: &Task, row: &str| {
+            task.points_changed().any(|(changed, ..)| changed == row)
+        };
+        // The plans are read only where one may be open: an ended row's take stands in the log too.
+        let may_name = |task: &&Arc<Task>| {
+            let mut takes = task.row_takes.iter();
+            task.open()
+                && takes.any(|(row, take)| {
+                    take.name == member.name
+                        && (has_none(task, row) || may_rest(task, row))
+                })
+        };
+        let named: Vec<&Arc<Task>> = tasks.iter().filter(may_name).collect();
+        if named.is_empty() {
+            return Ok((own, resting));
+        }
+        let waits = RowWaits::of(tasks, |id| self.store.plan(id), questions)?;
+        for task in named {
+            let Ok(id) = task.id.parse::<TaskId>() else {
+                continue;
+            };
+            let rows = waits
+                .rows(&task.id)
+                .iter()
+                .filter(|row| row.open() && task.is_taken_by(row, &member.name));
+            for row in rows {
+                let wait = waits.wait(&task.id, row);
+                let rests = waits.rests(&task.id, row);
+                let is_unbegun = has_none(task, row.id());
+                let row = Subtask {
+                    task: id.clone(),
+                    row: row.id().to_owned(),
+                };
+                match wait {
+                    None if is_unbegun => own.push(row),
+                    Some(wait) if Some(&wait) == rests.as_ref() => {
+                        resting.push(Resting {
+                            row,
+                            wait: wait.to_string(),
+                        })
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok((own, resting))
+    }
+
     /// The open rows of a task's plan at execution when `member` can receive the idle-rows move; none otherwise.
     fn rows(&self, task: &Task, member: &str) -> Result<Vec<Row>, StoreError> {
         if task.step() != Step::Execution
@@ -1172,7 +1295,7 @@ impl Merging {
         member: &str,
         gone: &Absent,
         tasks: &[Arc<Task>],
-        carry: &mut C,
+        (carry, needs): (&mut C, &dyn Needs),
     ) -> Merging {
         let mut merging = Merging::default();
         if let Some(movers) = reads.movers {
@@ -1182,13 +1305,13 @@ impl Merging {
                 .filter_map(|pr| Some((pr.clone(), movers.current(pr)?)));
             merging.movers.extend(judged);
         }
-        let Some(told) = reads.told else {
+        let Some(told) = reads.told.map(ToldBy::told) else {
             return merging;
         };
         let mut at_merge = Vec::new();
         for task in tasks.iter().map(|task| &**task).filter(|task| task.open()) {
             let managed = task.managed_by(member);
-            let mut turns = task.turns(carry);
+            let mut turns = task.turns(carry).by(needs);
             for pr in task.unsettled_prs() {
                 if !managed && task.developer(pr, gone) != Some(member)
                     || merging.movers.contains_key(pr)
@@ -1198,7 +1321,7 @@ impl Merging {
                 let Ok(Some(turn)) = turns.turn(pr) else {
                     continue
                 };
-                if turn.who == Who::Merge
+                if turn.is_complete()
                     && let Ok(said) = turns.said(
                         pr,
                         turn.sha.as_ref(),

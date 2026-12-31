@@ -103,6 +103,18 @@ impl<'s> Missing<'s> {
         parts.into_iter().find(|part| part.to_string() == sentence)
     }
 
+    /// Whether `sentence` tells that the Rust of the top folder was not read, which clippy cannot have looked at then.
+    pub(crate) fn is_of_root(sentence: &str) -> bool {
+        matches!(
+            Missing::of(sentence),
+            Some(
+                Missing::Language(Language::Rust)
+                    | Missing::Code("")
+                    | Missing::Tests("")
+            )
+        )
+    }
+
     /// The part that `sentence` tells, where it lies in one of `lacked`.
     pub(crate) fn inside(
         sentence: &'s str,

@@ -1,15 +1,20 @@
 //! The duty that has a merged request's open findings written down as a row: which requests it hands over, and a write
 //! that fails.
 
-use std::sync::{
-    Arc,
-    Mutex,
+use std::{
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_core::{
+    Body,
     ChangeName,
     Decision,
     Fix,
+    Leftover,
     PrSettled,
     PrState,
     Refusal,
@@ -26,13 +31,20 @@ use co_fixtures::{
         pull,
         session,
         subject,
+        takes,
         verdict_of,
     },
 };
-use co_messages::members::KeptStaff;
-use co_watch::leftover::{
-    LeftoverDuty,
-    WritesLeftover,
+use co_messages::{
+    members::KeptStaff,
+    messages::mailroom::Runners,
+};
+use co_watch::{
+    duty::Passed,
+    leftover::{
+        LeftoverDuty,
+        WritesLeftover,
+    },
 };
 
 use crate::duties::Desk;
@@ -51,18 +63,14 @@ struct Asked {
 }
 
 impl WritesLeftover for Asked {
-    fn write(
-        &self,
-        task: &TaskId,
-        change: &ChangeName,
-    ) -> Result<Option<String>, Refusal> {
+    fn write(&self, task: &TaskId, change: &ChangeName) -> Result<Vec<String>, Refusal> {
         self.changes
             .lock()
             .unwrap()
             .push(format!("{task} {change}"));
         match self.refuses {
             true => Err(Refusal::new("the plan is locked")),
-            false => Ok(Some("Left31".to_owned())),
+            false => Ok(Vec::new()),
         }
     }
 }
@@ -103,6 +111,7 @@ fn desk() -> Desk {
                 .unwrap();
         }
     }
+    desk.knows(Runners::default());
     desk
 }
 
@@ -147,4 +156,55 @@ fn a_write_that_fails_is_kept_as_tried() {
     assert_eq!(keys, handed);
     let error = duty.tried[0].failed.as_deref();
     assert_eq!(error, Some("the plan is locked"));
+}
+
+/// Breaks: say nothing to who has the row that took a finding, or lose it with a turn that failed or a write of another request
+/// that did; say it twice; or say it of the finding that a row was made for, or of a row that nobody has.
+#[test]
+fn who_has_a_row_hears_of_the_findings_that_came_to_it() {
+    let desk = desk();
+    desk.hire("local_developer", "dry-developer", "developer");
+    let work = format!("developer/work/{TASK}/Left31");
+    desk.works(&[(&work, "local_developer")], &[(&work, "local_developer")]);
+    let writes = |body: Body| {
+        let by = session("local_developer");
+        desk.tasks.append(TASK, &by, body, None).unwrap();
+    };
+    let holds = |row: &str, url: &str| {
+        let held = Leftover {
+            url: ChangeName::from(pull(url)).into(),
+            row: row.to_owned(),
+            findings: Vec::new(),
+        };
+        writes(held.into());
+    };
+    for (row, url) in [("Left31", SMALL), ("Left32", LARGE)] {
+        holds(row, url);
+    }
+    writes(takes("Left31"));
+    let mut duty = desk.hands_over(Asked {
+        refuses: true,
+        ..Asked::default()
+    });
+    desk.at(NOW);
+    let told = |passed: Passed| match passed {
+        Passed::Told(ids) => ids,
+        _ => panic!("the turn did not run"),
+    };
+    assert!(told(desk.duties.turn(&mut duty)).is_empty());
+
+    for row in ["Left31", "Left32"] {
+        holds(row, OPEN);
+    }
+    assert_eq!(desk.failing_after(0).turn(&mut duty), Passed::Failed);
+    let ids = told(desk.duties.turn(&mut duty));
+    let [id] = ids[..] else {
+        panic!("{} messages", ids.len())
+    };
+    let sent = desk.room.logged(id);
+    assert_eq!(sent.to, slice::from_ref(&work));
+    for part in [OPEN, "your row Left31", "`co take T-0001 Left31`"] {
+        assert!(sent.text.contains(part), "{part}: {}", sent.text);
+    }
+    assert!(told(desk.duties.turn(&mut duty)).is_empty());
 }

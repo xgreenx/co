@@ -12,6 +12,7 @@ use crate::{
         FenceError,
         May,
         Runs,
+        Wall,
     },
     toolchain::{
         CLIPPY,
@@ -65,9 +66,12 @@ const NOT_PERMITTED: Wording = Wording::new(
 /// How long rustc may take to say where it lies.
 const ASK: Duration = Duration::from_secs(60);
 
-/// The variables that name the parts of the toolchain, beside those of every fence: the SDK, cargo's own folder, and the
-/// programs.
-const VARIABLES: [&str; 5] = ["SDKROOT", "CARGO_HOME", "CARGO", "RUSTC", "RUSTDOC"];
+/// The variables that name the parts of the toolchain, beside those of every fence: cargo's own folder, and the programs.
+const VARIABLES: [&str; 4] = ["CARGO_HOME", "CARGO", "RUSTC", "RUSTDOC"];
+/// The one that names Apple's SDK.
+const SDK: &str = "SDKROOT";
+/// Where the compiler and git lie on a system that is not Apple's.
+const USUAL_PROGRAMS: &str = "/usr/bin";
 /// The one that names the oldest macOS to build for. A build script that compiles C asks `xcrun` where it is not set, for
 /// tens of seconds in the fence.
 const OLDEST: &str = "MACOSX_DEPLOYMENT_TARGET";
@@ -136,11 +140,17 @@ impl Toolchain {
     }
 }
 
-/// Apple's compiler, which links what a build starts, and the SDK it needs. The programs of that name in `/usr/bin` look
-/// both up at each start, and refuse to in the fence.
+/// The compiler that links what a build starts. On macOS it is Apple's, with the SDK it needs: the programs of that name in
+/// `/usr/bin` look both up at each start, and refuse to in the fence.
 struct Linker {
     /// The folder of its programs.
     programs: PathBuf,
+    /// None on a system that is not Apple's.
+    apple: Option<Apple>,
+}
+
+/// What Apple's compiler builds with and for.
+struct Apple {
     sdk: PathBuf,
     /// The value of [`OLDEST`].
     oldest: String,
@@ -153,6 +163,12 @@ impl Linker {
         folder: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Linker, RunError> {
+        if !cfg!(target_os = "macos") {
+            return Ok(Linker {
+                programs: PathBuf::from(USUAL_PROGRAMS),
+                apple: None,
+            });
+        }
         let asked = |words: &[&str]| -> Result<String, RunError> {
             let words = words.iter().map(|word| (*word).to_owned());
             let told = runner.run(&Command::new(words, ASK).cwd(folder))?;
@@ -167,20 +183,25 @@ impl Linker {
         let (_, value) = oldest.split_once('=').unwrap_or_default();
         Ok(Linker {
             programs: compiler.parent().unwrap_or(&compiler).to_owned(),
-            sdk: PathBuf::from(asked(&[xcrun, "--show-sdk-path"])?),
-            oldest: value.to_owned(),
+            apple: Some(Apple {
+                sdk: PathBuf::from(asked(&[xcrun, "--show-sdk-path"])?),
+                oldest: value.to_owned(),
+            }),
         })
     }
 }
 
-/// Tells where the git of Apple's tools lies.
+/// Tells where git lies: on macOS the one of Apple's tools.
 pub(crate) trait AppleGit {
-    /// It, asked for in `folder`. The one in `/usr/bin` looks this one up at each start, and refuses to in a fence.
+    /// It, asked for in `folder`. The one in macOS's `/usr/bin` looks this one up at each start, and refuses to in a fence.
     fn apple_git(&self, folder: &Path) -> Result<PathBuf, RunError>;
 }
 
 impl AppleGit for dyn CommandRunner + '_ {
     fn apple_git(&self, folder: &Path) -> Result<PathBuf, RunError> {
+        if !cfg!(target_os = "macos") {
+            return Ok(Path::new(USUAL_PROGRAMS).join("git"));
+        }
         let asked = ["/usr/bin/xcrun", "--find", "git"].map(str::to_owned);
         let told = self.run(&Command::new(asked, ASK).cwd(folder))?;
         let told = told.checked()?.stdout;
@@ -266,6 +287,8 @@ pub(crate) struct Fencing<'b> {
     pub(crate) in_a_copy: bool,
     /// What else of this machine it starts and reads.
     pub(crate) opened: Opened<'b>,
+    /// Who keeps its programs from the rest of the machine.
+    pub(crate) wall: Wall,
     /// How much it may take.
     pub(crate) bounds: Bounds,
     /// When it began.
@@ -299,7 +322,7 @@ impl Lent {
         let mut set = fence::VARIABLES
             .iter()
             .chain(&VARIABLES)
-            .chain([&OLDEST, &CLIPPY, &MAKER]);
+            .chain([&SDK, &OLDEST, &CLIPPY, &MAKER]);
         set.any(|own| *own == name) || LEADS.iter().any(|lead| name.starts_with(lead))
     }
 }
@@ -324,7 +347,7 @@ impl Fencing<'_> {
         let fence = Fence::around(
             &folder,
             vec![toolchain.0.clone(), code.clone(), store.clone()],
-            (self.bounds, self.began),
+            (self.wall, self.bounds, self.began),
             runner,
         )?;
         for started in self.opened.starts {
@@ -384,7 +407,6 @@ impl Fenced {
         env.0
             .extend(read.map(|one| ((&one.variable).into(), (&one.folder).into())));
         let set = [
-            self.linker.sdk.clone(),
             self.store.clone(),
             self.toolchain.program("cargo"),
             self.toolchain.program("rustc"),
@@ -393,7 +415,10 @@ impl Fenced {
         let set = VARIABLES.into_iter().zip(set);
         env.0
             .extend(set.map(|(name, path)| (name.into(), path.into())));
-        env.0.insert(OLDEST.into(), (&self.linker.oldest).into());
+        if let Some(Apple { sdk, oldest }) = &self.linker.apple {
+            env.0.insert(SDK.into(), sdk.into());
+            env.0.insert(OLDEST.into(), oldest.into());
+        }
         env
     }
 

@@ -2,7 +2,8 @@
 //!
 //! A name is a word of `build/company.words`, but for a public repository's own. An id is a decision's, a task's or a
 //! message's; an example has one digit after its zeros, `P-0001`. A credential is what a shape of `approvals.toml` finds.
-//! In a test, an id, a session and a skill count nowhere; a path of a home counts everywhere.
+//! In a test, an id, a session and a skill count nowhere; a path of a home counts everywhere. A made-up credential that
+//! `names.toml` marks by the sum of its lines counts nowhere in what a run takes to the company's own machine.
 
 use std::{
     borrow::Cow,
@@ -53,10 +54,15 @@ use sha1::{
 use thiserror::Error;
 
 mod credentials;
+mod made_up;
 mod push;
 mod shapes;
 
 use credentials::Credentials;
+use made_up::{
+    LinesSum,
+    MadeUp,
+};
 use push::Git;
 use shapes::Shape;
 
@@ -128,6 +134,8 @@ pub struct NamesFile {
     outside: Vec<Outside>,
     #[serde(default)]
     instead: BTreeMap<String, String>,
+    #[serde(default)]
+    made_up: Vec<MadeUp>,
 }
 
 impl NamesFile {
@@ -168,7 +176,8 @@ pub struct Found {
 enum What {
     Word(String),
     WordInPath(String),
-    Credential,
+    /// The sum of its lines, where a mark may let it go.
+    Credential(Option<LinesSum>),
     Address,
 }
 
@@ -177,7 +186,7 @@ impl Found {
     fn word(&self) -> Option<&str> {
         match &self.what {
             What::Word(word) | What::WordInPath(word) => Some(word),
-            What::Credential | What::Address => None,
+            What::Credential(_) | What::Address => None,
         }
     }
 }
@@ -188,7 +197,7 @@ impl fmt::Display for Found {
         match &self.what {
             What::Word(word) => f.write_str(word),
             What::WordInPath(word) => write!(f, "{word}, in its name"),
-            What::Credential => f.write_str("a credential"),
+            What::Credential(_) => f.write_str("a credential"),
             What::Address => f.write_str(
                 "a mail address that is neither GitHub's private one nor the owner's",
             ),
@@ -242,14 +251,41 @@ impl Finds {
     }
 
     /// Adds a credential that stands on `lines`, counted from 0, of what is told as `place`.
-    fn add_credential(&mut self, place: &str, lines: &RangeInclusive<usize>) {
-        self.add(format!("{place}:{}", lines.start() + 1), What::Credential);
+    fn add_credential(
+        &mut self,
+        place: &str,
+        lines: &RangeInclusive<usize>,
+        sum: Option<LinesSum>,
+    ) {
+        self.add(
+            format!("{place}:{}", lines.start() + 1),
+            What::Credential(sum),
+        );
     }
 
     fn extend(&mut self, others: Finds) {
         for Found { place, what } in others.all {
             self.add(place, what);
         }
+    }
+
+    /// Those that stop a run from leaving for the company's own machine, the first few of them, and what lets a made-up
+    /// credential go; none where nothing was found.
+    pub fn stops(&self) -> Option<String> {
+        const SHOWN: usize = 3;
+        let shown = self.all.iter().take(SHOWN).map(|found| match &found.what {
+            What::Credential(Some(sum)) => format!("{found}, lines = \"{sum}\""),
+            _ => found.to_string(),
+        });
+        let mut told: Vec<String> = shown.collect();
+        if self.all.len() > SHOWN {
+            told.push(format!("and {} more", self.all.len() - SHOWN));
+        }
+        let marks = |found: &Found| matches!(found.what, What::Credential(Some(_)));
+        if self.all.iter().any(marks) {
+            told.push(MadeUp::HOW.to_owned());
+        }
+        (!told.is_empty()).then(|| told.join("\n"))
     }
 
     /// Whether nothing was found.
@@ -282,7 +318,8 @@ impl Finds {
 
     /// The credentials among them.
     fn credentials(mut self) -> Finds {
-        self.all.retain(|found| found.what == What::Credential);
+        self.all
+            .retain(|found| matches!(found.what, What::Credential(_)));
         self
     }
 
@@ -337,6 +374,8 @@ struct File<'f> {
     text: Cow<'f, str>,
     /// What strangers read at its path already.
     public: Option<&'f str>,
+    /// Whether a mark lets a credential in it go.
+    marks: bool,
 }
 
 impl File<'_> {
@@ -364,6 +403,8 @@ pub struct Names {
     public: Option<Regex>,
     credentials: Credentials,
     outside: Vec<Outside>,
+    /// The lines on which a made-up credential stands.
+    made_up: HashSet<LinesSum>,
     /// What to write in place of a word, by the word.
     instead: BTreeMap<String, String>,
     /// The company's skills whose names are no single word.
@@ -405,7 +446,11 @@ impl Names {
             let pattern = (!of.is_empty()).then(|| Regex::new(&pattern));
             pattern.transpose().map_err(NamesError::Words)
         };
-        let NamesFile { outside, instead } = NamesFile::of(build)?;
+        let NamesFile {
+            outside,
+            instead,
+            made_up,
+        } = NamesFile::of(build)?;
         let git = Git::new(env);
         let mut signers: Vec<String> =
             BOT_LOGIN.get().map(str::to_owned).into_iter().collect();
@@ -420,6 +465,7 @@ impl Names {
             )?,
             credentials: Credentials::of(build)?,
             outside,
+            made_up: made_up.into_iter().map(|one| one.lines).collect(),
             instead,
             skills: Names::skills(home)?,
             owner,
@@ -546,6 +592,7 @@ impl Names {
             sent: false,
             text: String::from_utf8_lossy(&held),
             public: None,
+            marks: false,
         };
         self.read_file(&file, finds);
         Ok(())
@@ -626,8 +673,13 @@ impl Names {
             }
         }
         for lines in self.credentials(&file.text) {
-            if !file.is_public(lines.clone()) {
-                finds.add_credential(&file.place, &lines);
+            if file.is_public(lines.clone()) {
+                continue;
+            }
+            // From the file's own lines: one of the readings has white space for what it escapes.
+            let sum = file.marks.then(|| LinesSum::of(&file.text, &lines));
+            if !sum.as_ref().is_some_and(|sum| self.made_up.contains(sum)) {
+                finds.add_credential(&file.place, &lines, sum);
             }
         }
     }
@@ -656,7 +708,7 @@ impl Names {
             }
         }
         for lines in self.credentials(text) {
-            finds.add_credential(place, &lines);
+            finds.add_credential(place, &lines, None);
         }
     }
 

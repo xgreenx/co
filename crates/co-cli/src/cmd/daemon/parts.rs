@@ -45,6 +45,7 @@ use co_watch::{
     runwatch::Watched,
     tried::Starts,
     watched::WatchedRows,
+    watches::Watch,
     weekly::{
         Every,
         WeeklyRuns,
@@ -57,7 +58,7 @@ use crate::cmd::{
 };
 
 /// Each file with what the daemon leaves undone without it.
-const OPTIONAL: [(Setting, &str); 7] = [
+const OPTIONAL: [(Setting, &str); 8] = [
     (Setting::Alerts, "the site's alerts"),
     (Setting::Budget, "the weekly budget's pace"),
     (Setting::Checks, "the company's own checks"),
@@ -65,6 +66,7 @@ const OPTIONAL: [(Setting, &str); 7] = [
     (Setting::Docker, "Docker's machine"),
     (Setting::Issues, "the watched issues"),
     (Setting::Runs, "the watched runs and main branches"),
+    (Setting::Watches, "the company's own watches"),
 ];
 
 /// What the log says where `times.toml` does not read.
@@ -83,6 +85,8 @@ pub struct PartsRead {
     pub alerts: Option<AlertSource>,
     /// The checks of `checks.toml`.
     pub checks: Vec<Check>,
+    /// The watches of `watches.toml`.
+    pub watches: Vec<Watch>,
     /// The free disk that `[room]` of `checks.toml` asks for; the defaults where it does not read.
     pub room: Room,
     /// Where `budget.toml` has the accounts' use read.
@@ -150,6 +154,11 @@ impl PartsRead {
                 "checks",
                 "the company's own checks do not run",
                 Check::all(build),
+            ),
+            watches: starts.part(
+                "watches",
+                "the company's own watches do not run, and nobody hears an alarm of theirs",
+                Watch::all(build),
             ),
             room: starts.part(
                 "room",
@@ -337,6 +346,8 @@ pub struct Parts {
     pub alerts: Live<Option<AlertSource>>,
     /// [`PartsRead::checks`].
     pub checks: Live<Vec<Check>>,
+    /// [`PartsRead::watches`].
+    pub watches: Live<Vec<Watch>>,
     /// [`PartsRead::room`].
     pub room: Live<Room>,
     /// [`PartsRead::budget`].
@@ -396,6 +407,7 @@ impl Parts {
             days,
             alerts,
             checks,
+            watches,
             room,
             budget,
             deploys,
@@ -414,6 +426,7 @@ impl Parts {
             days: days.into(),
             alerts: alerts.into(),
             checks: checks.into(),
+            watches: watches.into(),
             room: room.into(),
             budget: budget.into(),
             deploys: deploys.into(),
@@ -455,6 +468,7 @@ impl Parts {
             days,
             alerts,
             checks,
+            watches,
             room,
             budget,
             deploys,
@@ -478,6 +492,7 @@ impl Parts {
                 self.checks.take(checks) | self.room.take(room),
                 Setting::Checks,
             ),
+            (self.watches.take(watches), Setting::Watches),
             (self.budget.take(budget), Setting::Budget),
             (self.deploys.take(deploys), Setting::Deploys),
             (

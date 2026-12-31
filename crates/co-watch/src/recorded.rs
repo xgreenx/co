@@ -244,6 +244,8 @@ impl Came {
 impl Duty for Recordings {
     const NAME: &'static str = "recordings";
     const EVERY: Duration = Duration::from_secs(60);
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = Kept;
     type Error = RecordingsError;
 

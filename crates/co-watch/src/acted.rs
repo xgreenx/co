@@ -37,6 +37,8 @@ pub struct Acted {
 impl Duty for Acted {
     const NAME: &'static str = "acted";
     const EVERY: Duration = IDLE;
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = ();
     type Error = NoticeError;
 
@@ -45,7 +47,7 @@ impl Duty for Acted {
     }
 
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, NoticeError> {
-        self.sends.take_acted(&self.staff)?;
+        self.sends.take_acted(&*self.staff)?;
         Ok(Vec::new())
     }
 }

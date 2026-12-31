@@ -23,6 +23,7 @@ use co_core::{
     Refusal,
     ShapeAsked,
 };
+use co_sys::FileLock;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -58,10 +59,28 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long until an event that did not write is tried again.
 const AGAIN: SignedDuration = SignedDuration::from_secs(5);
 
+/// What came of a question.
+#[derive(Debug)]
+pub enum Came {
+    /// An answer, or why there is none, which is not written yet.
+    Asked(Unwritten),
+    /// The task holds an answer about this commit already: a member asked.
+    Stood,
+}
+
+/// What came of a question and is not written yet.
+#[derive(Debug)]
+pub struct Unwritten {
+    /// What came.
+    pub asked: ShapeAsked,
+    /// Keeps everybody else from a question about the request until it is written; none where nobody was asked.
+    pub turn: Option<FileLock>,
+}
+
 /// Who asks, and who writes down what came of it.
 pub trait AsksDesigns: Send + Sync + 'static {
     /// Asks about the code of `of` as it stands now, and waits for the end. Without an answer it holds why.
-    fn ask(&self, of: &WaitsForDesign) -> ShapeAsked;
+    fn ask(&self, of: &WaitsForDesign) -> Came;
 
     /// What stands for a try that brought no answer, for `why`.
     fn unanswered(&self, of: &WaitsForDesign, why: &str) -> ShapeAsked;
@@ -88,7 +107,7 @@ pub struct Work {
     /// Those whose start is written down, to be asked.
     begun: Vec<WaitsForDesign>,
     /// What came of a question and is not written yet, and how often that failed.
-    unwritten: Vec<(WaitsForDesign, ShapeAsked, u8)>,
+    unwritten: Vec<(WaitsForDesign, Unwritten, u8)>,
     /// Those that are over: the board shows them until the calls are looked at again.
     over: BTreeSet<PullRequestRef>,
     /// When there is something to do again.
@@ -108,11 +127,11 @@ pub struct AsksTold(BTreeMap<String, Begun>);
 
 impl DesignAsks {
     /// Writes what came of `of`; tried again at the next pass where that fails, and given up after [`WRITES`].
-    fn write(&mut self, of: WaitsForDesign, asked: ShapeAsked, failed: u8) {
-        if let Err(error) = self.asks.note(&of, &asked) {
+    fn write(&mut self, of: WaitsForDesign, came: Unwritten, failed: u8) {
+        if let Err(error) = self.asks.note(&of, &came.asked) {
             let failed = failed + 1;
             if failed < WRITES {
-                self.work.unwritten.push((of, asked, failed));
+                self.work.unwritten.push((of, came, failed));
                 return;
             }
             tracing::warn!(%error, pr = %of.pr, "co daemon: the answer about a design did not write: its architect is called without it");
@@ -123,7 +142,7 @@ impl DesignAsks {
     }
 
     /// Asks about each of `begun` side by side, and waits for all.
-    fn ask(&self, begun: Vec<WaitsForDesign>) -> Vec<(WaitsForDesign, ShapeAsked)> {
+    fn ask(&self, begun: Vec<WaitsForDesign>) -> Vec<(WaitsForDesign, Came)> {
         let asks = &self.asks;
         thread::scope(|scope| {
             let asking: Vec<_> = begun
@@ -134,9 +153,14 @@ impl DesignAsks {
             begun
                 .iter()
                 .zip(ended)
-                .map(|(of, asked)| {
-                    let broke = |_| asks.unanswered(of, "the question broke off");
-                    (of.clone(), asked.unwrap_or_else(broke))
+                .map(|(of, came)| {
+                    let broke = |_| {
+                        Came::Asked(Unwritten {
+                            asked: asks.unanswered(of, "the question broke off"),
+                            turn: None,
+                        })
+                    };
+                    (of.clone(), came.unwrap_or_else(broke))
                 })
                 .collect()
         })
@@ -146,6 +170,8 @@ impl DesignAsks {
 impl Duty for DesignAsks {
     const NAME: &'static str = "design-asks";
     const EVERY: Duration = EVERY;
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = AsksTold;
     type Error = Infallible;
 
@@ -164,8 +190,8 @@ impl Duty for DesignAsks {
         told: &mut AsksTold,
         now: Timestamp,
     ) -> Result<Vec<Tell>, Infallible> {
-        for (of, asked, failed) in mem::take(&mut self.work.unwritten) {
-            self.write(of, asked, failed);
+        for (of, came, failed) in mem::take(&mut self.work.unwritten) {
+            self.write(of, came, failed);
         }
         // Somebody may have taken the seat since, or stopped the work.
         let waiting = self.board.waiting();
@@ -177,8 +203,14 @@ impl Duty for DesignAsks {
             }
             waits
         });
-        for (of, asked) in self.ask(begun) {
-            self.write(of, asked, 0);
+        for (of, came) in self.ask(begun) {
+            match came {
+                Came::Asked(came) => self.write(of, came, 0),
+                Came::Stood => {
+                    self.news.all();
+                    self.work.over.insert(of.pr);
+                }
+            }
         }
 
         told.0
@@ -196,7 +228,7 @@ impl Duty for DesignAsks {
             if starts >= STARTS {
                 let why = "the daemon ended in the middle of the question each time";
                 let asked = self.asks.unanswered(&of, why);
-                self.write(of, asked, 0);
+                self.write(of, Unwritten { asked, turn: None }, 0);
             } else if self.work.begun.len() < AT_ONCE {
                 let starts = starts + 1;
                 told.0.insert(of.pr.to_string(), Begun { starts, at: now });

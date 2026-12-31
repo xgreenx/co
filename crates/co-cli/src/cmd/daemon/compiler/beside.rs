@@ -38,7 +38,7 @@ use super::Refused as _;
 /// The endings of the files, after the folder's own name.
 const ASKED: &str = "asked";
 const CAME: &str = "came";
-const INDEX: &str = "index";
+pub(crate) const INDEX: &str = "index";
 const LOG: &str = "log";
 
 /// What a build was asked for.

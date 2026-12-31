@@ -241,8 +241,8 @@ fn scripts_and_pages_of_too_much_text_are_not_read() -> Outcome {
 /// script itself, `a`, `f`, what `f` takes, `g`, and what the browser calls to have a listener called.
 fn told_of(names: &str) -> String {
     format!(
-        r#"{{"symbols":["scip-typescript npm . . `a.js`/","scip-typescript npm . . `a.js`/a.",
-        "scip-typescript npm . . `a.js`/f.","scip-typescript npm . . `a.js`/f.(cb)","scip-typescript npm . . `a.js`/g().",
+        r#"{{"symbols":["scip-typescript npm . . `a.js`/","scip-typescript npm . . `a.js`/a().",
+        "scip-typescript npm . . `a.js`/f().","scip-typescript npm . . `a.js`/f().(cb)","scip-typescript npm . . `a.js`/g().",
         "scip-typescript npm typescript . lib/`lib.dom.d.ts`/Element#addEventListener()."],
         "files":[{{"file":"a.js","names":[[1,0,0,1,2],{names}]}}],"finds":[],"unread":[],"broken":[]}}"#
     )
@@ -505,7 +505,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     assert_eq!(brought()?, nothing, "the base is read again");
     shelf.keep(&index(&head, &find)?, Some(&base))?;
     assert_eq!(brought()?, nothing, "both are");
-    fs::remove_file(folder.join(format!("{base}.9-{MAKER}.gz")))?;
+    fs::remove_file(folder.join(format!("{base}.10-{MAKER}.gz")))?;
     assert_eq!(brought()?, nothing, "the head is");
     Ok(())
 }

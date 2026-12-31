@@ -721,7 +721,7 @@ impl Waits {
 
     /// The rest of `row`, which a member has, until the owner is asked about each point that it would build otherwise than he
     /// said. A free row is taken first, and the take asks him.
-    fn rests(&self, task: &str, row: &Row) -> Option<Wait> {
+    pub fn rests(&self, task: &str, row: &Row) -> Option<Wait> {
         row.taker()?;
         let point = self.unasked.get(task)?.get(row.id())?;
         Some(Wait::State(format!(

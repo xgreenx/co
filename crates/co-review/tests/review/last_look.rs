@@ -586,10 +586,10 @@ fn the_daemon_takes_the_word_that_a_row_fails_as_a_whole() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end the row without a word to its builder, or to the lead that the builder has no row left; leave out what merged,
-/// which nothing else tells the builder; or say it again at the next pass.
+/// Breaks: end the row without a word to its builder, or with one to its lead; leave out what merged, which nothing else
+/// tells the builder; or say it again at the next pass.
 #[test]
-fn the_builder_and_the_lead_hear_once_that_a_merged_row_is_done() -> Outcome {
+fn the_builder_alone_hears_once_that_a_merged_row_is_done() -> Outcome {
     let desk = desk("free (developer)")?;
     let words = desk.ends_gate(&[ONE])?;
 
@@ -605,8 +605,7 @@ fn the_builder_and_the_lead_hear_once_that_a_merged_row_is_done() -> Outcome {
             && builder[0].contains("Clean up"),
         "{words:?}"
     );
-    assert_eq!(to("local_team-lead").len(), 1, "{words:?}");
-    assert_eq!(words.len(), 2, "{words:?}");
+    assert_eq!(words.len(), 1, "no lead hears of it: {words:?}");
 
     let again = desk.ends_gate(&[ONE])?;
     assert_eq!(again, []);

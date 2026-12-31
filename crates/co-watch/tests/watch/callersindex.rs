@@ -28,7 +28,10 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_callers::{
@@ -78,7 +81,10 @@ use co_github::{
     OpenPull,
     Source,
 };
-use co_messages::msg::traffic::Works;
+use co_messages::msg::traffic::{
+    Judgements,
+    Works,
+};
 use co_run::{
     Lane,
     Runs,
@@ -97,6 +103,7 @@ use co_watch::{
         Place,
         ReviewBase,
         Reviewed,
+        ToRead,
         UnderReview,
         Unmade,
     },
@@ -121,7 +128,10 @@ use co_watch::{
         TurnServed,
     },
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
 use crate::{
@@ -212,6 +222,10 @@ struct Given {
     places: Vec<Place>,
     /// What each was read by.
     read_by: Vec<ReadBy>,
+    /// The commit of main that each changes, where GitHub may not know it.
+    bases: Vec<Option<Sha>>,
+    /// Whether the builds of several branches go side by side.
+    beside: bool,
     /// What the settings say of each repository; none where they do not read.
     settings: Option<ReadBy>,
     /// The commit whose build goes on until it is let go, and what it gives.
@@ -311,6 +325,16 @@ impl Noted {
         self.0.lock().expect("it").read_by.clone()
     }
 
+    /// The commit of main that each build was told of as its commit's start.
+    pub(crate) fn bases(&self) -> Vec<Option<Sha>> {
+        self.0.lock().expect("it").bases.clone()
+    }
+
+    /// Has the builds of several branches go side by side.
+    pub(crate) fn goes_beside(&self) {
+        self.set(|given| given.beside = true);
+    }
+
     /// Has the settings say `read_by` of each repository, or not read.
     pub(crate) fn says(&self, read_by: Option<ReadBy>) {
         self.set(|given| given.settings = read_by);
@@ -351,19 +375,24 @@ impl Compiles for Noted {
         self.0.lock().expect("it").busy
     }
 
+    fn goes_beside(&self, _: &Repo) -> bool {
+        self.0.lock().expect("it").beside
+    }
+
     fn index(
         &self,
         repo: &Repo,
         place: Place,
         copy: &Path,
-        (commit, read_by): (&Sha, &ReadBy),
+        ToRead { commit, base, by }: ToRead<'_>,
     ) -> Result<Index, Unmade> {
         // The copy holds the commit.
         copy.to_owned().run(&["cat-file", "-e", commit.as_str()]);
         let mut given = self.0.lock().expect("it");
         given.asked.push((repo.to_string(), commit.to_string()));
         given.places.push(place);
-        given.read_by.push(read_by.clone());
+        given.read_by.push(by.clone());
+        given.bases.push(base.cloned());
         let kept = given.kept.clone();
         given.kept_at.push(kept);
         self.1.notify_all();
@@ -428,6 +457,10 @@ impl Compiles for Noted {
         });
     }
 
+    fn keeps_reviewed(&self) -> SignedDuration {
+        SignedDuration::from_hours(2)
+    }
+
     fn let_pointed_go(&self, repo: &Repo) {
         self.set(|given| given.let_go.push(repo.to_string()));
     }
@@ -448,6 +481,7 @@ impl Compiles for Noted {
 struct Tasks {
     named: Vec<Repo>,
     held: BTreeSet<Repo>,
+    judged: BTreeMap<Repo, BTreeMap<u64, Judgements>>,
 }
 
 impl Works for Tasks {
@@ -457,6 +491,10 @@ impl Works for Tasks {
 
     fn held(&self) -> Result<BTreeSet<Repo>, Refusal> {
         Ok(self.held.clone())
+    }
+
+    fn judged(&self) -> Result<BTreeMap<Repo, BTreeMap<u64, Judgements>>, Refusal> {
+        Ok(self.judged.clone())
     }
 }
 
@@ -979,6 +1017,46 @@ fn a_main_branch_that_the_copy_let_go_is_fetched_again() {
     assert_eq!(told.newest(20, 25), second);
 }
 
+/// Breaks: let go of what the opening of a review brought, as main is fetched alone, and its reader finds the commit no more; or
+/// take open requests that are not known, as after a start of the daemon, for none.
+#[test]
+fn the_head_of_an_open_request_stays_as_main_is_fetched() {
+    let mut told = Told::new();
+    let head = Desk::head(&told.origin, 2);
+    told.desk.settle(&head);
+    told.duty.reviewed = Arc::new(Open(vec![told.desk.request(&head)]));
+    told.newest(0, 0);
+    let copy = told.duty.mirrors.of(&told.desk.repo);
+    assert!(copy.adds(&[&head]).expect("the head"));
+    let second = Desk::merged(&told.origin, 4);
+    assert_eq!(told.newest(10, 10), second);
+    let copy = told.duty.mirrors.of(&told.desk.repo).git_dir().to_owned();
+    let held = || copy.run(&["for-each-ref"]);
+    assert!(held().contains(head.as_str()), "{}", held());
+
+    told.duty.reviewed = Arc::new(Unread(Some(told.desk.repo.clone())));
+    let third = Desk::merged(&told.origin, 5);
+    assert_eq!(told.newest(20, 20), third);
+    assert!(held().contains(head.as_str()), "{}", held());
+}
+
+/// The open requests are not known, as after a start of the daemon. Break: read the commit that the copy kept under the old name
+/// for the newest one, until that name is asked for again.
+#[test]
+fn a_main_branch_that_was_renamed_is_read_by_its_new_name() {
+    let mut told = Told::new();
+    told.duty.reviewed = Arc::new(Unread(Some(told.desk.repo.clone())));
+    told.newest(0, 0);
+    told.origin.run(&["branch", "-m", "trunk", "next"]);
+    let second = Desk::merged(&told.origin, 4);
+    let old = told.duty.pass(&mut KeepsNothing, Desk::at(10));
+    assert!(old.is_err(), "the old name is gone");
+    told.duty
+        .mains
+        .keep(told.desk.repo.clone(), "next".to_owned(), Desk::at(20));
+    assert_eq!(told.newest(20, 20), second);
+}
+
 /// GitHub tells of no push to it. Break: take the events of other repositories for its own.
 #[test]
 fn the_main_branch_of_a_repository_on_this_computer_is_fetched_at_each_look() {
@@ -1010,7 +1088,7 @@ fn a_damaged_index_is_made_anew() {
         .map(|n| {
             let name = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
             format!(
-                r#"{{"name":"f{name:x}","at":{{"file":"src/lib.rs","line":{n}}},"first":{n},"last":{n},"is_type":false,"test":false,"entry":null,"tested":false,"callers":[]}}"#
+                r#"{{"name":"f{name:x}","at":{{"file":"src/lib.rs","line":{n}}},"first":{n},"last":{n},"what":"function","test":false,"entry":null,"tested":false,"callers":[]}}"#
             )
         })
         .collect();
@@ -1085,6 +1163,39 @@ fn a_build_waits_an_hour_for_the_queue() {
         // The request's own head is at no repository, so its traces fail.
         let _ = duty.pass(&mut KeepsNothing, Desk::at(minutes));
         assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+    }
+}
+
+/// Breaks: have a build on another machine wait for this one's runs; or take one of a repository with submodules, which this
+/// machine makes, for such a one.
+#[test]
+fn a_build_elsewhere_waits_for_no_run_here() {
+    let there = ReadBy {
+        target: Some("x86_64-unknown-linux-gnu".to_owned()),
+        ..ReadBy::default()
+    };
+    for (has_submodule, asked) in [(false, 1), (true, 0)] {
+        let desk = Desk::new();
+        let (origin, main) = desk.main_of("o/r");
+        if has_submodule {
+            let info = format!("160000,{main},lib");
+            origin.run(&["update-index", "--add", "--cacheinfo", &info]);
+            origin.run(&["commit", "-q", "-m", "a library"]);
+        }
+        desk.project(&["o/r"]);
+        desk.compiler.set(|given| {
+            given.busy = true;
+            given.settings = Some(there.clone());
+        });
+        desk.settle(&Desk::commit("c"));
+        let mut duty = desk.duty(FakeGitHub::new(), &[Desk::commit("b")]);
+        for minutes in [0, 10] {
+            // The request's own head is at no repository, so its traces fail.
+            let _ = duty.pass(&mut KeepsNothing, Desk::at(minutes));
+        }
+        assert_eq!(desk.compiler.asked().len(), asked, "{has_submodule}");
+        let target = desk.shelf().read_by().target.clone();
+        assert_eq!(target.is_none(), has_submodule);
     }
 }
 
@@ -1606,7 +1717,7 @@ fn a_request_is_traced_by_the_index_of_its_head() {
     let desk = Desk::new();
     let (origin, _) = desk.main_of("o/r");
     desk.project(&["o/r"]);
-    let size = r#"{"name":"size","at":{"file":"src/lib.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
+    let size = r#"{"name":"size","at":{"file":"src/lib.rs","line":1},"first":1,"last":3,"what":"function","test":false,
         "entry":["command","fit"],"tested":true,"callers":[]}"#;
     desk.compiler.set(|given| given.items = size.to_owned());
     let head = Desk::head(&origin, 2);
@@ -1853,6 +1964,48 @@ impl Yard {
             .expect("a pass");
         self.desk.compiler.places().split_off(before)
     }
+}
+
+/// Breaks: let the index of a head go that a review was given at while its request is open or shortly after, a push later too;
+/// keep it for good; or keep one that nobody judged.
+#[test]
+fn the_index_of_a_judged_head_outlives_its_request_for_a_while() {
+    let mut yard = Yard::new();
+    let [judged, pushed, last] = [3, 4, 5].map(|n| {
+        let request = yard.request(7, n);
+        yard.pass(0, slice::from_ref(&request));
+        request
+    });
+    let judgements = Judgements {
+        heads: [judged.head.clone()].into(),
+        last: Desk::at(60).into(),
+    };
+    let of_repo = BTreeMap::from([(7, judgements)]);
+    yard.duty.works = Arc::new(Tasks {
+        judged: [("o/r".parse().expect("a repository"), of_repo)].into(),
+        ..yard.desk.tasks.clone()
+    });
+    // Too old to stay for nothing.
+    let folder = yard.desk.state.path().join("indexes/o/r");
+    for file in fs::read_dir(folder).expect("the folder") {
+        let file = fs::File::options()
+            .write(true)
+            .open(file.expect("a file").path());
+        let long_ago = SystemTime::now() - Duration::from_secs(200 * 3600);
+        file.and_then(|file| file.set_modified(long_ago))
+            .expect("set back");
+    }
+    // A repository without an open request is out of work, and nobody looks at its indexes.
+    let other = yard.request(8, 6);
+    let mut stay = |minutes, open: &[&UnderReview]| {
+        let open: Vec<_> = open.iter().map(|one| (*one).clone()).collect();
+        yard.pass(minutes, &open);
+        [&judged, &pushed, &last]
+            .map(|one| yard.desk.shelf().holds(&one.head).expect("a look"))
+    };
+    assert_eq!(stay(1000, &[&last, &other]), [true, false, true], "open");
+    assert_eq!(stay(179, &[&other]), [true, false, false], "it closed");
+    assert_eq!(stay(180, &[&other]), [false; 3], "two hours later");
 }
 
 /// Break: ask for the name of a main branch only as a pass begins, and a head of ours waits for the end of all that commands

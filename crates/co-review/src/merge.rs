@@ -571,6 +571,12 @@ impl Stop {
         self.by.clone().unwrap_or_else(|| self.kind.mover())
     }
 
+    /// Whether it lacks an approve that a reviewer gives. An answer that nobody judged yet is a stop of the same kind, and
+    /// nobody is named for it.
+    pub(crate) fn is_an_approve(&self) -> bool {
+        self.kind == StopKind::Review && matches!(self.by, Some(Mover::Reviewers(_)))
+    }
+
     /// Its author has not marked `pr` ready.
     fn draft(pr: &PullRequestRef) -> Stop {
         let why = format!("{pr} is a draft: its author marks it ready.");
@@ -1299,7 +1305,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
-    /// reviews. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
+    /// reviews; refused where GitHub did not tell its files, by which it needs them. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
     /// stacked, held by a member or joins a request that is, or goes into a branch that is not the repo's default;
     /// GitHub blocks it; a person's changes request or the manager's changes at its head stand; a review group its
     /// change needs has not approved it, but for a pinned line that asks none, on facts GitHub tells now; no merge line
@@ -1316,6 +1322,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Standing { ci, merge, .. } = &state.standing;
         if let Some(why) = state.left(pr, sha) {
             return Ok(vec![Stop::new(StopKind::ForGood, why)]);
+        }
+        if let Some(why) = state.unlisted.get() {
+            let why = format!(
+                "which reviews {pr} needs is not known, its files were not read: {why}"
+            );
+            return Err(Refusal::new(why).into());
         }
         let mut stops = Vec::new();
         if ci.draft {
@@ -1696,11 +1708,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         }
+        Ok(self.member_in(task, &staff, &self.merge_owners())?)
+    }
+
+    /// The roles that merge, by the settings.
+    pub fn merge_owners(&self) -> Vec<&str> {
         let gate = self.config.approvals.gate(GateName::Merge);
-        let owners: Vec<&str> = gate
-            .iter()
+        gate.iter()
             .flat_map(|gate| gate.owners.iter().map(String::as_str))
-            .collect();
-        Ok(self.member_in(task, &staff, &owners)?)
+            .collect()
     }
 }

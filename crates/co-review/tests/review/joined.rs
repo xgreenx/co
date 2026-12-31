@@ -84,6 +84,7 @@ fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Ou
             row: rows.concat(),
             repos: Vec::new(),
             word: None,
+            leaves: None,
             said: TakeSaid::default(),
         };
         desk.write_as("developer", taken)?;

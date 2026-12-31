@@ -9,6 +9,7 @@ use std::{
 use clap::Args;
 use co_core::{
     AnsweredPoint,
+    ChangeName,
     DecisionId,
     NamesChange as _,
     PullRequestRef,
@@ -46,9 +47,17 @@ use co_review::{
         LookWords,
         OneLine,
     },
+    pr_row::OpenRow,
+};
+use co_store::task::{
+    Of,
+    Tasks as _,
 };
 
-use super::Post;
+use super::{
+    Post,
+    Rows,
+};
 use crate::{
     Checked,
     Command,
@@ -62,6 +71,7 @@ use crate::{
         },
     },
 };
+use co_review::own_piece::ActOn;
 
 /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
 /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -215,6 +225,11 @@ impl Command for LinkArgs {
         )
     }
 
+    fn acts_on(&self) -> Option<ActOn> {
+        let work = ActOn::work().rows(&self.id, &self.row);
+        Some(work.change(self.url.clone().into()))
+    }
+
     fn run(
         self,
         ctx: &mut Context<'_>,
@@ -267,22 +282,24 @@ impl Command for LinkArgs {
                 }
                 Ok(())
             };
-        let named = decision.is_some() && co.links(&id, &url)?;
+        let is_linked = co.links(&id, &url)?;
+        let named = decision.is_some() && is_linked;
         // Before the first write: a link whose decision is refused is no link.
         if let Some(decision) = decision {
             co.may_decide(&id, &url, decision)?;
         }
-        if named {
+        let links_more = !row.is_empty() || mends.is_some() || !points.is_empty();
+        if named && words.is_none() && answers.is_none() && !links_more {
             decided(co, &mut post)?;
-            let links_more = !row.is_empty() || mends.is_some() || !points.is_empty();
-            if words.is_none() && answers.is_none() && !links_more {
-                return Ok(ExitCode::SUCCESS);
-            }
+            return Ok(ExitCode::SUCCESS);
         }
+        // Who may not name the decision goes on to the link: it may correct the author, who names it then.
         if let Some(words) = &words
-            && co.links(&id, &url)?
+            && is_linked
+            && (!named || co.may_name_decision(&id, &url)?)
         {
             co.say_look(&id, &url, &row, words)?;
+            decided(co, &mut post)?;
             post.out.print(co.asks_looks(&id, &url)?)?;
             return Ok(ExitCode::SUCCESS);
         }
@@ -292,14 +309,21 @@ impl Command for LinkArgs {
             Some(_) => rows,
             None => co.rows_answered(&id, Some(&url.name()), rows, &points)?,
         };
+        if row.is_empty() {
+            place.in_chat_of((&id, rows.iter().map(OpenRow::id)), Some(url.name()))?;
+        }
         let linking = co.may_link(id.as_str(), &url)?;
         if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {
+            if decision.is_some() {
+                co.names_decision(&co.store.load(id.as_str())?, &url)?;
+            }
             post.out
                 .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
             match &mended {
                 Some(mended) => post.mends(co, &id, &url, mended)?,
                 None => post.rows_of(co, &id, &url, rows)?,
             }
+            decided(co, &mut post)?;
             if answers.is_some() || co.asks_authors()? {
                 let pr = github.pull_request(Some(&url.to_string()), None, &cwd)?;
                 asks.ask(&mut post, co, &pr)?;
@@ -316,6 +340,24 @@ impl Command for LinkArgs {
             None => LinkArgs::here(place, &cwd)?,
         };
         let pr = github.pull_request(Some(&url.to_string()), None, &cwd)?;
+        // A link whose look is refused is no link either.
+        if let Some(words) = &words {
+            let task = co.store.load(id.as_str())?;
+            let opened = task.opened_on(&url.repo, &pr.head_branch);
+            // One from outside shows no change of the company's.
+            let opened = opened.filter(|_| !pr.outside());
+            let shown = opened.map(|opened| ChangeName::from(opened.change));
+            let shown = shown
+                .iter()
+                .flat_map(|change| task.rows_of(change, Of::Any));
+            let named = rows.iter().map(OpenRow::id);
+            let mended = mended.iter().flat_map(|mended| &mended.rows);
+            let more: Vec<String> = named
+                .chain(mended.chain(shown).map(String::as_str))
+                .map(str::to_owned)
+                .collect();
+            co.row_to_see(&id, &url, (&row, &more), words)?;
+        }
         let linked = LinkArgs::gathered(co, &github, &id, (pr, from))?;
         let pushed = linked.pushed.clone();
         let pr = linked.pr.clone();
@@ -340,11 +382,10 @@ impl Command for LinkArgs {
             Some(mended) => post.mends(co, &id, &url, mended)?,
             None => post.rows_of(co, &id, &url, rows)?,
         }
-        if !named {
-            decided(co, &mut post)?;
-        }
+        // By now the caller is who linked it, who may name its decision.
+        decided(co, &mut post)?;
         let author = co.session.id.clone();
-        post.last_row(co, &id, &author, &[]);
+        post.last_row(co, &id, &author);
         if let Linking::Corrects(before) = linking {
             let name = |member: &str| {
                 task.names
@@ -358,12 +399,12 @@ impl Command for LinkArgs {
                  count; it records its review again.\n"
             ))?;
             let text = format!(
-                "{id}: {author} is the author of {url} now, in your place, and a verdict you gave there does \
-                 not count. If you review it, record your review again. If you wrote it, give no verdict: run \
-                 `co pr link {id} {url}` from the checkout of its branch before {author} self-reviews it."
+                "{id}: {author} is the author of {url} now, in place of {was}, and a verdict {was} gave there does \
+                 not count. If {was} wrote it, `co pr link {id} {url}` from the checkout of its branch sets that right, before \
+                 {author} self-reviews it."
             );
             Post::landed(
-                post.tell(&before, text, Kind::Notice),
+                post.tell_piece(co, Rows::none(task), text, Kind::Notice),
                 format!("the notice to {before}"),
             );
         }

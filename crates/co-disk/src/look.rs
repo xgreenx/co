@@ -77,6 +77,8 @@ pub enum KindName {
     Packages,
     /// Docker's images that their registry holds too.
     Images,
+    /// Members' folders of work that is done.
+    Folders,
 }
 
 /// What would go now, and what stays.
@@ -320,7 +322,7 @@ impl Disk<'_> {
         }));
     }
 
-    fn name(&self, path: &Path) -> String {
+    pub(crate) fn name(&self, path: &Path) -> String {
         path.strip_prefix(self.home)
             .unwrap_or(path)
             .display()
@@ -348,10 +350,16 @@ impl Disk<'_> {
             KindName::Images => {
                 return Ok(Examined::Stays("an image is no folder".to_owned()))
             }
+            KindName::Folders => {
+                return Ok(Examined::Stays("it goes once its work is done".to_owned()))
+            }
         };
         // Who works in a clone reads its packages at any moment.
         let using = match kind {
-            KindName::Builds | KindName::Caches | KindName::Images => folder,
+            KindName::Builds
+            | KindName::Caches
+            | KindName::Images
+            | KindName::Folders => folder,
             KindName::Packages => self.clone_around(folder).unwrap_or(folder),
         };
         let Examined::Goes(goods) = goods else {
@@ -380,6 +388,9 @@ impl Disk<'_> {
             .builds
             .iter()
             .any(|path| self.home.join(path) == folder);
+        if named && self.unpressed.is_some() {
+            return Ok(Examined::Stays("it goes at a press alone".to_owned()));
+        }
         if !named {
             let Some(top) = self
                 .clone_around(folder)
@@ -474,7 +485,7 @@ impl Disk<'_> {
     }
 
     /// Why nothing in `folder` may go, whatever it holds.
-    fn fenced(&self, folder: &Path) -> io::Result<Option<String>> {
+    pub(crate) fn fenced(&self, folder: &Path) -> io::Result<Option<String>> {
         let within = folder.strip_prefix(self.home).unwrap_or(Path::new(""));
         let plain = within
             .components()

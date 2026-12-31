@@ -155,6 +155,19 @@ impl Parts {
         }
     }
 
+    /// Those of `seen` that wait for a place on another machine, in the order of their turns.
+    pub fn turns_there<'s>(
+        &self,
+        seen: impl IntoIterator<Item = &'s Seen>,
+    ) -> Vec<&'s Entry> {
+        let there = seen.into_iter().filter(|seen| seen.state.open());
+        let there = there.map(|seen| &seen.entry);
+        let (going, waiting): (Vec<_>, Vec<_>) = there
+            .filter(|entry| entry.what.takes_place_there())
+            .partition(|entry| entry.started.is_some());
+        self.fair(going, waiting)
+    }
+
     /// Those of `waiting` that start now on another machine with so many `places`, in the order of their turns.
     pub(crate) fn next<'e>(
         &self,

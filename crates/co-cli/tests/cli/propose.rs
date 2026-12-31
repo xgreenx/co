@@ -22,13 +22,13 @@ use co_cli::cmd::{
     },
     memory::propose::{
         Answers,
-        Around,
         Checks,
         Desk,
         Field,
         Proposal,
         Reads,
         Sources,
+        Steps,
         ToldLine,
         ToldLines,
         When,
@@ -142,6 +142,14 @@ impl Member {
         self.home.path().join("projects")
     }
 
+    fn transcripts(&self) -> Transcripts {
+        Transcripts {
+            projects: self.projects(),
+            stored: self.home.path().join("conversations"),
+            members: BTreeSet::from([ID.to_owned()]),
+        }
+    }
+
     /// What `co memory propose` answers to `body`, with `--save` when `save`.
     fn propose(&self, body: &str, save: bool) -> Result<String, Refusal> {
         let projects = self.projects();
@@ -162,10 +170,7 @@ impl Member {
             called: RoleNames::default(),
             told: self.told.clone(),
         };
-        let transcripts = Transcripts {
-            projects,
-            members: BTreeSet::from([ID.to_owned()]),
-        };
+        let transcripts = self.transcripts();
         let desk = Desk {
             store: self.folder.store(),
             screen: Screen {
@@ -750,14 +755,46 @@ fn a_word_has_the_forms_its_or_lines_give() -> Outcome {
 #[test]
 fn a_step_is_read_with_its_neighbours() -> Outcome {
     let member = Member::new()?;
-    let around = Around::entry(&member.projects(), ID, "rejected")?.ok_or("no step")?;
-    let read = around.to_string();
+    let steps = Steps::of(&member.transcripts(), [(ID, "rejected"), (ID, "gone")])?;
+    let read = steps.at(ID, "rejected").ok_or("no step")?.to_string();
     let lines: Vec<_> = read.lines().filter(|line| line.starts_with('[')).collect();
     assert_eq!(lines.len(), 6, "{read}");
     assert_eq!(lines[0], "[before] grep -rn workflow docs");
     assert_eq!(lines[2], "[there] git push origin lint");
     assert_eq!(lines[5], "[after] done");
-    assert_eq!(Around::entry(&member.projects(), ID, "gone")?, None);
+    assert_eq!(steps.at(ID, "gone"), None);
+    Ok(())
+}
+
+/// Breaks: look for a step in the session's own transcript alone, which another conversation took the place of, or which is
+/// gone; or give each of several steps, sought at once, what stands around another.
+#[test]
+fn a_step_is_found_in_a_conversation_that_no_chat_holds() -> Outcome {
+    let member = Member::new()?;
+    let transcripts = member.transcripts();
+    let own = member.projects().join(format!("-w/{ID}.jsonl"));
+    let row = transcripts.stored.join("developer/work/T-0001");
+    fs::create_dir_all(&row)?;
+    let bell = SESSION.replace("rejected", "other");
+    fs::write(
+        row.join("Bell.jsonl"),
+        bell.replace("origin lint", "origin bell"),
+    )?;
+    fs::rename(&own, row.join("Menu.jsonl"))?;
+    for text in [None, Some(SESSION.replace("rejected", "newer"))] {
+        if let Some(text) = text {
+            fs::write(&own, text)?;
+        }
+        let sought = ["rejected", "other", "echoed", "gone"].map(|entry| (ID, entry));
+        let steps = Steps::of(&transcripts, sought)?;
+        for (entry, there) in [("rejected", "lint"), ("other", "bell")] {
+            let read = steps.at(ID, entry).ok_or("no step")?.to_string();
+            let there = format!("[there] git push origin {there}");
+            assert!(read.contains(&there), "{read}");
+        }
+        assert!(steps.at(ID, "echoed").is_some());
+        assert_eq!(steps.at(ID, "gone"), None);
+    }
     Ok(())
 }
 
@@ -799,8 +836,8 @@ fn a_step_holds_every_answer_of_its_entry() -> Outcome {
         member.home.path().join(format!("projects/-w/{ID}.jsonl")),
         session,
     )?;
-    let around = Around::entry(&member.projects(), ID, "rejected")?.ok_or("no step")?;
-    let said = around.to_string();
+    let steps = Steps::of(&member.transcripts(), [(ID, "rejected")])?;
+    let said = steps.at(ID, "rejected").ok_or("no step")?.to_string();
     assert!(
         said.contains("remote rejected") && said.contains("the workflow goes apart"),
         "{said}"

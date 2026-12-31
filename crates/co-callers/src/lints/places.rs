@@ -1,5 +1,6 @@
 //! What our lints find in the scripts or the contracts of a commit, and which of it a change brings.
 
+use crate::index::EachText;
 use co_facts::Find;
 use serde::{
     Deserialize,
@@ -60,11 +61,31 @@ impl Place {
     }
 }
 
+impl EachText for Places {
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String)) {
+        for place in &mut self.places {
+            place.of.iter_mut().for_each(&mut *mend);
+            mend(&mut place.says);
+        }
+    }
+}
+
 impl Places {
     /// The `places` that they found in the files that were `read`.
     pub(crate) fn of(mut places: Vec<Place>, read: BTreeSet<String>) -> Places {
         places.sort_unstable();
         Places { read, places }
+    }
+
+    /// Each file that they name.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &str> {
+        let places = self.places.iter().map(|place| place.file.as_str());
+        self.read.iter().map(String::as_str).chain(places)
+    }
+
+    /// The name of the lint of each place.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.places.iter().map(|place| place.lint.as_str())
     }
 
     /// Whether it read any file.

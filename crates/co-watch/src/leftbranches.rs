@@ -53,6 +53,8 @@ impl Duty for LeftBranches {
     const NAME: &'static str = "left-branches";
     /// A process that dies tells nobody, and a branch that stays costs nothing.
     const EVERY: Duration = Duration::from_secs(3600);
+    /// It tells nobody.
+    const WAITS: bool = false;
 
     type Told = ();
     type Error = LeftError;

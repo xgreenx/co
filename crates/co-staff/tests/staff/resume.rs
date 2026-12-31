@@ -97,7 +97,6 @@ impl Fake {
             home: Home::at("/Users/someone"),
             build: Build::compiled(),
             settings: None,
-            servers: WakeServers::of(&Build::compiled()).expect("wake.toml reads"),
             env,
             deadline: WAKE_LIMIT.unsigned_abs(),
         };
@@ -130,7 +129,8 @@ impl Fake {
         let unread = ["M-0001".to_owned()];
         let wake = Woken {
             member,
-            claude: Some("c-peer"),
+            claude: "c-peer",
+            empty: false,
             cwd: self.dir.path(),
             unread: &unread,
         };
@@ -232,6 +232,22 @@ fn a_wake_reads_its_roles_settings_and_falls_back_to_the_defaults() {
     }
 }
 
+/// Breaks: go by the tool servers of the start, and a member's tools are those of an older file; or start a claude without
+/// them where the file does not read.
+#[test]
+fn a_wake_goes_by_the_tool_servers_that_the_build_names_then() {
+    let mut fake = Fake::claude(&recording(r#"{"session_id": "c-next"}"#));
+    let build = tempfile::tempdir().expect("a folder");
+    fake.resume.build = Build::at(build.path());
+    let file = build.path().join("wake.toml");
+    assert!(fake.wake("local_peer").0.is_ok(), "no file, no server");
+    fs::write(&file, "[server.browser]\n").expect("a server without its address");
+    let (answer, pids) = fake.wake("local_peer");
+    let why = answer.expect_err("the file does not read").to_string();
+    assert!(why.contains("wake.toml"), "{why}");
+    assert!(pids.is_empty(), "no claude starts");
+}
+
 #[test]
 fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its_own_environment()
  {
@@ -239,16 +255,14 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
     let (answer, pids) = fake.wake("local_peer");
     assert_eq!(answer, Ok(Some("c-next".to_owned())));
     assert_eq!(pids.len(), 1);
-    let flags = Profile::new("dev-2", RoleSettings::default())
-        .argv(&fake.resume.home, &fake.resume.servers);
+    let servers = WakeServers::of(&fake.resume.build).expect("wake.toml reads");
+    let flags =
+        Profile::new("dev-2", RoleSettings::default()).argv(&fake.resume.home, &servers);
     assert!(
         !flags.is_empty(),
         "a developer's wake refuses its unused tools"
     );
-    assert!(
-        !fake.resume.servers.is_empty(),
-        "the wake is handed a server"
-    );
+    assert!(!servers.is_empty(), "the wake is handed a server");
     let mut expected: Vec<String> = [
         "-p",
         "--resume",
@@ -415,7 +429,8 @@ fn a_late_claude_is_stopped_with_the_commands_it_runs() {
     let unread = ["M-0001".to_owned()];
     let wake = Woken {
         member: "local_peer",
-        claude: Some("c-peer"),
+        claude: "c-peer",
+        empty: false,
         cwd: fake.dir.path(),
         unread: &unread,
     };
@@ -449,7 +464,8 @@ fn a_wake_whose_process_is_not_recorded_is_stopped() {
     let unread = ["M-0001".to_owned()];
     let wake = Woken {
         member: "local_peer",
-        claude: Some("c"),
+        claude: "c",
+        empty: false,
         cwd: Path::new("/"),
         unread: &unread,
     };
@@ -600,4 +616,35 @@ fn the_fake_claude_runs() {
         .output()
         .expect("the script runs");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "ran\n");
+}
+
+/// Breaks: let claude name an empty conversation, and the member's chat in the app opens one that nobody goes on in; or name one
+/// that is in use, which claude refuses.
+#[test]
+fn an_empty_wake_begins_under_the_name_it_is_given_where_none_lies_there() {
+    const NAME: &str = "11111111-1111-4111-8111-111111111111";
+    for lies in [false, true] {
+        let mut fake = Fake::claude(&recording(r#"{"session_id": "c-next"}"#));
+        fake.resume.home = Home::at(fake.path("home"));
+        if lies {
+            let folder = fake.resume.home.claude_projects().join("-work");
+            fs::create_dir_all(&folder).expect("a project");
+            fs::write(folder.join(format!("{NAME}.jsonl")), "").expect("a transcript");
+        }
+        let wake = Woken {
+            member: "local_peer",
+            claude: NAME,
+            empty: true,
+            cwd: fake.dir.path(),
+            unread: &["M-0001".to_owned()],
+        };
+        let woken = fake.resume.launch(&fake.store, &wake, &mut |_| Ok(()));
+        assert_eq!(woken, Ok(Some("c-next".to_owned())));
+        let argvs = fake.argvs();
+        let named = argvs[0]
+            .windows(2)
+            .any(|pair| pair == ["--session-id", NAME]);
+        assert_eq!(named, !lies, "{argvs:?}");
+        assert!(!argvs[0].iter().any(|flag| flag == "--resume"), "{argvs:?}");
+    }
 }

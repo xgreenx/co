@@ -44,6 +44,8 @@ pub struct StoreLinkTold {
 impl Duty for StoreLink {
     const NAME: &'static str = "store-link";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     type Told = StoreLinkTold;
     type Error = StoreError;

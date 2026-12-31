@@ -265,6 +265,12 @@ impl PlainFolder {
         written
     }
 
+    /// Gives its file `name` the name `new` in it, in the place of a file that has it. A link itself is renamed, not what it
+    /// leads to.
+    pub fn rename(&self, name: &OsStr, new: &OsStr) -> io::Result<()> {
+        Ok(renameat(&self.0, name, &self.0, new)?)
+    }
+
     /// Cuts its file `name` to `length` bytes. A link is an error, and a second name of a file as well.
     pub fn cut(&self, name: &OsStr, length: u64) -> io::Result<()> {
         let file = openat(&self.0, name, PlainFolder::WRITTEN, Mode::empty())?;

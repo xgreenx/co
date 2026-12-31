@@ -133,7 +133,9 @@ use co_cli::{
             proofs::Proofs,
             trial::{
                 Passed,
+                Reviews,
                 Tries,
+                station::Indexed,
             },
             turn::Turn,
             unpinned::Takes,
@@ -333,7 +335,7 @@ fi
 "#;
 
 /// The jobs of this company that launchd may have, in the order they restart.
-const EVERY_JOB: [Job; 5] = [Job::Webhook, Job::Ring, Job::Page, Job::Slack, Job::Daemon];
+const EVERY_JOB: [Job; 4] = [Job::Webhook, Job::Page, Job::Slack, Job::Daemon];
 
 /// A stand-in for launchctl: it logs each call; every job but the one ABSENT names is loaded when LOADED is set, the job
 /// STALE names prints a stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so
@@ -411,6 +413,22 @@ struct Heard {
     serving: Option<Serving>,
     /// Why it lets no draft be opened.
     full: Option<Full>,
+    /// What comes to main as it is asked whether a draft may be opened.
+    lands: Option<Lands>,
+}
+
+/// A commit that comes to the main of the company's repository while a call goes on.
+#[derive(Clone)]
+struct Lands {
+    origin: PathBuf,
+    commit: String,
+}
+
+impl Lands {
+    fn now(&self) {
+        self.origin
+            .run(&["update-ref", "refs/heads/main", &self.commit]);
+    }
 }
 
 /// Why no draft is opened, from the first ask that finds no place.
@@ -432,6 +450,9 @@ impl Full {
 
 impl Tell for Heard {
     fn no_draft(&self, _: &Repo) -> Result<Option<String>, Refusal> {
+        if let Some(lands) = &self.lands {
+            lands.now();
+        }
         match self.deaf {
             true => Err(Refusal::new("co daemon not answering")),
             false => Ok(self.full.as_ref().and_then(Full::answers)),
@@ -788,6 +809,7 @@ impl Checkout {
             took: None,
             serving: None,
             full: None,
+            lands: None,
         };
         self.update_by(&env, &heard, min_free, github)
     }
@@ -821,6 +843,7 @@ impl Checkout {
             took: None,
             serving: None,
             full: None,
+            lands: None,
         };
         self.update_by(&self.env, &heard, 0, github)
     }
@@ -924,6 +947,7 @@ impl Checkout {
             took,
             serving: None,
             full: None,
+            lands: None,
         };
         self.update_by(&env, &heard, 0, &FakeGitHub::new())
     }
@@ -942,6 +966,7 @@ impl Checkout {
             took: None,
             serving: None,
             full: None,
+            lands: None,
         };
         self.update_by(&env, &heard, min_free, &FakeGitHub::new())
     }
@@ -955,6 +980,7 @@ impl Checkout {
             took: None,
             serving: Some(serving),
             full: None,
+            lands: None,
         };
         self.update_by(&self.env, &heard, 0, &FakeGitHub::new())
     }
@@ -2463,6 +2489,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 took: None,
                 serving: None,
                 full: None,
+                lands: None,
             };
             let update = Update {
                 checkout: checkout.root.clone(),
@@ -2978,7 +3005,7 @@ fn a_machine_without_the_page_s_service_restarts_the_others_and_the_update_stand
     assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(
         checkout.kicks(),
-        [Job::Webhook, Job::Ring, Job::Slack, Job::Daemon].map(Kickstart::kickstart)
+        [Job::Webhook, Job::Slack, Job::Daemon].map(Kickstart::kickstart)
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
 }
@@ -3005,9 +3032,7 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
 fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     let checkout = Checkout::open();
     checkout.update(&[]);
-    for job in [Job::Webhook, Job::Slack] {
-        checkout.reading(job, &[]);
-    }
+    checkout.reading(Job::Slack, &[]);
     checkout.reading(Job::Page, &["build/page.toml"]);
     checkout.started(EVERY_JOB);
     checkout.limit("one");
@@ -3018,12 +3043,12 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(
         checkout.kicks(),
-        [Job::Ring, Job::Daemon].map(Kickstart::kickstart)
+        [Job::Webhook, Job::Daemon].map(Kickstart::kickstart)
     );
     assert!(
         ran.out.contains(&format!(
             "the settings {}, {} read changed",
-            Job::Ring,
+            Job::Webhook,
             Job::Daemon
         )),
         "{}",
@@ -3169,14 +3194,14 @@ fn a_job_without_notes_that_read_restarts_with_every_update() {
     let checkout = Checkout::open();
     checkout.update(&[]);
     fs::remove_file(checkout.bin.join(Job::Page.notes())).expect("the page's notes");
-    fs::write(checkout.bin.join(Job::Ring.notes()), "half a note")
-        .expect("the ringer's notes");
+    fs::write(checkout.bin.join(Job::Slack.notes()), "half a note")
+        .expect("the notes of Slack's application");
 
     checkout.update(&[("LOADED", "1")]);
 
     assert_eq!(
         checkout.kicks(),
-        [Job::Ring, Job::Page].map(Kickstart::kickstart)
+        [Job::Page, Job::Slack].map(Kickstart::kickstart)
     );
 }
 
@@ -3364,8 +3389,9 @@ struct Sample(TempDir);
 impl Sample {
     fn copied() -> Sample {
         let sample = Sample(tempfile::tempdir().expect("a folder"));
-        for setting in Setting::ALL {
-            let file = setting.file();
+        // Beside the settings, the file that one of them names.
+        let files = Setting::ALL.map(Setting::file);
+        for file in files.into_iter().chain(["exchange-begins.jsonl"]) {
             let folder = sample.0.path().join(file);
             fs::create_dir_all(folder.parent().expect("a folder")).expect("its folder");
             fs::copy(
@@ -3537,6 +3563,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "buttons.toml",
             "consents.toml",
             "disk.toml",
+            "exchange.toml",
             "fresh.toml",
             "harness.toml",
             "lanes.toml",
@@ -3550,8 +3577,10 @@ fn only_the_files_the_services_read_once_restart_them() {
             "recall.toml",
             "research.toml",
             "scopes.toml",
+            "server.toml",
             "shape.toml",
             "shell.toml",
+            "sizes.toml",
             "slack.toml",
             "tests.toml",
             "triggers.toml",
@@ -3567,14 +3596,15 @@ fn only_the_files_the_services_read_once_restart_them() {
 fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
     let checkout = Checkout::open();
 
-    checkout.update(&[("LOADED", "1"), ("STALE", &Job::Ring.to_string())]);
+    checkout.update(&[("LOADED", "1"), ("STALE", &Job::Slack.to_string())]);
 
     let uid = getuid().as_raw();
     let launches = checkout.launches();
-    let job = Job::Ring.to_string();
-    let ring: Vec<&String> = launches.iter().filter(|line| line.contains(&job)).collect();
+    let job = Job::Slack.to_string();
+    let slack: Vec<&String> =
+        launches.iter().filter(|line| line.contains(&job)).collect();
     assert_eq!(
-        ring,
+        slack,
         [
             &format!("print gui/{uid}/{job}"),
             &format!("bootout gui/{uid}/{job}"),
@@ -3583,7 +3613,7 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
     );
     assert_eq!(
         checkout.kicks(),
-        [Job::Webhook, Job::Page, Job::Slack, Job::Daemon].map(Kickstart::kickstart),
+        [Job::Webhook, Job::Page, Job::Daemon].map(Kickstart::kickstart),
         "the other jobs are kickstarted"
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
@@ -3593,9 +3623,9 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
 #[test]
 fn a_job_an_update_left_unloaded_is_loaded_by_the_next() {
     let checkout = Checkout::open();
-    let job = Job::Ring.to_string();
+    let job = Job::Slack.to_string();
     checkout.update(&[("LOADED", "1"), ("STALE", &job), ("BOOTSTRAP_FAILS", "1")]);
-    assert_eq!(checkout.markers(), [".co-restart-ring".to_owned()].into());
+    assert_eq!(checkout.markers(), [".co-restart-slack".to_owned()].into());
     checkout.settle("two");
 
     checkout.update(&[]);
@@ -4067,6 +4097,7 @@ impl Paged {
             took: None,
             serving: None,
             full: None,
+            lands: None,
         };
         checkout.update_by(&env, &heard, 0, github)
     }
@@ -4563,14 +4594,14 @@ fn refuses_off_main() {
 fn every_job_keeps_a_marker_until_it_restarted() {
     let checkout = Checkout::open();
 
-    checkout.update(&[("LOADED", "1"), ("KICK_FAILS", &Job::Ring.to_string())]);
+    checkout.update(&[("LOADED", "1"), ("KICK_FAILS", &Job::Slack.to_string())]);
 
-    assert_eq!(checkout.markers(), [".co-restart-ring".to_owned()].into());
+    assert_eq!(checkout.markers(), [".co-restart-slack".to_owned()].into());
     checkout.update(&[]);
     assert_eq!(
         checkout.markers(),
         BTreeSet::new(),
-        "an unloaded ringer needs no restart"
+        "an unloaded job needs no restart"
     );
 }
 
@@ -4918,6 +4949,10 @@ impl Requests for Origin {
         self.folder
             .run(&["update-ref", "refs/heads/main", head.as_str()]);
         Ok(())
+    }
+
+    fn close(&self, _: &PullRequestRef, _: &str) -> Result<(), Refusal> {
+        unreachable!("the page closes none")
     }
 }
 
@@ -5268,6 +5303,10 @@ struct Versions {
     draft: &'static str,
     /// Whether somebody closed the requests that are open.
     closed: bool,
+    /// The requests that `co` closed, each with what it said there.
+    ended: Mutex<Vec<(PullRequestRef, String)>>,
+    /// Whether GitHub refuses to close one.
+    stuck: bool,
     /// Whether the daemon calls.
     by_itself: bool,
     /// Whether a call says `--again`.
@@ -5288,6 +5327,10 @@ struct Versions {
     works_within: Duration,
     /// The runs of other workflows than the checks.
     beside: Vec<ActionsRun>,
+    /// What comes to main before a trial begins.
+    before_trial: Option<Lands>,
+    /// What comes to main during a trial.
+    in_trial: Option<Lands>,
 }
 
 /// The commits after the first version of which GitHub has no program, and the builds of them on this machine.
@@ -5363,6 +5406,14 @@ impl Requests for Versions {
                 branch.clear();
             }
         }
+        Ok(())
+    }
+
+    fn close(&self, pr: &PullRequestRef, why: &str) -> Result<(), Refusal> {
+        if self.stuck {
+            return Err(Refusal::new(format!("{pr} does not close")));
+        }
+        self.ended.lock().whole().push((pr.clone(), why.to_owned()));
         Ok(())
     }
 }
@@ -5447,6 +5498,8 @@ impl Versions {
             row: None,
             draft: "0.4.0",
             closed: false,
+            ended: Mutex::default(),
+            stuck: false,
             by_itself: false,
             again: false,
             told: true,
@@ -5457,6 +5510,8 @@ impl Versions {
             here: ByMachine::default(),
             works_within: AGAIN,
             beside: Vec::new(),
+            before_trial: None,
+            in_trial: None,
         }
     }
 
@@ -5597,6 +5652,15 @@ impl Versions {
         Proofs::of(&self.checkout.root, &env, &github, &builds).merges(&sha(head))
     }
 
+    /// Whether `head` waits for the checks of its version.
+    fn waits(&self, head: &str) -> bool {
+        let (github, env) = self.world();
+        let builds = self.checkout._folder.path().join("co-update");
+        Proofs::of(&self.checkout.root, &env, &github, &builds)
+            .unchecked(&sha(head))
+            .expect("GitHub's answer")
+    }
+
     /// GitHub as it stands, and the environment that a call runs with.
     fn world(&self) -> (FakeGitHub, Env) {
         let there = if self.gone {
@@ -5647,7 +5711,8 @@ impl Versions {
                     opened(link.clone(), self.origin.run(&["rev-parse", branch]));
                 request.head_branch = branch.clone();
                 request.draft = self.drafts;
-                if self.closed {
+                let ended = self.ended.lock().whole();
+                if self.closed || ended.iter().any(|(pr, _)| *pr == link) {
                     request.state = PrState::Closed;
                     if self.told {
                         github.states.insert(link.to_string(), PrState::Closed);
@@ -5718,6 +5783,7 @@ impl Versions {
                 why,
                 places: AtomicUsize::new(self.places),
             }),
+            lands: self.before_trial.clone(),
         };
         let work = self.checkout._folder.path();
         let way = Way {
@@ -5853,9 +5919,16 @@ impl Tries for Versions {
     /// Notes the program, and passes unless the trial is to fail.
     fn run(&self, program: &Path) -> Result<Passed, Refusal> {
         self.tried.lock().whole().push(program.to_owned());
+        if let Some(lands) = &self.in_trial {
+            lands.now();
+        }
         match self.faulty {
             true => Err(Refusal::new("gate: a take is not refused")),
-            false => Ok(Passed::Read(3)),
+            false => Ok(Passed::Read {
+                records: 3,
+                reviews: Reviews::NoStore,
+                index: Indexed::NotTried("no compiler".to_owned()),
+            }),
         }
     }
 }
@@ -5874,6 +5947,20 @@ impl ByMachine {
             github.attempts.insert((repo.clone(), red.id), red.jobs());
             let at = (repo, commits[*place].to_owned());
             github.head_runs_at.insert(at, vec![red]);
+        }
+        for place in self.checking.iter().filter(|place| !self.passed[**place]) {
+            let going = ActionsRun {
+                id: 9,
+                status: RunStatus::InProgress,
+                conclusion: None,
+                ..checked(commits[*place])
+            };
+            let repo = PROGRAM_REPOSITORY.to_owned();
+            github
+                .attempts
+                .insert((repo.clone(), going.id), going.jobs());
+            let at = (repo, commits[*place].to_owned());
+            github.head_runs_at.insert(at, vec![going]);
         }
         let runs = commits
             .iter()
@@ -6085,29 +6172,80 @@ fn a_build_that_waits_gives_its_turn_to_the_newest_commit_that_passed() {
     }
 }
 
-/// The checks of the newest commit go on as its build begins. Breaks: wait for them before the build; open a request before
-/// they passed; build anything beside a program that waits for them, a commit that lands later included; build it again
-/// once they passed.
+/// The checks of the newest commit go on as its build begins. Breaks: wait for them before the build or the trial; say that
+/// they passed; merge before they did; build anything beside the open request, a commit that lands later included; build it
+/// again once they passed.
 #[test]
-fn a_version_is_built_beside_its_checks_and_tried_after_them() {
+fn a_version_is_built_and_tried_beside_its_checks_and_merges_after_them() {
     let mut versions = Versions::without_releases([true, false, false]);
     versions.here.checking = vec![2];
-    assert_eq!(versions.end(), End::Newest);
+    let end = versions.end();
+    assert!(matches!(end, End::Opened(_)), "{end:?}");
     assert_eq!(versions.here.taken(), versions.commits[2..]);
+    let body = versions.requests.lock().whole()[0].1.clone();
+    assert!(body.contains("merges once that passed"), "{body}");
+    assert!(!body.contains("passed there"), "{body}");
+    let branch = format!("co-{}", versions.state_of(2));
+    let head = versions.origin.run(&["rev-parse", &branch]);
+    let early = versions.merges(&head).expect_err("they go on").to_string();
+    assert!(early.contains("has no run of"), "{early}");
+    assert!(versions.waits(&head));
 
     let program = versions.checkout._folder.path().join("program");
     fs::write(program.join("co"), "five").expect("a file");
     program.commit_all("five");
     versions.here.passed.push(false);
     versions.here.checking.push(3);
-    let said = versions.go("next").expect("an answer");
-    assert!(said.contains("the checks of main-"), "{said}");
+    assert_eq!(versions.once(), End::Waits);
     assert!(!versions.built() && versions.here.taken().is_empty());
-    assert_eq!(versions.requests.lock().whole().len(), 0);
 
     versions.here.passed[2] = true;
-    assert!(matches!(versions.end(), End::Opened(_)));
-    assert_eq!(versions.here.taken(), [""; 0]);
+    assert!(!versions.waits(&head));
+    versions.merges(&head).expect("they passed");
+    assert_eq!(versions.once(), End::Waits);
+    versions.approved = true;
+    versions.merged(1);
+    assert_eq!(versions.once(), End::Live);
+    assert_eq!(versions.requests.lock().whole().len(), 1);
+}
+
+/// The checks fail, or GitHub drops them, while the request is open. Breaks: leave the request open; wait for `--done` after
+/// it is closed, or where GitHub did not close it at once; take the program of that commit again.
+#[test]
+fn a_request_whose_checks_did_not_pass_is_closed_and_the_way_goes_on() {
+    for (fell, said) in [(true, "failed"), (false, "were dropped")] {
+        let mut versions = Versions::without_releases([true, false, false]);
+        versions.here.checking = vec![2];
+        let opened = versions.end();
+        assert!(matches!(opened, End::Opened(_)), "{opened:?}");
+        assert_eq!(versions.here.taken(), versions.commits[2..]);
+
+        match fell {
+            true => versions.here.fell.store(true, Ordering::SeqCst),
+            false => versions.here.checking.clear(),
+        }
+        versions.stuck = true;
+        let missed = versions.once();
+        assert!(
+            matches!(&missed, End::Missed(why) if why.contains("does not close")),
+            "{missed:?}"
+        );
+        versions.stuck = false;
+        let end = versions.end();
+
+        assert!(
+            matches!(&end, End::Opened(opened) if opened.pr == Origin::link(2)),
+            "{end:?}"
+        );
+        assert_eq!(versions.here.taken(), [versions.commits[1].clone()]);
+        let ended = versions.ended.lock().whole().clone();
+        let [(pr, why)] = &ended[..] else {
+            panic!("{ended:?}");
+        };
+        assert_eq!(*pr, Origin::link(1));
+        assert!(why.contains(said), "{why}");
+        assert_eq!(versions.once(), End::Waits);
+    }
 }
 
 /// More commits landed since the last call than GitHub lists. Breaks: take what the list lacks for a commit that passed, or for
@@ -6121,7 +6259,7 @@ fn a_commit_that_the_newest_runs_lack_is_asked_for_alone() {
         if fails {
             versions.here.fails.lock().whole().push(faults());
         }
-        assert_eq!(versions.end(), End::Newest);
+        assert_eq!(versions.end() == End::Newest, fails);
         assert_eq!(versions.here.taken(), versions.commits[2..]);
 
         versions.here.checking.clear();
@@ -6131,6 +6269,7 @@ fn a_commit_that_the_newest_runs_lack_is_asked_for_alone() {
         let taken = versions.here.taken();
         match (fails, passes) {
             (true, true) => assert!(matches!(end, End::Stopped(_)), "{end:?}"),
+            (false, true) => assert_eq!(end, End::Waits),
             _ => assert!(matches!(end, End::Opened(_)), "{end:?}"),
         }
         let other = (!passes).then(|| versions.commits[1].clone());
@@ -6149,11 +6288,35 @@ fn an_empty_knock_is_none() {
     assert_eq!(said.matches("nothing newer than").count(), 1, "{said}");
 }
 
+/// The checks may end during the trial. Breaks: end with a request that was opened before a call knocked; or go on after one
+/// that was opened by hand, for the next call merges it.
+#[test]
+fn a_call_of_the_daemon_that_opened_a_request_looks_again_after_a_knock() {
+    for by_itself in [true, false] {
+        let mut versions = Versions::open("");
+        versions.by_itself = by_itself;
+        let folder = versions.checkout._folder.path().join("co-update/versions");
+        fs::create_dir_all(&folder).expect("a folder");
+        let knock = Timestamp::now() + Duration::from_secs(1);
+        fs::write(folder.join("knock"), knock.to_string()).expect("a file");
+
+        let said = versions.go("next").expect("an answer");
+
+        // The stand-in's answers are from before the call. So a second look, and no first one, asks it for a request that it
+        // does not know.
+        let looks_again = said.contains("GitHub does not tell what became of");
+        assert_eq!(looks_again, by_itself, "{said}");
+    }
+}
+
 /// Break: end with what stood before another call knocked, which no news tells again; look again for the daemon alone.
 #[test]
 fn a_call_that_heard_a_knock_looks_again() {
     let mut versions = Versions::without_releases([true, false, false]);
     versions.here.checking = vec![2];
+    let fault = MakeError::Refused("no program".to_owned());
+    let fails = Unbuilt::Faulty(fault);
+    versions.here.fails.lock().whole().push(fails);
     assert_eq!(versions.end(), End::Newest);
     let folder = versions.checkout._folder.path().join("co-update/versions");
     for by_itself in [true, false] {
@@ -6168,12 +6331,13 @@ fn a_call_that_heard_a_knock_looks_again() {
     }
 }
 
-/// Breaks: try the program of a commit whose checks failed; build none in its place.
+/// Breaks: try the program of a commit whose checks failed before its trial; build none in its place.
 #[test]
 fn a_program_whose_checks_failed_gives_way_to_another_commit() {
     let mut versions = Versions::without_releases([true, false, false]);
     versions.here.checking = vec![2];
-    assert_eq!(versions.end(), End::Newest);
+    assert_eq!(versions.once(), End::Newest);
+    assert!(versions.built());
     assert_eq!(versions.here.taken(), versions.commits[2..]);
 
     versions.here.checking.clear();
@@ -6896,6 +7060,158 @@ fn next_ends_the_open_request_before_a_newer_version_begins() {
         format!("nothing newer than {} is out\n", own(&versions.commits[1]))
     );
     assert_eq!(versions.requests.lock().whole().len(), 1);
+}
+
+impl Versions {
+    /// A company that tried 0.4.0, whose request 1 is not merged yet and whose commit is told beside it; 0.3.0 is the newest
+    /// version that GitHub shows from here on.
+    fn with_newer_tried() -> (Versions, String) {
+        let mut versions = Versions::open(BY_DAEMON);
+        let answers = [&[WRONG][..], &[RELEASED], &[WRONG; 4]].concat();
+        versions.server =
+            Releases::open(answers.into_iter().map(Releases::holds).collect());
+        versions.approved = true;
+        versions.go("0.4.0").expect("a request");
+        let head = versions.origin.run(&["rev-parse", "co-0.4.0"]);
+        (versions, head.trim().to_owned())
+    }
+
+    /// A company whose main came to name 0.4.0 while the request of 0.3.0 stood open, which is request 2.
+    fn with_older_open() -> Versions {
+        let (versions, _) = Versions::with_newer_tried();
+        versions.go("0.3.0").expect("a request");
+        versions.merged(1);
+        versions
+    }
+
+    /// Whether the merge of `head`, a request of the company's own repository, is let through.
+    fn lets_merge(
+        &self,
+        head: &str,
+        reverts: Option<PullRequestRef>,
+    ) -> Result<(), String> {
+        let (_, env) = self.world();
+        let builds = self.checkout._folder.path().join("co-update");
+        let request = MergeRequest {
+            pr: Origin::link(2),
+            reverts,
+            ..Versions::merge_of(head)
+        };
+        let asked = MergeNotes::of((&self.checkout.root, &env, &builds), None)
+            .lets(&request)
+            .map_err(|why| why.to_string())?;
+        assert_eq!(asked, None);
+        Ok(())
+    }
+}
+
+/// The request of a newer version merges after a call read main and before it looks for open requests, or during the trial.
+/// Breaks: try the older version though main moved before; open its request though main moved during its trial.
+#[test]
+fn a_version_gets_no_request_once_main_names_a_newer_one() {
+    for (in_trial, tried) in [(false, 1), (true, 2)] {
+        let (mut versions, commit) = Versions::with_newer_tried();
+        // It merged: GitHub shows its request as open no more.
+        versions.requests.lock().whole()[0].0.clear();
+        if !in_trial {
+            versions.server = Releases::open(vec![Releases::holds(WRONG); 4]);
+        }
+        let lands = Some(Lands {
+            origin: versions.origin.clone(),
+            commit,
+        });
+        match in_trial {
+            true => versions.in_trial = lands,
+            false => versions.before_trial = lands,
+        }
+        versions.by_itself = true;
+
+        let end = versions.once();
+
+        assert_eq!(end, End::Live, "in the trial: {in_trial}");
+        assert_eq!(versions.requests.lock().whole().len(), 1);
+        assert_eq!(versions.tried.lock().whole().len(), tried);
+        assert!(!versions.branches().contains("co-0.3.0"));
+    }
+}
+
+/// Breaks: try the older version anew over the newer one, which has it merge; leave its request open; take the closed request
+/// for somebody's no.
+#[test]
+fn an_open_request_that_lies_behind_main_is_closed() {
+    let mut versions = Versions::with_older_open();
+    let tried = versions.tried.lock().whole().len();
+    versions.by_itself = true;
+
+    let live = versions.once();
+    let newest = versions.once();
+
+    assert_eq!((live, newest), (End::Live, End::Newest));
+    assert_eq!(versions.tried.lock().whole().len(), tried);
+    let ended = versions.ended.lock().whole().clone();
+    let [(pr, why)] = &ended[..] else {
+        panic!("{ended:?}");
+    };
+    assert_eq!(*pr, Origin::link(2));
+    let [older, newer] = [1, 2].map(|at| own(&versions.commits[at]));
+    assert_eq!(
+        *why,
+        format!(
+            "Main names {newer} by now, which is newer than {older} and holds all of it."
+        )
+    );
+}
+
+/// Breaks: bring an older version by its number; let a merge by hand or the daemon's own take main back; refuse the request of
+/// `co version back`, one that takes a named merge back, or a branch that began before main's last move.
+#[test]
+fn only_a_way_back_takes_main_to_an_older_version() {
+    let versions = Versions::with_older_open();
+    let began_before = versions.origin.run(&["rev-parse", "main~1"]);
+    let refused = versions.go("0.3.0").expect_err("it is older").to_string();
+    // Its pin over what main names now, as another trial would leave it.
+    versions.origin.run(&["checkout", "-q", "main"]);
+    versions
+        .origin
+        .run(&["checkout", "-q", "co-0.3.0", "--", "build/co/Cargo.toml"]);
+    versions.origin.run(&["checkout", "-q", "--detach"]);
+    let head = versions.origin.commit_all("older");
+    let tried = versions
+        .checkout
+        ._folder
+        .path()
+        .join("co-update/versions")
+        .join(&versions.commits[1])
+        .join("tried.json");
+    fs::write(&tried, format!("{{\"head\":\"{head}\",\"back\":false}}"))
+        .expect("its trial");
+
+    let by_hand = versions.lets_merge(&head, None).expect_err("it is older");
+    let by_itself = versions.merges(&head).expect_err("it is older").to_string();
+    versions
+        .lets_merge(&head, Some(Origin::link(1)))
+        .expect("the owner's yes");
+    versions
+        .lets_merge(began_before.trim(), None)
+        .expect("it moves no pin");
+    versions.go("0.4.0").expect("live");
+    versions.go("back").expect("a request");
+    let back = versions
+        .branches()
+        .lines()
+        .find(|branch| branch.starts_with("co-back-"))
+        .map(|branch| versions.origin.run(&["rev-parse", branch]))
+        .expect("its branch");
+    versions.lets_merge(back.trim(), None).expect("a way back");
+
+    let [older, newer] = [1, 2].map(|at| own(&versions.commits[at]));
+    let behind = format!("{older} lies behind {newer}, which main names");
+    for why in [refused, by_hand, by_itself] {
+        assert!(
+            why.contains(&behind) && why.contains("`co version back`"),
+            "{why}"
+        );
+    }
 }
 
 /// Break: take a version that serves for one that passed its look.

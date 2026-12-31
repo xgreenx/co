@@ -488,7 +488,8 @@ impl<G: GitHub> Trunk<G> {
         Ok(())
     }
 
-    /// Tells everybody told that one of `runs` was red that `check` passes again with `run`, the last of them, each once.
+    /// Tells everybody told that one of `runs` was red that `check` passes again with `run`, the last of them, each once. Who left
+    /// the staff since is passed over, so that the others and the newer red runs are told.
     fn passes_again(
         &self,
         log: &mut Logged,
@@ -500,7 +501,10 @@ impl<G: GitHub> Trunk<G> {
             let opening = check.passes_again(&red.url);
             let heard = log.told_opening(&opening)?;
             for member in log.told_opening(&check.red(&red.url))?.difference(&heard) {
-                log.once(member, &format!("{opening}: {}", run.url), Wake::Ride)?;
+                let text = format!("{opening}: {}", run.url);
+                if log.reaches(member, &text)? {
+                    log.once(member, &text, Wake::Ride)?;
+                }
             }
         }
         Ok(())

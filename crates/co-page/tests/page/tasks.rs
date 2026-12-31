@@ -19,6 +19,7 @@ use co_core::{
     daemon::Serves as _,
 };
 use co_fixtures::{
+    movers::none_carried,
     orders::Orders as _,
     store::{
         GitStore,
@@ -109,6 +110,7 @@ impl Page {
             written: Arc::default(),
             ledger: self.ledger(),
             movers: self.movers.clone(),
+            carried: none_carried(),
         }
     }
 }

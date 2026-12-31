@@ -4,6 +4,7 @@
 use std::{
     fs,
     io::ErrorKind,
+    os::unix::fs::PermissionsExt as _,
     time::{
         Duration,
         SystemTime,
@@ -12,12 +13,20 @@ use std::{
 
 use co_cli::cmd::{
     daemon::untaken::LeftFree,
-    update::duties::{
-        CopyInto as _,
-        Fault,
-        OldRehearsals,
-        Said,
-        Worked,
+    update::{
+        duties::{
+            CopyInto as _,
+            Fault,
+            OldRehearsals,
+            Said,
+            Seats,
+            Worked,
+        },
+        trial::{
+            Passed,
+            Reviews,
+            station::Indexed,
+        },
     },
 };
 use co_core::{
@@ -71,6 +80,7 @@ fn sent(sender: &str, text: String) -> Record {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     })
 }
@@ -216,12 +226,14 @@ fn a_daemon_at_rest_takes_at_most_a_twentieth_of_a_core() {
     assert_eq!(took(6).restless(rest), Some(Fault::Restless(6)));
 }
 
-/// Break: keep it for a day, or for ever.
+/// Break: keep it for a day, or for ever; or stop at a closed folder in it.
 #[test]
 fn the_folder_of_a_failed_rehearsal_goes_after_a_week() {
     let home = TempDir::new().expect("a home");
     let folder = home.path().join(".cache/duties/1");
-    fs::create_dir_all(folder.join("h")).expect("a folder");
+    let held = folder.join("h");
+    fs::create_dir_all(held.join("in")).expect("a folder");
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o500)).expect("it closes");
     let mut old = OldRehearsals::of(&Home::at(home.path()));
     let day = Duration::from_secs(24 * 60 * 60);
     let mut stands_after = |days: u32| {
@@ -231,4 +243,69 @@ fn the_folder_of_a_failed_rehearsal_goes_after_a_week() {
     };
 
     assert_eq!([6, 8].map(&mut stands_after), [true, false]);
+}
+
+/// Breaks: say that all is well where a request waits for nobody, or where nothing told how the requests stand.
+#[test]
+fn a_request_that_nobody_was_called_for_is_named_with_the_version() {
+    let link = "https://github.com/ada/company/pull/9";
+    let seats = |unread: usize, unseated: &[&str]| {
+        let unseated = unseated.iter().map(|link| link.parse().expect("a link"));
+        let unseated = unseated.collect();
+        Seats {
+            looked: 3,
+            unread,
+            unseated,
+        }
+        .to_string()
+    };
+    assert!(
+        seats(2, &[link]).contains(&format!("nobody was called for a review of {link}"))
+    );
+    let seated = "there is a seat, or why there is none";
+    let unknown = |unread: usize| format!("nothing of {unread}, so whether a review of");
+    let whole = seats(0, &[]);
+    assert!(whole.starts_with("went through 3 open requests"), "{whole}");
+    assert!(
+        whole.contains(seated) && !whole.contains("GitHub"),
+        "{whole}"
+    );
+    let some = seats(2, &[]);
+    assert!(
+        some.contains(&unknown(2)) && some.contains(&format!("1 of them lack {seated}")),
+        "{some}"
+    );
+    let none = seats(3, &[]);
+    assert!(
+        none.contains(&unknown(3)) && !none.contains(seated),
+        "{none}"
+    );
+}
+
+/// Break: say nothing where nobody looked, and the line of a trial reads as if all were well.
+#[test]
+fn a_trial_says_whether_it_went_through_the_open_requests_and_made_an_index() {
+    let tells = |reviews, index| {
+        Passed::Read {
+            records: 64,
+            reviews,
+            index,
+        }
+        .to_string()
+    };
+    let says = |reviews| tells(reviews, Indexed::Made(7));
+    assert!(says(Reviews::NoStore).contains("looked at no review"));
+    assert!(says(Reviews::Unreached).contains("is not known"));
+    let seats = Seats {
+        looked: 2,
+        unread: 0,
+        unseated: Vec::new(),
+    };
+    assert!(says(Reviews::Found(seats)).contains("went through 2 open requests"));
+    let index = |index| tells(Reviews::NoStore, index);
+    assert!(
+        index(Indexed::Made(7)).ends_with("; it made an index of callers of 7 bytes")
+    );
+    let down = Indexed::NotTried("a host is down".to_owned());
+    assert!(index(down).ends_with("no index of callers was tried: a host is down"));
 }

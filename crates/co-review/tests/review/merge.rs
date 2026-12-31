@@ -1194,7 +1194,7 @@ fn a_missing_review_names_the_owners_yes_where_one_member_works() -> Outcome {
 /// Break: push no stop of the kind `Review`, and whoever asks for the stops hears of no missing auditor.
 #[test]
 fn a_review_the_change_needs_is_a_stop_until_it_approves() -> Outcome {
-    let desk = Desk::open()?;
+    let desk = Desk::open()?.audited("docs/**")?;
     let needs = ["developer", "team-lead", "security-auditor"];
     let none = format!("{URL} has no approval of its newest version.");
     assert_eq!(desk.stops(None, &["docs/flow.md"])?, [none]);
@@ -1207,6 +1207,49 @@ fn a_review_the_change_needs_is_a_stop_until_it_approves() -> Outcome {
     }
     desk.write_as("security-auditor", approve(URL, "security-auditor", &needs))?;
     assert_eq!(desk.stops(None, &["docs/flow.md"])?, [""; 0]);
+    Ok(())
+}
+
+/// Break: go by what the verdicts wrote down where GitHub does not tell the files, and a review that the settings ask for
+/// since is passed over.
+#[test]
+fn a_merge_whose_files_were_not_read_is_refused() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let mut github = github();
+    let files = mem::take(&mut github.files);
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        unnamed: None,
+        read: Some(LATER.parse()?),
+        decision: None,
+        reverts: None,
+    };
+    let mut co = desk.co("manager");
+    let state = co.state(&github, &request.pr)?;
+    // It answers again before the merge looks.
+    github.files = files;
+    let refused = co
+        .stops(&github, &request, &state)
+        .err()
+        .ok_or("no refusal")?;
+    let why = refused.to_string();
+    assert!(why.contains("its files were not read"), "{why}");
+    Ok(())
+}
+
+/// The caller of the reviewers goes by the settings of now too. Breaks: go by what the verdicts wrote down, and a request
+/// merges without a review that the settings ask for since, or waits for one that nobody is called to any more.
+#[test]
+fn a_merge_waits_for_the_reviews_that_the_settings_ask_for_now() -> Outcome {
+    let stops = |desk: &Desk| desk.stops(None, &["docs/flow.md"]);
+    let desk = Desk::open()?.approved(URL)?;
+    let more = ["developer", "team-lead", "architect"];
+    desk.write_as("peer", approve(URL, "developer", &more))?;
+    assert_eq!(stops(&desk)?, [""; 0], "nobody is called to it any more");
+
+    let desk = Desk::open()?.approved(URL)?.also_reviewed_by("architect");
+    assert_eq!(stops(&desk)?, lacks("architect"));
     Ok(())
 }
 
@@ -1307,7 +1350,7 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
         desk = desk.with_workflows_of(roles);
         assert_eq!(
             desk.stops(None, &workflow)?,
-            lacks("team-lead, security-auditor"),
+            lacks("security-auditor, team-lead"),
             "{roles:?}"
         );
     }
@@ -1321,6 +1364,32 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
     };
     desk.write_as("team-lead", tagged)?;
     assert_eq!(desk.stops(None, &docs)?, lacks("team-lead"));
+    Ok(())
+}
+
+/// Breaks: take the approve that a member gave as a peer for its author's word once the request is theirs; or name them
+/// among those who approve.
+#[test]
+fn an_approve_from_before_the_request_was_theirs_stands_for_no_review() -> Outcome {
+    let task = Desk::open()?.task;
+    let desk = Desk::open()?.on_own_checks(vec![&task])?;
+    let docs = ["docs/flow.md"];
+    let needs = ["developer", "team-lead"];
+    let link = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    desk.write_as("peer", approve(URL, "developer", &needs))?;
+    desk.write_as("peer", link)?;
+    let approvers = || -> Outcome<usize> {
+        let state = desk.co("manager").state(&github(), &pull(URL))?;
+        Ok(state.approved.by.len())
+    };
+    assert_eq!(desk.stops(None, &docs)?, lacks("developer, team-lead"));
+    assert_eq!(approvers()?, 0);
+    desk.write_as("peer", approve(URL, "developer", &needs))?;
+    assert_eq!(desk.stops(None, &docs)?, [""; 0]);
+    assert_eq!(approvers()?, 1);
     Ok(())
 }
 

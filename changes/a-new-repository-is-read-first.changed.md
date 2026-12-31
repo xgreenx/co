@@ -1,1 +1,0 @@
-- **The index of callers reads a repository that is new to it before it builds others again:** its main branch waits neither for the heads that a new version of `co` reads anew nor for the queue of runs. A head without any index still goes first.

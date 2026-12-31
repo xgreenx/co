@@ -6,6 +6,7 @@ use std::fmt::{
     Formatter,
 };
 
+use co_core::Sha;
 use jiff::Timestamp;
 
 /// What a program was built from. The commit is its short name.
@@ -52,6 +53,11 @@ impl<'a> Provenance<'a> {
             Self::Main { commit } => Some(commit),
         }
     }
+}
+
+/// The whole name of the commit this program was built from; none for a development build, or where git knew no commit.
+pub(crate) fn whole_commit() -> Option<Sha> {
+    env!("CO_COMMIT_WHOLE").parse().ok()
 }
 
 /// The time of the commit this program was built from; none for a development build, or where git knew no commit.

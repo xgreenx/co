@@ -188,6 +188,8 @@ pub struct DiskSpaceTold {
 impl<D: Disk> Duty for DiskSpace<D> {
     const NAME: &'static str = NAME;
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     type Told = DiskSpaceTold;
     type Error = io::Error;

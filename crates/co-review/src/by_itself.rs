@@ -58,6 +58,7 @@ use co_store::{
     Lack,
     Mover,
     task::{
+        Judge,
         Listing,
         Tasks as _,
     },
@@ -379,6 +380,11 @@ impl Leaves {
             why,
             fault,
             unoffered: matches!(self, Leaves::ByHand(_)),
+            approve: match self {
+                Leaves::Stop(stop) => stop.is_an_approve(),
+                Leaves::Owner(_, mover) => matches!(mover, Mover::Reviewers(_)),
+                _ => false,
+            },
         }
     }
 
@@ -923,6 +929,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 leaves.push(Leaves::Manager(Refusal::new(judged.whose_merge(pr))));
             }
             Ruling::Owner(why) => {
+                let judge = Judge {
+                    table: &self.config.approvals.merge,
+                    github,
+                };
+                let said = &state.approved.said;
+                let awaited = judge.awaited(pr, said, state.files(github)?);
                 let listing = self.store.as_ref().tasks()?;
                 let task = self.linking(&listing, pr)?;
                 let why = Refusal::new(why.whose_merge(pr));
@@ -936,6 +948,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     // Its author names another decision, or leaves out what this one lacks.
                     Some((_, Word::Denied(_))) => {
                         Leaves::Owner(why, Mover::Author(Does::Answer))
+                    }
+                    Some((_, Word::Void(_))) | None if !awaited.is_empty() => {
+                        Leaves::Owner(why, Mover::Reviewers(awaited))
                     }
                     Some((_, Word::Void(_))) | None => Leaves::Owner(why, Mover::Owner),
                 });

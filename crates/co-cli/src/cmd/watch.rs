@@ -144,7 +144,9 @@ impl Company<'_> {
     /// came of each lint's finds.
     fn costs(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let home = self.records_home()?;
-        let stretches = Stretches::of(&home);
+        let reader = self.reader()?;
+        let id = StoreId::of(reader.root())?;
+        let stretches = Stretches::of(&home, &id);
         let Some(stretch) = stretches.newest()? else {
             return Err(Refusal::new(
                 "co costs: the daemon wrote no eight minutes down yet",
@@ -154,14 +156,13 @@ impl Company<'_> {
         let table = Table { stretch, compared };
         out.print(table)?;
         let since = Timestamp::now() - JOINED;
-        let reader = self.reader()?;
         let tasks = reader.tasks()?;
         let joined = Joined::of(&tasks.tasks, since.into());
         if !joined.0.is_empty() {
             out.print(format_args!("\njoined in the last seven days\n{joined}"))?;
         }
-        let daemon = home.state_dir(&StoreId::of(reader.root())?);
-        let waits = Waited::kept(daemon.join(Waited::FILE)).map_err(Refusal::of)?;
+        let waits =
+            Waited::kept(home.state_dir(&id).join(Waited::FILE)).map_err(Refusal::of)?;
         let waits = waits
             .iter()
             .map(|one| (one.until, Minutes::from(one.time())));

@@ -42,9 +42,9 @@ impl Checkout {
         done.status.success().then(|| told.trim_end().to_owned())
     }
 
-    /// The short name and the time of its commit; none where the sources lie inside another repository, whose commit names
+    /// The short name, the time and the whole name of its commit; none where the sources lie inside another repository, whose commit names
     /// another program.
-    fn commit(&self) -> Option<(String, String)> {
+    fn commit(&self) -> Option<[String; 3]> {
         let top = fs::canonicalize(self.told(&["rev-parse", "--show-toplevel"])?).ok()?;
         (top == fs::canonicalize(&self.0).ok()?).then_some(())?;
         // Each commit and each checkout adds a line there.
@@ -53,10 +53,8 @@ impl Checkout {
             .join(self.told(&["rev-parse", "--git-path", "logs/HEAD"])?);
         println!("cargo::rerun-if-changed={}", log.display());
         let name = self.told(&["rev-parse", "--short=8", "HEAD"])?;
-        Some((
-            name,
-            self.told(&["show", "--no-patch", "--format=%cI", "HEAD"])?,
-        ))
+        let time = self.told(&["show", "--no-patch", "--format=%cI", "HEAD"])?;
+        Some([name, time, self.told(&["rev-parse", "HEAD"])?])
     }
 }
 
@@ -143,8 +141,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("development", None)
     };
     println!("cargo::rustc-env=CO_BUILT_AS={built_as}");
-    let (name, time) = commit.unwrap_or_default();
+    let [name, time, whole] = commit.unwrap_or_default();
     println!("cargo::rustc-env=CO_COMMIT={name}");
     println!("cargo::rustc-env=CO_COMMIT_TIME={time}");
+    println!("cargo::rustc-env=CO_COMMIT_WHOLE={whole}");
     Sample(root.join(SAMPLE)).carry()
 }

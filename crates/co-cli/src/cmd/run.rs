@@ -5,13 +5,17 @@ use std::{
         Cell,
         OnceCell,
     },
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     io::{
         self,
         Write as _,
     },
+    iter,
     os::{
         fd::AsFd as _,
         unix::net::UnixStream,
@@ -36,6 +40,7 @@ use clap::{
     Subcommand,
 };
 use co_callers::{
+    Compiler,
     NoList,
     TESTED_CLIPPY,
 };
@@ -128,8 +133,10 @@ use co_run::{
     Turn,
     What,
 };
+use co_server::ServerTable;
 use co_shown::PageFile;
 use co_store::{
+    action::Endings,
     called::called,
     roster::{
         CLAUDE,
@@ -185,6 +192,7 @@ use crate::{
             version::Way,
         },
     },
+    provenance,
 };
 
 mod affected;
@@ -197,6 +205,7 @@ mod named;
 pub mod names;
 pub mod order;
 pub(crate) mod push;
+pub mod show;
 pub mod start;
 pub(crate) mod stopped;
 pub mod whose;
@@ -209,6 +218,7 @@ use macos::{
 };
 use names::NameSearch;
 use order::OrderArgs;
+use show::ShowArgs;
 use stopped::Stopped;
 use whose::Whose;
 
@@ -239,6 +249,9 @@ pub enum RunCommand {
     Hand(HandArgs),
     /// The queue: what runs, what waits, and how the last ones ended.
     List(ListArgs),
+    /// How a run ended, with each place that failed: what the message to its owner says. Of one that is not over, its line
+    /// of the list.
+    Show(ShowArgs),
     /// Take a run out: your own, or anybody's as the manager or a team lead.
     Out(OutArgs),
     /// Put the rewrites that the compiler of your failed run calls safe into the files of its clone as they stand now. It
@@ -262,7 +275,15 @@ pub enum RunCommand {
     Turn(TurnArgs),
     /// Makes the call to the other machine for the process at the other end of standard input, a socket.
     #[command(hide = true)]
-    Call,
+    Call(CallArgs),
+}
+
+/// `co run call`.
+#[derive(Clone, Debug, Args)]
+pub struct CallArgs {
+    /// The commit whose program there takes the job.
+    #[arg(long, value_name = "COMMIT")]
+    program: Sha,
 }
 
 /// `co run add`.
@@ -587,6 +608,59 @@ impl<'c, 'e> Queue<'c, 'e> {
         }
     }
 
+    /// The key of the action that a command of `owner`, which may name a `row`, is started from; none where nobody can tell, and
+    /// with a warning where a plan does not read, as it says only where the run's end is told.
+    pub(crate) fn started_from(
+        (store, roster): (&ReadStore, &Roster),
+        owner: &str,
+        row: Option<(&TaskId, &str)>,
+    ) -> Option<String> {
+        match Endings::of(store).started_from(roster, owner, row) {
+            Ok(action) => action.map(|action| action.to_string()),
+            Err(error) => {
+                tracing::warn!(%error, "co run: a plan did not read, so the run names no piece of work");
+                None
+            }
+        }
+    }
+
+    /// Of `owners`, those whom no message tells the end of a run; none where the store does not tell, with a warning.
+    fn unreached<'o>(
+        &self,
+        owners: impl Iterator<Item = &'o str>,
+    ) -> Option<BTreeSet<&'o str>> {
+        let owners: BTreeSet<_> = owners.collect();
+        if owners.is_empty() {
+            return Some(owners);
+        }
+        self.off(owners)
+            .inspect_err(|error| tracing::warn!(%error, "co run: whom a message tells the end of a run was not read"))
+            .ok()
+    }
+
+    /// The same. The tasks are read only where the staff does not tell.
+    fn off<'o>(&self, owners: BTreeSet<&'o str>) -> Result<BTreeSet<&'o str>, Refusal> {
+        let store = self.company.reader()?;
+        let roster = store.roster()?;
+        let mut off: BTreeSet<_> = owners
+            .into_iter()
+            .filter(|owner| roster.member(owner).is_none())
+            .collect();
+        if !off.is_empty() {
+            let directory = Directory::load(store)?;
+            off.retain(|owner| directory.hears(owner).is_none());
+        }
+        Ok(off)
+    }
+
+    /// What tells the end of run `id` where no message does.
+    fn end_unsent(id: u64) -> String {
+        format!(
+            "No message tells the end of run {id}, whose owner is not on the staff: `co run show {id}` prints it once the \
+             run is over.\n"
+        )
+    }
+
     /// Adds a run and starts its process, which waits for the turn.
     pub(crate) fn start(&self, what: What) -> Result<u64, Refusal> {
         Queue::begun(self.runs.add(what, SystemClock.now().into())?)
@@ -765,14 +839,9 @@ impl<'c, 'e> Queue<'c, 'e> {
             github: GITHUB,
             search: self,
             runner: &System::default(),
-            searched: &self.searched(),
+            searched: &self.runs.searched(),
         };
         away.goes(what, SystemClock.now().into())
-    }
-
-    /// The folder that keeps which commits may go to another machine without another search.
-    fn searched(&self) -> PathBuf {
-        self.runs.folder().join("searched")
     }
 
     /// By which the tests of a run are counted.
@@ -857,10 +926,15 @@ impl<'c, 'e> Queue<'c, 'e> {
             .and_then(|repo| lanes.sends(repo))
         {
             let machine = match folder {
-                Some(folder) => match self.company.calls()? {
-                    Some(door) => Ok(Machine::through(door)),
-                    None => Machine::of(&self.company.home()?.path().join(folder)),
-                },
+                Some(folder) => {
+                    match (self.company.calls()?, provenance::whole_commit()) {
+                        (Some(door), Some(co)) => Ok(Machine::through(door, co)),
+                        (_, co) => {
+                            let folder = self.company.home()?.path().join(folder);
+                            Machine::of(&folder, co.as_ref())
+                        }
+                    }
+                }
                 None => Err(Stays::Here(
                     "`machine` of `[leaves]` names no other machine".to_owned(),
                 )),
@@ -872,7 +946,10 @@ impl<'c, 'e> Queue<'c, 'e> {
                 search: self,
                 runner: Arc::new(System::default()),
                 machine,
-                searched: self.searched(),
+                rows: ServerTable::of(self.company.build())
+                    .map_err(Refusal::of)?
+                    .and_then(ServerTable::rows),
+                searched: self.runs.searched(),
                 tests: self,
             })));
         }
@@ -880,12 +957,7 @@ impl<'c, 'e> Queue<'c, 'e> {
             return Ok(Starts::Said(Box::new(AsksDaemon(self))));
         }
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
-            // Tests of co itself read code with its clippy. A program that was built without one carries none.
-            let clippy = Some(Carried::OURS.packed).filter(|packed| {
-                !packed.is_empty()
-                    && repo.is_some_and(|repo| repo.to_string() == *PROGRAM_REPOSITORY)
-            });
-            return Ok(Starts::Copy(Box::new(match clippy {
+            return Ok(Starts::Copy(Box::new(match Queue::clippy(repo) {
                 Some(packed) => copies.carrying(TESTED_CLIPPY, packed),
                 None => copies,
             })));
@@ -893,6 +965,13 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(self
             .script(repo, lane, lanes)?
             .map_or(Starts::Folder, Starts::Script))
+    }
+
+    /// The clippy, packed by gzip, with which the tests of `repo` read code: co's own alone have one, and none where this
+    /// program was built without it.
+    fn clippy(repo: Option<&Repo>) -> Option<&'static [u8]> {
+        let ours = repo.is_some_and(|repo| repo.to_string() == *PROGRAM_REPOSITORY);
+        Some(Carried::OURS.packed).filter(|packed| ours && !packed.is_empty())
     }
 
     /// Where `what` starts in `lane`: a run of a commit takes no program that its caller names.
@@ -940,12 +1019,13 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Makes the call to the other machine for the process at the other end of standard input, and ends with the code of
     /// what it came to.
-    fn call(&self) -> Result<ExitCode, Refusal> {
+    fn call(&self, args: &CallArgs) -> Result<ExitCode, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
         let folder = lanes.machine().ok_or_else(|| {
             Refusal::new("`machine` of `[leaves]` names no other machine")
         })?;
-        let machine = Machine::of(&self.company.home()?.path().join(folder))
+        let folder = self.company.home()?.path().join(folder);
+        let machine = Machine::of(&folder, Some(&args.program))
             .map_err(|why| Refusal::new(format!("co run call: {why}")))?;
         let caller = io::stdin()
             .as_fd()
@@ -957,15 +1037,27 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(ExitCode::from(relayed.code()))
     }
 
-    /// What the toolchain of `what` lacks on this machine where the lock keeps rustup from fetching it; none where all is
-    /// there, or where rustup may fetch it. What does not read is said in a warning, and rustup judges at the run.
-    fn lacks(&self, what: &What) -> Option<Lacking> {
-        self.lacking(what)
+    /// Why `what` can't run on this machine: its toolchain lacks something and the lock keeps rustup from fetching it, or its
+    /// tests get a clippy of another Rust. What does not read is said in a warning, and rustup judges at the run.
+    fn lacks(&self, what: &What) -> Option<String> {
+        let lacking = self
+            .lacking(what)
             .inspect_err(|error| tracing::warn!(%error, "co run: whether the toolchain is there is not known"))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        lacking.map(|lacking| lacking.to_string()).or_else(|| {
+            Queue::clippy(what.repo.as_ref())?;
+            // The variable has rustup pass the repository's file over.
+            if self.company.var(TOOLCHAIN).is_some() {
+                return None;
+            }
+            what.other_rust(Compiler::SERVES.version())
+                .inspect_err(|error| tracing::warn!(%error, "co run: which Rust the commit names is not known"))
+                .unwrap_or_default()
+                .map(|other| other.to_string())
+        })
     }
 
-    /// The same, or why that is not known.
+    /// What the toolchain of `what` lacks where rustup may not fetch it, or why that is not known.
     fn lacking(&self, what: &What) -> Result<Option<Lacking>, Refusal> {
         // The variable has rustup pass the repository's file over.
         let is_cargo = what
@@ -1184,6 +1276,16 @@ enum Added {
     Nothing(String),
 }
 
+impl Added {
+    /// Tells `company` where no run was made of it: no message tells a result later, so its caller reads what it prints.
+    fn told_to(&self, company: &Company<'_>) {
+        match self {
+            Added::Queued(_) => {}
+            Added::Answered(_) | Added::Nothing(_) => company.leaves_more(),
+        }
+    }
+}
+
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1326,11 +1428,21 @@ impl AddArgs {
                     before,
                     waits,
                 } = ready;
+                let is_reached = queue
+                    .unreached(iter::once(what.owner.as_str()))
+                    .map(|off| off.is_empty());
                 let id = queue.start(*what)?;
-                let log = queue.runs.log(id);
-                let said =
-                    format!("{before}run {id} {waits}; its output: {}\n", log.display());
-                Added::Queued(said)
+                let end = match is_reached {
+                    None => format!(
+                        "`co run show {id}` prints its end, once the run is over.\n"
+                    ),
+                    Some(true) => format!(
+                        "Its end comes to you as a message with each place that failed: go on with other work, or end your \
+                         turn. `co run show {id}` prints it too, once the run is over.\n"
+                    ),
+                    Some(false) => Queue::end_unsent(id),
+                };
+                Added::Queued(format!("{before}run {id} {waits}. {end}"))
             }
             Found::Answered(answer) => Added::Answered(answer),
             Found::Nothing(said) => Added::Nothing(said),
@@ -1420,10 +1532,12 @@ impl AddArgs {
                 }
             }
         };
-        let role = store
-            .roster()?
+        let roster = store.roster()?;
+        let role = roster
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
+        let row = self.task.as_ref().zip(self.row.as_deref());
+        let action = Queue::started_from((store, &roster), &owner, row);
         // The clone may stand on another branch by now than the one that its push sends.
         let pushed = self.push.as_ref().and_then(|push| push.branch.clone());
         let branch = pushed.or_else(|| files.branch());
@@ -1431,6 +1545,7 @@ impl AddArgs {
             owner,
             task: self.task,
             row: self.row,
+            action,
             repo: files.repo,
             clone: files.clone,
             folder: files.folder,
@@ -1474,6 +1589,11 @@ impl AddArgs {
         }
         if queue.hosted(&what, lanes)? {
             return Err(what.asked_for(Managers::Sandbox)?);
+        }
+        if what.server.is_none() {
+            let has = |name: &str| queue.company.var(name).is_some();
+            let lacks = lanes.lacks(&what, has);
+            what.server = lacks.map(|name| format!("{name} is not set on this machine"));
         }
         if let (Some(why), Some(repo)) = (&what.server, &what.repo)
             && lanes.keeps_here(repo)
@@ -1651,9 +1771,18 @@ impl ListArgs {
             let named = self.ids.iter().map(|id| queue.runs.one(*id));
             let named = named.collect::<Result<Vec<_>, _>>()?;
             let mut told = lines(&named, &|push| queue.runs.checks_of(push))?;
-            if named.iter().any(|seen| seen.state.open()) {
+            let open: Vec<_> = named.iter().filter(|seen| seen.state.open()).collect();
+            let owners = open.iter().map(|seen| seen.entry.what.owner.as_str());
+            let Some(unreached) = queue.unreached(owners) else {
+                return Ok(told);
+            };
+            let (asked, heard): (Vec<_>, Vec<_>) = open
+                .into_iter()
+                .partition(|seen| unreached.contains(seen.entry.what.owner.as_str()));
+            if !heard.is_empty() {
                 told.push_str("A message tells the owner of a run its end: nobody asks for it here.\n");
             }
+            told.extend(asked.iter().map(|seen| Queue::end_unsent(seen.entry.id)));
             return Ok(told);
         }
         let mut seen = match self.all {
@@ -1662,14 +1791,7 @@ impl ListArgs {
         }?;
         let parts = Parts::of(&seen);
         seen.retain(|seen| self.all || seen.state.open());
-        let away = seen
-            .iter()
-            .filter(|seen| seen.state.open())
-            .map(|seen| &seen.entry);
-        let away = away.filter(|entry| entry.what.takes_place_there());
-        let (going, waiting): (Vec<_>, Vec<_>) =
-            away.partition(|entry| entry.started.is_some());
-        let turns = parts.fair(going, waiting).into_iter().map(|entry| entry.id);
+        let turns = parts.turns_there(&seen).into_iter().map(|entry| entry.id);
         let turns: BTreeMap<_, _> = turns.zip(0_usize..).collect();
         // What runs, then what waits, in the order the turns come.
         seen.sort_by_key(|seen| {
@@ -2076,7 +2198,7 @@ impl TurnArgs {
             if turn.lane().is_here()
                 && let Some(lacks) = queue.lacks(&what)
             {
-                turn.unstarted(lacks.to_string(), &SystemClock)?;
+                turn.unstarted(lacks, &SystemClock)?;
                 return Ok(ExitCode::SUCCESS);
             }
             let starts = match &lanes {
@@ -2115,8 +2237,13 @@ impl CliCommand for RunCommand {
     ) -> Result<ExitCode, Refusal> {
         let queue = || Queue::of(&ctx.company);
         let said = match self {
-            RunCommand::Add(args) => args.run(&queue()?)?.to_string(),
+            RunCommand::Add(args) => {
+                let added = args.run(&queue()?)?;
+                added.told_to(&ctx.company);
+                added.to_string()
+            }
             RunCommand::List(args) => args.run(&queue()?)?,
+            RunCommand::Show(args) => args.run(&queue()?)?,
             RunCommand::Out(args) => args.run(&queue()?)?,
             RunCommand::Mend(args) => args.run(&queue()?)?,
             RunCommand::Hold(args) => args.run(&queue()?)?,
@@ -2125,7 +2252,7 @@ impl CliCommand for RunCommand {
             RunCommand::Stop(args) => args.run(ctx.company.daemon()?, OnRun::Stop)?,
             RunCommand::Hand(args) => return args.run(&ctx.company),
             RunCommand::Turn(args) => return args.run(&queue()?),
-            RunCommand::Call => return queue()?.call(),
+            RunCommand::Call(args) => return queue()?.call(&args),
         };
         ctx.out
             .write_all(said.as_bytes())

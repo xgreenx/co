@@ -1,7 +1,10 @@
 //! The copies of the repositories that `co` keeps: the folder `copies` of the daemon's state, or of what a merging command
 //! writes, with a folder in it for each use.
 
-use std::path::PathBuf;
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use co_core::Repo;
 use co_github::Mirrors;
@@ -63,6 +66,13 @@ impl StateCopies {
     pub fn read_by(&self, repo: &Repo) -> Option<PathBuf> {
         let copy = Mirrors::git_dir(&self.at(CopyUse::Callers), repo);
         copy.is_dir().then_some(copy)
+    }
+
+    /// The repository whose copy [`StateCopies::read_by`] is `folder`; none for any other folder.
+    pub fn read_at(&self, folder: &Path) -> Option<Repo> {
+        let below = folder.strip_prefix(self.at(CopyUse::Callers)).ok()?;
+        let repo = below.with_extension("").to_str()?.parse().ok()?;
+        (self.read_by(&repo)? == folder).then_some(repo)
     }
 
     /// The folder of the copies for `used`.

@@ -24,6 +24,7 @@ use co_core::{
     System,
 };
 use co_fixtures::github::Repo as _;
+use co_sys::Bytes;
 use tempfile::TempDir;
 
 use crate::compiled::Written as _;
@@ -196,6 +197,15 @@ impl Version {
         &self,
         runner: &dyn CommandRunner,
     ) -> Outcome<Result<[Vec<u8>; 2], MakeError>> {
+        self.made_within(Bounds::default(), runner)
+    }
+
+    /// The same, where each may take as much as `bounds` say.
+    fn made_within(
+        &self,
+        bounds: Bounds,
+        runner: &dyn CommandRunner,
+    ) -> Outcome<Result<[Vec<u8>; 2], MakeError>> {
         let told = Command::new("rustc")
             .args(["--print", "sysroot"])
             .output()?;
@@ -209,7 +219,7 @@ impl Version {
             folder,
             compiler: Compiler::SERVES,
             toolchain: &toolchain,
-            bounds: Bounds::default(),
+            bounds,
             runner,
         };
         let packed = match making(&clippy).clippy() {
@@ -280,6 +290,31 @@ fn the_next_version_takes_what_the_one_before_compiled() -> Outcome {
     // It names its commit, or it is not taken.
     version.made()??;
     assert!(!program.join("target/kept").exists());
+    Ok(())
+}
+
+/// Breaks: keep what fills the folder, so that no later build fits beside it; or drop the packages with it.
+#[test]
+fn a_build_begins_anew_once_its_folder_nears_the_bound() -> Outcome {
+    let version = Version::of(TRIES_NOTHING, BEFORE_NOTHING, Compiler::SERVES.version())?;
+    let bound = 200 * 1_000_000;
+    let bounds = Bounds {
+        folder: Bytes(bound),
+        ..Bounds::default()
+    };
+    let program = version.kept.path().join("program");
+    let [compiled, package] = ["target/kept", "store/registry/kept"];
+    for (holds, stays) in [(bound / 2, true), (bound, false)] {
+        program.put(package, "a package")?;
+        program.put("compiler", Compiler::SERVES.version())?;
+        fs::create_dir_all(program.join("target"))?;
+        fs::write(program.join(compiled), vec![1_u8; usize::try_from(holds)?])?;
+
+        version.made_within(bounds, &System::default())??;
+
+        assert_eq!(program.join(compiled).exists(), stays, "{holds}");
+        assert!(program.join(package).exists(), "{holds}");
+    }
     Ok(())
 }
 
