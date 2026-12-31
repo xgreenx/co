@@ -24,10 +24,10 @@ use co_lints::{
 use super::Printed;
 
 /// The bytes that the lines of a file take in an answer: those before each one, and at the end those of all.
-pub(super) struct Sizes(Vec<usize>);
+pub(crate) struct Sizes(Vec<usize>);
 
 impl Sizes {
-    pub(super) fn of(text: &str) -> Sizes {
+    pub(crate) fn of(text: &str) -> Sizes {
         let mut before = vec![0];
         let mut size = 0;
         before.extend(text.lines().map(|line| {
@@ -38,7 +38,7 @@ impl Sizes {
     }
 
     /// The bytes that `lines` take.
-    pub(super) fn size(&self, lines: &Range<u32>) -> usize {
+    pub(crate) fn size(&self, lines: &Range<u32>) -> usize {
         let until = |line: u32| {
             let before = usize::try_from(line).unwrap_or(usize::MAX);
             let before = before.saturating_sub(1).min(self.0.len() - 1);
@@ -48,7 +48,7 @@ impl Sizes {
     }
 
     /// Those of the lines `within` that stand nearest to `line`, as many as `most` bytes take; all where these are no more.
-    pub(super) fn near(&self, line: u32, within: Range<u32>, most: usize) -> Range<u32> {
+    pub(crate) fn near(&self, line: u32, within: Range<u32>, most: usize) -> Range<u32> {
         if self.size(&within) <= most {
             return within;
         }

@@ -13,7 +13,6 @@ use co_callers::{
 use co_core::{
     Done,
     Refusal,
-    Refuses as _,
     Sha,
     ShortSha as _,
     SteadyGit,
@@ -103,16 +102,16 @@ struct Change {
 
 /// The answers to all questions about history.
 #[derive(Default)]
-pub(super) struct Histories {
-    pub(super) text: String,
+pub(crate) struct Histories {
+    pub(crate) text: String,
     /// Whether one of them has a commit.
-    pub(super) is_found: bool,
+    pub(crate) is_found: bool,
 }
 
 impl Indexed {
     /// The history of all that `asked` names for it, up to the commit that is read, within `room` bytes. A question that git does
     /// not answer says so, and the others have their answers.
-    pub(super) fn histories(
+    pub(crate) fn histories(
         &self,
         asked: &CodeArgs,
         room: usize,
@@ -346,13 +345,15 @@ impl Indexed {
         let longest = commits.iter().map(|commit| next(commit).len()).max();
         let mut left = room.saturating_sub(text.len() + longest.unwrap_or_default());
         for (nth, commit) in commits.iter().enumerate() {
-            let forms = CHANGED.iter().map(|most| commit.told(*most));
-            let has_room = |one: &String| one.len() <= left;
+            let told = |most: &[usize]| {
+                let mut forms = most.iter().map(|most| commit.told(*most));
+                forms.find(|one| one.len() <= left)
+            };
             // The newest one is told wherever it is asked for, by its message at least.
             let one = match nth {
                 COMMITS.. => None,
-                0 => forms.clone().find(has_room).or_else(|| forms.last()),
-                _ => forms.take(2).find(has_room),
+                0 => Some(told(&CHANGED).unwrap_or_else(|| commit.told(0))),
+                _ => told(&CHANGED[..2]),
             };
             let Some(one) = one else {
                 text += &next(commit);

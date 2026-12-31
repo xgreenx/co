@@ -33,7 +33,6 @@ use co_callers::{
     Namer,
     Place,
     Reaches,
-    is_script,
 };
 use co_core::{
     CodeAt,
@@ -42,7 +41,6 @@ use co_core::{
     Refusal,
     ReviewLength,
     Sha,
-    SolidityPath as _,
     System,
     TestPath as _,
     WholeSteps,

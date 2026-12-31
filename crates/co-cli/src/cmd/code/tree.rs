@@ -27,6 +27,8 @@ use co_core::{
 };
 use co_run::LentRepo;
 
+use super::here;
+
 /// Whose files are read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Tree {
@@ -417,7 +419,7 @@ impl<'t> Source<'t> {
     }
 
     /// The files that `path` may name, as somebody types it in the folder `from`.
-    pub(super) fn places(&self, path: &str, from: &Path) -> impl Iterator<Item = String> {
+    pub(crate) fn places(&self, path: &str, from: &Path) -> impl Iterator<Item = String> {
         let below = from.below(self.top).unwrap_or_default();
         let starts = [Path::new(&below), Path::new("")];
         starts
@@ -481,6 +483,12 @@ impl<'t> Source<'t> {
         Ok(None)
     }
 
+    /// Whether `word` names a folder where the command is typed, so that by itself it means that.
+    pub(crate) fn has_folder(&self, word: &str) -> bool {
+        let folder = here().and_then(|from| self.folder(word, &from));
+        folder.is_ok_and(|folder| folder.is_some())
+    }
+
     /// The files below `folder`, which is empty for the top or ends with a `/`, each with its bytes.
     fn below(&self, folder: &str) -> Result<BTreeMap<String, u64>, Refusal> {
         let Tree::Commit(at) = self.tree else {
@@ -524,7 +532,7 @@ impl<'t> Source<'t> {
     }
 
     /// What git answers to `asked`, a question about its commits.
-    pub(super) fn asks(&self, asked: &[&str]) -> Result<Done, RunError> {
+    pub(crate) fn asks(&self, asked: &[&str]) -> Result<Done, RunError> {
         self.lent.git(asked)
     }
 

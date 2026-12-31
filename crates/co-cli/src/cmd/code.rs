@@ -628,15 +628,18 @@ impl Indexed {
         let told = here.ran(&["rev-parse", &named]).and_then(Done::checked);
         let told = told.map_err(Refusal::of)?.stdout;
         let told = String::from_utf8_lossy(&told);
-        let mut commits = Vec::new();
-        // Files and folders have such ids too.
-        for id in told.lines() {
-            let kind = here.ran(&["cat-file", "-t", id]).and_then(Done::checked);
-            if kind.map_err(Refusal::of)?.stdout.trim_ascii() == b"commit" {
-                commits.extend(id.parse::<Sha>().ok());
-            }
+        let ids: Vec<&str> = told.lines().collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(commits)
+        // Files and folders have such ids too, and git lists the commits alone.
+        let listed = here.ran(&[&["rev-list", "--no-walk"], &ids[..]].concat());
+        let listed = listed.and_then(Done::checked).map_err(Refusal::of)?.stdout;
+        let commits = String::from_utf8_lossy(&listed);
+        commits
+            .lines()
+            .map(|commit| commit.parse().map_err(Refusal::of))
+            .collect()
     }
 
     /// The commit that `name` stands for in `here`; none where there is none.
@@ -887,7 +890,7 @@ impl Indexed {
     /// The command that looks for `word` as a text in `places`.
     fn searches(&self, source: &Source<'_>, word: &str, places: &[&str]) -> String {
         let mut words = Vec::new();
-        if self.meant(word, None) != Meant::Nothing || is_folder(source, word) {
+        if self.meant(word, None) != Meant::Nothing || source.has_folder(word) {
             words.push("--text");
         }
         words.extend(places.iter().flat_map(|place| ["--in", place]));
@@ -1482,7 +1485,7 @@ impl Indexed {
                 && !names.contains(&&**word)
             {
                 names.push(word);
-                if is_folder(&source, word) {
+                if source.has_folder(word) {
                     let folder = self.command(&[&format!("{word}/")]);
                     writeln!(
                         found.told,
@@ -2031,12 +2034,6 @@ impl Indexed {
 fn quoted(word: &str) -> String {
     let quoted = shlex::try_quote(word);
     quoted.map_or_else(|_| "<name>".to_owned(), Cow::into_owned)
-}
-
-/// Whether `word` names a folder where the command is typed, so that by itself it means that.
-fn is_folder(source: &Source<'_>, word: &str) -> bool {
-    let folder = here().and_then(|from| source.folder(word, &from));
-    folder.is_ok_and(|folder| folder.is_some())
 }
 
 /// The folder that the command is typed in.

@@ -948,7 +948,6 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
         let base = checkout.commit("a.txt", "one\n");
         let id = StoreId::of(case.folder.root())?;
         let state = Home::at(case.home.path()).state_dir(&id);
-        let copy = state.join(format!("copies/callers/{REPO}.git"));
         let origin = case.home.path().join("origin");
         let served = origin.join(format!("{REPO}.git"));
         bare(&checkout.path(), &served)?;
