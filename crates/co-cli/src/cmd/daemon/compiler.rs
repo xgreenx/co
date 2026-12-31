@@ -16,7 +16,10 @@ use std::{
         File,
         OpenOptions,
     },
-    io,
+    io::{
+        self,
+        Write as _,
+    },
     os::unix::{
         fs::OpenOptionsExt as _,
         process::ExitStatusExt as _,
@@ -29,6 +32,7 @@ use std::{
         self,
         Child,
         Command as Process,
+        ExitCode,
         ExitStatus,
         Stdio,
     },
@@ -108,6 +112,10 @@ use co_watch::{
 };
 use flate2::read::GzDecoder;
 use jiff::SignedDuration;
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
 pub mod away;
 pub mod beside;
@@ -200,6 +208,12 @@ impl Carried {
         target: env!("CO_TARGET"),
         profile: env!("CO_PROFILE"),
     };
+
+    /// Prints the SHA-256 of the packed clippy.
+    pub(crate) fn tell(self) -> ExitCode {
+        let sum = hex::encode(Sha256::digest(self.packed));
+        writeln!(io::stdout(), "{sum}").map_or(ExitCode::FAILURE, |()| ExitCode::SUCCESS)
+    }
 
     /// The clippy for a build by `program`: the one that `CO_CLIPPY` names in `env`, else this one, laid in `folder`, else
     /// the one beside `program`.

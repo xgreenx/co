@@ -31,6 +31,7 @@ use co_review::{
     own_piece::{
         ActOn,
         GoesOn,
+        Piece,
         Strange,
         StrangeRoute,
     },
@@ -130,11 +131,6 @@ impl Freshness {
         let have = self.looks.assignments(&roster)?;
         let left_open = || self.room.read(|mailroom| mailroom.left_open(session));
         if let Some(ahead) = have.next(session) {
-            // One at rest goes on with its next row once its rest ended.
-            let is_row = ahead.group.is_none();
-            if is_row && roster.rest_of(&member.name).is_some() {
-                return Ok(None);
-            }
             if clears {
                 // The chat keeps the name of its conversation: a clear would give it another.
                 self.next.ring();
@@ -237,7 +233,9 @@ impl Freshness {
             GoesOn::Here => return Ok(GoesOn::Here),
             GoesOn::Unknown => return Ok(GoesOn::Unknown),
         };
-        let stays = if roster.rest_of(&member.name).is_some() {
+        // The review that a member at rest still ends gets its chat.
+        let rests = roster.rest_of(&member.name).is_some();
+        let stays = if rests && matches!(to, Piece::Row(_)) {
             Some("a member at rest keeps its chat")
         } else if self
             .conversations(company.build)?

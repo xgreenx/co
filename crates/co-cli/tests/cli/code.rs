@@ -7,10 +7,14 @@ use std::{
     fs::{
         self,
         OpenOptions,
+        Permissions,
     },
     io::Write as _,
     ops::Range,
-    os::unix::fs::symlink,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
     path::{
         Path,
         PathBuf,
@@ -18,6 +22,10 @@ use std::{
     process::{
         Command,
         Stdio,
+    },
+    time::{
+        Duration,
+        Instant,
     },
 };
 
@@ -34,7 +42,10 @@ use co_cli::cmd::hook::{
         ToolResponse,
     },
     searched::Searches as _,
-    triggers::Table,
+    triggers::{
+        PlainCode,
+        Table,
+    },
 };
 use co_core::{
     Build,
@@ -249,6 +260,16 @@ impl World {
 
     /// What `co hook post` answers a call of Bash that ran `command` in the clone.
     fn hook(&self, conversation: &str, command: &str) -> Outcome<String> {
+        self.hook_by(self.command(&["hook", "post"]), conversation, command)
+    }
+
+    /// The same, where `hook` starts it.
+    fn hook_by(
+        &self,
+        mut hook: Command,
+        conversation: &str,
+        command: &str,
+    ) -> Outcome<String> {
         #[derive(Serialize)]
         struct Input<'a> {
             session_id: &'a str,
@@ -263,8 +284,7 @@ impl World {
             cwd: self.clone.to_str().ok_or("a path of letters")?,
             call: shell(command),
         };
-        let mut child = self
-            .command(&["hook", "post"])
+        let mut child = hook
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -490,6 +510,36 @@ fn an_outline_that_stands_above_is_only_named() -> Outcome {
     fs::write(world.clone.join("src/main.rs"), moved)?;
     let anew = asks.reads(&["src/main.rs"])?;
     assert!(anew.contains("     8  `stop`, "), "{anew}");
+    Ok(())
+}
+
+/// Breaks: print lists past what a session shows, and it shows a file's name in their place; give the first file all of the room;
+/// or leave out how the rest is printed.
+#[test]
+fn lists_share_the_room_of_one_output() -> Outcome {
+    let world = World::new()?;
+    let long = "a_name_as_long_as_somebody_writes_one_who_tells_all_that_a_function_does";
+    let names: Vec<[String; 2]> = (1..=400)
+        .map(|nth| ["first", "last"].map(|file| format!("{long}_{file}_{nth}")))
+        .collect();
+    let mut items = Vec::new();
+    for (line, [first, last]) in (1..).zip(&names) {
+        for (name, file) in [(first, "src/first.rs"), (last, "src/last.rs")] {
+            items.push(Of(name, file, [line; 3], false, false, &[]));
+        }
+    }
+    world.keeps(&items)?;
+    let told = world.code(&["src/first.rs", "src/last.rs"])?.stdout;
+    assert!(told.len() <= 30_000, "{} bytes", told.len());
+    for file in ["first", "last"] {
+        assert!(told.contains(&format!("`{long}_{file}_100`")), "{told}");
+        let head = told
+            .lines()
+            .find(|line| line.starts_with(&format!("src/{file}.rs holds 400")));
+        let head = head.ok_or("its head")?;
+        assert!(head.contains(&format!("`co code src/{file}.rs:")), "{head}");
+        assert!(head.contains("prints the others"), "{head}");
+    }
     Ok(())
 }
 
@@ -1089,14 +1139,16 @@ fn callers_without_room_stand_as_a_line() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name the command to who searches for no name of the index, or in what a program prints; twice in a conversation;
-/// or to who uses it already.
+/// Breaks: name the command to who searches for no name of the index, for one that several items share, or in what a program
+/// prints; twice in a conversation; or to who uses it already.
 #[test]
 fn a_search_for_a_known_name_is_told_of_the_command_once() -> Outcome {
     let world = World::new()?;
     let hint = "`co code Rings::ring`";
     for silent in [
         "grep -rn Rings::rang src",
+        "grep -rn 'fn ring' src",
+        "git show HEAD:src/main.rs | grep Rings::ring",
         "cat src/main.rs | grep Rings::ring",
     ] {
         let told = world.hook("5f1c-a7", silent)?;
@@ -1110,6 +1162,37 @@ fn a_search_for_a_known_name_is_told_of_the_command_once() -> Outcome {
     world.hook("5f1c-b8", "co code Rings::ring")?;
     let known = world.hook("5f1c-b8", search)?;
     assert!(!known.contains("co code"), "{known}");
+    Ok(())
+}
+
+/// Breaks: look again at each search for a name that was not found; or wait for a git that does not answer until Claude Code ends
+/// the hook, and all that it had for the conversation is lost.
+#[test]
+fn a_search_holds_no_call_up() -> Outcome {
+    let world = World::new()?;
+    let search = "grep -rn Kept::rang src";
+    assert!(!world.hook("5f1c-a7", search)?.contains("co code"));
+    world.keeps(&[Of("Kept::rang", "src/main.rs", [17; 3], false, false, &[])])?;
+    assert!(!world.hook("5f1c-a7", search)?.contains("co code"));
+    assert!(
+        world
+            .hook("5f1c-b8", search)?
+            .contains("`co code Kept::rang`")
+    );
+
+    let bin = world.folder.path().join("bin");
+    fs::create_dir(&bin)?;
+    let git = bin.join("git");
+    fs::write(&git, "#!/bin/sh\nexec sleep 15\n")?;
+    fs::set_permissions(&git, Permissions::from_mode(0o755))?;
+    let mut hook = world.command(&["hook", "post"]);
+    let path = env::var("PATH")?;
+    hook.env("PATH", format!("{}:{path}", bin.display()));
+    let began = Instant::now();
+    let told = world.hook_by(hook, "5f1c-c9", search)?;
+    assert!(!told.contains("co code"), "{told}");
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(10), "{took:?}");
     Ok(())
 }
 
@@ -1138,6 +1221,13 @@ fn the_names_of_a_search_are_read_from_its_command() {
         ("grep -rn -A 5 read_all crates", vec!["read_all"]),
         ("rg -t rust 'pub fn start' crates", vec!["start"]),
         ("rg --glob '*.rs' read_all", vec!["read_all"]),
+        ("git -C ~/station grep read_all", vec!["read_all"]),
+        (
+            "git -c color.ui=never --no-pager grep read_all",
+            vec!["read_all"],
+        ),
+        ("git show HEAD:src/main.rs | grep read_all", vec![]),
+        ("git log -p | grep read_all", vec![]),
         ("ls src | grep read_all", vec![]),
         ("echo grep read_all", vec![]),
     ] {
@@ -1190,7 +1280,7 @@ fn lines_bring_the_whole_functions_that_hold_them() -> Outcome {
         Of("stop", "other/main.rs", [6, 6, 8], false, false, &[]),
     ])?;
     let files = world.code(&["main.rs:3-7"])?;
-    let told = "2 files end with `main.rs:3-7`:\n- other/main.rs\n- src/main.rs\n";
+    let told = "2 files end with `main.rs:3-7`: ask for one by more of its path.\n- other/main.rs\n- src/main.rs\n";
     assert!(files.stdout.contains(told), "{files}");
     Ok(())
 }
@@ -1748,10 +1838,17 @@ fn callers_further_up_past_the_room_are_named_by_their_lines() -> Outcome {
     Ok(())
 }
 
+/// What stands before and behind what `co` adds to an output.
+const BEGINS: &str =
+    "\n\n[co adds the lines from here on, the command did not print them]\n";
+const ENDS: &str = "\n[co's lines end here]";
+
 /// A conversation that reads code by plain commands, with the settings that have `co` add what belongs to it.
 struct Plain<'w> {
     world: &'w World,
     calls: Cell<usize>,
+    /// How many characters of an output its session shows; none where that does not say it.
+    shows: Option<usize>,
 }
 
 impl Plain<'_> {
@@ -1759,6 +1856,15 @@ impl Plain<'_> {
         Plain {
             world,
             calls: Cell::new(0),
+            shows: None,
+        }
+    }
+
+    /// The same in a session that shows `shows` characters of an output.
+    fn showing(world: &World, shows: usize) -> Plain<'_> {
+        Plain {
+            shows: Some(shows),
+            ..Plain::of(world)
         }
     }
 
@@ -1774,7 +1880,23 @@ impl Plain<'_> {
         self.told_of(call)
     }
 
+    /// What `co hook post` adds to the answer of `call`, beside it or behind its output, which stays as it was.
     fn told_of(&self, call: ToolCall) -> Outcome<String> {
+        let stdout = call.tool_response.clone().and_then(ToolResponse::shown);
+        let stdout = stdout.unwrap_or_default();
+        let (beside, reads) = self.answers(call)?;
+        let Some(reads) = reads else {
+            return Ok(beside);
+        };
+        let behind = reads.strip_prefix(&stdout).ok_or("another output")?;
+        let behind = behind
+            .strip_prefix(BEGINS)
+            .and_then(|behind| behind.strip_suffix(ENDS));
+        Ok(beside + behind.ok_or("no line says whose words these are")?)
+    }
+
+    /// What `co hook post` adds beside the answer of `call`, and what the conversation reads in place of its output.
+    fn answers(&self, call: ToolCall) -> Outcome<(String, Option<String>)> {
         #[derive(Serialize)]
         struct Input<'a> {
             session_id: &'a str,
@@ -1795,6 +1917,8 @@ impl Plain<'_> {
         struct Added {
             #[serde(default)]
             additional_context: String,
+            #[serde(default)]
+            updated_tool_output: Option<ToolResponse>,
         }
         let asks = Asks(self.world);
         asks.goes_on("{}")?;
@@ -1807,9 +1931,11 @@ impl Plain<'_> {
             cwd: &self.world.clone,
             call,
         };
-        let mut hook = self
-            .world
-            .command(&["hook", "post"])
+        let mut hook = self.world.command(&["hook", "post"]);
+        if let Some(shows) = self.shows {
+            hook.env("CO_OUTPUT_SHOWN", shows.to_string());
+        }
+        let mut hook = hook
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -1820,10 +1946,27 @@ impl Plain<'_> {
         let done = hook.wait_with_output()?;
         asks.goes_on("{}")?;
         if done.stdout.is_empty() {
-            return Ok(String::new());
+            return Ok((String::new(), None));
         }
         let output: Output = serde_json::from_slice(&done.stdout)?;
-        Ok(output.hook_specific_output.additional_context)
+        let Added {
+            additional_context,
+            updated_tool_output,
+        } = output.hook_specific_output;
+        let reads = updated_tool_output.and_then(ToolResponse::shown);
+        Ok((additional_context, reads))
+    }
+}
+
+trait Shows {
+    /// What the tool showed.
+    fn shown(self) -> Option<String>;
+}
+
+impl Shows for ToolResponse {
+    fn shown(self) -> Option<String> {
+        let file = self.file.map(|file| file.content);
+        self.stdout.or(self.content).or(file)
     }
 }
 
@@ -1903,9 +2046,46 @@ fn a_search_brings_the_function_around_each_hit() -> Outcome {
     Ok(())
 }
 
-/// What a search for `let found`, which each of thirty functions with these `names` holds, adds to its hits.
-fn told_of_thirty(names: impl Fn(usize) -> String) -> Outcome<String> {
-    let names: Vec<String> = (0..30).map(names).collect();
+/// Breaks: read an answer of the Grep tool as nothing; look for its files in the folder that it searched, where it names them from
+/// the conversation's own; or lose the file that it looked in alone, which its lines do not name.
+#[test]
+fn a_search_by_the_grep_tool_brings_the_function_around_each_hit() -> Outcome {
+    let start = "     2  fn start() {\n     3      stop();\n     4  }";
+    for (path, hit) in [
+        (None, "src/main.rs:3:    stop();"),
+        (Some("src"), "src/main.rs:3:    stop();"),
+        (Some("src"), "src/main.rs:    stop();"),
+        (Some("src/main.rs"), "3:    stop();"),
+    ] {
+        for is_whole in [false, true] {
+            let world = World::adding()?;
+            let path = path.map(|path| match is_whole {
+                true => world.clone.join(path),
+                false => PathBuf::from(path),
+            });
+            let search = ToolCall {
+                tool_name: "Grep".to_owned(),
+                tool_input: ToolInput {
+                    pattern: Some("stop\\(\\);".to_owned()),
+                    path: path.map(|path| path.display().to_string()),
+                    ..ToolInput::default()
+                },
+                tool_response: Some(ToolResponse {
+                    content: Some(hit.to_owned()),
+                    ..ToolResponse::default()
+                }),
+                ..ToolCall::default()
+            };
+            let told = Plain::of(&world).told_of(search)?;
+            assert!(told.contains(start), "{hit}: {told}");
+        }
+    }
+    Ok(())
+}
+
+/// What a search for `let found`, which each of many functions with these `names` holds, reads and adds to its hits, in a session
+/// that shows `shows` characters.
+fn told_of_many(names: &[String], shows: usize) -> Outcome<String> {
     let line = "x".repeat(900);
     let code = names
         .iter()
@@ -1914,41 +2094,150 @@ fn told_of_thirty(names: impl Fn(usize) -> String) -> Outcome<String> {
     fs::write(world.clone.join("src/main.rs"), code.collect::<String>())?;
     let head = world.clone.commit_all("many functions");
     let world = World { head, ..world };
-    let items = (0..).zip(&names).map(|(nth, name)| {
+    let items = (0..).zip(names).map(|(nth, name)| {
         let line = nth * 4 + 1;
         let lines = [line, line, line + 3];
         Of(name, "src/main.rs", lines, false, false, &[])
     });
     world.keeps(&items.collect::<Vec<_>>())?;
-    let hits =
-        (0..30).map(|nth| format!("src/main.rs:{}:    let found = 1;", nth * 4 + 3));
+    let hits = (0..names.len())
+        .map(|nth| format!("src/main.rs:{}:    let found = 1;", nth * 4 + 3));
     let hits: Vec<String> = hits.collect();
-    let told = Plain::of(&world).adds("grep -rn 'let found' src", &hits.join("\n"))?;
-    assert!(told.encode_utf16().count() <= 10_000, "{}", told.len());
+    let hits = hits.join("\n");
+    let plain = Plain::showing(&world, shows);
+    let told = plain.adds("grep -rn 'let found' src", &hits)?;
+    let all = [&hits, BEGINS, &told, ENDS].map(|part| part.encode_utf16().count());
+    assert!(all.iter().sum::<usize>() < shows, "{all:?}");
     Ok(told)
 }
 
-/// Breaks: go past the room of a hook, which then tells nothing; print a part of a function; leave one without its name; or let
-/// the names of very many take the room of the code.
+/// Breaks: leave out a function with a hit while the session shows more, or stop at the length of a hook's own text.
+#[test]
+fn every_function_with_a_hit_stands_whole_behind_the_output() -> Outcome {
+    let names: Vec<String> = (0..100).map(|nth| format!("one_of_many_{nth}")).collect();
+    let told = told_of_many(&names, 128_000)?;
+    assert_eq!(told.matches("let found = 1;").count(), 100);
+    assert!(!told.contains("No room is left"), "{told}");
+    Ok(())
+}
+
+/// Breaks: go past what a session shows, which then reads next to nothing of the output; print a part of a function; leave one
+/// without its name; or let the names of very many take the room of the code.
 #[test]
 fn functions_without_room_are_named() -> Outcome {
-    let told = told_of_thirty(|nth| format!("one_of_many_{nth}"))?;
+    let names: Vec<String> = (0..50).map(|nth| format!("one_of_many_{nth}")).collect();
+    let told = told_of_many(&names, 30_000)?;
     let whole = told.matches("let found = 1;").count();
-    assert!(whole >= 4, "{whole}: {told}");
+    assert!(whole >= 15, "{whole}: {told}");
     let list = told
         .split("No room is left for the code of these.")
         .nth(1)
         .ok_or("no list")?;
     let named = list.matches("- `one_of_many_").count();
-    assert_eq!(whole + named, 30, "{told}");
+    assert_eq!(whole + named, 50, "{told}");
 
-    let told = told_of_thirty(|nth| format!("{}{nth}", "n".repeat(150)))?;
+    let long = "n".repeat(150);
+    let names: Vec<String> = (0..120).map(|nth| format!("{long}{nth}")).collect();
+    let told = told_of_many(&names, 30_000)?;
     assert!(told.contains("let found = 1;"), "{told}");
     assert!(told.trim_end().ends_with(" more"), "{told}");
     Ok(())
 }
 
-/// Breaks: look outside the system's lock where the settings have one and its files are missing; or leave something behind where a
+/// Breaks: stop at the length of a hook's own text beside the Read and the Grep tool; lose what they showed; or go past what
+/// Claude Code shows of the Grep tool, which then reads next to nothing of it.
+#[test]
+fn the_tools_that_read_have_room_behind_their_answers() -> Outcome {
+    let line = "    let kept = Kept;";
+    for (tool, long, is_whole) in [
+        ("Read", 15_000, true),
+        ("Read", 100_000, true),
+        ("Grep", 15_000, true),
+        ("Grep", 25_000, false),
+    ] {
+        let world = World::adding()?;
+        let filler = format!("    // {}\n", "x".repeat(90)).repeat(long / 98);
+        let code = format!("fn start() {{\n{line}\n{filler}    last();\n}}\n");
+        fs::write(world.clone.join("src/main.rs"), &code)?;
+        let head = world.clone.commit_all("a long function");
+        let world = World { head, ..world };
+        let last = u32::try_from(code.lines().count())?;
+        world.keeps(&[Of("start", "src/main.rs", [1, 1, last], false, false, &[])])?;
+        let (input, answer) = match tool {
+            "Read" => (
+                ToolInput {
+                    file_path: Some(
+                        world.clone.join("src/main.rs").display().to_string(),
+                    ),
+                    ..ToolInput::default()
+                },
+                ToolResponse {
+                    file: Some(ReadText {
+                        content: line.to_owned(),
+                    }),
+                    ..ToolResponse::default()
+                },
+            ),
+            _ => (
+                ToolInput {
+                    pattern: Some("let kept".to_owned()),
+                    path: Some("src".to_owned()),
+                    ..ToolInput::default()
+                },
+                ToolResponse {
+                    content: Some(format!("src/main.rs:2:{line}")),
+                    ..ToolResponse::default()
+                },
+            ),
+        };
+        let told = Plain::of(&world).told_of(ToolCall {
+            tool_name: tool.to_owned(),
+            tool_input: input,
+            tool_response: Some(answer),
+            ..ToolCall::default()
+        })?;
+        assert_eq!(
+            told.contains("    last();"),
+            is_whole,
+            "{tool} {long}: {told}"
+        );
+        assert!(told.contains("`start`"), "{tool} {long}: {told}");
+        assert!(tool == "Read" || told.len() < 20_000, "{}", told.len());
+    }
+    Ok(())
+}
+
+/// Breaks: bring nothing beside an output that is cut to its ends; or count the middle, which nobody read, as read.
+#[test]
+fn a_cut_output_brings_the_functions_of_its_ends() -> Outcome {
+    let world = World::adding()?;
+    let plain = Plain::showing(&world, 128_000);
+    let filler = "docs: a line of no code\n".repeat(1_000);
+    let hits = [
+        "src/main.rs:3:    stop();",
+        "src/main.rs:7:    let kept = Kept;",
+    ];
+    let output = format!("{}\n{filler}{}\n{filler}end", hits[0], hits[1]);
+    let call = ToolCall {
+        tool_response: Some(ToolResponse {
+            stdout: Some(output),
+            ..ToolResponse::default()
+        }),
+        ..shell("grep -rn stop src docs")
+    };
+    let (_, reads) = plain.answers(call)?;
+    let reads = reads.ok_or("it is not cut")?;
+    assert!(
+        reads.contains(" more characters; all of the output: "),
+        "{reads}"
+    );
+    assert!(reads.contains("     2  fn start() {\n"), "{reads}");
+    let told = plain.adds("sed -n 7p src/main.rs", &cut(7..8))?;
+    assert!(told.contains(STOP.trim_end()), "{told}");
+    Ok(())
+}
+
+/// Breaks: look outside the system's lock where the settings have one and its files are missing, or say nowhere why; or leave something behind where a
 /// look is cut off.
 #[test]
 fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
@@ -1968,6 +2257,8 @@ fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
     let plain = Plain::of(&world);
     let told = plain.adds("sed -n 3,7p src/main.rs", &cut(3..8))?;
     assert_eq!(told, "");
+    let failed = Home::at(world.folder.path()).cache("co/plain/failed.jsonl");
+    assert_eq!(fs::read_to_string(failed)?.lines().count(), 1);
     Ok(())
 }
 
@@ -2002,7 +2293,7 @@ fn names_of_many_places_leave_each_other_room() -> Outcome {
     for part in ["ends with `make_it`", "ends with `take_it`", "// yyy"] {
         assert!(told.contains(part), "{part}: {told}");
     }
-    assert!(told.encode_utf16().count() <= 10_000, "{}", told.len());
+    assert!(told.encode_utf16().count() < 30_000, "{}", told.len());
     Ok(())
 }
 
@@ -2022,6 +2313,10 @@ fn a_look_has_a_time_that_leaves_the_hook_its_own() -> Outcome {
         let read = Table::of(&Build::at(folder.path().to_owned()));
         assert_eq!(read.is_ok(), is_read, "{within}");
     }
+    let [one, three, eight, ten] = [1, 3, 8, 10].map(Duration::from_secs);
+    assert_eq!(PlainCode::left(three, one), three);
+    assert_eq!(PlainCode::left(three, eight), one);
+    assert_eq!(PlainCode::left(three, ten), Duration::ZERO);
     Ok(())
 }
 
@@ -2073,17 +2368,18 @@ fn only_lines_that_the_answer_shows_bring_more() -> Outcome {
     Ok(())
 }
 
-/// Breaks: add something while the settings name no such look, or past the time that they give it; lose count of those; or name
-/// `co code` no more to who searches a name and gets nothing.
+/// Breaks: add something while the settings name no such look; let a look past its time pass for one that found nothing, or lose
+/// count of those; or name `co code` no more to who searches a name and gets nothing.
 #[test]
-fn without_the_switch_or_past_its_time_nothing_is_added() -> Outcome {
+fn without_the_switch_nothing_is_added_and_a_late_look_says_so() -> Outcome {
     let world = World::adding()?;
     let plain = Plain::of(&world);
     let late = Home::at(world.folder.path()).cache("co/plain/late.jsonl");
     for (settings, is_late) in [("", false), ("[plain_code]\nwithin = \"1ms\"\n", true)] {
         world.switches(settings)?;
         let told = plain.adds("sed -n 3,7p src/main.rs", &cut(3..8))?;
-        assert_eq!(told, "", "{settings}");
+        assert_eq!(told.contains("were not found in time"), is_late, "{told}");
+        assert_eq!(told.is_empty(), !is_late, "{told}");
         assert_eq!(late.exists(), is_late, "{settings}");
     }
     // The line that names `co code` stands where no function does: without the look, and where it finds no line of the clone.

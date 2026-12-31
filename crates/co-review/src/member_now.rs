@@ -27,6 +27,8 @@ use crate::{
 pub(crate) enum WaitsFor {
     /// What its plan says.
     Plan(Wait),
+    /// Its member, who has to ask the owner about a point first.
+    Asking,
     /// Other work, by how far it is.
     Work,
     /// Its review.
@@ -67,6 +69,7 @@ impl fmt::Display for WaitsFor {
                 let names: Vec<String> = needed.iter().map(ToString::to_string).collect();
                 return f.write_str(&names.join(" and "));
             }
+            WaitsFor::Asking => "its member's question to the owner",
             WaitsFor::Plan(Wait::State(_)) | WaitsFor::Work => "other work",
             WaitsFor::Review => "its review",
             WaitsFor::Merge => "its merge",
@@ -212,10 +215,12 @@ impl MemberNow {
         AtRest(waits.collect())
     }
 
-    /// What `row` of its own waits for before the member goes on; none for one that it can work on now, and for one that it does
-    /// not have.
+    /// What `row` of its own waits for before the member goes on; none for one where the member acts next, and for one that it
+    /// does not have.
     pub(crate) fn waits_for(&self, row: &Subtask) -> Option<String> {
-        self.own(row)?.stopped_by()
+        let own = self.own(row)?;
+        let is_asking = !own.held && own.waits == Some(WaitsFor::Asking);
+        own.stopped_by().filter(|_| !is_asking)
     }
 
     /// Whether `row` is an unfinished one of its own.

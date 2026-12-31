@@ -3,6 +3,7 @@
 mod last_turn;
 pub(crate) mod manager;
 pub mod overview;
+mod rest_end;
 
 use clap::{
     ArgGroup,
@@ -191,6 +192,7 @@ use crate::{
                 Part,
                 RequestsRoute,
             },
+            rest_end::BackAtWork,
         },
     },
     main_head::MainHead,
@@ -822,16 +824,22 @@ impl RestArgs {
             None => roster.call(name, &me, now),
         };
         let before = store.reading().roster()?;
-        let last_turns =
-            LastTurn::before(&[line(&before, company.now())?], &before, company)?;
-        let rows = match (because, before.member(name)) {
-            (Some(_), Some(member)) => {
-                daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?
-                    .get(&member.session)
-                    .map(|hand| hand.waiting_with(name))
+        let planned = [line(&before, company.now())?];
+        let last_turns = LastTurn::before(&planned, &before, company)?;
+        let hands = company.daemon().and_then(|daemon| {
+            daemon::ask::<HandsRoute>(daemon, &(), ANSWER).map_err(Refusal::from)
+        });
+        let (hands, untold) = match hands {
+            // The rows say only whom to wake: the rest ends without them.
+            Err(error) if because.is_none() => {
+                (BTreeMap::new(), Some(BackAtWork::untold(name, &error)))
             }
-            _ => None,
+            hands => (hands?, None),
         };
+        let back = BackAtWork::after(&planned, (&before, &hands), &me, company)?;
+        let hand = before.member(name).filter(|_| because.is_some());
+        let hand = hand.and_then(|member| hands.get(&member.session));
+        let rows = hand.map(|hand| hand.waiting_with(name));
         for last_turn in &last_turns {
             last_turn.ask(company)?;
         }
@@ -850,6 +858,10 @@ impl RestArgs {
         for last_turn in &last_turns {
             ctx.out.print(last_turn.to_string())?;
         }
+        for back in &back {
+            ctx.out.print(back.tell(company))?;
+        }
+        ctx.out.print(untold.unwrap_or_default())?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -890,13 +902,14 @@ impl SizeArgs {
             ctx.out.print(sizes.to_string())?;
             return Ok(ExitCode::SUCCESS);
         };
+        let hands = daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?;
         let resizing = Resizing {
             name: &name,
             size: sizes.size(&name)?,
             by: &me,
             keep: &keep.into_iter().collect(),
             limits: &company.build().limits()?,
-            hands: &daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?,
+            hands: &hands,
         };
         let before = store.reading().roster()?;
         let planned = resizing.of(&before)?;
@@ -904,8 +917,9 @@ impl SizeArgs {
             ctx.out.print(planned.to_string())?;
             return Ok(ExitCode::SUCCESS);
         }
-        let last_turns =
-            LastTurn::before(&planned.lines(&me, company.now()), &before, company)?;
+        let lines = planned.lines(&me, company.now());
+        let last_turns = LastTurn::before(&lines, &before, company)?;
+        let back = BackAtWork::after(&lines, (&before, &hands), &me, company)?;
         for last_turn in &last_turns {
             last_turn.ask(company)?;
         }
@@ -917,6 +931,9 @@ impl SizeArgs {
         ctx.out.print(resized.to_string())?;
         for last_turn in &last_turns {
             ctx.out.print(last_turn.to_string())?;
+        }
+        for back in &back {
+            ctx.out.print(back.tell(company))?;
         }
         Ok(ExitCode::SUCCESS)
     }

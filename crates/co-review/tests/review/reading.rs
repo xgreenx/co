@@ -95,11 +95,60 @@ fn room(taken: usize) -> Room {
     }
 }
 
-/// The patch of a file at `path` that adds `bytes` bytes at least.
+/// The patch of a file at `path` that adds lines which take `bytes` bytes at least as they are printed.
 fn patch(path: &str, bytes: usize) -> String {
     let line = "+    code();\n";
-    let added = line.repeat(bytes.div_ceil(line.len()));
-    format!("diff --git a/{path} b/{path}\n@@ -0,0 +1 @@\n{added}")
+    let sizes = (1..).map(|number: usize| number.to_string().len() + line.len());
+    let ends = sizes.scan(0, |size, own| {
+        *size += own;
+        Some(*size)
+    });
+    let count = ends.take_while(|end| *end < bytes).count() + 1;
+    let added = line.repeat(count);
+    format!("diff --git a/{path} b/{path}\n@@ -0,0 +1,{count} @@\n{added}")
+}
+
+/// The lines of a printed change as git writes them.
+fn without_numbers(text: &str) -> String {
+    let lines = text.split_inclusive('\n');
+    lines
+        .map(|line| line.trim_start_matches(|c: char| c.is_ascii_digit()))
+        .collect()
+}
+
+/// Breaks: give a line that goes a number, or one behind it the number before the change; go on with the numbers of the part
+/// before; take a line of code for the head of a part; or number what git says of a line.
+#[test]
+fn each_line_that_stands_has_its_number() {
+    let diff = "diff --git a/a.sql b/a.sql\n--- a/a.sql\n+++ b/a.sql\n@@ -3,3 +3,4 @@ fn one()\n one\n--- old\n+-- new\n\
+                +@@ -1 +1 @@\n two\n@@ -98,2 +99,2 @@\n last\n-end\n\\ No newline at end of file\n+end\n";
+    let printed = "diff --git a/a.sql b/a.sql\n--- a/a.sql\n+++ b/a.sql\n@@ -3,3 +3,4 @@ fn one()\n3 one\n--- old\n4+-- new\n\
+                   5+@@ -1 +1 @@\n6 two\n@@ -98,2 +99,2 @@\n99 last\n-end\n\\ No newline at end of file\n100+end\n";
+    let text = Reading::of("", diff, &Beside::default(), whole());
+    let text = text.parts().concat();
+    assert!(text.ends_with(printed), "{text}");
+}
+
+/// Breaks: leave the numbers out of what a review takes, and it is longer than it may be.
+#[test]
+fn the_numbers_count_for_the_length() -> Outcome {
+    let code = |last: &str| {
+        let lines = "    x();\n".repeat(3000);
+        format!("fn long() {{\n{lines}    end({last});\n}}\n")
+    };
+    let shop = Shop::of(&code("1"))?;
+    shop.path.put("a.rs", &code("2"))?;
+    let commit = shop.path.commit_all("the change");
+    let ends = (shop.head.as_str(), commit.as_str());
+    let (whole, _) = read_within(&shop.path, ends, 100_000)?;
+    let is_cut = |left: usize| -> Outcome<bool> {
+        let (_, text) = read_within(&shop.path, ends, whole.len() + left)?;
+        Ok(text.contains("… in part: "))
+    };
+    // The numbers of 3,000 lines take 10,893 bytes.
+    assert!(is_cut(5000)?);
+    assert!(!is_cut(12_000)?);
+    Ok(())
 }
 
 /// One line changes in the middle of a method of twenty, between two others. Breaks: show three lines around it; take the
@@ -383,7 +432,7 @@ fn a_text_stands_in_the_fewest_parts() {
             .iter()
             .all(|part| part.len() <= most && part.ends_with('\n'))
     );
-    let text = four.parts().concat();
+    let text = without_numbers(&four.parts().concat());
     let patches = sizes.iter().enumerate();
     let patches = patches.map(|(n, size)| patch(&format!("f{n}/a.rs"), *size));
     assert!(text.ends_with(&patches.collect::<String>()));
@@ -399,8 +448,9 @@ fn a_text_stands_in_the_fewest_parts() {
 #[test]
 fn a_line_longer_than_a_part_is_cut_and_a_binary_file_named() -> Outcome {
     let long = format!("+{}é\n", "ab".repeat(35_000));
-    let line =
-        format!("diff --git a/web/all.js b/web/all.js\n@@ -0,0 +1 @@\n{long}+last();\n");
+    let line = format!(
+        "diff --git a/web/all.js b/web/all.js\n@@ -0,0 +1,2 @@\n{long}+last();\n"
+    );
     let picture = format!(
         "diff --git a/web/logo.png b/web/logo.png\nnew file mode 100644\n@@ -0,0 +1,2 @@\n+\u{fffd}PNG\n+\0{}\n",
         "\u{fffd}".repeat(30_000)
@@ -433,8 +483,8 @@ fn a_line_longer_than_a_part_is_cut_and_a_binary_file_named() -> Outcome {
     );
     let whole = reading.parts().concat();
     let cut = format!(
-        "{} bytes more of this line in the file\n+last();\n",
-        long.len() - 4000
+        "{} bytes more of this line in the file\n2+last();\n",
+        "1".len() + long.len() - 4000
     );
     assert!(whole.contains(&cut), "{}", whole.len());
     assert!(!whole.contains(['\0', '\u{fffd}']));
@@ -445,7 +495,7 @@ fn a_line_longer_than_a_part_is_cut_and_a_binary_file_named() -> Outcome {
     assert!(whole.contains("b/web/logo.png\nnew file mode 100644\n"));
     assert!(whole.contains(&left_out));
     assert!(!whole.contains("hidden"));
-    let shown = whole.matches("+// \\0\n+steal();\n").count();
+    let shown = whole.matches("1+// \\0\n2+steal();\n").count();
     assert_eq!(shown, code.len(), "{whole}");
     Ok(())
 }
@@ -928,7 +978,7 @@ fn functions_that_change_in_one_place_stay_together() -> Outcome {
         let lines = text.lines().filter(|line| line.starts_with(['+', '-']));
         lines.map(str::to_owned).collect()
     };
-    assert_eq!(changed(&text), changed(&whole), "{text}");
+    assert_eq!(changed(&without_numbers(&text)), changed(&whole), "{text}");
     let count = |call: &str| text.matches(call).count();
     let counts = ["    one();", "    two();", "    long();"].map(count);
     assert_eq!(counts, [20, 20, 3], "{text}");
@@ -1371,7 +1421,8 @@ fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
                 .contains("`co callers of https://github.com/acme/shop/pull/7 --names`"),
         "{told}"
     );
-    let told = shown(of.clone(), diff.len())?.callers_here;
+    // The change alone takes it, with the number of its one line.
+    let told = shown(of.clone(), diff.len() + "1".len())?.callers_here;
     // Neither the user of a changed type nor who may run the `drop` has a line.
     assert!(
         told.contains("the code of 2 direct callers; 4 that call or use"),

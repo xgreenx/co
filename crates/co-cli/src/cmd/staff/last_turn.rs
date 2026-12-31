@@ -101,7 +101,7 @@ impl LastTurn {
 
     /// The open row or research that the chat of `session` was begun for, where a message reaches it; none for another action,
     /// whose place may be shut to messages by now.
-    fn reads(
+    pub(crate) fn reads(
         session: &str,
         roster: &Roster,
         company: &Company<'_>,

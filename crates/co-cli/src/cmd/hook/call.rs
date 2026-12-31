@@ -118,13 +118,20 @@ impl ToolInput {
     }
 }
 
-/// A tool's answer: Bash's output, each field absent for any other tool.
+/// A tool's answer, the fields that `co` reads: each absent for a tool that gives none.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolResponse {
     /// What the command printed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stdout: Option<String>,
+    /// The lines that Grep found, or the text that a Write wrote. Other tools give another thing this name.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub content: Option<String>,
     /// What a Write did: `create` for a file that was not there, `update` for another.
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
@@ -334,6 +341,15 @@ impl ToolCall {
                 })
             }
         }
+    }
+
+    /// The same call, of which the conversation reads `printed` as its output.
+    pub(crate) fn reading(&self, printed: String) -> ToolCall {
+        let mut call = self.clone();
+        let answer = call.tool_response.get_or_insert_default();
+        answer.stdout = Some(printed);
+        answer.persisted_output_path = None;
+        call
     }
 
     /// Whether the output was too long for the conversation, which holds its start alone or its two ends.
