@@ -412,7 +412,7 @@ fn a_short_id_of_several_commits_is_refused_with_their_names() -> Outcome {
 }
 
 /// Breaks: find nothing for a text or a name with quotation marks around it, in a history too; keep silent that they were left out; or
-/// leave them out where a line holds them.
+/// leave them out where a line holds them, or where a history has no older commits; or take the outer ones of a choice alone.
 #[test]
 fn marks_around_a_text_that_stands_nowhere_are_left_out() -> Outcome {
     let world = World::new()?;
@@ -438,6 +438,12 @@ fn marks_around_a_text_that_stands_nowhere_are_left_out() -> Outcome {
     let history = world.code(&["--history", "'let kept'"])?.stdout;
     assert!(history.contains("without the marks"), "{history}");
     assert!(history.contains(": a station\n"), "{history}");
+    let choice = world.code(&["'let kept'|'nobody'"])?;
+    assert!(choice.stdout.contains("without the marks"), "{choice}");
+    assert!(choice.stdout.contains(STOP), "{choice}");
+    let older = world.code(&["--skip", "5", "--history", "'kept'"])?.stdout;
+    assert!(older.contains("No others."), "{older}");
+    assert!(!older.contains("without the marks"), "{older}");
     let held = world.code(&["--history", "'kept'"])?.stdout;
     assert!(held.contains(": Notes\n"), "{held}");
     assert!(!held.contains("without the marks"), "{held}");
@@ -445,7 +451,7 @@ fn marks_around_a_text_that_stands_nowhere_are_left_out() -> Outcome {
 }
 
 /// Breaks: refuse a place that git leaves out; leave out more or less than git does by it, in a folder, at a commit or in a history; or
-/// read it from the top where it is typed in a folder.
+/// read it from the top where it is typed in a folder; or say that it looked in what was left out.
 #[test]
 fn a_place_is_left_out_as_git_leaves_it_out() -> Outcome {
     let world = World::new()?;
@@ -454,6 +460,8 @@ fn a_place_is_left_out_as_git_leaves_it_out() -> Outcome {
         "docs/deep/two.md",
         "web/docs/three.md",
         "four.md",
+        "web/[id]/five.md",
+        "web/[id]/docs/six.md",
     ];
     for file in files {
         world.commits((file, "a word\n"), &format!("Add {file}"))?;
@@ -471,6 +479,13 @@ fn a_place_is_left_out_as_git_leaves_it_out() -> Outcome {
         ("", &[":!docs/*", ":!four.md"]),
         ("", &[":!nowhere"]),
         ("", &["docs", ":!docs/deep"]),
+        ("", &[":!./docs"]),
+        ("web", &[":!../docs"]),
+        ("web", &[":!../docs/"]),
+        ("web", &[":!."]),
+        ("web/[id]", &[":!*.md"]),
+        ("web/[id]", &[":!docs"]),
+        ("web/[id]", &[":!../docs/*"]),
         ("web", &[":!docs"]),
         ("web", &[":!/docs"]),
         ("web", &[":(top,exclude)docs"]),
@@ -515,6 +530,18 @@ fn a_place_is_left_out_as_git_leaves_it_out() -> Outcome {
     let none = world.code(&["--in", "docs", "--in", ":!docs", "a word"])?;
     assert_eq!(none.code, Some(1), "{none}");
     assert!(none.stderr.contains("leaves no file here"), "{none}");
+    let out = world.code(&["--in", ":!../docs", "a word"])?;
+    assert!(out.stderr.contains("leads out of the clone"), "{out}");
+    let alone = world.code(&["--in", ":!docs", "a word"])?.stdout;
+    assert!(
+        alone.contains(" lines outside `docs` hold that text"),
+        "{alone}"
+    );
+    let part = world
+        .code(&["--in", "web", "--in", ":!web/docs", "a word"])?
+        .stdout;
+    let told = " lines in `web` without `web/docs` hold that text";
+    assert!(part.contains(told), "{part}");
     Ok(())
 }
 

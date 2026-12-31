@@ -354,7 +354,9 @@ impl Indexed {
             let left = room.saturating_sub(told.text.len());
             let share = left / (asked.history.len() - nth);
             let mut answer = self.history(&mut source, &question, share);
-            if let Some(bare) = Choice::between_marks(what)
+            // Past the newest ones it may have no others, and it was found.
+            if asked.skip == 0
+                && let Some(bare) = Choice::between_marks(what)
                 && answer.as_ref().is_ok_and(|one| !one.is_found)
             {
                 writeln!(
@@ -363,7 +365,7 @@ impl Indexed {
                 )
                 .ok();
                 let question = Question {
-                    what: bare,
+                    what: &bare,
                     ..question
                 };
                 answer = self.history(&mut source, &question, share);
@@ -679,7 +681,7 @@ impl Indexed {
         if question.is_text {
             command += " --text";
         }
-        for place in question.within.iter().flat_map(|within| &within.places) {
+        for place in question.within.iter().flat_map(|within| within.typed()) {
             write!(command, " --in {}", super::quoted(place)).ok();
         }
         write!(command, " --history {}", super::quoted(question.what)).ok();

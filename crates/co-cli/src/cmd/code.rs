@@ -609,7 +609,8 @@ impl Indexed {
         ))
     }
 
-    /// The one commit of `repo` whose id begins with `short`, in the daemon's copy or in the clone of it that holds `folder`.
+    /// The one commit of `repo` whose id begins with `short`, in the daemon's copy or in the clone of it that holds `folder`; where
+    /// neither has one, GitHub names it.
     fn whole_id(
         (repo, short): (&Repo, &str),
         folder: &Path,
@@ -1393,7 +1394,7 @@ impl Indexed {
         }
         let place = within.map(Within::told).unwrap_or_default();
         let places: Vec<&str> = within
-            .map(|within| within.places.iter().map(String::as_str).collect())
+            .map(|within| within.typed().collect())
             .unwrap_or_default();
         let Lines { mut hits, unread } = source.search(Sought::Names(names), within)?;
         if let Some(why) = unread {
@@ -1571,7 +1572,7 @@ impl Indexed {
         let mut names: Vec<&str> = Vec::new();
         // The lists that are the outline of a file, each by its place among all.
         let mut outlines: Vec<(usize, Outline)> = Vec::new();
-        let mut words: Vec<(&str, Option<Meant>)> = Vec::new();
+        let mut bared: Vec<Cow<'_, str>> = Vec::new();
         for word in &asked.names {
             let bare = source.without_marks(word, within);
             if bare.is_some() {
@@ -1581,9 +1582,12 @@ impl Indexed {
                 )
                 .ok();
             }
-            let word = bare.unwrap_or(word);
-            words.push((word, (!asked.text).then(|| self.meant(word, within))));
+            bared.push(bare.map_or(Cow::Borrowed(word), Cow::Owned));
         }
+        let words = bared.iter().map(|word| &**word);
+        let words =
+            words.map(|word| (word, (!asked.text).then(|| self.meant(word, within))));
+        let words: Vec<(&str, Option<Meant>)> = words.collect();
         let files = words.iter().filter_map(|(_, meant)| match meant {
             Some(Meant::File(file, _)) => Some(file.as_str()),
             _ => None,
@@ -2208,7 +2212,26 @@ fn here() -> Result<PathBuf, Refusal> {
 impl Within {
     /// The places, as a sentence names them behind what it looks for.
     fn told(&self) -> String {
-        format!(" in `{}`", self.places.join("`, `"))
+        let mut told = match self.places.is_empty() {
+            true => String::new(),
+            false => format!(" in `{}`", self.places.join("`, `")),
+        };
+        let left_out: Vec<&str> = self.left_out.iter().map(|one| &*one.path).collect();
+        if !left_out.is_empty() {
+            let word = if told.is_empty() {
+                "outside"
+            } else {
+                "without"
+            };
+            write!(told, " {word} `{}`", left_out.join("`, `")).ok();
+        }
+        told
+    }
+
+    /// All of them as they were typed, those too that leave something out.
+    fn typed(&self) -> impl Iterator<Item = &str> {
+        let left_out = self.left_out.iter().map(|one| &*one.typed);
+        self.places.iter().map(String::as_str).chain(left_out)
     }
 }
 
