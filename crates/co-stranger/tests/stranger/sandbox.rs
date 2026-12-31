@@ -20,7 +20,15 @@ use std::{
     },
 };
 
-use co_stranger::Proof;
+use co_stranger::{
+    Interrupt,
+    Proof,
+};
+use rustix::process::{
+    Signal,
+    getpid,
+    kill_process,
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -88,6 +96,15 @@ impl World {
 
     /// Whether the proof passes with a `co` whose parts are [`PARTS`] but for `other`, and what it prints.
     fn goes(&self, other: &[(&str, &str)]) -> Outcome<(bool, String)> {
+        self.goes_until(other, Interrupt::default())
+    }
+
+    /// The same of a proof that `interrupt` ends.
+    fn goes_until(
+        &self,
+        other: &[(&str, &str)],
+        interrupt: Interrupt,
+    ) -> Outcome<(bool, String)> {
         let cases = PARTS.map(|(name, does)| {
             let other = other.iter().find(|(part, _)| *part == name);
             format!("{name}) {} ;;\n", other.map_or(does, |(_, does)| does))
@@ -105,6 +122,7 @@ impl World {
             path: World::path()?,
             refused: 1,
             summary: None,
+            interrupt,
         };
         let mut said = Vec::new();
         let passed = proof.goes(&program, &mut said)?;
@@ -203,12 +221,27 @@ fn a_user_with_a_company_is_left_alone() -> Outcome {
     Ok(())
 }
 
-/// The developer ends at once, and the reviewer waits for it.
-#[test]
+/// Waits until no process has `text` in its command line.
 #[expect(
     clippy::disallowed_methods,
-    reason = "nothing tells of the end of a member that somebody else started"
+    reason = "nothing tells of the end of a process that somebody else started"
 )]
+fn none_runs(text: &str) -> Outcome {
+    let until = Instant::now() + Duration::from_secs(10);
+    while Command::new("/usr/bin/pgrep")
+        .args(["-f", text])
+        .stdout(Stdio::null())
+        .status()?
+        .success()
+    {
+        assert!(Instant::now() < until, "{text} still runs");
+        thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
+/// The developer ends at once, and the reviewer waits for it.
+#[test]
 fn no_member_outlives_the_proof() -> Outcome {
     let world = World::new()?;
     world.stops(
@@ -217,17 +250,7 @@ fn no_member_outlives_the_proof() -> Outcome {
         &[("open", "exit 7")],
     )?;
     let script = format!("{}/stranger-.*/reviewer.sh", world.user()?.display());
-    let until = Instant::now() + Duration::from_secs(10);
-    while Command::new("/usr/bin/pgrep")
-        .args(["-f", &script])
-        .stdout(Stdio::null())
-        .status()?
-        .success()
-    {
-        assert!(Instant::now() < until, "the reviewer still waits");
-        thread::sleep(Duration::from_millis(200));
-    }
-    Ok(())
+    none_runs(&script)
 }
 
 #[test]
@@ -244,6 +267,44 @@ fn an_open_sandbox_is_found() -> Outcome {
     ] {
         fs::write(&world.profile, format!("(version 1)(allow default){rules}"))?;
         world.stops("no network", let_in, &[])?;
+    }
+    Ok(())
+}
+
+/// The signal comes while the daemon serves and `co task list` hangs. The daemon stands in a process group of its own, as
+/// each command does, so the signal reaches the proof alone.
+#[test]
+fn an_interrupted_proof_leaves_nothing_behind() -> Outcome {
+    for signal in [Signal::INT, Signal::TERM, Signal::HUP] {
+        let world = World::new()?;
+        let user = world.user()?;
+        let asked = world.folder.path().join("asked");
+        let made = Command::new("/usr/bin/mkfifo").arg(&asked).status()?;
+        assert!(made.success());
+        let task = format!("echo > '{}'; exec sleep 600", asked.display());
+        // Its command line names the home for as long as it runs.
+        let daemon = "mkdir \"$home/../.cache/co\" \"$home/../.local/state/co\"; while :; do sleep 0.1; done";
+        let interrupt = Interrupt::by_signal()?;
+        let sends = thread::spawn(move || {
+            // The pipe opens once the command writes to it.
+            fs::read(&asked)?;
+            Ok::<_, std::io::Error>(kill_process(getpid(), signal)?)
+        });
+        let began = Instant::now();
+        let (passed, said) =
+            world.goes_until(&[("daemon", daemon), ("task", &task)], interrupt)?;
+        assert!(began.elapsed() < Duration::from_secs(100), "{said}");
+        assert!(!passed && said.contains("it was interrupted"), "{said}");
+        sends.join().expect("it sends")?;
+        for above in [".cache", ".local/state"] {
+            let left = fs::read_dir(user.join(above))?.count();
+            assert_eq!(left, 0, "{signal:?} left something in {above}");
+        }
+        let mut homes = fs::read_dir(&user)?.collect::<Result<Vec<_>, _>>()?;
+        homes
+            .retain(|entry| entry.file_name().to_string_lossy().starts_with("stranger-"));
+        assert!(homes.is_empty(), "{homes:?}");
+        none_runs(&format!("{}/stranger-", user.display()))?;
     }
     Ok(())
 }
