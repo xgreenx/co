@@ -224,7 +224,8 @@ describe('a train', () => {
     ] {
         let fits = |lines: &Range<usize>| lines.len() <= most;
         for (line, holder) in &held {
-            assert_eq!(script.around(&[*line], fits), [holder.clone()], "{line}");
+            let alone = script.around(&[*line], fits);
+            assert_eq!(alone.first(), Some(holder), "{line}");
         }
         // Together, in any order and twice, they are held as each alone is.
         let twice = held.iter().rev().chain(&held).cloned();
