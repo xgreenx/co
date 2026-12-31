@@ -343,6 +343,15 @@ impl ToolCall {
         }
     }
 
+    /// The same call, of which the conversation reads `printed` as its output.
+    pub(crate) fn reading(&self, printed: String) -> ToolCall {
+        let mut call = self.clone();
+        let answer = call.tool_response.get_or_insert_default();
+        answer.stdout = Some(printed);
+        answer.persisted_output_path = None;
+        call
+    }
+
     /// Whether the output was too long for the conversation, which holds its start alone or its two ends.
     pub fn went_to_a_file(&self) -> bool {
         let response = self.tool_response.as_ref();

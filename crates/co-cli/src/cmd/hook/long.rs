@@ -13,7 +13,10 @@ use std::{
     },
 };
 
-use co_core::ToolUseId;
+use co_core::{
+    HookRoom,
+    ToolUseId,
+};
 use co_review::{
     kept::mark,
     reading::Printed,
@@ -88,13 +91,15 @@ impl Whole {
 
 /// What a command answered, each field as it came. Whoever replaces it gives each one back, also one that a later Claude Code
 /// adds: it takes no answer of another shape.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct Answered(BTreeMap<String, Box<RawValue>>);
 
 impl Answered {
     /// The field with what the command printed.
     const PRINTED: &str = "stdout";
+    /// The field with what stands behind that in the conversation, such as the folder that the shell went back to.
+    const BEHIND: &str = "stderr";
     /// The field that is there where Claude Code wrote the output to a file itself.
     const FILE: &str = "persistedOutputPath";
     /// The field that says whether the output is a picture.
@@ -107,8 +112,13 @@ impl Answered {
     }
 
     /// What the command printed.
-    fn printed(&self) -> Option<String> {
-        serde_json::from_str(self.0.get(Answered::PRINTED)?.get()).ok()
+    pub(crate) fn printed(&self) -> Option<String> {
+        self.text(Answered::PRINTED)
+    }
+
+    /// The text in `field`; none where it is not there, or is none that can be given back sign for sign.
+    fn text(&self, field: &str) -> Option<String> {
+        serde_json::from_str(self.0.get(field)?.get()).ok()
     }
 
     /// The same answer, with `text` as what the command printed.
@@ -116,6 +126,78 @@ impl Answered {
         let text = to_raw_value(text).ok()?;
         self.0.insert(Answered::PRINTED.to_owned(), text);
         Some(self)
+    }
+}
+
+/// The answer of a command whose output has room behind it for what `co` adds. It is all that Claude Code shows of an
+/// output, and of one with more UTF-16 units it keeps the first 2 KB, the command's own too: so the text ends well before that.
+pub(crate) struct Roomy {
+    answered: Answered,
+    printed: String,
+    room: HookRoom,
+}
+
+impl Roomy {
+    /// What stands before and behind the added text, so that nobody takes it for the command's.
+    const FRAME: (&str, &str) = (
+        "\n\n[co adds the lines from here on, the command did not print them]\n",
+        "\n[co's lines end here]",
+    );
+    /// The characters that stay free, for what Claude Code itself writes beside an output.
+    const RESERVE: usize = 1_000;
+
+    /// That of the hook's input `text`, or `cut`, which the conversation reads in its place, in a session that shows as much of
+    /// an output as `shown` says; none for another tool, a picture, or an output that Claude Code wrote to a file.
+    pub(crate) fn of(
+        text: &str,
+        cut: Option<&Answered>,
+        shown: Printed,
+    ) -> Option<Roomy> {
+        let input: LongInput = serde_json::from_str(text).ok()?;
+        if !input.is_replaceable() {
+            return None;
+        }
+        let answered = cut.cloned().unwrap_or(input.tool_response);
+        let printed = answered.printed()?;
+        // One that does not read may have any length, so nothing is put before it.
+        let behind = match answered.0.contains_key(Answered::BEHIND) {
+            true => answered.text(Answered::BEHIND)?,
+            false => String::new(),
+        };
+        let (begins, ends) = Roomy::FRAME;
+        let taken =
+            [&printed, &behind, begins, ends].map(|text| text.encode_utf16().count());
+        let room = HookRoom::of(shown.shown().min(Printed::MOST))
+            .less(taken.iter().sum::<usize>() + Roomy::RESERVE);
+        Some(Roomy {
+            answered,
+            printed,
+            room,
+        })
+    }
+
+    /// `output`, as a transcript holds it, without what `co` added behind it.
+    pub(crate) fn without(mut output: String) -> String {
+        let (begins, ends) = Roomy::FRAME;
+        // The code between them may hold either line itself.
+        if let (Some(from), Some(to)) = (output.find(begins), output.rfind(ends))
+            && from < to
+        {
+            output.replace_range(from..to + ends.len(), "");
+        }
+        output
+    }
+
+    /// The room of the added text.
+    pub(crate) fn room(&self) -> HookRoom {
+        self.room
+    }
+
+    /// The answer with `told` behind all that the command printed.
+    pub(crate) fn with(self, told: &str) -> Option<Answered> {
+        let (begins, ends) = Roomy::FRAME;
+        self.answered
+            .with(&format!("{}{begins}{told}{ends}", self.printed))
     }
 }
 
@@ -133,6 +215,15 @@ struct LongInput {
 }
 
 impl LongInput {
+    /// Whether the conversation can read another text in place of the output: that of a command, no picture, which Claude Code
+    /// did not write to a file.
+    fn is_replaceable(&self) -> bool {
+        self.tool_name == "Bash"
+            && self.hook_event_name == Event::PostToolUse
+            && !self.tool_response.0.contains_key(Answered::FILE)
+            && !self.tool_response.is_picture()
+    }
+
     /// The file for the whole output, beside those that Claude Code writes itself, which go with the transcript; none for
     /// an id that names no file.
     fn file(&self) -> Option<PathBuf> {
@@ -210,11 +301,7 @@ impl Long {
             return None;
         }
         let input: LongInput = serde_json::from_str(text).ok()?;
-        if input.tool_name != "Bash"
-            || input.hook_event_name != Event::PostToolUse
-            || input.tool_response.0.contains_key(Answered::FILE)
-            || input.tool_response.is_picture()
-        {
+        if !input.is_replaceable() {
             return None;
         }
         let file = input.file()?;
