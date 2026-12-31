@@ -23,7 +23,9 @@ use co_core::{
 };
 use co_messages::queue::QueueCheck;
 use co_run::{
+    Digests,
     Lanes,
+    Lister,
     Server,
     ServerError,
 };
@@ -52,6 +54,10 @@ pub enum ServerCommand {
     /// lost. Another computer's `co` calls it there.
     #[command(hide = true)]
     Run(ServeArgs),
+    /// Prints the names of the built tests that a run keeps to, a line each. Their list comes by standard input. The script of
+    /// a run asks it on the machine that built them.
+    #[command(hide = true)]
+    Picked(PickedArgs),
     /// Set up an empty Ubuntu 24.04, or bring what a machine lacks. It shows the machine's fingerprint and waits for your yes.
     /// Runs go to a new machine once it lacks nothing, and until then to the old one.
     Prepare(PrepareArgs),
@@ -75,6 +81,15 @@ pub struct ServeArgs {
     /// How much of the machine's memory it may take, in percent.
     #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(1..=100))]
     memory: Option<u8>,
+}
+
+/// `co server picked`.
+#[derive(Debug, Args)]
+pub struct PickedArgs {
+    /// The digests of the tests that the run keeps to.
+    digests: Digests,
+    /// Who made the list: `cargo` or `nextest`.
+    lister: Lister,
 }
 
 /// What `co server` works with.
@@ -284,6 +299,33 @@ impl ServeArgs {
     }
 }
 
+impl PickedArgs {
+    /// Prints them on a machine that has no company.
+    pub(crate) fn alone(&self) -> ExitCode {
+        match self.print() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                // It may be closed; the exit code still says it.
+                writeln!(io::stderr(), "co server: {error}").ok();
+                ExitCode::FAILURE
+            }
+        }
+    }
+
+    fn print(&self) -> io::Result<()> {
+        let list = io::read_to_string(io::stdin())?;
+        let built = self.digests.among(self.lister.names(&list)?);
+        let mut out = io::stdout().lock();
+        for name in &built.names {
+            writeln!(out, "{name}")?;
+        }
+        match built.lacks() {
+            Some(lacks) => writeln!(io::stderr(), "{lacks}"),
+            None => Ok(()),
+        }
+    }
+}
+
 impl Command for ServerCommand {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Read
@@ -296,6 +338,7 @@ impl Command for ServerCommand {
     ) -> Result<ExitCode, Refusal> {
         match self {
             ServerCommand::Run(args) => return Ok(args.alone()),
+            ServerCommand::Picked(args) => return Ok(args.alone()),
             ServerCommand::Prepare(args) => args.prepare(&Desk::of(ctx)?, ctx)?,
             ServerCommand::Check => {
                 if !ServerCommand::check(&Desk::of(ctx)?, ctx)? {

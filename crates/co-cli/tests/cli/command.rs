@@ -1367,6 +1367,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "git-ssh -- git@host git-upload-pack",
                 "timeout 30 gh pr merge 1",
                 "server check",
+                "server picked AAAA cargo",
                 "server prepare ubuntu@192.0.2.7",
                 "server run --memory 40",
                 "claude -p hi",
