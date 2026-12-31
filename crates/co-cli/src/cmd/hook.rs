@@ -12,6 +12,7 @@
 //! `hook settings` prints the settings that call them, and `hook clones` git's settings for the clones of the
 //! repositories strangers read.
 
+pub(crate) mod answers;
 mod bare;
 pub mod call;
 pub mod compact;
@@ -172,7 +173,8 @@ pub enum Hook {
     /// the caller's unread messages that this conversation holds no delivery of, each recorded as posted to it. In place of
     /// a command's long output it gives its two ends and the path of a file with all of it; a review that `co pr take`
     /// printed in the call stays whole. Where the call was the turn's last act, `--last`, and went through, it ends the turn,
-    /// or adds what the Stop hook would hold it for. Else nothing.
+    /// or adds what the Stop hook would hold it for. The answer that `co code` kept in the call goes whole behind its output, a
+    /// subagent's too. Else nothing.
     Post(PostHook),
     /// Claude Code's PostToolUseFailure hook: reads its input on standard input and, when a failed command's output
     /// may have lost its end to what Claude Code keeps of one, says so beside it, and adds the caller's unread messages as

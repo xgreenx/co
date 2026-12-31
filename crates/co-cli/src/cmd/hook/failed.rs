@@ -33,6 +33,7 @@ use serde::Deserialize;
 use crate::{
     Context,
     cmd::hook::{
+        answers::Taker,
         call::{
             ToolCall,
             ToolInput,
@@ -180,14 +181,22 @@ impl FailedHook {
         if !lines.is_empty() {
             added.push(lines.join(" "));
         }
+        let call = input.tool_name.map(|tool_name| ToolCall {
+            tool_name,
+            tool_input: input.tool_input,
+            tool_response: input.tool_response,
+            error: input.error,
+        });
+        let now = ctx.company.now();
+        let taker = Home::of_env()
+            .ok()
+            .and_then(|home| Taker::of((&input.whose, call.as_ref()), &home, now));
+        // A subagent's turn is not the conversation's.
+        if let (Some(taker), None) = (&taker, &whose) {
+            taker.takes(false, (&mut added, &mut None));
+        }
         if let Some((conversation, home)) = whose {
             let lines = Lines::of(&home);
-            let call = input.tool_name.map(|tool_name| ToolCall {
-                tool_name,
-                tool_input: input.tool_input,
-                tool_response: input.tool_response,
-                error: input.error,
-            });
             // The turn goes on behind a call that failed, also where the act in it went through.
             if call.as_ref().is_some_and(ToolCall::is_last)
                 && let Err(error) = lines.take_last(&conversation, ctx.company.now())
@@ -201,6 +210,10 @@ impl FailedHook {
                 conversation: &conversation,
                 call: input.whose.call(),
             };
+            let is_over = additions.is_over(input.whose.began(now));
+            if let Some(taker) = taker {
+                taker.takes(is_over, (&mut added, &mut None));
+            }
             additions.add_lines(&refused, call.as_ref(), (&mut added, &mut None));
             let runs = LongRuns::of(&home, &conversation);
             let room = additions.add_questions(&runs, &ended, &mut added);
@@ -209,7 +222,7 @@ impl FailedHook {
                 .into_iter()
                 .chain(refused.iter().map(Brought::refused))
                 .collect();
-            if !additions.is_over(input.whose.began(ctx.company.now())) {
+            if !is_over {
                 let asked = PostAsk {
                     conversation: conversation.as_str().parse().ok(),
                     room,

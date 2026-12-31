@@ -65,6 +65,7 @@ use co_review::{
         List,
         Look,
         PlainRead,
+        mark,
     },
     reading::{
         ByName,
@@ -108,6 +109,10 @@ use crate::{
         daemon::copies::StateCopies,
         doers::FetchesAs as _,
         hook::{
+            answers::{
+                Answers,
+                FOLLOWS,
+            },
             long::Whole,
             post::Conversation,
             seen::{
@@ -227,6 +232,8 @@ pub(crate) struct Reader {
     /// The folder of its looks.
     looks: PathBuf,
     seen: Seen,
+    /// Where an answer waits for the hook behind its call.
+    answers: Answers,
 }
 
 /// A look that a conversation had.
@@ -256,7 +263,14 @@ impl Reader {
         Reader {
             looks: home.cache(LOOKS).join(conversation.as_str()),
             seen: Seen::of(home, conversation),
+            answers: Answers::of(home, conversation),
         }
+    }
+
+    /// Whether `text` stands in it by [`Seen::marked`]; not where that is not known.
+    fn has(&self, text: String) -> bool {
+        let has = self.seen.has(&[text]);
+        has.is_ok_and(|has| !has.is_empty())
     }
 
     /// What it has of `files` of `repo`: the repository `lent` holds the commits of the reviews.
@@ -628,6 +642,16 @@ impl Indexed {
             };
         }
         meant
+    }
+
+    /// What tells the answers apart that begin the same: how many files differ says nothing new.
+    fn begins_as(&self) -> String {
+        let read = match &self.tree {
+            Tree::Folder => "folder",
+            Tree::Commit(at) => at.as_str(),
+        };
+        let differs = !self.differ.is_empty();
+        format!("{} {read} {} {differs}", self.repo, self.index.commit())
     }
 
     /// The first line: which commit tells the callers, and of which files it does not know the newest code.
@@ -1185,15 +1209,15 @@ impl Indexed {
     }
 
     /// What the names mean that are `asked` for, in the files that its places hold, each with its code and as much around it as
-    /// `level` says, as far as `reader` lacks it.
+    /// `level` says, as far as `reader` lacks it. The answer `begins` so.
     fn told(
         &self,
         asked: &CodeArgs,
         (level, printed): (Level, Printed),
-        reader: Option<&Reader>,
+        (reader, begins): (Option<&Reader>, String),
     ) -> Result<Told, Refusal> {
         let mut found = Found {
-            told: self.begins(),
+            told: begins,
             ..Found::default()
         };
         let mut is_found = false;
@@ -1892,8 +1916,8 @@ impl Command for CodeArgs {
         };
         let Some(indexed) = indexed else {
             return Err(Refusal::new(
-                "co code: no commit at or before the last one here has an index: the daemon makes them of main and of the open \
-                 requests of the repositories that it follows"
+                "co code: no commit at or before the last one here has an index, so `git show` and `git grep` are right here: the \
+                 daemon makes indexes of main and of the open requests of the repositories that it follows"
                     .to_owned(),
             ));
         };
@@ -1909,18 +1933,38 @@ impl Command for CodeArgs {
         };
         let reader = Reader::of(&ctx.company)?;
         let spared = reader.as_ref().filter(|_| !self.whole);
+        let line = spared.and_then(|reader| reader.answers.line());
+        let begins_as = indexed.begins_as();
+        // Only the hook notes that they were read.
+        let is_begun =
+            line.is_some() && spared.is_some_and(|reader| reader.has(begins_as.clone()));
+        let begins = match is_begun {
+            true => String::new(),
+            false => indexed.begins(),
+        };
         let Told {
             text,
             is_found,
             look,
-        } = indexed.told(&self, (level, printed), spared)?;
+        } = indexed.told(&self, (level, printed), (spared, begins))?;
         match reader {
-            Some(Reader { looks, .. }) => {
+            Some(Reader { looks, answers, .. }) => {
+                let of_look = look.as_ref().map(|look| look.mark.clone());
                 if let Some(Err(error)) = look.map(|look| look.write(&looks)) {
                     // Its reader has it all the same: it is printed once more.
                     tracing::warn!(%error, "what co code printed is not noted");
                 }
-                ctx.out.print(Whole(text))?;
+                let marks = of_look.into_iter().chain([mark(&begins_as)]).collect();
+                let kept = line
+                    .map(|line| answers.keep(line, (&text, marks), ctx.company.now()));
+                match kept {
+                    Some(Ok(())) => ctx.out.print(FOLLOWS)?,
+                    Some(Err(error)) => {
+                        tracing::warn!(%error, "the answer of co code is not kept, so it stands here");
+                        ctx.out.print(Whole(text))?;
+                    }
+                    None => ctx.out.print(Whole(text))?,
+                }
             }
             None => ctx.out.print(text)?,
         }

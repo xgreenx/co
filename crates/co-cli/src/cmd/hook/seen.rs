@@ -112,17 +112,20 @@ impl Seen {
         &self,
         texts: impl Iterator<Item = &'t str>,
     ) -> io::Result<()> {
-        let mut texts = texts.peekable();
-        if texts.peek().is_none() {
+        self.marked(texts.map(mark))
+    }
+
+    /// The same of the texts that have these `marks`.
+    pub(crate) fn marked(
+        &self,
+        marks: impl IntoIterator<Item = String>,
+    ) -> io::Result<()> {
+        let mut marks = marks.into_iter().peekable();
+        if marks.peek().is_none() {
             return Ok(());
         }
         let length = fs::metadata(self.transcript()?.path())?.len();
-        texts.try_for_each(|text| {
-            self.add(&SeenPart {
-                mark: mark(text),
-                length,
-            })
-        })
+        marks.try_for_each(|mark| self.add(&SeenPart { mark, length }))
     }
 
     /// Those of `texts` that stand in the conversation still, by [`Seen::told`].

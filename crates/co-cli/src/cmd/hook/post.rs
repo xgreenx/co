@@ -94,6 +94,10 @@ use crate::{
             Behind,
             Block,
             StopHook,
+            answers::{
+                Taker,
+                Thread,
+            },
             call::ToolCall,
             lines::{
                 Lines,
@@ -437,6 +441,15 @@ impl PostInput {
             .parse()?;
         Ok(Some(conversation))
     }
+
+    /// Who reads what the hook adds, and in which conversation; none for a mod's call.
+    pub(crate) fn reader(&self) -> Option<(Conversation, Thread)> {
+        if self.tool_use_id.as_ref().is_some_and(ToolUseId::is_mods) {
+            return None;
+        }
+        let thread = self.agent_id.clone().map_or(Thread::Main, Thread::Sub);
+        Some((self.session_id.as_deref()?.parse().ok()?, thread))
+    }
 }
 
 /// A Claude conversation's id as a file name: letters, digits and `-`, at most 64 of them.
@@ -759,7 +772,17 @@ impl PostHook {
                 Ok(conversation.map(|conversation| (conversation, input, home)))
             });
         match placed {
-            Ok(None) => {}
+            Ok(None) => {
+                let input = serde_json::from_str::<PostInput>(text).ok();
+                let taker = input.zip(Home::of_env().ok()).and_then(|(input, home)| {
+                    Taker::of((&input, call.as_ref()), &home, ctx.company.now())
+                });
+                if let Some(taker) = taker {
+                    let shown = Printed::of(ctx.company.env());
+                    roomy = Roomy::of(text, answered.as_ref(), shown);
+                    taker.takes(false, (&mut added, &mut roomy));
+                }
+            }
             Ok(Some((_, input, _))) if self.is_stale(ctx, &input) => {
                 Block::of("Every message that this prompt names is read.".to_owned())
                     .print(ctx)?;
@@ -806,6 +829,11 @@ impl PostHook {
                 };
                 let shown = Printed::of(ctx.company.env());
                 roomy = Roomy::of(text, answered.as_ref(), shown);
+                let now = ctx.company.now();
+                let is_over = additions.is_over(input.began(now));
+                if let Some(taker) = Taker::of((&input, call.as_ref()), &home, now) {
+                    taker.takes(is_over, (&mut added, &mut roomy));
+                }
                 additions.add_lines(&refused, call.as_ref(), (&mut added, &mut roomy));
                 let reads = reads.as_ref().or(call.as_ref());
                 let look = reads.and_then(|reads| Some((additions.look(reads)?, reads)));
@@ -833,7 +861,6 @@ impl PostHook {
                     },
                 };
                 let began = input.began(ctx.company.now());
-                let is_over = additions.is_over(began);
                 // Taken also where something was added: the note is of this call alone.
                 let went_through = began.is_some_and(|began| {
                     call.as_ref().is_some_and(ToolCall::may_be_last)
