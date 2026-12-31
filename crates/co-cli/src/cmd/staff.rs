@@ -3,6 +3,7 @@
 mod last_turn;
 pub(crate) mod manager;
 pub mod overview;
+mod rest_end;
 
 use clap::{
     ArgGroup,
@@ -191,6 +192,7 @@ use crate::{
                 Part,
                 RequestsRoute,
             },
+            rest_end::BackAtWork,
         },
     },
     main_head::MainHead,
@@ -822,16 +824,13 @@ impl RestArgs {
             None => roster.call(name, &me, now),
         };
         let before = store.reading().roster()?;
-        let last_turns =
-            LastTurn::before(&[line(&before, company.now())?], &before, company)?;
-        let rows = match (because, before.member(name)) {
-            (Some(_), Some(member)) => {
-                daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?
-                    .get(&member.session)
-                    .map(|hand| hand.waiting_with(name))
-            }
-            _ => None,
-        };
+        let planned = [line(&before, company.now())?];
+        let last_turns = LastTurn::before(&planned, &before, company)?;
+        let hands = daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?;
+        let back = BackAtWork::after(&planned, (&before, &hands), &me, company)?;
+        let hand = before.member(name).filter(|_| because.is_some());
+        let hand = hand.and_then(|member| hands.get(&member.session));
+        let rows = hand.map(|hand| hand.waiting_with(name));
         for last_turn in &last_turns {
             last_turn.ask(company)?;
         }
@@ -849,6 +848,9 @@ impl RestArgs {
         ctx.out.print(rows.unwrap_or_default())?;
         for last_turn in &last_turns {
             ctx.out.print(last_turn.to_string())?;
+        }
+        for back in &back {
+            ctx.out.print(back.tell(company))?;
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -890,13 +892,14 @@ impl SizeArgs {
             ctx.out.print(sizes.to_string())?;
             return Ok(ExitCode::SUCCESS);
         };
+        let hands = daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?;
         let resizing = Resizing {
             name: &name,
             size: sizes.size(&name)?,
             by: &me,
             keep: &keep.into_iter().collect(),
             limits: &company.build().limits()?,
-            hands: &daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?,
+            hands: &hands,
         };
         let before = store.reading().roster()?;
         let planned = resizing.of(&before)?;
@@ -909,14 +912,18 @@ impl SizeArgs {
         for last_turn in &last_turns {
             last_turn.ask(company)?;
         }
-        let resized = store.write(|write| {
+        let (resized, lines) = store.write(|write| {
             let resized = resizing.of(&Roster::of(write)?)?;
-            write.add_rows(&resized.lines(&me, company.now()), SIZE)?;
-            Ok::<_, Refusal>(resized)
+            let lines = resized.lines(&me, company.now());
+            write.add_rows(&lines, SIZE)?;
+            Ok::<_, Refusal>((resized, lines))
         })?;
         ctx.out.print(resized.to_string())?;
         for last_turn in &last_turns {
             ctx.out.print(last_turn.to_string())?;
+        }
+        for back in BackAtWork::after(&lines, (&before, &hands), &me, company)? {
+            ctx.out.print(back.tell(company))?;
         }
         Ok(ExitCode::SUCCESS)
     }

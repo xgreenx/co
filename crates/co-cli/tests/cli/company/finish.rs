@@ -202,12 +202,15 @@ fn a_member_whose_commands_do_not_read_rests_all_the_same() {
     }
 }
 
-/// Break: say nothing of the rows that nobody goes on with while their member rests.
+/// Breaks: say nothing of the rows that nobody goes on with while their member rests; or end the rest without a word to the
+/// member, and its chat stands at the row until somebody asks.
 #[test]
 fn a_rest_names_the_rows_that_wait_with_the_member() {
     let case = Case::new();
     let post = case.daemon();
-    case.hire("dev-ring", "developer");
+    for key in ["dev-ring", "dev-bell"] {
+        case.hire(key, "developer");
+    }
     let hand = InHand {
         rows: vec!["T-0001/Menu".parse().expect("a row")],
         ..InHand::default()
@@ -222,6 +225,22 @@ fn a_rest_names_the_rows_that_wait_with_the_member() {
     let ran = case.co("manager", &["staff", "rest", "dev-ring", "--end"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert!(!ran.out.contains("waits"), "{}", ran.out);
+    assert!(ran.out.contains("dev-ring was told"), "{}", ran.out);
+    let mail = post.mail("developer/work/T-0001/Menu");
+    let [(Kind::Prompt, text)] = mail.as_slice() else {
+        panic!("{mail:?}");
+    };
+    assert!(text.contains("these rows go on: T-0001/Menu."), "{text}");
+
+    case.co(
+        "manager",
+        &["staff", "size", "small", "--keep", "dev-bell"],
+        "",
+    );
+    let ran = case.co("manager", &["staff", "size", "full"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let mail = post.mail("developer/work/T-0001/Menu");
+    assert_eq!(mail.len(), 1, "{mail:?}: {}", ran.out);
 }
 
 /// Break: write the rest first, and the ask is of a time at which the member already sleeps, so that nothing wakes it for it.
