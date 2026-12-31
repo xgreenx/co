@@ -54,6 +54,7 @@ use serde::{
 
 use super::{
     Carries,
+    Needed,
     Needs,
     NoCarry,
     Task,
@@ -1730,9 +1731,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
     /// seat at the head is left to answer ([`Turns::unanswered`]) or their round is over ([`Asks::mover`]). Once every group approves
     /// and no member objects, the team lead to merge, with no manager verdict. While one objects: the team
     /// lead, to decide the round, for a `changes` given after its approve; that member, for one the lead approved
-    /// over. Where the settings of now ask for no review of a team lead, none is waited for. The team lead is the one the task lists, else the standing member whose team-lead verdict stands at the
-    /// head. The manager is woken only where the PR has neither. A PR GitHub reported merged or closed has no
-    /// turn, whoever merged it.
+    /// over. The team lead is the one the task lists, else the standing member whose team-lead verdict stands at the
+    /// head; none is waited for where what is known of now asks for no review of one. The manager is woken only where the
+    /// PR has neither. A PR GitHub reported merged or closed has no turn, whoever merged it.
     /// In a company without a team lead ([`Task::judge`]) the manager decides a round where it gave a verdict; where it
     /// gave none, a standing `changes` is the author's once every position has a verdict, and else the manager merges.
     pub fn turn(&mut self, pr: &impl NamesChange) -> Result<Option<Turn>, C::Error> {
@@ -1756,12 +1757,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
         };
         let (at, sha) = (last.event.at, task.head_of(&pr.subject(), &entries));
         let needed = task.needed_now(pr, self.needs);
-        let own = self.own(pr, sha)?;
-        let approves = own.is_some_and(|own| own.decision == Decision::Approve);
-        // What its author may stand for is never a reviewer's to give.
-        if task.starts_with_its_author(pr) && own.is_none()
-            || needed.is_authors_too() && !approves
-        {
+        if self.is_authors(pr, sha, &needed)? {
             return Ok(Some(Turn::new(Some(Asks::Own), at, sha, &[author])));
         }
         let ballots = self.reviews(pr, sha)?;
@@ -1781,7 +1777,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
                 return Ok(Some(Turn::new(asks, at, sha, &notify).missing(&missing)));
             }
             // No review that it needs is the lead's.
-            None if missing.is_empty() && needed.is_by_now() => {
+            None if missing.is_empty() && needed.is_decided() => {
                 let notify = match self.objectors(pr, sha, None)?.is_empty() {
                     true => self.led_by(pr, sha)?,
                     false => vec![author],
@@ -1845,7 +1841,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
         let task = self.task;
         let objectors = self.objectors(pr, sha, None)?;
         if objectors.is_empty() {
-            if task.starts_with_its_author(pr) && self.own(pr, sha)?.is_none() {
+            let needed = task.needed_now(pr, self.needs);
+            if self.is_authors(pr, sha, &needed)? {
                 return Ok(Some(Asks::Own));
             }
             let is_complete = missing.is_some_and(<[Group]>::is_empty);
@@ -1895,6 +1892,20 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
         };
         let silent = self.unanswered(pr)?;
         Ok(Some(Asks::Changes { first, silent }))
+    }
+
+    /// Whether a PR that is `needed` so waits for its author's own word at `sha`: none is there, or it does not approve where
+    /// it may stand for reviews, which are then never a reviewer's to give.
+    fn is_authors(
+        &mut self,
+        pr: &impl NamesChange,
+        sha: Option<&Sha>,
+        needed: &Needed,
+    ) -> Result<bool, C::Error> {
+        let own = self.own(pr, sha)?;
+        let approves = own.is_some_and(|own| own.decision == Decision::Approve);
+        Ok(self.task.starts_with_its_author(pr) && own.is_none()
+            || needed.is_authors_too() && !approves)
     }
 
     /// The seats a PR's author waits on at its latest head before it pushes again: the silent ones, and the

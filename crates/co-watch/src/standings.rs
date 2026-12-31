@@ -68,6 +68,7 @@ use co_messages::{
     msg::requests::Stood,
 };
 use co_store::{
+    board::TellsCarried,
     settings::{
         Settings,
         SettingsSet,
@@ -108,7 +109,10 @@ use crate::{
         PrChange,
     },
     hook::Kind,
-    prs::Hears,
+    prs::{
+        Hears,
+        HearsSettings,
+    },
 };
 
 mod listed;
@@ -1400,6 +1404,17 @@ impl OpenRequests {
         Arc::clone(&self.told.lock().whole())
     }
 
+    /// Whose turn the open requests are, as they and `settings` stand at each ask.
+    pub fn turns(self: &Arc<Self>, settings: &Settings) -> Box<TellsCarried> {
+        let (requests, settings) = (Arc::clone(self), settings.clone());
+        Box::new(move || {
+            Arc::new(TurnsNow {
+                told: requests.told(),
+                set: settings.now(),
+            })
+        })
+    }
+
     /// Whether GitHub's events come here: one did since the start. Without them a push shows only at the next look.
     pub fn hears(&self) -> bool {
         self.heard.load(Ordering::SeqCst) > 0
@@ -1620,6 +1635,14 @@ impl OpenRequests {
             .open_presses()
             .filter_map(|press| press.act()?.pr().cloned());
         buttons.chain(presses).collect()
+    }
+}
+
+impl HearsSettings for OpenRequests {
+    /// Looks again: a request may need other reviews.
+    fn settings_moved(&self) {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        self.room.wake();
     }
 }
 

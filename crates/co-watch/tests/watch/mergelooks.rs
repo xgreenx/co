@@ -21,14 +21,21 @@ use std::{
 
 use co_core::{
     Body,
+    Build,
+    ChangeName,
     Clock as _,
+    Config,
     Decision,
+    Globs,
     LintsPassed,
+    PathRule,
     PrOutside,
     PrSettled,
     PrState,
     PullRequestRef,
     Refusal,
+    Repo,
+    Sha,
     ShortSha as _,
     StaffLimits,
     UnreadFiles,
@@ -50,7 +57,10 @@ use co_fixtures::{
         verdict_of,
     },
 };
-use co_github::Base;
+use co_github::{
+    Base,
+    Carried,
+};
 use co_messages::{
     answer::{
         Answer as _,
@@ -81,7 +91,12 @@ use co_store::{
         Change,
         FOLDER,
     },
-    task::Step,
+    task::{
+        Facts,
+        Needs,
+        Step,
+        Task,
+    },
 };
 use co_watch::{
     duty::Duty as _,
@@ -101,7 +116,10 @@ use co_watch::{
         LooksAtMerges,
         MergeLooks,
     },
-    prs::Hears as _,
+    prs::{
+        Hears as _,
+        HearsSettings as _,
+    },
     unseated::{
         LacksReviews,
         Missing,
@@ -206,7 +224,58 @@ impl LooksAtMerges for Judge {
     }
 }
 
+/// What tells that PR 9 changes a source file, and the reviews that it needs by `config`.
+#[derive(Clone)]
+struct Rules {
+    config: Config,
+    repo: Repo,
+    paths: Vec<String>,
+    carried: Carried,
+}
+
+impl Rules {
+    /// The sample settings.
+    fn sample() -> Rules {
+        Rules {
+            config: Config::load(&Build::compiled()).expect("the sample settings"),
+            repo: pull(URL).repo,
+            paths: vec!["src/till/drawer.rs".to_owned()],
+            carried: Carried::default(),
+        }
+    }
+
+    /// The same, but an architect reads its file.
+    fn with_architect(mut self) -> Rules {
+        self.config.routing.paths.push(PathRule {
+            repo: "*".to_owned(),
+            globs: Globs::new(vec!["src/till/**".to_owned()]).expect("a glob"),
+            importance: "design".to_owned(),
+        });
+        self
+    }
+}
+
+impl AsRef<Carried> for Rules {
+    fn as_ref(&self) -> &Carried {
+        &self.carried
+    }
+}
+
+impl Needs for Rules {
+    fn facts<'f>(&'f self, _: &Task, _: &ChangeName, _: &Sha) -> Option<Facts<'f>> {
+        Some(Facts {
+            config: &self.config,
+            repo: &self.repo,
+            paths: Some(&self.paths),
+            own: false,
+            is_merged: false,
+        })
+    }
+}
+
 struct Desk {
+    /// What the daemon goes by now.
+    rules: Arc<Mutex<Rules>>,
     room: Arc<Room>,
     tasks: TaskFolder,
     clock: Hands,
@@ -238,15 +307,21 @@ impl Desk {
         };
         let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));
         let path = tasks.suite().root().join("merge-looks.json");
+        let rules = Arc::new(Mutex::new(Rules::sample()));
+        let now = Arc::clone(&rules);
         let looks = MergeLooks::of(
             path,
             judge,
             Arc::clone(&room),
-            staff,
+            (
+                staff,
+                Box::new(move || Arc::new(now.lock().whole().clone())),
+            ),
             Arc::new(clock.clone()),
         )
         .expect("the looks");
         Desk {
+            rules,
             room,
             tasks,
             clock,
@@ -508,6 +583,32 @@ fn a_verdict_makes_the_words_old() {
     desk.tasks
         .append("T-0001", &session("local_developer"), verdict.into(), None)
         .expect("a verdict");
+    desk.is_judged_anew();
+}
+
+/// Breaks: keep the judgement of the rules before, and whoever asks whose move it is hears of the merge while an architect
+/// is called; or leave the duty asleep until its time.
+#[test]
+fn a_changed_rule_makes_the_words_old_and_wakes_the_duty() {
+    let desk = Desk::open();
+    let verdict = verdict_of("developer", Decision::Approve);
+    desk.tasks
+        .append("T-0001", &session("local_developer"), verdict.into(), None)
+        .expect("a verdict");
+    desk.says("first");
+    assert_eq!(desk.told(), ("first".to_owned(), false));
+    assert_eq!(desk.looked(), 1);
+    let author = Mover::Author(Does::Mend);
+    assert_eq!(desk.looks.current(&pull(URL)), Some(author));
+    let news = desk.first_looks().news().expect("the news");
+    let mut news = news.expect("a source of news");
+    news.wait().expect("the first look");
+
+    let changed = Rules::sample().with_architect();
+    *desk.rules.lock().whole() = changed;
+    desk.looks.settings_moved();
+    news.wait().expect("a look at the change");
+    assert_eq!(desk.looks.current(&pull(URL)), None);
     desk.is_judged_anew();
 }
 

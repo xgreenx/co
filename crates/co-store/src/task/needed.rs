@@ -104,20 +104,21 @@ pub struct Needed {
     groups: Vec<Group>,
     /// Those of `groups` that its author's own approve may stand for.
     authors: Vec<Group>,
-    /// Whether the settings and the tags of now tell them, not the thread.
-    by_now: bool,
+    /// Whether what is known of now decided it, as at the merge, and not the thread alone.
+    is_decided: bool,
 }
 
 impl Needed {
     /// Whether it is known which reviews it needs. There may be none where the settings ask for none; a thread that names
     /// none tells nothing.
     pub fn is_known(&self) -> bool {
-        self.by_now || !self.groups.is_empty()
+        self.is_decided || !self.groups.is_empty()
     }
 
-    /// Whether the settings and the tags of now tell them, not the thread.
-    pub fn is_by_now(&self) -> bool {
-        self.by_now
+    /// Whether what is known of now decided it, so that its merge waits for these reviews and for no other. A thread alone
+    /// may name fewer.
+    pub fn is_decided(&self) -> bool {
+        self.is_decided
     }
 
     /// All of them.
@@ -172,8 +173,9 @@ impl Task {
             || self.settled.contains_key(change)
             || facts.is_pinned()
             || facts.paths.is_none();
-        let by_now = !judged || recorded.is_empty();
-        let groups = match by_now {
+        // Of files that are not all known, one may ask for a review that nobody wrote down.
+        let is_decided = facts.paths.is_some() || !recorded.is_empty();
+        let groups = match !judged || recorded.is_empty() {
             true => self.needs(
                 facts.config,
                 (change, facts.repo),
@@ -190,7 +192,7 @@ impl Task {
         Needed {
             authors: authors.cloned().collect(),
             groups,
-            by_now,
+            is_decided,
         }
     }
 }

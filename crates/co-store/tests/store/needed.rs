@@ -29,6 +29,7 @@ use co_store::{
     Mover,
     roster::Seating,
     task::{
+        Asks,
         ByThread,
         ChangedPaths,
         FactsAt,
@@ -187,13 +188,17 @@ fn an_author_on_own_checks_is_the_only_reader() {
     let mut case = Case::new();
     case.verdict("developer", Decision::Changes, On::pr(HEAD, EVERY));
     assert_eq!(case.mover(&now), Some(Mover::Author(Does::Review)));
+    let Ok(asks) =
+        (case.task().turns(&mut NoCarry).by(&now)).asks(&pr, Some(&head), None);
+    assert_eq!(asks, Some(Asks::Own));
 
     case.verdict("developer", Decision::Approve, On::pr(HEAD, EVERY));
     assert_eq!(known.lacks(&case), Lacks::all(&[]));
     assert_eq!(case.mover(&now), None);
 }
 
-/// Break: work a pinned line's reviews out anew, and a developer and a lead are asked beside the one that judged it.
+/// Breaks: work a pinned line's reviews out anew, and a developer and a lead are asked beside the one that judged it; or
+/// wait for a lead once that one approved.
 #[test]
 fn a_change_of_a_pinned_file_alone_needs_what_its_reviews_wrote_down() {
     let mut known = Known::of("pin.toml");
@@ -206,6 +211,12 @@ fn a_change_of_a_pinned_file_alone_needs_what_its_reviews_wrote_down() {
     });
     let auditor: &[&[&str]] = &[&["security-auditor"]];
     assert_eq!(known.lacks(&approved(auditor)), Lacks::all(auditor));
+
+    let mut case = Case::new();
+    for who in ["developer", "security-auditor"] {
+        case.verdict(who, Decision::Approve, On::pr(HEAD, auditor));
+    }
+    assert_eq!(known.lacks(&case), Lacks::all(&[]));
 }
 
 /// Break: take a list cut short for no files, and what was asked for by a file on it is dropped.
@@ -240,7 +251,8 @@ fn files_of_another_commit_tell_nothing_of_this_one() {
     );
 }
 
-/// Breaks: wait for a lead whom no setting asks for; or take a need of nothing for one that nobody named.
+/// Breaks: wait for a lead whom no setting asks for; take a need of nothing for one that nobody named; or merge what a
+/// reader refuses.
 #[test]
 fn settings_that_ask_for_nothing_leave_nothing_but_the_merge()
 -> Result<(), Box<dyn Error>> {
@@ -259,6 +271,8 @@ fn settings_that_ask_for_nothing_leave_nothing_but_the_merge()
     known.config.routing.always.clear();
     let mut case = Case::new();
     case.verdict("developer", Decision::Approve, On::pr(HEAD, EVERY));
+    case.verdict("peer", Decision::Changes, On::pr(HEAD, EVERY));
+    assert_eq!(known.lacks(&case).merge, None);
     case.verdict("peer", Decision::Approve, On::pr(HEAD, EVERY));
     assert_eq!(known.lacks(&case), Lacks::all(&[]));
     Ok(())

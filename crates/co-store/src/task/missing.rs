@@ -17,6 +17,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     Sha,
+    Verdict,
 };
 use co_github::{
     CarryError,
@@ -147,7 +148,8 @@ impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
     /// The review groups `pr` needs that no approve counted at `sha` meets, by [`Task::needed`]. None while no
     /// approve counts there, or none was given that names a group, or that was given on the push that the request was opened
     /// from. Where `own` allows it, the author's approve meets the groups every PR needs, but for those a path it changes or a
-    /// tag asks for too. Where the settings ask for no review, one of somebody else than its author does.
+    /// tag asks for too. None too where its files are not all known and nothing was written down; and where the settings ask
+    /// for no review, until somebody else than its author approves.
     pub fn missing<F: ChangedPaths>(
         &mut self,
         pr: &PullRequestRef,
@@ -178,10 +180,15 @@ impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
             true => None,
             false => own.files.paths(pr)?,
         };
+        // One of its files may ask for a review that nobody wrote down.
+        if paths.is_none() && recorded.is_empty() {
+            return Ok(None);
+        }
         let facts = own.facts(pr, paths.as_deref());
         let needed = task.needed(pr, recorded, Some(facts));
         let reviews = self.reviews(pr, Some(sha)).map_err(MissingError::Carry)?;
-        if !needed.is_known() || needed.groups().is_empty() && reviews.is_empty() {
+        let approved = |given: &&Verdict| given.decision == Decision::Approve;
+        if needed.groups().is_empty() && !reviews.values().any(approved) {
             return Ok(None);
         }
         // What its author said as a peer, before it was theirs, stands for no review.

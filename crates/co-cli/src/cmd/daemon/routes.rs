@@ -58,10 +58,7 @@ use co_messages::{
 };
 use co_page::tasks::OpenTasks;
 use co_store::board::TellsCarried;
-use co_watch::{
-    hook::Misses,
-    standings::TurnsNow,
-};
+use co_watch::hook::Misses;
 
 use super::{
     common::Common,
@@ -136,14 +133,7 @@ impl Common<'_> {
 
     /// Which verdicts of earlier commits count and which reviews the open requests need, as they stand at each ask.
     pub(crate) fn tells_carried(&self) -> Box<TellsCarried> {
-        let requests = Arc::clone(&self.standings);
-        let settings = self.daemon.settings.clone();
-        Box::new(move || {
-            Arc::new(TurnsNow {
-                told: requests.told(),
-                set: settings.now(),
-            })
-        })
+        self.standings.turns(&self.daemon.settings)
     }
 
     /// What carries out the owner's words and sends them to who reads them; `wakes` tells what tends to them.

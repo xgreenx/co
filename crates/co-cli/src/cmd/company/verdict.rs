@@ -106,7 +106,11 @@ use co_store::{
         ByThread,
         Carries,
         CarryError,
+        Facts,
+        FactsAt,
+        Needs,
         Of,
+        OwnChecks,
         ROUND,
         Task,
         Tasks as _,
@@ -1070,18 +1074,36 @@ impl Given {
         }
         let roster = Roster::of(store)?;
         let gone = roster.gone(&place.build().limits().map_err(Refusal::of)?);
+        let at = live.as_ref().zip(self.said.sha.as_ref());
+        let at = at.and_then(|(live, sha)| Some((sha, live.at(sha)?)));
+        let head = at.map(|(_, head)| head);
+        let now = match pr.zip(at) {
+            Some((pr, (sha, head))) => {
+                let listing = store.tasks()?;
+                let links = listing.iter().filter(|task| task.prs.contains_key(pr));
+                let table = &config.approvals.merge;
+                Some(FactsAt {
+                    sha,
+                    facts: Facts {
+                        config,
+                        repo: &pr.repo,
+                        paths: Some(&head.files),
+                        own: OwnChecks::<()>::allowed(table, pr, links),
+                        is_merged: false,
+                    },
+                })
+            }
+            None => None,
+        };
         let written = Written {
             task: &task,
             change,
             thread: store.root().join(&task.id).join(Task::thread_path(change)),
             roster: &roster,
             gone: &gone,
+            now,
         };
         out.print(format_args!("thread: {}\n", written.thread.display()))?;
-        let head = live
-            .as_ref()
-            .zip(self.said.sha.as_ref())
-            .and_then(|(live, sha)| live.at(sha));
         if approves
             && let Some((pr, head)) = pr.zip(head)
             && let Some(asked) = co.decision_to_name(&task, (pr, member), &head.files)
@@ -1194,6 +1216,8 @@ struct Written<'t> {
     roster: &'t Roster,
     /// Who has no part in the round.
     gone: &'t Absent,
+    /// What the write read of it at the commit it names; none where it read no files.
+    now: Option<FactsAt<'t>>,
 }
 
 impl Written<'_> {
@@ -1346,8 +1370,11 @@ impl Written<'_> {
             out.print(format_args!("{}: no one to wake\n", settled.body.state))?;
             return Ok(());
         }
-        // The verdict just written names the reviews that the settings of now ask for.
-        let Some(turn) = task.turns(carry).by(&ByThread).turn(pr)? else {
+        let needs: &dyn Needs = match &self.now {
+            Some(now) => now,
+            None => &ByThread,
+        };
+        let Some(turn) = task.turns(carry).by(needs).turn(pr)? else {
             return Ok(());
         };
         if turn.is_complete() {
