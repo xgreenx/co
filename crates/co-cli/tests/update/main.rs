@@ -5926,6 +5926,7 @@ impl Tries for Versions {
             false => Ok(Passed::Read {
                 records: 3,
                 reviews: Reviews::NoStore,
+                index: None,
             }),
         }
     }

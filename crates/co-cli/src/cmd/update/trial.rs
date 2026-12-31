@@ -79,6 +79,7 @@ use rustix::process::{
 };
 
 use super::{
+    BUILDS,
     CURRENT,
     CommandPath,
     FIRST,
@@ -95,8 +96,18 @@ use super::{
     version::Tail,
 };
 use crate::{
-    cmd::hook::Block,
+    cmd::{
+        hook::Block,
+        toolchain::TOOLCHAINS,
+    },
     unwound::Unwound,
+};
+
+pub mod station;
+
+use station::{
+    Indexed,
+    Station,
 };
 
 /// Its folder under the home folder: short, for the address of the daemon's socket lies below it.
@@ -145,6 +156,8 @@ pub enum Passed {
         records: usize,
         /// What it found of the reviews of the company's open requests.
         reviews: Reviews,
+        /// What came of the index of callers that it was to make; none where no compiler is laid for that.
+        index: Option<Indexed>,
     },
     /// None: no version serves here.
     NoneServes,
@@ -181,10 +194,20 @@ impl fmt::Display for Reviews {
 impl fmt::Display for Passed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Passed::Read { records, reviews } => write!(
-                f,
-                "read the {records} records that the version before left, and it {reviews}"
-            ),
+            Passed::Read {
+                records,
+                reviews,
+                index,
+            } => {
+                write!(
+                    f,
+                    "read the {records} records that the version before left, and it {reviews}"
+                )?;
+                match index {
+                    Some(index) => write!(f, "; {index}"),
+                    None => f.write_str("; no index of callers was tried, for no compiler is laid for one"),
+                }
+            }
             Passed::NoneServes => {
                 f.write_str("read no record, for no version serves here")
             }
@@ -280,22 +303,38 @@ impl Trial {
             .map_err(|why| Refusal::new(format!("records: {why}")))
     }
 
+    /// What came of the index that the program of `place` was to make.
+    fn index(&self, place: &Place) -> Result<Option<Indexed>, Refusal> {
+        let toolchains = self.home.work().join(BUILDS).join(TOOLCHAINS);
+        let folder = place.folder.join("i");
+        let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
+        fs::create_dir(&folder).map_err(at)?;
+        let station =
+            Station::of(&place.program, folder.clone(), &toolchains).map_err(at)?;
+        station.map(|station| station.run()).transpose()
+    }
+
     /// What the duties of the program of `place` read and found, and then its other steps. The open requests are gone through
-    /// beside all that, for a daemon takes its time over them.
+    /// beside all that, for a daemon takes its time over them, and so is the index made.
     fn beside(&self, place: &Place) -> Result<Passed, Refusal> {
-        let (reviews, records) = thread::scope(|scope| {
+        let (reviews, index, records) = thread::scope(|scope| {
             let reviews = scope.spawn(|| self.reviews(place));
+            let index = scope.spawn(|| self.index(place));
             let records = self
                 .records(place)
                 .and_then(|records| place.steps().map(|()| records));
             let reviews = reviews
                 .join()
                 .unwrap_or_else(|panic| panic::resume_unwind(panic));
-            (reviews, records)
+            let index = index
+                .join()
+                .unwrap_or_else(|panic| panic::resume_unwind(panic));
+            (reviews, index, records)
         });
         Ok(Passed::Read {
             records: records?,
             reviews: reviews.map_err(|why| Refusal::new(format!("reviews: {why}")))?,
+            index: index.map_err(|why| Refusal::new(format!("index: {why}")))?,
         })
     }
 }
