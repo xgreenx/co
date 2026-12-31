@@ -1,9 +1,12 @@
 //! Code that somebody asks for by its name, as one command prints it: the function or the type whole, then its callers, its
 //! types and its tests as far as there is room, and a line for each of the rest.
 
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt::Write as _,
 };
 
 use co_callers::{
@@ -48,8 +51,6 @@ const MOST_ALONE: usize = 28_000;
 const PLACES: usize = 4_000;
 /// The part of the room beside a plain answer that the names of what has none take at most, one of so many.
 const SHORT: usize = 4;
-/// What stands before these names.
-const NO_ROOM: &str = "\nNo room is left for the code of these. `co code <file>:<line>` prints it, of several places at once too.\n";
 /// The most places of a list whose line is read.
 const QUOTED: usize = 100;
 /// The most signs of the line at a place that stand there.
@@ -95,6 +96,14 @@ impl Wanted {
     /// The command that prints it by itself.
     fn again(&self) -> String {
         format!("{} {}", self.command, self.place)
+    }
+
+    /// What stands before the names of those that have no room beside a plain answer.
+    fn no_room(&self) -> String {
+        format!(
+            "\nNo room is left for the code of these. `{} <file>:<line>` prints it, of several places at once too.\n",
+            self.command
+        )
     }
 
     /// Its line in the list of those that have no room beside a plain answer.
@@ -308,7 +317,11 @@ impl<'a> ByName<'a> {
             });
             // Beside a plain answer their lines leave most of the room to code.
             let lines = match self.plain {
-                Some(_) => lines.sum::<usize>().min(self.room / SHORT) + NO_ROOM.len(),
+                Some(_) => {
+                    let head = self.items.first().map(Wanted::no_room);
+                    lines.sum::<usize>().min(self.room / SHORT)
+                        + head.map_or(0, |head| head.len())
+                }
                 None => lines.sum(),
             };
             telling.left = telling.left.saturating_sub(lines);
@@ -479,8 +492,12 @@ impl<'a> ByName<'a> {
             told.extend(group.told(texts, shown, &short));
         }
         if !short.is_empty() {
-            told += "\nNo room is left for the code of these. `co code <name>` prints one by itself, and `co code <file>:<line>` \
-                     what stands at a line.\n";
+            let command = &asked.wanted.command;
+            let _ = write!(
+                told,
+                "\nNo room is left for the code of these. `{command} <name>` prints one by itself, and `{command} <file>:<line>` \
+                 what stands at a line.\n"
+            );
             // Each kind has its share, so that many callers leave the tests theirs.
             let share = left / LINES / short.len();
             let short = short.iter().flat_map(|group| group.in_lines(share).told);
@@ -495,11 +512,11 @@ impl<'a> ByName<'a> {
 impl ByName<'_> {
     /// Those of `asked` that have no room beside a plain answer, by a line each, as many as their share takes.
     fn without_room(&self, asked: &[Asked<'_>]) -> String {
-        let without = asked.iter().filter(|one| !one.stands);
-        let lines: Vec<String> = without.map(|one| one.wanted.short()).collect();
-        if lines.is_empty() {
+        let without = || asked.iter().filter(|one| !one.stands);
+        let Some(first) = without().next() else {
             return String::new();
-        }
+        };
+        let lines: Vec<String> = without().map(|one| one.wanted.short()).collect();
         let mut left = self.room / SHORT;
         let named = lines.iter().take_while(|line| {
             let rest = left.checked_sub(line.len());
@@ -511,7 +528,7 @@ impl ByName<'_> {
             0 => String::new(),
             more => List::more(more),
         };
-        format!("{NO_ROOM}{}{more}", named.concat())
+        format!("{}{}{more}", first.wanted.no_room(), named.concat())
     }
 
     /// A line for each piece of `group`, as many as `left` bytes take: where it stands with the line there, or beside all that

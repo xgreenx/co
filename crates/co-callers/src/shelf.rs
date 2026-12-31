@@ -1480,6 +1480,21 @@ impl Shelf {
         Ok(last.map(|last| self.read(&last)).transpose()?.flatten())
     }
 
+    /// Whether [`Shelf::nearest_index`] finds one, by the notes alone: no index is read.
+    pub fn has_nearest(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<bool, ShelfError> {
+        for shelf in iter::once(self.clone()).chain(self.older()?) {
+            if shelf.last_indexed(clone, commit, runner)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The same by an older maker, as long as this one has read none.
     pub fn nearest_index(
         &self,
