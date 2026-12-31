@@ -23,6 +23,8 @@ use std::{
 pub struct LastBuild<'b> {
     /// The folder that cargo compiled to, by its path without links.
     pub target: &'b Path,
+    /// The folder in it of the profile that cargo built by.
+    pub profile: &'b str,
     /// What cargo told of it, by `--message-format=json`.
     pub told: &'b [u8],
 }
@@ -67,13 +69,13 @@ impl LastBuild<'_> {
     /// Removes what builds before it compiled of the checkout's packages, and all incremental files. What is compiled of
     /// packages from elsewhere stays.
     pub fn stays_alone(&self) -> io::Result<()> {
-        let debug = self.target.join("debug");
-        let build = debug.join("build");
+        let profile = self.target.join(self.profile);
+        let build = profile.join("build");
         // The code that was compiled writes there too, and a link of its would lead out of the folder.
         if !build.exists() || build.canonicalize()? != build {
             return Ok(());
         }
-        debug.join("incremental").leave()?;
+        profile.join("incremental").leave()?;
         for took in self.took(&build).into_values() {
             let Some(package) = took.folder else {
                 continue;
@@ -87,6 +89,13 @@ impl LastBuild<'_> {
             package.keep_only(&stays)?;
         }
         Ok(())
+    }
+
+    /// The same, where a build is no worse for what earlier ones left: what does not go is told in the log.
+    pub(crate) fn stays_alone_or_tells(&self) {
+        if let Err(error) = self.stays_alone() {
+            tracing::warn!(folder = %self.target.display(), %error, "what earlier builds compiled stays");
+        }
     }
 
     /// What it took of each package of the checkout, from the folder `build`.

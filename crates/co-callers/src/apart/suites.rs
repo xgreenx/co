@@ -263,11 +263,10 @@ impl Making<'_> {
         LeftIn(&folder).end()?;
         let last = LastBuild {
             target: &below,
+            profile: "debug",
             told: &told.stdout,
         };
-        if let Err(error) = last.stays_alone() {
-            tracing::warn!(folder = %below.display(), %error, "what earlier builds compiled stays");
-        }
+        last.stays_alone_or_tells();
         match suites
             .iter()
             .find(|suite| starts.iter().all(|(one, _)| one != *suite))

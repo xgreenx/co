@@ -8,6 +8,7 @@ use crate::{
     FenceError,
     FencedError,
     Files,
+    LastBuild,
     LeftIn,
     Lent,
     Opened,
@@ -83,7 +84,7 @@ const OLDEST: &str = "11.0";
 const LARGEST: Bytes = Bytes(500_000_000);
 /// What cargo does for a version.
 const RELEASE: [&str; 2] = ["build", "--release"];
-/// The profile of the program, by which cargo compiles again only what a change reaches.
+/// The profile of the program.
 const PROFILE: &str = "work";
 /// In a build's folder: the checkout, what cargo compiled, and its packages.
 const CODE: &str = "code";
@@ -243,18 +244,35 @@ impl Making<'_> {
             .map_err(io_at(&folder))
     }
 
-    /// Builds the program, which carries the clippy `packed`, and answers it once it has shown what it is.
+    /// Builds the program, which carries the clippy `packed`, and answers it once it has shown what it is. Of what was compiled
+    /// of the commit's own packages this build alone stays.
     pub fn program(&self, packed: &[u8]) -> Result<Vec<u8>, MakeError> {
         let began = Instant::now();
         let folder = self.begun()?;
         let fenced = self.fenced(&folder, "", began, Some(packed))?;
-        let of_main = [("CO_OF_MAIN", "1")];
+        // Incremental files take gigabytes, and all of it compiles from nothing in about the time of a build by them.
+        let set = [("CO_OF_MAIN", "1"), ("CARGO_INCREMENTAL", "0")];
         let code = folder.join(CODE);
-        let build = ["build", "--profile", PROFILE, "-p", "co-cli"];
-        self.cargo(&fenced, &code, &build, &of_main)?;
+        let build = [
+            "build",
+            // What does not compile is told as without it.
+            "--message-format=json-render-diagnostics",
+            "--profile",
+            PROFILE,
+            "-p",
+            "co-cli",
+        ];
+        let told = self.cargo(&fenced, &code, &build, &set)?;
         self.shows(&fenced, &folder)?;
-        let program = folder.join(TARGET).join(PROFILE).join("co");
-        let built = Making::taken(&folder, &program, LARGEST)?;
+        let target = folder.join(TARGET);
+        let built = Making::taken(&folder, &target.join(PROFILE).join("co"), LARGEST)?;
+        LeftIn(&folder).end()?;
+        let last = LastBuild {
+            target: &target,
+            profile: PROFILE,
+            told: &told.stdout,
+        };
+        last.stays_alone_or_tells();
         if !built.windows(packed.len()).any(|bytes| bytes == packed) {
             let lacks = "it does not carry the clippy it was given";
             return Err(MakeError::Refused(lacks.to_owned()));
