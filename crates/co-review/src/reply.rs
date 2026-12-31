@@ -432,6 +432,7 @@ impl Withheld<'_> {
             .iter()
             .filter(|one| !self.let_out.contains(&one.item));
         let mut marks: Vec<String> = Vec::new();
+        let mut places: Vec<&str> = Vec::new();
         for one in stays {
             // A comment never tells an item that stays, whatever its words are.
             if goes.contains(&one.item) {
@@ -444,15 +445,26 @@ impl Withheld<'_> {
             let lines = lines.filter(|line| line.chars().count() >= Withheld::TELLS);
             marks.extend(lines.map(str::to_owned));
             if !self.places.contains(&tags.place) {
-                marks.push(tags.place.trim().to_owned());
+                places.push(tags.place.trim());
             }
         }
         let mut lines = (1..).zip(text.lines());
         let found = lines.find(|(_, line)| {
-            marks
-                .iter()
-                .any(|mark| !mark.is_empty() && line.contains(mark.as_str()))
+            marks.iter().any(|mark| line.contains(mark.as_str()))
+                || places.iter().any(|place| Withheld::names(line, place))
         });
         found.map(|(number, _)| number)
+    }
+
+    /// Whether `line` names `place`: one that goes on with a digit is another line of the file.
+    fn names(line: &str, place: &str) -> bool {
+        let mut ends = line
+            .match_indices(place)
+            .map(|(at, _)| &line[at + place.len()..]);
+        !place.is_empty()
+            && ends.any(|rest| {
+                let number = rest.strip_prefix(':').unwrap_or(rest);
+                !number.starts_with(|c: char| c.is_ascii_digit())
+            })
     }
 }

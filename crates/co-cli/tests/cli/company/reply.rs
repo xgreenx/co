@@ -270,6 +270,8 @@ fn a_coworker_reads_what_was_found_in_one_comment_that_a_lead_sends_once() -> Ou
     assert_eq!(coworker.posted(), [""; 0]);
     assert_eq!(coworker.owed(), 3);
 
+    // Another line of the same file is no place of what stays.
+    let ask = says("\nas in src/vault.rs:30");
     let link = coworker.sends("team-lead", &ask)?;
     assert_eq!(link, Some(format!("{URL}#issuecomment-1001")));
     coworker
