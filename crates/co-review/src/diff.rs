@@ -162,10 +162,10 @@ impl Whole {
                 .take(COMMITS)
                 .map(|(commit, _)| commit.first_words(LINE));
             let its: Vec<String> = its.collect();
-            (!its.is_empty()).then(|| (path, format!("- {path}: {}\n", its.join("; "))))
+            (!its.is_empty()).then(|| format!("- {path}: {}\n", its.join("; ")))
         };
-        let (told, lines): (BTreeSet<&str>, String) =
-            paths.into_iter().filter_map(of).unzip();
+        let told = paths.into_iter().filter_map(|path| Some((path, of(path)?)));
+        let (told, lines): (BTreeSet<&str>, String) = told.unzip();
         let untold = before.iter().filter(|path| !told.contains(path.as_str()));
         let untold = match untold.count() {
             0 => String::new(),
