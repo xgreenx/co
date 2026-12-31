@@ -814,16 +814,21 @@ impl Lock {
         RegexSet::new(paths.map(|path| path.unremovable(home))).map(Unremovable)
     }
 
+    /// The closed place that `folder`, by its path without links, lies in, or that begins in it. It looks at no name in the
+    /// folder, so one at any depth may lie there all the same: [`Lock::closes`] looks for those.
+    pub fn closes_by_path(&self, folder: &Path, home: &Path) -> Option<&LockedPath> {
+        let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        let whole = lower(folder);
+        // What is not there yet may come.
+        self.places.iter().find(|place| {
+            place.holds(folder, home) || lower(&place.split(home).0).starts_with(&whole)
+        })
+    }
+
     /// The closed place that `folder`, by its path without links, lies in or holds; none where it is clear of all. It goes
     /// through the names in the folder and follows no link: where one leads is closed by its own path.
     pub fn closes(&self, folder: &Path, home: &Path) -> io::Result<Option<&LockedPath>> {
-        let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
-        let whole = lower(folder);
-        let holds = |place: &&LockedPath| {
-            // What is not there yet may come.
-            place.holds(folder, home) || lower(&place.split(home).0).starts_with(&whole)
-        };
-        if let Some(place) = self.places.iter().find(holds) {
+        if let Some(place) = self.closes_by_path(folder, home) {
             return Ok(Some(place));
         }
         let mut folders = vec![folder.to_owned()];

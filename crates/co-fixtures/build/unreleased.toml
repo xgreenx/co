@@ -247,9 +247,17 @@ by = "manager"
 switch = { file = "lanes.toml", key = "silent" }
 
 [[feature]]
-name = "the rest of the code beside a plain read"
-does = "adds the rest of a cut function to a read, and to a search for a name its code and who uses it"
-why = "nobody has measured in a new company whether its members then need fewer steps"
-needs = "`[plain_code]` with the time that it may take, `within`, and a comparison with and without it"
+name = "whole functions beside a plain read or search"
+does = "adds each function whole of which a plain read or search showed a part"
+why = "a new company sets first how long a command may wait for it"
+needs = "`[plain_code]` with that time, `within`"
 by = "team-lead"
 switch = { file = "triggers.toml", key = "plain_code" }
+
+[[feature]]
+name = "who uses a searched name"
+does = "adds the places that use a name to a search for it"
+why = "nobody has measured whether its readers then need fewer steps"
+needs = "a comparison with and without it, then `callers = true` under `[plain_code]`"
+by = "team-lead"
+switch = { file = "triggers.toml", key = "plain_code.callers" }

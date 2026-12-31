@@ -143,8 +143,14 @@ impl PlainRead {
         self.texts.insert(file.to_owned(), text.to_owned());
     }
 
+    /// The lines that it showed, by the file.
+    pub fn lines(&self) -> impl Iterator<Item = (&str, &BTreeSet<usize>)> {
+        let files = self.lines.0.iter();
+        files.map(|(file, lines)| (&**file, &lines.0))
+    }
+
     /// Whether it showed `line` of `file`.
-    pub fn has(&self, file: &str, line: usize) -> bool {
+    pub(crate) fn has(&self, file: &str, line: usize) -> bool {
         self.lines.has(file, line)
     }
 
@@ -327,6 +333,12 @@ impl CodeAbove {
             }
         }
         None
+    }
+
+    /// Whether its reader has all of `lines` of the file at `path`, as it stands with `text` now.
+    pub(crate) fn holds(&self, (path, text): (&str, &str), lines: &Range<usize>) -> bool {
+        let news = self.tells((path, text), lines, &mut Lines::default());
+        matches!(news, News::Since(None))
     }
 
     /// Whether `list`, which is of no item, tells its reader anything.

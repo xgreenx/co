@@ -1,6 +1,5 @@
-//! What belongs to the code that a plain command showed, beside its own answer: the rest of each function that a read cut, and
-//! for a name that a search looked for where it stands, who uses it, and its code. `[plain_code]` in `build/triggers.toml`
-//! switches it. `co hook post` has a process of its own look for it, `co hook beside`, which it ends where that takes too long.
+//! The whole functions of which a plain command showed a part, beside its own answer: each that a read cut or a search hit, and
+//! the code of a name that a search looked for. `[plain_code]` in `build/triggers.toml` switches it. `co hook post` has a process of its own look for it, `co hook beside`, which it ends where that takes too long.
 
 use std::{
     collections::{
@@ -27,13 +26,21 @@ use clap::Args;
 use co_core::{
     Command,
     CommandRunner as _,
+    Env,
+    GitDir,
     HookRoom,
     Refusal,
+    RunError,
+    SteadyGit,
     System,
     ToolUseId,
 };
 use co_review::kept::PlainRead;
-use serde::Deserialize;
+use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::{
     Context,
@@ -50,23 +57,28 @@ use crate::{
                 Conversation,
                 GAP,
                 HookAdditions,
+                Kept,
             },
             searched::Searches as _,
             seen::{
                 Seen,
                 SeenPart,
             },
-            triggers::Table,
+            shelltoml::ShellToml,
+            triggers::{
+                PlainCode,
+                Table,
+            },
         },
     },
 };
 
-/// The fewest lines, one behind the other, that are taken for a read of a file.
-const RUN: usize = 3;
-/// The fewest signs of such lines without their numbers: a few braces stand in every file.
-const SIGNS: usize = 24;
+/// The fewest signs of lines without their numbers that tell where they stand: a few braces stand in every file.
+const SIGNS: usize = 12;
 /// The most files that one answer is looked for in.
 const FILES: usize = 24;
+/// The file in the home's cache with a line for each look that took too long.
+const LATE: &str = "co/plain/late.jsonl";
 /// How long a look that takes too long has to end once told.
 const GRACE: Duration = Duration::from_millis(100);
 /// The programs whose files are not of this machine, and `co`, which knows what it printed.
@@ -78,6 +90,9 @@ pub struct BesideHook {
     /// The most characters that the text may take.
     #[arg(long)]
     room: usize,
+    /// Tell the places that use a searched name too.
+    #[arg(long)]
+    callers: bool,
 }
 
 /// Claude Code's hook input, the fields that tell what a plain command showed, and to whom.
@@ -100,6 +115,9 @@ trait ShowsCode {
 
     /// The files that its words name, with the commit that they are read at where one stands before each.
     fn names_files(&self) -> (Option<String>, BTreeSet<String>);
+
+    /// The files that the lines of its answer name, as those of a search do.
+    fn hit_files(&self) -> impl Iterator<Item = &str>;
 
     /// What it showed.
     fn showed(&self) -> &str;
@@ -124,8 +142,8 @@ impl ShowsCode for ToolCall {
                 "Bash" => {
                     !self.showed().is_empty()
                         && !self.tool_input.programs().any(is_elsewhere)
-                        && (!self.searched().is_empty()
-                            || !self.names_files().1.is_empty())
+                        && !(self.names_files().1.is_empty()
+                            && self.hit_files().next().is_none())
                 }
                 _ => false,
             }
@@ -137,7 +155,8 @@ impl ShowsCode for ToolCall {
         }
         let mut commits = BTreeSet::new();
         let mut files = BTreeSet::new();
-        for word in self.tool_input.arguments() {
+        // A sign in a quoted pattern may part a file from its command, so each word counts.
+        for word in self.tool_input.typed() {
             let (commit, path) = match word.split_once(':') {
                 Some((commit, path)) => (Some(commit), path),
                 None => (None, word),
@@ -154,6 +173,10 @@ impl ShowsCode for ToolCall {
         }
     }
 
+    fn hit_files(&self) -> impl Iterator<Item = &str> {
+        self.showed().lines().filter_map(|line| Line::of(line).path)
+    }
+
     fn showed(&self) -> &str {
         let answer = self.tool_response.as_ref();
         let text = answer.and_then(|answer| {
@@ -164,37 +187,55 @@ impl ShowsCode for ToolCall {
     }
 }
 
-/// A line of an answer that tells where it stands, as `grep -n` and `cat -n` write it.
-struct Numbered<'l> {
+/// A line of an answer, as `grep`, `grep -n`, `cat -n` or `sed` writes it.
+struct Line<'l> {
     /// The file, where it names one.
     path: Option<&'l str>,
-    number: usize,
+    /// Its number there, where it tells that.
+    number: Option<usize>,
     text: &'l str,
-    /// Whether a search found it, or it stands around what one found.
-    is_hit: bool,
 }
 
-impl<'l> Numbered<'l> {
-    fn of(line: &'l str) -> Option<Numbered<'l>> {
-        let read = |line: &'l str, path| {
-            let line = line.trim_start();
-            let digits = line.find(|sign: char| !sign.is_ascii_digit())?;
-            let (number, rest) = line.split_at(digits);
-            Some(Numbered {
-                path,
-                number: number.parse().ok()?,
-                text: rest.strip_prefix([':', '-', '\t'])?,
-                is_hit: !rest.starts_with('\t'),
-            })
+impl<'l> Line<'l> {
+    fn of(line: &'l str) -> Line<'l> {
+        if let Some((number, text)) = Line::numbered(line) {
+            let number = Some(number);
+            return Line {
+                path: None,
+                number,
+                text,
+            };
+        }
+        // `src/a.rs:40:text` and `src/a.rs:text`, and with `-` in the place of `:` for the lines around a hit.
+        let mut ends = line.match_indices([':', '-']);
+        let named = ends.find_map(|(at, _)| {
+            let path = line.get(..at).filter(|path| is_file(path))?;
+            Some((path, line.get(at + 1..)?))
+        });
+        let (path, rest) = match named {
+            Some((path, rest)) => (Some(path), rest),
+            None => (None, line),
         };
-        read(line, None).or_else(|| {
-            // `src/a.rs:40:text`, and `src/a.rs-40-text` for the lines around a hit.
-            let mut ends = line.match_indices([':', '-']);
-            ends.find_map(|(at, _)| {
-                let path = line.get(..at).filter(|path| is_file(path))?;
-                read(line.get(at + 1..)?, Some(path))
-            })
-        })
+        match Line::numbered(rest).filter(|_| path.is_some()) {
+            Some((number, text)) => Line {
+                path,
+                number: Some(number),
+                text,
+            },
+            None => Line {
+                path,
+                number: None,
+                text: rest,
+            },
+        }
+    }
+
+    /// The number that `line` begins with, and what stands behind it.
+    fn numbered(line: &'l str) -> Option<(usize, &'l str)> {
+        let line = line.trim_start();
+        let digits = line.find(|sign: char| !sign.is_ascii_digit())?;
+        let (number, rest) = line.split_at(digits);
+        Some((number.parse().ok()?, rest.strip_prefix([':', '-', '\t'])?))
     }
 }
 
@@ -207,8 +248,6 @@ struct Shown<'t> {
     at: HashMap<&'t str, Vec<usize>>,
     /// Those that the answer shows, counted from 1.
     has: BTreeSet<usize>,
-    /// Those of them that it shows as a read, and no hit of a search.
-    reads: BTreeSet<usize>,
 }
 
 impl<'t> Shown<'t> {
@@ -224,7 +263,6 @@ impl<'t> Shown<'t> {
             lines,
             at,
             has: BTreeSet::new(),
-            reads: BTreeSet::new(),
         }
     }
 
@@ -234,21 +272,27 @@ impl<'t> Shown<'t> {
         Path::new(self.file).ends_with(path) || Path::new(path).ends_with(self.file)
     }
 
-    /// Takes the numbered `line`, where it stands there so.
-    fn takes(&mut self, line: &Numbered<'_>) -> bool {
-        let there = line
-            .number
-            .checked_sub(1)
-            .and_then(|nth| self.lines.get(nth));
-        let is_there = line.path.is_none_or(|path| self.is_at(path))
-            && there.is_some_and(|there| *there == line.text);
-        if is_there {
-            self.has.insert(line.number);
-            if !line.is_hit {
-                self.reads.insert(line.number);
-            }
+    /// Takes `line`, where it tells its number or its file and stands there so.
+    fn takes(&mut self, line: &Line<'_>) -> bool {
+        // A blank line stands anywhere.
+        let is_blank = line.text.trim().is_empty();
+        if is_blank || line.path.is_some_and(|path| !self.is_at(path)) {
+            return false;
         }
-        is_there
+        let number = match (line.number, line.path) {
+            (Some(number), _) => {
+                let there = number.checked_sub(1).and_then(|nth| self.lines.get(nth));
+                (there == Some(&line.text)).then_some(number)
+            }
+            // It stands at one place alone, or nothing tells at which.
+            (None, Some(_)) => match self.at.get(line.text).map(Vec::as_slice) {
+                Some([nth]) => Some(nth + 1),
+                _ => None,
+            },
+            (None, None) => None,
+        };
+        self.has.extend(number);
+        number.is_some()
     }
 
     /// The longest run of its lines that `printed` begins with; none for one that is short, or stands at two places.
@@ -268,39 +312,18 @@ impl<'t> Shown<'t> {
         let first = best.next()?;
         let signs = self.lines.get(first.clone())?.iter();
         let signs: usize = signs.map(|line| line.trim().len()).sum();
-        (best.next().is_none() && longest >= RUN && signs >= SIGNS).then_some(first)
-    }
-
-    /// Its lines that follow one another, as a read shows them.
-    fn runs(&self) -> Vec<(String, Range<u32>)> {
-        let mut runs: Vec<Range<usize>> = Vec::new();
-        for line in &self.reads {
-            match runs.last_mut() {
-                Some(last) if last.end == *line => last.end += 1,
-                _ => runs.push(*line..line + 1),
-            }
-        }
-        let runs = runs.into_iter().filter(|run| run.len() >= RUN);
-        runs.filter_map(|run| {
-            let run = run.start.try_into().ok()?..run.end.try_into().ok()?;
-            Some((self.file.to_owned(), run))
-        })
-        .collect()
+        (best.next().is_none() && signs >= SIGNS).then_some(first)
     }
 }
 
-/// What `answer` shows of the files whose `texts` are given, and where it reads on in one.
-fn shown_in(
-    answer: &str,
-    texts: &BTreeMap<String, String>,
-) -> (PlainRead, Vec<(String, Range<u32>)>) {
+/// What `answer` shows of the files whose `texts` are given.
+fn shown_in(answer: &str, texts: &BTreeMap<String, String>) -> PlainRead {
     let mut files: Vec<Shown<'_>> = texts.iter().map(Shown::of).collect();
     let printed: Vec<&str> = answer.lines().collect();
     let mut nth = 0;
     while let Some(line) = printed.get(nth) {
-        if let Some(numbered) = Numbered::of(line)
-            && files.iter_mut().any(|file| file.takes(&numbered))
-        {
+        let line = Line::of(line);
+        if files.iter_mut().any(|file| file.takes(&line)) {
             nth += 1;
             continue;
         }
@@ -309,10 +332,17 @@ fn shown_in(
             let run = file.run(rest)?;
             Some((file, run))
         });
-        nth += match runs.max_by_key(|(_, run)| run.len()) {
+        let mut runs: Vec<_> = runs.collect();
+        runs.sort_by_key(|(_, run)| run.len());
+        let longest = runs.pop();
+        // Of two files with the same lines nothing tells which one it is.
+        let is_twice = runs.last().map(|(_, run)| run.len())
+            == longest.as_ref().map(|(_, run)| run.len());
+        nth += match longest {
             Some((file, run)) => {
-                file.has.extend(run.start + 1..run.end + 1);
-                file.reads.extend(run.start + 1..run.end + 1);
+                if !is_twice {
+                    file.has.extend(run.start + 1..run.end + 1);
+                }
                 run.len()
             }
             None => 1,
@@ -322,7 +352,7 @@ fn shown_in(
     for file in files.iter().filter(|file| !file.has.is_empty()) {
         read.add((file.file, file.text), file.has.iter().copied());
     }
-    (read, files.iter().flat_map(Shown::runs).collect())
+    read
 }
 
 impl BesideHook {
@@ -337,6 +367,22 @@ impl BesideHook {
             writeln!(ctx.out, "{beside}").map_err(Refusal::of)?;
         }
         Ok(ExitCode::SUCCESS)
+    }
+
+    /// Whether the system's lock closes the clone of `folder`, or a place in it, to a member's commands. What it closes at any
+    /// depth, such as a key by its name, is no code that an index holds. This process runs
+    /// outside the lock, and the answer of a command proves nothing, as the command writes it.
+    fn is_closed(&self, ctx: &Context<'_>, folder: &Path) -> Result<bool, Refusal> {
+        let shell = ShellToml::of(ctx.company.build()).map_err(Refusal::of)?;
+        let Some(lock) = shell.lock.filter(|lock| lock.on) else {
+            return Ok(false);
+        };
+        let clone = GitDir::of(folder);
+        let clone = clone.as_ref().map_or(folder, GitDir::checkout);
+        let real = clone.canonicalize().map_err(Refusal::of)?;
+        let home = ctx.company.home()?.path();
+        let home = home.canonicalize().map_err(Refusal::of)?;
+        Ok(lock.closes_by_path(&real, &home).is_some())
     }
 
     fn beside(
@@ -364,60 +410,81 @@ impl BesideHook {
             true => folder,
             false => folder.parent().map(Path::to_owned).unwrap_or_default(),
         };
+        if self.is_closed(ctx, &folder)? {
+            return Ok(None);
+        }
         let names = call.searched();
         let (commit, mut files) = call.names_files();
         let answer = call.showed();
-        if !names.is_empty() {
-            let hits = answer.lines().filter_map(|line| Numbered::of(line)?.path);
-            files.extend(hits.take(FILES).map(str::to_owned));
+        for hit in call.hit_files() {
+            if files.len() == FILES {
+                break;
+            }
+            files.insert(hit.to_owned());
         }
         let indexed = Indexed::at(&folder, commit.as_deref(), &ctx.company, |_| None)?;
         let Some(indexed) = indexed else {
             return Ok(None);
         };
-        let texts = indexed.texts(&files, &folder)?;
-        let (read, runs) = shown_in(answer, &texts);
-        // The command may run where the system refuses it folders that this process may open. Lines of a file there, in its own
-        // answer, prove that it reads that clone.
+        let runner = SteadyGit::default();
+        let mut source = indexed.source(&runner)?;
+        let texts = indexed.texts(&mut source, (&files, &folder))?;
+        let read = shown_in(answer, &texts);
+        // Nothing is looked for in a clone of which the answer shows no line.
         if read.is_empty() {
             return Ok(None);
         }
         let plain = Plain {
             call: id,
             read,
-            runs,
             names: &names,
+            callers: self.callers,
         };
         let reader = Reader::in_conversation(home, &conversation);
-        indexed.beside(plain, self.room, &reader).map(Some)
+        let told = indexed.beside(plain, &mut source, (self.room, &reader))?;
+        Ok(Some(told))
     }
 }
 
+/// A look that took longer than it may, as a line of [`LATE`].
+#[derive(Debug, Serialize)]
+struct Late {
+    at: Timestamp,
+    /// How long it could take, in milliseconds.
+    within: u128,
+}
+
 impl HookAdditions<'_> {
-    /// Adds what belongs to the code that `call` showed, the hook's input being `text`, within the room left after `added`.
-    /// Nothing where the settings do not switch it on, where it is not known, or where that takes longer than they allow.
+    /// Adds the whole functions of which `call` showed a part, the hook's input being `text`, within the room left after `added`,
+    /// and says whether it did. It does not where the settings do not switch it on, where nothing is known, or where that takes
+    /// longer than they allow, which is written down.
     pub(crate) fn add_beside(
         &self,
         call: &ToolCall,
         text: &str,
         added: &mut Vec<String>,
-    ) {
+    ) -> bool {
         if !call.may_show_code() {
-            return;
+            return false;
         }
         let table = Table::of(self.company.build()).inspect_err(
             |error| tracing::warn!(%error, "co hook: the trigger rules did not read"),
         );
-        let Some(within) = table.ok().and_then(|table| table.plain_code()) else {
-            return;
+        let Some(look) = table.ok().and_then(Table::plain_code) else {
+            return false;
         };
         let mut room = HookRoom::hook();
         room.take(&added.join(GAP));
         room.take(GAP);
-        match self.beside(text, room, within) {
-            Ok(beside) => added.extend(beside),
+        match self.beside(text, room, &look) {
+            Ok(beside) => {
+                let is_told = beside.is_some();
+                added.extend(beside);
+                is_told
+            }
             Err(error) => {
-                tracing::debug!(%error, "co hook: what belongs to that code is not told");
+                tracing::debug!(%error, "co hook: no whole function is told");
+                false
             }
         }
     }
@@ -427,13 +494,26 @@ impl HookAdditions<'_> {
         &self,
         text: &str,
         mut room: HookRoom,
-        within: Duration,
+        look: &PlainCode,
     ) -> Result<Option<String>, Refusal> {
         let program = env::current_exe().map_err(Refusal::of)?;
-        let program = program.display().to_string();
         let most = room.left().to_string();
-        let asked = [&program, "hook", "beside", "--room", &most].map(str::to_owned);
-        let done = System { grace: GRACE }.run(&Command::new(asked, within).input(text));
+        let mut asked = vec![program.display().to_string()];
+        asked.extend(["hook", "beside", "--room", &most].map(str::to_owned));
+        asked.extend(look.callers.then(|| "--callers".to_owned()));
+        // One that is ended leaves its folders behind: they go with this one.
+        let folder = tempfile::tempdir().map_err(Refusal::of)?;
+        let env = Env::current().with_folder_of_temporary_files(folder.path());
+        let command = Command::new(asked, look.within).input(text).env(env);
+        let done = System { grace: GRACE }.run(&command);
+        if let Err(RunError::Timeout { .. }) = &done {
+            let late = Late {
+                at: self.company.now(),
+                within: look.within.as_millis(),
+            };
+            let noted = Kept(&self.home.cache(LATE)).append(&late);
+            noted.map_err(Refusal::of)?;
+        }
         let done = done.and_then(|done| done.checked()).map_err(Refusal::of)?;
         if done.stdout.is_empty() {
             return Ok(None);

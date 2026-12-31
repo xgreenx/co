@@ -34,6 +34,7 @@ use co_cli::cmd::hook::{
         ToolResponse,
     },
     searched::Searches as _,
+    triggers::Table,
 };
 use co_core::{
     Build,
@@ -199,7 +200,7 @@ impl World {
         program.copy_of(&world.program)?;
         fs::write(company.join("bin/co-test.toml"), settings("company"))?;
         world.program = program;
-        world.switches("[plain_code]\nwithin = \"30s\"\n")?;
+        world.switches("[plain_code]\nwithin = \"5s\"\n")?;
         Ok(world)
     }
 
@@ -232,6 +233,9 @@ impl World {
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_reader")
             .env_remove("CO_OUTPUT_SHOWN")
             .current_dir(&self.clone);
+        let temporary = self.folder.path().join("tmp");
+        fs::create_dir_all(&temporary).ok();
+        command.env("TMPDIR", temporary);
         command
     }
 
@@ -1745,27 +1749,28 @@ fn cut(lines: Range<usize>) -> String {
     lines.join("\n")
 }
 
-/// Breaks: leave the rest of a cut function out; print again a line that the answer shows, or on the next read what was added; or
-/// have `co code` print again what plain reads showed.
+/// Breaks: leave out a line of a function that a read cut; print it again once it stands whole, also by `co code`, or say
+/// nothing of it then.
 #[test]
-fn a_read_that_cuts_a_function_brings_the_rest_of_it_once() -> Outcome {
+fn a_read_that_cuts_a_function_brings_it_whole_once() -> Outcome {
     let world = World::adding()?;
     let plain = Plain::of(&world);
     let read = "sed -n '3,7p' src/main.rs";
     let told = plain.adds(read, &cut(3..8))?;
-    for rest in ["     2  fn start() {\n", "     8  }"] {
-        assert_eq!(told.matches(rest).count(), 1, "{rest}: {told}");
-    }
-    for shown in ["     3  ", "     4  ", "     6  ", "     7  "] {
-        assert!(!told.contains(shown), "{shown}: {told}");
-    }
-    assert_eq!(plain.adds(read, &cut(3..8))?, "", "it stands above");
+    let start = "     2  fn start() {\n     3      stop();\n     4  }\n";
+    assert!(told.contains(start), "{told}");
+    assert!(told.contains(STOP.trim_end()), "{told}");
+    let again = plain.adds(read, &cut(3..8))?;
+    let held = "`stop` src/main.rs:6: still the same as above";
+    assert!(again.contains(held), "{again}");
+    assert!(!again.contains("fn stop() {"), "{again}");
     let named = Asks(&world).told(&["stop"])?;
     assert!(!named.contains("fn stop() {"), "{named}");
     Ok(())
 }
 
-/// Breaks: say anything of a read that cut nothing, or left out what stands above a function alone; or forget it, so that `co code` prints it again.
+/// Breaks: say anything of a read that cut nothing, or left out what stands above a function alone; or forget it, so that
+/// `co code` prints it again.
 #[test]
 fn a_read_of_whole_functions_adds_nothing_and_counts_as_read() -> Outcome {
     let world = World::adding()?;
@@ -1778,25 +1783,123 @@ fn a_read_of_whole_functions_adds_nothing_and_counts_as_read() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell a searched name without its code or who calls it; tell a caller again whose line the answer shows; or bring the
-/// function around each hit of a text.
+/// Breaks: leave out the function around a hit, however the search writes it; or tell who uses a name where the settings do not
+/// ask for it.
 #[test]
-fn a_search_for_a_name_brings_its_code_and_who_uses_it() -> Outcome {
+fn a_search_brings_the_function_around_each_hit() -> Outcome {
+    let start = "     2  fn start() {\n     3      stop();\n     4  }";
+    for (search, hit) in [
+        ("grep -rn 'stop();' src", "src/main.rs:3:    stop();"),
+        ("grep -r 'stop();' src", "src/main.rs:    stop();"),
+        ("grep -n 'stop();' src/main.rs", "3:    stop();"),
+        (
+            "grep -rn -A1 'stop();' src",
+            "src/main.rs:3:    stop();\nsrc/main.rs-4-}",
+        ),
+    ] {
+        let world = World::adding()?;
+        let told = Plain::of(&world).adds(search, hit)?;
+        assert!(told.contains(start), "{search}: {told}");
+        assert!(!told.contains("fn stop() {"), "{search}: {told}");
+    }
     let world = World::adding()?;
     let plain = Plain::of(&world);
-    let hits = "src/main.rs:3:    stop();";
-    let text = plain.adds("grep -rn 'stop();' src", hits)?;
-    assert_eq!(text, "", "a text is no name");
-    let hits = "src/main.rs:13:    fn ring();";
-    let told = plain.adds("grep -rn 'fn start' src", hits)?;
-    assert!(told.contains("     2  fn start() {\n"), "{told}");
+    let search = "grep -rn 'fn start' src";
+    let hit = "src/main.rs:2:fn start() {";
+    let told = plain.adds(search, hit)?;
+    assert!(told.contains(start), "{told}");
+    assert!(!told.contains("Who calls it"), "{told}");
+    world.switches("[plain_code]\nwithin = \"5s\"\ncallers = true\n")?;
+    let told = plain.adds(search, hit)?;
     assert!(told.contains("- `last` src/main.rs:20: "), "{told}");
+    Ok(())
+}
+
+/// Breaks: go past the room of a hook; print a part of a function; or leave one without its name and the command that prints it.
+#[test]
+fn functions_without_room_are_named_with_their_command() -> Outcome {
+    let world = World::adding()?;
+    let name = |nth: usize| format!("one_of_many_{nth}");
+    let one = |nth| {
+        format!(
+            "fn {}() {{\n    // {}\n    let found = {nth};\n}}\n",
+            name(nth),
+            "x".repeat(900)
+        )
+    };
+    fs::write(
+        world.clone.join("src/main.rs"),
+        (0..30).map(one).collect::<String>(),
+    )?;
+    let names: Vec<String> = (0..30).map(name).collect();
+    let items: Vec<Of<'_>> = (0..)
+        .zip(&names)
+        .map(|(nth, name)| {
+            let line = nth * 4 + 1;
+            Of(
+                name,
+                "src/main.rs",
+                [line, line, line + 3],
+                false,
+                false,
+                &[],
+            )
+        })
+        .collect();
+    let head = world.clone.commit_all("many functions");
+    let world = World { head, ..world };
+    world.keeps(&items)?;
+    let hits: Vec<String> = (0..30)
+        .map(|nth| format!("src/main.rs:{}:    let found = {nth};", nth * 4 + 3))
+        .collect();
+    let told = Plain::of(&world).adds("grep -rn 'let found' src", &hits.join("\n"))?;
+    assert!(told.encode_utf16().count() <= 10_000, "{}", told.len());
+    let whole = told.matches("let found = ").count();
+    let named = told.matches("prints it by itself").count();
+    assert!(whole >= 4, "{whole}: {told}");
+    assert_eq!(whole + named, 30, "{told}");
+    Ok(())
+}
+
+/// Breaks: look into a folder that the system's lock closes to the command, whose answer says that it read there; or leave
+/// something behind where a look is cut off.
+#[test]
+fn a_closed_clone_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
     let world = World::adding()?;
     let plain = Plain::of(&world);
-    let hits = "src/main.rs:2:fn start() {\nsrc/main.rs:20:fn last() {}";
-    let told = plain.adds("grep -rn 'fn start\\|last' src", hits)?;
-    assert!(!told.contains("src/main.rs:20"), "{told}");
-    assert!(told.contains("     4  }"), "{told}");
+    let left = || -> Outcome<usize> {
+        Ok(fs::read_dir(world.folder.path().join("tmp"))?.count())
+    };
+    for within in [20, 60, 120, 200] {
+        world.switches(&format!("[plain_code]\nwithin = \"{within}ms\"\n"))?;
+        plain.adds("sed -n 3,7p src/main.rs", &cut(3..8))?;
+    }
+    assert_eq!(left()?, 0);
+    let world = World::adding()?;
+    let shell = world.folder.path().join("company/build/shell.toml");
+    let lock = "[lock]\non = true\nwho = { all-but = [] }\nplaces = [\"~/station\"]\n";
+    fs::write(shell, lock)?;
+    let told = Plain::of(&world).adds("sed -n 3,7p src/main.rs", &cut(3..8))?;
+    assert_eq!(told, "");
+    Ok(())
+}
+
+/// Breaks: take a time that leaves the hook none for the messages, or none at all.
+#[test]
+fn a_look_has_a_time_that_leaves_the_hook_its_own() -> Outcome {
+    let folder = TempDir::new()?;
+    for (within, is_read) in [
+        ("1s", true),
+        ("5s", true),
+        ("6s", false),
+        ("0s", false),
+        ("-1s", false),
+    ] {
+        let rules = format!("rule = []\n[plain_code]\nwithin = \"{within}\"\n");
+        fs::write(folder.path().join("triggers.toml"), rules)?;
+        let read = Table::of(&Build::at(folder.path().to_owned()));
+        assert_eq!(read.is_ok(), is_read, "{within}");
+    }
     Ok(())
 }
 
@@ -1833,8 +1936,9 @@ fn only_lines_that_the_answer_shows_bring_more() -> Outcome {
         ..shell("sed -n 3,7p src/main.rs")
     };
     assert_eq!(plain.told_of(to_file)?, "");
-    let refused = "grep: src: Operation not permitted";
-    assert_eq!(plain.adds("grep -rn 'fn start' src", refused)?, "");
+    let refused = "grep: src: Operation not permitted\nsrc/main.rs:5:\nend";
+    let told = plain.adds("grep -rn 'fn start' src", refused)?;
+    assert!(!told.contains("     2  fn start() {"), "{told}");
 
     let twice = "fn a() {\n    let one = first();\n    let two = second();\n    let three = third();\n}\n";
     let twice = format!("{twice}{}", twice.replace("fn a", "fn b"));
@@ -1847,16 +1951,22 @@ fn only_lines_that_the_answer_shows_bring_more() -> Outcome {
     Ok(())
 }
 
-/// Breaks: add something while the settings name no such look; or past the time that they give it.
+/// Breaks: add something while the settings name no such look, or past the time that they give it; lose count of those; or name
+/// `co code` no more to who searches a name and gets nothing.
 #[test]
 fn without_the_switch_or_past_its_time_nothing_is_added() -> Outcome {
     let world = World::adding()?;
     let plain = Plain::of(&world);
-    for settings in ["", "[plain_code]\nwithin = \"1ms\"\n"] {
+    let late = Home::at(world.folder.path()).cache("co/plain/late.jsonl");
+    for (settings, is_late) in [("", false), ("[plain_code]\nwithin = \"1ms\"\n", true)] {
         world.switches(settings)?;
         let told = plain.adds("sed -n 3,7p src/main.rs", &cut(3..8))?;
         assert_eq!(told, "", "{settings}");
+        assert_eq!(late.exists(), is_late, "{settings}");
     }
+    // The line that names `co code` stands where no function does.
+    let told = plain.adds("grep -rn 'fn start' src", "src/main.rs:2:fn start() {")?;
+    assert!(told.contains("`co code start`"), "{told}");
     Ok(())
 }
 
