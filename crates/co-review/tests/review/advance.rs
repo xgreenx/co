@@ -4,7 +4,6 @@
 
 use std::{
     collections::BTreeSet,
-    error::Error,
     fs,
 };
 
@@ -15,8 +14,6 @@ use co_core::{
     Decision,
     Learned,
     LearnedOwed,
-    OwedEnd,
-    OwedEnded,
     PrCoworkers,
     PrJoined,
     PrLinked,
