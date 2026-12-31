@@ -460,6 +460,8 @@ jobs:
   # The one job that may write and sign. It checks nothing out and starts no file of the build.
   # GitHub answers it 404 where a workflow file changed on main while a version waited for its machine. No second attempt
   # helps then: the version needs a new number.
+  # After any other failure start this job alone, by `gh run rerun --job` with its id: it takes the program that the run has
+  # built. A rerun of all failed jobs builds again where a try of the build had no machine.
   publish:
     name: Publish
     needs: [ci, tested, number, build, build-second, build-third]
@@ -514,10 +516,12 @@ jobs:
             fi
             gh release delete "$TAG" --yes
           fi
-          # A tag that stands already would win over `--target`.
-          tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
-          if grep -qxF "refs/tags/$TAG" <<< "$tags"; then
-            echo "::error::the tag $TAG stands already"
+          # A tag that stands already would win over `--target`. One at this commit is an earlier attempt's, whose call to
+          # publish made it and then failed.
+          tagged=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq "
+            .[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
+          if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::the tag $TAG stands already, at $tagged"
             exit 1
           fi
           if [ "$VERSION" = yes ]; then
