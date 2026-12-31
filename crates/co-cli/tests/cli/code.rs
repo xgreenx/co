@@ -2330,7 +2330,8 @@ fn a_clone_called_co_is_read_as_any_other() -> Outcome {
 }
 
 /// Breaks: read the folder where the commit stands in a name, before a function's own argument or before `--`; lose the folder or
-/// the file that a name holds; or take a line of `git grep` for that of a file called after the commit.
+/// the file that a name holds; go to the shell's folder where git is given another; take a line of `git grep` for that of a
+/// file called after the commit; or take any word before a file for a commit.
 #[test]
 fn a_name_that_holds_the_commit_the_folder_or_the_file_is_read() -> Outcome {
     let lines = cut(3..8);
@@ -2343,7 +2344,7 @@ fn a_name_that_holds_the_commit_the_folder_or_the_file_is_read() -> Outcome {
             true,
         ),
         (
-            "C=<clone> H=<head>\nF=src/main.rs; git -C \"$C\" show $H:$F | sed -n 3,7p",
+            "cd /; C=<clone> H=<head>\nF=src/main.rs; git -C \"$C\" show $H:$F | sed -n 3,7p",
             &lines,
             true,
         ),
@@ -2370,6 +2371,11 @@ fn a_name_that_holds_the_commit_the_folder_or_the_file_is_read() -> Outcome {
         (
             "W=<clone>; F=$W/src/main.rs; sed -n 3,7p $F",
             &changed,
+            false,
+        ),
+        (
+            "grep error run.log; sed -n 3,7p src/main.rs",
+            &format!("error:src/main.rs:9: gone\n{changed}"),
             false,
         ),
     ] {

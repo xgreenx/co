@@ -61,6 +61,8 @@ const VALUED_LONG: [&str; 6] = [
     "--type",
     "--glob",
 ];
+/// The command of git that searches.
+const GREP: &str = "grep";
 /// The options of git before its command whose value is the next word.
 const GIT_VALUED: [&str; 2] = ["-C", "-c"];
 /// The most names of one search that are looked for.
@@ -101,22 +103,45 @@ impl Searches for ToolCall {
             Shown::Path(path) => Some(path),
             Shown::Named | Shown::Task | Shown::Folder => None,
         });
-        let path = shown.or_else(|| cwd.map(PathBuf::from))?;
+        // The folder that git itself is given counts before one that the shell went to.
+        let valued = self.tool_input.valued();
+        let given = valued
+            .gits()
+            .find_map(|git| Workplace::path(git.folder?, home));
+        let path = given.or(shown).or_else(|| cwd.map(PathBuf::from))?;
         path.ancestors()
             .find(|part| part.is_dir())
             .map(Path::to_owned)
     }
 }
 
-/// The command of git that `words` name behind its own options.
-fn git_command<'w>(words: &mut impl Iterator<Item = &'w str>) -> Option<&'w str> {
-    loop {
-        let word = words.next()?;
-        if !word.starts_with('-') {
-            return Some(word);
-        }
-        if GIT_VALUED.contains(&word) {
-            words.next();
+/// A call of git.
+pub(crate) struct Git<'w, W> {
+    /// The folder that `-C` names.
+    pub folder: Option<&'w str>,
+    /// Its command.
+    pub command: &'w str,
+    /// The words behind that.
+    pub words: W,
+}
+
+impl<'w, W: Iterator<Item = &'w str>> Git<'w, W> {
+    /// The one whose `words` stand behind `git`.
+    fn of(mut words: W) -> Option<Git<'w, W>> {
+        let mut folder = None;
+        loop {
+            let word = words.next()?;
+            if !word.starts_with('-') {
+                return Some(Git {
+                    folder,
+                    command: word,
+                    words,
+                });
+            }
+            if GIT_VALUED.contains(&word) {
+                let value = words.next();
+                folder = value.filter(|_| word == "-C").or(folder);
+            }
         }
     }
 }
@@ -129,15 +154,27 @@ fn is_valued(word: &str) -> bool {
 }
 
 impl Valued {
+    /// The calls of git that show what files hold.
+    fn gits(&self) -> impl Iterator<Item = Git<'_, impl Iterator<Item = &str>>> {
+        let calls = self.commands.iter().filter_map(|words| {
+            let words = words.iter().map(String::as_str);
+            Git::of(words.skip_while(|word| *word != "git").skip(1))
+        });
+        calls.filter(|git| ["show", GREP].contains(&git.command))
+    }
+
+    /// Those that search.
+    pub(crate) fn git_greps(
+        &self,
+    ) -> impl Iterator<Item = Git<'_, impl Iterator<Item = &str>>> {
+        self.gits().filter(|git| git.command == GREP)
+    }
+
     /// The commits that each `git grep` of the line searches, which stand between its pattern and `--`: without that, nothing
     /// tells a commit from a folder.
     pub(crate) fn searched_at(&self) -> impl Iterator<Item = &str> {
-        self.commands
-            .iter()
-            .filter_map(|words| {
-                let words = words.iter().map(String::as_str);
-                let mut words = words.skip_while(|word| *word != "git").skip(1);
-                (git_command(&mut words)? == "grep").then_some(())?;
+        self.git_greps()
+            .filter_map(|Git { mut words, .. }| {
                 let mut has_pattern = false;
                 let mut commits = Vec::new();
                 loop {
@@ -166,7 +203,7 @@ fn pattern(command: &str) -> Option<&str> {
     let mut words = command.split_whitespace();
     let mut program = words.next()?;
     if program == "git" {
-        program = git_command(&mut words)?;
+        program = Git::of(words.by_ref())?.command;
     }
     if !SEARCHES.contains(&program.rsplit('/').next()?) {
         return None;

@@ -208,11 +208,13 @@ impl ShowsCode for ToolCall {
     fn hit_commits(&self) -> BTreeSet<String> {
         let mut commits: BTreeSet<&str> =
             self.hits().filter_map(|line| line.commit).collect();
-        // What stands before a file is one where the call names it too, or by its form.
-        commits.retain(|commit| {
-            commit.parse::<Sha>().is_ok()
-                || self.tool_input.typed().any(|word| word == *commit)
-        });
+        // What stands before a file is one by its form, or where `git grep` was given it.
+        let valued = self.tool_input.valued();
+        let is_given = |commit: &str| {
+            let mut greps = valued.git_greps();
+            greps.any(|mut git| git.words.any(|word| word == commit))
+        };
+        commits.retain(|commit| commit.parse::<Sha>().is_ok() || is_given(commit));
         commits.into_iter().map(str::to_owned).collect()
     }
 
