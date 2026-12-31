@@ -222,8 +222,7 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
         "try:\n    one()\nexcept* Two:\n    pass\n",
         "b = 1\n",
     );
-    let globs = "case $a in\nb)\n  c\n  ;;\ndone*)\n  d\n  ;;\nesac\n";
-    assert_eq!(around("run.sh", globs, 5), Some(5..8));
+    is_whole("run.sh", "a\n", "one() {\n  b\n}\n", "done* c\n");
     is_whole(
         "one.js",
         "a()\n",
