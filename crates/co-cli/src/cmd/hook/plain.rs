@@ -425,8 +425,11 @@ impl BesideHook {
         }
         let indexed =
             match Indexed::at(&folder, commit.as_deref(), &ctx.company, |_| None) {
-                // A conversation may stand anywhere, and a word before a `:` may be no commit, as that of an address.
-                Err(Unread::NoClone(_) | Unread::NoCommit { .. }) => return Ok(None),
+                // A conversation may stand anywhere, and a word before a `:` may be no commit, as that of an address, or begin
+                // the ids of several.
+                Err(
+                    Unread::NoClone(_) | Unread::NoCommit { .. } | Unread::Several { .. },
+                ) => return Ok(None),
                 indexed => indexed?,
             };
         // Without an index nothing belongs to what it showed.

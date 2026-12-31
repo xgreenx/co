@@ -1577,7 +1577,7 @@ fn code_is_read_at_the_commit_that_is_asked_for() -> Outcome {
 
 /// Breaks: ask for a clone where the daemon has a copy; name commands that need one, or read another commit; refuse a commit that
 /// the copy lacks, whether the clone here holds it or the repository alone; or one that no index stands at or before, as a copy
-/// has no commit of its own; or take the beginning of an id, which another commit may share.
+/// has no commit of its own; or refuse the beginning of an id that one commit alone has.
 #[test]
 fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     let world = World::adding()?;
