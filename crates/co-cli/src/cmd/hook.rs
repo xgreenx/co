@@ -32,6 +32,7 @@ pub mod settings;
 pub mod shelltoml;
 pub mod triggers;
 pub mod unlisted;
+pub mod values;
 pub mod workplace;
 pub mod write;
 

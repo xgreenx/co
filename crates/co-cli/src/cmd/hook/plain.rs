@@ -31,6 +31,7 @@ use co_core::{
     HookRoom,
     Refusal,
     RunError,
+    Sha,
     SteadyGit,
     System,
     ToolUseId,
@@ -113,16 +114,26 @@ struct PlainInput {
     call: ToolCall,
 }
 
+/// What the words of a call name.
+#[derive(Default)]
+struct Named {
+    commits: BTreeSet<String>,
+    files: BTreeSet<String>,
+}
+
 /// The code that a tool call may have shown.
 trait ShowsCode {
     /// Whether it may have: a cheap look, so that no other call waits for more.
     fn may_show_code(&self) -> bool;
 
-    /// The files that its words name, with the commit that they are read at where one stands before each.
-    fn names_files(&self) -> (Option<String>, BTreeSet<String>);
+    /// The files that its words name, and the commits that it reads.
+    fn names_files(&self) -> Named;
 
-    /// The files that the lines of its answer name, as those of a search do.
-    fn hit_files(&self) -> impl Iterator<Item = &str>;
+    /// The lines of its answer that name a file, as those of a search do.
+    fn hits(&self) -> impl Iterator<Item = Line<'_>>;
+
+    /// The commits that its answer names before a file, as `git grep` does.
+    fn hit_commits(&self) -> BTreeSet<String>;
 
     /// What it showed.
     fn showed(&self) -> &str;
@@ -133,6 +144,7 @@ fn is_file(path: &str) -> bool {
     let end = Path::new(path).extension().and_then(|end| end.to_str());
     end.is_some_and(|end| end.chars().all(|sign| sign.is_ascii_alphabetic()))
         && !path.contains(['$', '*', '{'])
+        && !path.starts_with("//")
 }
 
 impl ShowsCode for ToolCall {
@@ -147,43 +159,61 @@ impl ShowsCode for ToolCall {
                 "Bash" | "Grep" => {
                     !self.showed().is_empty()
                         && !self.tool_input.programs().any(is_elsewhere)
-                        && !(self.names_files().1.is_empty()
-                            && self.hit_files().next().is_none())
+                        && !(self.with_values().names_files().files.is_empty()
+                            && self.hits().next().is_none())
                 }
                 _ => false,
             }
     }
 
-    fn names_files(&self) -> (Option<String>, BTreeSet<String>) {
-        if let Some(path) = &self.tool_input.file_path {
-            return (None, BTreeSet::from([path.clone()]));
-        }
+    fn names_files(&self) -> Named {
+        let given = &self.tool_input;
         // Grep's lines name no file where it looks in one alone.
-        if let Some(path) = self.tool_input.path.as_ref().filter(|path| is_file(path)) {
-            return (None, BTreeSet::from([path.clone()]));
+        let alone = given.path.as_ref().filter(|path| is_file(path));
+        if let Some(path) = given.file_path.as_ref().or(alone) {
+            return Named {
+                files: BTreeSet::from([path.clone()]),
+                ..Named::default()
+            };
         }
-        let mut commits = BTreeSet::new();
+        let valued = given.valued();
+        let mut commits: BTreeSet<&str> = valued.searched_at().collect();
         let mut files = BTreeSet::new();
         // A sign in a quoted pattern may part a file from its command, so each word counts.
-        for word in self.tool_input.typed() {
+        for word in given.typed() {
             let (commit, path) = match word.split_once(':') {
                 Some((commit, path)) => (Some(commit), path),
                 None => (None, word),
             };
-            if is_file(path) {
-                commits.insert(commit);
+            // `git show "${H}:$1"` in a function or a loop has its files elsewhere in the line.
+            let is_elsewhere = commit.is_some() && path.starts_with('$');
+            if is_file(path) || is_elsewhere {
+                commits.extend(commit);
+            }
+            // A commit that the line does not tell leaves its file unread.
+            if is_file(path) && !commit.is_some_and(|commit| commit.contains('$')) {
                 files.insert(path.to_owned());
             }
         }
-        // Of several commits none tells which one a line is of.
-        match commits.len() {
-            0 | 1 => (commits.pop_first().flatten().map(str::to_owned), files),
-            _ => (None, BTreeSet::new()),
-        }
+        commits.retain(|commit| !commit.contains('$'));
+        let commits = commits.into_iter().map(str::to_owned).collect();
+        Named { commits, files }
     }
 
-    fn hit_files(&self) -> impl Iterator<Item = &str> {
-        self.showed().lines().filter_map(|line| Line::of(line).path)
+    fn hits(&self) -> impl Iterator<Item = Line<'_>> {
+        let lines = self.showed().lines().map(Line::of);
+        lines.filter(|line| line.path.is_some())
+    }
+
+    fn hit_commits(&self) -> BTreeSet<String> {
+        let mut commits: BTreeSet<&str> =
+            self.hits().filter_map(|line| line.commit).collect();
+        // What stands before a file is one where the call names it too, or by its form.
+        commits.retain(|commit| {
+            commit.parse::<Sha>().is_ok()
+                || self.tool_input.typed().any(|word| word == *commit)
+        });
+        commits.into_iter().map(str::to_owned).collect()
     }
 
     fn showed(&self) -> &str {
@@ -199,6 +229,8 @@ impl ShowsCode for ToolCall {
 
 /// A line of an answer, as `grep`, `grep -n`, `cat -n` or `sed` writes it.
 struct Line<'l> {
+    /// The commit before the file, as `git grep` writes it.
+    commit: Option<&'l str>,
     /// The file, where it names one.
     path: Option<&'l str>,
     /// Its number there, where it tells that.
@@ -211,6 +243,7 @@ impl<'l> Line<'l> {
         if let Some((number, text)) = Line::numbered(line) {
             let number = Some(number);
             return Line {
+                commit: None,
                 path: None,
                 number,
                 text,
@@ -226,13 +259,19 @@ impl<'l> Line<'l> {
             Some((path, rest)) => (Some(path), rest),
             None => (None, line),
         };
+        let (commit, path) = match path.and_then(|path| path.split_once(':')) {
+            Some((commit, path)) => (Some(commit), Some(path)),
+            None => (None, path),
+        };
         match Line::numbered(rest).filter(|_| path.is_some()) {
             Some((number, text)) => Line {
+                commit,
                 path,
                 number: Some(number),
                 text,
             },
             None => Line {
+                commit,
                 path,
                 number: None,
                 text: rest,
@@ -394,6 +433,7 @@ impl BesideHook {
         if !call.may_show_code() {
             return Ok(None);
         }
+        let call = &call.with_values();
         let home = ctx.company.home()?;
         let conversation: Conversation = session_id.parse().map_err(Refusal::of)?;
         let Some(folder) = call.works_in(cwd.as_deref(), home) else {
@@ -405,9 +445,18 @@ impl BesideHook {
             false => folder.parent().map(Path::to_owned).unwrap_or_default(),
         };
         let names = call.searched();
-        let (commit, mut files) = call.names_files();
+        let Named {
+            mut commits,
+            mut files,
+        } = call.names_files();
+        commits.extend(call.hit_commits());
         let answer = call.showed();
-        files.extend(call.hit_files().map(str::to_owned));
+        // Of several commits none tells which one a line is of.
+        let is_one = commits.len() < 2;
+        let commit = commits.pop_first().filter(|_| is_one);
+        files.retain(|_| is_one);
+        let hits = call.hits().filter(|line| is_one || line.commit.is_none());
+        files.extend(hits.filter_map(|line| line.path).map(str::to_owned));
         // Grep names files from where the conversation stands, whatever folder it looks in.
         if call.tool_name == "Grep"
             && let Some(cwd) = cwd.as_deref().map(Path::new)

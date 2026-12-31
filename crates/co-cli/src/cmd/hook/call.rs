@@ -22,6 +22,8 @@ use serde::{
     Serialize,
 };
 
+use crate::cmd::hook::values::Valued;
+
 /// The tool call in Claude Code's PostToolUse input: the tool, what it was given and what it answered, the fields
 /// that name the files it touched.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +93,11 @@ impl ToolInput {
     /// Bash's command line before the first text that it hands a command with `<<`.
     fn before_text(&self) -> Option<&str> {
         self.command.as_deref()?.split("<<").next()
+    }
+
+    /// The command line before that text, with the values that it gives its names.
+    pub(crate) fn valued(&self) -> Valued {
+        Valued::of(self.before_text().unwrap_or_default())
     }
 
     /// The words of the command line before the first text that it hands a command with `<<`.
@@ -341,6 +348,16 @@ impl ToolCall {
                 })
             }
         }
+    }
+
+    /// The same call, with the value of each name that its command line gives one in the name's place.
+    pub(crate) fn with_values(&self) -> ToolCall {
+        let mut call = self.clone();
+        if let Some(line) = &mut call.tool_input.command {
+            let before = line.find("<<").unwrap_or(line.len());
+            line.replace_range(..before, &self.tool_input.valued().line);
+        }
+        call
     }
 
     /// The same call, of which the conversation reads `printed` as its output.

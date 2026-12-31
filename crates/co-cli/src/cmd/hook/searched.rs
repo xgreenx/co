@@ -29,6 +29,7 @@ use crate::{
             call::ToolCall,
             lines::Lines,
             post::Conversation,
+            values::Valued,
             workplace::{
                 Shown,
                 Workplace,
@@ -107,21 +108,65 @@ impl Searches for ToolCall {
     }
 }
 
+/// The command of git that `words` name behind its own options.
+fn git_command<'w>(words: &mut impl Iterator<Item = &'w str>) -> Option<&'w str> {
+    loop {
+        let word = words.next()?;
+        if !word.starts_with('-') {
+            return Some(word);
+        }
+        if GIT_VALUED.contains(&word) {
+            words.next();
+        }
+    }
+}
+
+/// Whether the value of the option `word` of a search is the next word.
+fn is_valued(word: &str) -> bool {
+    let is_short = !word.starts_with("--");
+    let takes = |letter: &&str| is_short && word.ends_with(*letter);
+    VALUED_LONG.contains(&word) || VALUED.iter().any(takes)
+}
+
+impl Valued {
+    /// The commits that each `git grep` of the line searches, which stand between its pattern and `--`: without that, nothing
+    /// tells a commit from a folder.
+    pub(crate) fn searched_at(&self) -> impl Iterator<Item = &str> {
+        self.commands
+            .iter()
+            .filter_map(|words| {
+                let words = words.iter().map(String::as_str);
+                let mut words = words.skip_while(|word| *word != "git").skip(1);
+                (git_command(&mut words)? == "grep").then_some(())?;
+                let mut has_pattern = false;
+                let mut commits = Vec::new();
+                loop {
+                    match words.next()? {
+                        "--" => return Some(commits),
+                        // `-e` names the pattern.
+                        word if word.starts_with('-') => {
+                            let names = !word.starts_with("--") && word.ends_with('e');
+                            has_pattern |= names;
+                            if names || is_valued(word) {
+                                words.next();
+                            }
+                        }
+                        _ if !has_pattern => has_pattern = true,
+                        word => commits.push(word),
+                    }
+                }
+            })
+            .flatten()
+    }
+}
+
 /// What `command` searches files for; none where it is no search, or searches what a program before it prints.
 fn pattern(command: &str) -> Option<&str> {
     let command = command.trim_start();
     let mut words = command.split_whitespace();
     let mut program = words.next()?;
     if program == "git" {
-        program = loop {
-            let word = words.next()?;
-            if !word.starts_with('-') {
-                break word;
-            }
-            if GIT_VALUED.contains(&word) {
-                words.next();
-            }
-        };
+        program = git_command(&mut words)?;
     }
     if !SEARCHES.contains(&program.rsplit('/').next()?) {
         return None;
@@ -131,9 +176,7 @@ fn pattern(command: &str) -> Option<&str> {
         if !word.starts_with('-') {
             break word;
         }
-        let is_short = !word.starts_with("--");
-        let takes = |letter: &&str| is_short && word.ends_with(*letter);
-        if VALUED_LONG.contains(&word) || VALUED.iter().any(takes) {
+        if is_valued(word) {
             words.next();
         }
     };

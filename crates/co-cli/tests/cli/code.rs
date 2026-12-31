@@ -46,6 +46,7 @@ use co_cli::cmd::hook::{
         PlainCode,
         Table,
     },
+    values::Valued,
 };
 use co_core::{
     Build,
@@ -2326,4 +2327,129 @@ fn a_clone_called_co_is_read_as_any_other() -> Outcome {
     let of_co = "co code src/main.rs:3-7 && sed -n 3,7p src/main.rs";
     assert_eq!(plain.adds(of_co, &cut(3..8))?, "");
     Ok(())
+}
+
+/// Breaks: read the folder where the commit stands in a name, before a function's own argument or before `--`; lose the folder or
+/// the file that a name holds; or take a line of `git grep` for that of a file called after the commit.
+#[test]
+fn a_name_that_holds_the_commit_the_folder_or_the_file_is_read() -> Outcome {
+    let lines = cut(3..8);
+    let changed = lines.replace("kept", "held");
+    let hit = "7:    let kept = Kept;";
+    for (command, answer, is_at_commit) in [
+        (
+            "H=<head>; git show \"${H}:src/main.rs\" | sed -n 3,7p",
+            &*lines,
+            true,
+        ),
+        (
+            "C=<clone> H=<head>\nF=src/main.rs; git -C \"$C\" show $H:$F | sed -n 3,7p",
+            &lines,
+            true,
+        ),
+        (
+            "H=<head>; s() { git show \"${H}:$1\" | sed -n \"$2p\"; }; s src/main.rs 3,7",
+            &lines,
+            true,
+        ),
+        (
+            "H=<head>; git grep -n 'let kept' $H -- src/main.rs | cut -d: -f3-",
+            hit,
+            true,
+        ),
+        (
+            "H=$(git rev-parse HEAD); git grep -n 'let kept' $H",
+            &format!("<head>:src/main.rs:{hit}"),
+            true,
+        ),
+        (
+            "git grep -n 'let kept' HEAD",
+            &format!("HEAD:src/main.rs:{hit}"),
+            true,
+        ),
+        (
+            "W=<clone>; F=$W/src/main.rs; sed -n 3,7p $F",
+            &changed,
+            false,
+        ),
+    ] {
+        let world = World::adding()?;
+        let file = world.clone.join("src/main.rs");
+        fs::write(&file, MAIN.replace("kept", "held"))?;
+        let clone = world.clone.display().to_string();
+        let filled = |text: &str| {
+            text.replace("<head>", &world.head)
+                .replace("<clone>", &clone)
+        };
+        let told = Plain::of(&world).adds(&filled(command), &filled(answer))?;
+        let name = if is_at_commit { "kept" } else { "held" };
+        let stop = format!("     7      let {name} = Kept;\n     8  }}");
+        assert!(told.contains(&stop), "{command}: {told}");
+        let at = format!("by `co code --at {}`", &world.head[..7]);
+        assert_eq!(told.contains(&at), is_at_commit, "{command}: {told}");
+    }
+    Ok(())
+}
+
+/// Breaks: read the folder in the place of a commit that the command does not tell; or choose one of two commits.
+#[test]
+fn a_commit_that_the_command_does_not_tell_brings_nothing() -> Outcome {
+    let world = World::adding()?;
+    let head = &world.head;
+    for command in [
+        "H=$(git rev-parse HEAD); git show ${H}:src/main.rs | sed -n 3,7p".to_owned(),
+        format!(
+            "H={head}; git show ${{H}}:src/main.rs | sed -n 3,7p; git show HEAD:src/main.rs | wc -l"
+        ),
+    ] {
+        assert_eq!(
+            Plain::of(&world).adds(&command, &cut(3..8))?,
+            "",
+            "{command}"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: give a name a value that it has not where it stands: of a later command, of the program that alone gets it, of a
+/// loop, of what may not have run; or put one where the shell reads none.
+#[test]
+fn a_name_has_the_value_that_the_line_gives_it_there() {
+    for (line, valued) in [
+        (
+            "H=1a2b; git show $H:a ${H}:b",
+            "H=1a2b; git show 1a2b:a 1a2b:b",
+        ),
+        (
+            "A=/x B=$A/y && cat \"$B/a.rs\"",
+            "A=/x B=/x/y && cat \"/x/y/a.rs\"",
+        ),
+        (
+            "export H='HEAD~2'; echo $H",
+            "export H='HEAD~2'; echo HEAD~2",
+        ),
+        ("cd a && \\\nH=b; echo $H", "cd a && \\\nH=b; echo b"),
+        ("H=a; echo $H; H=b; echo $H", "H=a; echo a; H=b; echo b"),
+        ("# it's\nH=a; echo $H", "# it's\nH=a; echo a"),
+        ("echo $H; H=a", "echo $H; H=a"),
+        (
+            "H=a; awk '$H' \\$H ${H%x} $HH",
+            "H=a; awk '$H' \\$H ${H%x} $HH",
+        ),
+        ("H=a; H=$(b); echo $H", "H=a; H=$(b); echo $H"),
+        ("H=a; H+=b; echo $H", "H=a; H+=b; echo $H"),
+        ("H=a git show $H", "H=a git show $H"),
+        ("H=a git show b; echo $H", "H=a git show b; echo $H"),
+        (
+            "H=a; for H in b c; do echo $H; done",
+            "H=a; for H in b c; do echo $H; done",
+        ),
+        ("H=a; b || H=c; echo $H", "H=a; b || H=c; echo $H"),
+        ("if b; then H=a; fi; echo $H", "if b; then H=a; fi; echo $H"),
+        ("H='a b'; echo $H", "H='a b'; echo $H"),
+    ] {
+        assert_eq!(Valued::of(line).line, valued, "{line}");
+    }
+    let doubles = format!("A={}{}; echo $A", "a".repeat(64), "; A=$A$A".repeat(40));
+    assert!(Valued::of(&doubles).line.len() < 100_000);
 }
