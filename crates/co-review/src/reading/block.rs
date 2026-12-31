@@ -87,8 +87,10 @@ pub struct Blocks<'t> {
     /// Of each line the nearest one above it that stands less deep, or of one that closes a block no deeper; for blocks by
     /// indents alone.
     above: Vec<Option<usize>>,
-    /// Where the blocks end that were looked at, by their first lines.
-    ends: RefCell<BTreeMap<usize, usize>>,
+    /// Of each line the nearest one above it that is neither blank nor a note, for the same.
+    full: Vec<Option<usize>>,
+    /// The blocks that were looked at, by the lines that open them: all their lines, and these with the notes that stand on them.
+    opened: RefCell<BTreeMap<usize, [Range<usize>; 2]>>,
 }
 
 impl<'t> Blocks<'t> {
@@ -102,10 +104,16 @@ impl<'t> Blocks<'t> {
             lines: text.lines().collect(),
             sizes: Sizes::of(text),
             above: Vec::new(),
-            ends: RefCell::default(),
+            full: Vec::new(),
+            opened: RefCell::default(),
         };
         if blocks.shape == Some(Shape::Indent) {
+            let mut full = None;
             for at in 0..blocks.lines.len() {
+                blocks.full.push(full);
+                if !blocks.is_blank(at) && !blocks.is_note(at) {
+                    full = Some(at);
+                }
                 let above = blocks.less_deep(at, blocks.depth(at));
                 blocks.above.push(above);
             }
@@ -115,14 +123,13 @@ impl<'t> Blocks<'t> {
 
     /// The nearest line above `at` that stands less deep than `depth`, by what is known of the lines there.
     fn less_deep(&self, at: usize, depth: usize) -> Option<usize> {
-        let mut above = at.checked_sub(1);
+        let mut above = self.full.get(at).copied().flatten();
         while let Some(line) = above {
-            above = match self.is_blank(line) || self.is_note(line) {
-                true => line.checked_sub(1),
-                false if self.indent(line) < depth => return Some(line),
-                // All that stand between the two are as deep as this one at least.
-                false => self.above.get(line).copied().flatten(),
-            };
+            if self.indent(line) < depth {
+                return Some(line);
+            }
+            // All that stand between the two are as deep as this one at least.
+            above = self.above.get(line).copied().flatten();
         }
         None
     }
@@ -213,18 +220,16 @@ impl<'t> Blocks<'t> {
         let below = (at..self.lines.len()).find(|at| !self.is_note(*at));
         let from = below.filter(|below| !self.is_blank(*below)).unwrap_or(at);
         let mut found = Vec::new();
-        let own = self.opened(from);
-        if own.len() > 1 && !self.closes(from) {
-            found.push(self.with_notes(own));
+        if !self.closes(from) && !self.is_note(from) {
+            let [own, whole] = self.opened(from);
+            found.extend((own.len() > 1).then_some(whole));
         }
         let mut above = self.less_deep(from, self.depth(from));
         while let Some(head) = above {
             // One such as `) -> Kept {` opens nothing by itself: its block began further up at the same depth.
             if !self.closes(head) {
-                let block = self.opened(head);
-                if block.contains(&at) {
-                    found.push(self.with_notes(block));
-                }
+                let [block, whole] = self.opened(head);
+                found.extend(block.contains(&at).then_some(whole));
             }
             above = self.above.get(head).copied().flatten();
         }
@@ -232,14 +237,14 @@ impl<'t> Blocks<'t> {
     }
 
     /// What the line `head` opens: all below it that stands deeper, and the signs that close it.
-    fn opened(&self, head: usize) -> Range<usize> {
-        let known = self.ends.borrow().get(&head).copied();
-        let end = known.unwrap_or_else(|| {
-            let end = self.end_of(head);
-            self.ends.borrow_mut().insert(head, end);
-            end
+    /// The second range has the notes that stand on it too.
+    fn opened(&self, head: usize) -> [Range<usize>; 2] {
+        let mut opened = self.opened.borrow_mut();
+        let known = opened.entry(head).or_insert_with(|| {
+            let block = head..self.end_of(head);
+            [block.clone(), self.with_notes(block)]
         });
-        head..end
+        known.clone()
     }
 
     /// The line behind the last one of what the line `head` opens.

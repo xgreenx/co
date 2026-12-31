@@ -487,8 +487,8 @@ fn a_short_file_of_code_comes_whole() -> Outcome {
     Ok(())
 }
 
-/// Breaks: pass over what a merge brought by itself, or name each merge beside it, also where so many come first that they fill
-/// what git is asked for at once.
+/// Breaks: pass over what a merge brought by itself or threw away, or a side of which it took nothing; or name each merge beside
+/// it, also where so many come first that they fill what git is asked for at once.
 #[test]
 fn a_history_tells_what_a_merge_brought_by_itself() -> Outcome {
     let world = World::new()?;
@@ -533,11 +533,27 @@ fn a_history_tells_what_a_merge_brought_by_itself() -> Outcome {
             assert!(told.contains(other), "{what}, {other}: {told}");
         }
     }
+    git(&["checkout", "-q", "-b", "checks"]);
+    world.commits(("two.md", &(own.clone() + "it is checked\n")), "Check it")?;
+    git(&["checkout", "-q", "main"]);
+    world.commits(("other.md", "Beside.\n"), "Go on")?;
+    git(&["merge", "-q", "-s", "ours", "-m", "Without it", "checks"]);
+    for asked in [
+        &["--history", "it is checked"][..],
+        &["--in", "two.md", "--history", "it is checked"],
+        &["--history", "two.md"],
+    ] {
+        let told = world.code(asked)?.stdout;
+        let gone = ": Without it\n  two.md:\n    -it is checked\n";
+        assert!(told.contains(gone), "{asked:?}: {told}");
+        assert!(told.contains(": Check it\n"), "{asked:?}: {told}");
+    }
     let line = world.code(&["--history", "two.md:12"])?.stdout;
     assert!(line.contains(": Both ends\n    [a merge, "), "{line}");
     let folder = world.code(&["--history", "./"])?.stdout;
     assert!(folder.contains("merges passed over"), "{folder}");
     assert!(!folder.contains(": Both ends\n"), "{folder}");
+    assert!(folder.contains(": Check it\n"), "{folder}");
     Ok(())
 }
 
@@ -593,7 +609,10 @@ fn a_history_finds_what_is_gone() -> Outcome {
         assert!(told.stdout.contains("\nNone."), "{place}: {told}");
     }
     let gone = world.code(&["--history", "Makefile"])?.stdout;
-    assert!(gone.contains("that changed the file Makefile:"), "{gone}");
+    assert!(
+        gone.contains("that changed what was at Makefile:"),
+        "{gone}"
+    );
     assert!(gone.contains("    -all:\n"), "{gone}");
     Ok(())
 }

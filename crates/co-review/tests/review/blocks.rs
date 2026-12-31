@@ -184,19 +184,29 @@ fn of_a_block_above_the_bound_a_part_stands_that_names_it() {
     );
 }
 
-/// Break: read a file from its beginning, or a long block to its end, for each line that is asked for.
+/// Break: read a file from its beginning, a long block to its end, or a run of comments or of blank lines, for each line that is
+/// asked for or read.
 #[test]
 fn many_lines_of_a_long_file_take_no_longer_each() {
     let item = |nth: u32| format!("    {{\n      \"id\": {nth}\n    }},\n");
     let items: String = (0..10_000).map(item).collect();
     let text = format!("{{\n  \"all\": [\n{items}  ]\n}}\n");
-    let blocks = Blocks::of("all.json", &text);
     let begins = Instant::now();
+    let blocks = Blocks::of("all.json", &text);
     for nth in 0..10_000 {
         let first = nth * 3 + 3;
         let block = blocks.around(first + 1).expect("a block");
         assert_eq!(block.lines, first..first + 3);
         assert_eq!(block.of, Some(1..30_005));
+    }
+    for (run, holds) in [("# a note\n", true), ("\n", false)] {
+        let run = run.repeat(40_000);
+        let text = format!("jobs:\n{run}  one:\n    two: 2\n{run}");
+        let blocks = Blocks::of("ci.yml", &text);
+        let block = blocks.around(40_003).expect("a block");
+        assert_eq!(block.lines, 40_002..40_004, "{holds}");
+        assert_eq!(block.of, Some(1..40_004), "{holds}");
+        assert_eq!(blocks.around(80_000).is_some(), false, "{holds}");
     }
     let took = begins.elapsed();
     assert!(took < Duration::from_secs(5), "{took:?}");

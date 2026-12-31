@@ -1,6 +1,10 @@
 //! `co code --history <what>`: the commits that changed a function, a file, a folder or a text.
 
 use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt::Write as _,
     ops::Range,
     path::Path,
@@ -42,7 +46,7 @@ const ITEMS: usize = 3;
 const MESSAGE: usize = 12;
 /// The most lines that a commit changed there: fewer where all of these have no room.
 const CHANGED: [usize; 3] = [30, 6, 0];
-/// How many commits more git is asked for at first: it counts the merges that brought nothing by themselves.
+/// How many commits more git is asked for at first: it counts the merges that changed nothing by themselves.
 const BESIDE: usize = 60;
 /// The lines of a message that say who sent it, and nothing of the change.
 const SENT_BY: [&str; 3] = ["Signed-off-by:", "Co-authored-by:", "Assisted-by:"];
@@ -53,6 +57,8 @@ enum Subject {
     Lines(String, Range<u32>),
     /// A file by its path, under its earlier names too.
     File(String),
+    /// What an earlier commit had at a path where nothing is now.
+    Gone(String),
     /// All below a folder.
     Folder(String),
     /// A text, sign for sign.
@@ -67,6 +73,9 @@ impl Subject {
                 format!("changed {}", Asked::written(file, lines).escape_debug())
             }
             Subject::File(path) => format!("changed the file {}", path.escape_debug()),
+            Subject::Gone(path) => {
+                format!("changed what was at {}", path.escape_debug())
+            }
             Subject::Folder(path) => {
                 let path = path.escape_debug();
                 format!("changed the folder {path}, merges passed over")
@@ -116,6 +125,115 @@ impl Form {
         commits
             .map(|one| Commit::read(one, &self.ends, holds))
             .collect()
+    }
+}
+
+/// A question to git about commits.
+struct Log<'l> {
+    source: &'l Source<'l>,
+    form: &'l Form,
+    /// Its words, with [`Log::SWITCHES`] behind the third.
+    asked: &'l [&'l str],
+    /// The text that is looked for, where it is one.
+    holds: Option<&'l str>,
+}
+
+impl Log<'_> {
+    /// Where the switches of `log` begin among the words, before a commit and paths.
+    const SWITCHES: usize = 3;
+    /// As many commits as git counts.
+    const ALL: usize = i32::MAX as usize;
+
+    /// What git answers to `asked`.
+    fn reads(&self, asked: &[&str]) -> Result<Vec<Commit>, Refusal> {
+        let done = self.source.asks(asked).and_then(Done::checked);
+        let told = done.map_err(Refusal::of)?.stdout;
+        let commits = self
+            .form
+            .commits(&String::from_utf8_lossy(&told), self.holds);
+        commits.ok_or_else(|| {
+            Refusal::new(
+                "co code: what git tells of these commits does not read".to_owned(),
+            )
+        })
+    }
+
+    /// The first `most` commits, asked for with these `switches` too.
+    fn first(&self, switches: &[&str], most: usize) -> Result<Vec<Commit>, Refusal> {
+        let (log, rest) = self.asked.split_at(Self::SWITCHES);
+        let most = most.to_string();
+        self.reads(&[log, &["-n", &most], switches, rest].concat())
+    }
+
+    /// The first `needs` commits or more, all where there are fewer, and of the merges those that differ from what git makes of
+    /// their sides: they brought something by themselves, or threw away what a side brought.
+    fn with_merges(&self, needs: usize) -> Result<Vec<Commit>, Refusal> {
+        let first = needs.saturating_add(BESIDE);
+        let (mut commits, is_whole) = self.sides(first, needs)?;
+        if !is_whole {
+            (commits, _) = self.sides(Self::ALL, needs)?;
+        }
+        self.merged(commits)
+    }
+
+    /// Of the first `most` commits, each merge among them that differs from one of its sides, those up to the last one of `needs`
+    /// that are no merge; and whether more of them would tell nothing new.
+    fn sides(&self, most: usize, needs: usize) -> Result<(Vec<Commit>, bool), Refusal> {
+        let mut commits = self.first(&["-m"], most)?;
+        let mut told = BTreeSet::new();
+        // Git tells a merge once for each side.
+        commits.retain(|one| told.insert(one.id.clone()));
+        let is_all = commits.len() < most;
+        let mut own = commits.iter().enumerate().filter(|(_, one)| !one.is_merge);
+        // Each of these is told, whatever the merges between them are.
+        let last = needs.checked_sub(1).and_then(|nth| own.nth(nth));
+        let last = last.map(|(at, _)| at);
+        if let Some(last) = last {
+            commits.truncate(last + 1);
+        }
+        Ok((commits, is_all || last.is_some()))
+    }
+
+    /// `commits` with what each merge changed by itself, without the merges that changed nothing so.
+    fn merged(&self, commits: Vec<Commit>) -> Result<Vec<Commit>, Refusal> {
+        let merges = commits.iter().filter(|one| one.is_merge);
+        let merges: Vec<&str> = merges.map(|one| one.id.as_str()).collect();
+        if merges.is_empty() {
+            return Ok(commits);
+        }
+        // A file had other names in older commits.
+        let files = commits.iter().flat_map(|one| &one.changes);
+        let files = files.filter(|change| !change.file.is_empty());
+        let files: BTreeSet<String> =
+            files.map(|change| tree::literal(&change.file)).collect();
+        let (log, rest) = self.asked.split_at(Self::SWITCHES);
+        let paths = rest.iter().position(|word| *word == "--");
+        let paths = paths.map_or(&[][..], |at| &rest[at + 1..]);
+        let form = self.form.switch();
+        let mut asked = log.to_vec();
+        asked.extend(["--no-walk=unsorted", "--no-color", "--no-ext-diff"]);
+        asked.extend([&*form, "--diff-merges=remerge", "-p", "-U0"]);
+        asked.extend(&merges);
+        asked.push("--");
+        match self.holds {
+            Some(_) => asked.extend(paths),
+            None => asked.extend(
+                paths
+                    .iter()
+                    .copied()
+                    .chain(files.iter().map(String::as_str)),
+            ),
+        }
+        let own = self.reads(&asked)?.into_iter();
+        let mut own: BTreeMap<Sha, Vec<Change>> =
+            own.map(|one| (one.id, one.changes)).collect();
+        let told = commits.into_iter().filter_map(|mut one| {
+            if one.is_merge {
+                one.changes = own.remove(&one.id).unwrap_or_default();
+            }
+            (!one.is_merge || !one.changes.is_empty()).then_some(one)
+        });
+        Ok(told.collect())
     }
 }
 
@@ -270,7 +388,7 @@ impl Indexed {
         // A path that is gone has its history still, one without an ending too.
         let is_path = !word.contains(char::is_whitespace);
         if is_path && let Some(path) = self.gone(source, (question, &from))? {
-            return Ok(vec![Subject::File(path)]);
+            return Ok(vec![Subject::Gone(path)]);
         }
         Ok(vec![Subject::Text])
     }
@@ -326,10 +444,6 @@ impl Indexed {
             "--no-ext-diff",
             &switch,
         ];
-        // Of a merge what neither side has: of all that a side brought, its own commits tell. A folder's counts would hold that.
-        if !matches!(subject, Subject::Folder(_)) {
-            asked.push("--cc");
-        }
         match subject {
             Subject::Lines(file, of) => {
                 lines = format!(
@@ -337,49 +451,57 @@ impl Indexed {
                     of.start,
                     of.end.saturating_sub(1).max(of.start)
                 );
-                asked.extend(["-U0", &lines, at.as_str()]);
+                asked.extend(["--cc", "-U0", &lines, at.as_str()]);
             }
-            Subject::File(path) => {
+            Subject::File(path) | Subject::Gone(path) => {
                 place = tree::literal(path);
                 asked.extend(["-p", "-U0", "--follow", at.as_str(), "--", &place]);
             }
             Subject::Folder(path) => {
                 place = tree::literal(path);
-                asked.extend(["--numstat", at.as_str(), "--", &place]);
+                asked.extend([
+                    "--numstat",
+                    "--no-merges",
+                    "--full-history",
+                    at.as_str(),
+                    "--",
+                    &place,
+                ]);
             }
             Subject::Text => {
                 searched = format!("-S{what}");
-                asked.extend(["-p", "-U0", &searched, at.as_str(), "--"]);
+                // By itself git passes over a side whose change a merge threw away.
+                asked.extend([
+                    "-p",
+                    "-U0",
+                    "--full-history",
+                    &searched,
+                    at.as_str(),
+                    "--",
+                ]);
                 let places = within.iter().flat_map(|within| &within.paths);
                 asked.extend(places.map(String::as_str));
             }
         }
-        let holds = matches!(subject, Subject::Text).then_some(*what);
-        // Of lines git names such a merge alone, and not what it changed there.
-        let is_lines = matches!(subject, Subject::Lines(..));
-        let reads = |asked: &[&str]| -> Result<(usize, Vec<Commit>), Refusal> {
-            let done = source.asks(asked).and_then(Done::checked);
-            let told = done.map_err(Refusal::of)?.stdout;
-            let commits = form.commits(&String::from_utf8_lossy(&told), holds);
-            let mut commits = commits.ok_or_else(|| {
-                Refusal::new(
-                    "co code: what git tells of these commits does not read".to_owned(),
-                )
-            })?;
-            let count = commits.len();
-            commits.retain(|one| is_lines || !one.is_merge || !one.changes.is_empty());
-            Ok((count, commits))
-        };
         let needs = skip.saturating_add(COMMITS + 1);
-        let first = needs.saturating_add(BESIDE);
-        let most = first.to_string();
-        let mut bounded = asked.clone();
-        // Behind `log`, before the commit and the paths.
-        bounded.splice(3..3, ["-n", &most]);
-        let (count, mut commits) = reads(&bounded)?;
-        if count >= first && commits.len() < needs {
-            commits = reads(&asked)?.1;
-        }
+        let log = Log {
+            source,
+            form: &form,
+            asked: &asked,
+            holds: matches!(subject, Subject::Text).then_some(*what),
+        };
+        let mut lacks = "";
+        let commits = match subject {
+            // Of lines git names a merge alone, and not what it changed there.
+            Subject::Lines(..) | Subject::Folder(_) => log.first(&[], needs)?,
+            Subject::File(_) | Subject::Gone(_) | Subject::Text => {
+                log.with_merges(needs).or_else(|error| {
+                    tracing::warn!(%error, "co code: what merges changed is not told");
+                    lacks = " What a merge changed by itself was not found in time.";
+                    log.first(&[], needs)
+                })?
+            }
+        };
         // Git's own `--skip` counts commits that a history does not tell.
         let commits: Vec<Commit> = commits.into_iter().skip(*skip).collect();
         if commits.is_empty() {
@@ -390,7 +512,7 @@ impl Indexed {
                 false => "",
             };
             let none = if *skip == 0 { "None." } else { "No others." };
-            writeln!(text, "{none}{reads}{}", self.begins_late(source)?).ok();
+            writeln!(text, "{none}{reads}{lacks}{}", self.begins_late(source)?).ok();
             return Ok(Histories {
                 text,
                 is_found: false,
@@ -431,7 +553,7 @@ impl Indexed {
             left = left.saturating_sub(one.len());
             text += &one;
         }
-        writeln!(text, "These are all.{}", self.begins_late(source)?).ok();
+        writeln!(text, "These are all.{lacks}{}", self.begins_late(source)?).ok();
         Ok(Histories {
             text,
             is_found: true,
