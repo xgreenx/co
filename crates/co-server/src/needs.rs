@@ -397,7 +397,8 @@ impl Needs {
                 "/etc/nftables.conf",
                 "0644",
                 FIREWALL,
-                "nft -c -f /etc/nftables.conf\nsystemctl enable -q nftables\nsystemctl restart nftables",
+                // A restart flushes the old rules before it reads the new ones; a reload that fails keeps them.
+                "nft -c -f /etc/nftables.conf\nsystemctl enable -q nftables\nsystemctl reload-or-restart nftables",
             )?
             .and_root("systemctl is-active nftables\nnft list table inet build"),
             Need::file(
