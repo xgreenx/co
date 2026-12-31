@@ -3274,6 +3274,30 @@ fn a_persons_request_gets_its_task_at_its_event_and_no_lead_hears_of_it() {
     assert_eq!([links(&pr(12)), links(&pr(13))], [1, 1]);
 }
 
+/// Break: end the start's search where GitHub refuses that of the people's requests, and a request for the owner's review tells nobody.
+#[test]
+fn a_refused_search_of_the_peoples_requests_keeps_back_no_review_request() {
+    let older = Head {
+        ready_since: "2026-12-01T10:00:00+00:00".parse().expect("a time"),
+        ..asking()
+    };
+    let github = FakeGitHub {
+        unsearched: ["--draft=false --sort=updated".to_owned()].into(),
+        settled: [(URL.to_owned(), settlement(PrState::Open))].into(),
+        ..finding([12], heads([(pr(12), older)]))
+    };
+    let mut watched = Watched::reviewing(heads([]));
+    watched.ground.build = Opens::settings(watched.folder.suite().root(), "ada");
+    watched.ground.github = Arc::new(github);
+    let worker = Worker::start(
+        &watched.ground,
+        watched.folder.routing(),
+        false,
+        Arc::new(NoParks),
+    );
+    assert_eq!(worker.next(), watched.requested(HEAD));
+}
+
 /// Break: drop the lead's lookup in the open tasks, and a request reaches a task that is closed.
 #[test]
 fn a_review_task_that_is_not_open_is_told_of_nothing() {

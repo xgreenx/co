@@ -298,6 +298,8 @@ pub struct FakeGitHub {
     pub drafts: BTreeSet<String>,
     /// `gh search` results by kind and filter flags joined by a space.
     pub found: BTreeMap<(SearchKind, String), Vec<SearchHit>>,
+    /// The filter flags, joined by a space, whose searches fail.
+    pub unsearched: BTreeSet<String>,
     /// Each PR's pushes, comments and reviews by its link.
     pub activities: BTreeMap<String, Activity>,
     /// Everybody who touched each PR by its link.
@@ -1176,11 +1178,14 @@ impl GitHub for FakeGitHub {
     ) -> Result<Vec<SearchHit>> {
         self.called("search", 1);
         self.arrive(Read::Search)?;
-        Ok(self
-            .found
-            .get(&(kind, flags.join(" ")))
-            .cloned()
-            .unwrap_or_default())
+        let flags = flags.join(" ");
+        if self.unsearched.contains(&flags) {
+            return Err(GitHubError::Failed {
+                command: format!("gh search {flags}"),
+                stderr: "HTTP 422".to_owned(),
+            });
+        }
+        Ok(self.found.get(&(kind, flags)).cloned().unwrap_or_default())
     }
 
     fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>> {

@@ -3,6 +3,7 @@
 use std::{
     process::ExitCode,
     sync::Arc,
+    time::Duration,
 };
 
 use clap::Args;
@@ -32,11 +33,11 @@ use crate::{
     Checked,
     Command,
     Context,
-    cmd::msg::{
-        ANSWER,
-        Print as _,
-    },
+    cmd::msg::Print as _,
 };
+
+/// How long the call waits: past the daemon's search of each organisation and its read of what they found.
+const ANSWER: Duration = Duration::from_secs(120);
 
 /// Print the open pull requests of people that no task reviews yet, the last active first, each with why; with a link, let that one in:
 /// it gets a task of its own, and free reviewers are called. For a team lead or the manager. One that is opened or made ready from

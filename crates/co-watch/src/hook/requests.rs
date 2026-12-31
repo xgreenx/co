@@ -127,17 +127,16 @@ impl<G: GitHub> Requests<G> {
                 return;
             }
         };
-        let missed = match self.reviews.theirs.missed(&*self.github) {
-            Ok(missed) => missed,
-            Err(e) => {
-                tracing::warn!(error = %e, "co watch.github: the PRs of people were not searched");
-                return;
-            }
-        };
+        let missed = self.reviews.theirs.missed(&*self.github);
+        let missed = missed.inspect_err(|e| {
+            tracing::warn!(error = %e, "co watch.github: the PRs of people were not searched");
+        });
+        let is_whole = missed.is_ok();
         let asked = hits.iter().filter_map(|hit| hit.url.parse().ok());
-        let prs: BTreeSet<PullRequestRef> = asked.chain(missed).collect();
+        let prs: BTreeSet<PullRequestRef> =
+            asked.chain(missed.unwrap_or_default()).collect();
         let prs = Vec::from_iter(prs);
-        self.searched = self.tell(log, &prs).is_ok();
+        self.searched = self.tell(log, &prs).is_ok() && is_whole;
     }
 
     /// Makes the task of each of `prs` that a person opened and that makes one by itself. Of any other tells the review task's team lead, or the managers at work while nobody of that task is, through `log` of each of
