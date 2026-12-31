@@ -225,11 +225,16 @@ impl Case {
             role: "developer".to_owned(),
             harness: "claude".to_owned(),
         };
-        let line = hired.line().expect("a roster line");
+        self.staff(&hired);
+    }
+
+    /// `change` in the staff log.
+    fn staff(&self, change: &Change) {
+        let line = change.line().expect("a roster line");
         self.folder
             .store()
             .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
-            .expect("hired");
+            .expect("the staff log");
     }
 
     /// The developer's conversation, cut `ago` by a person's stop: the marker Claude Code writes when a turn is cut.
@@ -861,6 +866,38 @@ fn a_member_rests_from_the_command_until_its_end_or_its_next_hire() {
     assert_eq!(case.roster().rest_of("dev-9"), None);
     case.co("manager", &rest, "");
     case.hire();
+    assert_eq!(case.roster().rest_of("dev-9"), None);
+}
+
+/// Break: keep a member at rest while the daemon does not tell its rows; or say nothing of the word that it did not get.
+#[test]
+fn a_rest_ends_also_where_the_daemon_does_not_tell_the_rows() {
+    let case = Case::new();
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(
+        |request: Request<Box<RawValue>>| match request.route.as_str() {
+            OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
+            route => Answer::refused(route),
+        },
+    );
+    case.hire();
+    let rest = case
+        .roster()
+        .put_to_rest(
+            "dev-9",
+            "local_manager",
+            "a test",
+            (Timestamp::now(), &StaffLimits::default()),
+        )
+        .expect("a rest");
+    case.staff(&rest);
+    let ran = case.co("manager", &["staff", "rest", "dev-9", "--end"], "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let untold = "dev-9 was not told that its rest is over: ";
+    assert!(ran.out.contains(untold), "{}", ran.out);
     assert_eq!(case.roster().rest_of("dev-9"), None);
 }
 

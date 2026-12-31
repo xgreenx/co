@@ -176,7 +176,7 @@ pub struct Beside {
     pub tests: Vec<Range<Timestamp>>,
     /// When its finished change waited for a place among the open requests.
     pub places: Vec<Range<Timestamp>>,
-    /// When the owner held it.
+    /// When the owner held it, or its member was at rest.
     pub held: Vec<Range<Timestamp>>,
     /// When its member reviewed requests of others or helped with them.
     pub helped: Vec<Range<Timestamp>>,

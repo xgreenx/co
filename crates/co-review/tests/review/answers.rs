@@ -81,11 +81,14 @@ use co_review::{
     merge::MergeRequest,
     verdict::Judgment,
 };
-use co_store::task::{
-    NoReviews,
-    TaskFile,
-    Tasks,
-    Voice,
+use co_store::{
+    Joint,
+    task::{
+        NoReviews,
+        TaskFile,
+        Tasks,
+        Voice,
+    },
 };
 use serde::Serialize;
 
@@ -1306,7 +1309,8 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
 
 /// Whoever looks at a row at the end knows how from the request on. Breaks: open a request with a row that nobody said how to
 /// see live; ask it of a row that changes no program, or that ended; let one row's words stand for another, or replace them;
-/// take the words of a member for another's row, or of a request that closed unmerged; or write twice what is said again.
+/// take the words of a member for another's row, or of a request that closed unmerged; write twice what is said again; or call
+/// a request joint without a row of another member's, or filled before that member said theirs.
 #[test]
 fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live()
 -> Outcome {
@@ -1352,6 +1356,12 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
     case.link("developer", Some(&ANSWERS))?;
     of_rows("Words", &["Roof"])?;
     assert_eq!(stays()?, None, "nothing of it is to be seen live");
+    let joint = || case.desk.co("peer").joint(&pull(URL));
+    let of_two = |filled| -> Outcome<Option<Joint>> {
+        let own = format!("{}/Lock", case.desk.task).parse()?;
+        Ok(Some(Joint { own, filled }))
+    };
+    assert_eq!(joint()?, None);
 
     of_rows("Lock", &["Door", "Words"])?;
     let why = stays()?.ok_or("it is open")?;
@@ -1380,8 +1390,10 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
         left.contains("- Door") && !left.contains("- Lock"),
         "{left}"
     );
+    assert_eq!(joint()?, of_two(false)?);
     say("peer", &["Door"], "the door")?;
     assert_eq!(stays()?, None);
+    assert_eq!(joint()?, of_two(true)?);
     let events = task()?.events.len();
     say("peer", &["Door"], "the door")?;
     assert_eq!(task()?.events.len(), events, "said twice, written once");

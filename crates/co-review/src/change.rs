@@ -387,16 +387,34 @@ impl Checkout {
     /// Every path that `start..head` changes, renames as a deletion and an addition, whatever the clone's settings or a
     /// `.gitmodules` leave out of a diff.
     pub fn files(&self, start: &str, head: &str) -> Result<Vec<String>, ChangeError> {
-        let args = [
+        self.changed(&[], start, head)
+    }
+
+    /// Those of them that `start` holds.
+    pub(crate) fn files_before(
+        &self,
+        start: &str,
+        head: &str,
+    ) -> Result<Vec<String>, ChangeError> {
+        self.changed(&["--diff-filter=a"], start, head)
+    }
+
+    /// The paths that `start..head` changes, of those that `filter` leaves.
+    fn changed(
+        &self,
+        filter: &[&str],
+        start: &str,
+        head: &str,
+    ) -> Result<Vec<String>, ChangeError> {
+        let all = [
             "diff-tree",
             "-r",
             "-z",
             "--name-only",
             "--no-renames",
             "--ignore-submodules=none",
-            start,
-            head,
         ];
+        let args = [&all[..], filter, &[start, head]].concat();
         let done = self.git(&args, Env::current().real().for_repo())?;
         if !done.succeeded() {
             return Err(ChangeError::Failed {

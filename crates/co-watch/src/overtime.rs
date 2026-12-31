@@ -1,6 +1,6 @@
 //! The time of the rows in work: a member whose row has used half of it with no request open, or all of it, is asked once
 //! what holds the row up, beside what `co` saw itself. An ask has the time of one point, from its first read or the end of its
-//! park, and its member is asked once at the end of it.
+//! park, and its member is asked once at the end of it. One at rest is asked nothing, and its rest is no time used.
 
 use std::{
     collections::{
@@ -247,7 +247,7 @@ struct Look {
 }
 
 impl Look {
-    /// Whether the unfinished `row` of `task` is in its member's hands: no hold of the owner's, no wait, no question of its member that
+    /// Whether the unfinished `row` of `task` is in its member's hands: no rest of the member, no hold of the owner's, no wait, no question of its member that
     /// nobody has answered, and no merged request that waits to be seen live.
     fn in_hands(&self, task: &Task, row: &Row) -> bool {
         let taker = match row.cell() {
@@ -256,6 +256,7 @@ impl Look {
             }
             _ => None,
         };
+        let taker = taker.filter(|(_, name)| self.roster.rest_of(name).is_none());
         let Some((session, _)) = taker else {
             return false;
         };
@@ -384,6 +385,10 @@ impl Duty for Overtime {
                     .as_ref()
                     .and_then(|asked| asked.get(&key))
                     .copied();
+                // A question that its member's rest takes back is asked again once that ended.
+                let is_taken_back = look.roster.rest_of(&take.name).is_some()
+                    && told.unanswered.contains_key(&key);
+                let last = last.filter(|_| !is_taken_back);
                 // A mark outlasts a wait of its rows.
                 asked.extend(last.map(|gone| (key.clone(), gone)));
                 own.retain(|row| look.in_hands(task, row));
@@ -456,7 +461,8 @@ impl Duty for Overtime {
         }
         told.asked = Some(asked);
         let gone = look.roster.gone(&self.sends.settings.now().limits);
-        let (lead, over) = Overtime::unanswered(&mut told.unanswered, &all, &gone, now);
+        let staff = (&*look.roster, &gone);
+        let (lead, over) = Overtime::unanswered(&mut told.unanswered, &all, staff, now);
         tells.extend(lead);
         for text in over {
             self.sends.take_back(&text)?;
@@ -475,18 +481,18 @@ impl Duty for Overtime {
 
 impl Overtime {
     /// Tells the lead of each of `unanswered` that waits [`ANSWER_WITHIN`] at `now`, once, and forgets each that is over: a
-    /// row's talk in `tasks` answers it, its task closed, or none of its rows is its member's any more. It gives the words
-    /// to the leads and the questions that are over, to take back.
+    /// row's talk in `tasks` answers it, its task closed, its member rests, or none of its rows is its member's any more. It
+    /// gives the words to the leads and the questions that are over, to take back.
     fn unanswered(
         unanswered: &mut BTreeMap<String, Unanswered>,
         tasks: &[Arc<Task>],
-        gone: &Absent,
+        staff: (&Roster, &Absent),
         now: Timestamp,
     ) -> (Vec<Tell>, Vec<String>) {
         let mut tells = Vec::new();
         let mut over = Vec::new();
         unanswered.retain(|_, waits| {
-            let waiting = Overtime::waits(waits, tasks, gone, now, &mut tells);
+            let waiting = Overtime::waits(waits, tasks, staff, now, &mut tells);
             if !waiting {
                 over.push(std::mem::take(&mut waits.text));
             }
@@ -499,10 +505,13 @@ impl Overtime {
     fn waits(
         waits: &mut Unanswered,
         tasks: &[Arc<Task>],
-        gone: &Absent,
+        (roster, gone): (&Roster, &Absent),
         now: Timestamp,
         tells: &mut Vec<Tell>,
     ) -> bool {
+        if roster.rest_of(&waits.member).is_some() {
+            return false;
+        }
         let Some(task) = tasks
             .iter()
             .find(|task| task.id == waits.task && task.open())
@@ -538,8 +547,8 @@ impl Overtime {
         true
     }
 
-    /// The question to each lead and manager whose asks had `given` and are in their hands still at `now`, but for those `told`.
-    /// Nobody else is asked anything by name.
+    /// The question to each lead and manager whose asks had `given` and are in their hands still at `now`, but for those `told`
+    /// and while they rest. Nobody else is asked anything by name.
     fn late(
         &self,
         told: &mut Option<BTreeSet<MessageId>>,
@@ -549,19 +558,27 @@ impl Overtime {
     ) -> Vec<Tell> {
         let whole = SignedDuration::from_mins(i64::from(given.0));
         let mut late: BTreeMap<String, Vec<Late>> = BTreeMap::new();
+        let was_told =
+            |ask: &MessageId| told.as_ref().is_some_and(|told| told.contains(ask));
         self.room.read(|mailroom| {
             let leads = |member: &str| {
                 let member = roster.by_session(member);
-                member.is_some_and(|one| [MANAGER, TEAM_LEAD].contains(&&*one.role))
+                member.filter(|one| [MANAGER, TEAM_LEAD].contains(&&*one.role))
             };
-            for (member, sent, since) in
-                mailroom.in_hands().filter(|(member, sent, _)| {
-                    // One at a piece goes with it, and its time is that of the piece.
-                    leads(member) && sent.action().is_none()
-                })
-            {
-                let used = now.duration_since(since.into());
-                if used >= whole {
+            for (member, sent, since) in mailroom.in_hands() {
+                // One at a piece goes with it, and its time is that of the piece.
+                let Some(lead) = leads(member).filter(|_| sent.action().is_none()) else {
+                    continue;
+                };
+                let since = Timestamp::from(since);
+                let rests = roster.rest_times(&lead.name).into_iter();
+                let rested: SignedDuration = rests
+                    .map(|rest| rest.end.min(now).duration_since(rest.start.max(since)))
+                    .filter(SignedDuration::is_positive)
+                    .sum();
+                let used = now.duration_since(since) - rested;
+                let rests = roster.rest_of(&lead.name).is_some();
+                if used >= whole && (!rests || was_told(&sent.id)) {
                     late.entry(member.to_owned()).or_default().push(Late {
                         ask: sent.id,
                         from: sent.name.clone(),

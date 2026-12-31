@@ -77,11 +77,13 @@ impl RowTimes {
             for row in ended {
                 let written = plan.iter().find(|one| one.id() == row.row);
                 let own = ran.iter().filter(|one| one.waited_for(task, row.row));
+                let mut held = written
+                    .map(|written| roster.held_times(task, written))
+                    .unwrap_or_default();
+                held.extend(roster.rests_on(task, row.row));
                 let beside = Beside {
                     turns: own.filter_map(|one| one.turn(row.merged)).collect(),
-                    held: written
-                        .map(|written| roster.held_times(task, written))
-                        .unwrap_or_default(),
+                    held,
                     helped: helped.beside(task, row.row),
                     ..Beside::default()
                 };

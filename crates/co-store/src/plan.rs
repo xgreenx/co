@@ -51,6 +51,7 @@ pub use label::{
 pub use mover::{
     Comes,
     Does,
+    Joint,
     Judged,
     Lack,
     LastMover,

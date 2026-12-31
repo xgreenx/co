@@ -12,7 +12,10 @@ use std::{
 };
 
 use co_core::Home;
-use co_stranger::Proof;
+use co_stranger::{
+    Interrupt,
+    Proof,
+};
 
 const USAGE: &str = "\
 Goes a stranger's way on a Mac: from the program alone and an empty folder to a reviewed change on the main branch.
@@ -20,7 +23,8 @@ Run at the top of the repository, by a user who has no company yet.
 
   co-stranger <program>    exits 0 when the change is on the main branch, else 1 at the first step that failed
 
-It prints how long each step took, in the summary of a GitHub job too.
+It prints how long each step took, in the summary of a GitHub job too. Interrupted, it ends what it started, removes what
+it made and exits 1.
 ";
 /// The rules of the sandbox, in the repository.
 const PROFILE: &str = "scripts/stranger/sandbox.sb";
@@ -49,6 +53,7 @@ fn goes(program: &Path) -> io::Result<bool> {
         path: "/usr/bin:/bin:/usr/sbin:/sbin".into(),
         refused: 10,
         summary: env::var_os("GITHUB_STEP_SUMMARY").map(Into::into),
+        interrupt: Interrupt::by_signal()?,
     };
     proof.goes(program, &mut io::stdout())
 }

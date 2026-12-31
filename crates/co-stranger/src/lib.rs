@@ -17,8 +17,10 @@
     clippy::unwrap_used
 )]
 
+mod interrupt;
 mod members;
 mod proof;
 mod stranger;
 
+pub use interrupt::Interrupt;
 pub use proof::Proof;

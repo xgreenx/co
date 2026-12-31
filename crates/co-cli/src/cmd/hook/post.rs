@@ -61,7 +61,10 @@ use co_messages::{
         OpenRoute,
     },
 };
-use co_review::own_piece::GoesOn;
+use co_review::{
+    own_piece::GoesOn,
+    reading::Printed,
+};
 use co_store::roster::Session;
 use co_sys::{
     OwnFolder as _,
@@ -93,6 +96,7 @@ use crate::{
             long::{
                 Answered,
                 Long,
+                Roomy,
             },
             longrun::{
                 Ended,
@@ -109,6 +113,7 @@ use crate::{
                 SeenPart,
             },
             settings::SETTINGS,
+            triggers::PlainCode,
         },
         msg::Desk,
         staff::manager::{
@@ -687,6 +692,7 @@ impl PostHook {
     /// else what that would say is added. A part that fails adds nothing, with one line on standard
     /// error, so the hook never holds a prompt or a tool's result.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
+        let started = Instant::now();
         let mut added = Vec::new();
         let mut event = Event::default();
         let mut ends = false;
@@ -694,7 +700,13 @@ impl PostHook {
         // call it does not fit fires no rule.
         let mut call = serde_json::from_str::<ToolCall>(text).ok();
         // As where Claude Code writes an output to a file, what follows reads it there.
-        let answered = Long::of(text).map(|Long { answered, file }| {
+        let mut reads = None;
+        let mut answered = Long::of(text).map(|Long { answered, file }| {
+            // Its ends are read as any other output is.
+            reads = call
+                .as_ref()
+                .zip(answered.printed())
+                .map(|(call, ends)| call.reading(ends));
             let answer = call.as_mut().and_then(|call| call.tool_response.as_mut());
             if let Some(answer) = answer {
                 answer.persisted_output_path = Some(file.display().to_string());
@@ -758,10 +770,8 @@ impl PostHook {
                     call: input.call(),
                 };
                 additions.add_lines(&refused, call.as_ref(), &mut added);
-                let look = call.as_ref().and_then(|call| additions.look(call));
-                if look.is_none() {
-                    additions.add_code(call.as_ref(), input.cwd.as_deref(), &mut added);
-                }
+                let reads = reads.as_ref().or(call.as_ref());
+                let look = reads.and_then(|reads| Some((additions.look(reads)?, reads)));
                 if let Some(call) = &call {
                     additions.add_piece(call, &mut added);
                 }
@@ -839,11 +849,23 @@ impl PostHook {
                     }
                 }
                 if !ends {
+                    if look.is_none() {
+                        additions.add_code(
+                            call.as_ref(),
+                            input.cwd.as_deref(),
+                            &mut added,
+                        );
+                    }
                     additions.add_note(&steps, &mut added);
                 }
                 // Last, so that it takes no message its room.
-                if let Some(look) = look.filter(|_| !ends && !is_left) {
-                    additions.add_beside(&look, text, &mut added);
+                if let Some((mut look, reads)) = look.filter(|_| !ends && !is_left) {
+                    look.within = PlainCode::left(look.within, started.elapsed());
+                    let shown = Printed::of(ctx.company.env());
+                    let roomy = Roomy::of(text, answered.as_ref(), shown);
+                    let filled =
+                        additions.add_beside(&look, (text, reads), roomy, &mut added);
+                    answered = filled.or(answered);
                 }
             }
             Err(skipped) => {

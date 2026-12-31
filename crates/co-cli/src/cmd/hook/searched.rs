@@ -1,17 +1,30 @@
 //! `co code` named to a member who searches the code for a name that the index holds: once in a conversation, and again after
 //! a compaction.
 
-use std::path::{
-    Path,
-    PathBuf,
+use std::{
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::mpsc,
+    thread,
+    time::Duration,
 };
 
-use co_core::Home;
+use co_callers::{
+    Index,
+    Meant,
+};
+use co_core::{
+    Home,
+    Refusal,
+};
 
 use crate::{
     Company,
     cmd::{
-        code::Indexed,
+        callers::Here,
+        code::Shelves,
         hook::{
             call::ToolCall,
             lines::Lines,
@@ -26,6 +39,10 @@ use crate::{
 
 /// The mark of a conversation that knows the command.
 const KNOWN: &str = "code.known";
+/// What the mark of a name begins with that was looked for and is no item of its own.
+const MISSED: &str = "code.missed.";
+/// How long the index is looked for: the call's result waits on it, and Claude Code ends the hook after 10 s.
+const LOOK: Duration = Duration::from_secs(1);
 /// The programs that search files.
 const SEARCHES: [&str; 4] = ["grep", "rg", "egrep", "ugrep"];
 /// The words before a name where it is defined.
@@ -43,6 +60,8 @@ const VALUED_LONG: [&str; 6] = [
     "--type",
     "--glob",
 ];
+/// The options of git before its command whose value is the next word.
+const GIT_VALUED: [&str; 2] = ["-C", "-c"];
 /// The most names of one search that are looked for.
 const MOST: usize = 4;
 
@@ -94,7 +113,15 @@ fn pattern(command: &str) -> Option<&str> {
     let mut words = command.split_whitespace();
     let mut program = words.next()?;
     if program == "git" {
-        program = words.find(|word| SEARCHES.contains(word))?;
+        program = loop {
+            let word = words.next()?;
+            if !word.starts_with('-') {
+                break word;
+            }
+            if GIT_VALUED.contains(&word) {
+                words.next();
+            }
+        };
     }
     if !SEARCHES.contains(&program.rsplit('/').next()?) {
         return None;
@@ -161,10 +188,42 @@ fn is_sign(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+impl Here {
+    /// The first of `names` that is one item alone in the last index of the clone, in the daemon's folder `state`; none past
+    /// [`LOOK`], or where nothing reads, logged.
+    fn one_item(self, state: PathBuf, names: Vec<String>) -> Option<String> {
+        let (tells, told) = mpsc::channel();
+        thread::spawn(move || {
+            let look = || -> Result<Option<String>, Refusal> {
+                let index = Shelves::of(&self, &state, None).last()?;
+                let is_one = |index: &Index, name: &str| {
+                    matches!(index.meant(name, None), Meant::One(..))
+                };
+                Ok(index.and_then(|index| {
+                    names.into_iter().find(|name| is_one(&index, name))
+                }))
+            };
+            // Past the time nobody listens.
+            drop(tells.send(look()));
+        });
+        match told.recv_timeout(LOOK) {
+            Ok(Ok(name)) => name,
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "co hook: no index tells the searched names");
+                None
+            }
+            Err(error) => {
+                tracing::debug!(%error, "co hook: the searched names were not found in time");
+                None
+            }
+        }
+    }
+}
+
 impl Lines {
-    /// The line that names `co code`, where `call` searches the clone that it works in for a name which its index holds, and
-    /// `conversation` was not told and never used it. One that does not `fit` waits for a later search. What does not read says
-    /// nothing, logged.
+    /// The line that names `co code`, where `call` searches the clone that it works in for a name which is one item of its index, and
+    /// `conversation` was not told and never used it. One that does not `fit` waits for a later search. A name that was not found
+    /// is looked for once.
     pub(crate) fn names_code(
         &self,
         company: &Company<'_>,
@@ -176,24 +235,28 @@ impl Lines {
         let uses = typed
             .windows(2)
             .any(|two| two[0].rsplit('/').next() == Some("co") && two[1] == "code");
-        let names = call.searched();
-        if !uses && (names.is_empty() || self.is_marked(conversation, KNOWN)) {
+        if uses {
+            self.marks(conversation, KNOWN);
             return None;
         }
-        if uses {
-            self.knows_code(conversation);
+        let mut names = call.searched();
+        let missed = |name: &str| format!("{MISSED}{name}");
+        names.retain(|name| !self.is_marked(conversation, &missed(name)));
+        if names.is_empty() || self.is_marked(conversation, KNOWN) {
             return None;
         }
         let folder = call.works_in(cwd, home)?;
-        let indexed = Indexed::at(&folder, None, company, |_| None)
-            .inspect_err(|error| {
-                tracing::debug!(%error, "co hook: no index tells the searched names");
-            })
-            .ok()??;
-        self.tells_code(conversation, &indexed.knows(&names)?, fits)
+        let here = Here::of(&folder, &company.records_home().ok()?).ok()?;
+        let Some(name) = here.one_item(company.state_dir().ok()?, names.clone()) else {
+            for name in &names {
+                self.marks(conversation, &missed(name));
+            }
+            return None;
+        };
+        self.tells_code(conversation, &name, fits)
     }
 
-    /// The line that names `co code` to who searched for `name`, which an index holds, where `conversation` does not know the
+    /// The line that names `co code` to who searched for `name`, which is one item of an index, where `conversation` does not know the
     /// command. One that does not `fit` waits for a later search.
     pub(crate) fn tells_code(
         &self,
@@ -209,13 +272,13 @@ impl Lines {
              folder>` looks there alone, for a text too, and `--around` adds its types and its tests. It takes several names, \
              and of a file it prints the outline."
         );
-        (fits(&line) && self.knows_code(conversation)).then_some(line)
+        (fits(&line) && self.marks(conversation, KNOWN)).then_some(line)
     }
 
-    /// Notes that `conversation` knows the command, and says whether that is new.
-    fn knows_code(&self, conversation: &Conversation) -> bool {
-        self.mark(conversation, KNOWN).unwrap_or_else(|error| {
-            tracing::warn!(%error, "co hook: the mark of `co code` did not write");
+    /// Whether the mark `what` of `conversation` is new, now that it stands; one that does not write is logged, and is none.
+    fn marks(&self, conversation: &Conversation, what: &str) -> bool {
+        self.mark(conversation, what).unwrap_or_else(|error| {
+            tracing::warn!(%error, what, "co hook: a mark of `co code` did not write");
             false
         })
     }
