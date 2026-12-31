@@ -130,22 +130,24 @@ impl Missed for Task {
                 let mut own = thread.iter().filter(|entry| entry.is_own());
                 own.any(|entry| entry.verdict().is_some_and(|given| ptr::eq(given, mine)))
             };
-            let before = given[..place].iter().rev().find(|mine| {
+            let before = given[..place].iter().rev().filter(|mine| {
                 self.member_id(mine.session) == own
                     && mine.body.subject.of(self).link() == Some(pr)
                     && mine.body.role == no.body.role
                     && !is_own(mine.body)
             });
-            if before.is_none_or(|mine| {
-                mine.body.decision != Decision::Approve || mine.body.sha != no.body.sha
-            }) {
+            let standing = before.take_while(|mine| {
+                mine.body.decision == Decision::Approve && mine.body.sha == no.body.sha
+            });
+            // The first yes of those in a row: the same one said again stands no shorter.
+            let Some(first) = standing.last() else {
                 continue;
-            }
+            };
             let pr = pr.clone();
             let by = self.member_id(no.session);
             let what = if by == own {
                 // The reviewer read the thread once its yes was recorded, and mends that.
-                if before.is_some_and(|mine| at <= Timestamp::from(mine.at) + TAKE_BACK) {
+                if at <= Timestamp::from(first.at) + TAKE_BACK {
                     continue;
                 }
                 What::OwnBack { pr }

@@ -10,6 +10,7 @@ use co_core::{
     Decision,
     PullRequestRef,
     RoleKey,
+    Sha,
 };
 use co_store::task::{
     TAKE_BACK,
@@ -176,9 +177,14 @@ struct Open {
 }
 
 /// A reviewer's last word on a pull request.
-enum Said {
-    /// Its yes, and when it came.
-    Yes(Timestamp),
+enum Said<'a> {
+    /// Its yes.
+    Yes {
+        /// Since when it stands at that commit: the same yes said again stands no shorter.
+        since: Timestamp,
+        /// The commit.
+        sha: Option<&'a Sha>,
+    },
     /// Its no.
     No(Open),
 }
@@ -219,7 +225,7 @@ impl Work<'_> {
         } = self;
         let mut met = Vec::new();
         // By member and position.
-        let mut said: BTreeMap<Place<'_>, Said> = BTreeMap::new();
+        let mut said: BTreeMap<Place<'_>, Said<'_>> = BTreeMap::new();
         let mut names: BTreeMap<&str, &str> = BTreeMap::new();
         let mut settled: BTreeMap<&PullRequestRef, Timestamp> = BTreeMap::new();
         for event in &task.events {
@@ -240,9 +246,11 @@ impl Work<'_> {
                 continue;
             }
             names.insert(member, task.reviewer(member, verdict));
+            let sha = verdict.sha.as_ref();
             for lifted in verdict.lifts.keys() {
                 let place = (pr, lifted.as_str(), &verdict.role);
-                if let Some(Said::No(open)) = said.insert(place, Said::Yes(at)) {
+                let yes = Said::Yes { since: at, sha };
+                if let Some(Said::No(open)) = said.insert(place, yes) {
                     met.extend(open.ended(place, &names, at));
                 }
             }
@@ -255,7 +263,7 @@ impl Work<'_> {
                             open.findings += findings;
                             continue;
                         }
-                        Some(Said::Yes(yes)) => at > *yes + TAKE_BACK,
+                        Some(Said::Yes { since, .. }) => at > *since + TAKE_BACK,
                         None => false,
                     };
                     let open = Open {
@@ -266,7 +274,12 @@ impl Work<'_> {
                     said.insert(place, Said::No(open));
                 }
                 Decision::Approve => {
-                    if let Some(Said::No(open)) = said.insert(place, Said::Yes(at)) {
+                    let since = match said.get(&place) {
+                        Some(Said::Yes { since, sha: of }) if *of == sha => *since,
+                        _ => at,
+                    };
+                    let yes = Said::Yes { since, sha };
+                    if let Some(Said::No(open)) = said.insert(place, yes) {
                         met.extend(open.ended(place, &names, at));
                     }
                 }

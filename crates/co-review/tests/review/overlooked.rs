@@ -211,3 +211,16 @@ fn a_yes_that_its_reviewer_replaces_at_once_is_no_miss() -> Outcome {
     desk.co("peer").judge_reviews(desk.id(), &[])?;
     Ok(())
 }
+
+/// Break: count from the last yes, and one that stood for an hour and was said again is taken back unseen.
+#[test]
+fn a_yes_said_twice_is_taken_back_since_the_first() -> Outcome {
+    let desk = Desk::open()?;
+    desk.write_as("peer", approve(ONE, "developer", &[]))?;
+    let desk = desk.later();
+    desk.write_as("peer", approve(ONE, "developer", &[]))?;
+    desk.write_as("peer", no("peer", "developer", Trigger::Realistic))?;
+    let told = desk.co("peer").overlooked()?.to_string();
+    assert!(told.contains("1. you took your yes on"), "{told}");
+    Ok(())
+}
