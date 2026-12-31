@@ -238,6 +238,7 @@ impl Decisions for Looks {
         &self,
         _: &CompanySession,
         _: HookRoom,
+        _: bool,
     ) -> Result<Option<String>, Refusal> {
         Err(Refusal::new("a post asks for the new ones alone"))
     }

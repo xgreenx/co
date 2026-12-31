@@ -1737,8 +1737,9 @@ pub trait Stands {
     /// The questions asked in `tasks`.
     fn questions(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal>;
 
-    /// The owner's decisions that hold for the member's open rows, as `room` takes them; none when none holds.
-    fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal>;
+    /// The owner's decisions that hold for the member's open rows, as `room` takes them; none when none holds. Those without room
+    /// follow as messages, but for a conversation that goes on by its `start` and holds them.
+    fn decided(&self, room: HookRoom, start: &Start) -> Result<Option<String>, Refusal>;
 
     /// What goes on now.
     fn overview(&self) -> Result<Overview, Refusal>;
@@ -1762,10 +1763,14 @@ impl Stands for Company<'_> {
         self.of(tasks)
     }
 
-    fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal> {
+    fn decided(&self, room: HookRoom, start: &Start) -> Result<Option<String>, Refusal> {
+        let asked = match start {
+            Start::Same => DecisionsAsk::InForce(room),
+            _ => DecisionsAsk::Whole(room),
+        };
         Ok(daemon::ask::<DecisionsRoute>(
             self.daemon()?,
-            &DecisionsAsk::InForce(room),
+            &asked,
             ANSWER,
         )?)
     }
@@ -1865,7 +1870,7 @@ impl CardArgs {
                     room.take(&own);
                     text.push_str(&own);
                 }
-                match desk.stands.decided(room) {
+                match desk.stands.decided(room, &desk.start) {
                     Ok(None) => {}
                     Ok(Some(decided)) => text.push_str(&format!("{GAP}{decided}\n")),
                     Err(why) => text.push_str(&format!(

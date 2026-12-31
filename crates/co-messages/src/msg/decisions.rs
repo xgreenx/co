@@ -101,6 +101,8 @@ pub enum DecisionsAsk {
     /// All that hold for the rows that go on, for a session that starts without its earlier context, within the room of
     /// its text.
     InForce(HookRoom),
+    /// The same for a conversation that holds none of them: those without room there follow as messages.
+    Whole(HookRoom),
 }
 
 /// A log file and how much of it was read.
@@ -118,11 +120,13 @@ pub trait Decisions: Send + Sync {
     /// as far as it was read, none while there is none.
     fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal>;
     /// The text of all that hold for those of `member`'s open rows that no stop of the owner's holds, within `room`,
-    /// recorded as shown, and the names of the stopped ones; none when there is neither.
+    /// recorded as shown, and the names of the stopped ones; none when there is neither. Where they have no room, it counts
+    /// them, and `follow` has them come as messages.
     fn in_force(
         &self,
         member: &CompanySession,
         room: HookRoom,
+        follow: bool,
     ) -> Result<Option<String>, Refusal>;
 }
 
@@ -431,10 +435,9 @@ impl Decisions for StoreDecisions {
         let wide = self.wide(member, &look, now)?;
         let lists = [(Which::New, &held), (Which::Wide, &wide)]
             .map(|(which, held)| List { which, held });
-        let texts = lists
-            .iter()
-            .filter_map(|list| list.within(HookRoom::hook().half()));
-        let texts: Vec<String> = texts.collect();
+        let [new, wide] = &lists;
+        let mut texts = new.parts();
+        texts.extend(wide.within(HookRoom::hook().half()));
         // A row given up is no news, but a row that comes back to its owner is.
         let last = look.last.as_ref();
         let kept =
@@ -458,6 +461,7 @@ impl Decisions for StoreDecisions {
         &self,
         member: &CompanySession,
         mut room: HookRoom,
+        follow: bool,
     ) -> Result<Option<String>, Refusal> {
         let now = self.clock.now();
         let mut look = self.look(member, now)?;
@@ -471,7 +475,21 @@ impl Decisions for StoreDecisions {
         let stopped = (!look.stopped.is_empty())
             .then(|| format!("Stopped, so do no work on them: {}.", look.stopped))
             .filter(|stopped| room.take(&format!("{}\n{stopped}", *WORDS_DECIDE)));
-        let decided = list.within(room);
+        let is_whole = room.clone().take(&list.to_string());
+        let parts = match follow && !is_whole {
+            true => list.parts(),
+            false => Vec::new(),
+        };
+        let decided = match parts.len() {
+            0 => list.within(room),
+            count => {
+                let follows = format!(
+                    "{}. They follow whole with your next calls, in {count} messages.",
+                    list.heading()
+                );
+                room.take(&follows).then_some(follows)
+            }
+        };
         // Decisions that found no room beside the stopped rows come as a message.
         let all_told = held.is_empty() || decided.is_some();
         let text = match (decided, stopped) {
@@ -480,7 +498,7 @@ impl Decisions for StoreDecisions {
             (decided, None) => decided,
         };
         if text.is_some() && all_told {
-            self.record(look.shown, &look.runs, look.last.as_ref(), Vec::new())?;
+            self.record(look.shown, &look.runs, look.last.as_ref(), parts)?;
         }
         Ok(text)
     }
@@ -494,7 +512,8 @@ impl<D: Decisions + ?Sized> Answer<DecisionsRoute> for Arc<D> {
     ) -> Result<Option<String>, Refusal> {
         match ask {
             DecisionsAsk::New => self.tell(&asking.member).map(|_| None),
-            DecisionsAsk::InForce(room) => self.in_force(&asking.member, room),
+            DecisionsAsk::InForce(room) => self.in_force(&asking.member, room, false),
+            DecisionsAsk::Whole(room) => self.in_force(&asking.member, room, true),
         }
     }
 }
@@ -515,6 +534,40 @@ struct List<'l> {
 }
 
 impl List<'_> {
+    /// The characters of a hook's text that a message leaves to what stands around it.
+    const AROUND: usize = 2_000;
+
+    /// All of it in texts that a hook can each bring as a message, those for rows before those for whole tasks; none when there
+    /// is none.
+    fn parts(&self) -> Vec<String> {
+        let is_for_rows = |held: &&Held<'_>| matches!(held.reach.level(), Level::Task { rows, .. } if !rows.is_empty());
+        let (for_rows, others): (Vec<&Held<'_>>, Vec<&Held<'_>>) =
+            self.held.iter().partition(is_for_rows);
+        let full = HookRoom::hook().less(List::AROUND);
+        let mut room = full;
+        let mut parts: Vec<String> = Vec::new();
+        for held in for_rows.into_iter().chain(others) {
+            let line = format!("\n- {}", held.line());
+            match parts.last_mut().filter(|_| room.take(&line)) {
+                Some(part) => part.push_str(&line),
+                None => {
+                    room = full;
+                    room.take(&line);
+                    parts.push(line);
+                }
+            }
+        }
+        let count = parts.len();
+        let headed = (1..).zip(parts).map(|(nth, part)| {
+            let which = match count {
+                1 => String::new(),
+                _ => format!(", part {nth} of {count}"),
+            };
+            format!("{}{which}. {}{part}", self.heading(), *WORDS_DECIDE)
+        });
+        headed.collect()
+    }
+
     /// Its text whole where `room` takes it; else with those for the whole task counted, or all of them, each count
     /// with the commands that print them; none when there is none, or no such text fits.
     fn within(&self, mut room: HookRoom) -> Option<String> {
