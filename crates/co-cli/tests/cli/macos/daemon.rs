@@ -328,6 +328,9 @@ static STAFF: LazyLock<String> = LazyLock::new(|| {
 });
 /// How long a child has to bind its socket or have its send answered.
 const DEADLINE: Duration = Duration::from_secs(20);
+/// How long the usage tally has to count again at a new price: its thread runs below the process's others, so on a
+/// busy Mac it gets its turn last.
+const RECOUNT: Duration = Duration::from_secs(120);
 
 /// What one run of the co binary printed, and its exit code; where a signal ended it, `err` ends with which.
 #[derive(Debug, Serialize, Deserialize)]
@@ -2707,7 +2710,7 @@ fn a_running_daemon_counts_every_token_at_the_price_that_the_company_writes()
         &build,
     );
     let socket = Socket::at(lab.socket)?;
-    let counts = |dollars: f64| -> Result<(), Box<dyn Error>> {
+    let counts = |dollars: f64, within: Duration| -> Result<(), Box<dyn Error>> {
         let began = Instant::now();
         loop {
             let ask_all = Ask {
@@ -2719,7 +2722,7 @@ fn a_running_daemon_counts_every_token_at_the_price_that_the_company_writes()
             if days.values().sum::<f64>() == dollars {
                 return Ok(());
             }
-            if began.elapsed() > DEADLINE {
+            if began.elapsed() > within {
                 return Err(format!("{days:?}, not {dollars}").into());
             }
             #[expect(
@@ -2730,7 +2733,7 @@ fn a_running_daemon_counts_every_token_at_the_price_that_the_company_writes()
         }
     };
 
-    counts(4.0)?;
+    counts(4.0, DEADLINE)?;
     fs::write(
         build.join("prices.toml"),
         "[page.own]\nurl = \"https://example.com\"\nread = \"2026-01-31\"\n\
@@ -2739,7 +2742,7 @@ fn a_running_daemon_counts_every_token_at_the_price_that_the_company_writes()
     )?;
     let took = ask::<TakeSettingsRoute>(&socket, &(), DEADLINE)?;
     assert_eq!(took, Took::These(vec!["prices.toml".to_owned()]));
-    counts(9.0)?;
+    counts(9.0, RECOUNT)?;
     serving.crash();
     Ok(())
 }
