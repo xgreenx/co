@@ -19,9 +19,26 @@ use std::{
 const LEFT_OUT: [&str; 2] = ["target", "source"];
 
 /// The code of a program: folders and files, from the folder of the package that its build script stands in on.
-pub struct Code<'c>(pub &'c [&'c str]);
+pub struct Code<'c> {
+    /// What it is made of.
+    pub parts: &'c [&'c str],
+    /// What of these has no part in what the program makes, each by its whole path.
+    pub without: &'c [&'c str],
+}
 
 impl Code<'_> {
+    /// What makes an index of callers, for the package `co-callers`: its code but for `apart`, the facts' form, what tells
+    /// deployed contracts from others, and each clippy.
+    pub const OF_INDEX: Code<'static> = Code {
+        parts: &[
+            "src",
+            "../co-facts/src",
+            "../co-core/src/solidity.rs",
+            "../../clippy",
+        ],
+        without: &["src/apart.rs", "src/apart"],
+    };
+
     /// A digest of it, by which the build script goes again once it changes.
     pub fn digest(&self) -> Result<String, Box<dyn Error>> {
         println!("cargo::rerun-if-changed=build.rs");
@@ -31,11 +48,21 @@ impl Code<'_> {
     /// A digest of it for the package in the folder `own`.
     pub fn digest_from(&self, own: &Path) -> Result<String, Box<dyn Error>> {
         let mut files = Vec::new();
-        for part in self.0 {
+        for part in self.parts {
             let part = own.join(part);
             match part.is_dir() {
                 true => files.extend(part.files_below()?),
                 false => files.push(part),
+            }
+        }
+        for left_out in self.without {
+            let left_out = own.join(left_out);
+            let before = files.len();
+            files.retain(|file| !file.starts_with(&left_out));
+            if files.len() == before {
+                return Err(
+                    format!("{} holds no code to leave out", left_out.display()).into()
+                );
             }
         }
         files.sort_unstable();

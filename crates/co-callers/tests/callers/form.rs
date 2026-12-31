@@ -1,6 +1,9 @@
 //! The form of an index's file.
 
-use co_callers::Index;
+use co_callers::{
+    Index,
+    Note,
+};
 
 /// An index with each of its fields, but the tests, which have a file and a number of their own.
 pub(crate) const WRITTEN: &str = r#"
@@ -121,4 +124,32 @@ fn an_index_of_the_version_before_reads_whole() {
         again, written,
         "the form changed: raise `FORM` beside `Index`, then put the new form here"
     );
+}
+
+/// The first lines of files, with each field of a note and each thing that a commit may give.
+const NOTES: [&str; 5] = [
+    concat!(
+        r#"{"v1":{"base":"1111111111111111111111111111111111111111","into":null,"tries":1,"#,
+        r#""limits":{"part":{"secs":60,"nanos":0},"facts_mb":9},"#,
+        r#""reading":{"index":{"unread":{"the page":"no compiler"},"ignored":{"the tool":"no such folder"},"#,
+        r#""again":"2026-01-02T03:04:05Z","absent":["/opt/solc"],"lacks":["No page."],"bare":true}}}}"#,
+    ),
+    r#"{"v1":{"base":null,"into":"main","also_into":["next"],"tries":0,"reading":{"none":{"never":"untouched"}}}}"#,
+    r#"{"v1":{"base":null,"into":null,"tries":0,"reading":{"none":{"never":"no-code"}}}}"#,
+    r#"{"v1":{"base":null,"into":null,"tries":0,"reading":{"none":{"never":{"hindered":"a fault"}}}}}"#,
+    r#"{"v1":{"base":null,"into":null,"tries":2,"reading":{"none":{"not-now":{"why":"no room","again":"2026-01-02T03:04:05Z"}}}}}"#,
+];
+
+/// Break: rename, add or take away a field of a note, by which a program would read another file of its own maker as damaged.
+#[test]
+fn a_note_of_the_version_before_reads_whole() {
+    for written in NOTES {
+        let read = Note::read(written.as_bytes()).expect("a note");
+        let again = String::from_utf8(read.written().expect("written")).expect("text");
+        assert_eq!(
+            again.trim_end(),
+            written,
+            "the form changed: raise `FORM` beside `Index`, then put the new line here"
+        );
+    }
 }

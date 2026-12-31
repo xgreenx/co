@@ -8,8 +8,8 @@ use crate::{
     Source,
     Step,
     Way,
+    apart::walk::Above,
     index::Index,
-    walk::Above,
 };
 use co_core::Sha;
 use serde::{

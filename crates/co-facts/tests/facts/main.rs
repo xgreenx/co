@@ -33,7 +33,11 @@ fn a_program_is_named_by_all_that_it_is_built_from() -> Result<(), Box<dyn Error
     for part in &parts {
         fs::write(part, "one")?;
     }
-    let named = || Code(&["src", "../../clippy"]).digest_from(&own);
+    let code = Code {
+        parts: &["src", "../../clippy"],
+        without: &[],
+    };
+    let named = || code.digest_from(&own);
     let first = named()?;
     for part in &parts {
         fs::write(part, "two")?;
@@ -46,6 +50,57 @@ fn a_program_is_named_by_all_that_it_is_built_from() -> Result<(), Box<dyn Error
     assert_eq!(named()?, first);
     fs::rename(&clippy, world.path().join("clippy/1.0.1"))?;
     assert_ne!(named()?, first, "another compiler");
+    Ok(())
+}
+
+/// Breaks: have a file that only reads or keeps an index name it anew; leave out of the name a file that makes it, or a new one
+/// that nobody sorted yet; or name one while a folder that is to be left out stands nowhere, as after it got another name.
+#[test]
+fn an_index_is_named_by_what_makes_it() -> Result<(), Box<dyn Error>> {
+    let world = tempfile::tempdir()?;
+    let own = world.path().join("crates/co-callers");
+    let makes = [
+        "src/lib.rs",
+        "src/index.rs",
+        "src/note.rs",
+        "src/lints/asks.rs",
+        "src/lints/apart.rs",
+        "src/typescript.mjs",
+        "../co-facts/src/lib.rs",
+        "../co-core/src/solidity.rs",
+        "../../clippy/1.0.0/src/main.rs",
+    ];
+    let reads = [
+        "src/apart.rs",
+        "src/apart/shelf.rs",
+        "src/apart/shelf/older.rs",
+    ];
+    fs::create_dir_all(own.join("src"))?;
+    for part in makes.iter().chain(&reads) {
+        let path = own.join(part);
+        path.parent().map_or(Ok(()), fs::create_dir_all)?;
+        fs::write(path, "one")?;
+    }
+    let named = || Code::OF_INDEX.digest_from(&own);
+    let first = named()?;
+    for part in reads {
+        fs::write(own.join(part), "two")?;
+        assert_eq!(named()?, first, "{part}");
+    }
+    fs::write(own.join("src/apart/new.rs"), "one")?;
+    assert_eq!(named()?, first);
+    for part in makes {
+        fs::write(own.join(part), "two")?;
+        assert_ne!(named()?, first, "{part}");
+        fs::write(own.join(part), "one")?;
+    }
+    assert_eq!(named()?, first);
+    let new = own.join("src/new.rs");
+    fs::write(&new, "one")?;
+    assert_ne!(named()?, first);
+    fs::remove_file(new)?;
+    fs::rename(own.join("src/apart"), own.join("src/beside"))?;
+    assert!(named().is_err());
     Ok(())
 }
 
