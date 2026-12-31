@@ -12,6 +12,7 @@ use std::{
 };
 
 use thiserror::Error;
+use toml::de::Error as TomlError;
 
 use crate::{
     log::{
@@ -111,7 +112,7 @@ pub enum Refused {
         /// At which commit.
         rev: String,
         /// What is wrong with it.
-        source: toml::de::Error,
+        source: Box<TomlError>,
     },
     /// The old number stands in a file at no place, or at several.
     #[error("'{}' stands {times} times, not once", .line.replace('\n', "\\n"))]

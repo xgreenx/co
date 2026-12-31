@@ -294,7 +294,7 @@ impl Checkout {
             .map_err(|source| Refused::Manifest {
                 file: MANIFEST,
                 rev: rev.to_owned(),
-                source,
+                source: Box::new(source),
             })
     }
 
