@@ -616,11 +616,11 @@ fn the_managers_hear_each_change_of_an_alarm_once_while_nobody_else_can() {
     }
 }
 
-/// Break: go on by a lead who heard the alarm and is off since then, and their notice reaches the managers: a second time where
-/// nobody else is there, and for nothing beside another lead.
+/// Break: go on by a lead who heard the alarm and is off since then. The managers hear each change twice where nobody else is
+/// there, and in the place of another lead who is.
 #[test]
 fn nobody_hears_an_alarm_in_place_of_a_lead_who_is_off_since() {
-    let leads = [("local_ann", "ann"), ("local_ben", "ben")];
+    let leads = [(LEAD, "ann"), ("local_ben", "ben")];
     for hired in [&leads[..1], &leads] {
         let mut bench =
             Bench::new(&SITE.replace("\"manager\"", &format!("{TEAM_LEAD:?}")));
