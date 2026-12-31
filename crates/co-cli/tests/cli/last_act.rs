@@ -239,6 +239,38 @@ fn a_turn_ends_with_its_last_act_once_that_went_through() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read a command line up to its first `<<` alone, and a verdict behind the form that the same call fills in ends no turn; or
+/// take the option for one in a text, in quotes or in a comment.
+#[test]
+fn a_last_act_behind_a_text_ends_the_turn() -> Outcome {
+    let verdict = "co verdict https://github.com/acme/shop/pull/7 --last";
+    let ends = [
+        format!("cat > form.json <<'E'\n{{\"it's\": \"a (\"}}\nE\n{verdict}"),
+        format!(
+            "cat <<-\"E\" > a && cat <<F > b\n\tone\n\tE\ntwo\nF\n{verdict} | tail -3"
+        ),
+        format!("git commit -m \"$(cat <<'E'\nIt says \"no\nE\n)\" && {verdict}"),
+        format!("n=$((1 << 2)); cat <<< word # don't\n{verdict}"),
+        "co msg send dev-2 --re M-0001 --last --body-file - <<'E'\nYes.\nE".to_owned(),
+    ];
+    let goes_on = [
+        format!("cat > a.md <<'E'\n{verdict}\nE\nls"),
+        format!("cat > a.md <<'E'\n{verdict}"),
+        format!("echo '{verdict}'; echo \"{verdict}\""),
+        format!("ls # {verdict}"),
+    ];
+    let cases = ends.iter().map(|line| (line, false));
+    for (line, stays) in cases.chain(goes_on.iter().map(|line| (line, true))) {
+        let desk = Desk::open(Some(Vec::new()))?;
+        desk.went_through(Duration::ZERO)?;
+        let quoted = serde_json::to_string(line)?;
+        let command = quoted.trim_start_matches('"').strip_suffix('"');
+        let command = command.ok_or("a quoted text")?;
+        assert_eq!(desk.goes_on(command, None)?, stays, "{line}");
+    }
+    Ok(())
+}
+
 /// Breaks: take the note of an earlier call, which ran in the background, for that of one that was refused; or leave the note of a
 /// call that failed behind its act.
 #[test]
@@ -358,6 +390,12 @@ fn a_take_that_moves_the_chat_ends_the_turn_by_itself() -> Outcome {
     for (take, landed, moves, ends) in [
         ("co take T-0001 Page", false, true, true),
         ("co pr take acme/shop#8", false, true, true),
+        (
+            r"cat > a <<'E'\nit\nE\nco take T-0001 Page",
+            false,
+            true,
+            true,
+        ),
         ("co take T-0001 Page", true, true, false),
         ("co take T-0001 Page", false, false, false),
     ] {
