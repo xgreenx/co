@@ -11,8 +11,10 @@ use co_cli::cmd::company::{
     ReplyAsk,
 };
 use co_core::{
+    Became,
     Config,
     Decision,
+    Judged,
     OwedEnd,
     OwedEnded,
     OwedItem,
@@ -529,6 +531,54 @@ fn what_stays_with_us_is_in_no_draft_once_it_is_found_again() -> Outcome {
         assert!(refused.to_string().contains("stays with us"), "{refused}");
     }
     coworker.sends("team-lead", &ask)?;
+    assert_eq!(coworker.owed(), 0);
+    Ok(())
+}
+
+/// Breaks: let the place alone of a finding that stays with us stop the word that another one there is no longer asked for; or
+/// let that word carry what stays.
+#[test]
+fn a_finding_is_taken_back_at_a_place_where_another_stays_with_us() -> Outcome {
+    let coworker = Coworker::new();
+    coworker.is_reviewed_with(&FOUND.replace("src/vault.rs:3", "build/approvals.toml:1"));
+    let owed = coworker.task().owed(&pull(URL), &[]);
+    let [sent, kept] = &owed[..] else {
+        panic!("{owed:?}");
+    };
+    for (one, end) in [
+        (sent, OwedEnd::Sent(format!("{URL}#issuecomment-5"))),
+        (kept, OwedEnd::Kept("told in a call".to_owned())),
+    ] {
+        let ended = OwedEnded {
+            url: pull(URL),
+            item: one.item.clone(),
+            end,
+        };
+        coworker.spoken.desk.records([ended.into()]);
+    }
+    let OwedItem::Finding(raised) = sent.item.clone() else {
+        panic!("{sent:?}");
+    };
+    let became = Became::Withdrawn("Only members can.".to_owned());
+    let withdrawn = Verdict {
+        judged: vec![Judged { raised, became }],
+        ..verdict_of("security-auditor", Decision::Approve)
+    };
+    let desk = &coworker.spoken.desk;
+    let auditor = session("local_auditor");
+    desk.case
+        .folder
+        .append(&desk.case.task, &auditor, withdrawn.into(), None)?;
+
+    let ask = ReplyAsk::of(&coworker.draft()?.0)?;
+    let mut with_words = ask.clone();
+    with_words.reply.text += "\nThe key of the vault stands in the log file.";
+    let refused = coworker.sends("team-lead", &with_words);
+    let refused = refused.expect_err("it stays").to_string();
+    assert!(refused.contains("stays with us"), "{refused}");
+    coworker.sends("team-lead", &ask)?;
+    let told = "**No longer needed:**\n\n- `build/approvals.toml:1`: Only members can.";
+    assert_eq!(coworker.posted(), [told]);
     assert_eq!(coworker.owed(), 0);
     Ok(())
 }

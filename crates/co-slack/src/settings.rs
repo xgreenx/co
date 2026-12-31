@@ -64,7 +64,7 @@ pub enum ManagerReads {
     Askers,
     /// Those of every full member of a workspace that is listed, too.
     Members,
-    /// Everybody's: those of guests and programs, linked pages, messages passed on and the files inside an e-mail, too.
+    /// Everybody's: those of guests and programs, linked pages, messages passed on and e-mails with the files inside them, too.
     Everybody,
 }
 

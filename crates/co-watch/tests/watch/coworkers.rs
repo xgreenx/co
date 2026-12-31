@@ -466,6 +466,44 @@ fn a_finding_told_off_the_request_that_was_not_mended_is_named_by_its_place() {
     }
 }
 
+/// Break: tell the lead that no draft holds it, and they tell its author another way what waits there for their `yes`.
+#[test]
+fn a_finding_of_which_nobody_said_whether_it_goes_out_stands_in_the_draft() {
+    let mut watched = Watched::with(Vec::new());
+    let unsaid = Tags {
+        text: "The door opens to anyone.".to_owned(),
+        goes_out: None,
+        ..found()
+    };
+    let verdict = Verdict {
+        findings: vec![unsaid],
+        ..verdict_of("security-auditor", Decision::Changes)
+    };
+    watched.writes("local_security-auditor", verdict);
+    let asks = |ask: &str, line: &str| {
+        assert!(ask.contains("Findings to read: 0."), "{ask}");
+        assert!(!ask.contains("These stay with us"), "{ask}");
+        let (_, unsaid) = ask.split_once("`yes` in `stays`").expect(ask);
+        assert!(unsaid.ends_with(line), "{ask}");
+    };
+    let ask = watched.ask(watched.after(16));
+    asks(&ask, "\n- security-auditor 1, `a.txt:3`");
+
+    let ended = OwedEnded {
+        url: pull(URL),
+        item: watched.task().owed(&pull(URL), &[]).remove(0).item,
+        end: OwedEnd::Sent(format!("{URL}#issuecomment-9")),
+    };
+    watched.writes(LEAD, ended);
+    let open = Verdict {
+        sha: Some(PUSHED.parse().unwrap()),
+        ..verdict_of("security-auditor", Decision::Changes)
+    };
+    watched.writes("local_security-auditor", open);
+    let ask = watched.ask(watched.after(16));
+    asks(&ask, "\n- security-auditor 1, `a.txt:3`, still open");
+}
+
 /// Break: pass over a finding that its reviewer found not mended, and its author waits for us while we wait for them.
 #[test]
 fn a_finding_that_was_not_mended_is_told_again() {
