@@ -618,6 +618,12 @@ impl Desk {
         self
     }
 
+    /// The same desk where a change needs the reviews of the merge gate alone, the team lead's.
+    pub(crate) fn read_by_the_lead_alone(mut self) -> Desk {
+        self.config.routing.always.clear();
+        self
+    }
+
     /// The same desk where the authors of `tasks` stand for the reviews every PR of the company's repo needs.
     pub(crate) fn on_own_checks(mut self, tasks: Vec<&str>) -> Outcome<Desk> {
         self.config.approvals.merge =

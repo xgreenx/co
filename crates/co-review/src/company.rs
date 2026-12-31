@@ -894,6 +894,13 @@ impl Company<'_> {
             }
         };
         let (before, after) = write.replace(id, file, over, file.name())?;
+        // The plan reads so by a hand edit, which decides nothing until `co plan` wrote it.
+        if rewrite.file == HandFile::Plan
+            && before == after
+            && !LastPlanned::of(self.store, id)?.is(&after)
+        {
+            write.records(id, file, file.name())?;
+        }
         let lost = Company::steps_lost(write, rewrite.task_id, &steps)?;
         write.add_task_rows(id, &steps, "steps")?;
         let mut owes = Vec::new();

@@ -14,6 +14,7 @@ use co_core::{
     PrState,
     Refusal,
     Severity,
+    StaffLimits,
     Tags,
     TaskId,
     Trigger,
@@ -21,6 +22,7 @@ use co_core::{
 };
 use co_fixtures::{
     pr,
+    settings::settings,
     tasks::{
         linked,
         pull,
@@ -129,6 +131,7 @@ impl Desk {
     fn hands_over(&self, writer: Asked) -> LeftoverDuty<Asked> {
         LeftoverDuty {
             staff: Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
+            settings: settings(StaffLimits::default()),
             sends: self.duties.sends.clone(),
             writer,
             tried: Vec::new(),
@@ -171,4 +174,34 @@ fn a_write_that_fails_is_kept_as_tried() {
     assert_eq!(keys, handed);
     let error = duty.tried[0].failed.as_deref();
     assert_eq!(error, Some("the plan is locked"));
+}
+
+/// Breaks: tell of the first refusal, which the next pass may mend; wait an hour with the word; tell the manager, who
+/// does not write the plan; or tell it at each pass.
+#[test]
+fn a_task_whose_plan_refuses_twice_is_told_to_its_lead_once() {
+    let desk = desk();
+    let mut duty = desk.hands_over(Asked {
+        refuses: true,
+        ..Asked::default()
+    });
+    let heard = |member: &str| {
+        desk.room.read(|mailroom| {
+            let inbox = mailroom.inbox(member);
+            let told = inbox.unread().filter(|sent| {
+                sent.text.contains(LARGE) && sent.text.contains("the plan is locked")
+            });
+            told.count()
+        })
+    };
+    for (now, times) in [
+        (NOW, 0),
+        ("2026-12-18T00:01:00Z", 1),
+        ("2026-12-18T00:02:00Z", 1),
+    ] {
+        desk.at(now);
+        desk.duties.turn(&mut duty);
+        assert_eq!(heard("local_team-lead"), times, "{now}");
+        assert_eq!(heard("local_manager"), 0, "{now}");
+    }
 }

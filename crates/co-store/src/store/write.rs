@@ -200,6 +200,25 @@ impl<'s> Write<'s> {
         Ok((before, after))
     }
 
+    /// Records the text of a hand-written file of a task as this write left it, as if [`Write::replace`] had written
+    /// it: a commit names it with `kind` though no line of it changes.
+    pub fn records(
+        &mut self,
+        task_id: &str,
+        name: TaskFile,
+        kind: &str,
+    ) -> Result<(), StoreError> {
+        self.task_exists(task_id)?;
+        let path = format!("{task_id}/{name}");
+        if !self.replaced.iter().any(|(p, ..)| *p == path) {
+            let held = self.store.disk(&path)?;
+            let text = held.clone().unwrap_or_default();
+            self.replaced.push((path, held, text));
+        }
+        self.kinds.push(format!("{task_id}: {kind}"));
+        Ok(())
+    }
+
     /// Adds `text` to the end of `path`, after what this write added to it before, or to the text that replaces it.
     pub(crate) fn add(&mut self, path: &str, text: &str) -> Result<(), StoreError> {
         if let Some((.., new)) = self.replaced.iter_mut().find(|(p, ..)| p == path) {
