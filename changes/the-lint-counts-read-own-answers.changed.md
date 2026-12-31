@@ -1,1 +1,0 @@
-- **The count of what came of each lint's finds reads fewer files.** It read the old `answers.jsonl` of every task with a request, also where each request has a file of its own. Now it reads that file only for a request without one.

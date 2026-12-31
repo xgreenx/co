@@ -1,1 +1,0 @@
-- **`co run show <id>` prints how a run ended,** with each place that failed: what the message to its owner says.

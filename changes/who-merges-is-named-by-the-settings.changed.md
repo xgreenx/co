@@ -1,1 +1,0 @@
-- **A manager who hears that every review of a change is in** reads which roles merge it, by the settings, and who of them is at work.

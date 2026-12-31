@@ -1,1 +1,0 @@
-- **Every way to a draft counts against the limit** of three open drafts in a repository.

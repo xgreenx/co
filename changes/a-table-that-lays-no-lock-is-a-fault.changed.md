@@ -1,3 +1,0 @@
-- **`co settings check` fails on a table by which no lock is laid:** it only told of one, so it could merge.
-- **`co lock off` makes no spare file beside the switch,** whose name a path kept from the readers could close.
-- **A new reason of `co pr hand-up` stands everywhere:** it goes into each task that holds an older one too.

@@ -1,1 +1,0 @@
-- **Whoever's request stands on one that closed unmerged reads the command that moves it to that one's own base.**

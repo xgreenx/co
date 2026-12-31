@@ -1,1 +1,0 @@
-- **The sessions that judge a note and list a day's ideas work at medium effort**, where they worked at high.

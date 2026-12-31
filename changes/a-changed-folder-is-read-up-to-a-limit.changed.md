@@ -1,1 +1,0 @@
-- **`co code` refuses a folder whose changed lines take more than 64 MB** and says so. It no longer holds all that git writes of them.

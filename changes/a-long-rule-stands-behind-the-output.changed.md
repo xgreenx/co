@@ -1,1 +1,0 @@
-- **The files of a trigger rule stand whole behind a command's output** where they are longer than the 10,000 characters of a hook's text. A call whose answer has no such room names them once, and the next one that fires the rule and has it brings them.
