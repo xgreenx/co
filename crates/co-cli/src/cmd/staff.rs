@@ -907,22 +907,22 @@ impl SizeArgs {
             ctx.out.print(planned.to_string())?;
             return Ok(ExitCode::SUCCESS);
         }
-        let last_turns =
-            LastTurn::before(&planned.lines(&me, company.now()), &before, company)?;
+        let lines = planned.lines(&me, company.now());
+        let last_turns = LastTurn::before(&lines, &before, company)?;
+        let back = BackAtWork::after(&lines, (&before, &hands), &me, company)?;
         for last_turn in &last_turns {
             last_turn.ask(company)?;
         }
-        let (resized, lines) = store.write(|write| {
+        let resized = store.write(|write| {
             let resized = resizing.of(&Roster::of(write)?)?;
-            let lines = resized.lines(&me, company.now());
-            write.add_rows(&lines, SIZE)?;
-            Ok::<_, Refusal>((resized, lines))
+            write.add_rows(&resized.lines(&me, company.now()), SIZE)?;
+            Ok::<_, Refusal>(resized)
         })?;
         ctx.out.print(resized.to_string())?;
         for last_turn in &last_turns {
             ctx.out.print(last_turn.to_string())?;
         }
-        for back in BackAtWork::after(&lines, (&before, &hands), &me, company)? {
+        for back in &back {
             ctx.out.print(back.tell(company))?;
         }
         Ok(ExitCode::SUCCESS)
