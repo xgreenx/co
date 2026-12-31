@@ -1031,7 +1031,7 @@ fn a_comment_on_a_line_is_read_with_its_review_and_its_place() {
     let on = |line: &str| {
         let written = comment("bo", "User", "COLLABORATOR", "Why this order?");
         let place = format!(
-            r#"{{"pull_request_review_id": 7, "path": "src/menu.rs", "line": {line}, "#
+            r#"{{"pull_request_review_id": 7, "path": "src/menu.rs", "line": {line}, "updated_at": "2026-12-18T04:47:44Z", "#
         );
         written.replacen('{', &place, 1)
     };
@@ -1065,6 +1065,8 @@ fn a_comment_on_a_line_is_read_with_its_review_and_its_place() {
     let told: Vec<_> = told.collect();
     let first = "src/lib.rs: This addition is unnecessary";
     assert_eq!(told[0], (Some(6524241798), false, first));
+    let edited = "2026-12-27T22:54:58+00:00".parse().expect("a time");
+    assert_eq!(recorded[0].note.edited, Some(edited));
     let (review, asks, text) = told[1];
     assert!(
         asks && text.starts_with("CHANGELOG.md: Yeah, you can push"),

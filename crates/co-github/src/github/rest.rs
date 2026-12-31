@@ -304,6 +304,7 @@ pub(crate) struct Inline {
     path: String,
     /// None once a push took the line away, and for a comment on the whole file.
     line: Option<u64>,
+    updated_at: Stamp,
     #[serde(flatten)]
     comment: Comment,
 }
@@ -316,10 +317,13 @@ impl From<Inline> for Spoken {
             None => inline.path,
         };
         let note = Note::from(inline.comment);
+        // GitHub's list tells an edit by this alone.
+        let edited = Some(inline.updated_at.0).filter(|at| *at > note.at);
         Spoken {
             review: inline.pull_request_review_id,
             note: Note {
                 text: format!("{place}: {}", note.text),
+                edited,
                 ..note
             },
         }

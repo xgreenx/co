@@ -581,6 +581,26 @@ impl GitHubReview {
         self.author == BOT_LOGIN && self.commit.as_ref() == Some(head)
     }
 
+    /// It as a note on `pr`; none while it is pending.
+    pub(crate) fn note(self, pr: &PullRequestRef) -> Option<Note> {
+        let author = match self.author.is_empty() {
+            true => Login::ghost(),
+            false => Login::from(self.author.as_str()),
+        };
+        Some(Note {
+            at: self.at?,
+            edited: None,
+            url: PostId::Review(self.id).on(pr),
+            bot: self.bot,
+            says: true,
+            agent: self.from_agent() || FirstLine::of(&self.body).signs(&author),
+            member: self.association.inside(),
+            commit: false,
+            author,
+            text: self.body,
+        })
+    }
+
     /// A review the App posted, or an approval that the company gave from the owner's account.
     pub fn from_agent(&self) -> bool {
         self.author == BOT_LOGIN || self.company_approval().is_some()
@@ -668,6 +688,19 @@ impl Note {
     /// A person of the repo, the owner included, said something the company is to answer.
     pub fn asks(&self) -> bool {
         self.says && self.member && !self.bot && !self.ours()
+    }
+
+    /// The same without its words where `is_secret` finds a credential in them: a log and a conversation outlast its page.
+    #[must_use]
+    pub fn cleaned(self, is_secret: impl Fn(&str) -> bool) -> Note {
+        let text = match is_secret(&self.text) {
+            true => {
+                "The words hold a credential, so they are left out: its page has them."
+                    .to_owned()
+            }
+            false => self.text,
+        };
+        Note { text, ..self }
     }
 
     /// The line that names it: who, when, its last edit and its page. One edited since has another.

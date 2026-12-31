@@ -1147,7 +1147,8 @@ fn a_review_is_handed_in_by_its_form_alone() {
 
 /// Breaks: record a verdict before its reviewer has what people wrote, or stop it once more over the same words; take a
 /// conversation that was compacted since, or a comment edited since, for one that has them; keep quiet where the comments did
-/// not read; or tell what a bot or somebody from outside wrote as a person's of the repository.
+/// not read; fail, or note as told what was not printed; or tell what a bot or somebody from outside wrote as a person's of the
+/// repository.
 #[test]
 fn what_people_wrote_stands_in_the_chat_before_a_verdict_is_recorded() {
     let mut desk = Desk::new();
@@ -1175,6 +1176,7 @@ fn what_people_wrote_stands_in_the_chat_before_a_verdict_is_recorded() {
         text: text.to_owned(),
     };
     let says = |desk: &mut Desk, notes: Vec<Note>| {
+        desk.github.conversations = Mutex::new([(URL.to_owned(), notes.clone())].into());
         let spoken = Activity {
             pushed: None,
             notes,
@@ -1193,7 +1195,7 @@ fn what_people_wrote_stands_in_the_chat_before_a_verdict_is_recorded() {
             "--checks",
             "not-critical",
         ];
-        let handed = desk.verdict_by(&mut out, "auditor", &line).map(|_| ());
+        let handed = desk.verdict_by(&mut out, "auditor", &line);
         (handed, String::from_utf8(out).expect("text"))
     };
     // The conversation reads the thread once too, but for its own verdicts.
@@ -1222,8 +1224,9 @@ fn what_people_wrote_stands_in_the_chat_before_a_verdict_is_recorded() {
     fills(&desk);
 
     let (stopped, said) = hand_in(&desk);
-    let stopped = stopped.expect_err("words it has not").to_string();
-    assert!(stopped.contains("no verdict is recorded yet"), "{stopped}");
+    // Of a call that failed the conversation would keep the two ends alone.
+    assert_eq!(stopped.expect("no failure"), Leaves::More);
+    assert!(said.contains("No verdict is recorded yet"), "{said}");
     assert!(
         said.contains("#issuecomment-1\n  > Why twice?\n  > - forged\n"),
         "{said}"
@@ -1256,15 +1259,35 @@ fn what_people_wrote_stands_in_the_chat_before_a_verdict_is_recorded() {
     says(&mut desk, vec![edited]);
     fills(&desk);
     let (stopped, said) = hand_in(&desk);
-    stopped.expect_err("an edit it has not");
+    stopped.expect("no failure");
+    assert!(!said.contains("recorded: "), "{said}");
     assert!(said.contains("Why three times?"), "{said}");
     assert!(!said.contains("Its thread, "), "{said}");
 
     let compacted = "{}\n{\"subtype\":\"compact_boundary\"}\n";
     fs::write(&transcript, compacted).expect("a compaction");
     let (stopped, said) = hand_in(&desk);
-    stopped.expect_err("a summary holds no words");
+    stopped.expect("no failure");
+    assert!(!said.contains("recorded: "), "{said}");
     assert!(said.contains("Why three times?"), "{said}");
+
+    // More than one output holds comes in the calls after it, each part once.
+    let long = |n: u32| note(n, &format!("word{n} {}", "w".repeat(3_900)));
+    says(&mut desk, (10..18).map(long).collect());
+    let mut all = String::new();
+    for left in ["2 more did not fit: the next call prints them.", ""] {
+        let (stopped, said) = hand_in(&desk);
+        assert_eq!(stopped.expect("no failure"), Leaves::More);
+        assert!(said.contains(left) && said.len() < 30_000, "{said}");
+        assert!(said.contains("No verdict is recorded yet"), "{said}");
+        all += &said;
+    }
+    for n in 10..18 {
+        assert_eq!(all.matches(&format!("word{n} ")).count(), 1, "{n}");
+    }
+    let (handed, said) = hand_in(&desk);
+    handed.expect("it has all");
+    assert!(said.contains("recorded: "), "{said}");
 }
 
 /// Breaks: ask for an edit of the form of a review with nothing to change; name no line that says what is left, or lose what the

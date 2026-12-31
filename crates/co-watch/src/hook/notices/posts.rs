@@ -17,17 +17,27 @@ use crate::{
     },
 };
 use co_core::{
+    At,
     PrState,
     PullRequestRef,
 };
 use co_github::{
     GitHub,
     GitHubError,
+    Note,
 };
 use co_messages::messages::record::{
     Ending,
     Wake,
 };
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+
+/// How long before a verdict is recorded its hand-in may have read what people wrote: what came in that time is told, though the
+/// reviewer may have it.
+const HANDING_IN: SignedDuration = SignedDuration::from_mins(1);
 
 impl<G: GitHub> Teller<G> {
     /// Whether one of the repository's own people wrote `outside` on `pr` after all: a contributor GitHub is asked about
@@ -125,11 +135,12 @@ impl<G: GitHub> Teller<G> {
         let spoken = self.github.spoken(pr)?;
         let words = |id: u64| {
             let of = spoken.iter().filter(|one| one.review == Some(id));
-            of.map(|one| one.note.clone()).collect()
+            of.map(|one| self.cleaned(one.note.clone())).collect()
         };
         let told = reviews.into_iter().map(|review| Told::Reviewed {
             words: words(review.id),
             id: review.id,
+            at: review.at,
             author: review.author,
             state: review.state,
             commit: review.commit,
@@ -149,16 +160,17 @@ impl<G: GitHub> Teller<G> {
             return Ok(Vec::new());
         };
         let conversation = activity.in_conversation(self.github.conversation(pr)?);
-        Ok(conversation
-            .waiting()
-            .into_iter()
-            .map(|note| Told::Commented(note.clone()))
-            .collect())
+        let waiting = conversation.waiting().into_iter().cloned();
+        let waiting: Vec<Note> = waiting.map(|note| self.cleaned(note)).collect();
+        Ok(match waiting.is_empty() {
+            true => Vec::new(),
+            false => vec![Told::Commented(waiting)],
+        })
     }
 
     /// Lays `told`, which people wrote on `pr`, at the review of each role whose verdict is of its newest commit, while somebody
-    /// reads there. A role that is still to judge that commit gets it once its findings are written, so that nobody's words
-    /// lead its look.
+    /// reads there: what was written since that verdict, whose hand-in had all before. A role that is still to judge that commit
+    /// gets it once its findings are written, so that nobody's words lead its look.
     pub(crate) fn tell_reviewers(
         &mut self,
         pr: &PullRequestRef,
@@ -188,16 +200,15 @@ impl<G: GitHub> Teller<G> {
                 head: &now.head,
             };
             let reviews = pushed.reviews().into_iter();
-            reviews.map(|review| (task.id.clone(), review))
+            reviews.map(|(review, at)| (task.id.clone(), review, at))
         });
-        for (task, review) in reviews {
+        for (task, review, judged) in reviews {
             let to = review.to_string();
             let linked = Linked { task, to };
-            for one in told {
-                let on = one.on(&url);
-                if self.log.lies_at(&review, &on)? {
-                    let text = one.text(&linked, &url);
-                    self.log.once_on(&linked.to, &on, &text, Wake::Ride)?;
+            let since = At::from(Timestamp::from(judged) - HANDING_IN);
+            for one in told.iter().filter_map(|one| one.after(since)) {
+                if self.log.lies_at(&review, &one.on(&url))? {
+                    self.say_as(&linked, &url, &one, Wake::Ride)?;
                 }
             }
         }

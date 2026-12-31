@@ -69,8 +69,10 @@ pub(crate) enum Topic {
     Closed(Vec<Freed>),
     /// A review, by GitHub's id.
     Review(u64),
-    /// A comment, by its link and its last edit: one edited since is told again.
-    Comment { link: String, edited: Option<At> },
+    /// Comments, by the heading of each: one edited since has another.
+    Comments(Vec<String>),
+    /// A comment or a review from outside the repository, by its link.
+    Outside(String),
     /// A person's commit, by its link.
     Commit(String),
     /// Passed CI at a draft's head.
@@ -84,6 +86,7 @@ pub(crate) enum Topic {
 }
 
 /// What a notice tells, as GitHub reads it now.
+#[derive(Clone)]
 pub(crate) enum Told {
     /// The PR merged, by `by`, empty when GitHub names no one; and each of the member's own open PRs that goes on now.
     Merged { by: String, freed: Vec<Freed> },
@@ -95,16 +98,18 @@ pub(crate) enum Told {
         /// The branch that it was to merge into.
         base: String,
     },
-    /// A review: GitHub's id, its author, its state, the commit it was given at and its words, those at single lines too.
+    /// A review: GitHub's id, when it was submitted, its author, its state, the commit it was given at and its words, those at
+    /// single lines too.
     Reviewed {
         id: u64,
+        at: Option<At>,
         author: String,
         state: ReviewState,
         commit: Option<Sha>,
         words: Vec<Note>,
     },
-    /// A comment on the PR's conversation.
-    Commented(Note),
+    /// Comments on the PR's conversation, oldest first; at least one.
+    Commented(Vec<Note>),
     /// The link of a comment or a review from outside the repository.
     Outside { link: String },
     /// A person's commit on the company's PR: its author and its link.
@@ -146,6 +151,21 @@ impl Told {
         }
     }
 
+    /// What of it people wrote or edited after `since`; none for nothing.
+    pub(crate) fn after(&self, since: At) -> Option<Told> {
+        match self {
+            Told::Commented(notes) => {
+                let mut notes = notes.clone();
+                notes.retain(|note| note.since() > since);
+                (!notes.is_empty()).then_some(Told::Commented(notes))
+            }
+            Told::Reviewed { at, .. } => {
+                at.is_none_or(|at| at > since).then(|| self.clone())
+            }
+            told => Some(told.clone()),
+        }
+    }
+
     /// What it is told once for: the member `linked` names, `url`, and what of it.
     pub(crate) fn key(&self, linked: &Linked, url: &str) -> Once {
         let what = match self {
@@ -153,14 +173,10 @@ impl Told {
             Told::OwnerMerged { .. } => Topic::Merged(Vec::new()),
             Told::Closed { freed, .. } => Topic::Closed(freed.clone()),
             Told::Reviewed { id, .. } => Topic::Review(*id),
-            Told::Commented(note) => Topic::Comment {
-                link: note.url.clone(),
-                edited: note.edited,
-            },
-            Told::Outside { link } => Topic::Comment {
-                link: link.clone(),
-                edited: None,
-            },
+            Told::Commented(notes) => {
+                Topic::Comments(notes.iter().map(Note::heading).collect())
+            }
+            Told::Outside { link } => Topic::Outside(link.clone()),
             Told::Committed { link, .. } => Topic::Commit(link.clone()),
             Told::Complete { head, .. } => Topic::Complete(head.clone()),
             Told::Denied { head, denied, .. } => Topic::Denied {
@@ -234,6 +250,7 @@ impl Told {
                 state,
                 commit,
                 words,
+                ..
             } => {
                 let at = commit.as_ref().map_or_else(String::new, |commit| {
                     format!(" at {}", commit.short_sha())
@@ -246,8 +263,10 @@ impl Told {
                 .trim_end()
                 .to_owned()
             }
-            Told::Commented(note) => {
-                format!("{task}: the latest updates on {url}:\n{}", Words(note))
+            Told::Commented(notes) => {
+                let words: String =
+                    notes.iter().map(|note| Words(note).to_string()).collect();
+                format!("{task}: the latest updates on {url}:\n{words}")
                     .trim_end()
                     .to_owned()
             }

@@ -2,6 +2,7 @@
 //! one what changed since its own, once the new head's CI passed or the head runs none.
 
 use co_core::{
+    At,
     Body,
     PullRequestRef,
     Sha,
@@ -12,7 +13,6 @@ use co_store::{
     roster::Absent,
     task::{
         Carries,
-        Entry,
         Task,
     },
 };
@@ -92,13 +92,17 @@ impl<'p> Pushed<'p> {
             .collect()
     }
 
-    /// The review of each role whose last reader judged this head.
-    pub(crate) fn reviews(&self) -> BTreeSet<Action> {
+    /// The review of each role whose last reader judged this head, with when it did so last.
+    pub(crate) fn reviews(&self) -> BTreeMap<Action, At> {
         let thread = self.task.thread(&self.url.into());
         let last = thread.iter().filter(|entry| entry.successor().is_none());
-        last.filter_map(Entry::review)
-            .filter(|verdict| verdict.sha.as_ref() == Some(self.head))
-            .map(|verdict| Action::review(verdict.role.clone(), self.url.clone().into()))
+        last.filter_map(|entry| Some((entry.review()?, entry.event.at)))
+            .filter(|(verdict, _)| verdict.sha.as_ref() == Some(self.head))
+            .map(|(verdict, at)| {
+                let review =
+                    Action::review(verdict.role.clone(), self.url.clone().into());
+                (review, at)
+            })
             .collect()
     }
 

@@ -258,7 +258,7 @@ pub(crate) struct Said {
 pub enum Leaves {
     /// It is recorded, and its giver has nothing more to say.
     Nothing,
-    /// What was printed asks for more.
+    /// What was printed asks for more; of a form handed in it may stand in place of the verdict.
     More,
 }
 

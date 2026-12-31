@@ -2,6 +2,7 @@
 //! restarts too.
 
 use crate::hook::notices::Notify;
+use co_github::Note;
 use co_messages::{
     messages::record::Wake,
     msg::acted::Named,
@@ -65,6 +66,24 @@ impl Logged {
         // Where it would go now, at a piece or to a lead, it is already.
         let to = to.clone();
         Ok(!to.is_disjoint(&self.places(member, on)?))
+    }
+
+    /// Those of `notes` on what `on` names whose words `member` was not told, each by its heading. Untold when the log did not read.
+    pub(crate) fn lacks(
+        &mut self,
+        member: &str,
+        on: &BTreeSet<Named>,
+        notes: &[Note],
+    ) -> Result<Vec<Note>, Untold> {
+        let mut places = self.places(member, on)?;
+        places.insert(member.to_owned());
+        let told = self.told()?;
+        let has = |note: &Note| {
+            let heading = note.heading();
+            told.iter()
+                .any(|(text, to)| !to.is_disjoint(&places) && text.contains(&heading))
+        };
+        Ok(notes.iter().filter(|note| !has(note)).cloned().collect())
     }
 
     /// Where a text for `member` about what `on` names would go now. Untold when that did not read.

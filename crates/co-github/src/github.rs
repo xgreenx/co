@@ -216,9 +216,16 @@ pub trait GitHub: Sync {
     /// the company's own, and no commit. The lines are read only where a person gave a review.
     fn spoken(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>> {
         let read = self.activity(slice::from_ref(pr))?.whole()?;
-        let notes = read.into_values().flat_map(|activity| activity.notes);
-        let mut spoken: Vec<Spoken> = notes
-            .filter(|note| note.asks() && !note.commit)
+        // The activity names the edits, and the newest hundred alone: anybody could write a person's words out of it.
+        let mut all = self.conversation(pr)?;
+        all.extend(self.reviews(pr)?.into_iter().filter_map(|one| one.note(pr)));
+        let all = match read.into_values().next() {
+            Some(activity) => activity.in_conversation(all).notes,
+            None => all,
+        };
+        let mut spoken: Vec<Spoken> = all
+            .into_iter()
+            .filter(Note::asks)
             .map(|note| Spoken {
                 review: PostId::review(&note.url),
                 note,
