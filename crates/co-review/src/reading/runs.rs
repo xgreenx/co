@@ -33,6 +33,18 @@ pub(crate) struct Runs {
     pub(crate) lines: Vec<Option<Run>>,
     /// The lines with a sign that opens something which nothing below closes.
     pub(crate) unclosed: BTreeSet<usize>,
+    /// The lines of a shell's `case` that stand as deep as it does, such as its patterns.
+    pub(crate) of_case: BTreeSet<usize>,
+}
+
+/// Where in a text of a shell in double quotes a sign stands.
+enum Quoted {
+    Text,
+    /// In a `$(…)`, with so many brackets open; and whether it is a sum, in which `<<` moves bits.
+    Command {
+        open: usize,
+        is_sum: bool,
+    },
 }
 
 /// Where in a template a sign stands.
@@ -51,6 +63,8 @@ struct Span {
     has_escapes: bool,
     /// Whether a `${…}` in it holds code, with texts of its own.
     has_holes: bool,
+    /// Whether a `$(…)` in it holds commands, with texts of their own.
+    has_commands: bool,
     /// None for one that ends on its own line.
     kind: Option<Kind>,
 }
@@ -63,6 +77,7 @@ impl Span {
             close,
             has_escapes,
             has_holes: false,
+            has_commands: false,
             kind: Some(Kind::Text),
         }
     }
@@ -75,6 +90,14 @@ impl Span {
         }
     }
 
+    /// A text of a shell that may hold commands.
+    const fn quotes() -> Span {
+        Span {
+            has_commands: true,
+            ..Span::long("\"", "\"", true)
+        }
+    }
+
     /// A text on one line.
     const fn short(sign: &'static str) -> Span {
         Span {
@@ -82,6 +105,7 @@ impl Span {
             close: sign,
             has_escapes: true,
             has_holes: false,
+            has_commands: false,
             kind: None,
         }
     }
@@ -93,6 +117,7 @@ impl Span {
             close: "",
             has_escapes: false,
             has_holes: false,
+            has_commands: false,
             kind: None,
         }
     }
@@ -102,6 +127,9 @@ impl Span {
         let inner = rest.strip_prefix(self.open)?;
         if self.has_holes {
             return Span::template_len(inner).map(|len| self.open.len() + len);
+        }
+        if self.has_commands {
+            return Span::quotes_len(inner).map(|len| self.open.len() + len);
         }
         let Some(first) = self.close.chars().next() else {
             return Some(self.open.len());
@@ -129,6 +157,86 @@ impl Span {
             }
             from = at + sign.len_utf8() + escaped.map_or(0, char::len_utf8);
         }
+    }
+
+    /// The bytes of a text of a shell behind the `"` that opens it.
+    fn quotes_len(inner: &str) -> Option<usize> {
+        let mut open = vec![Quoted::Text];
+        let mut documents: Vec<Named<'_>> = Vec::new();
+        let mut at = 0;
+        loop {
+            let rest = inner.get(at..)?;
+            let sign = rest.chars().next()?;
+            at += match (open.last_mut()?, sign) {
+                (_, '\\') => 1 + rest.chars().nth(1)?.len_utf8(),
+                (Quoted::Text, '"') => {
+                    open.pop();
+                    if open.is_empty() {
+                        return Some(at + 1);
+                    }
+                    1
+                }
+                (Quoted::Text, '$') if rest.starts_with("$(") => {
+                    open.push(Quoted::Command {
+                        open: 0,
+                        is_sum: rest.starts_with("$(("),
+                    });
+                    2
+                }
+                (Quoted::Text, _) => sign.len_utf8(),
+                (Quoted::Command { .. }, '"') => {
+                    open.push(Quoted::Text);
+                    1
+                }
+                (Quoted::Command { .. }, '\'') => {
+                    Span::long("'", "'", false).len(rest)?
+                }
+                (Quoted::Command { .. }, '$') if rest.starts_with("$'") => {
+                    Span::long("$'", "'", true).len(rest)?
+                }
+                (Quoted::Command { .. }, '#') if Span::begins_word(inner, at) => {
+                    rest.find('\n')?
+                }
+                (Quoted::Command { is_sum: false, .. }, '<')
+                    if rest.starts_with("<<") =>
+                {
+                    match Named::of(rest) {
+                        Some(named) => {
+                            let len = named.len;
+                            documents.push(named);
+                            len
+                        }
+                        None => 2,
+                    }
+                }
+                (Quoted::Command { .. }, '\n') => {
+                    let mut len = 1;
+                    for named in documents.drain(..) {
+                        len += named.text_len(rest.get(len..)?)?;
+                    }
+                    len
+                }
+                (Quoted::Command { open, .. }, '(') => {
+                    *open += 1;
+                    1
+                }
+                (Quoted::Command { open: 0, .. }, ')') => {
+                    open.pop();
+                    1
+                }
+                (Quoted::Command { open, .. }, ')') => {
+                    *open -= 1;
+                    1
+                }
+                (Quoted::Command { .. }, _) => sign.len_utf8(),
+            };
+        }
+    }
+
+    /// Whether a word of a shell may begin at the byte `at` of `text`.
+    fn begins_word(text: &str, at: usize) -> bool {
+        let before = text.get(..at).and_then(|text| text.chars().next_back());
+        before.is_none_or(|sign| sign.is_whitespace() || ";|&()".contains(sign))
     }
 
     /// The bytes of a template behind the tick that opens it.
@@ -210,6 +318,7 @@ const NOTE: Span = Span {
     close: "*/",
     has_escapes: false,
     has_holes: false,
+    has_commands: false,
     kind: Some(Kind::Note),
 };
 const LINED: Syntax = Syntax {
@@ -274,7 +383,7 @@ const SHELL: Syntax = Syntax {
         Span::plain("<<<"),
         Span::long("$'", "'", true),
         Span::long("'", "'", false),
-        Span::long("\"", "\"", true),
+        Span::quotes(),
     ],
     has_documents: true,
     is_shell: true,
@@ -368,6 +477,7 @@ impl Syntax {
             runs: Runs {
                 lines: vec![None; begins.len()],
                 unclosed: BTreeSet::new(),
+                of_case: BTreeSet::new(),
             },
             begins,
             missing: BTreeSet::new(),
@@ -386,11 +496,15 @@ impl Syntax {
                 scan.ends.entry(line.trim()).or_default().push(at);
             }
         }
-        match self.whole {
+        let mut runs = match self.whole {
             Whole::Fences => scan.fences(),
             Whole::Bodies => scan.bodies(),
             _ => scan.all(),
+        };
+        if self.is_shell {
+            runs.finds_cases(text);
         }
+        runs
     }
 
     /// Whether `line` goes on by its first word with the block above it at the same depth.
@@ -415,6 +529,40 @@ impl Syntax {
     }
 }
 
+impl Runs {
+    /// Finds the lines between each `case` of a shell and its `esac` that stand as deep as it does.
+    fn finds_cases(&mut self, text: &str) {
+        // The depth of each `case` that is open, with the lines as deep as it since.
+        let mut open: Vec<(usize, Vec<usize>)> = Vec::new();
+        for (at, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            if self.lines.get(at).copied().flatten().is_some()
+                || code.is_empty()
+                || code.starts_with('#')
+            {
+                continue;
+            }
+            let depth = line.len() - code.len();
+            if let Some((_, level)) = open.last_mut().filter(|(case, _)| *case == depth) {
+                level.push(at);
+            }
+            let mut before = "";
+            for word in code.split_whitespace() {
+                let is_first = before.is_empty()
+                    || before.ends_with([';', '&', '|', '(', ')', '{'])
+                    || ["do", "else", "then"].contains(&before);
+                if is_first && word == "case" {
+                    open.push((depth, Vec::new()));
+                } else if is_first && word.trim_end_matches([';', ')', '"']) == "esac" {
+                    self.of_case
+                        .extend(open.pop().into_iter().flat_map(|(_, level)| level));
+                }
+                before = word;
+            }
+        }
+    }
+}
+
 /// The statement or the bracket that is open.
 #[derive(Clone, Copy, Debug, Default)]
 struct Open {
@@ -435,6 +583,51 @@ struct Document<'t> {
     name: &'t str,
     /// Whether that line may stand deeper.
     is_deep: bool,
+}
+
+/// What a `<<` says of the document that it begins.
+struct Named<'t> {
+    /// The line that ends it.
+    name: &'t str,
+    /// Whether a `-` stands before the name, so that tabs may stand before that line.
+    is_dashed: bool,
+    /// The bytes from the `<<` to behind the name.
+    len: usize,
+}
+
+impl<'t> Named<'t> {
+    /// That of the `<<` with which `rest` begins.
+    fn of(rest: &'t str) -> Option<Named<'t>> {
+        let named = rest.strip_prefix("<<")?;
+        let is_dashed = named.starts_with('-');
+        let named = named.trim_start_matches(['-', '~', ' ', '\\', '\'', '"']);
+        let is_name = |sign: char| sign.is_ascii_alphanumeric() || sign == '_';
+        let end = named.find(|sign| !is_name(sign)).unwrap_or(named.len());
+        let name = named.get(..end).filter(|name| !name.is_empty())?;
+        let behind = named.get(end..)?.trim_start_matches(['\'', '"']);
+        Some(Named {
+            name,
+            is_dashed,
+            len: rest.len() - behind.len(),
+        })
+    }
+
+    /// The bytes of the document at the beginning of `text`, with the line that ends it.
+    fn text_len(&self, text: &str) -> Option<usize> {
+        let mut len = 0;
+        for line in text.split_inclusive('\n') {
+            len += line.len();
+            let line = line.trim_end_matches('\n');
+            let line = match self.is_dashed {
+                true => line.trim_start_matches('\t'),
+                false => line,
+            };
+            if line == self.name {
+                return Some(len);
+            }
+        }
+        None
+    }
 }
 
 /// One reading of a text.
@@ -623,26 +816,21 @@ impl<'t> Scan<'t> {
 
     /// The bytes that name a document, which begins on the next line.
     fn document(&mut self) -> Option<usize> {
-        let rest = self.rest();
-        let named = rest
-            .strip_prefix("<<")
-            .filter(|_| self.syntax.has_documents)?;
-        if self.is_sum {
+        if !self.syntax.has_documents || self.is_sum {
             return None;
         }
-        // In Terraform it may in each form.
-        let is_deep = !self.syntax.is_shell || named.starts_with('-');
-        let named = named.trim_start_matches(['-', '~', ' ', '\\', '\'', '"']);
-        let is_name = |sign: char| sign.is_ascii_alphanumeric() || sign == '_';
-        let end = named.find(|sign| !is_name(sign)).unwrap_or(named.len());
-        let name = named.get(..end).filter(|name| !name.is_empty())?;
+        let Named {
+            name,
+            is_dashed,
+            len,
+        } = Named::of(self.rest())?;
         self.documents.push(Document {
             from: self.at,
             name,
-            is_deep,
+            // In Terraform it may in each form.
+            is_deep: is_dashed || !self.syntax.is_shell,
         });
-        let behind = named.get(end..)?.trim_start_matches(['\'', '"']);
-        Some(rest.len() - behind.len())
+        Some(len)
     }
 
     /// The bytes of the documents that begin `skipped` bytes from here, with these.

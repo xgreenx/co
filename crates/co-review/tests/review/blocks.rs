@@ -272,6 +272,44 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
     );
 }
 
+/// Breaks: end a text in double quotes at a quote of a command in it, or at one of a document, a note or a text there; or take the
+/// `<<` of a sum in it for a document.
+#[test]
+fn a_command_in_a_text_of_a_script_has_texts_of_its_own() {
+    for text in [
+        "one() {\n  git commit -m \"$(cat <<'EOF'\nsay \"don't\" now :)\nEOF\n)\"\n}\n",
+        "one() {\n  a \"$(b <<-EOF\n\tit's\n\tEOF\n)\" 'c'\n}\n",
+        "one() {\n  a \"$(b $'it\\'s' '\"' \"c)\" (d) # it's )\n)\"\n}\n",
+        "one() {\n  a \"$((1 << two)) $(b <<< c) \\\" it's\"\n}\n",
+    ] {
+        is_whole(
+            "run.sh",
+            "a\n",
+            text,
+            "two() {\n  b\n}\nthree() {\n  c\n}\n",
+        );
+    }
+    let open = "one() {\n  a \"$(b\n}\n";
+    let block = Blocks::of("run.sh", open).around(2).expect("a block");
+    assert_eq!((block.lines, block.unclosed), (1..4, Some(2)));
+}
+
+/// Breaks: end a `case` at a pattern that stands as deep as it does, or at the `esac` of one within it; have it hold what stands
+/// behind its `esac`; or take the word for one where it is none.
+#[test]
+fn a_case_is_whole_whose_patterns_stand_as_deep_as_it() {
+    let flat = "case $a in\nb)\n c\n ;;\n*)\n d\n ;;\nesac\n";
+    let level = "case $a in\n# b\nb)\nc\n;;\nesac\n";
+    let nested = "case $a in\nb)\ncase $c in\nd) e ;;\nesac\n;;\nf) g ;; esac\n";
+    for text in [flat, level, nested] {
+        is_whole("run.sh", "a\n", text, "b)\nd() {\n  e\n}\n");
+    }
+    let word = format!("echo case in\na\n{flat}");
+    assert_eq!(around("run.sh", &word, 2), None);
+    let deeper = "case $a in\n  b)\n    c\n    ;;\n  *) d ;;\nesac\n";
+    is_whole("run.sh", "a\n", deeper, "b\n");
+}
+
 /// Break: take a sign that nothing closes for the beginning of a text, and the rest of the file belongs to one block.
 #[test]
 fn a_sign_that_nothing_closes_begins_nothing() {
@@ -362,6 +400,11 @@ fn many_texts_and_signs_take_no_longer_each() {
         ("one.rs", "a(\"b\");\n".repeat(40_000)),
         ("run.sh", each(&|nth| format!("a <<A{nth}\n"))),
         ("run.sh", "a <<b ".repeat(40_000)),
+        ("run.sh", "a \"$(b\n".repeat(40_000)),
+        (
+            "run.sh",
+            "case a in\n".repeat(20_000) + &"esac\n".repeat(20_000),
+        ),
         ("one.sql", each(&|nth| format!("$a{nth}$ "))),
     ] {
         Blocks::of(file, &text).around(1);
