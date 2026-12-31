@@ -53,10 +53,13 @@ use co_github::{
 };
 use co_messages::{
     members::KeptStaff,
-    messages::record::{
-        PrHold,
-        Record,
-        Wake,
+    messages::{
+        record::{
+            PrHold,
+            Record,
+            Wake,
+        },
+        room::Part,
     },
     msg::acted::AskedAct,
 };
@@ -72,7 +75,10 @@ use co_watch::{
     },
 };
 
-use crate::duties::Desk;
+use crate::duties::{
+    Desk,
+    Wakes as _,
+};
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`).
 const TASK: &str = "T-0001";
@@ -664,4 +670,12 @@ fn a_paused_account_keeps_its_own_ask_and_holds_up_no_other() {
     );
     asks.github(NEXT, PrState::Open);
     assert_eq!(asks.asked(), [(LEAD.to_owned(), URL.to_owned())]);
+}
+
+/// A changed rule and a new list of files may leave a request to its lead alone, and no task tells of either. Break: wake at a
+/// change of a task alone.
+#[test]
+fn a_look_at_the_open_requests_wakes_the_asks_of_the_leads() {
+    let Asks { desk, duty } = Asks::new();
+    assert!(duty.is_woken_by(|| desk.room.moved(Part::Looks)));
 }

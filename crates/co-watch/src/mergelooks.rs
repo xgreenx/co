@@ -400,13 +400,14 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         self.0.room.wake();
     }
 
-    /// What wakes that duty: a change of a task, which links requests and holds their reviews, and an event that made a
-    /// judgement old.
+    /// What wakes that duty: a change of a task, which links requests and holds their reviews, a look at the open requests,
+    /// whose files say which reviews each needs, and an event that made a judgement old.
     pub(crate) fn wakes(&self) -> Box<dyn News> {
         let looks = Arc::clone(&self.0);
         let count = move |room: &Room, _: &Mailroom| {
             [
                 room.moves(RoomPart::Store),
+                room.moves(RoomPart::Looks),
                 looks.heard.load(Ordering::SeqCst),
             ]
         };

@@ -25,6 +25,7 @@ use std::{
             Sender,
         },
     },
+    thread,
     time::{
         Duration,
         Instant,
@@ -157,6 +158,21 @@ use crate::{
         row,
     },
 };
+
+/// What brings a duty its next pass.
+pub(crate) trait Wakes: Duty {
+    /// Whether something that `moves` once its first pass is over brings one at once.
+    fn is_woken_by(&self, moves: impl FnOnce()) -> bool {
+        let mut news = self.news().expect("the news").expect("a source of news");
+        news.wait().expect("the first pass");
+        moves();
+        let (wakes, woken) = mpsc::channel();
+        thread::spawn(move || news.wait().is_ok() && wakes.send(()).is_ok());
+        woken.recv_timeout(BOUND).is_ok()
+    }
+}
+
+impl<D: Duty> Wakes for D {}
 
 /// The id of a company's store, `digit` over and over.
 pub(crate) fn store_id(digit: char) -> StoreId {

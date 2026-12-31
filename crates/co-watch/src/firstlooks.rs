@@ -32,7 +32,8 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 
 pub use lacks::LacksTold;
 
-/// The duty: one pass once a task changed or an event made a judgement old, for all that came by then.
+/// The duty: one pass once a task changed, the open requests were looked at or an event made a judgement old, for all that
+/// came by then.
 pub struct FirstLooks<J> {
     /// The last judgement of each request.
     pub looks: MergeLooks<J>,
