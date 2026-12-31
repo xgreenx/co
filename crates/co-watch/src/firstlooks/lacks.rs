@@ -26,8 +26,10 @@ use co_store::{
     Joint,
     Lack,
     Mover,
-    action::Action,
-    order::Subtask,
+    action::{
+        Act,
+        Action,
+    },
     roster::Absent,
 };
 use serde::{
@@ -136,15 +138,14 @@ impl Awaits {
         }
     }
 
-    /// What `reader` reads of `pr`, of which `new` is new to them. `joint` where it asks to hand in rows of others too, and `own` is
-    /// the row to which it calls its author.
+    /// What `reader` reads of `pr`, of which `new` is new to them. `joint` is there where it asks to hand in rows of
+    /// others too.
     fn says(
         &self,
         pr: &PullRequestRef,
         reader: Reader,
         new: &[&Lack],
-        joint: bool,
-        own: Option<&Subtask>,
+        joint: Option<&JointHandIn>,
     ) -> String {
         let at = self.head.as_ref();
         let short = at.map_or_else(String::new, |sha| format!(" at {}", sha.short_sha()));
@@ -162,18 +163,18 @@ impl Awaits {
             ),
         };
         said.push_str(&list(&mut new.iter().copied()));
-        if joint && self.is_draft() {
+        if joint.is_some() && self.is_draft() {
             said.push_str(
                 "\nIt holds rows of other members, and each of them said how to see theirs live: once your part is done, only \
                  your hand-in is missing.",
             );
         }
-        if joint || self.mover == Mover::Author(Does::HandIn) {
+        if joint.is_some() || self.mover == Mover::Author(Does::HandIn) {
             said.push_str(&format!(
                 "\n`co pr hand {pr} --last` hands it in and ends your turn."
             ));
         }
-        if let Some(own) = own {
+        if let Some(Act::Work(own)) = joint.and_then(JointHandIn::act) {
             said.push_str(&format!(
                 " Where your chat is on another piece, `co take {} {}` goes back there first.",
                 own.task, own.row
@@ -185,6 +186,19 @@ impl Awaits {
             said.push_str(&rest);
         }
         said
+    }
+}
+
+/// The hand-in of a request that holds rows of others.
+struct JointHandIn {
+    /// The author's work on their own row, to which they are called; none where somebody stands in for them.
+    call: Option<Action>,
+}
+
+impl JointHandIn {
+    /// What its author is called to do.
+    fn act(&self) -> Option<&Act> {
+        self.call.as_ref().map(|call| &call.act)
     }
 }
 
@@ -235,9 +249,8 @@ impl LacksTold {
                 let known = awaits.known(lack);
                 let Some(reader) = awaits.reader(lack, joint) else {
                     let hand_in = lack.mover == Mover::Author(Does::HandIn);
-                    if unread && hand_in && told.contains(&known) {
-                        of_author.insert(known);
-                    }
+                    let stands = unread && hand_in && told.contains(&known);
+                    of_author.extend(stands.then_some(known));
                     continue;
                 };
                 if !told.contains(&known) {
@@ -260,10 +273,9 @@ impl LacksTold {
                     let hands_in =
                         new_ones.any(|lack| lack.mover == Mover::Author(Does::HandIn));
                     let joint = joint.filter(|_| hands_in);
-                    let call = joint.and_then(|joint| hearers.call(&joint.own));
-                    let own = joint.filter(|_| call.is_some()).map(|joint| &joint.own);
-                    let to = hearers.of_reader(reader, &pr, call);
-                    let says = || awaits.says(&pr, reader, &new, joint.is_some(), own);
+                    let joint = joint.map(|joint| hearers.hand_in(joint));
+                    let to = hearers.of_reader(reader, &pr, joint.as_ref());
+                    let says = || awaits.says(&pr, reader, &new, joint.as_ref());
                     let told = to.map(|to| Tell::act(to, says(), Wake::Now));
                     tells.entry(pr.clone()).or_default().extend(told);
                 }
@@ -283,24 +295,26 @@ impl LacksTold {
 }
 
 impl Hearers {
-    /// The call of the author to their `own` row; none where somebody stands in for them.
-    fn call(&self, own: &Subtask) -> Option<Action> {
-        let position = self.position.as_deref()?;
-        Some(Action::work(position, own.clone()))
+    /// The hand-in of a request with the rows of `joint`.
+    fn hand_in(&self, joint: &Joint) -> JointHandIn {
+        let position = self.position.as_deref();
+        JointHandIn {
+            call: position.map(|position| Action::work(position, joint.own.clone())),
+        }
     }
 
-    /// Whom `reader` is of `pr`: whoever works on it for its author; none where nobody has it. An author with a `call` is
-    /// reached wherever their chat is: the rows of others wait there, at which the author reads nothing.
+    /// Whom `reader` is of `pr`: whoever works on it for its author; none where nobody has it. An author whom `joint`
+    /// calls is reached wherever their chat is: the rows of others wait there, at which the author reads nothing.
     fn of_reader(
         &self,
         reader: Reader,
         pr: &PullRequestRef,
-        call: Option<Action>,
+        joint: Option<&JointHandIn>,
     ) -> Option<To> {
         match reader {
             Reader::Author => {
                 let author = self.author.as_deref()?;
-                Some(match call {
+                Some(match joint.and_then(|joint| joint.call.clone()) {
                     Some(call) => To::called(author, call),
                     None => To::piece(author, [pr.clone()]),
                 })
