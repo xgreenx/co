@@ -94,8 +94,8 @@ impl Need {
         }
     }
 
-    /// The file `path` with `text`, then `then`. Where that fails or is cut off, the file goes again: it alone says that both
-    /// are done.
+    /// The file `path` with `text`, then `then`. Where that fails or is cut off, the file is again as it was before, so that a
+    /// machine that was closed stays so at its next start: a file with `text` alone says that both are done.
     fn file(
         name: &str,
         path: &str,
@@ -104,15 +104,20 @@ impl Need {
         then: &str,
     ) -> Result<Need, QuoteError> {
         let text = shlex::try_quote(text)?;
-        let then = match then {
-            "" => String::new(),
-            then => format!("trap 'rm -f {path}' EXIT\n{then}\ntrap - EXIT"),
+        let new = format!("mv {path}.new {path}");
+        let puts = match then {
+            "" => new,
+            then => format!(
+                "rm -f {path}.old\n[ ! -e {path} ] || cp -p {path} {path}.old\n\
+                 trap 'if [ -e {path}.old ]; then mv {path}.old {path}; else rm -f {path}; fi' EXIT\n\
+                 {new}\n{then}\ntrap - EXIT\nrm -f {path}.old"
+            ),
         };
         Ok(Need::new(
             name,
             format!("printf %s {text} | cmp -s - {path}"),
             format!(
-                "mkdir -p \"$(dirname {path})\"\nprintf %s {text} > {path}.new\nchmod {mode} {path}.new\nmv {path}.new {path}\n{then}"
+                "mkdir -p \"$(dirname {path})\"\nprintf %s {text} > {path}.new\nchmod {mode} {path}.new\n{puts}"
             ),
         ))
     }

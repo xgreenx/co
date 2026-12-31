@@ -10,6 +10,7 @@ use std::{
 
 use co_core::{
     IfThere as _,
+    MachineFolder,
     Refuses,
     Replace as _,
 };
@@ -18,9 +19,6 @@ use crate::host::{
     HostKey,
     Login,
 };
-
-/// What the machine is called in `known_hosts`, whatever its address.
-pub(crate) const HOST: &str = "build-server";
 
 /// The folder. Runs go to the machine while its `address` stands, so that is written last, once the machine lacks nothing.
 /// Another machine is set up in a folder of its own below this one.
@@ -41,6 +39,11 @@ impl ServerFolder {
     /// The folder at `path`.
     pub fn at(path: impl Into<PathBuf>) -> ServerFolder {
         ServerFolder(path.into())
+    }
+
+    /// Its files that runs read too.
+    pub(crate) fn opens(&self) -> MachineFolder<'_> {
+        MachineFolder(&self.0)
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -88,7 +91,7 @@ impl ServerFolder {
                 path: self.0.clone(),
                 why,
             })?;
-        self.write("known_hosts", &key.line(HOST))
+        self.write("known_hosts", &key.line(MachineFolder::HOST))
     }
 
     /// Keeps who sets the machine up, once it let them in.
@@ -102,13 +105,18 @@ impl ServerFolder {
     }
 
     /// Puts the machine of `next` in the place of this one's. Runs that begin meanwhile find a host key that is not the old
-    /// machine's, and wait; the address comes last. The private key goes before the public one, so that a move that was cut
-    /// off between them leaves no pair in `next`, and another one is made.
+    /// machine's, and wait; the address comes last. Nothing reads the public key of the runs, so it goes along where it is
+    /// there: `ssh-keygen` may have been cut off before it wrote it.
     pub fn replace_by(&self, next: &ServerFolder) -> Result<(), FolderError> {
         for name in ["known_hosts", "run-key", "run-key.pub", "login", "address"] {
-            let path = next.file(name);
-            fs::rename(&path, self.file(name))
-                .map_err(|why| FolderError { path, why })?;
+            let (path, own) = (next.file(name), self.file(name));
+            let moved = match name {
+                "run-key.pub" if !path.exists() => {
+                    fs::remove_file(&own).if_there().map(|_| ())
+                }
+                _ => fs::rename(&path, own),
+            };
+            moved.map_err(|why| FolderError { path, why })?;
         }
         Ok(())
     }
@@ -130,19 +138,9 @@ impl ServerFolder {
             .transpose()
     }
 
-    /// The private key that hands in runs.
-    pub(crate) fn run_key(&self) -> PathBuf {
-        self.file("run-key")
-    }
-
     /// The key that signs in to set the machine up, where the folder holds one; else it is one of the account's own.
     pub fn setup_key(&self) -> Option<PathBuf> {
         let key = self.file("key");
         key.is_file().then_some(key)
-    }
-
-    /// The keys of the machines that are trusted.
-    pub(crate) fn known_hosts(&self) -> PathBuf {
-        self.file("known_hosts")
     }
 }
