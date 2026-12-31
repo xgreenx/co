@@ -35,6 +35,8 @@ pub struct Typed {
     /// Its words without their quotes, but for a redirection and for what begins or ends a block, as `then`. A name whose value
     /// the line does not tell stands as `$NAME`, however it was typed.
     pub words: Vec<String>,
+    /// Those of them with a `*` outside quotes, for which the shell puts the files that fit.
+    pub wide: BTreeSet<String>,
     /// Whether it reads what the command before it prints.
     pub is_piped: bool,
 }
@@ -82,6 +84,10 @@ struct Reader {
     words: Vec<String>,
     /// The word that is read, without its quotes; none between two.
     word: Option<String>,
+    /// Whether that has a `*` outside quotes.
+    is_wide: bool,
+    /// The words of the command that have one.
+    wide: BTreeSet<String>,
     /// The signs between the last command and this one.
     parts: String,
     open: Vec<Open>,
@@ -190,6 +196,7 @@ impl Reader {
 
     /// Ends the word, and has the name that it sets hold its value from here on.
     fn ends_word(&mut self) {
+        let is_wide = mem::take(&mut self.is_wide);
         let Some(word) = self.word.take() else {
             return;
         };
@@ -227,6 +234,9 @@ impl Reader {
                 }
             }
         }
+        if is_wide {
+            self.wide.insert(word.clone());
+        }
         self.words.push(word);
     }
 
@@ -246,6 +256,7 @@ impl Reader {
         if !self.words.is_empty() {
             self.told.commands.push(Typed {
                 words: mem::take(&mut self.words),
+                wide: mem::take(&mut self.wide),
                 is_piped: self.parts.trim_end() == "|",
             });
             self.parts.clear();
@@ -319,7 +330,10 @@ impl Valued {
                     reader.ends_word();
                     reader.told.line.push(sign);
                 }
-                (None, _) => reader.takes(typed),
+                (None, _) => {
+                    reader.is_wide |= sign == '*';
+                    reader.takes(typed);
+                }
             }
         }
         reader.ends_command();

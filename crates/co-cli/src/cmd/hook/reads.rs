@@ -15,6 +15,7 @@ use crate::cmd::hook::{
         GREP,
         Git,
         SEARCHES,
+        Sought,
         is_like_a_commit,
     },
     values::{
@@ -133,7 +134,7 @@ impl Named {
         let reads = match git {
             _ if gives => Where::Given,
             None => {
-                self.takes_program(program, words, command.is_piped);
+                self.takes_program(program, words, command);
                 Where::InFolder
             }
             Some(git) if git.command == GREP => {
@@ -166,29 +167,40 @@ impl Named {
         }
     }
 
-    /// Takes a program other than git, by what it reads without naming it.
-    fn takes_program(&mut self, program: &str, words: &[String], is_piped: bool) {
+    /// Takes a program other than git, by what `command` has it read without naming it.
+    fn takes_program(&mut self, program: &str, words: &[String], command: &Typed) {
         let is_search = SEARCHES.contains(&program);
         let is_deep = |word: &String| {
             let is_short = word.starts_with('-') && !word.starts_with("--");
             is_short && word.contains(['r', 'R']) || word == "--recursive"
         };
-        // The first of a search is its pattern. Behind an option of another program stands its value.
-        let named = words.windows(2).filter_map(|pair| match pair {
-            [before, word] if is_search || !before.starts_with('-') => Some(word),
-            _ => None,
-        });
-        let named = named.filter(|word| !word.starts_with('-'));
-        let files: Vec<_> = named.skip(usize::from(is_search)).collect();
+        let is_wide = |word: &str| command.wide.contains(word);
+        let files: Vec<&str> = match is_search {
+            true => {
+                let given = words.iter().skip(1).map(String::as_str);
+                let Sought { named, files } = Sought::of(given);
+                named.into_iter().chain(files.unwrap_or_default()).collect()
+            }
+            // Behind an option of another program may stand its value, which is no file unless the shell makes files of it.
+            false => words
+                .windows(2)
+                .filter_map(|pair| match pair {
+                    [before, word] if !before.starts_with('-') || is_wide(word) => {
+                        Some(word.as_str())
+                    }
+                    _ => None,
+                })
+                .collect(),
+        };
         // `src/*.rs` names files that the line does not tell.
-        let is_wide = files.iter().any(|file| file.contains('*'));
-        let is_of_folder = !is_piped && (program == "rg" || is_wide);
+        let is_any_wide = files.iter().any(|file| is_wide(file));
+        let is_of_folder = is_any_wide || program == "rg" && !command.is_piped;
         self.searches_folder |= is_search && (is_of_folder || words.iter().any(is_deep));
-        let is_untold = |word: &&String| {
+        let is_untold = |word: &&str| {
             let name = word.strip_prefix('$');
             name.is_some_and(|name| !name.is_empty() && name.chars().all(is_of_name))
         };
-        self.reads_untold |= files.iter().any(is_untold);
+        self.reads_untold |= is_any_wide || files.iter().any(is_untold);
     }
 
     /// Takes `<commit>:<path>`, whose path a function or a loop may be given.
