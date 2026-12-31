@@ -6,13 +6,15 @@ use crate::{
     Namer,
     Place,
     Reaches,
-    change::{
-        Change,
-        Hunks,
-    },
-    graph::{
-        Graph,
-        Names,
+    apart::{
+        change::{
+            Change,
+            Hunks,
+        },
+        graph::{
+            Graph,
+            Names,
+        },
     },
     index::{
         Call,

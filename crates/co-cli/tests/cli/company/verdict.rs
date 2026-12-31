@@ -3,6 +3,7 @@
 use std::{
     error::Error,
     ffi::OsStr,
+    time::Duration,
 };
 
 use co_core::{
@@ -11,6 +12,7 @@ use co_core::{
     StaffLimits,
 };
 use co_fixtures::{
+    clock::StoppedAt,
     github::{
         Batch,
         TRUNK,
@@ -48,6 +50,7 @@ use co_store::{
         Settings,
         SettingsSet,
     },
+    task::TAKE_BACK,
 };
 
 use super::*;
@@ -323,7 +326,7 @@ fn a_verdict_nobody_reads_the_end_of_still_answers_its_author() {
     let args = [URL, "changes", "--sha", HEAD, "--note", "a race"];
     desk.verdict_into(&mut Piped::new(Closed), "peer", &args)
         .expect("recorded");
-    assert_eq!(desk.sent.1.lock().expect("the queue").resolved.len(), 1);
+    assert_eq!(desk.sent.1.lock().expect("the queue").taken.len(), 1);
 }
 
 /// Breaks: drop the checks from the `recorded:` line, and the member cannot see which it recorded; split `--checks`
@@ -332,7 +335,12 @@ fn a_verdict_nobody_reads_the_end_of_still_answers_its_author() {
 #[test]
 fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
     let desk = Desk::new();
-    desk.approve(&["peer", "security-auditor", "team-lead", "architect"]);
+    let past = StoppedAt(Timestamp::now() - TAKE_BACK - Duration::from_secs(60));
+    let past = Store::folder(desk.case.folder.root()).with_clock(past);
+    let yes = ["verdict", desk.task(), URL, "approve", "--sha", HEAD];
+    desk.verdict_through(&past, &mut Vec::new(), "peer", &yes)
+        .expect("recorded");
+    desk.approve(&["security-auditor", "team-lead", "architect"]);
     let out = desk.judge("developer", &["approve", "--checks", "build, lint,,test"]);
     assert_eq!(
         out,
@@ -373,6 +381,17 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
         .verdict("peer", &[&next[..], &answer].concat())
         .expect("recorded");
     assert!(!out.contains("Your reviews missed"), "{out}");
+}
+
+/// Break: count each yes that its reviewer takes back, and who mends a verdict by the thread printed after it answers for a
+/// miss.
+#[test]
+fn a_reviewer_replaces_its_yes_at_once_and_owes_no_answer() {
+    let desk = Desk::new();
+    desk.judge("peer", &["approve"]);
+    let out = desk.judge("peer", &["changes", "--note", "a race"]);
+    assert!(!out.contains("Your reviews missed"), "{out}");
+    desk.judge("peer", &["approve"]);
 }
 
 /// A typed approve over a finding that the team lead calls no fault asks the daemon for the message it names, and prints what
@@ -777,9 +796,9 @@ fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_neve
     }
 }
 
-/// Breaks: leave the author's ask open, and the reviewer answers it by hand after its verdict; answer each ask that
-/// names the PR, and the lead's question is closed by a verdict that does not answer it; answer the watcher, which reads
-/// nothing; or answer an approve in words, which the daemon tells once the last one came.
+/// Breaks: leave the author's ask open, and the reviewer answers it by hand after its verdict; end each ask that names the
+/// PR, and the lead's question is closed by a verdict that does not answer it; or answer in words, and the author hears at
+/// once of `changes` that their reviewer may still take back, or of an approve before the last one came.
 #[test]
 fn a_verdict_ends_the_author_s_ask_for_it_and_no_other() {
     for decision in ["approve", "changes"] {
@@ -795,29 +814,11 @@ fn a_verdict_ends_the_author_s_ask_for_it_and_no_other() {
             watcher_ask("M-0014"),
         ];
         let printed = desk.judge("peer", &[decision]);
-        let answer = Resolve::Re {
-            item: "M-0011".parse::<MessageId>().expect("an id"),
-            to: "local_developer".to_owned(),
-            text: format!(
-                "{}: recorded: developer {decision} on {URL} at {HEAD}",
-                desk.case.task
-            ),
-            notice: true,
-            ask: None,
-            files: Vec::new(),
-            about: None,
-        };
         let queue = desk.sent.1.lock().expect("the queue");
-        let ids = |ids: &[&str]| -> Vec<MessageId> {
-            ids.iter().map(|id| id.parse().expect("an id")).collect()
-        };
-        let (resolved, taken) = match decision {
-            "approve" => (vec![], ids(&["M-0011", "M-0014"])),
-            _ => (vec![answer], ids(&["M-0014"])),
-        };
+        let taken = ["M-0011", "M-0014"].map(|id| id.parse().expect("an id"));
         assert_eq!(
             (&queue.resolved, &queue.taken),
-            (&resolved, &taken),
+            (&vec![], &taken.to_vec()),
             "{decision}"
         );
         let watcher =
@@ -848,11 +849,7 @@ fn an_approve_after_the_reviewers_own_changes_asks_the_author_for_a_note() {
             other => panic!("{other:?}"),
         }));
     }
-    assert_eq!(
-        texts,
-        [false, true],
-        "the lead's approve is told by the daemon"
-    );
+    assert_eq!(texts, [true], "the daemon tells of the two before");
 }
 
 /// A `changes` at an earlier commit leaves the author's ask open, for the head has no review yet, and one at the head
@@ -873,7 +870,7 @@ fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
         "recorded: developer changes on {URL} at {earlier}\n"
     )));
     assert!(settled(&printed).is_empty(), "{printed}");
-    assert!(desk.sent.1.lock().expect("the queue").resolved.is_empty());
+    assert!(desk.sent.1.lock().expect("the queue").taken.is_empty());
     assert_eq!(settled(&desk.judge("peer", &["changes"])), [SETTLED]);
 }
 

@@ -86,6 +86,7 @@ use self::tree::{
     Sought,
     Source,
     Tree,
+    Typed as _,
     Within,
 };
 use crate::{
@@ -595,8 +596,8 @@ impl Indexed {
     /// a line of one, that is not `within` is meant all the same.
     pub(crate) fn meant(&self, word: &str, within: Option<&Within>) -> Meant {
         let files = within.map(|within| &within.files);
-        let below = Path::new(word).strip_prefix(&self.folder).ok();
-        let word = below.and_then(Path::to_str).unwrap_or(word);
+        let below = Path::new(word).below(&self.folder);
+        let word = below.as_deref().unwrap_or(word);
         let meant = self.index.meant(word, files);
         // Of lines the index knows one alone: of several files with that name none is meant.
         if meant == Meant::Nothing
@@ -843,9 +844,9 @@ impl Indexed {
             Meant::File(file, _) => Some(file),
             _ => {
                 let from = here()?;
-                let below = Path::new(path).strip_prefix(&self.folder);
-                let (path, from) = match below.ok().and_then(Path::to_str) {
-                    Some(below) => (below, &self.folder),
+                let below = Path::new(path).below(&self.folder);
+                let (path, from) = match &below {
+                    Some(below) => (below.as_str(), &self.folder),
                     None => (path, &from),
                 };
                 source.file(path, from)?
@@ -1313,13 +1314,13 @@ impl Indexed {
             if !source.is_code(path) {
                 continue;
             }
-            let below = Path::new(path).strip_prefix(&self.folder);
-            let (path, from) = match below.ok().and_then(Path::to_str) {
+            asked.push(match Path::new(path).below(&self.folder) {
                 Some(below) => (below, &*self.folder),
-                None => (path.as_str(), from),
-            };
-            asked.push((path, from));
+                None => (path.clone(), from),
+            });
         }
+        let asked: Vec<(&str, &Path)> =
+            asked.iter().map(|(path, from)| (&**path, *from)).collect();
         // One ask for all: at a commit each is a call of git.
         source.reads(&asked)?;
         let mut texts = BTreeMap::new();

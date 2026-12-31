@@ -420,6 +420,24 @@ impl Roster {
         }
     }
 
+    /// The researches whose questions the chat of `session` answers, by the daemon's own word: the one that its conversation was
+    /// begun for, or those that its member took on beside what that knows, until the conversation is given something else.
+    pub fn answers(&self, session: &str) -> impl Iterator<Item = &Action> {
+        let running = self.running.get(session);
+        let running = running.filter(|_| !self.lent.contains_key(session));
+        let known =
+            running.and_then(|running| self.holdings.known.get(&running.conversation));
+        let holds = known.map(|known| &known.holds);
+        let holds = holds.filter(|holds| holds.begun && holds.session == session);
+        holds.into_iter().flat_map(|holds| {
+            let is_alone = holds.actions.len() == 1;
+            holds.actions.iter().filter(move |action| {
+                matches!(action.act, Act::Research(_))
+                    && (is_alone || holds.given.contains(action))
+            })
+        })
+    }
+
     /// The actions that a command in the chat of `session` may be started from: those that its conversation knows, the one that it
     /// was given last first. None for a chat whose conversation nobody wrote down, and while another one lies there for its summary.
     pub(crate) fn may_start(&self, session: &str) -> Vec<&Action> {

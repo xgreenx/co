@@ -132,6 +132,7 @@ use co_watch::{
     conversations::exchange::{
         Chats,
         Exchange,
+        Kept,
         Next,
         Told,
     },
@@ -885,7 +886,10 @@ fn a_chat_is_kept_by_what_goes_on_in_it_and_ends_otherwise() -> Result<(), Box<d
         };
         company.record(pid, &record);
     };
-    let keeps = || chat.keeps(DEV).map(Option::unwrap_or_default);
+    let keeps = || {
+        chat.keeps(DEV)
+            .map(|why| why.map_or(String::new(), |why| why.to_string()))
+    };
     status("busy");
     assert_eq!(keeps()?, "a turn runs in it");
     assert!(chat.end(DEV).is_err() && chat.runs(DEV)?);
@@ -1138,7 +1142,7 @@ impl Chats for Exchanged {
         Ok(self.next.clone())
     }
 
-    fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
+    fn keeps(&self, session: &str) -> Result<Option<Kept>, Refusal> {
         self.chat.keeps(session)
     }
 

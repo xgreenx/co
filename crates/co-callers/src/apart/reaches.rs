@@ -1,18 +1,18 @@
 //! What a change reaches.
 
-use crate::Why;
-use co_core::Sha;
-use serde::{
-    Deserialize,
-    Serialize,
+use crate::{
+    Kind,
+    Place,
+    Source,
+    Why,
 };
+use co_core::Sha;
 use std::{
     collections::{
         BTreeMap,
         HashMap,
         HashSet,
     },
-    fmt,
     ops::Range,
     path::Path,
 };
@@ -40,23 +40,6 @@ pub enum Answer {
         /// Why, where that is known; else it waits for its build.
         why: Option<Why>,
     },
-}
-
-/// Who made an index.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Source {
-    /// The daemon, from the main branch.
-    #[default]
-    Run,
-    /// A member, by hand.
-    Member,
-}
-
-impl Source {
-    pub(crate) fn is_run(&self) -> bool {
-        *self == Source::Run
-    }
 }
 
 /// The names a change changes and who calls them.
@@ -339,13 +322,6 @@ pub struct Way {
     pub tested: bool,
 }
 
-impl Way {
-    /// Whether one of its steps is unsure.
-    pub fn unsure(&self) -> bool {
-        self.through.iter().any(|step| step.unsure)
-    }
-}
-
 /// Where a person or a program comes into the code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -355,55 +331,6 @@ pub struct Entry {
     pub name: String,
     /// Where it stands.
     pub at: Place,
-}
-
-/// The kinds of entry points.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
-)]
-#[serde(rename_all = "kebab-case")]
-pub enum Kind {
-    /// A command that is typed.
-    Command,
-    /// A hook that another program starts.
-    Hook,
-    /// Work that is done at its hour.
-    Duty,
-    /// A question that a daemon or a server answers.
-    Route,
-    /// A button of a page.
-    Button,
-    /// A file whose form is read.
-    FileForm,
-    /// Work that goes on beside the rest, on a thread or a task of its own.
-    Task,
-    /// What a library calls by its trait, such as with a message, an event or a request.
-    Handler,
-    /// A function that a program in another language calls.
-    Export,
-    /// A public function of a library, whose callers are elsewhere.
-    Public,
-    /// What a contract does once, as it is deployed.
-    Deployment,
-}
-
-/// As a sentence names it, before the entry point's name.
-impl fmt::Display for Kind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Kind::Command => "command",
-            Kind::Hook => "hook",
-            Kind::Duty => "duty",
-            Kind::Route => "route",
-            Kind::Button => "button",
-            Kind::FileForm => "file read by",
-            Kind::Task => "task",
-            Kind::Handler => "handler",
-            Kind::Export => "exported function",
-            Kind::Public => "public function",
-            Kind::Deployment => "deployment by",
-        })
-    }
 }
 
 /// A caller on a way.
@@ -422,21 +349,5 @@ pub struct Step {
 impl Step {
     fn code(&self) -> Code<'_> {
         (&self.at.file, &self.name, self.body.start)
-    }
-}
-
-/// A line of a file.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Place {
-    /// The file's path in the repository.
-    pub file: String,
-    /// The line, counted from 1.
-    pub line: u32,
-}
-
-impl fmt::Display for Place {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // A path may hold a line break: it stays on the line of its place.
-        write!(f, "{}:{}", self.file.escape_debug(), self.line)
     }
 }

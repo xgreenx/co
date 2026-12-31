@@ -866,6 +866,7 @@ fn hard() -> Outcome<Desk> {
         ..approve(ONE, "reviewer", &[])
     };
     desk.write_as("peer", yes.clone())?;
+    let desk = desk.later();
     desk.write_as(
         "peer",
         Verdict {

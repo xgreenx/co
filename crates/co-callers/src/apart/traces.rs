@@ -8,8 +8,8 @@ use crate::{
     Source,
     Step,
     Way,
+    apart::walk::Above,
     index::Index,
-    walk::Above,
 };
 use co_core::Sha;
 use serde::{
@@ -218,16 +218,6 @@ impl Traces {
     pub fn changed(&self) -> impl Iterator<Item = (&str, &Place)> {
         let changed = self.items.iter().filter(|item| item.changed);
         changed.map(|item| (item.name.as_str(), &item.at))
-    }
-
-    /// How many functions and constants lie on the ways, and how many calls.
-    pub fn size(&self) -> (usize, usize) {
-        (self.items.len(), self.calls.len())
-    }
-
-    /// Whether `file` holds something that lies on a way.
-    pub fn passes(&self, file: &str) -> bool {
-        self.items.iter().any(|item| item.at.file == file)
     }
 
     /// Every way from the changed names `of` up to an entry point, one after the other. A function stands once on a way.

@@ -47,7 +47,7 @@ impl Section {
     }
 
     /// The section of the note named `file`; none for a name that no note has.
-    fn of(file: &str) -> Option<Self> {
+    pub(crate) fn of(file: &str) -> Option<Self> {
         let (what, section) = file.strip_suffix(".md")?.split_once('.')?;
         let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
         if what.is_empty() || !what.chars().all(plain) {
@@ -94,5 +94,16 @@ impl Note {
             path,
             text,
         })
+    }
+
+    /// A version's part of the changelog: the items of `notes`, each at the end of its section.
+    pub(crate) fn part(notes: &[Self]) -> String {
+        let parts = Section::ALL.into_iter().filter_map(|section| {
+            let own = notes.iter().filter(|note| note.section == section);
+            let items: Vec<&str> = own.map(|note| note.text.trim_matches('\n')).collect();
+            (!items.is_empty())
+                .then(|| format!("{}\n\n{}", section.title(), items.join("\n")))
+        });
+        parts.collect::<Vec<_>>().join("\n\n") + "\n"
     }
 }

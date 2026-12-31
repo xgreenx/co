@@ -910,7 +910,8 @@ fn every_way_is_kept_and_read_again() {
         ]
     );
     assert_eq!(kept.newest().expect("read").as_ref(), Some(&traces));
-    assert!(traces.passes(LIB) && !traces.passes("crates/post/src/other.rs"));
+    let written = String::from_utf8(traces.written().expect("written")).expect("text");
+    assert!(written.contains(LIB) && !written.contains("crates/post/src/other.rs"));
     let path = state.path().join(format!("traces/a/post/7/{head}.json.gz"));
     assert!(path.exists(), "{}", path.display());
 }
@@ -955,7 +956,11 @@ fn a_trace_holds_the_repository_s_own_code_alone_and_no_test() {
     for step in ways.iter().flat_map(|way| &way.through) {
         assert_eq!(step.at.file, LIB, "{}", step.name);
     }
-    assert!(!traces.passes(TESTS));
+    let written = String::from_utf8(traces.written().expect("written")).expect("text");
+    assert!(
+        written.contains(LIB) && !written.contains(TESTS),
+        "{written}"
+    );
 }
 
 /// Whoever names a type may meet its change, even where it has no function.

@@ -815,14 +815,16 @@ impl fmt::Display for Sent<'_> {
                 [] => f.write_str(": nobody works on it now, so it waits there")?,
                 [one] => write!(
                     f,
-                    ": nobody works on it now, and {one} goes on with it once free"
+                    ": nobody works on it now. {one} goes on with it once free, and hears of it before where a command \
+                     in the background keeps their chat"
                 )?,
                 several => {
                     let names: Vec<&str> =
                         several.iter().map(|name| name.as_str()).collect();
                     write!(
                         f,
-                        ": nobody works on it now, and the first free one of {} goes on with it",
+                        ": nobody works on it now. The first free one of {} goes on with it, or hears of it where a \
+                         command in the background keeps their chat",
                         names.join(", ")
                     )?
                 }

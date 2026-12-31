@@ -1,10 +1,7 @@
 //! The index: each piece of code that runs, and who names it.
 
 use crate::{
-    Kind,
     NoPart,
-    Place,
-    Source,
     lints::Lints,
     missing::Missing,
     reader::Taken as _,
@@ -37,7 +34,9 @@ use std::{
     path::PathBuf,
 };
 
-/// What makes an index: this crate, the form of the facts and the clippies, by a digest of their code.
+/// What makes an index, by a digest of its code: this crate without `apart`, the form of the facts and the clippies. It does not
+/// cover the packages of other people, nor `co-core` and `co-sys` but for what tells deployed contracts from others: whoever has
+/// an index made otherwise by a change there raises [`FORM`].
 pub const MAKER: &str = env!("CO_CALLERS_CODE");
 
 /// The number of the form in which a file holds an [`Index`]. An older version's file is read as long as its number is this.
@@ -91,6 +90,88 @@ pub struct Index {
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,
+}
+
+/// Who made an index.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Source {
+    /// The daemon, from the main branch.
+    #[default]
+    Run,
+    /// A member, by hand.
+    Member,
+}
+
+impl Source {
+    pub(crate) fn is_run(&self) -> bool {
+        *self == Source::Run
+    }
+}
+
+/// The kinds of entry points.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    /// A command that is typed.
+    Command,
+    /// A hook that another program starts.
+    Hook,
+    /// Work that is done at its hour.
+    Duty,
+    /// A question that a daemon or a server answers.
+    Route,
+    /// A button of a page.
+    Button,
+    /// A file whose form is read.
+    FileForm,
+    /// Work that goes on beside the rest, on a thread or a task of its own.
+    Task,
+    /// What a library calls by its trait, such as with a message, an event or a request.
+    Handler,
+    /// A function that a program in another language calls.
+    Export,
+    /// A public function of a library, whose callers are elsewhere.
+    Public,
+    /// What a contract does once, as it is deployed.
+    Deployment,
+}
+
+/// As a sentence names it, before the entry point's name.
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Kind::Command => "command",
+            Kind::Hook => "hook",
+            Kind::Duty => "duty",
+            Kind::Route => "route",
+            Kind::Button => "button",
+            Kind::FileForm => "file read by",
+            Kind::Task => "task",
+            Kind::Handler => "handler",
+            Kind::Export => "exported function",
+            Kind::Public => "public function",
+            Kind::Deployment => "deployment by",
+        })
+    }
+}
+
+/// A line of a file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Place {
+    /// The file's path in the repository.
+    pub file: String,
+    /// The line, counted from 1.
+    pub line: u32,
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // A path may hold a line break: it stays on the line of its place.
+        write!(f, "{}:{}", self.file.escape_debug(), self.line)
+    }
 }
 
 /// An index with all that was found with it.

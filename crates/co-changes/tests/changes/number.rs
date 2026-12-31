@@ -311,6 +311,10 @@ fn nothing_is_cut_without_a_note() {
     let own = Repository::new();
     own.serves("HEAD");
     own.not_due("has no note");
+    // It names no section, so the cut would refuse it.
+    own.noted("a.fixed.md");
+    own.not_due("has no note");
+    own.git(&["rm", "--quiet", "changes/a.fixed.md"]);
 
     own.noted("a.changed.md");
     own.git(&["rm", "--quiet", "changes/a.changed.md"]);

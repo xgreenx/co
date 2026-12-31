@@ -70,6 +70,7 @@ use co_store::{
     Movers,
     Row,
     Waits as RowWaits,
+    action::Action,
     order::Subtask,
     raised::TaskQuestions,
     roster::{
@@ -122,6 +123,13 @@ use crate::{
     },
 };
 
+/// Tells the questions that a member can take on.
+pub trait WaitingQuestions: Send + Sync {
+    /// Each research that a question of somebody else waits at, that nobody works on and that the member of `session` is free
+    /// for, the one that waits longest first.
+    fn unanswered(&self, session: &str) -> Result<Vec<Action>, Refusal>;
+}
+
 /// `watch.next`: what waits on the caller.
 pub struct NextRoute;
 
@@ -156,6 +164,8 @@ pub struct Nexts {
     pub ledger: KeptLedger,
     /// Who has the caller's messages.
     pub taken: Arc<dyn Takers>,
+    /// The questions that nobody works on.
+    pub unanswered: Arc<dyn WaitingQuestions>,
     /// The duties' records, for the conflicts.
     pub records: Records,
 }
@@ -186,6 +196,7 @@ impl Answer<NextRoute> for Nexts {
         let next = next.asked(self.questions.waiting(asking.member.as_str()));
         Ok(Next {
             taken: self.taken.taken(asking.member.as_str())?,
+            unanswered: self.unanswered.unanswered(asking.member.as_str())?,
             ..next
         })
     }
@@ -543,6 +554,9 @@ pub struct Next {
     /// The open rows that it took and that wait for nothing but its own question to the owner about a point.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resting: Vec<Resting>,
+    /// The researches of its role where a question waits that nobody works on, while it is free for one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unanswered: Vec<Action>,
     /// The rows that others took in the last while on the tasks it leads, or manages where nobody leads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<RowTaken>,
@@ -1044,6 +1058,7 @@ impl fmt::Display for Next {
             && self.conflicts.is_empty()
             && self.held.is_empty();
         let none = none && self.own.is_empty() && self.resting.is_empty();
+        let none = none && self.unanswered.is_empty();
         let read =
             self.unread.is_empty() && !self.conflicts_unread && self.behind.is_none();
         if none && self.red.is_empty() && read {
@@ -1075,6 +1090,12 @@ impl fmt::Display for Next {
         }
         for Resting { row, wait } in &self.resting {
             writeln!(f, "yours: {row} {wait}")?;
+        }
+        for action in &self.unanswered {
+            writeln!(
+                f,
+                "a question waits: {action}: `co take {action}` takes it on"
+            )?;
         }
         for task in &self.learned {
             writeln!(

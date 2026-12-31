@@ -98,15 +98,27 @@ fn the_authors_own_changes_message_nobody() {
     assert_eq!(desk.sent.waiting(), 0);
 }
 
-/// Break: name nobody, and the reviewer does not learn who hears.
+/// Breaks: name nobody, and the reviewer does not learn who hears; or mark the ask of an author whom the round does not tell
+/// taken without a word.
 #[test]
 fn the_managers_hear_of_a_changes_while_nobody_of_the_task_is_at_work()
 -> Result<(), Box<dyn Error>> {
     let desk = Desk::new();
     desk.is_left_alone()?;
+    desk.sent.1.lock().expect("the queue").open =
+        vec![review_ask("M-0011", "developer", URL)];
     let out = desk.judge("peer", &["changes", "--note", "a race"]);
     let hears = format!("\n{MANAGER} hears of your changes by itself: once every seat");
     assert!(out.contains(&hears), "{out}");
+    let queue = desk.sent.1.lock().expect("the queue");
+    let [Resolve::Re { to, text, .. }] = queue.resolved.as_slice() else {
+        panic!("{:?}", queue.resolved)
+    };
+    let told = format!(
+        "{}: recorded: developer changes on {URL} at {HEAD}",
+        desk.task()
+    );
+    assert_eq!((to.as_str(), text), ("local_developer", &told));
     Ok(())
 }
 

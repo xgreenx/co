@@ -169,7 +169,7 @@ fn a_free_chat_sums_up_a_stored_conversation_and_gets_its_own_back() -> Outcome 
     assert_eq!(found(&case.reads())?, talk);
     case.turn("12:52:10")?;
     case.set(|state| {
-        state.keeps = Some("a turn runs in it".to_owned());
+        state.keeps = Some(Kept::Turn);
         state.read = MESSAGE.parse().into_iter().collect();
     });
     assert_eq!(case.pass("2026-12-17T12:52:30Z")?, []);
@@ -229,7 +229,7 @@ fn without_a_free_chat_or_a_need_nothing_moves() -> Outcome {
     assert!(case.duty.waits, "somebody may be in a minute");
     case.set(|state| {
         state.free = vec![READER.session];
-        state.keeps = Some("a person typed in it a moment ago".to_owned());
+        state.keeps = Some(Kept::Other("a person typed in it a moment ago".to_owned()));
     });
     stays(&mut case, "2026-12-17T12:52:00Z", "a person has it")?;
     case.set(|state| state.keeps = None);
@@ -419,7 +419,7 @@ fn who_takes_the_row_meanwhile_waits_for_its_conversation() -> Outcome {
         assert_eq!(case.pass(LATE)?.len(), 1);
         case.turn("12:51:10")?;
         case.next_of(&taker, WORKER.action)?;
-        case.set(|state| state.keeps = Some("a turn runs in it".to_owned()));
+        case.set(|state| state.keeps = Some(Kept::Turn));
         assert_eq!(case.pass("2026-12-17T12:52:00Z")?, [], "{}", taker.name);
         case.set(|state| state.keeps = None);
         assert_eq!(case.pass("2026-12-17T12:53:00Z")?, [], "{}", taker.name);
@@ -438,7 +438,7 @@ fn a_conversation_that_a_busy_chat_goes_on_in_is_summed_up_elsewhere() -> Outcom
     let mut case = Case::left()?;
     case.next(WORKER.action)?;
     case.set(|state| {
-        state.keeps = Some("a turn runs in it".to_owned());
+        state.keeps = Some(Kept::Turn);
         state.kept = Some(WORKER.session);
     });
     let tells = case.pass(LATE)?;
