@@ -341,6 +341,28 @@ impl Chunk {
         })
     }
 
+    /// The `patch` with each line that stands after it behind its number there, right before its sign. One that goes has none.
+    pub(crate) fn with_numbers(patch: &str) -> String {
+        let mut text = String::with_capacity(patch.len());
+        let mut copied = 0;
+        for (chunk, place) in Chunk::placed(patch).0 {
+            text.push_str(&patch[copied..place.start]);
+            copied = place.end;
+            let mut number = chunk.new.start;
+            let mut lines = patch[place].split_inclusive('\n');
+            text.extend(lines.next());
+            for line in lines {
+                if line.starts_with(['+', ' ']) {
+                    let _ = write!(text, "{number}");
+                    number += 1;
+                }
+                text.push_str(line);
+            }
+        }
+        text.push_str(&patch[copied..]);
+        text
+    }
+
     /// Its first line that begins with a word, as the head of a function does below its comments.
     fn names(&self) -> &str {
         let lines = self.lines.iter().map(|(_, text)| text.trim());

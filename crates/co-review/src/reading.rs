@@ -49,6 +49,7 @@ use co_sys::OwnFolder as _;
 use crate::{
     change::Checkout,
     kept::{
+        Chunk,
         CodeAbove,
         Held,
         Known,
@@ -194,10 +195,12 @@ impl fmt::Display for Section {
         f.write_str(match self {
             Section::About => "What it is for, and what was found before",
             Section::Change => {
-                "The change, each changed function whole, deleted files too"
+                "The change, each changed function whole, deleted files too; each line behind its number in \
+                 the file, for `file:line`"
             }
             Section::Plain => {
-                "The change, its functions whole as far as there is room, deleted files too"
+                "The change, its functions whole as far as there is room, deleted files too; each line behind its \
+                 number in the file, for `file:line`"
             }
             Section::Called => "What the changed functions call, whole",
             Section::Callers => "Who calls what it changes, whole",
@@ -299,7 +302,7 @@ impl Parts {
     }
 
     /// Adds `texts` that belong together: they begin a part where the one before has no room for all and a part has.
-    fn add_together(&mut self, texts: &[Cow<'_, str>]) {
+    fn add_together(&mut self, texts: &[String]) {
         let size: usize = texts.iter().map(|text| text.len()).sum();
         if size <= self.most && !self.takes(size) {
             self.close();
@@ -421,6 +424,11 @@ impl<'d> OfFile<'d> {
             self.text.len(),
             self.path
         ))
+    }
+
+    /// The same with the numbers of its lines, as it is printed.
+    fn laid(&self) -> String {
+        Chunk::with_numbers(&self.shown())
     }
 
     /// Whether its name ends as that of a file of [`NO_TEXT`]. A name that git writes in quotes ends with one.
@@ -566,7 +574,7 @@ impl Reading {
             .partition(|file| file.path.is_test());
         let patches = |parts: &mut Parts, files: &[OfFile<'_>]| {
             for folder in files.chunk_by(|one, other| one.folder() == other.folder()) {
-                let texts: Vec<Cow<'_, str>> = folder.iter().map(OfFile::shown).collect();
+                let texts: Vec<String> = folder.iter().map(OfFile::laid).collect();
                 parts.add_together(&texts);
             }
         };
@@ -767,7 +775,7 @@ impl Room {
     /// The bytes of `diff` as it is read, with the other texts.
     fn with(&self, diff: &str) -> usize {
         let files = OfFile::all(diff);
-        let own: usize = files.iter().map(|file| file.shown().len()).sum();
+        let own: usize = files.iter().map(|file| file.laid().len()).sum();
         own + self.taken
     }
 }

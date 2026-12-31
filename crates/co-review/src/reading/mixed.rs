@@ -34,14 +34,11 @@ struct Piece {
     plain: String,
     whole: String,
     is_whole: bool,
+    /// The bytes that it takes more where it stands whole, printed with the numbers of its lines.
+    grows: usize,
 }
 
 impl Piece {
-    /// The bytes that it takes more where it stands whole.
-    fn grows(&self) -> usize {
-        self.whole.len().saturating_sub(self.plain.len())
-    }
-
     fn text(&self) -> &str {
         match self.is_whole {
             true => &self.whole,
@@ -239,8 +236,11 @@ impl Piece {
                 Some(Err(_)) | None => format!("{head}\n{lines}"),
             }
         });
+        let plain: String = plain.collect();
+        let printed = |text: &str| Chunk::with_numbers(text).len();
         Piece {
-            plain: plain.collect(),
+            grows: printed(&whole).saturating_sub(printed(&plain)),
+            plain,
             whole,
             // Then nothing of it is left out.
             is_whole: is_same,
@@ -299,9 +299,9 @@ impl<'d> Mixed<'d> {
             file.pieces.iter_mut().map(move |piece| (is_test, piece))
         });
         let mut pieces: Vec<(bool, &mut Piece)> = pieces.collect();
-        pieces.sort_by_key(|(is_test, piece)| (*is_test, piece.grows()));
+        pieces.sort_by_key(|(is_test, piece)| (*is_test, piece.grows));
         for (_, piece) in pieces {
-            if let Some(less) = left.checked_sub(piece.grows()) {
+            if let Some(less) = left.checked_sub(piece.grows) {
                 left = less;
                 piece.is_whole = true;
             }

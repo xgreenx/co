@@ -233,6 +233,31 @@ fn a_later_look_tells_only_what_is_new() -> Outcome {
     Ok(())
 }
 
+/// Breaks: tell a changed line again since a push moved it, or give it the number that it had.
+#[test]
+fn a_line_that_only_moved_is_not_new() -> Outcome {
+    let text = function("one") + &function("two");
+    let case = Case::of(&[("a.rs", &text)])?;
+    let changed = text.replace("two(4)", "changed(4)");
+    let head = case.commit(&[("a.rs", &changed)])?;
+    let (told, look) = case.reads(&head, Vec::new(), None)?;
+    assert!(
+        told.contains("\n-    two(4);\n19+    changed(4);\n20     two(5);\n"),
+        "{told}"
+    );
+    let moved = changed.replacen("    one(0);\n", "    one(0);\n    more();\n", 1);
+    let next = case.commit(&[("a.rs", &moved)])?;
+    let (told, _) = case.reads(&next, Vec::new(), Some(&look))?;
+    assert!(told.contains("\n     3 +    more();\n"), "{told}");
+    assert!(
+        !told.contains("changed(4)") && !told.contains("two("),
+        "{told}"
+    );
+    let (told, _) = case.reads(&next, Vec::new(), None)?;
+    assert!(told.contains("\n20+    changed(4);\n"), "{told}");
+    Ok(())
+}
+
 /// Breaks: say nothing where a push takes a part of the change back, so that its reader goes on with code that is no more.
 #[test]
 fn a_change_taken_back_is_told() -> Outcome {
