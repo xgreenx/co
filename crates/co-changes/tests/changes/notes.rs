@@ -182,6 +182,21 @@ fn a_part_too_long_for_a_release_ends_after_an_item_with_the_link() {
     assert_eq!(ended(folder.path(), &["text", LINK]), Ended::well(&told));
 }
 
+/// Break: cut right before the item, and the heading of its section stands over the link with nothing below it.
+#[test]
+fn a_section_whose_first_item_does_not_fit_leaves_no_heading() {
+    let folder = TempDir::new().expect("a folder");
+    let long = "x".repeat(120_000);
+    let log = format!(
+        "# Changes\n\n## 0.4.0\n\n**What you may add**\n\n- D.\n\n**Changed**\n\n- {long}\n\n{VERSIONS}"
+    );
+    write(folder.path(), "CHANGELOG.md", &log);
+    let told = format!(
+        "\n**What you may add**\n\n- D.\n\n**There is more:** [CHANGELOG.md]({LINK}) tells every change.\n"
+    );
+    assert_eq!(ended(folder.path(), &["text", LINK]), Ended::well(&told));
+}
+
 #[test]
 fn a_call_that_is_none_prints_the_usage() {
     let folder = folder(&[]);

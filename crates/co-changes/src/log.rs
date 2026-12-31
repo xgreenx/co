@@ -7,6 +7,7 @@ use crate::{
         LOG,
         Refused,
     },
+    notes::Section,
     number,
 };
 
@@ -68,6 +69,11 @@ impl Log {
             }
         }
         let first = part[..end].trim_end();
+        // The heading of a section none of whose items fits.
+        let first = Section::ALL
+            .into_iter()
+            .find_map(|section| first.strip_suffix(section.title()))
+            .map_or(first, str::trim_end);
         format!("{first}\n\n**There is more:** [{LOG}]({whole}) tells every change.\n")
     }
 
