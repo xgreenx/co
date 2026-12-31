@@ -1,5 +1,5 @@
-//! What a build compiled again though the build before it at the same place, of the same lock file, manifests, settings,
-//! compiler and command, had compiled it: a fault, since cargo finds that.
+//! What a build compiled again though the build before it at the same place, of the same folder, lock file, manifests,
+//! settings, compiler and command, had compiled it: a fault, since cargo finds that.
 
 use std::{
     collections::BTreeSet,
