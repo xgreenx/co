@@ -753,23 +753,18 @@ fn a_run_waits_for_the_one_that_holds_its_name() -> Outcome {
     lock.lock()?;
     let job = world.job("main", &["cat", "built"], &world.clone().tree()?)?;
     let row = Some(row("alone = \"port-1\"")?);
-    // It waits for longer than the run may take.
-    let frees = ("waits for a place", move || {
-        thread::spawn(move || {
-            thread::sleep(Duration::from_secs(3));
-            drop(lock);
-        });
+    // The time of a run begins with its fence.
+    let fenced = world.at("fenced");
+    fs::remove_file(&fenced)?;
+    let mut began = true;
+    let frees = ("waits for a place", || {
+        began = fenced.exists();
+        drop(lock);
     });
-    let world = World {
-        server: Server {
-            longest: Duration::from_secs(2),
-            ..world.server.clone()
-        },
-        ..world
-    };
     let (ended, log) = world.does(&world.machine()?, &Job { row, ..job }, frees)?;
-    assert_eq!(ended, Ok(0));
+    assert_eq!(ended, Ok(0), "{log}");
     assert!(log.contains("1 before it"), "{log}");
+    assert!(!began && fenced.exists());
     Ok(())
 }
 
