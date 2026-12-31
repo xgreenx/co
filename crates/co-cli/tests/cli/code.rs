@@ -57,7 +57,6 @@ use crate::{
     settings::settings,
 };
 
-#[cfg(target_os = "macos")]
 mod sandbox;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;

@@ -15,9 +15,9 @@ use super::*;
 fn a_closed_clone_brings_nothing_whatever_leads_there() -> Outcome {
     let world = World::adding()?;
     let lock = LockFolder::of(&Home::at(world.folder.path()))?;
-    let locks = |place: &str| -> Outcome {
+    let locks = |on: bool, place: &str| -> Outcome {
         let table =
-            format!("on = true\nwho = {{ all-but = [] }}\nplaces = [\"~/{place}\"]\n");
+            format!("on = {on}\nwho = {{ all-but = [] }}\nplaces = [\"~/{place}\"]\n");
         lock.lay(&toml::from_str::<Lock>(&table)?)?;
         Ok(fs::write(
             world.folder.path().join("company/build/shell.toml"),
@@ -63,12 +63,18 @@ fn a_closed_clone_brings_nothing_whatever_leads_there() -> Outcome {
         Plain::of(&world).adds(&show, "src/main.rs:4:}")
     };
     for way in &ways {
-        locks("station")?;
+        locks(true, "station")?;
         assert_eq!(told(way)?, "", "{}", way.display());
-        // With another place closed the same folder leads there, so it is the lock that keeps it out.
-        locks("elsewhere")?;
+        // Without the lock the same folder leads there, so it is the lock that keeps it out.
+        locks(false, "station")?;
         let told = told(way)?;
         assert!(told.contains("fn start() {"), "{}: {told}", way.display());
+    }
+    // Where the system has no such lock, nothing starts under it.
+    if cfg!(target_os = "macos") {
+        locks(true, "elsewhere")?;
+        let told = told(&world.clone)?;
+        assert!(told.contains("fn start() {"), "{told}");
     }
     Ok(())
 }
