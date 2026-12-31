@@ -336,6 +336,8 @@ fn places_alone_are_no_reason() -> Outcome {
         "src/net.rs (line 88)",
         "src/net.rs [88], (src/cmd.rs).",
         ".gitignore (88)",
+        "Makefile: (88)",
+        "Makefile (:88)",
     ] {
         let refused = says(places)?.filled().err().ok_or(places)?.to_string();
         assert_eq!(

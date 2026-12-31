@@ -1,6 +1,7 @@
 //! The whole way of a piece of work between conversations, over the daemon's own look at the chats, their processes and their
 //! files. No model, request or code stands behind it.
 
+mod handed_on;
 mod lent;
 
 use std::{
@@ -119,6 +120,9 @@ use crate::exchanged::{
 const PEER: &str = "local_peer";
 /// The conversation that its processes run.
 const PEER_RUNS: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000003";
+/// One more of that role, and the conversation that its processes run.
+const THIRD: &str = "local_third";
+const THIRD_RUNS: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000004";
 /// The row of the author.
 const ROW: &str = "Page";
 /// The cache of a conversation ends an hour after its last call, and it is summed up in the last ten minutes of it.
@@ -135,6 +139,7 @@ fn at(time: &str) -> Outcome<At> {
 fn runs_of(member: &str) -> &'static str {
     match member {
         DEV => RUNS,
+        THIRD => THIRD_RUNS,
         _ => PEER_RUNS,
     }
 }
@@ -277,6 +282,34 @@ impl Sitting for NoSeats {
     }
 }
 
+impl Case {
+    /// A developer `name` works in the chat `member`, whose conversation knows nothing.
+    fn hires(&self, member: &str, name: &str) -> Outcome {
+        let conversation = runs_of(member);
+        self.logs(Change::Hired {
+            at: BEGAN.parse()?,
+            session: member.to_owned(),
+            name: name.to_owned(),
+            role: "developer".to_owned(),
+            harness: "claude".to_owned(),
+        })?;
+        self.logs(Change::Began(Began {
+            at: BEGAN.parse()?,
+            session: member.to_owned(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        }))?;
+        self.logs(Change::Holds(Holds {
+            at: BEGAN.parse()?,
+            session: member.to_owned(),
+            conversation: conversation.to_owned(),
+            actions: Vec::new(),
+            begun: false,
+            given: Vec::new(),
+        }))
+    }
+}
+
 /// The author and a peer, each with a chat whose process runs a conversation.
 struct Way {
     case: Case,
@@ -301,27 +334,7 @@ impl Way {
         );
         fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
         case.runs()?;
-        case.logs(Change::Hired {
-            at: BEGAN.parse()?,
-            session: PEER.to_owned(),
-            name: "dry-peer".to_owned(),
-            role: "developer".to_owned(),
-            harness: "claude".to_owned(),
-        })?;
-        case.logs(Change::Began(Began {
-            at: BEGAN.parse()?,
-            session: PEER.to_owned(),
-            conversation: PEER_RUNS.to_owned(),
-            empty: true,
-        }))?;
-        case.logs(Change::Holds(Holds {
-            at: BEGAN.parse()?,
-            session: PEER.to_owned(),
-            conversation: PEER_RUNS.to_owned(),
-            actions: Vec::new(),
-            begun: false,
-            given: Vec::new(),
-        }))?;
+        case.hires(PEER, "dry-peer")?;
         let home = Home::at(case.home.path());
         let chats = case.chats();
         let duty = Exchange {
@@ -348,12 +361,17 @@ impl Way {
         };
         way.reads(&[])?;
         for (member, words) in [(DEV, "the work"), (PEER, "the peer's own")] {
-            let file = way.file(member);
-            fs::create_dir_all(file.parent().ok_or("a folder")?)?;
-            fs::write(file, "")?;
-            way.turn(member, "09:00", words)?;
+            way.begins(member, words)?;
         }
         Ok(way)
+    }
+
+    /// The conversation of `member` begins with a turn of `words`.
+    fn begins(&mut self, member: &str, words: &str) -> Outcome {
+        let file = self.file(member);
+        fs::create_dir_all(file.parent().ok_or("a folder")?)?;
+        fs::write(file, "")?;
+        self.turn(member, "09:00", words)
     }
 
     /// Where the chat of `member` reads its conversation.
@@ -378,13 +396,14 @@ impl Way {
         }
         let mut file = OpenOptions::new().append(true).open(self.file(member))?;
         let at = at(time)?;
+        let words = serde_json::to_string(words)?;
         writeln!(
             file,
             r#"{{"type":"user","uuid":"p-{time}","timestamp":"{at}","origin":{{"kind":"plugin"}},"message":{{"content":"Go on."}}}}"#
         )?;
         writeln!(
             file,
-            r#"{{"type":"assistant","uuid":"a-{time}","timestamp":"{at}","message":{{"content":[{{"type":"text","text":"{words}"}}],"usage":{{"input_tokens":70000}}}}}}"#
+            r#"{{"type":"assistant","uuid":"a-{time}","timestamp":"{at}","message":{{"content":[{{"type":"text","text":{words}}}],"usage":{{"input_tokens":70000}}}}}}"#
         )?;
         Ok(())
     }
@@ -404,9 +423,14 @@ impl Way {
 
     /// The author writes `body` into the task's log at `time`.
     fn writes(&self, time: &str, body: impl Into<Body>) -> Outcome {
+        self.writes_as(DEV, time, body)
+    }
+
+    /// The same by `member`.
+    fn writes_as(&self, member: &str, time: &str, body: impl Into<Body>) -> Outcome {
         let folder = &self.case.folder;
         folder.clock().set(at(time)?.into());
-        folder.append(&self.case.task, &session(DEV), body.into(), None)?;
+        folder.append(&self.case.task, &session(member), body.into(), None)?;
         Ok(())
     }
 
@@ -426,6 +450,11 @@ impl Way {
 
     /// What the author's chat has not read of what is its to read now.
     fn unread(&self) -> Outcome<Vec<String>> {
+        self.unread_by(DEV)
+    }
+
+    /// The same of the chat of `member`.
+    fn unread_by(&self, member: &str) -> Outcome<Vec<String>> {
         let build = Build::at(self.case.folder.suite().root().join("settings"));
         let runs = Runs {
             room: Arc::clone(&self.case.room),
@@ -436,7 +465,7 @@ impl Way {
         };
         runs.tell()?;
         Ok(self.case.room.read(|mailroom| {
-            let unread = mailroom.inbox(DEV).unread();
+            let unread = mailroom.inbox(member).unread();
             unread.map(|sent| sent.text.clone()).collect()
         }))
     }
@@ -473,9 +502,14 @@ impl Way {
     /// What a hook of the author's chat brings of the unread messages, which count as read then, and the same messages for a
     /// conversation that had none before and for one that had some.
     fn hears(&self) -> Outcome<[String; 3]> {
+        self.hears_as(DEV)
+    }
+
+    /// The same of the chat of `member`.
+    fn hears_as(&self, member: &str) -> Outcome<[String; 3]> {
         let room = &self.case.room;
         let unread: Vec<Sent> =
-            room.read(|mailroom| mailroom.inbox(DEV).unread().cloned().collect());
+            room.read(|mailroom| mailroom.inbox(member).unread().cloned().collect());
         let directory = self.case.staff.reach()?.directory;
         let mut messages = Vec::new();
         for sent in &unread {
@@ -485,9 +519,10 @@ impl Way {
         let (shown, 0) = Shown::fitting(messages, hook, hook) else {
             return Err("a message did not fit".into());
         };
-        let brought = Lines::of(&self.duty.home).messages(&RUNS.parse()?, &shown);
+        let brought =
+            Lines::of(&self.duty.home).messages(&runs_of(member).parse()?, &shown);
         let ids: Vec<MessageId> = shown.ids().collect();
-        room.mark_read(DEV, &ids, self.case.folder.clock().now().into())?;
+        room.mark_read(member, &ids, self.case.folder.clock().now().into())?;
         Ok([brought, shown.to_string(), shown.again()])
     }
 

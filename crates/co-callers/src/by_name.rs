@@ -511,14 +511,14 @@ impl Graph<'_> {
             (names.how != How::Type || starts.contains(item)) && !met.contains(&names.by)
         };
         for (item, names) in all.filter(counts) {
+            let step = self.step(item, &names);
             let one = over.entry(names.by).or_insert_with(|| Namer {
-                step: self.step(item, &names),
+                step: step.clone(),
                 uses: Vec::new(),
             });
             let name = self.name(item);
-            if !one.uses.iter().any(|known| known == name) {
-                one.uses.push(name.to_owned());
-            }
+            let is_new = !one.uses.iter().any(|known| known == name);
+            one.joins(step, is_new.then(|| name.to_owned()));
         }
         over
     }

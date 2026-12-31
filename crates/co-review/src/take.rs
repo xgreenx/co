@@ -24,14 +24,12 @@ use co_store::{
         Session,
     },
     task::Task,
+    worked_on::WorkedOn,
 };
 
 use crate::{
     company::AskedQuestions,
-    fresh::{
-        FreshStart,
-        WorkedOn,
-    },
+    fresh::FreshStart,
     last_row::Board,
     wanted::Wanted,
 };

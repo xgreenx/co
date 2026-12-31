@@ -23,6 +23,7 @@ use co_ledger::stages::{
 use co_review::{
     at_rest::Moves,
     company::Took,
+    leave::Leaving,
     untaken::OfferedRow,
     wanted::Wanted,
 };
@@ -561,6 +562,32 @@ fn one_take_gives_the_small_rows_that_fit_and_leaves_the_rest_free() -> Outcome 
         Vec::<String>::new(),
         "C stays free for somebody else"
     );
+    Ok(())
+}
+
+/// Break: let a small free row join whoever gave it back a moment ago, and it is theirs again though another member was to have it.
+#[test]
+fn a_row_that_was_given_back_joins_no_take_of_who_gave_it() -> Outcome {
+    let rows = [
+        ("A", FREE, "2", "open"),
+        ("B", FREE, "2", "open"),
+        ("C", FREE, "1", "open"),
+    ];
+    let desk = desk(5, &rows)?;
+    let mut co = desk.co("dev-a");
+    let alone = Wanted {
+        said: TakeSaid {
+            alone: Some("the test's".to_owned()),
+            ..TakeSaid::default()
+        },
+        ..Wanted::from("B")
+    };
+    co.take(desk.id(), alone)?;
+    let back = Leaving::back("another goes on".to_owned(), None)?;
+    co.leave(desk.id(), "B", back)?;
+    let Took { joined, .. } = co.take(desk.id(), "A")?;
+    let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
+    assert_eq!(joined, ["C"]);
     Ok(())
 }
 

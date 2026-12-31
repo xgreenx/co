@@ -9,10 +9,7 @@ use std::{
         PathBuf,
     },
     process::ExitCode,
-    sync::{
-        Arc,
-        mpsc,
-    },
+    sync::Arc,
     thread,
     time::{
         Duration,
@@ -212,17 +209,14 @@ impl LookTurns {
             return Ok(turn);
         }
         waits()?;
-        let (tells, told) = mpsc::channel();
-        let lock = path.clone();
-        // A turn that comes after the deadline finds nobody, and ends.
-        thread::spawn(move || tells.send(FileLock::open(&lock)));
-        match told.recv_timeout(most) {
-            Ok(turn) => turn.map_err(failed),
-            Err(_) => Err(Refusal::new(format!(
-                "another question about {pr} runs for more than {} s: ask again later.",
-                most.as_secs()
-            ))),
-        }
+        FileLock::open_within(&path, most)
+            .map_err(failed)?
+            .ok_or_else(|| {
+                Refusal::new(format!(
+                    "another question about {pr} runs for more than {} s: ask again later.",
+                    most.as_secs()
+                ))
+            })
     }
 }
 

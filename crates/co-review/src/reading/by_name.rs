@@ -379,7 +379,7 @@ impl<'a> ByName<'a> {
                      what stands at a line.\n";
             // Each kind has its share, so that many callers leave the tests theirs.
             let share = left / LINES / short.len();
-            let short = short.iter().flat_map(|group| group.in_lines(share));
+            let short = short.iter().flat_map(|group| group.in_lines(share).told);
             told.extend(short.map(|line| line.text));
         }
         told += &lines;

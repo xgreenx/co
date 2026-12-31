@@ -189,14 +189,14 @@ impl<D: Disk> DiskClean<D> {
             return Ok(Vec::new());
         }
         told.short = Some(now);
-        let button = self.button();
+        let ways = self.ways();
         let left = match self.frees.by_press().as_deref() {
             None => format!(
-                "What the button {button} could free is not known: the last look at the disk failed."
+                "What could go by {ways} is not known: the last look at the disk failed."
             ),
-            Some([]) => format!("The button {button} would free nothing either."),
+            Some([]) => format!("Nothing more could go by {ways}."),
             Some(left) => format!(
-                "Only the button {button} frees the rest, {}: {}.",
+                "Another {} could go by {ways}: {}.",
                 Bytes(left.iter().map(|gone| gone.bytes).sum()),
                 DiskClean::<D>::kinds(left)
             ),
@@ -212,16 +212,18 @@ impl<D: Disk> DiskClean<D> {
         Ok(Tell::leads(&text).into())
     }
 
-    /// The name of the page's button that frees the disk and the view it stands in, linked where the settings say where
-    /// the page is. Settings of the page that don't read stop no clean-up.
-    fn button(&self) -> String {
+    /// What frees more than a run by itself: the manager's command, and the owner's button with the page's view it stands
+    /// in, linked where the settings say where the page is. Settings of the page that don't read stop no clean-up.
+    fn ways(&self) -> String {
         let address = PageFile::view(&self.build, "disk").unwrap_or_else(|error| {
             tracing::warn!(%error, "the page's address is not read");
             None
         });
         let view = address
             .map_or_else(|| "Disk".to_owned(), |address| format!("[Disk]({address})"));
-        format!("\"Delete these\" in the page's view {view}")
+        format!(
+            "the manager's `co disk --free`, or the owner's button \"Delete these\" in the page's view {view}"
+        )
     }
 
     /// `gone` in words, kind by kind.

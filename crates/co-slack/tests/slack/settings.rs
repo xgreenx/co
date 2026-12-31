@@ -23,6 +23,7 @@ use co_slack::{
     SlackRight,
     SlackSettings,
     SlackStanding,
+    Threaded,
 };
 
 const SETTINGS: &str = r#"
@@ -473,7 +474,8 @@ fn settings_nobody_can_go_by_are_refused_with_the_line_to_mend() {
     );
 }
 
-/// Break: read a link of another site, or lose the zeros of the time.
+/// Breaks: read a link of another site; lose the zeros of the time, or the thread on the way to the daemon; or refuse a link
+/// for a thread that it can't stand in.
 #[test]
 fn a_link_names_a_message_in_whichever_workspace() {
     let workspace = "T0EXAMPLE".parse().expect("a workspace");
@@ -482,12 +484,26 @@ fn a_link_names_a_message_in_whichever_workspace() {
         time: "1766000001.000100".parse().expect("a time"),
     };
     let link = "https://acme.slack.com/archives/C0TEAM/p1766000001000100";
-    for text in [
-        link.to_owned(),
-        format!("{link}?thread_ts=1766000000.000100&cid=C0TEAM"),
+    for (query, thread) in [
+        ("", None),
+        ("?cid=C0TEAM", None),
+        (
+            "?thread_ts=1766000000.000100&cid=C0TEAM",
+            Some("1766000000.000100"),
+        ),
+        (
+            "?cid=C0TEAM&thread_ts=1766000000.000100",
+            Some("1766000000.000100"),
+        ),
+        ("?thread_ts=1766000002.000100", None),
+        ("?thread_ts=soon", None),
     ] {
-        let read: SlackLink = text.parse().expect("a link");
-        assert_eq!(read.in_workspace(&workspace).as_ref(), Ok(&message));
+        let read: SlackLink = format!("{link}{query}").parse().expect("a link");
+        let named = Threaded {
+            message: message.clone(),
+            thread: thread.map(|time| time.parse().expect("a time")),
+        };
+        assert_eq!(read.in_workspace(&workspace), Ok(named), "{query}");
         assert_eq!(read.to_string().parse(), Ok(read));
     }
     for text in [

@@ -390,6 +390,20 @@ fn a_reader_goes_where_the_review_is_known_and_an_author_where_nothing_else_is()
     Ok(())
 }
 
+/// Break: ask only what the log gave a conversation, and a review begins over the memory of the row that its member took there.
+#[test]
+fn a_reader_leaves_a_conversation_that_only_its_take_tells_of() -> Outcome {
+    let case = Case::open()?;
+    case.assigns(READER, URL)?;
+    assert_eq!(case.next(READER)?, None, "it knows nothing yet");
+    case.begins(READER, "cleared")?;
+    case.takes(READER, "Bell", None)?;
+    case.assigns(READER, URL)?;
+    let review = case.action(URL)?.to_string();
+    assert_eq!(case.next(READER)?, Some(review));
+    Ok(())
+}
+
 /// Breaks: read who has a review off what a conversation knows, which a member writes itself; or let the end of the row make
 /// its builder's conversation one that knows nothing of it.
 #[test]

@@ -1046,7 +1046,7 @@ fn an_addition_leaves_out_only_what_the_team_has() -> Outcome {
 }
 
 /// Slack shows it still. Breaks: go by what was handed in alone, and the words of a forgotten message come back with the next
-/// task of its thread.
+/// task of its thread; or let go of what is attached to the task itself.
 #[test]
 fn a_forgotten_message_that_never_came_brings_no_thread_back() -> Outcome {
     let office = Office::open()?;
@@ -1056,16 +1056,26 @@ fn a_forgotten_message_that_never_came_brings_no_thread_back() -> Outcome {
     let mut task = words(ADA, 3, 1, "Task: mend it");
     task.context = ChatContext {
         seen: Seen::Thread,
-        before: vec![said(Before::Program, 1, "The safe is open.")],
+        before: vec![
+            said(Before::Program, 1, "The safe is open."),
+            said(Before::AttachedHere, 3, "The hinge is loose."),
+        ],
         after: vec![message(1)],
         ..ChatContext::default()
     };
     assert_eq!(office.tasks.hand(&task)?, Some(Handover::Taken));
+    let got = office.got(MANAGER)?;
+    let told = "What was said before S-0002 is let go: a message of that time was forgotten.\nNot shown here: 1 attached text";
+    assert!(got[0].text.contains(told), "{}", got[0].text);
     let handed = file.read()?;
     let [given] = handed.given() else {
         panic!("one task: {handed:?}")
     };
     assert_eq!(given.context.seen, Seen::Forgotten);
+    assert_eq!(
+        given.context.before,
+        [said(Before::AttachedHere, 3, "The hinge is loose.")]
+    );
     let kept = fs::read_to_string(office.folder.path().join("slack.json"))?;
     assert!(!kept.contains("The safe"), "{kept}");
     Ok(())
