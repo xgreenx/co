@@ -756,7 +756,7 @@ impl Company {
             github: Arc::clone(&self.github),
             replying: Arc::new(Replying {
                 store: Arc::clone(&self.desk.store),
-                acting: Arc::clone(&self.github) as Arc<_>,
+                acting: Some(Arc::clone(&self.github) as Arc<_>),
                 settings: set.clone(),
             }),
             build: set.now().build.clone(),

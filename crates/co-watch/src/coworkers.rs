@@ -139,8 +139,8 @@ impl Reply {
 pub struct Replying {
     /// The tasks.
     pub store: Arc<Store>,
-    /// Posts there, and looks for it.
-    pub acting: Arc<dyn Acting + Send + Sync>,
+    /// Posts there, and looks for it; none where the company has no App, whose lead posts by hand and says so in the draft.
+    pub acting: Option<Arc<dyn Acting + Send + Sync>>,
     /// The company's routes, as each write to a task takes them.
     pub settings: Settings,
 }
@@ -158,6 +158,12 @@ impl Replying {
             items,
             text,
         } = reply;
+        let Some(acting) = &self.acting else {
+            return Err(Refusal::new(format!(
+                "`co` posts nothing on {url}, since no App of the company does: post the comment by hand, and give its link as \
+                 `posted` in the draft"
+            )));
+        };
         let mut begun = ReplyBegun {
             url,
             head,
@@ -166,13 +172,13 @@ impl Replying {
             newest: None,
         };
         let act = Reply::act(&begun);
-        let before = self.acting.before(&act, &Replying::BY, false);
+        let before = acting.before(&act, &Replying::BY, false);
         let before = before.map_err(|why| {
             Refusal::new(format!("nothing was posted on {}: {why}", begun.url))
         })?;
         begun.newest = before.newest;
         self.begins(task, &begun)?;
-        let seen = self.acting.start(&act, &Replying::BY, &before);
+        let seen = acting.start(&act, &Replying::BY, &before);
         self.settles(task, &begun, seen)
     }
 
@@ -256,7 +262,13 @@ impl Replying {
         begun: &Recorded<ReplyBegun>,
     ) -> Result<String, Refusal> {
         let before = Before::comment(begun.at, begun.body.newest);
-        let seen = self.acting.seen(&Reply::act(&begun.body), &before, None);
+        let Some(acting) = &self.acting else {
+            return Err(Refusal::new(format!(
+                "whether the comment is on {} is not known: no App of the company looks for it",
+                begun.body.url
+            )));
+        };
+        let seen = acting.seen(&Reply::act(&begun.body), &before, None);
         self.settles(task, &begun.body, seen)
     }
 
@@ -340,12 +352,51 @@ struct Asked {
 /// What a pass leaves for the next one.
 #[derive(Debug, Default)]
 pub struct Looked {
-    /// How many events the task of each request had at its last look: it stands as it did until another.
-    events: HashMap<PullRequestRef, usize>,
+    /// The last look at each request; none for one that was not read whole.
+    at: HashMap<PullRequestRef, Look>,
     /// When every request is looked at anew.
     all: Option<Timestamp>,
     /// When one is looked at again: its round is over then, or it was not read.
     again: BTreeMap<PullRequestRef, Timestamp>,
+}
+
+/// A look at a request.
+#[derive(Debug)]
+struct Look {
+    /// How many events its task had: it stands as it did until another.
+    events: usize,
+    /// The ask that is out since. Where another is stored, the pass that found this one was not kept.
+    asked: Option<Asked>,
+    /// Whether the request is over and its author is owed nothing: only what happens there, or a new finding, brings it back.
+    is_done: bool,
+}
+
+impl Looked {
+    /// Whether `one`, about which `asked` is out, is to be looked at `now`.
+    fn is_due(&self, one: &Open, asked: Option<&Asked>, now: Timestamp) -> bool {
+        let again = self.again.get(&one.pr);
+        let is_time = again.is_some_and(|again| *again <= now);
+        let Some(look) = self.at.get(&one.pr) else {
+            return again.is_none() || is_time;
+        };
+        let is_moved = look.events != one.task.events.len();
+        match look.is_done {
+            true => is_moved && !one.task.owed(&one.pr, &[]).is_empty(),
+            false => is_moved || is_time || look.asked.as_ref() != asked,
+        }
+    }
+
+    /// Something happened to `pr`: it is looked at anew.
+    fn forget(&mut self, pr: &PullRequestRef) {
+        self.at.remove(pr);
+        self.again.remove(pr);
+    }
+
+    /// `pr` was not read whole, and is looked at again at `again`.
+    fn fails(&mut self, pr: PullRequestRef, again: Timestamp) {
+        self.at.remove(&pr);
+        self.again.insert(pr, again);
+    }
 }
 
 /// A request of a coworker whose review goes on: past its merge too, until its author has read all of it.
@@ -435,6 +486,8 @@ struct Found {
     text: Option<String>,
     /// When to look again though nothing happens.
     again: Option<Timestamp>,
+    /// Whether its author is owed nothing at all.
+    is_clear: bool,
 }
 
 impl<G: GitHub> Coworkers<G> {
@@ -447,13 +500,19 @@ impl<G: GitHub> Coworkers<G> {
     ) -> Result<Found, PassError> {
         let pr = open.pr.clone();
         let id = open.task.id.clone();
-        let mut again = None;
         if let Some(begun) = open.task.reply_begun(&pr) {
             if let Err(why) = self.replying.resumes(&id, begun) {
                 tracing::warn!(%pr, %why, "co_watch::coworkers: a comment that was begun is not settled");
-                again = Some(now + AGAIN);
             }
             open.task = Arc::new(self.replying.store.load(&id)?);
+            // Until it is known whether it is there, an end or an ask may be about what it tells.
+            if open.task.reply_begun(&pr).is_some() {
+                return Ok(Found {
+                    text: None,
+                    again: Some(now + AGAIN),
+                    is_clear: false,
+                });
+            }
         }
         let written = self.github.written(&pr)?;
         let owed = open.task.owed(&pr, &written);
@@ -463,11 +522,14 @@ impl<G: GitHub> Coworkers<G> {
             open.task = Arc::new(self.replying.store.load(&id)?);
         }
         let mut owed = open.task.owed(&pr, &written);
+        let is_clear = owed.is_empty();
+        let mut again = None;
         let kept = self.carry.as_ref();
         let mut carry = kept.carry();
         let mut turns = open.task.turns(&mut carry).by(needs);
         let raised = |one: &Owed| match &one.item {
             OwedItem::Finding(raised) => Some(raised.at),
+            OwedItem::StillOpen { judged, .. } => Some(*judged),
             OwedItem::TakenBack(_) | OwedItem::Word { .. } => None,
         };
         let given: Vec<At> = owed.iter().filter_map(raised).collect();
@@ -480,14 +542,18 @@ impl<G: GitHub> Coworkers<G> {
             }
             .over(now);
             if over > now {
-                again = Some(again.map_or(over, |again: Timestamp| again.min(over)));
+                again = Some(over);
                 owed.retain(|one| raised(one).is_none());
             }
         }
         let text = (!owed.is_empty())
             .then(|| self.ask(open, &owed))
             .transpose()?;
-        Ok(Found { text, again })
+        Ok(Found {
+            text,
+            again,
+            is_clear,
+        })
     }
 
     /// What the lead is asked about `open`, whose author is `owed` this. What stays with us is named by its role, its number and its
@@ -512,6 +578,7 @@ impl<G: GitHub> Coworkers<G> {
                     }
                     None => goes += 1,
                 },
+                About::StillOpen(_) => goes += 1,
                 About::TakenBack(..) => back += 1,
                 About::Word(word) => {
                     words.push(format!("* {}, {}", word.note.author, word.note.url));
@@ -573,13 +640,14 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Coworkers<G> {
             .read(|index, roster| Open::all(index, &roster.gone(&set.limits), since))?;
         let linked: BTreeSet<PullRequestRef> =
             open.iter().map(|one| one.pr.clone()).collect();
-        self.looked.events.retain(|pr, _| linked.contains(pr));
+        self.looked.at.retain(|pr, _| linked.contains(pr));
         self.looked.again.retain(|pr, _| linked.contains(pr));
         for pr in mem::take(&mut *self.news.named.lock().whole()) {
-            self.looked.events.remove(&pr);
+            self.looked.forget(&pr);
         }
         if self.looked.all.is_none_or(|all| all <= now) {
-            self.looked.events.clear();
+            self.looked.at.retain(|_, look| look.is_done);
+            self.looked.again.clear();
             self.looked.all = Some(now + EVERY);
         }
         for (pr, asked) in told
@@ -590,11 +658,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Coworkers<G> {
             tracing::debug!(%pr, "co_watch::coworkers: the ask about a request that is over goes");
             self.sends.take_back(&asked.text)?;
         }
-        let Looked { events, again, .. } = &self.looked;
-        open.retain(|one| {
-            events.get(&one.pr) != Some(&one.task.events.len())
-                || again.get(&one.pr).is_some_and(|again| *again <= now)
-        });
+        let looked = &self.looked;
+        open.retain(|one| looked.is_due(one, told.asked.get(&one.pr), now));
         if open.is_empty() {
             return Ok(Vec::new());
         }
@@ -610,26 +675,33 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Coworkers<G> {
         for mut one in open {
             let pr = one.pr.clone();
             self.looked.again.remove(&pr);
-            // Its log tells soon that it is over, where GitHub says so.
-            let again = match heads.get(&pr).map(|head| head.state) {
-                _ if one.is_over => None,
-                Some(PrState::Open) => None,
-                Some(_) => Some(EVERY),
-                None => Some(AGAIN),
-            };
-            if let Some(again) = again {
-                self.looked.again.insert(pr, now + again);
-                continue;
+            match heads.get(&pr).map(|head| head.state) {
+                _ if one.is_over => {}
+                Some(PrState::Open) => {}
+                // Its log tells soon that it is over, where GitHub says so.
+                Some(PrState::Merged | PrState::Closed) => {
+                    let look = Look {
+                        events: one.task.events.len(),
+                        asked: told.asked.get(&pr).cloned(),
+                        is_done: false,
+                    };
+                    self.looked.at.insert(pr.clone(), look);
+                    self.looked.again.insert(pr, now + EVERY);
+                    continue;
+                }
+                None => {
+                    self.looked.fails(pr, now + AGAIN);
+                    continue;
+                }
             }
             let found = match self.look(&mut one, &*needs, (since, now)) {
                 Ok(found) => found,
                 Err(error) => {
                     tracing::warn!(%error, %pr, "co_watch::coworkers: what its author is owed is not known");
-                    self.looked.again.insert(pr, now + AGAIN);
+                    self.looked.fails(pr, now + AGAIN);
                     continue;
                 }
             };
-            self.looked.events.insert(pr.clone(), one.task.events.len());
             if let Some(again) = found.again {
                 self.looked.again.insert(pr.clone(), again);
             }
@@ -637,6 +709,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Coworkers<G> {
                 lead: one.lead.clone(),
                 text,
             });
+            let look = Look {
+                events: one.task.events.len(),
+                asked: asked.clone(),
+                is_done: one.is_over && found.is_clear,
+            };
+            self.looked.at.insert(pr.clone(), look);
             if told.asked.get(&pr) == asked.as_ref() {
                 continue;
             }

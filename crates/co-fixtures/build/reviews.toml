@@ -15,8 +15,8 @@ callers_whole = 1
 # Whether the head of each changed file stands beside the change, with a line for each item that it leaves as it is.
 outline = false
 
-# Each `[[kept_back]]` keeps from a coworker what a review of their request finds in these files, until the decision is over: `repo`,
-# `paths` as globs, and `decision`, the owner's that closes them. Without any, each finding goes by what its reviewer says.
+# Each `[[kept_back]]` keeps from a coworker what a review of their request finds in these files, until the entry is taken out:
+# `repo`, `paths` as globs, and `decision`, the owner's that closes them. Without any, each finding goes by what its reviewer says.
 
 # Each `[[round]]` with a `text` is one more question to the first review of a request by its reviewer: `co verdict` answers
 # with it once the form is handed in, and records the verdict with the last one. A review typed by `--findings` is asked none.

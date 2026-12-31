@@ -13,6 +13,7 @@ use co_core::{
     Build,
     Env,
     Home,
+    IfThere as _,
     MANAGER,
     NamesChange as _,
     OwedEnd,
@@ -143,12 +144,24 @@ pub struct Replies {
 impl Replies {
     /// Refused where a text of `ask` holds a credential, a name of ours or what stays with us of the reviews.
     fn may_go(&self, ask: &ReplyAsk) -> Result<(), Refusal> {
-        let ReplyAsk { reply, let_out, .. } = ask;
+        let ReplyAsk {
+            reply,
+            let_out,
+            ends,
+        } = ask;
         let text = &reply.text;
         let set = self.replying.settings.now();
-        if let Some(found) = set.config.approvals.split_secret(text) {
+        let approvals = &set.config.approvals;
+        if let Some(found) = approvals.split_secret(text) {
             return Err(Refusal::new(format!(
                 "nothing is sent: the comment holds a credential ({found})"
+            )));
+        }
+        // They go into the task's log, which is pushed.
+        let mut ends = ends.iter().map(|one| one.end.words());
+        if let Some(found) = ends.find_map(|words| approvals.split_secret(words)) {
+            return Err(Refusal::new(format!(
+                "nothing is sent: `posted`, `kept` or `needs_none` holds a credential ({found})"
             )));
         }
         let names = Names::of(&self.build, &self.home, self.env.clone())?;
@@ -162,7 +175,11 @@ impl Replies {
         let roster = store.reading().roster().map_err(Refusal::of)?;
         // A letter, a digit and a `-` go on with a name.
         let mut words = text.split(|c: char| !(c.is_alphanumeric() || c == '-'));
-        let is_ours = |word: &&str| roster.harnesses().any(|(name, _)| name == *word);
+        // A sentence may begin with one.
+        let is_ours = |word: &&str| {
+            let mut names = roster.harnesses();
+            names.any(|(name, _)| name.eq_ignore_ascii_case(word))
+        };
         if let Some(name) = words.find(is_ours) {
             return Err(Refusal::new(format!(
                 "nothing is sent: the comment names {name}, a member of ours"
@@ -183,14 +200,18 @@ impl Replies {
         };
         let let_out: Vec<OwedItem> = let_out.iter().filter(is_unsaid).cloned().collect();
         let goes = task.owed(&reply.url, &[]).into_iter();
-        let places = goes.filter_map(|one| match one.about {
-            About::Finding(tags) if reply.items.contains(&one.item) => Some(tags.place),
+        let goes = goes.filter_map(|one| match one.about {
+            About::Finding(tags) | About::StillOpen(tags)
+                if reply.items.contains(&one.item) =>
+            {
+                Some(tags)
+            }
             _ => None,
         });
         let withheld = Withheld {
             stays: &stays,
             let_out: &let_out,
-            places: &places.collect::<Vec<_>>(),
+            goes: &goes.collect::<Vec<_>>(),
         };
         match withheld.told_in(text, &reply.items) {
             Some(line) => Err(Refusal::new(format!(
@@ -228,7 +249,7 @@ impl Answer<ReplyRoute> for Replies {
         let is_of_it = |one: &OwedEnded| {
             one.url == *url
                 && match &one.end {
-                    OwedEnd::Sent(link) => link.starts_with(&format!("{url}#")),
+                    OwedEnd::Sent(link) => url.holds(link),
                     OwedEnd::Kept(_) | OwedEnd::NeedsNone(_) => true,
                 }
         };
@@ -317,6 +338,14 @@ impl Command for ReplyArgs {
                 .print(format_args!("The author of {url} is owed nothing.\n"))?;
             return Ok(ExitCode::SUCCESS);
         }
+        if let Some(left) = form.all_left_out() {
+            fs::remove_file(&path).if_there().map_err(Refusal::of)?;
+            ctx.out.print(format_args!(
+                "Nothing is sent: you took out each of the {left} that the author of {url} is owed, and all of it is owed still. \
+                 The draft is gone, and `co pr reply {url}` writes it anew.\n"
+            ))?;
+            return Ok(ExitCode::SUCCESS);
+        }
         form.write(&path)?;
         if !self.send || !is_there || new > 0 {
             let why = match (self.send, is_there) {
@@ -325,7 +354,7 @@ impl Command for ReplyArgs {
                     "Nothing is sent: you have not read the draft yet.\n".to_owned()
                 }
                 (true, true) => format!(
-                    "Nothing is sent: {new} came since you read the draft, and stand in it now.\n"
+                    "Nothing is sent: {new} came or were answered since you read the draft, and stand in it now.\n"
                 ),
             };
             let text = fs::read_to_string(&path).map_err(Refusal::of)?;

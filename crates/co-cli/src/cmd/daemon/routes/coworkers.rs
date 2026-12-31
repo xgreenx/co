@@ -15,7 +15,7 @@ use crate::cmd::{
 };
 
 impl Common<'_> {
-    /// The handler of what the leads send; none where nobody posts it.
+    /// The handler of what the leads send; none for a daemon over a copy of the store.
     pub fn replies(&self) -> Handlers {
         let daemon = self.daemon;
         let Some(replying) = daemon.replying() else {
