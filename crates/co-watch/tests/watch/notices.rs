@@ -1264,7 +1264,7 @@ impl Watched {
     fn red(&self, failed: &str, failing: &str) -> Heard {
         let task = &self.task;
         self.to_developer(format!(
-            "{task}: {URL}: CI red at 0123456 since {failed}: {failing}"
+            "{task}: {URL}: CI red at 0123456 since {failed}: `{failing}`"
         ))
     }
 
@@ -3866,7 +3866,7 @@ fn a_notice_told_before_a_restart_is_not_told_again() {
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());
     watched.event(Kind::CheckSuite, Some(9));
-    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
 
     let again = watched.again();
@@ -4134,7 +4134,7 @@ fn red_ci_is_told_once_per_head_in_the_words_the_next_moves_read() {
     let watched = Watched::of(github);
 
     watched.event(Kind::CheckSuite, Some(9));
-    let red = format!("{}: {URL}: CI red at 0123456: test, lint", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`, `lint`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
     watched.event(Kind::WorkflowRun, Some(9));
     watched.event(Kind::CheckRun, Some(9));
@@ -4223,7 +4223,7 @@ fn ci_red_only_from_a_job_that_never_started_is_told() {
 
     watched.event(Kind::CheckSuite, Some(9));
 
-    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
 }
 
@@ -4243,7 +4243,7 @@ fn ci_red_from_a_run_beside_ones_refused_for_billing_is_told() {
 
     watched.event(Kind::CheckSuite, Some(9));
 
-    let red = format!("{}: {URL}: CI red at 0123456: test, lint", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`, `lint`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
 }
 
@@ -4748,7 +4748,7 @@ fn ci_that_goes_on_reads_no_checks() {
         "the red CI is told to nobody yet"
     );
     watched.event(Kind::CheckSuite, Some(9));
-    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
 }
 
@@ -4983,7 +4983,7 @@ fn a_burst_of_events_on_one_pr_takes_one_place_and_crowds_out_no_other() {
 
     assert_eq!(watched.next(), watched.merged());
     watched.release();
-    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
 }
 
