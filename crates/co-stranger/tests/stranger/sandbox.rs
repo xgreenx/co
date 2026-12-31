@@ -205,6 +205,10 @@ fn a_user_with_a_company_is_left_alone() -> Outcome {
 
 /// The developer ends at once, and the reviewer waits for it.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nothing tells of the end of a member that somebody else started"
+)]
 fn no_member_outlives_the_proof() -> Outcome {
     let world = World::new()?;
     world.stops(
@@ -214,7 +218,6 @@ fn no_member_outlives_the_proof() -> Outcome {
     )?;
     let script = format!("{}/stranger-.*/reviewer.sh", world.user()?.display());
     let until = Instant::now() + Duration::from_secs(10);
-    // Nothing tells of the end of a member that somebody else started.
     while Command::new("/usr/bin/pgrep")
         .args(["-f", &script])
         .stdout(Stdio::null())

@@ -71,6 +71,8 @@ impl Stopped {
 
 /// What a step prints, if anything.
 type Step = Result<String, Stopped>;
+/// A step by its name.
+type NamedStep<'p> = (&'static str, fn(&mut Stranger<'p>) -> Step);
 
 pub(crate) struct Stranger<'p> {
     proof: &'p Proof,
@@ -113,7 +115,7 @@ impl<'p> Stranger<'p> {
     }
 
     /// The steps, in their order.
-    pub(crate) const STEPS: [(&'static str, fn(&mut Stranger<'p>) -> Step); 6] = [
+    pub(crate) const STEPS: [NamedStep<'p>; 6] = [
         (
             "the sandbox has no network, no `gh`, nothing installed and no file of the user",
             Self::closed,
@@ -306,7 +308,7 @@ impl<'p> Stranger<'p> {
             match self.asks(&["task", "list"]) {
                 Ok(listed) => break listed,
                 Err(why) if !self.serves()? || Instant::now() > until => return Err(why),
-                Err(_) => thread::sleep(LOOKS),
+                Err(_) => Self::waits(),
             }
         };
         match listed.contains(TASK) {
@@ -315,6 +317,14 @@ impl<'p> Stranger<'p> {
                 "`co task list` names no {TASK}:\n{listed}"
             ))),
         }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "what runs in the sandbox tells nobody outside but by its files"
+    )]
+    fn waits() {
+        thread::sleep(LOOKS);
     }
 
     /// Whether the daemon still runs.
@@ -368,7 +378,7 @@ impl<'p> Stranger<'p> {
                     "no end of the {roles} within {WORK:?}"
                 )));
             }
-            thread::sleep(LOOKS);
+            Self::waits();
         }
         let head = self.read("opened");
         self.runs(&["git", "merge-base", "--is-ancestor", &head, "main"])?;

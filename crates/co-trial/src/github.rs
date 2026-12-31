@@ -127,7 +127,7 @@ impl GitHub {
                 Said::Failed(why) => drop(writeln!(tells, "{}", why.trim_end())),
             }
             if let Some(pause) = pause {
-                thread::sleep(*pause);
+                GitHub::rests(*pause);
             }
         }
         let command = words.iter().take(2).copied().collect::<Vec<_>>().join(" ");
@@ -135,6 +135,14 @@ impl GitHub {
             command,
             tries: self.pauses.len() + 1,
         })
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GitHub does not tell when it answers again"
+    )]
+    fn rests(pause: Duration) {
+        thread::sleep(pause);
     }
 
     fn call(&self, words: &[&str]) -> Result<Said, Refused> {
