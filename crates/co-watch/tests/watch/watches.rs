@@ -7,6 +7,7 @@ use std::{
         PathBuf,
     },
     sync::{
+        Arc,
         Condvar,
         Mutex,
     },
@@ -28,6 +29,10 @@ use co_core::{
 use co_fixtures::{
     Program as _,
     logs::Warnings,
+    settings::{
+        off,
+        settings,
+    },
     staff,
 };
 use co_messages::messages::record::Sent;
@@ -607,6 +612,32 @@ fn the_managers_hear_each_change_of_an_alarm_once_while_nobody_else_can() {
         for (minute, text) in (0..).zip(texts) {
             let sent = bench.sent_at(minute, text);
             assert_eq!(addresses(&sent), [MANAGER], "{to}, {text:?}: {sent:#?}");
+        }
+    }
+}
+
+/// Break: go on by a lead who heard the alarm and is off since then. The managers hear each change twice where nobody else is
+/// there, and in the place of another lead who is.
+#[test]
+fn nobody_hears_an_alarm_in_place_of_a_lead_who_is_off_since() {
+    let leads = [(LEAD, "ann"), ("local_ben", "ben")];
+    for hired in [&leads[..1], &leads] {
+        let mut bench =
+            Bench::new(&SITE.replace("\"manager\"", &format!("{TEAM_LEAD:?}")));
+        for (lead, name) in hired {
+            bench.desk.hire(lead, name, TEAM_LEAD);
+        }
+        let first = bench.sent_at(0, "no answer").remove(0).to;
+        let heard = hired.iter().find(|(lead, _)| first == [*lead]);
+        let (_, name) = heard.expect("a lead heard it");
+        let duties = Arc::get_mut(&mut bench.desk.duties).expect("the duties");
+        duties.sends.settings = settings(off(name));
+        for (minute, text) in (1..).zip(["no disk", "no network", ""]) {
+            let sent = bench.sent_at(minute, text);
+            let to: Vec<_> = sent.iter().flat_map(|one| &one.to).collect();
+            let other = hired.iter().find(|(lead, _)| first != [*lead]);
+            let reader = other.map_or("local_manager", |(lead, _)| lead);
+            assert_eq!(to, [reader], "{hired:?}, {text:?}: {sent:#?}");
         }
     }
 }

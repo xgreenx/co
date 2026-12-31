@@ -350,9 +350,13 @@ impl<R> Watches<R> {
             self.sends.take_back(&before.text)?;
         }
         self.finds_called(stands);
-        // Nobody reads what is for one who left the staff: the role is called anew.
+        // Nobody reads what is for one who left the staff, and the managers get what is for one who is off: the role is called
+        // anew.
         let directory = self.sends.staff.reach()?.directory;
-        stands.heard.retain(|to| directory.left(to).is_none());
+        let limits = &self.sends.settings.now().limits;
+        stands.heard.retain(|to| {
+            directory.left(to).is_none() && limits.off(directory.label(to)).is_none()
+        });
         if tell.notice {
             let heard = mem::take(&mut stands.heard);
             // A record of before says nothing of who heard it.
