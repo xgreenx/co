@@ -39,6 +39,7 @@ use co_core::{
     Home,
     IfThere as _,
     Refusal,
+    Refuses,
     Repo,
     Sha,
     ShortSha as _,
@@ -362,6 +363,26 @@ impl<'h> Shelves<'h> {
     }
 }
 
+/// Why the code of a folder is not read.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Unread {
+    /// The folder is in no clone.
+    #[error(
+        "co code: {} is in no clone of a repository: run it in one, or name the commit as `--at <owner>/<name>@<full id>`, \
+         which is read in any folder",
+        .0.display()
+    )]
+    NoClone(PathBuf),
+    /// The clone lacks the commit that is asked for.
+    #[error("co code: {} has no commit `{at}`: `git fetch origin` brings what was pushed", .clone.display())]
+    NoCommit { clone: PathBuf, at: String },
+    /// The look itself broke.
+    #[error(transparent)]
+    Broke(#[from] Refusal),
+}
+
+impl Refuses for Unread {}
+
 /// The code of a clone with the index that tells who calls whom in it.
 pub(crate) struct Indexed {
     folder: PathBuf,
@@ -387,21 +408,17 @@ impl Indexed {
         at: Option<&str>,
         company: &Company<'_>,
         own: impl FnOnce(&Here) -> Option<Shelf>,
-    ) -> Result<Option<Indexed>, Refusal> {
+    ) -> Result<Option<Indexed>, Unread> {
         if GitDir::of(folder).is_none() {
-            return Err(Refusal::new(format!(
-                "co code: {} is in no clone of a repository: run it in one, or name the commit as `--at \
-                 <owner>/<name>@<full id>`, which is read in any folder",
-                folder.display()
-            )));
+            return Err(Unread::NoClone(folder.to_owned()));
         }
         let here = Here::of(folder, &company.records_home()?)?;
         let head = Indexed::commit(&here, at.unwrap_or("HEAD"))?;
         if let (Some(at), None) = (at, &head) {
-            return Err(Refusal::new(format!(
-                "co code: {} has no commit `{at}`: `git fetch origin` brings what was pushed",
-                here.clone.display()
-            )));
+            return Err(Unread::NoCommit {
+                clone: here.clone,
+                at: at.to_owned(),
+            });
         }
         let Some(head) = head else {
             return Ok(None);
@@ -410,7 +427,7 @@ impl Indexed {
             Some(_) => Tree::Commit(head.clone()),
             None => Tree::Folder,
         };
-        Indexed::read((&here, None), (head, tree), company, own)
+        Ok(Indexed::read((&here, None), (head, tree), company, own)?)
     }
 
     /// That of `commit` of `repo`, from the daemon's copy or the clone of it that holds `folder`, whichever has it. Where both lack
