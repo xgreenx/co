@@ -327,6 +327,7 @@ impl Bench {
             typed: None,
             words: &[],
             judged: &[],
+            answers: &[],
             clone: None,
             taken: None,
             rounds: &[],

@@ -128,6 +128,8 @@ pub struct Judgment<'a> {
     pub words: &'a [Word],
     /// The judgements of the author's answers that go into the record with the verdict ([`Company::weigh`]).
     pub judged: &'a [AnswerRow],
+    /// What it answers the words of the coworker who opened the request: a team lead reads each before it goes out.
+    pub answers: &'a [WordAnswered],
     /// The clone a typed read since the reviewer's own last verdict is measured in.
     pub clone: Option<&'a Checkout>,
     /// Since when the session has the review.
@@ -475,6 +477,10 @@ impl Company<'_> {
             store.write(|write| {
                 let mut task = company.judge(write, asked, subject, decision)?;
                 write.add_answers(asked.task_id, asked.judged, "judged")?;
+                for one in asked.answers {
+                    task =
+                        company.append(write, asked.task_id, one.clone().into(), None)?;
+                }
                 let of_link = task.link_of(subject).zip(asked.live);
                 if let Some((pr, live)) = &of_link
                     && let Read::Head(head) = &live.read
@@ -513,28 +519,6 @@ impl Company<'_> {
             })
         });
         tried.err().filter(|_| !passes)
-    }
-
-    /// Writes down what this session answers coworkers with: a team lead reads each before it goes out.
-    pub fn answers_words(
-        &mut self,
-        answers: Vec<WordAnswered>,
-    ) -> Result<(), CompanyError> {
-        for one in &answers {
-            self.clean(&one.text)?;
-        }
-        let store = self.store;
-        store.write(|write| {
-            for one in &answers {
-                let listing = write.tasks()?;
-                let Some(task) = listing.task_of(&(&one.url).into()) else {
-                    return Err(Refusal::new(format!("no task links {}", one.url)).into());
-                };
-                let task = task.id.clone();
-                self.append(write, &task, one.clone().into(), None)?;
-            }
-            Ok(())
-        })
     }
 
     /// `write`'s result, the carry answering it from what it read before ([`Carries::hold`]) and from GitHub again
@@ -595,6 +579,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let first = task.first_name(subject).into_owned();
         let subject = &first;
         self.clean(asked.note)?;
+        for one in asked.answers {
+            self.clean(&one.text)?;
+        }
         if let Some(text) = asked.text {
             if !matches!(subject, Subject::Change(_) | Subject::PullRequest(_)) {
                 return Err(Refusal::new(

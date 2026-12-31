@@ -21,6 +21,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    ReplyBegun,
     ReviewEnded,
     ReviewOwed,
     Sha,
@@ -49,9 +50,14 @@ use co_fixtures::{
 };
 use co_github::{
     Activity,
+    Association,
+    AtLine,
     GitHub as _,
+    GitHubReview,
     Login,
     Note,
+    ReviewState,
+    Spoken,
 };
 use co_store::{
     store::{
@@ -84,6 +90,8 @@ use jiff::Timestamp;
 use crate::duties::Desk;
 
 const LEAD: &str = "local_team-lead";
+/// A commit that the coworker pushed after a review.
+const PUSHED: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
 /// Writes the end of a review into the tasks.
 pub(crate) struct Ends(pub(crate) Arc<Store>);
@@ -171,7 +179,7 @@ impl Watched {
             github: Arc::clone(github),
             replying: Arc::new(Replying {
                 store: Arc::clone(&desk.store),
-                acting: Arc::clone(github) as Arc<_>,
+                acting: Some(Arc::clone(github) as Arc<_>),
                 settings: set.clone(),
             }),
             build: set.now().build.clone(),
@@ -383,6 +391,185 @@ fn a_comment_that_a_stop_left_open_is_looked_for_and_never_posted_again() {
         assert_eq!(task.owed(&pull(URL), &[]).is_empty(), is_there);
         let posted = watched.github.comments.lock().whole().len();
         assert_eq!(posted, usize::from(is_there));
+    }
+}
+
+/// Breaks: post a second comment, end a word or ask the lead while nobody knows whether the first one is there.
+#[test]
+fn nothing_ends_and_nobody_is_asked_while_a_comment_is_not_found_yet() {
+    let ours = Note {
+        author: app(),
+        bot: true,
+        member: false,
+        ..wrote(2, "ours", "It is made for that.")
+    };
+    let mut watched =
+        Watched::with(vec![wrote(1, "bo", "Shall we reuse the lock?"), ours]);
+    watched.finds(&[("The door opens to anyone.", GoesOut::Yes)]);
+    let owed = watched.task().owed(&pull(URL), &[]);
+    let begun = ReplyBegun {
+        url: pull(URL),
+        head: HEAD.parse().unwrap(),
+        items: vec![owed[0].item.clone()],
+        text: "The door opens to anyone.".to_owned(),
+        newest: None,
+    };
+    watched.writes(WATCHER, begun);
+    watched.duty.replying = Arc::new(Replying {
+        store: Arc::clone(&watched.desk.store),
+        acting: None,
+        settings: settings(StaffLimits::default()),
+    });
+    let now = watched.after(16);
+    let events = watched.task().events.len();
+    assert_eq!(watched.pass(now), []);
+    let task = watched.task();
+    assert_eq!(task.events.len(), events);
+    assert!(task.reply_begun(&pull(URL)).is_some());
+    assert!(watched.duty.next(now).unwrap() <= now + Duration::from_secs(60));
+}
+
+/// Break: pass over a finding that its reviewer found not mended, and its author waits for us while we wait for them.
+#[test]
+fn a_finding_that_was_not_mended_is_told_again() {
+    let mut watched = Watched::with(Vec::new());
+    watched.finds(&[("The door opens to anyone.", GoesOut::Yes)]);
+    let sends = |watched: &Watched, n: u32| {
+        let owed = watched.task().owed(&pull(URL), &[]);
+        let [one] = &owed[..] else {
+            panic!("{owed:?}");
+        };
+        let ended = OwedEnded {
+            url: pull(URL),
+            item: one.item.clone(),
+            end: OwedEnd::Sent(format!("{URL}#issuecomment-{n}")),
+        };
+        watched.writes(LEAD, ended);
+    };
+    sends(&watched, 9);
+    let open = |head: &str| Verdict {
+        sha: Some(head.parse().unwrap()),
+        ..verdict_of("security-auditor", Decision::Changes)
+    };
+    watched.writes("local_security-auditor", open(HEAD));
+    assert!(
+        watched.task().owed(&pull(URL), &[]).is_empty(),
+        "the same commit"
+    );
+    watched.writes(
+        "local_architect",
+        Verdict {
+            role: "architect".into(),
+            ..open(PUSHED)
+        },
+    );
+    assert!(
+        watched.task().owed(&pull(URL), &[]).is_empty(),
+        "another role"
+    );
+    watched.writes("local_security-auditor", open(PUSHED));
+    let ask = watched.ask(watched.after(16));
+    assert!(ask.contains("Findings to read: 1."), "{ask}");
+    sends(&watched, 10);
+    assert!(watched.task().owed(&pull(URL), &[]).is_empty());
+}
+
+/// Breaks: read a request that is over again though its author is owed nothing; or pass over what is found or written there later.
+#[test]
+fn a_request_that_is_over_is_read_again_only_for_its_own_news() {
+    let mut watched = Watched::with(Vec::new());
+    let merged = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    let mut now: Timestamp = "2026-12-17T12:00:00Z".parse().unwrap();
+    assert_eq!(watched.pass(now), []);
+    watched.desk.tasks.clock().set(now);
+    watched.writes(LEAD, merged);
+    assert_eq!(watched.pass(now), []);
+    watched.github.take_calls();
+    for _ in 0..3 {
+        now += Duration::from_secs(2 * 60 * 60);
+        watched.writes(WATCHER, PrCoworkers { url: pull(URL) });
+        assert_eq!(watched.pass(now), []);
+    }
+    let called = watched.github.take_calls();
+    assert!(!called.contains_key("conversation"), "{called:?}");
+    watched.finds(&[("It shuts too late.", GoesOut::Yes)]);
+    let late = watched.after(16);
+    assert!(watched.ask(late).contains("Findings to read: 1."));
+}
+
+/// Break: ask GitHub again at each change of a task for a request that it did not give.
+#[test]
+fn a_request_that_was_not_read_rests_until_its_time_or_its_news() {
+    let mut watched = Watched::over(Desk::new(), FakeGitHub::new());
+    let now: Timestamp = "2026-12-17T12:00:00Z".parse().unwrap();
+    assert_eq!(watched.pass(now), []);
+    watched.github.take_calls();
+    watched.writes(
+        "local_architect",
+        verdict_of("architect", Decision::Approve),
+    );
+    assert_eq!(watched.pass(now + Duration::from_secs(10)), []);
+    assert!(watched.github.take_calls().is_empty());
+    assert_eq!(watched.pass(now + Duration::from_secs(61)), []);
+    assert!(!watched.github.take_calls().is_empty());
+}
+
+/// Break: keep a request as looked at whose ask was never stored, and its lead hears of it an hour later.
+#[test]
+fn an_ask_that_was_not_kept_is_told_at_the_next_pass() {
+    let mut watched = Watched::with(vec![wrote(1, "bo", "Shall we reuse the lock?")]);
+    let now: Timestamp = "2026-12-17T12:00:00Z".parse().unwrap();
+    let ask = watched.ask(now);
+    watched.told = CoworkersTold::default();
+    assert_eq!(watched.ask(now), ask);
+}
+
+/// Break: go by the time alone, and an answer below a coworker's line leaves their word owed.
+#[test]
+fn an_answer_in_the_thread_of_a_line_ends_the_word_there() {
+    let line = |n: u32, author: Login, thread: u64| Spoken {
+        review: Some(7),
+        at_line: Some(AtLine {
+            path: "a.txt".to_owned(),
+            thread,
+        }),
+        note: Note {
+            url: format!("{URL}#discussion_r{n}"),
+            bot: author.is_app(),
+            member: !author.is_app(),
+            author,
+            ..wrote(n, "bo", "a.txt:3: Why twice?")
+        },
+    };
+    // The company looks before anybody writes.
+    let first: Timestamp = "2026-12-17T09:00:00Z".parse().unwrap();
+    for (thread, is_answered) in [(1, true), (2, false)] {
+        let mut watched = Watched::with(Vec::new());
+        assert_eq!(watched.pass(first), []);
+        let lines = vec![line(1, Login::from("bo"), 1), line(3, app(), thread)];
+        let mut github = FakeGitHub::new();
+        github
+            .head_states
+            .insert(URL.to_owned(), head_by("bo", HEAD));
+        github.inline.insert(URL.to_owned(), lines);
+        let review = GitHubReview {
+            commit: None,
+            body: String::new(),
+            state: ReviewState::Commented,
+            author: "bo".to_owned(),
+            association: Association::Owner,
+            bot: false,
+            id: 7,
+            at: Some(wrote(1, "bo", "").at),
+        };
+        github.posted.insert(URL.to_owned(), vec![review]);
+        watched.github = Arc::new(github);
+        watched.duty = Watched::duty(&watched.desk, &watched.github);
+        let tells = watched.pass("2026-12-17T12:00:00Z".parse().unwrap());
+        assert_eq!(tells.is_empty(), is_answered, "{tells:?}");
     }
 }
 

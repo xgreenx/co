@@ -45,6 +45,7 @@ use co_core::{
 };
 use co_github::{
     Act,
+    Acting,
     Approval,
     AskAgain,
     Carry,
@@ -861,18 +862,27 @@ impl Daemon {
         }))
     }
 
-    /// What posts a comment for a coworker, from the App's account; none for a daemon over a copy of the store, which writes
-    /// nothing on GitHub, and none where the company has no App.
+    /// What writes down what coworkers are owed, and posts it from the App's account where the company has one; none for a daemon
+    /// over a copy of the store, which writes nothing on GitHub.
     pub fn replying(&self) -> Option<Replying> {
         if self.serves != Serves::Company {
             return None;
         }
-        let has_app = Acts::app_named(&self.build).unwrap_or_else(|error| {
-            tracing::error!(%error, app = "unknown", "co daemon: nobody posts what coworkers are owed");
-            false
+        let acting = self.replies_by_app().unwrap_or_else(|error| {
+            tracing::error!(%error, replies = "unsent", "co daemon: nobody posts what coworkers are owed");
+            None
         });
-        if !has_app {
-            return None;
+        Some(Replying {
+            store: Arc::clone(&self.store),
+            acting,
+            settings: self.settings.clone(),
+        })
+    }
+
+    /// What posts from the App's account; none where the company has no App.
+    fn replies_by_app(&self) -> Result<Option<Arc<dyn Acting + Send + Sync>>, ActsError> {
+        if !Acts::app_named(&self.build)? {
+            return Ok(None);
         }
         let doers = CompanyDoers::installed(
             &self.github(),
@@ -880,18 +890,8 @@ impl Daemon {
             &self.settings,
             (&self.home, &self.id),
             self.mirrors(CopyUse::Reverts),
-        );
-        match doers {
-            Ok(doers) => Some(Replying {
-                store: Arc::clone(&self.store),
-                acting: Arc::new(doers),
-                settings: self.settings.clone(),
-            }),
-            Err(error) => {
-                tracing::error!(%error, replies = "unsent", "co daemon: nobody posts what coworkers are owed");
-                None
-            }
-        }
+        )?;
+        Ok(Some(Arc::new(doers)))
     }
 
     /// What takes back an approval that a dead run left; none where the company approves in no repository.

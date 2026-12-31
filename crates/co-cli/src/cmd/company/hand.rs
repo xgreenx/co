@@ -553,6 +553,7 @@ impl HandsIn<'_, '_> {
             typed: Some(review.findings.clone()),
             has_thread: false,
             rounds: Vec::new(),
+            answers: Vec::new(),
             said: Said {
                 sha: Some(self.form.head.clone()),
                 checks: Keys(review.checks.clone()),

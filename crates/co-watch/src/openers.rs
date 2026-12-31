@@ -25,6 +25,7 @@ use co_store::{
     store::Store,
     task::{
         LoadError,
+        Task,
         Tasks as _,
     },
 };
@@ -38,6 +39,9 @@ use crate::{
         Tell,
     },
 };
+
+/// Requests, each with the tasks that name it.
+type Requests = BTreeMap<PullRequestRef, BTreeSet<String>>;
 
 /// How long a new row may wait for its request's opener.
 const PACE: Duration = Duration::from_secs(60);
@@ -63,9 +67,9 @@ pub struct Openers<G> {
 impl<G> Openers<G> {
     /// Each request that an open row reviews and whose opener is not known, with the tasks whose plans name it;
     /// none that is [hidden](Openers::hidden).
-    fn unknown(&self) -> Result<BTreeMap<PullRequestRef, BTreeSet<String>>, LoadError> {
-        let mut unknown = BTreeMap::<_, BTreeSet<String>>::new();
-        for task in self.store.tasks()?.tasks.iter().filter(|task| task.open()) {
+    fn unknown(&self, tasks: &[Arc<Task>]) -> Result<Requests, LoadError> {
+        let mut unknown = Requests::new();
+        for task in tasks.iter().filter(|task| task.open()) {
             let rows = self.store.plan(&task.id)?.open_rows();
             let named = rows.iter().filter_map(|row| row.review_of());
             let known = |pr: &PullRequestRef| {
@@ -81,9 +85,9 @@ impl<G> Openers<G> {
     }
 
     /// Each open request that somebody outside opened and of whom it is not known whether they are a coworker, with its tasks.
-    fn unplaced(&self) -> Result<BTreeMap<PullRequestRef, BTreeSet<String>>, LoadError> {
-        let mut unplaced = BTreeMap::<_, BTreeSet<String>>::new();
-        for task in self.store.tasks()?.tasks.iter().filter(|task| task.open()) {
+    fn unplaced(&self, tasks: &[Arc<Task>]) -> Requests {
+        let mut unplaced = Requests::new();
+        for task in tasks.iter().filter(|task| task.open()) {
             for (change, _) in &task.outside {
                 let Some(pr) = change.pull_request() else {
                     continue;
@@ -99,15 +103,14 @@ impl<G> Openers<G> {
                 }
             }
         }
-        Ok(unplaced)
+        unplaced
     }
 
-    /// Writes down which of the requests from outside are a coworker's, all asked in one call.
-    fn places(&mut self, now: Timestamp) -> Result<(), PassError>
+    /// Writes down which of `unplaced`, all from outside, are a coworker's, asked in one call.
+    fn places(&mut self, unplaced: Requests, now: Timestamp) -> Result<(), PassError>
     where
         G: GitHub,
     {
-        let unplaced = self.unplaced()?;
         if unplaced.is_empty() {
             return Ok(());
         }
@@ -158,7 +161,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Openers<G> {
             |asked: &Timestamp| now.duration_since(*asked).unsigned_abs() < HIDDEN;
         self.hidden.retain(|_, asked| is_new(asked));
         self.strangers.retain(|_, asked| is_new(asked));
-        for (pr, tasks) in self.unknown()? {
+        let listing = self.store.tasks()?;
+        let mut unplaced = self.unplaced(&listing.tasks);
+        for (pr, tasks) in self.unknown(&listing.tasks)? {
             let request = match self.github.pull_request(
                 Some(&pr.to_string()),
                 None,
@@ -177,6 +182,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Openers<G> {
                 self.ours.insert(pr);
                 continue;
             }
+            unplaced
+                .entry(pr.clone())
+                .or_default()
+                .extend(tasks.clone());
             for task in tasks {
                 let opened = PrOutside {
                     url: pr.clone(),
@@ -189,7 +198,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Openers<G> {
                 )?;
             }
         }
-        self.places(now)?;
+        self.places(unplaced, now)?;
         Ok(Vec::new())
     }
 }

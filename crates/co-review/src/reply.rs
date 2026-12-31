@@ -20,6 +20,7 @@ use co_core::{
     Refusal,
     RoleKey,
     Sha,
+    Tags,
 };
 use co_github::Spoken;
 use co_store::task::{
@@ -40,7 +41,8 @@ use crate::form::Form;
 /// What a lead does with each entry of a draft.
 pub const ENTRY: &str = "`text` goes out as it stands there: change what you like. An entry that is not to go out gets one of these in \
      place of its text: `posted`, the link of the comment that told it already; `kept`, how you told the author another way, or why \
-     not; `needs_none`, why their words need no answer. Take an entry out, and it is owed as before.";
+     not; `needs_none`, why their words need no answer. `answer` is \
+     what the reviewer answers them. Take an entry out, and it is owed as before.";
 
 /// The draft of a comment for the coworker who opened a request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +61,9 @@ pub struct ReplyForm {
     entries: Vec<Entry>,
     /// Each item that stood in it once: any other one is new to its lead.
     shown: Vec<OwedItem>,
+    /// How many items are owed that its lead took out.
+    #[serde(skip)]
+    left_out: usize,
 }
 
 /// One item of a draft.
@@ -87,6 +92,9 @@ struct Entry {
     kept: String,
     #[serde(default)]
     needs_none: String,
+    /// What the reviewer whose finding the words are about answers them, for who reads the draft.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    answer: String,
 }
 
 /// What an entry tells the author.
@@ -168,6 +176,9 @@ impl Entry {
                 };
                 (kind, tags.place.clone(), tags.text.clone())
             }
+            About::StillOpen(tags) => {
+                (EntryKind::Now, tags.place.clone(), tags.text.clone())
+            }
             About::TakenBack(tags, _) => {
                 (EntryKind::TakenBack, tags.place.clone(), tags.text.clone())
             }
@@ -184,11 +195,16 @@ impl Entry {
         let text = match &owed.about {
             About::Finding(_) if stays == Some(Stays::Closed) => String::new(),
             About::Finding(tags) => tags.text.trim().to_owned(),
+            About::StillOpen(tags) => format!("Still open: {}", tags.text.trim()),
             About::TakenBack(_, why) => why.trim().to_owned(),
             About::Word(_) => {
                 let answer = task.word_answer(request, &owed.item);
                 answer.unwrap_or_default().trim().to_owned()
             }
+        };
+        let answer = match kind {
+            EntryKind::Answer => text.clone(),
+            EntryKind::Now | EntryKind::Beside | EntryKind::TakenBack => String::new(),
         };
         Entry {
             item: owed.item.clone(),
@@ -205,7 +221,32 @@ impl Entry {
             posted: String::new(),
             kept: String::new(),
             needs_none: String::new(),
+            answer,
         }
+    }
+
+    /// This entry with what its lead said in `had`, and whether its reviewer answered since. Their answer takes the place of one that
+    /// the lead left as `co` wrote it.
+    fn keeping(self, had: &Entry) -> (Entry, bool) {
+        let let_out = had.stays == Some(Stays::Yes) && self.stays == Some(Stays::Unsaid);
+        let is_untouched =
+            self.kind == EntryKind::Answer && had.text.trim() == had.answer.trim();
+        let is_anew = self.answer != had.answer;
+        let entry = Entry {
+            stays: match let_out {
+                true => Some(Stays::Yes),
+                false => self.stays,
+            },
+            text: match is_untouched {
+                true => self.text,
+                false => had.text.clone(),
+            },
+            posted: had.posted.clone(),
+            kept: had.kept.clone(),
+            needs_none: had.needs_none.clone(),
+            ..self
+        };
+        (entry, is_anew)
     }
 
     /// The end that its lead gives it without a word on the request; none where it goes out.
@@ -227,9 +268,7 @@ impl Entry {
             (2.., _) => {
                 Some("it has one end: keep one of `posted`, `kept` and `needs_none`")
             }
-            (1, _)
-                if !posted.is_empty() && !posted.starts_with(&format!("{request}#")) =>
-            {
+            (1, _) if !posted.is_empty() && !request.holds(posted) => {
                 Some("`posted` is the link of a comment on this request")
             }
             (1, _)
@@ -309,38 +348,37 @@ impl ReplyForm {
             opening: String::new(),
             shown: entries.iter().map(|one| one.item.clone()).collect(),
             entries,
+            left_out: 0,
         }
     }
 
     /// Whether nothing is owed.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.left_out == 0
     }
 
-    /// This draft with what its lead changed in `old`, and how many entries it has that `old` never showed. What is owed no more goes,
-    /// and what the lead took out stays out.
+    /// How many items are owed where its lead took out every one; none for a draft that holds something.
+    pub fn all_left_out(&self) -> Option<usize> {
+        Some(self.left_out).filter(|left| *left > 0 && self.entries.is_empty())
+    }
+
+    /// This draft with what its lead changed in `old`, and how many entries it has that the lead has not read: those that `old` never
+    /// showed, and those that a reviewer answered since. What is owed no more goes, and what the lead took out stays out.
     #[must_use]
     pub fn keeping(self, old: ReplyForm) -> (ReplyForm, usize) {
-        let mut new = 0;
+        let (mut new, mut left_out) = (0, 0);
         let entries = self.entries.into_iter().filter_map(|fresh| {
             if !old.shown.contains(&fresh.item) {
                 new += 1;
                 return Some(fresh);
             }
-            let had = old.entries.iter().find(|one| one.item == fresh.item)?;
-            let let_out =
-                had.stays == Some(Stays::Yes) && fresh.stays == Some(Stays::Unsaid);
-            Some(Entry {
-                stays: match let_out {
-                    true => Some(Stays::Yes),
-                    false => fresh.stays,
-                },
-                text: had.text.clone(),
-                posted: had.posted.clone(),
-                kept: had.kept.clone(),
-                needs_none: had.needs_none.clone(),
-                ..fresh
-            })
+            let Some(had) = old.entries.iter().find(|one| one.item == fresh.item) else {
+                left_out += 1;
+                return None;
+            };
+            let (entry, is_anew) = fresh.keeping(had);
+            new += usize::from(is_anew);
+            Some(entry)
         });
         let entries = entries.collect();
         let mut shown = old.shown;
@@ -353,6 +391,7 @@ impl ReplyForm {
             entries,
             shown,
             opening: old.opening,
+            left_out,
             ..self
         };
         (form, new)
@@ -416,8 +455,8 @@ pub struct Withheld<'w> {
     pub stays: &'w [Owed],
     /// Those that the lead let out.
     pub let_out: &'w [OwedItem],
-    /// The places that the comment tells of findings that go out: one of these may hold a finding of either kind.
-    pub places: &'w [String],
+    /// The findings that the comment tells: one of their places may hold a finding of either kind.
+    pub goes: &'w [Tags],
 }
 
 impl Withheld<'_> {
@@ -433,6 +472,7 @@ impl Withheld<'_> {
             .filter(|one| !self.let_out.contains(&one.item));
         let mut marks: Vec<String> = Vec::new();
         let mut places: Vec<&str> = Vec::new();
+        let told: Vec<&str> = self.goes.iter().flat_map(Tags::places).collect();
         for one in stays {
             // A comment never tells an item that stays, whatever its words are.
             if goes.contains(&one.item) {
@@ -444,9 +484,7 @@ impl Withheld<'_> {
             let lines = tags.text.lines().map(str::trim);
             let lines = lines.filter(|line| line.chars().count() >= Withheld::TELLS);
             marks.extend(lines.map(str::to_owned));
-            if !self.places.contains(&tags.place) {
-                places.push(tags.place.trim());
-            }
+            places.extend(tags.places().filter(|place| !told.contains(place)));
         }
         let mut lines = (1..).zip(text.lines());
         let found = lines.find(|(_, line)| {

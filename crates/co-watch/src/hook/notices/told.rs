@@ -161,6 +161,23 @@ pub(crate) enum Told {
 }
 
 impl Told {
+    /// What it tells beside the words of a coworker: all that the owner wrote, and a review without words; none where that is
+    /// nothing.
+    pub(crate) fn beside_words(&self) -> Option<Told> {
+        match self {
+            Told::Commented(notes) => {
+                let owners = notes.iter().filter(|note| note.author.is_owner());
+                let owners: Vec<Note> = owners.cloned().collect();
+                (!owners.is_empty()).then_some(Told::Commented(owners))
+            }
+            Told::Reviewed { author, words, .. } => {
+                let is_bare = !words.iter().any(Note::asks);
+                (is_bare || Login::from(author.as_str()).is_owner()).then(|| self.clone())
+            }
+            _ => Some(self.clone()),
+        }
+    }
+
     /// When it reaches the member: a draft's passed CI, a merge none of its own PRs waited on, and what comes from outside
     /// the repository, ask nothing of it at once.
     pub(crate) fn wake(&self) -> Wake {

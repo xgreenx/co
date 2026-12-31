@@ -266,10 +266,19 @@ impl Tags {
 
     /// The files that its place names.
     pub fn files(&self) -> impl Iterator<Item = &str> {
-        let words = self
-            .place
-            .split(|c: char| c.is_whitespace() || ",;()`'\"".contains(c));
+        let words = self.place_words();
         words.map(|word| word.split_once(':').map_or(word, |(file, _)| file))
+    }
+
+    /// The single places that its place names, each a file alone or with its line.
+    pub fn places(&self) -> impl Iterator<Item = &str> {
+        let words = self.place_words().map(|word| word.trim_end_matches('.'));
+        words.filter(|word| word.contains(['/', '.', ':']))
+    }
+
+    fn place_words(&self) -> impl Iterator<Item = &str> {
+        self.place
+            .split(|c: char| c.is_whitespace() || ",;()`'\"".contains(c))
     }
 
     /// The finding as a list shows it under its `number`: its severity, what its reviewer said becomes of it, its place and
@@ -306,6 +315,13 @@ pub enum OwedItem {
     Finding(Raised),
     /// To read that this one, which they were sent, is no longer asked for.
     TakenBack(Raised),
+    /// To read that this one, which they were sent, is not mended yet.
+    StillOpen {
+        /// The finding.
+        raised: Raised,
+        /// When the verdict was given that leaves it open.
+        judged: At,
+    },
     /// An answer to what they wrote.
     Word {
         /// Its page.
@@ -325,6 +341,17 @@ pub enum OwedEnd {
     Kept(String),
     /// It needs no answer, and why.
     NeedsNone(String),
+}
+
+impl OwedEnd {
+    /// The link or the words that it holds.
+    pub fn words(&self) -> &str {
+        match self {
+            OwedEnd::Sent(words) | OwedEnd::Kept(words) | OwedEnd::NeedsNone(words) => {
+                words
+            }
+        }
+    }
 }
 
 /// An item that a coworker was owed ended. Each has one end.

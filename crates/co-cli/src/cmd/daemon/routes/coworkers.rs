@@ -17,7 +17,7 @@ use crate::cmd::{
 };
 
 impl Common<'_> {
-    /// The handlers of what the leads send and of the requests that they let in; none where nobody posts on GitHub.
+    /// The handlers of what the leads send and of the requests that they let in; none for a daemon over a copy of the store.
     pub fn replies(&self) -> Handlers {
         let daemon = self.daemon;
         let Some(replying) = daemon.replying() else {

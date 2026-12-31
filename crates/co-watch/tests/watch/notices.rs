@@ -3506,7 +3506,8 @@ fn a_member_s_comment_reaches_the_reviewers_who_judged_the_newest_commit() {
     assert_eq!(again.next(), (review.to_string(), given.1, Wake::Ride));
 }
 
-/// Breaks: tell whoever linked a coworker's request of the words there, whose answer is its team lead's; or keep them from its reviewers.
+/// Breaks: tell whoever linked a coworker's request of the words there, whose answer is its team lead's; keep them from its reviewers; or
+/// drop what the owner writes there, which nobody is asked to answer.
 #[test]
 fn a_coworker_s_comment_reaches_its_reviewers_and_not_who_linked_the_request() {
     let judged = |folder: &TaskFolder, task: &Task| {
@@ -3536,6 +3537,14 @@ fn a_coworker_s_comment_reaches_its_reviewers_and_not_who_linked_the_request() {
 
     let told = watched.commented("bo", 50).1;
     assert_eq!(watched.next(), (review.to_string(), told, Wake::Ride));
+
+    let owners = comment(OWNER_LOGIN, 51);
+    watched.ground.github.say(URL, owners);
+    watched.event(Kind::IssueComment, Some(9));
+    let told = watched.commented(OWNER_LOGIN, 51).1;
+    let hears = watched.next();
+    assert_eq!(hears.1, told);
+    assert_ne!(hears.0, review.to_string());
 }
 
 /// Break: log what a person wrote as it stands, and a key that they pasted outlasts its page.

@@ -584,6 +584,7 @@ impl HandIn {
             typed: Some(findings),
             has_thread: true,
             rounds,
+            answers,
             said: Said {
                 sha: Some(form.head),
                 checks: Keys(checks),
@@ -628,7 +629,6 @@ impl HandIn {
                 return Err(why.and(Refusal::new(mend)));
             }
         };
-        place.acting(store)?.answers_words(answers)?;
         // The verdict is recorded, and a form that stays would hand it in twice.
         fs::remove_file(&path).if_there().map_err(|e| {
             Refusal::new(format!(

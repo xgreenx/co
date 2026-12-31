@@ -32,6 +32,7 @@ use co_core::{
     Subject,
     TEAM_LEAD,
     TaskId,
+    WordAnswered,
     company::{
         OWNER,
         places,
@@ -442,6 +443,7 @@ impl VerdictArgs {
                     typed: said.typed()?,
                     has_thread: false,
                     rounds: Vec::new(),
+                    answers: Vec::new(),
                     said,
                 })))
             }
@@ -590,6 +592,8 @@ pub struct Given {
     pub(crate) has_thread: bool,
     /// The rounds of the review.
     pub(crate) rounds: Vec<ReviewRound>,
+    /// Its answers to the words of the coworker who opened the request.
+    pub(crate) answers: Vec<WordAnswered>,
     pub(crate) said: Said,
 }
 
@@ -998,6 +1002,7 @@ impl Given {
             typed: typed.as_ref(),
             words: &words,
             judged: &[],
+            answers: &self.answers,
             clone,
             taken,
             rounds: &self.rounds,

@@ -15,8 +15,8 @@ callers_whole = 1
 # Whether the head of each changed file stands beside the change, with a line for each item that it leaves as it is.
 outline = false
 
-# Each `[[kept_back]]` keeps from a coworker what a review of their request finds in these files, until the decision is over: `repo`,
-# `paths` as globs, and `decision`, the owner's that closes them. Without any, each finding goes by what its reviewer says.
+# Each `[[kept_back]]` keeps from a coworker what a review of their request finds in these files, until the entry is taken out:
+# `repo`, `paths` as globs, and `decision`, the owner's that closes them. Without any, each finding goes by what its reviewer says.
 
 # `[theirs]` makes a review task of each request that a person opens or marks ready there: `organisations`, the accounts on GitHub,
 # and `since`, the moment from which on. A person is the owner or one of the repository's own people, no bot. One that was ready

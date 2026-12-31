@@ -13,11 +13,13 @@ use co_cli::cmd::company::{
 use co_core::{
     Config,
     OwedEnd,
+    OwedEnded,
     OwedItem,
     PrCoworkers,
     PrOutside,
     StaffLimits,
     Whole as _,
+    WordAnswered,
 };
 use co_github::{
     AtLine,
@@ -53,10 +55,17 @@ const FOUND: &str = r#""findings": [
 const COMPONENTS: &str =
     r#""components": [{"name": "the gate", "held": false, "finding": 1}]"#;
 
+/// A made-up GitHub token, built here so that no credential-shaped text stands in the source.
+fn token() -> String {
+    format!("ghp_{}", "a".repeat(36))
+}
+
 /// A coworker's request that the auditor reads, and the page that the company posts on.
 struct Coworker {
     spoken: Spoken,
     page: Arc<FakeGitHub>,
+    /// Whether the company has an App, which posts there.
+    has_app: bool,
 }
 
 impl Coworker {
@@ -74,6 +83,7 @@ impl Coworker {
         Coworker {
             spoken,
             page: Arc::new(FakeGitHub::new()),
+            has_app: true,
         }
     }
 
@@ -134,7 +144,7 @@ impl Coworker {
         let replies = Replies {
             replying: Arc::new(Replying {
                 store: Arc::clone(desk.case.folder.shared()),
-                acting: Arc::clone(&self.page) as Arc<_>,
+                acting: self.has_app.then(|| Arc::clone(&self.page) as Arc<_>),
                 settings: Settings::from(SettingsSet {
                     config: Config::load(&build).expect("the settings"),
                     build: build.clone(),
@@ -178,8 +188,8 @@ impl Coworker {
 
 /// The whole of a coworker's review between us and the request. Breaks: record findings of which nobody said whether they go out, or
 /// a `changes` without one; put into the draft what stays with us; send before the lead read the draft whole, for a member who
-/// leads nothing, with the words, the place or the item of what stays, or with a name of ours; post one text twice; or leave it owed
-/// once it is there.
+/// leads nothing, with the words, the place or the item of what stays, or with a name of ours; write a credential into the log with an
+/// end; take GitHub's own letters of a repository for another one's; post one text twice; or leave it owed once it is there.
 #[test]
 fn a_coworker_reads_what_was_found_in_one_comment_that_a_lead_sends_once() -> Outcome {
     let mut coworker = Coworker::new();
@@ -248,6 +258,11 @@ fn a_coworker_reads_what_was_found_in_one_comment_that_a_lead_sends_once() -> Ou
         ask.reply.text += more;
         ask
     };
+    let ends = |end: OwedEnd| {
+        let mut ask = ask.clone();
+        ask.ends[0].end = end;
+        ask
+    };
     let mut with_item = ask.clone();
     with_item.reply.items.push(kept.clone());
     with_item.let_out.push(kept.clone());
@@ -261,14 +276,26 @@ fn a_coworker_reads_what_was_found_in_one_comment_that_a_lead_sends_once() -> Ou
         ),
         ("team-lead", says("\nsee src/vault.rs:3"), "stays with us"),
         ("team-lead", says("\nas T-0042 says"), "ours alone"),
-        ("team-lead", says("\nauditor found it."), "a member of ours"),
+        ("team-lead", says("\nAuditor found it."), "a member of ours"),
         ("team-lead", with_item, "stays with us"),
+        (
+            "team-lead",
+            ends(OwedEnd::Kept(format!("told of {}", token()))),
+            "holds a credential",
+        ),
+        (
+            "team-lead",
+            ends(OwedEnd::Sent(format!("{URL}0#issuecomment-1"))),
+            "of another request",
+        ),
     ] {
         let refused = coworker.sends(key, &ask).expect_err(why).to_string();
         assert!(refused.contains(why), "{refused}");
     }
     assert_eq!(coworker.posted(), [""; 0]);
     assert_eq!(coworker.owed(), 3);
+    let shouted = format!("{}#issuecomment-1", URL.replace(REPO, &REPO.to_uppercase()));
+    assert!(pull(URL).holds(&shouted), "{shouted}");
 
     // Another line of the same file is no place of what stays.
     let ask = says("\nas in src/vault.rs:30");
@@ -317,8 +344,8 @@ fn a_comment_that_brought_no_answer_is_not_posted_again() -> Outcome {
     Ok(())
 }
 
-/// Breaks: keep a coworker's words from the reviewer whose finding they speak to; let a verdict leave them without an answer; send that
-/// answer before the lead read it; give the lead's own words to a reviewer; or keep
+/// Breaks: keep a coworker's words from the reviewer whose finding they speak to; let a verdict leave them without an answer; record a
+/// verdict whose answer is refused; keep that answer out of a draft that the lead has, or send it before the lead read it; give the lead's own words to a reviewer; or keep
 /// from them that a finding they were sent is no longer asked for.
 #[test]
 fn a_coworkers_word_is_answered_by_whose_finding_it_speaks_to() -> Outcome {
@@ -368,6 +395,8 @@ fn a_coworkers_word_is_answered_by_whose_finding_it_speaks_to() -> Outcome {
     coworker
         .spoken
         .edits(r#""answer": """#, r#""answer": "Then we ask it no more.""#);
+    let (_, new) = coworker.draft()?;
+    assert_eq!(new, 0, "the draft that waits for the answer");
     let form = coworker.spoken.desk.form("auditor")?;
     let judged = fs::read_to_string(&form)?
         .replacen(
@@ -377,9 +406,19 @@ fn a_coworkers_word_is_answered_by_whose_finding_it_speaks_to() -> Outcome {
         )
         .replacen(r#""fixed":null"#, r#""fixed":true"#, 1);
     fs::write(&form, judged)?;
+    let answer = "Then we ask it no more.";
+    let secret = format!("{answer} {}", token());
+    coworker.spoken.edits(answer, &secret);
+    let given = coworker.task().verdicts().count();
+    let refused = coworker.spoken.hands_in(&[]).0;
+    let refused = refused.expect_err("a credential").to_string();
+    assert!(refused.contains("holds a credential"), "{refused}");
+    assert_eq!(coworker.task().verdicts().count(), given);
+    coworker.spoken.edits(&secret, answer);
     let (handed, said) = coworker.spoken.hands_in(&[]);
     handed.unwrap_or_else(|why| panic!("{why}\n{said}"));
-    let (form, _) = coworker.draft()?;
+    let (form, new) = coworker.draft()?;
+    assert_eq!(new, 2, "the answer, and what is taken back");
     let lacks = ReplyAsk::of(&form)
         .expect_err("one is the lead's")
         .to_string();
@@ -398,5 +437,71 @@ fn a_coworkers_word_is_answered_by_whose_finding_it_speaks_to() -> Outcome {
         "{text}"
     );
     assert_eq!(text.matches(r#""kind": "taken-back""#).count(), 1, "{text}");
+    Ok(())
+}
+
+/// Breaks: say that nothing is owed where the lead took all of it out; or hide a reviewer's later answer behind the lead's own.
+#[test]
+fn a_draft_says_what_its_lead_left_out_and_has_not_read() -> Outcome {
+    let mut coworker = Coworker::new();
+    coworker.is_reviewed();
+    coworker.draft()?;
+    let text = fs::read_to_string(coworker.path())?;
+    let (start, end) = (text.find("\"entries\": ["), text.find("\n  ],"));
+    let (start, end) = start.zip(end).ok_or("the entries")?;
+    let bare = format!("{}\"entries\": [{}", &text[..start], &text[end..]);
+    fs::write(coworker.path(), bare)?;
+    let (form, _) = coworker.draft()?;
+    assert!(!form.is_empty());
+    assert_eq!(form.all_left_out(), Some(2));
+
+    fs::remove_file(coworker.path())?;
+    coworker
+        .spoken
+        .says(vec![Spoken::note(1, "Shall we reuse the lock?")]);
+    coworker.draft()?;
+    coworker.edits(
+        "Shall we reuse the lock?\",\n      \"text\": \"",
+        "Shall we reuse the lock?\",\n      \"text\": \"Yes.",
+    );
+    let spoken = coworker.spoken.desk.github.spoken(&pull(URL))?;
+    let word = &spoken.first().ok_or("their words")?.note;
+    let answered = WordAnswered {
+        url: pull(URL),
+        page: word.url.clone(),
+        since: word.since(),
+        text: "Only once it is free.".to_owned(),
+    };
+    coworker.spoken.desk.records([answered.into()]);
+    let (_, new) = coworker.draft()?;
+    assert_eq!(new, 1);
+    let text = fs::read_to_string(coworker.path())?;
+    assert!(text.contains("\"text\": \"Yes.\""), "{text}");
+    assert!(
+        text.contains("\"answer\": \"Only once it is free.\""),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// Breaks: leave the author of a request owed for ever where no App posts, or say that something was posted.
+#[test]
+fn a_lead_without_an_app_says_where_they_posted_it() -> Outcome {
+    let mut coworker = Coworker::new();
+    coworker.has_app = false;
+    coworker.is_reviewed();
+    coworker.draft()?;
+    coworker.keeps_the_other();
+    let mut ask = ReplyAsk::of(&coworker.draft()?.0)?;
+    let refused = coworker.sends("team-lead", &ask).expect_err("no App");
+    assert!(refused.to_string().contains("`posted`"), "{refused}");
+    let link = format!("{URL}#issuecomment-5");
+    ask.ends = vec![OwedEnded {
+        url: pull(URL),
+        item: ask.reply.items.remove(0),
+        end: OwedEnd::Sent(link),
+    }];
+    assert_eq!(coworker.sends("team-lead", &ask)?, None);
+    assert_eq!(coworker.owed(), 0);
     Ok(())
 }
