@@ -485,7 +485,7 @@ fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
         return Err(format!("{tells:?}").into());
     };
     assert!(tell.text.contains("was run for you"), "{}", tell.text);
-    let code = format!("@{HEAD} <name, file:lines or 'text'>…`");
+    let code = format!("@{HEAD} <name, file:lines or text>…`");
     assert!(tell.text.contains(&code), "{}", tell.text);
     assert!(!tell.text.contains("stranger"), "{}", tell.text);
     let there = fs::read_to_string(case.file())?;

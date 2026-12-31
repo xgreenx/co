@@ -411,6 +411,113 @@ fn a_short_id_of_several_commits_is_refused_with_their_names() -> Outcome {
     Ok(())
 }
 
+/// Breaks: find nothing for a text or a name with quotation marks around it, in a history too; keep silent that they were left out; or
+/// leave them out where a line holds them.
+#[test]
+fn marks_around_a_text_that_stands_nowhere_are_left_out() -> Outcome {
+    let world = World::new()?;
+    world.commits(("notes.md", "it is 'kept' here\n"), "Notes")?;
+    for word in ["'let kept'", "\"let kept\"", "`stop`", "'stop'"] {
+        for text in [&[][..], &["--text", "--"]] {
+            let found = world.code(&[text, &[word]].concat())?;
+            assert_eq!(found.code, Some(0), "{word}: {found}");
+            let told =
+                format!("No line holds `{word}`: it is looked for without the marks");
+            assert!(found.stdout.contains(&told), "{told}: {found}");
+            assert!(found.stdout.contains(STOP), "{word}: {found}");
+        }
+    }
+    let held = world.code(&["'kept'"])?;
+    assert!(
+        held.stdout.contains("notes.md:1: it is 'kept' here"),
+        "{held}"
+    );
+    assert!(!held.stdout.contains("without the marks"), "{held}");
+    let none = world.code(&["'nobody'"])?;
+    assert_eq!(none.code, Some(1), "{none}");
+    let history = world.code(&["--history", "'let kept'"])?.stdout;
+    assert!(history.contains("without the marks"), "{history}");
+    assert!(history.contains(": a station\n"), "{history}");
+    let held = world.code(&["--history", "'kept'"])?.stdout;
+    assert!(held.contains(": Notes\n"), "{held}");
+    assert!(!held.contains("without the marks"), "{held}");
+    Ok(())
+}
+
+/// Breaks: refuse a place that git leaves out; leave out more or less than git does by it, in a folder, at a commit or in a history; or
+/// read it from the top where it is typed in a folder.
+#[test]
+fn a_place_is_left_out_as_git_leaves_it_out() -> Outcome {
+    let world = World::new()?;
+    let files = [
+        "docs/one.md",
+        "docs/deep/two.md",
+        "web/docs/three.md",
+        "four.md",
+    ];
+    for file in files {
+        world.commits((file, "a word\n"), &format!("Add {file}"))?;
+    }
+    let top = world.clone.canonicalize()?;
+    let whole = format!(":!{}", top.join("docs").display());
+    for (folder, places) in [
+        ("", &[":!docs"][..]),
+        ("", &[":!docs/"]),
+        ("", &[&whole]),
+        ("", &[":^docs"]),
+        ("", &[":(exclude)docs"]),
+        ("", &[":(exclude,glob)docs/*"]),
+        ("", &[":!*.md"]),
+        ("", &[":!docs/*", ":!four.md"]),
+        ("", &[":!nowhere"]),
+        ("", &["docs", ":!docs/deep"]),
+        ("web", &[":!docs"]),
+        ("web", &[":!/docs"]),
+        ("web", &[":(top,exclude)docs"]),
+    ] {
+        let asked = |command: &[&str]| -> Outcome<String> {
+            let mut asked = world.command(command);
+            Ok(Done::of(asked.current_dir(top.join(folder)).output()?)?.stdout)
+        };
+        let of_git = |place: &&str| match place.starts_with(&whole) {
+            true => ":!/docs".to_owned(),
+            false => (*place).to_owned(),
+        };
+        // By itself git looks in the folder where it is typed.
+        let by_itself = places.iter().all(|place| place.starts_with(':'));
+        let all = by_itself.then(|| ":/".to_owned());
+        let paths: Vec<String> =
+            all.into_iter().chain(places.iter().map(of_git)).collect();
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let git =
+            |words: &[&str]| top.join(folder).run(&[words, &["--"], &paths].concat());
+        let held = git(&["ls-files", "--full-name"]);
+        let held: Vec<&str> = held.lines().collect();
+        let changed = git(&["log", "--format=%s", "-Sa word"]);
+        let places: Vec<&str> =
+            places.iter().flat_map(|place| ["--in", *place]).collect();
+        let here = asked(&[&["code"], &places[..], &["a word"]].concat())?;
+        let at = asked(&[&["code", "--at", "HEAD"], &places[..], &["a word"]].concat())?;
+        let history =
+            asked(&[&["code"], &places[..], &["--history", "a word"]].concat())?;
+        for file in files {
+            let is_held = held.contains(&file);
+            for told in [&here, &at] {
+                let is_told = told.contains(&format!("\n{file}:1: a word"));
+                assert_eq!(is_told, is_held, "{folder} {places:?} {file}: {told}");
+            }
+            let subject = format!("Add {file}");
+            let is_told = history.contains(&format!(": {subject}\n"));
+            let is_changed = changed.lines().any(|line| line == subject);
+            assert_eq!(is_told, is_changed, "{folder} {places:?} {file}: {history}");
+        }
+    }
+    let none = world.code(&["--in", "docs", "--in", ":!docs", "a word"])?;
+    assert_eq!(none.code, Some(1), "{none}");
+    assert!(none.stderr.contains("leaves no file here"), "{none}");
+    Ok(())
+}
+
 /// Break: end the whole call at one question that git does not answer.
 #[test]
 fn a_question_without_an_answer_takes_no_other_with_it() -> Outcome {

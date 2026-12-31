@@ -70,6 +70,9 @@ struct Held<'l> {
     paths: Vec<String>,
 }
 
+/// The tree without a file, which git knows in each repository.
+const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 /// `path` from the top as git reads it, with no sign in it a pattern.
 pub(crate) fn literal(path: &str) -> String {
     format!(":(top,literal){}", path.trim_start_matches("./"))
@@ -233,6 +236,14 @@ impl<'w> Choice<'w> {
             "-F"
         };
         Choice::of(word).unwrap_or(Choice { word, form })
+    }
+
+    /// What stands between the quotation marks around `word`; none where it has none.
+    pub(crate) fn between_marks(word: &str) -> Option<&str> {
+        let bare = ['\'', '"', '`']
+            .iter()
+            .find_map(|mark| word.strip_prefix(*mark)?.strip_suffix(*mark));
+        bare.filter(|bare| !bare.trim().is_empty())
     }
 
     /// `word` as a text, whatever signs it has.
@@ -579,15 +590,32 @@ impl<'t> Source<'t> {
     /// holds a file.
     pub(crate) fn within(
         &self,
-        places: &[String],
+        typed: &[String],
         from: &Path,
     ) -> Result<Option<Within>, Refusal> {
-        if places.is_empty() {
+        if typed.is_empty() {
             return Ok(None);
         }
         let Files { tracked, untracked } = self.listed()?;
         let listed = &tracked | &untracked;
         let below = from.below(self.top).unwrap_or_default();
+        let mut without = Vec::new();
+        let (mut left_out, mut places): (Vec<String>, Vec<&str>) = Default::default();
+        for place in typed {
+            match self.left_out(place, &below) {
+                Some(path) => {
+                    without.push(path);
+                    left_out.push(place.clone());
+                }
+                None => places.push(place),
+            }
+        }
+        // As in git, by itself it leaves something out of all.
+        let top = self.top.to_string_lossy();
+        let is_all = places.is_empty();
+        if is_all {
+            places.push(&top);
+        }
         let mut files = BTreeSet::new();
         let (mut full, mut empty) = (Vec::new(), Vec::new());
         let mut paths = Vec::new();
@@ -606,7 +634,7 @@ impl<'t> Source<'t> {
                 paths.extend(of_place);
                 &mut full
             };
-            of.push(place.clone());
+            of.push(place.to_owned());
             files.extend(held.into_iter().map(str::to_owned));
         }
         if full.is_empty() {
@@ -616,6 +644,20 @@ impl<'t> Source<'t> {
                 empty.join("`, `--in ")
             )));
         }
+        if is_all {
+            full.clear();
+        }
+        full.extend(left_out);
+        if !without.is_empty() {
+            files = &files & &self.but(&without)?;
+            paths.extend(without);
+        }
+        if files.is_empty() {
+            return Err(Refusal::new(format!(
+                "co code: `--in {}` leaves no file here",
+                full.join("`, `--in ")
+            )));
+        }
         Ok(Some(Within {
             places: full,
             empty,
@@ -623,6 +665,82 @@ impl<'t> Source<'t> {
             untracked: &files & &untracked,
             files,
         }))
+    }
+
+    /// `place` from the top as git reads it, where it is one that git leaves out, such as `:!docs`, typed in the folder `below`
+    /// the top; none for any other.
+    fn left_out(&self, place: &str, below: &str) -> Option<String> {
+        let short = place
+            .strip_prefix(":!")
+            .or_else(|| place.strip_prefix(":^"));
+        let (words, path) = match short {
+            Some(path) => (Vec::new(), path),
+            None => {
+                let (words, path) = place.strip_prefix(":(")?.split_once(')')?;
+                let mut words: Vec<&str> = words.split(',').collect();
+                let count = words.len();
+                words.retain(|word| *word != "exclude");
+                if words.len() == count {
+                    return None;
+                }
+                (words, path)
+            }
+        };
+        let is_top = words.contains(&"top");
+        let path = match (Path::new(path).below(self.top), path.strip_prefix('/')) {
+            (Some(path), _) => PathBuf::from(path),
+            (None, Some(path)) => PathBuf::from(path),
+            (None, None) if is_top => PathBuf::from(path),
+            (None, None) => Path::new(below).join(path),
+        };
+        let words = words.into_iter().filter(|word| *word != "top");
+        let words: Vec<&str> = ["top", "exclude"].into_iter().chain(words).collect();
+        Some(format!(":({}){}", words.join(","), path.display()))
+    }
+
+    /// The files of the tree but those that git leaves out by the paths `without`.
+    fn but(&self, without: &[String]) -> Result<BTreeSet<String>, Refusal> {
+        let mut asked = match self.tree {
+            // `ls-tree` reads no such path.
+            Tree::Commit(at) => {
+                vec![
+                    "diff-tree",
+                    "-r",
+                    "-z",
+                    "--name-only",
+                    "--no-renames",
+                    EMPTY,
+                    at.as_str(),
+                ]
+            }
+            Tree::Folder => vec![
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+        };
+        asked.extend(["--", ":(top)"]);
+        asked.extend(without.iter().map(String::as_str));
+        self.names(&asked)
+    }
+
+    /// `word` without the quotation marks around it, where it has such and no line of the files `within` holds it with them.
+    pub(crate) fn without_marks<'w>(
+        &self,
+        word: &'w str,
+        within: Option<&Within>,
+    ) -> Option<&'w str> {
+        let bare = Choice::between_marks(word)?;
+        let is_nowhere = |choice: Choice<'_>| {
+            let lines = self.search(Sought::Loose(choice), within);
+            lines.is_ok_and(|lines| lines.hits.is_empty())
+        };
+        let loose = Choice::loose(word);
+        let is_none =
+            is_nowhere(loose) && (!loose.is_pattern() || is_nowhere(Choice::text(word)));
+        is_none.then_some(bare)
     }
 
     /// Those of the files `listed` that `place` holds, as it is typed in the folder `below` the top: one by its path, all of a

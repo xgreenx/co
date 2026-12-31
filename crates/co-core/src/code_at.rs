@@ -29,7 +29,7 @@ impl fmt::Display for CodeAt<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "Code is searched and read with `{} <name, file:lines or 'text'>…`, in any folder, several at once. Do not use \
+            "Code is searched and read with `{} <name, file:lines or text>…`, in any folder, several at once. Do not use \
              `git grep`, `git show` or `sed` for it.",
             self.command()
         )

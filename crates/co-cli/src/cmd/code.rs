@@ -58,7 +58,10 @@ use co_core::{
     WholeSteps,
     company::places,
 };
-use co_github::Source as Fetches;
+use co_github::{
+    GitHub as _,
+    Source as Fetches,
+};
 use co_messages::queue::QueueCheck;
 use co_review::{
     change::{
@@ -203,7 +206,8 @@ pub struct CodeArgs {
     )]
     skip: usize,
     /// Look for the names and texts there alone: in a file, by its path or the end of that, in a folder, or in what a pattern
-    /// such as `crates/*/src` matches. It may stand several times. A file or lines of one are read wherever they lie.
+    /// such as `crates/*/src` matches. It may stand several times. One such as `:!docs` leaves out what git leaves out by it.
+    /// A file or lines of one are read wherever they lie.
     #[arg(long = "in", value_name = "path")]
     places: Vec<String>,
     /// Look for each as a text, also where it is a name: every line that holds it, and not its callers.
@@ -217,7 +221,7 @@ pub struct CodeArgs {
     #[arg(long)]
     around: bool,
     /// Read the code of this commit, branch or tag of the clone, and not the folder. As `<owner>/<name>@<commit>` it is read in
-    /// any folder: from the daemon's copy of that repository, and what that lacks is fetched where the commit's id is whole.
+    /// any folder: from the daemon's copy of that repository, and what that lacks is fetched.
     #[arg(long, value_name = "commit")]
     at: Option<At>,
     /// Print too what stands in this conversation already, from a review or an earlier `co code`: for a subagent, which has
@@ -627,11 +631,27 @@ impl Indexed {
                 })
             }
             (None, _) if all.is_empty() => Err(Indexed::no_copy(repo).into()),
-            (None, _) => Err(Refusal::new(format!(
-                "co code: no commit of {repo} here begins with `{short}`: by its full id it is fetched"
-            ))
-            .into()),
+            (None, _) => Ok(Indexed::told_by_github((repo, short), company)?),
         }
+    }
+
+    /// The commit of `repo` whose id begins with `short`, as GitHub names it.
+    fn told_by_github(
+        (repo, short): (&Repo, &str),
+        company: &Company<'_>,
+    ) -> Result<Sha, Refusal> {
+        // A commit shares itself with itself, and GitHub writes that by its full id.
+        let why = match company.github()?.merge_base(repo, short, short) {
+            // A branch may have such a name too.
+            Ok(commit) if commit.as_str().starts_with(&short.to_ascii_lowercase()) => {
+                return Ok(commit);
+            }
+            Ok(other) => format!("it means {other} by that"),
+            Err(error) => error.to_string(),
+        };
+        Err(Refusal::new(format!(
+            "co code: no commit of {repo} here begins with `{short}`, and GitHub names none: {why}"
+        )))
     }
 
     /// The commits in `here` whose ids begin with `short`; none for another word.
@@ -1547,10 +1567,19 @@ impl Indexed {
         let mut names: Vec<&str> = Vec::new();
         // The lists that are the outline of a file, each by its place among all.
         let mut outlines: Vec<(usize, Outline)> = Vec::new();
-        let words = asked.names.iter();
-        let words =
-            words.map(|word| (word, (!asked.text).then(|| self.meant(word, within))));
-        let words: Vec<(&String, Option<Meant>)> = words.collect();
+        let mut words: Vec<(&str, Option<Meant>)> = Vec::new();
+        for word in &asked.names {
+            let bare = source.without_marks(word, within);
+            if bare.is_some() {
+                writeln!(
+                    found.told,
+                    "\nNo line{place} holds `{word}`: it is looked for without the marks around it."
+                )
+                .ok();
+            }
+            let word = bare.unwrap_or(word);
+            words.push((word, (!asked.text).then(|| self.meant(word, within))));
+        }
         let files = words.iter().filter_map(|(_, meant)| match meant {
             Some(Meant::File(file, _)) => Some(file.as_str()),
             _ => None,
@@ -1578,7 +1607,7 @@ impl Indexed {
             let is_place = lines.is_some();
             if matches!(meant, Meant::One(..) | Meant::Several(_))
                 && !is_place
-                && !names.contains(&&**word)
+                && !names.contains(&word)
             {
                 names.push(word);
                 if source.has_folder(word) {
