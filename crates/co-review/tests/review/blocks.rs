@@ -152,6 +152,7 @@ fn is_whole(file: &str, before: &str, text: &str, behind: &str) {
         let block = blocks.around(line).expect("a block");
         assert_eq!(block.lines, first..end, "{file}:{line} of\n{all}");
         assert_eq!(block.of, None, "{file}:{line} of\n{all}");
+        assert_eq!(block.unclosed, None, "{file}:{line} of\n{all}");
     }
 }
 
@@ -211,7 +212,13 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
     is_whole(
         "one.js",
         "a()\n",
-        "function one() {\n  return `\n}\n// two\n`\n}\n",
+        "function one() {\n  a(/[/`]\\/\"/, 4 / 2)\n  return `\n}\n// two\n`\n}\n",
+        "b()\n",
+    );
+    is_whole(
+        "one.ts",
+        "a()\n",
+        "function one() {\n  return `${two.map((a) => { return `\n}\n${a}\n`; })}\n}\n`\n}\n",
         "b()\n",
     );
     is_whole(
@@ -252,11 +259,46 @@ fn a_sign_that_nothing_closes_begins_nothing() {
     for (file, open) in [
         ("main.tf", "a = 1 # <<EOF\nb = <<EOF\n"),
         ("run.sh", "echo it's\n"),
-        ("one.js", "a = /`/\n"),
+        ("one.js", "a = b`\n"),
     ] {
         is_whole(file, open, "one {\n  two\n}\n", "three\n");
     }
     is_whole("one.md", "```\none\n\n", "two\n", "\nthree\n");
+}
+
+/// Break: keep silent where a block may end too early, as nothing closes what a line of it opens, or where a part stands for all of
+/// a file whose blocks have no shape; or say so of a sign that opens nothing.
+#[test]
+fn a_block_that_may_be_cut_says_so() {
+    for (file, text, line, lines, unclosed) in [
+        ("main.tf", "one {\n  a = <<EOF\nb\n}\n", 1, 1..3, Some(2)),
+        ("main.tf", "a = <<EOF\nb = <<EOF\n", 2, 2..3, Some(2)),
+        ("one.sql", "SELECT $a$ b;\n\nc;\n", 1, 1..2, Some(1)),
+        ("run.sh", "one() {\n  a \"b\n}\n", 2, 1..4, Some(2)),
+        ("run.sh", "one() {\n  a $((1 << two))\n}\n", 2, 1..4, None),
+        ("one.py", "def one():\n    a = 'b\\\nc'\n", 1, 1..3, Some(2)),
+        ("one.js", "one(() => {\n  a = `${`b`\n", 1, 1..3, Some(2)),
+        ("one.json", "{\n  \"a\": [\n    1\n  ,\n", 3, 1..5, Some(1)),
+        ("one.toml", "[one]\na = [\n1,\n", 2, 1..4, Some(2)),
+        ("one.md", "```\none\n\ntwo\n", 2, 1..3, Some(1)),
+    ] {
+        let block = Blocks::of(file, text).around(line).expect("a block");
+        assert_eq!((block.lines, block.unclosed), (lines, unclosed), "{text}");
+    }
+    let long = "A line of a file without a shape.\n".repeat(200);
+    let part = Blocks::of("one.txt", &long).around(100).expect("a block");
+    assert_eq!(part.of, Some(1..201));
+}
+
+/// Break: take a line of a text in YAML that looks like a note for one on the name below that text.
+#[test]
+fn a_note_in_a_text_of_yaml_belongs_to_the_text() {
+    let text = "one:\n  run: |\n    a\n\n    # b\n  # c\n  env: d\ntwo: >-\n  # e\n# f\nthree:\n  a: 1\n";
+    let blocks = Blocks::of("ci.yml", text);
+    let lines = |line| blocks.around(line).map(|block| block.lines);
+    assert_eq!(lines(5), Some(1..8));
+    assert_eq!(lines(9), Some(8..10));
+    assert_eq!(lines(10), Some(10..13));
 }
 
 /// Break: look for the end of a text from each sign that begins one, though none stands below.
@@ -290,6 +332,7 @@ fn of_a_block_above_the_bound_a_part_stands_that_names_it() {
         Some(Block {
             lines: 102..104,
             of: whole.clone(),
+            unclosed: None,
         })
     );
     assert_eq!(
@@ -297,6 +340,7 @@ fn of_a_block_above_the_bound_a_part_stands_that_names_it() {
         Some(Block {
             lines: 204..206,
             of: whole,
+            unclosed: None,
         })
     );
 
@@ -304,7 +348,8 @@ fn of_a_block_above_the_bound_a_part_stands_that_names_it() {
         .map(|nth| format!("  key{nth} = \"value\"\n"))
         .collect();
     let text = format!("locals {{\n{flat}}}\n");
-    let Block { lines, of } = Blocks::of("main.tf", &text).around(200).expect("a part");
+    let Block { lines, of, .. } =
+        Blocks::of("main.tf", &text).around(200).expect("a part");
     assert_eq!(of, Some(1..403));
     assert!(lines.contains(&200), "{lines:?}");
     let held = text

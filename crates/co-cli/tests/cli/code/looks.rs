@@ -149,7 +149,8 @@ fn a_folder_tells_its_files() -> Outcome {
 }
 
 /// Breaks: tell the line of a place in a file that is no code without its block; print a long block whole, or a part of it without
-/// what it is of and the command for all; or print a block twice for two places in it.
+/// what it is of and the command for all; keep silent where one may be cut; or print a
+/// block twice for two places in it.
 #[test]
 fn a_text_brings_the_block_that_holds_it() -> Outcome {
     let world = World::new()?;
@@ -177,6 +178,13 @@ fn a_text_brings_the_block_that_holds_it() -> Outcome {
     assert!(all.contains("     2    key_0 = "), "{all}");
     let line = world.code(&["infra/long.tf:202"])?.stdout;
     assert!(line.contains(head) && line.contains("key_200 "), "{line}");
+    assert!(!line.contains("may be cut"), "{line}");
+
+    let open = "locals {\n  one = <<EOF\ntwo\n}\n";
+    world.commits(("infra/open.tf", open), "A text without an end")?;
+    let cut = world.code(&["infra/open.tf:1"])?.stdout;
+    let said = "It may be cut: nothing closes what line 2 opens.\n";
+    assert!(cut.contains(said), "{cut}");
     Ok(())
 }
 
