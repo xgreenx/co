@@ -346,7 +346,9 @@ impl Missed {
     /// `act`, one of those that `owed` waits for, where `index` holds that it can't come any more.
     fn of(index: &Index, act: &AskedAct, owed: &OwedAct) -> Option<Missed> {
         if let AskedAct::Verdict(change) = act
-            && index.tasks().any(|task| task.goes_on(change).is_some())
+            && index
+                .open()
+                .any(|task| task.prs.contains_key(change) && task.is_reviewed_on(change))
         {
             return None;
         }

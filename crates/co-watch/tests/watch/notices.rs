@@ -4981,7 +4981,8 @@ fn a_review_request_whose_lead_is_off_goes_to_the_manager() {
     assert_eq!(watched.next(), ("local_manager".to_owned(), text, wake));
 }
 
-/// Break: tell nobody of the request while the review task's lead and manager rest, though another manager works.
+/// Breaks: tell nobody of the request while the review task's lead and manager rest, though another manager works; or where a task of its
+/// own could not be made for it.
 #[test]
 fn a_review_request_whose_task_rests_whole_goes_to_the_manager_at_work() {
     let folder = TaskFolder::open();
@@ -5002,12 +5003,24 @@ fn a_review_request_whose_task_rests_whole_goes_to_the_manager_at_work() {
         reviewing: Some(task.clone()),
         ..Wiring::default()
     };
-    let watched = Watched::over(folder, task, heads([(pr(12), asking())]), wiring);
-
-    watched.event(Kind::PullRequest, Some(12));
-
+    let github = FakeGitHub {
+        settled: [(URL.to_owned(), settlement(PrState::Open))].into(),
+        ..heads([(pr(12), asking())])
+    };
+    let mut watched = Watched::over(folder, task, github, wiring);
     let (_, text, wake) = watched.requested(HEAD);
-    assert_eq!(watched.next(), ("local_second".to_owned(), text, wake));
+    let to_second = ("local_second".to_owned(), text, wake);
+
+    // Its task would need a lead.
+    watched.ground.build = Opens::settings(watched.folder.suite().root(), "ada");
+    let worker = Worker::start(
+        &watched.ground,
+        watched.folder.routing(),
+        false,
+        Arc::new(NoParks),
+    );
+    worker.event(Kind::PullRequest, Some(12));
+    assert_eq!(worker.next(), to_second);
 }
 
 /// Break: pass by the lead who rests as one who is at work, and the notice waits unread.

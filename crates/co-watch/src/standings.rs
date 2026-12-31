@@ -724,8 +724,18 @@ impl Told {
             .requests
             .iter()
             .filter(|(pr, one)| one.open() && self.links(pr));
-        open.filter_map(|(pr, one)| Some((pr.clone(), one.ci.as_ref()?.head.clone())))
-            .collect()
+        let mut heads: BTreeMap<PullRequestRef, Sha> = open
+            .filter_map(|(pr, one)| Some((pr.clone(), one.ci.as_ref()?.head.clone())))
+            .collect();
+        // Before the first look none is known, and a few of them would read as all.
+        if !heads.is_empty() {
+            let tasks = self.tasks.iter().filter(|task| task.open());
+            heads.extend(tasks.flat_map(|task| {
+                let owed = task.prs_to_review();
+                owed.filter_map(|pr| Some((pr.clone(), task.goes_on(pr)?.clone())))
+            }));
+        }
+        heads
     }
 
     /// Whether an open task links `pr`, so that [`Told::carried`] tells of its verdicts.

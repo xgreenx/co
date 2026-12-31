@@ -206,7 +206,6 @@ impl<G: GitHub> Requests<G> {
                 Err(e) => {
                     tracing::warn!(url = %pr, error = %e, "co watch.github: a PR of a person got no task");
                     untold = Err(Untold);
-                    continue;
                 }
             }
             let Some(asked) = head

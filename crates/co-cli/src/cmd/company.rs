@@ -44,7 +44,7 @@ mod step;
 mod summary;
 mod tag;
 mod take;
-mod theirs;
+pub mod theirs;
 mod unassign;
 mod unhold;
 mod verdict;

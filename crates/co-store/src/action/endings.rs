@@ -286,16 +286,23 @@ impl<'s> Endings<'s> {
                     (ChangeName::Number(*number), ChangeName::from(link.clone()))
                 });
                 let links: BTreeMap<ChangeName, ChangeName> = links.collect();
-                let settled = tasks.flat_map(|task| {
-                    let settled = task.settled.keys();
-                    settled.filter(|change| task.goes_on(*change).is_none())
-                });
-                let settled =
-                    settled.map(|change| links.get(change).unwrap_or(change).clone());
-                Changes {
-                    settled: settled.collect(),
-                    links,
-                }
+                let named =
+                    |change: &ChangeName| links.get(change).unwrap_or(change).clone();
+                // One that opened again is reviewed in another task than the one that closed over it.
+                let reviewed: BTreeSet<ChangeName> = tasks
+                    .clone()
+                    .filter(|task| task.open())
+                    .flat_map(|task| {
+                        let links = task.prs.keys();
+                        links.filter(|change| task.is_reviewed_on(*change))
+                    })
+                    .map(named)
+                    .collect();
+                let settled = tasks.flat_map(|task| task.settled.keys()).map(named);
+                let settled: BTreeSet<ChangeName> = settled
+                    .filter(|change| !reviewed.contains(change))
+                    .collect();
+                Changes { settled, links }
             }
         };
         Ok(self.changes.insert(changes))

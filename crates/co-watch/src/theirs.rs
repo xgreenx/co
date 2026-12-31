@@ -19,6 +19,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
+    Sha,
     TaskId,
     Theirs,
 };
@@ -44,7 +45,7 @@ use co_store::{
 pub enum Unread {
     /// An open task links it.
     Linked(TaskId),
-    /// A task that is closed links it.
+    /// A task that is closed holds a verdict on its last commit.
     ReadBefore(TaskId),
     /// Its author has yet to mark it ready, it is over, or a bot or a person outside the repository opened it.
     NotTheirs,
@@ -74,6 +75,35 @@ impl fmt::Display for Unread {
             Unread::Ours => f.write_str("the company pushed its branch"),
             Unread::Held => f.write_str("somebody holds it"),
             Unread::Before(since) => write!(f, "it was ready since {since}, before these reviews began"),
+        }
+    }
+}
+
+/// What closed tasks hold of a request.
+struct Before {
+    /// The one with a verdict on the request's last commit.
+    read_by: Option<TaskId>,
+    /// Whether one was over with it as a coworker's that merged or closed: its author opened it again.
+    came_back: bool,
+}
+
+impl Before {
+    fn of(index: &Index, pr: &PullRequestRef, head: &Sha) -> Before {
+        let closed = || {
+            let closed = index.tasks().filter(|task| !task.open());
+            closed.filter(|task| task.prs.contains_key(pr))
+        };
+        let judged = |task: &&Task| {
+            task.verdicts().any(|verdict| {
+                verdict.body.sha.as_ref() == Some(head)
+                    && verdict.body.subject.of(*task).link() == Some(pr)
+            })
+        };
+        let read_by = closed().find(judged);
+        Before {
+            read_by: read_by.and_then(|task| task.id.parse().ok()),
+            came_back: closed()
+                .any(|task| task.is_coworkers(pr) && task.settled.contains_key(pr)),
         }
     }
 }
@@ -125,9 +155,14 @@ impl TheirRequests {
         (pr, head): (&PullRequestRef, &Head),
         since: At,
     ) -> Result<Option<Unread>, Refusal> {
-        let known = self.staff.read(|index, _| Self::known(index, pr, head))?;
-        if known.is_some() {
-            return Ok(known);
+        let (ours, before) = self.staff.read(|index, _| {
+            (
+                Self::ours(index, pr, head),
+                Before::of(index, pr, &head.sha),
+            )
+        })?;
+        if ours.is_some() {
+            return Ok(ours);
         }
         if !head.is_team_members() {
             return Ok(Some(Unread::NotTheirs));
@@ -135,19 +170,18 @@ impl TheirRequests {
         if self.room.read(|mailroom| !mailroom.pr_holds(pr).is_empty()) {
             return Ok(Some(Unread::Held));
         }
-        Ok((head.ready_since < since).then_some(Unread::Before(head.ready_since)))
+        if let Some(task) = before.read_by {
+            return Ok(Some(Unread::ReadBefore(task)));
+        }
+        let is_late = head.ready_since >= since || before.came_back;
+        Ok((!is_late).then_some(Unread::Before(head.ready_since)))
     }
 
-    /// What the tasks say of it. The owner's login opens requests of the company too: such a branch was let go by a line of ours, or
-    /// is a change of a task.
-    fn known(index: &Index, pr: &PullRequestRef, head: &Head) -> Option<Unread> {
-        let id = |task: &Task| task.id.parse::<TaskId>().ok();
-        let mut links = index.tasks().filter(|task| task.prs.contains_key(pr));
+    /// The open task that links it, or that the company pushed it. The owner's login opens requests of the company too: such a branch
+    /// was let go by a line of ours, or is a change of a task.
+    fn ours(index: &Index, pr: &PullRequestRef, head: &Head) -> Option<Unread> {
         if let Some(task) = index.open().find(|task| task.prs.contains_key(pr)) {
-            return id(task).map(Unread::Linked);
-        }
-        if let Some(task) = links.next() {
-            return id(task).map(Unread::ReadBefore);
+            return task.id.parse().ok().map(Unread::Linked);
         }
         let is_branch =
             |repo: &Repo, branch: &str| *repo == pr.repo && branch == head.branch;
@@ -271,10 +305,10 @@ impl TheirRequests {
                 head.author
             );
         }
-        if text.is_empty() {
-            text.push_str("Each open request of a person there has its task.\n");
-        } else {
+        if !text.is_empty() {
             text.push_str("`co pr theirs <link>` lets one in.\n");
+        } else if unread.is_empty() {
+            text.push_str("Each open request of a person there has its task.\n");
         }
         if !unread.is_empty() {
             let _ = writeln!(text, "GitHub did not tell of some: {unread}");

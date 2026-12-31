@@ -11,13 +11,17 @@ use co_core::{
     Build,
     Config,
     Created,
+    Decision,
+    PrCoworkers,
     PrLinked,
+    PrSettled,
     PrState,
     PullRequestRef,
     PushLetGo,
     PushRef,
     Refusal,
     StaffLimits,
+    Verdict,
 };
 use co_fixtures::{
     github::{
@@ -28,17 +32,25 @@ use co_fixtures::{
     },
     settings::settings,
     tasks::{
+        BASE_TIP,
         HEAD,
         REPO,
         TaskFolder,
         commit_id,
         pull,
         session,
+        step,
+        subject,
+        verdict_of,
     },
 };
 use co_github::{
+    Association,
     Head,
     Login,
+    SearchHit,
+    SearchKind,
+    github::pull_request::Account,
 };
 use co_messages::{
     members::KeptStaff,
@@ -67,6 +79,7 @@ use co_store::{
     task::{
         LoadError,
         NoCarry,
+        Step,
         Task,
         Tasks as _,
     },
@@ -198,6 +211,50 @@ impl Reviews {
         }
     }
 
+    /// A task that linked it is closed, with a verdict on the commit `read`, after the request itself closed.
+    fn closed(&self, read: &str) {
+        let manager = session("local_manager");
+        let task = self.folder.create("An older review", &manager).id;
+        let linked = PrLinked {
+            url: new().into(),
+            author: "bo".to_owned(),
+        };
+        let judged = Verdict {
+            subject: subject(&new().to_string()).into(),
+            sha: Some(commit_id(read)),
+            ..verdict_of("developer", Decision::Approve)
+        };
+        let settled = PrSettled {
+            url: new().into(),
+            state: PrState::Closed,
+        };
+        for body in [
+            linked.into(),
+            PrCoworkers { url: new() }.into(),
+            judged.into(),
+            settled.into(),
+            step(Step::Done, "its review is over"),
+        ] {
+            self.folder.append(&task, &manager, body, None).unwrap();
+        }
+    }
+
+    fn held(&self) {
+        let hold = PrHold {
+            pr: new(),
+            by: "local_manager".into(),
+            at: "2026-12-17T10:00:00+00:00".parse().unwrap(),
+            reason: "It waits for a word.".into(),
+            finder: None,
+        };
+        self.room.add(vec![Record::PrHeld(hold)]).unwrap();
+    }
+
+    fn refuses(&self, head: Head) -> String {
+        let refused = self.theirs.begins(&Reviews::shown(head), &new());
+        refused.unwrap_err().to_string()
+    }
+
     fn takes(&self, head: &Head) -> bool {
         self.theirs.takes(&new(), head).unwrap()
     }
@@ -283,14 +340,7 @@ fn no_other_request_makes_a_task_by_itself() {
         .append(&standing, &session("local_manager"), Body::from(gone), None)
         .unwrap();
     assert!(!reviews.takes(&owners), "we pushed it");
-    let hold = PrHold {
-        pr: new(),
-        by: "local_manager".into(),
-        at: "2026-12-17T10:00:00+00:00".parse().unwrap(),
-        reason: "It waits for a word.".into(),
-        finder: None,
-    };
-    reviews.room.add(vec![Record::PrHeld(hold)]).unwrap();
+    reviews.held();
     assert!(!reviews.takes(&bo()), "it is held");
     assert!(reviews.made().is_empty());
 }
@@ -320,4 +370,124 @@ fn a_lead_lets_in_an_older_request_and_no_strangers() {
         .unwrap();
     assert!(told.contains("free reviewers are called"), "{told}");
     assert_eq!(reviews.made().len(), 1);
+}
+
+/// Breaks: read a request once in its life, and what its author pushed before they opened it again is read by nobody; or read the
+/// same commit twice.
+#[test]
+fn a_request_that_opened_again_is_read_again_at_a_new_commit() {
+    let ready = Head {
+        ready_since: "2026-12-01T10:00:00+00:00".parse().unwrap(),
+        ..head_by("bo", HEAD)
+    };
+    let reviews = Reviews::new();
+    reviews.closed(HEAD);
+    assert!(!reviews.takes(&ready), "its commit was read");
+    let reviews = Reviews::new();
+    reviews.closed(BASE_TIP);
+    assert!(reviews.takes(&ready));
+    assert_eq!(reviews.made().len(), 2);
+}
+
+/// Break: ask first whether a closed task read it, and a lead lets in what a stranger opened, what is over or what somebody holds.
+#[test]
+fn an_earlier_review_opens_no_way_in() {
+    let reviews = Reviews::new();
+    reviews.closed(HEAD);
+    let bo = || head_by("bo", HEAD);
+    let stranger = Head {
+        member: false,
+        ..bo()
+    };
+    let merged = Head {
+        state: PrState::Merged,
+        ..bo()
+    };
+    for head in [stranger, merged] {
+        let refused = reviews.refuses(head);
+        assert!(refused.contains("the owner's yes"), "{refused}");
+    }
+    reviews.held();
+    let refused = reviews.refuses(bo());
+    assert!(refused.contains("somebody holds it"), "{refused}");
+    assert_eq!(reviews.made().len(), 1);
+}
+
+/// Breaks: list them in another order than the last active first; without why; with those that a task reviews or a stranger opened; or
+/// say that each has its task where GitHub did not tell of one.
+#[test]
+fn a_lead_reads_which_requests_no_task_reviews_and_why() {
+    let reviews = Reviews::new();
+    let url = |number: u64| format!("https://github.com/{REPO}/pull/{number}");
+    let hit = |number: u64, active: &str| SearchHit {
+        url: url(number),
+        title: "Keys".into(),
+        author: Account { login: "bo".into() },
+        author_association: Association::Outside,
+        created_at: active.parse().unwrap(),
+        updated_at: active.parse().unwrap(),
+        labels: Vec::new(),
+        assignees: Vec::new(),
+        is_draft: false,
+    };
+    let older = Head {
+        ready_since: "2026-12-01T10:00:00+00:00".parse().unwrap(),
+        ..head_by("bo", HEAD)
+    };
+    let stranger = Head {
+        member: false,
+        ..older.clone()
+    };
+    let told = |numbers: &[u64], is_paused: bool| {
+        let days = [31, 41, 42, 43, 44]
+            .iter()
+            .zip(["10", "14", "13", "12", "11"]);
+        let hits = days
+            .filter(|(number, _)| numbers.contains(number))
+            .map(|(number, day)| hit(*number, &format!("2026-12-{day}T10:00:00+00:00")));
+        let search = (SearchKind::Prs, "--draft=false --sort=updated".to_owned());
+        let mut github = FakeGitHub::new();
+        github.found = [(search, hits.collect())].into();
+        for (number, head) in [(31, &older), (41, &older), (42, &stranger), (43, &older)]
+        {
+            github.head_states.insert(url(number), head.clone());
+        }
+        if is_paused {
+            github.paused.insert(new().repo.owner().to_owned());
+        }
+        reviews.theirs.lists(&github).unwrap()
+    };
+    let linked = PrLinked {
+        url: pull(&url(43)).into(),
+        author: "bo".to_owned(),
+    };
+    let standing = reviews.theirs.standing.now().as_ref().clone().unwrap();
+    let manager = session("local_manager");
+    reviews
+        .folder
+        .append(&standing, &manager, linked.into(), None)
+        .unwrap();
+
+    let list = told(&[31, 41, 42, 43], false);
+    let lines: Vec<&str> = list.lines().collect();
+    let [first, second, how] = lines[..] else {
+        panic!("{list}")
+    };
+    assert!(
+        first.starts_with(&format!("- {}, by bo", url(41))),
+        "{list}"
+    );
+    assert!(
+        second.starts_with(&format!("- {}, by bo", url(31))),
+        "{list}"
+    );
+    assert!(first.contains("before these reviews began"), "{list}");
+    assert!(how.contains("lets one in"), "{list}");
+    let all = "Each open request of a person there has its task.";
+    assert!(told(&[43], false).starts_with(all));
+    let unread = told(&[41, 43], true);
+    assert!(
+        unread.contains("GitHub did not tell of some") && !unread.contains(all),
+        "{unread}"
+    );
 }

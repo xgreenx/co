@@ -17,6 +17,7 @@ use co_fixtures::tasks::{
     TaskFolder,
     URL,
     commit_id,
+    linked,
     pull,
     session,
     takes,
@@ -228,6 +229,11 @@ fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>
     let by_number: Action = "architect/review/C-0001".parse()?;
     assert!(endings.is_over(&by_number)?);
     assert_eq!(endings.shown(&by_number)?, request);
+
+    // Its author opened it again, and another task reviews it.
+    let again = folder.create("Its new commits", &manager).id;
+    folder.append(&again, &manager, linked(URL), None)?;
+    assert!(!Endings::of(store).is_over(&request)?);
     Ok(())
 }
 

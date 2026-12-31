@@ -1250,9 +1250,46 @@ fn a_coworkers_merged_request_is_read_to_its_end() {
             state: PrState::Merged,
         };
         seats.write(WATCHER, settled);
-        assert_eq!(seats.called().contains(&FIRST.to_owned()), goes_on);
+        let calls = seats.turn();
+        let call = calls.iter().find(|(to, _)| to == FIRST);
+        let says = "It merged or closed, and its review goes on";
+        assert_eq!(call.is_some_and(|(_, text)| text.contains(says)), goes_on);
         assert_eq!(seats.take(FIRST, Some(URL)).is_ok(), goes_on);
     }
+}
+
+/// Break: close the seats once GitHub shows the merge, before the task tells that the review goes on, and a second member reads all of
+/// it anew.
+#[test]
+fn a_reader_keeps_the_seat_of_a_coworkers_request_over_its_merge() {
+    let mut seats = Seats::of(READY);
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "grace".to_owned(),
+    };
+    seats.write(WATCHER, outside);
+    seats.write(WATCHER, PrCoworkers { url: pull(URL) });
+    seats.called();
+    seats.take(FIRST, Some(URL)).unwrap();
+    let merged = Told {
+        state: PrState::Merged,
+        ..READY
+    };
+    seats.github(merged);
+    seats.called();
+    assert_eq!(seats.reader().as_deref(), Some(FIRST));
+    let owed = ReviewOwed {
+        url: pull(URL),
+        head: commit_id(HEAD),
+    };
+    seats.write(WATCHER, owed);
+    let settled = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    seats.write(WATCHER, settled);
+    seats.called();
+    assert_eq!(seats.reader().as_deref(), Some(FIRST));
 }
 
 /// Breaks: take the member that linked a request from outside for its author, and nobody hears of its older verdict; it

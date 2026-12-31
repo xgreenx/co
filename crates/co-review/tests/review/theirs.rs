@@ -1,15 +1,22 @@
 //! The task of a request that a person opened: what stands in it, that there is one, and how it goes to its end.
 
 use co_core::{
+    Decision,
+    Mend,
     Pinned,
     PrState,
+    Tags,
+    Verdict,
 };
 use co_fixtures::{
     github::OWNER_LOGIN,
     tasks::{
         HEAD,
         commit_id,
+        found,
         pull,
+        subject,
+        verdict_of,
     },
 };
 use co_review::{
@@ -47,7 +54,8 @@ impl Desk {
 }
 
 /// Breaks: make a second task at the second event; leave the request without its author's name, so that a member would review it as
-/// their own; give the task no lead; let the new lines of the title into it; or keep a task open whose review is over.
+/// their own; give the task no lead; let the new lines of the title into it; keep a task open whose review is over; or
+/// keep it open for what its author has to mend.
 #[test]
 fn a_persons_request_gets_one_task_that_ends_with_its_review() -> Outcome {
     for author in ["bo", OWNER_LOGIN] {
@@ -73,6 +81,15 @@ fn a_persons_request_gets_one_task_that_ends_with_its_review() -> Outcome {
         assert_eq!(task.step(), Step::Execution);
         assert!(task.pin.is_some());
 
+        let found = Verdict {
+            subject: subject(NEW).into(),
+            findings: vec![Tags {
+                mend: Some(Mend::Now),
+                ..found()
+            }],
+            ..verdict_of("developer", Decision::Changes)
+        };
+        desk.write_to(&task.id, "peer", found)?;
         let merged = Seen::reported(&task, [(&pull(NEW), PrState::Merged)]);
         let merged = merged.at(&pull(NEW), &commit_id(HEAD));
         let build = co_core::Build::compiled();
@@ -82,6 +99,9 @@ fn a_persons_request_gets_one_task_that_ends_with_its_review() -> Outcome {
         watcher.ends_review(&task, &pull(NEW))?;
         let task = desk.store().load(&task.id)?;
         assert_ne!(task.step(), Step::Execution, "its review is over");
+        assert!(task.left_for_now().is_empty(), "its author mends it");
+        let closed = desk.co("manager").advance(&task.id, &Seen::default())?;
+        assert_eq!(closed.step(), Step::Done);
     }
     Ok(())
 }

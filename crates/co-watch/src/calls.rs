@@ -6,7 +6,7 @@
 //! without a take, while free. An architect's seat waits first until the question about the design of the request is
 //! answered, and its ask says the answer. An ask without a verdict goes back to the role after [`Waits::seat`]. It ends with the
 //! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held for a finding; any other
-//! hold stops the merge alone. Where a request is to
+//! hold stops the merge alone. A coworker's request that merged or closed keeps its seats and its asks until its review is over. Where a request is to
 //! merge by a decision of the owner that does not name it, an architect and a security auditor are called too, to say
 //! whether the words cover it.
 
@@ -1124,6 +1124,9 @@ impl Round<'_> {
                 " It mends {merged}: ask for changes where it does more than that."
             );
         }
+        if self.open.goes_on {
+            whose += " It merged or closed, and its review goes on: what you find is for a next change of its author.";
+        }
         whose
     }
 
@@ -1528,6 +1531,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 unknown.insert(one.change.to_string());
                 continue;
             };
+            if live.stage == Stage::Over && one.is_coworkers {
+                // Its task has yet to hear of the end, and then tells that the review goes on: its readers keep their seats.
+                unknown.insert(one.change.to_string());
+                continue;
+            }
             let calling = live.calling(one);
             if calling == Calling::Nothing {
                 continue;
