@@ -76,7 +76,7 @@ fn the_child_without_an_app() {
     // Agents post under the owner's login there, and their line alone tells them apart.
     let line = |body: &str| {
         format!(
-            r#"{{"user": {{"login": "{OWNER_LOGIN}", "type": "User"}}, "author_association": "OWNER", "created_at": "2026-12-18T04:47:44Z", "html_url": "https://github.com/acme/tools/pull/114#issuecomment-1", "body": "{body}"}}"#
+            r#"{{"user": {{"login": "{OWNER_LOGIN}", "type": "User"}}, "author_association": "OWNER", "created_at": "2026-12-18T04:47:44Z", "updated_at": "2026-12-18T04:47:44Z", "html_url": "https://github.com/acme/tools/pull/114#issuecomment-1", "body": "{body}"}}"#
         )
     };
     let signed = line("Answered by the developer agent: see the diff.");

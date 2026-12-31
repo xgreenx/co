@@ -78,6 +78,10 @@ pub struct Reaches {
     /// What names the type of a changed function that another repository's trait runs, as a `drop`: it may run that one, and is
     /// not changed itself.
     pub by_type: Vec<Namer>,
+    /// What comes before the first item of each changed file, such as its imports.
+    pub heads: Vec<Named>,
+    /// The items that each changed file holds beside the changed ones, by file and line, tests left out.
+    pub outline: Vec<Named>,
     /// What is missing from the index for this change, a sentence each.
     pub gaps: Vec<String>,
 }
@@ -127,15 +131,16 @@ impl Reaches {
         callers
     }
 
-    /// The changed names that have callers, each of which changed too and is `among` those asked for, or, where `with_near`,
-    /// stands one step up. None is told whose callers are not known.
+    /// The changed names that have callers, each of which changed too and is `among` those asked for, or is one step up and
+    /// `stands`. None is told whose callers are not known.
     pub fn with_all_callers(
         &self,
         among: impl Fn(&Changed) -> bool,
-        with_near: bool,
+        stands: impl Fn(&Namer) -> bool,
     ) -> Vec<&Changed> {
-        let near = self.steps.first().filter(|_| with_near).into_iter();
+        let near = self.steps.first().into_iter();
         let near = near.flat_map(|step| &step.callers);
+        let near = near.filter(|one| stands(one));
         let mut stands = self.changed_among(among);
         stands.extend(near.map(|one| one.step.code()));
         let changed = self.changed.iter();

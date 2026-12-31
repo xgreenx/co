@@ -109,6 +109,8 @@ impl Known {
 struct Content {
     /// All that it knows.
     actions: Vec<Action>,
+    /// The chat that it was last in, by its member's session.
+    session: String,
     /// Whether the daemon began it, as its newest line says.
     begun: bool,
     /// When it began empty; none for one from before the log told it.
@@ -146,6 +148,7 @@ impl Holdings {
             let stood = self.contents.get(keeper).and_then(|one| one.began);
             let content = Content {
                 actions: holds.actions.clone(),
+                session: holds.session.clone(),
                 begun: holds.begun,
                 began,
                 stood,
@@ -321,6 +324,13 @@ impl Roster {
     pub fn content(&self, keeper: &Action) -> (&[Action], bool) {
         let known = self.holdings.contents.get(keeper);
         known.map_or((&[], false), |one| (&one.actions, one.begun))
+    }
+
+    /// The session of the member whose chat was the last to go on in the content that `keeper` keeps; none where the log tells of
+    /// none.
+    pub fn last_in(&self, keeper: &Action) -> Option<&str> {
+        let content = self.holdings.contents.get(keeper)?;
+        Some(&content.session)
     }
 
     /// When the content that `keeper` keeps began empty; none where the log does not tell it.

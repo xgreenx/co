@@ -11,7 +11,10 @@ use serde::{
     Serialize,
 };
 
-use super::Stays;
+use super::{
+    RepositoryRow,
+    Stays,
+};
 
 /// Said each minute while another run has the folder.
 pub(crate) const WAITS_ONE: &str = "waits 1";
@@ -53,8 +56,12 @@ impl Order {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Asks {
-    /// Runs these words on the files.
-    Run(Vec<String>),
+    /// Runs `words` on the files, once what `row` names stands.
+    Run {
+        words: Vec<String>,
+        /// None where the machine's script sets what the repository needs.
+        row: Option<RepositoryRow>,
+    },
     /// Reads the files for the lints and keeps the answer. A commit that was read already takes no files.
     Read(Reading),
     /// Gives the bytes of the answer and nothing else. It takes no files.

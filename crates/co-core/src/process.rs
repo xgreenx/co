@@ -463,6 +463,12 @@ impl Env {
         self
     }
 
+    /// The same, whose programs make their temporary files in `folder`.
+    pub fn with_folder_of_temporary_files(mut self, folder: &Path) -> Env {
+        self.0.insert("TMPDIR".into(), folder.into());
+        self
+    }
+
     /// The environment for a gh that acts as its own stored login: without the tokens gh takes over it.
     pub fn without_tokens(mut self) -> Env {
         self.0

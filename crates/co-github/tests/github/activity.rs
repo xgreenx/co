@@ -4,6 +4,7 @@
 use co_fixtures::github::{
     APP_LOGIN,
     BOT_LOGIN,
+    FakeGitHub,
     OWNER_LOGIN,
 };
 use std::{
@@ -11,7 +12,10 @@ use std::{
     time::Duration,
 };
 
-use co_core::At;
+use co_core::{
+    At,
+    PullRequestRef,
+};
 use co_fixtures::github::{
     Answer,
     ScriptedGh,
@@ -19,9 +23,12 @@ use co_fixtures::github::{
 use co_github::{
     Activity,
     Answers,
+    Association,
     GitHub,
+    GitHubReview,
     Login,
     Note,
+    ReviewState,
 };
 
 const URL: &str = "https://github.com/acme/tools/pull/114";
@@ -488,8 +495,7 @@ fn a_note_says_what_it_says_since_its_last_edit() {
 }
 
 /// GitHub's two answers on one edited comment, the names in them exchanged: the list of a conversation has the time of an
-/// edit under a name of its own, and the page is the same in both. Break: read no edit from the activity, or find its
-/// note by another name than the page.
+/// edit under a name of its own. Break: leave it to the activity, which holds the newest hundred alone.
 #[test]
 fn a_recorded_comment_has_its_edit_in_the_conversation() {
     let list = include_str!("fixtures/edited-comment.json");
@@ -498,13 +504,58 @@ fn a_recorded_comment_has_its_edit_in_the_conversation() {
     let script = ScriptedGh::new(&[Answer::ok(list)]);
     let conversation = script.gh().conversation(&URL.parse().expect("a link"));
     let conversation = conversation.expect("the comments");
-    assert_eq!(conversation[0].edited, None, "the list names no edit");
 
-    let read = read.in_conversation(conversation);
-
-    let edited: Vec<Option<At>> = read.notes.iter().map(|note| note.edited).collect();
     let at = "2026-12-26T14:20:28+00:00".parse().expect("a time");
-    assert_eq!(edited, [Some(at)]);
+    assert_eq!(conversation[0].edited, Some(at));
+    assert_eq!(read.notes[0].edited, Some(at));
+}
+
+/// GitHub's list of reviews names no edit, and its activity spells the repository with its capitals. Break: join the two by
+/// their links.
+#[test]
+fn an_edited_review_has_its_edit_where_the_repository_has_capitals() {
+    let pr: PullRequestRef = "https://github.com/acme/Tools-RS/pull/114"
+        .parse()
+        .expect("a link");
+    let written: At = WRITTEN.parse().expect("a time");
+    let edited: At = EDITED.parse().expect("a time");
+    let review = GitHubReview {
+        commit: None,
+        body: "Why this order?".to_owned(),
+        state: ReviewState::Commented,
+        author: "bo".to_owned(),
+        association: Association::Member,
+        bot: false,
+        id: 7,
+        at: Some(written),
+    };
+    let note = Note {
+        author: Login::from("bo"),
+        at: written,
+        edited: Some(edited),
+        url: "https://github.com/acme/Tools-RS/pull/114#pullrequestreview-7".to_owned(),
+        bot: false,
+        says: true,
+        agent: false,
+        member: true,
+        commit: false,
+        text: review.body.clone(),
+    };
+    let activity = Activity {
+        pushed: None,
+        notes: vec![note],
+        opener: Login::from("bo"),
+    };
+    let github = FakeGitHub {
+        posted: [(pr.to_string(), vec![review])].into(),
+        activities: [(pr.to_string(), activity)].into(),
+        ..FakeGitHub::default()
+    };
+
+    let spoken = github.spoken(&pr).expect("the words");
+
+    let edits: Vec<Option<At>> = spoken.iter().map(|one| one.note.edited).collect();
+    assert_eq!(edits, [Some(edited)]);
 }
 
 /// Break: count a review with no time, or a bare approval with inline comments as saying nothing.

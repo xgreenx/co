@@ -23,6 +23,7 @@ pub mod long;
 pub mod longrun;
 pub mod mac;
 pub mod notes;
+pub mod plain;
 pub mod post;
 pub mod refused;
 pub mod searched;
@@ -118,6 +119,7 @@ use crate::{
                 InFlight,
                 KeepsChat,
             },
+            plain::BesideHook,
             post::{
                 Conversation,
                 GAP,
@@ -180,6 +182,10 @@ pub enum Hook {
     /// Claude Code's PreToolUse hook: reads its input on standard input. While `build/memory.toml` has `only_way = true`,
     /// it refuses a file tool's write into Claude Code's own memory folders. Else nothing.
     Write(WriteHook),
+    /// What `hook post` starts to find what belongs to the code that a plain command showed: reads the same input and prints
+    /// one JSON line, or nothing.
+    #[command(hide = true)]
+    Beside(BesideHook),
     /// Reads a Claude Code transcript and prints, one JSON line each, where each rule of `build/triggers.toml` first
     /// fires in the lines asked: the line that fired it, the line its facts reach the conversation at, and the facts.
     Triggers(TriggersHook),
@@ -208,6 +214,7 @@ impl Command for HookArgs {
             HookArgs::Hook(Hook::Failed(failed)) => failed.run(ctx),
             HookArgs::Hook(Hook::Compact(compact)) => compact.run(ctx),
             HookArgs::Hook(Hook::Write(write)) => write.run(ctx),
+            HookArgs::Hook(Hook::Beside(beside)) => beside.run(ctx),
             HookArgs::Hook(Hook::Triggers(triggers)) => triggers.run(ctx),
             HookArgs::Hook(Hook::Settings(settings)) => settings.run(ctx),
             HookArgs::Hook(Hook::Clones(clones)) => clones.run(ctx),

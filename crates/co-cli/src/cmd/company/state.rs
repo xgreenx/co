@@ -135,6 +135,25 @@ impl StateArgs {
         format!("co pr state {url}")
     }
 
+    /// Whether `url` merges and how its checks stand at `head`, by what the daemon keeps of it; none where it does not tell
+    /// that.
+    pub(crate) fn facts(
+        place: &Company<'_>,
+        url: &PullRequestRef,
+        head: &Sha,
+    ) -> Option<String> {
+        let kept = place
+            .daemon()
+            .and_then(|daemon| Ok(ask::<StateRoute>(daemon, url, ANSWER)?));
+        let kept = kept.unwrap_or_else(|why| {
+            tracing::warn!(%url, %why, "how the checks of a request stand is not told to its reviewer");
+            None
+        })?;
+        let is_there = kept.head.is_some_and(|told| told.sha == *head);
+        let facts = kept.facts.filter(|_| is_there)?;
+        Some(format!("{facts}as GitHub told it at {}\n", kept.at))
+    }
+
     /// `co pr state` of `url` by what the daemon keeps of it, for a chat that it is laid into; none where GitHub had to be asked.
     pub(crate) fn opened(
         place: &Company<'_>,

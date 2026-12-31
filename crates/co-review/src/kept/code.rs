@@ -78,6 +78,27 @@ impl List {
         text
     }
 
+    /// `lists` with as many of their lines as `room` bytes take, the same share for each; what one leaves goes to the next.
+    pub fn within(lists: Vec<List>, mut room: usize) -> Vec<List> {
+        let mut to_come = lists.len();
+        let cut = lists.into_iter().map(|mut list| {
+            let share = room / to_come.max(1);
+            to_come = to_come.saturating_sub(1);
+            let mut left =
+                share.saturating_sub(list.head.len() + List::more(list.count).len());
+            let fits = list.lines.iter().take_while(|line| {
+                let rest = left.checked_sub(line.len());
+                left = rest.unwrap_or_default();
+                rest.is_some()
+            });
+            let fits = fits.count();
+            list.lines.truncate(fits);
+            room = room.saturating_sub(list.text().len());
+            list
+        });
+        cut.collect()
+    }
+
     /// The line that says how many `count` have none.
     pub(crate) fn more(count: usize) -> String {
         format!("- {count} more\n")
@@ -122,6 +143,44 @@ impl List {
     }
 }
 
+/// What the answer of a plain command, such as `sed` or `grep`, showed of files.
+#[derive(Clone, Debug, Default)]
+pub struct PlainRead {
+    lines: Lines,
+    /// The files as they stood then.
+    texts: BTreeMap<String, String>,
+}
+
+impl PlainRead {
+    /// Adds the `lines` of `file`, which holds `text`.
+    pub fn add(
+        &mut self,
+        (file, text): (&str, &str),
+        lines: impl IntoIterator<Item = usize>,
+    ) {
+        for line in lines {
+            self.lines.add(file, line);
+        }
+        self.texts.insert(file.to_owned(), text.to_owned());
+    }
+
+    /// The lines that it showed, by the file.
+    pub fn lines(&self) -> impl Iterator<Item = (&str, &BTreeSet<usize>)> {
+        let files = self.lines.0.iter();
+        files.map(|(file, lines)| (&**file, &lines.0))
+    }
+
+    /// Whether it showed `line` of `file`.
+    pub(crate) fn has(&self, file: &str, line: usize) -> bool {
+        self.lines.has(file, line)
+    }
+
+    /// Whether it showed nothing of any file.
+    pub fn is_empty(&self) -> bool {
+        self.lines.0.is_empty()
+    }
+}
+
 /// A list that a reader had.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct KnownList {
@@ -154,6 +213,21 @@ impl CodeLook {
                 .collect(),
             known,
             lists,
+        }
+    }
+
+    /// That of the answer of a plain command, which showed what `read` holds of `repo`: `call` names it, since two answers may
+    /// read the same.
+    pub fn of_read(repo: &Repo, call: &str, read: &PlainRead) -> CodeLook {
+        CodeLook {
+            mark: mark(&format!("{call}\n{:?}", read.lines)),
+            repo: repo.clone(),
+            texts: read.texts.clone(),
+            known: Known {
+                lines: read.lines.clone(),
+                ..Known::default()
+            },
+            lists: Vec::new(),
         }
     }
 
@@ -280,6 +354,25 @@ impl CodeAbove {
             }
         }
         None
+    }
+
+    /// Whether its reader has all of `lines` of the file at `path`, as it stands with `text` now.
+    pub(crate) fn holds(&self, (path, text): (&str, &str), lines: &Range<usize>) -> bool {
+        let news = self.tells((path, text), lines, &mut Lines::default());
+        matches!(news, News::Since(None))
+    }
+
+    /// Whether `list`, which is of no item, tells its reader anything.
+    pub fn lacks(&self, list: &List) -> bool {
+        self.lacks_of(list, None)
+    }
+
+    /// Whether `list` of the item `of` tells its reader anything.
+    pub(crate) fn lacks_of(&self, list: &List, of: Option<ItemAt<'_>>) -> bool {
+        let before = self.list(&list.title, of);
+        before.is_none_or(|before| {
+            (before.count, &before.lines) != (list.count, &list.lines)
+        })
     }
 
     /// Where `line` of the text with the mark `then` stands now in the file of the item `of`; none where it went, or where the

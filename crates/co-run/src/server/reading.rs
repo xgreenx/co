@@ -142,8 +142,9 @@ impl Server {
 
     /// The programs of the newest forge, which some projects' build scripts start.
     fn forge(&self) -> Result<Option<PathBuf>, ServerError> {
-        let versions = fs::read_dir(&self.foundry).if_there();
-        let versions = versions.map_err(ServerError::at(&self.foundry))?;
+        let foundry = self.tools.join("foundry");
+        let versions = fs::read_dir(&foundry).if_there();
+        let versions = versions.map_err(ServerError::at(&foundry))?;
         let forges = versions.into_iter().flatten().filter_map(|version| {
             let version = version.ok()?;
             let name = version.file_name().into_string().ok()?;

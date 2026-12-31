@@ -445,6 +445,7 @@ fn a_command_that_the_daemon_answers_asks_it_once_and_reads_nothing() {
         text: "it is open\n".to_owned(),
         at: AT.parse().expect("a moment"),
         head: None,
+        facts: None,
     };
     let judged = MergeLook {
         text: "nothing keeps it\n".to_owned(),

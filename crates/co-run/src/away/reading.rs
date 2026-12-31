@@ -214,6 +214,7 @@ impl Reads<'_> {
             command: Vec::new(),
             hosted: None,
             runners: self.away.runners.clone(),
+            row: None,
         };
         let joined = self.away.joined();
         let files = Files {

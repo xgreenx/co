@@ -333,6 +333,8 @@ impl Index {
                 steps: Vec::new(),
                 users: Vec::new(),
                 by_type: Vec::new(),
+                heads: Vec::new(),
+                outline: Vec::new(),
                 gaps: Vec::new(),
             },
             tests: NearTests::default(),

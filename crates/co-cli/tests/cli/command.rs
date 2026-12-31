@@ -1354,6 +1354,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "webhook",
                 "hook stop",
                 "hook post",
+                "hook beside --room 9000",
                 "hook failed",
                 "hook prompt",
                 "hook write",
