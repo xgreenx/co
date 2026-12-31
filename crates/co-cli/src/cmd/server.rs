@@ -80,8 +80,8 @@ pub struct ServeArgs {
 /// What `co server` works with.
 struct Desk {
     table: ServerTable,
-    /// The text of the table's script.
-    starts: String,
+    /// The text of the table's script, where it names one.
+    starts: Option<String>,
     folder: ServerFolder,
 }
 
@@ -91,9 +91,15 @@ impl Desk {
         let table = ServerTable::of(build)?.ok_or_else(|| {
             Refusal::new("no `server.toml` in the build folder says what a machine needs")
         })?;
-        let script = build.path().join(&table.starts);
-        let starts = fs::read_to_string(&script)
-            .map_err(|error| Refusal::new(format!("{}: {error}", script.display())))?;
+        let script = table
+            .starts
+            .as_ref()
+            .map(|script| build.path().join(script));
+        let starts = script.map(|script| {
+            fs::read_to_string(&script)
+                .map_err(|error| Refusal::new(format!("{}: {error}", script.display())))
+        });
+        let starts = starts.transpose()?;
         let lanes = Lanes::of(build)?;
         let machine = lanes.machine().ok_or_else(|| {
             Refusal::new("`machine` under `[leaves]` in lanes.toml names no folder for the machine's keys")
@@ -106,7 +112,7 @@ impl Desk {
     }
 
     fn needs(&self, login: Option<&Login>, run_key: &str) -> Result<Needs, Refusal> {
-        Needs::of(&self.table, login, &self.starts, run_key)
+        Needs::of(&self.table, login, self.starts.as_deref(), run_key)
             .map_err(|error| Refusal::new(format!("server.toml: {error}")))
     }
 }

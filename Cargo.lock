@@ -931,7 +931,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "co-core",
- "regex",
+ "co-run",
  "serde",
  "sha2",
  "shlex",

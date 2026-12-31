@@ -53,6 +53,7 @@ use co_review::{
     },
     reading::{
         Head,
+        Patches,
         Printed,
         Reading,
         Room,
@@ -204,8 +205,8 @@ struct Told {
     start: Sha,
     /// What it is for, or why that did not read; none for its author, and for who has no role in its task.
     handed: Option<String>,
-    /// The bytes of its review with each changed function whole, where that is too long and it stands by its changed lines.
-    over: Option<usize>,
+    /// Its patches with each changed function whole, for a review.
+    whole: Option<String>,
 }
 
 /// A pull request as it was read.
@@ -256,17 +257,23 @@ impl Asked {
         let about = told.about();
         let room = Room {
             taken: room.taken + why.len() + about.len(),
-            over: told.over,
             ..room
         };
         let about = format!("{why}{said}{about}");
-        let beside = at.beside(&told.shown.diff, answer.as_ref(), room, held.as_ref())?;
+        let plain = &told.shown.diff;
+        let whole = told.whole.as_ref().unwrap_or(plain);
+        let beside = at.beside(
+            Patches { plain, whole },
+            answer.as_ref(),
+            room,
+            held.as_ref(),
+        )?;
         let scope = match told.shown.since {
             Some(_) => Scope::Since,
             None => Scope::Whole,
         };
         Ok(ToRead {
-            reading: Reading::of(&about, &told.shown.diff, &beside, printed),
+            reading: Reading::of(&about, whole, &beside, printed),
             scope,
             look: Look {
                 head: head.clone(),
@@ -350,13 +357,12 @@ impl DiffArgs {
             length,
             callers: reader.steps(length.callers_whole()),
             taken: taken + said.len(),
-            over: None,
         };
         let asked = self.asked(
             (&place.showing()?, pull),
             (&github, &source),
             (&cwd, &state, linted, &runs),
-            Some(room),
+            true,
         )?;
         asked.reading(said, followed, (printed, room), look)
     }
@@ -375,6 +381,22 @@ impl DiffArgs {
         found.ok_or_else(|| Refusal::new(format!("{subject} is no change of any task.")))
     }
 
+    /// What is asked of `change`, which is `whole` in `clone`.
+    fn ask<'a>(
+        &'a self,
+        change: &'a Change,
+        clone: &'a Checkout,
+        whole: &'a Whole,
+    ) -> DiffAsk<'a> {
+        DiffAsk {
+            change,
+            clone,
+            whole,
+            since: self.since,
+            on_behalf: self.on_behalf.as_deref(),
+        }
+    }
+
     /// `change` as it reads in `clone`.
     fn read(
         &self,
@@ -384,20 +406,13 @@ impl DiffArgs {
         runs: &Runs,
     ) -> Result<Told, Refusal> {
         let whole = Whole::of(change, clone)?;
-        let asked = DiffAsk {
-            change,
-            clone,
-            whole: &whole,
-            since: self.since,
-            on_behalf: self.on_behalf.as_deref(),
-        };
+        let asked = self.ask(change, clone, &whole);
         let shown = co.diff(&asked)?;
         // The change is read all the same where what it is for does not read.
         let handed = co.handed(&asked).unwrap_or_else(|why| {
             Some(format!("what this change is for did not read: {why}\n"))
         });
-        let checked = Files::at(clone.path(), Some(change.repo.clone()), &change.head)
-            .and_then(|files| files.committed_at(SystemClock.now()))
+        let checked = Files::made(clone.path(), &change.head, SystemClock.now())
             .map_err(Refusal::of)
             .and_then(|since| Ok(runs.checks_told(&change.repo, &change.head, since)?));
         let handed = match (handed, checked) {
@@ -407,11 +422,16 @@ impl DiffArgs {
             )),
             (handed, _) => handed,
         };
+        // Whoever reads only what is new had them with the whole.
+        let handed = handed.map(|handed| match self.since {
+            true => handed,
+            false => handed + &whole.history(clone),
+        });
         Ok(Told {
             shown,
             start: whole.start().map_err(Refusal::of)?,
             handed,
-            over: None,
+            whole: None,
         })
     }
 
@@ -426,8 +446,8 @@ impl DiffArgs {
         }
     }
 
-    /// The change of `pull` with what stands beside it, as [`DiffArgs::diff`] takes the rest. Each changed function stands whole
-    /// where the `room` of a review is given and takes that.
+    /// The change of `pull` with what stands beside it, as [`DiffArgs::diff`] takes the rest. `for_review` its patches with
+    /// each changed function whole come too.
     fn asked(
         &self,
         (co, pull): (&Company<'_, ReadStore>, PullRequest),
@@ -438,7 +458,7 @@ impl DiffArgs {
             impl FnOnce(&PullRequest) -> Result<Option<String>, Refusal>,
             &Runs,
         ),
-        room: Option<Room>,
+        for_review: bool,
     ) -> Result<Asked, Refusal> {
         let pr = pull.reference.clone();
         let commits: Vec<&Sha> =
@@ -464,28 +484,14 @@ impl DiffArgs {
             Err(why) => format!("the lints did not read this request: {why}\n"),
         };
         let change = Change::try_from(&pull)?;
-        let read = |clone: &Checkout| {
-            let mut told = self.read(co, &change, clone, runs)?;
-            told.shown.diff.push_str(&lints);
-            Ok::<_, Refusal>(told)
-        };
-        let told = match room {
-            Some(room) => {
-                let whole = read(&clone.checkout().clone().by_function())?;
-                let room = Room {
-                    taken: room.taken + whole.about().len(),
-                    ..room
-                };
-                match room.passed_by(&whole.shown.diff) {
-                    Some(bytes) => Told {
-                        over: Some(bytes),
-                        ..read(clone.checkout())?
-                    },
-                    None => whole,
-                }
-            }
-            None => read(clone.checkout())?,
-        };
+        let mut told = self.read(co, &change, clone.checkout(), runs)?;
+        told.shown.diff.push_str(&lints);
+        if for_review {
+            let by_function = clone.checkout().clone().by_function();
+            let whole = Whole::of(&change, &by_function)?;
+            let shown = co.diff(&self.ask(&change, &by_function, &whole))?;
+            told.whole = Some(shown.diff + &lints);
+        }
         Ok(Asked { pull, clone, told })
     }
 
@@ -511,7 +517,7 @@ impl DiffArgs {
             (co, pull),
             (github, source),
             (cwd, state, linted, runs),
-            None,
+            false,
         )?;
         let change = told.said();
         let followed = followed.map(|one| one.over(clone.checkout(), &pull));

@@ -733,6 +733,8 @@ pub struct CalledSends {
     pub board: CallBoard,
     /// Has the duty look again: an ask for a verdict may open a seat.
     pub news: CallNews,
+    /// Rings where a question waits at a research that nobody works on: a free chat goes on with it.
+    pub offers: Bell,
 }
 
 impl Answer<SendRoute> for CalledSends {
@@ -745,6 +747,9 @@ impl Answer<SendRoute> for CalledSends {
         let sent = Answer::<SendRoute>::answer(&self.sending, asking, ask)?;
         if judges {
             self.news.all();
+        }
+        if !sent.comes.is_empty() {
+            self.offers.ring();
         }
         Ok(SentTo { draft, ..sent })
     }

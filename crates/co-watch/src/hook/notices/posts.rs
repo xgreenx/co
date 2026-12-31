@@ -11,7 +11,10 @@ use crate::{
         notices::{
             HOUR,
             Teller,
-            told::Told,
+            told::{
+                Stand,
+                Told,
+            },
         },
         pushed::Pushed,
     },
@@ -20,16 +23,23 @@ use co_core::{
     At,
     PrState,
     PullRequestRef,
+    Sha,
 };
 use co_github::{
+    Ci,
     GitHub,
     GitHubError,
     Note,
+    Outcome,
 };
-use co_messages::messages::record::{
-    Ending,
-    Wake,
+use co_messages::{
+    messages::record::{
+        Ending,
+        Wake,
+    },
+    msg::acted::Named,
 };
+use co_store::action::Action;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -166,6 +176,79 @@ impl<G: GitHub> Teller<G> {
             true => Vec::new(),
             false => vec![Told::Commented(waiting)],
         })
+    }
+
+    /// The reviews of `pr`, which `linked` names a task of, that somebody has in a chat now.
+    fn being_read(
+        &self,
+        pr: &PullRequestRef,
+        linked: &Linked,
+    ) -> Result<Vec<Linked>, Untold> {
+        let roles = self.reads.build.seats().map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the roles that review were not read");
+            Untold
+        })?;
+        let on = Named::in_text(&pr.to_string());
+        let mut read = Vec::new();
+        for role in roles {
+            let review = Action::review(role.as_str(), pr.clone().into());
+            if self.log.lies_at(&review, &on)? {
+                read.push(Linked {
+                    task: linked.task.clone(),
+                    to: review.to_string(),
+                });
+            }
+        }
+        Ok(read)
+    }
+
+    /// Tells whoever reads a review of `pr` now which commit is its newest.
+    pub(crate) fn tell_head(
+        &mut self,
+        pr: &PullRequestRef,
+        linked: &Linked,
+    ) -> Result<(), Untold> {
+        let read = self.being_read(pr, linked)?;
+        if read.is_empty() {
+            return Ok(());
+        }
+        let now = self.settlement(pr).map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the head of a PR under review was not read");
+            Untold
+        })?;
+        let Some(now) = now.filter(|now| now.state == PrState::Open) else {
+            return Ok(());
+        };
+        self.tell_stand(&read, pr, now.head, Stand::Pushed)
+    }
+
+    /// Tells whoever reads a review of `pr` now how the checks of its newest commit ended, as `ci` says.
+    pub(crate) fn tell_checks(
+        &mut self,
+        pr: &PullRequestRef,
+        linked: &Linked,
+        ci: &Ci,
+    ) -> Result<(), Untold> {
+        let read = self.being_read(pr, linked)?;
+        let how = match ci.outcome() {
+            Some(Outcome::Passed) => Stand::Passed,
+            Some(Outcome::Failed) => Stand::Failed(ci.failing.clone()),
+            None => return Ok(()),
+        };
+        self.tell_stand(&read, pr, ci.head.clone(), how)
+    }
+
+    /// Tells each of the reviews `read` of `pr` that `head` stands so.
+    fn tell_stand(
+        &mut self,
+        read: &[Linked],
+        pr: &PullRequestRef,
+        head: Sha,
+        how: Stand,
+    ) -> Result<(), Untold> {
+        let told = Told::Stands { head, how };
+        let url = pr.to_string();
+        read.iter().try_for_each(|to| self.say(to, &url, &told))
     }
 
     /// Lays `told`, which people wrote on `pr`, at the review of each role whose verdict is of its newest commit, while somebody

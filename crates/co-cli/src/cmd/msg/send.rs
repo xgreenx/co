@@ -811,9 +811,22 @@ impl fmt::Display for Sent<'_> {
         };
         write!(f, "sent {} to {}", self.sent.id, self.address)?;
         match (&self.sent.action, self.sent.to.is_empty()) {
-            (Some(_), true) => {
-                f.write_str(": nobody works on it now, so it waits there")?
-            }
+            (Some(_), true) => match self.sent.comes.as_slice() {
+                [] => f.write_str(": nobody works on it now, so it waits there")?,
+                [one] => write!(
+                    f,
+                    ": nobody works on it now, and {one} goes on with it once free"
+                )?,
+                several => {
+                    let names: Vec<&str> =
+                        several.iter().map(|name| name.as_str()).collect();
+                    write!(
+                        f,
+                        ": nobody works on it now, and the first free one of {} goes on with it",
+                        names.join(", ")
+                    )?
+                }
+            },
             (Some(_), false) => write!(f, ": {} works on it", names(false))?,
             (None, true) => {}
             (None, false) => write!(f, ": {}", names(false))?,

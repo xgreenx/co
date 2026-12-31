@@ -150,8 +150,8 @@ fn who_asks_does_not_answer_itself() -> Outcome {
     Ok(())
 }
 
-/// Breaks: offer a question again while a chat has it; keep it with one that went on to a row, and nobody answers; or begin a
-/// new conversation for the next one who answers.
+/// Breaks: offer a question again while a chat has it; keep it with one that went on to a row, and nobody answers; begin a
+/// new conversation for the next one who answers; or have another one come before who worked on it last, though that one is free.
 #[test]
 fn another_chat_goes_on_in_the_conversation_of_the_question() -> Outcome {
     let mut case = Case::open()?;
@@ -178,6 +178,12 @@ fn another_chat_goes_on_in_the_conversation_of_the_question() -> Outcome {
     let file = READER.transcript(&Home::at(case.home.path()));
     assert_eq!(found(&file)?.1, asked, "the conversation of the first one");
     assert!(case.offers(&both, &[], None)?.is_empty());
+
+    let elsewhere = holds_line(READER.session, READER.conversation, &[READS])?;
+    case.logs(&[elsewhere])?;
+    assert_eq!(case.offers(&both, &[], None)?, [READER.session]);
+    assert_eq!(case.offers(&both, &[&READER], None)?, [WORKER.session]);
+    assert_eq!(case.offers(&[&WORKER], &[], None)?, [WORKER.session]);
     Ok(())
 }
 

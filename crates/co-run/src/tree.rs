@@ -243,11 +243,20 @@ impl Files {
 
     /// When its commit was made; before every moment where it has none, or where that lies after `now`.
     pub fn committed_at(&self, now: Timestamp) -> Result<At, TreeError> {
-        let Some(commit) = &self.commit else {
-            return Ok(Timestamp::MIN.into());
-        };
+        match &self.commit {
+            Some(commit) => Files::made(&self.clone, commit, now),
+            None => Ok(Timestamp::MIN.into()),
+        }
+    }
+
+    /// When `commit` of `repository`, a clone or a bare one, was made; before every moment where that lies after `now`.
+    pub fn made(
+        repository: &Path,
+        commit: &Sha,
+        now: Timestamp,
+    ) -> Result<At, TreeError> {
         let shown = ["show", "-s", "--format=%ct", commit.as_str()];
-        let shown = Files::git(&self.clone, None, &shown)?;
+        let shown = Files::git(repository, None, &shown)?;
         let second = shown.trim().parse().ok();
         let made = second.and_then(|second| Timestamp::from_second(second).ok());
         let made = made.filter(|made| *made <= now);

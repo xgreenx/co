@@ -794,6 +794,7 @@ impl Seats {
             },
             board: self.duty.board.clone(),
             news: self.duty.news.clone(),
+            offers: Bell::hung().0,
         };
         let ask = Outgoing {
             address: to.to_owned(),

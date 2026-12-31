@@ -67,9 +67,11 @@ mod fence;
 mod order;
 mod place;
 mod reading;
+mod standing;
 
 use fence::Fence;
 use place::Place;
+use standing::Standing;
 
 /// The exit code of an order that never runs here.
 const NEVER: u8 = 2;
@@ -127,12 +129,12 @@ pub struct Server {
     pub home: PathBuf,
     /// The program that makes the fence.
     pub fence: PathBuf,
-    /// The program that sets what a repository needs, and starts the command.
-    pub prepares: PathBuf,
     /// The folder of this program, which has the name of the commit that it is built from.
     pub program: PathBuf,
-    /// The folder with a folder for each version of Foundry.
-    pub foundry: PathBuf,
+    /// The program that sets what a repository needs, and starts the command, for a caller without rows.
+    pub prepares: PathBuf,
+    /// The folder of the tools: the programs of each version lie in `<tool>/<version>/bin`.
+    pub tools: PathBuf,
     /// The kernel's count of what met the memory limit of this process.
     pub events: PathBuf,
     /// How long a command may run.
@@ -224,9 +226,9 @@ impl Server {
         Ok(Server {
             home: home.path().to_owned(),
             fence: "bwrap".into(),
-            prepares: "/usr/local/bin/build-repositories".into(),
             program: program.parent().unwrap_or(&program).to_owned(),
-            foundry: "/opt/foundry".into(),
+            prepares: "/usr/local/bin/build-repositories".into(),
+            tools: "/opt".into(),
             events: Path::new("/sys/fs/cgroup")
                 .join(group.unwrap_or_default())
                 .join("memory.events"),
@@ -300,7 +302,7 @@ impl Server {
     ) -> Result<Fate, ServerError> {
         let order = Order::read(&mut caller.input)?;
         let answer = match &order.asks {
-            Asks::Run(_) => None,
+            Asks::Run { .. } => None,
             Asks::Read(reading) | Asks::Give(reading) | Asks::Forget(reading) => {
                 Some(self.answer(&order.repo, reading)?)
             }
@@ -315,7 +317,7 @@ impl Server {
             }
             _ => {}
         }
-        if !self.prepares.is_file() {
+        if matches!(order.asks, Asks::Run { row: None, .. }) && !self.prepares.is_file() {
             let why = format!("the machine has no {}", self.prepares.display());
             return Err(ServerError::Refused(why));
         }
@@ -342,10 +344,26 @@ impl Server {
         };
         fence.made()?;
         let (command, turn) = match (order.asks, &answer) {
-            (Asks::Run(words), _) => {
+            (Asks::Run { words, row: None }, _) => {
                 let first = [self.prepares.display().to_string(), order.repo.to_string()];
                 let words: Vec<String> = first.into_iter().chain(words).collect();
                 (fence.around(&[], &words), None)
+            }
+            (
+                Asks::Run {
+                    words,
+                    row: Some(row),
+                },
+                _,
+            ) => {
+                let standing = Standing { fence: &fence, row };
+                let command = standing.starts((&folder, &commit), &words, runner)?;
+                // One lock for the runs of all repositories.
+                let alone = standing.row.alone.as_ref();
+                let alone = alone.map(|name| format!("work/{name}.alone"));
+                let turn =
+                    alone.map(|lock| caller.one_of(&[self.home.join(lock)], self.says));
+                (command, turn.transpose()?)
             }
             (Asks::Read(reading), _) => {
                 let command = fence.reads(&order.repo, &reading, &commit)?;

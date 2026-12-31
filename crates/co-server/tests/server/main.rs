@@ -87,7 +87,7 @@ impl Company {
         Needs::of(
             &table,
             Some(&login),
-            "#!/bin/bash\n",
+            Some("#!/bin/bash\n"),
             "ssh-ed25519 AAAA run\n",
         )
         .expect("its needs")
@@ -222,7 +222,7 @@ fn a_machine_that_was_set_up_by_hand_keeps_its_key() {
     );
 
     let table = toml::from_str("starts = \"s.sh\"\n").expect("the table");
-    let needs = Needs::of(&table, None, "", &made).expect("its needs");
+    let needs = Needs::of(&table, None, None, &made).expect("its needs");
     server.runner = &Here;
     server.login = Login::of_runs(server.login.address);
     let answer = server.answers(&needs).expect("an answer");
@@ -390,16 +390,31 @@ fn a_key_has_the_fingerprint_that_ssh_prints() {
     );
 }
 
-/// Break: take a version for a repository that no tool brings.
+/// Breaks: take a version that no tool brings, for a repository or for all; or make something from nothing, or from what is not the
+/// repository's.
 #[test]
 fn a_repository_uses_only_what_the_table_brings() {
     let build = TempDir::new().expect("a folder");
-    let table =
-        "starts = \"s.sh\"\n[repository.\"ada/engine\"]\ntools = { node = \"1.2\" }\n";
-    fs::write(build.path().join("server.toml"), table).expect("the table");
-    let read = ServerTable::of(&co_core::Build::at(Path::new(build.path())));
-    assert_eq!(
-        read.expect_err("no such tool").to_string(),
-        "server.toml: ada/engine uses node 1.2, which no [[tool]] brings"
-    );
+    let made = |from: &str| {
+        format!("[[repository.\"ada/engine\".made]]\nfrom = [{from}]\nrun = \"true\"\n")
+    };
+    let outside = "`from` of ada/engine names no file, or one outside the repository";
+    for (table, why) in [
+        (
+            "[repository.\"ada/engine\"]\ntools = { node = \"1.2\" }\n".to_owned(),
+            "ada/engine uses node 1.2, which no [[tool]] brings",
+        ),
+        (
+            "[usual]\ntools = { node = \"1.2\" }\n".to_owned(),
+            "[usual] uses node 1.2, which no [[tool]] brings",
+        ),
+        (made(""), outside),
+        (made("\"/etc\""), outside),
+        (made("\"src/../..\""), outside),
+    ] {
+        fs::write(build.path().join("server.toml"), &table).expect("the table");
+        let read = ServerTable::of(&co_core::Build::at(Path::new(build.path())));
+        let refused = read.expect_err("no such table").to_string();
+        assert_eq!(refused, format!("server.toml: {why}"), "{table}");
+    }
 }

@@ -1,7 +1,10 @@
 //! Which run may leave: clones with a GitHub of the test's own, a folder that shows what was pushed there.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     ffi::OsString,
     fs,
@@ -48,6 +51,8 @@ use co_run::{
     PickedTests,
     Reach,
     Readers,
+    RepositoryRow,
+    Rows,
     Runners,
     Runs,
     Search,
@@ -156,6 +161,21 @@ pub(crate) struct Bench {
     folder: TempDir,
     pub(crate) clone: PathBuf,
     lanes: Lanes,
+}
+
+/// The rows in the file `rows` of the folder `there`, the usual one by that name; none without the file.
+pub(crate) fn rows(there: &Path) -> Option<Rows> {
+    let rows = fs::read_to_string(there.join("rows")).ok()?;
+    let mut rows: BTreeMap<String, RepositoryRow> =
+        toml::from_str(&rows).expect("the rows");
+    let usual = rows.remove("usual").unwrap_or_default();
+    let each = rows
+        .into_iter()
+        .map(|(repo, row)| (repo.parse().expect("a repository"), row));
+    Some(Rows {
+        usual,
+        each: each.collect(),
+    })
 }
 
 impl Bench {
@@ -493,6 +513,7 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
     let sends = |machine| -> Outcome<Sends<'_>> {
         Ok(Sends {
             leaves: bench.lanes.leaving().ok_or("nothing leaves")?.clone(),
+            rows: None,
             runners: Runners::default(),
             github: &github,
             search: &Finds,

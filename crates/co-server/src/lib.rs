@@ -36,13 +36,7 @@ pub use setup::{
     SetupError,
 };
 pub use table::{
-    Made,
-    Name,
-    NoName,
-    NoPattern,
     Own,
-    Pattern,
-    RepositoryRow,
     ServerTable,
     Source,
     TableError,

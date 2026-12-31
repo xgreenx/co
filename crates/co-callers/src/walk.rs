@@ -94,6 +94,7 @@ impl Index {
         });
         let (numbers, named): (Vec<u32>, Vec<Named>) = graph.named().unzip();
         let mut types = TypesTold::of(graph, &named, &numbers);
+        let (heads, outline) = graph.outline();
         Reaches {
             index: self.commit.clone(),
             source: self.source,
@@ -102,6 +103,8 @@ impl Index {
             steps: above.steps(&mut types),
             users: above.users(),
             by_type: above.by_type(),
+            heads,
+            outline,
             gaps: graph.gaps(),
         }
     }
