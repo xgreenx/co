@@ -1763,6 +1763,8 @@ struct Plain<'w> {
     calls: Cell<usize>,
     /// How many characters of an output its session shows; none where that does not say it.
     shows: Option<usize>,
+    /// The folder that it stands in.
+    cwd: PathBuf,
 }
 
 impl Plain<'_> {
@@ -1771,6 +1773,7 @@ impl Plain<'_> {
             world,
             calls: Cell::new(0),
             shows: None,
+            cwd: world.clone.to_path_buf(),
         }
     }
 
@@ -1842,7 +1845,7 @@ impl Plain<'_> {
             transcript_path: asks.transcript(),
             hook_event_name: "PostToolUse",
             tool_use_id: format!("toolu_{}", self.calls.get()),
-            cwd: &self.world.clone,
+            cwd: &self.cwd,
             call,
         };
         let mut hook = self.world.command(&["hook", "post"]);
@@ -2181,11 +2184,20 @@ fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
 #[test]
 fn a_look_with_nothing_to_find_is_no_failed_one() -> Outcome {
     let world = World::adding()?;
-    let plain = Plain::of(&world);
     let outside = world.folder.path().join("outside");
     fs::create_dir(&outside)?;
-    let in_no_clone = format!("cd {} && sed -n 3,7p main.rs", outside.display());
-    for command in [&*in_no_clone, "sed -n 3,7p https://example.org/main.rs"] {
+    let mut code = world.command(&["code", "stop"]);
+    let code = Done::of(code.current_dir(&outside).output()?)?;
+    assert!(code.stderr.contains("is in no clone"), "{code}");
+    let in_no_clone = Plain {
+        cwd: outside,
+        ..Plain::of(&world)
+    };
+    let in_a_clone = Plain::of(&world);
+    for (plain, command) in [
+        (in_no_clone, "sed -n 3,7p main.rs"),
+        (in_a_clone, "sed -n 3,7p https://example.org/main.rs"),
+    ] {
         assert_eq!(plain.adds(command, &cut(3..8))?, "", "{command}");
         let failed = Home::at(world.folder.path()).cache("co/plain/failed.jsonl");
         let failed = fs::read_to_string(failed).unwrap_or_default();
