@@ -70,7 +70,7 @@ jobs:
                 clippy/check.sh "$RUST" --locked --all-targets --target aarch64-apple-darwin
               # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
               sh .github/again.sh sh clippy/fetch.sh "$RUST"
-              python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
+              cargo run --locked --quiet -p co-licences aarch64-apple-darwin > /dev/null
               # Fails for a change whose file has another name or shape than CHANGELOG.md takes.
               cargo run --locked --quiet -p co-changes > /dev/null
               # The script of our lints for JavaScript and TypeScript, on the compiler that its lock file names.
@@ -110,14 +110,6 @@ jobs:
             fi
           done
           git reset --quiet --hard "$(git commit-tree -p "$base" -p "$own^2" -m Joined "$(git write-tree)")"
-
-      - name: Fetch what the versions that may serve try a change by
-        # `trial.toml` says how. The token stands in this step alone. The script is the request's own, as this file is, and
-        # the token reads contents alone.
-        if: env.TRIAL == 'true'
-        uses: ./trial
-        with:
-          do: versions
 
       - name: Install the toolchain
         # rust-toolchain.toml names the version, with clippy and rustfmt.
@@ -210,6 +202,14 @@ jobs:
         with:
           path: clippy/${{ env.RUST }}/target/release/co-clippy
           key: ${{ steps.clippy-cache.outputs.cache-primary-key }}
+
+      - name: Fetch what the versions that may serve try a change by
+        # `trial.toml` says how. The token stands in this step alone, and not where the program is built. That is the
+        # request's own, as this file is, and the token reads contents alone.
+        if: env.TRIAL == 'true'
+        uses: ./trial
+        with:
+          do: versions
 
       - name: ${{ matrix.name }}
         env:
@@ -357,8 +357,6 @@ jobs:
               cargo test --locked --doc
               # Built with the tests. Fails where a sample is not what its route answers.
               target/debug/examples/samples --check
-              # What a project's own trial.toml makes of its versions, with a stand-in for GitHub.
-              python3 -I trial/trial_test.py
     steps: *steps
 
   # The one check that `main` requires. It runs whatever became of the others: GitHub counts a skipped check as passed. So

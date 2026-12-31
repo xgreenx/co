@@ -524,7 +524,7 @@ A program that updates itself is tried by the version that serves, before that i
   with: { do: try }
 ```
 
-The command gets a file of each version that may serve, the newest first, and fails where one would refuse the change. It needs Python 3.11 and `gh`, which GitHub's machines have.
+The command gets a file of each version that may serve, the newest first, and fails where one would refuse the change. Its program is built of this repository first, so it needs `rustup`'s `cargo`, and `gh`: GitHub's machines have both.
 
 ## Describe a change
 

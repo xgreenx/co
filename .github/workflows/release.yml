@@ -1,7 +1,7 @@
 name: Release
 
 # Builds `co` for macOS on Apple's chips where a push to main changes the number in crates/co-cli/Cargo.toml, beside its
-# tests, and puts this version into a release once `ci` and the stranger's way passed, which `scripts/stranger` goes. With
+# tests, and puts this version into a release once `ci` and the stranger's way passed, which `co-stranger` goes. With
 # `MAIN_PUBLISHES` each other push is built too: the latest state of main, marked as a pre-release.
 on:
   # Nothing else starts it. A tag would run the workflow file of its own commit.
@@ -313,8 +313,8 @@ jobs:
           if [ "$VERSION" = no ]; then export CO_OF_MAIN=1; fi
           export CO_CLIPPY_PACKED="$RUNNER_TEMP/clippy/co-clippy.gz"
           cargo build --release --locked -p co-cli
-          python3 -I -c 'import sys; clippy, program = (open(path, "rb").read() for path in sys.argv[1:]); sys.exit(clippy not in program)' \
-            "$CO_CLIPPY_PACKED" target/release/co
+          # By the bytes in it, whatever the build says.
+          [ "$(target/release/co carried-clippy)" = "$CLIPPY_SHA256" ]
           mkdir "$RUNNER_TEMP/release"
           cp target/release/co "$RUNNER_TEMP/release/$PROGRAM"
 
@@ -344,7 +344,7 @@ jobs:
           release="$RUNNER_TEMP/release"
           cp LICENSE.md "$release"
           sh .github/again.sh sh clippy/fetch.sh "$(sh .github/rust.sh)"
-          python3 -I licences/licences.py aarch64-apple-darwin > "$release/co-licences.txt"
+          cargo run --release --locked --quiet -p co-licences aarch64-apple-darwin > "$release/co-licences.txt"
           cd "$release"
           shasum -a 256 "$PROGRAM" > "$PROGRAM.sha256"
           {
@@ -368,6 +368,10 @@ jobs:
           # A second attempt of a run replaces the first one's.
           overwrite: true
 
+      # Apart from the way, whose end speaks of the program alone.
+      - name: Build what goes a stranger's way
+        run: cargo build --release --locked -p co-stranger
+
       # From the program alone and an empty folder to a merged change, without a network and without `gh`. A version that
       # fails is not published. A state of main is, and the job `stranger` ends red.
       - name: Go a stranger's way with it
@@ -384,7 +388,7 @@ jobs:
           fi
           sudo -n xcode-select -s "$xcode"
           /usr/bin/git --version
-          python3 -I scripts/stranger/prove.py "$RUNNER_TEMP/release/$PROGRAM"
+          target/release/co-stranger "$RUNNER_TEMP/release/$PROGRAM"
 
       - name: Say that every step passed
         id: passed
