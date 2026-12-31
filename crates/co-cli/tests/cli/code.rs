@@ -1726,12 +1726,14 @@ fn a_read_that_cuts_a_function_brings_the_rest_of_it_once() -> Outcome {
     Ok(())
 }
 
-/// Breaks: say anything of a read that cut nothing; or forget it, so that `co code` prints it again.
+/// Breaks: say anything of a read that cut nothing, or left out what stands above a function alone; or forget it, so that `co code` prints it again.
 #[test]
 fn a_read_of_whole_functions_adds_nothing_and_counts_as_read() -> Outcome {
     let world = World::adding()?;
     let plain = Plain::of(&world);
     assert_eq!(plain.adds("sed -n 6,8p src/main.rs", &cut(6..9))?, "");
+    let lacks_its_comment = plain.adds("sed -n 2,4p src/main.rs", &cut(2..5))?;
+    assert_eq!(lacks_its_comment, "");
     let named = Asks(&world).told(&["stop"])?;
     assert!(!named.contains("fn stop() {"), "{named}");
     Ok(())

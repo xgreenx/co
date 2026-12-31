@@ -996,8 +996,10 @@ impl Indexed {
                 let around = self.index.alone(&item);
                 let bodies = around.reaches.changed.iter().map(|own| own.body.clone());
                 let mut lines = bodies.flatten().filter_map(|line| line.try_into().ok());
+                // What stands above its first line, as its comment, is worth no text of its own.
+                let first = usize::try_from(item.at.line).unwrap_or_default();
                 if !found.named.contains(&item)
-                    && lines.any(|line| !read.has(&item.at.file, line))
+                    && lines.any(|line| line >= first && !read.has(&item.at.file, line))
                 {
                     found.items.push(self.wanted(&item, around));
                     found.named.push(item);

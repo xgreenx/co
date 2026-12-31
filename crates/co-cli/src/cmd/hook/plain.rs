@@ -13,7 +13,6 @@ use std::{
     io::{
         self,
         Read as _,
-        Write as _,
     },
     ops::Range,
     path::{
@@ -352,6 +351,9 @@ impl BesideHook {
             call,
             ..
         } = input;
+        if !call.may_show_code() {
+            return Ok(None);
+        }
         let home = ctx.company.home()?;
         let conversation: Conversation = session_id.parse().map_err(Refusal::of)?;
         let Some(folder) = call.works_in(cwd.as_deref(), home) else {
