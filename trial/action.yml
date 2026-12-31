@@ -11,10 +11,11 @@ inputs:
 runs:
   using: composite
   steps:
-    # Rust's cargo has to be there. This step gets no token.
+    # Rust's cargo has to be there. This step gets no token. A job that builds for another machine sets
+    # CARGO_BUILD_TARGET, with which cargo would lay the program in a folder that the next step does not know.
     - shell: bash
       working-directory: ${{ github.action_path }}/..
-      run: cargo build --locked --quiet --target-dir target -p co-trial
+      run: env -u CARGO_BUILD_TARGET cargo build --locked --quiet --target-dir target -p co-trial
     - shell: bash
       env:
         DO: ${{ inputs.do }}
