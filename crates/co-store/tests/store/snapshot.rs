@@ -49,6 +49,7 @@ use co_fixtures::{
     },
 };
 use co_store::{
+    LastPlanned,
     roster::Session,
     store::{
         Moved,
@@ -323,7 +324,10 @@ fn the_plan_is_as_co_plan_last_committed_it() -> Outcome {
     fs::write(branch.root.join(&task).join("plan.md"), "| row | yours |\n")?;
     let snapshot = branch.store.snapshot()?;
     assert_eq!(snapshot.planned(&task)?, "| row | free |\n");
-    assert_eq!(snapshot.planned(&other)?, "");
+    assert_eq!(
+        snapshot.planned(&other)?,
+        branch.store.text(&other, TaskFile::Plan)?
+    );
     assert_eq!(snapshot.planned("t-0001")?, "", "no task is spelt so");
     branch.plan(&task, "| row | dev-10 |\n", "plan.md")?;
     assert_eq!(
@@ -378,6 +382,21 @@ fn a_repository_laid_in_the_stores_folder_decides_nothing() -> Outcome {
     fs::remove_dir_all(branch.root.join(".git"))?;
     fs::rename(branch.root.join("aside"), branch.root.join(".git"))?;
     assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | free |\n");
+    Ok(())
+}
+
+/// A task begins with a plan that `co` wrote, and a write of the daemon's goes over it at once. Breaks: take the
+/// template for a hand edit; or a hand edit of it for the template.
+#[test]
+fn the_plan_that_a_task_begins_with_counts_as_written() -> Outcome {
+    let branch = Branch::open()?;
+    let task = branch.create("new")?;
+    let begun = branch.store.text(&task, TaskFile::Plan)?;
+    assert!(begun.contains("| task | owner |"), "{begun}");
+    let last = LastPlanned::of(branch.store.reading(), &task)?;
+    assert!(last.refusal(&begun).is_none());
+    let edited = format!("{begun}| Menu | mine | | | open |\n");
+    assert!(last.refusal(&edited).is_some());
     Ok(())
 }
 

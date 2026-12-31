@@ -581,6 +581,7 @@ impl Company {
     fn leftover(&self) -> LeftoverDuty<Unwritten> {
         LeftoverDuty {
             staff: self.staff(),
+            settings: settings(StaffLimits::default()),
             sends: self.desk.duties.sends.clone(),
             writer: Unwritten,
             tried: Vec::new(),

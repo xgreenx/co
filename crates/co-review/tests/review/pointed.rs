@@ -78,7 +78,7 @@ const SECOND: Entry = Entry {
 };
 
 /// Each point built as asked.
-const AS_ASKED: [Entry; 2] = [
+pub(crate) const AS_ASKED: [Entry; 2] = [
     Entry {
         shown: Some("src/net.rs:1"),
         ..FIRST
@@ -388,6 +388,24 @@ fn the_lead_judges_the_points_or_an_architect_where_the_lead_wrote_the_row() -> 
         "{lead}"
     );
     assert_eq!(case.approve("architect", &HELD)?, "");
+    Ok(())
+}
+
+/// Break: leave the points to a role that no review of the change is of, and its merge waits for a judgement that
+/// nobody is asked for.
+#[test]
+fn whoever_reads_the_change_judges_the_points_where_no_other_role_is_called() -> Outcome {
+    let mut case = Case::of_points()?;
+    case.desk = case.desk.read_by_the_lead_alone();
+    case.link("developer", Some(&AS_ASKED))?;
+    let split = PlanSplit {
+        rows: vec!["Stream".to_owned()],
+        answer: None,
+    };
+    case.desk.write_as("team-lead", split)?;
+    let unjudged = case.approve("team-lead", &[])?;
+    assert!(unjudged.starts_with("approve refused"), "{unjudged}");
+    assert_eq!(case.approve("team-lead", &HELD)?, "");
     Ok(())
 }
 

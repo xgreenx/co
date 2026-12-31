@@ -1,4 +1,4 @@
-//! A task's plan as `co plan` last wrote it, which each other write of the file starts from.
+//! A task's plan as `co` last wrote it, which each other write of the file starts from.
 
 use co_core::{
     Refusal,
@@ -17,12 +17,12 @@ use crate::{
 /// So many rows a refusal names at most.
 const NAMED: usize = 5;
 
-/// A task's `plan.md` as `co plan` last wrote it. A take or an unassign writes the whole file as co's plan, and the
-/// push gate's authors come from it, so either writes only while the file reads exactly so.
+/// A task's `plan.md` as `co plan` last wrote it, or as the task began. A take or an unassign writes the whole
+/// file as co's plan, and the push gate's authors come from it, so either writes only while the file reads exactly so.
 pub struct LastPlanned<'a> {
     /// The task.
     task_id: &'a str,
-    /// The text `co plan` last wrote; empty when it wrote none.
+    /// The text `co plan` last wrote, or else the template that the task began with; empty where there was none.
     text: String,
 }
 
@@ -38,9 +38,14 @@ impl<'a> LastPlanned<'a> {
         })
     }
 
+    /// Whether `held` is the text that was written.
+    pub fn is(&self, held: &str) -> bool {
+        held == self.text
+    }
+
     /// Why a write over `held` is refused: rows, or else the header, read otherwise than `co plan` last wrote them.
     pub fn refusal(&self, held: &str) -> Option<Refusal> {
-        if held == self.text {
+        if self.is(held) {
             return None;
         }
         let changed = Plan::from(held).differing(&Plan::from(self.text.as_str()));

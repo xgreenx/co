@@ -680,6 +680,25 @@ fn a_take_counts_as_the_plan_co_last_wrote() -> Outcome {
     Ok(())
 }
 
+/// Break: write nothing where the file reads as `co plan` was handed it, and a hand edit that the lead takes over stays
+/// one.
+#[test]
+fn co_plan_takes_over_the_text_that_a_hand_edit_left() -> Outcome {
+    let desk = committed()?;
+    let edited = format!(
+        "{}| X. more | free (developer) | {REPO}: x | open |\n",
+        desk.file("plan.md")
+    );
+    fs::write(desk.path("plan.md"), &edited)?;
+    let why = desk.co("dev-9").take(desk.id(), "X").refused();
+    assert!(why.starts_with("rows X of"), "{why}");
+    desk.co("manager")
+        .plan(&desk.rewrite(HandFile::Plan, &edited, None))?;
+    assert_eq!(desk.planned()?, edited);
+    desk.co("dev-9").take(desk.id(), "X")?;
+    Ok(())
+}
+
 /// `plan.md` is hand-editable, and a take commits the whole file as
 /// co's plan, so a row written or changed by hand, the taken one or another, or a header edit, grants nothing. Break:
 /// check only the taken row, and dev-9's hand edit of row B becomes the plan the push gate reads.

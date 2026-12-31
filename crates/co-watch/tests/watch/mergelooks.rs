@@ -70,10 +70,15 @@ use co_messages::{
     },
     members::KeptStaff,
     messages::{
+        WatcherNotice,
         record::{
             ByItself,
             MergeLine,
+            Parked,
             Record,
+            Sent,
+            Until,
+            Wake,
         },
         room::{
             Part,
@@ -1377,6 +1382,64 @@ fn a_request_is_judged_before_anybody_asks_once_it_is_ready_or_reviewed() {
         desk.looks.complete(&pull(URL));
         assert_eq!(desk.looked(), 0);
     }
+}
+
+/// Break: take a merge line that rang its reader once for heard, though the reader put it off until the merge itself.
+#[test]
+fn a_merge_that_its_reader_put_off_until_it_happened_is_told_once_it_can_be_made() {
+    let desk = Desk::open();
+    let mut told = LacksTold::default();
+    desk.hears(&mut told, lacking("", &[]));
+    let by_hand = || Awaits {
+        silent: false,
+        ..lacking("", &[(Mover::Merger, "a note asks something")])
+    };
+    assert_eq!(desk.hears(&mut told, by_hand()), []);
+
+    let (id, at) = (
+        "M-900001".parse().expect("a message"),
+        NOW.parse::<Timestamp>().expect("a time").into(),
+    );
+    let ask = WatcherNotice {
+        address: "local_team-lead".to_owned(),
+        to: vec!["local_team-lead".to_owned()],
+        text: "Merge it.".to_owned(),
+        at,
+        wake: Wake::Now,
+    };
+    let ask = Sent {
+        sender: "local_developer".to_owned(),
+        notice: false,
+        ..ask.sent(id)
+    };
+    let line = MergeLine {
+        id,
+        by: "local_developer".to_owned(),
+        pr: pull(URL),
+        sha: HEAD.to_owned(),
+        tested_on: None,
+        unnamed: None,
+        by_itself: None,
+        what: None,
+    };
+    let parked = Parked {
+        id,
+        by: "local_team-lead".to_owned(),
+        at,
+        until: Until::Settled(pull(URL)),
+        reason: "its checks run".to_owned(),
+    };
+    let records = vec![
+        Record::Sent(ask),
+        Record::MergeLine(line),
+        Record::Parked(parked),
+    ];
+    desk.room.add(records).expect("the records");
+    let [(_, text)] = &desk.hears(&mut told, by_hand())[..] else {
+        panic!("one message");
+    };
+    assert!(text.contains("`co pr merge"), "{text}");
+    assert_eq!(desk.hears(&mut told, by_hand()), []);
 }
 
 /// Breaks: give a team lead the command for a merge that the settings leave to a manager; tell the managers what an offer

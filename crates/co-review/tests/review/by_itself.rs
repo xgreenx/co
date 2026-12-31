@@ -103,6 +103,7 @@ use co_store::{
 };
 
 use crate::{
+    answers::Case,
     fixture::{
         Checks,
         Desk,
@@ -118,6 +119,7 @@ use crate::{
         github,
         review,
     },
+    pointed::AS_ASKED,
 };
 
 /// When the head was made, and a moment on each side of it.
@@ -1821,6 +1823,30 @@ fn a_read_that_fails_merges_nothing_by_itself() -> Outcome {
     let mut request = Complete::open()?;
     request.github.unnamed = true.into();
     assert!(request.leaves().is_err());
+    Ok(())
+}
+
+/// Every review is in, and the author's answers about the owner's points are not: they are the author's to give, then
+/// the lead's to judge, the one role that reads the change. Break: name a reviewer of no role for either, and nobody is
+/// asked.
+#[test]
+fn an_answer_that_a_merge_waits_for_is_its_authors_and_then_its_judges() -> Outcome {
+    for (is_answered, mover) in [
+        (false, Mover::Author(Does::Clear)),
+        (true, Mover::Reviewers(vec![vec!["team-lead".to_owned()]])),
+    ] {
+        let mut request = Complete::open()?;
+        let case = Case::of_points()?;
+        if is_answered {
+            case.link("developer", Some(&AS_ASKED))?;
+        }
+        let desk = case.desk.read_by_the_lead_alone().approved(URL)?;
+        request.desk = Complete::on(desk)?;
+        let found = request.tried()?;
+        assert_eq!(found.mover(), mover, "{:?}", found.lacks);
+        let approves = found.lacks.iter().filter(|lack| lack.approve).count();
+        assert_eq!(approves, usize::from(is_answered), "{:?}", found.lacks);
+    }
     Ok(())
 }
 

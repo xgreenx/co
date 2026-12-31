@@ -575,8 +575,8 @@ impl Stop {
         self.by.clone().unwrap_or_else(|| self.kind.mover())
     }
 
-    /// Whether it lacks an approve that a reviewer gives. An answer that nobody judged yet is a stop of the same kind, and
-    /// nobody is named for it.
+    /// Whether it lacks an approve that a reviewer gives, or their judgement of an answer, which they give with an
+    /// approve. An answer that its author owes is a stop of the same kind, and is the author's.
     pub(crate) fn is_an_approve(&self) -> bool {
         self.kind == StopKind::Review && matches!(self.by, Some(Mover::Reviewers(_)))
     }
@@ -1459,9 +1459,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 linted: None,
             };
             let unjudged = self.unjudged(github, at)?;
-            stops.extend(
-                unjudged.map(|why| Stop::new(StopKind::Review, format!("{why}."))),
-            );
+            stops.extend(unjudged.map(|waits| {
+                Stop::new(StopKind::Review, format!("{}.", waits.why)).by(waits.by)
+            }));
             let unfitting = self.unfitting(github, at)?;
             stops.extend(unfitting.into_iter().map(|Unfitting { why, by }| {
                 Stop::new(StopKind::Bond(by), format!("{why}."))

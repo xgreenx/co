@@ -72,6 +72,7 @@ impl Starting<'_> {
         } = self.common;
         let leftover = LeftoverDuty {
             staff: Arc::clone(staff),
+            settings: daemon.settings.clone(),
             sends: self.duties.sends.clone(),
             writer: LiveLeftover(daemon.offers(room, staff).looks),
             tried: Vec::new(),
