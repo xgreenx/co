@@ -382,8 +382,15 @@ impl Above<'_, '_> {
                 let one = over.entry(names.by).or_insert_with(|| Namer {
                     step: step.clone(),
                     uses: Vec::new(),
+                    calls: Vec::new(),
                 });
-                one.joins(step, [self.graph.name(*item).to_owned()]);
+                let name = self.graph.name(*item);
+                one.joins(step, [name.to_owned()]);
+                // Of several calls of one caller the surest alone stands above.
+                let calls = self.graph.callers(*item);
+                let calls = calls.filter(|call| call.by == names.by && counts(call));
+                one.calls
+                    .extend(calls.map(|call| (call.line, name.to_owned())));
             }
         }
         over

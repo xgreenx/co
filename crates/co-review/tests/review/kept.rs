@@ -74,6 +74,7 @@ fn caller(name: &str, file: &str, line: u32) -> Namer {
             unsure: false,
         },
         uses: vec!["changed".to_owned()],
+        calls: Vec::new(),
     }
 }
 

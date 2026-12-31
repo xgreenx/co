@@ -2,6 +2,7 @@
 //! the text, so a text that nests deep ends no process; a text with a mistake in it still gives the rest.
 
 use std::{
+    collections::HashMap,
     iter,
     ops::Range,
 };
@@ -95,54 +96,59 @@ impl<'t> Script<'t> {
         self.tree.root_node().parts()
     }
 
-    /// What holds the `line`, counted from one: the statement at the top, then each node within the one before it. A comment right
-    /// above a statement stands with it. None where nothing stands there.
-    pub fn around(&self, line: usize) -> Vec<Holder> {
-        let mut above: Option<Range<usize>> = None;
-        let mut before = 0;
-        let mut found = None;
+    /// What holds each of `lines`, counted from one: the statement at the top, then each node within the one before it. A comment
+    /// right above a statement stands with it. None where nothing stands there.
+    pub fn around(&self, lines: &[usize]) -> Vec<Vec<Holder>> {
+        let tops = self.tops();
+        let mut read: HashMap<usize, Read<'_>> = HashMap::new();
+        let around = lines.iter().map(|line| {
+            let mut holders = Vec::new();
+            let mut next = tops.on(*line);
+            while let Some((lines, node)) = next {
+                let Some(node) = node else {
+                    holders.push(Holder {
+                        lines,
+                        is_function: false,
+                    });
+                    break;
+                };
+                let read = read.entry(node.id()).or_insert_with(|| Read::of(node));
+                holders.push(Holder {
+                    lines,
+                    is_function: read.is_function,
+                });
+                next = read.parts.on(*line);
+            }
+            holders
+        });
+        around.collect()
+    }
+
+    /// The statements at the top, and the comments: one that a statement follows on the next line gives its lines to that.
+    fn tops(&self) -> Vec<(Range<usize>, Option<Node<'_>>)> {
+        let mut tops: Vec<(Range<usize>, Option<Node<'_>>)> = Vec::new();
         for node in self.statements() {
             let own = node.lines();
-            // One behind a statement, on its last line, belongs to that.
-            let is_comment = node.kind() == "comment" && own.start >= before;
-            let joined = above.take_if(|above| above.end == own.start);
-            let lines = joined.map_or(own.clone(), |above| above.start..own.end);
-            if above.as_ref().is_some_and(|above| above.contains(&line)) {
-                break;
-            }
-            if is_comment {
-                above = Some(lines);
-                continue;
-            }
-            above = None;
-            before = own.end;
-            if lines.contains(&line) {
-                let lines = if own.contains(&line) { own } else { lines };
-                found = Some((node, lines));
-                break;
+            let last = tops.last_mut();
+            match last.filter(|(above, _)| above.end == own.start) {
+                Some((above, kept @ None)) => {
+                    above.end = own.end;
+                    if node.kind() != "comment" {
+                        *kept = Some(node);
+                    }
+                }
+                _ => {
+                    // One behind a statement, on its last line, belongs to that.
+                    let is_behind =
+                        tops.last().is_some_and(|(above, _)| above.end > own.start);
+                    let is_comment = node.kind() == "comment";
+                    if !(is_comment && is_behind) {
+                        tops.push((own, (!is_comment).then_some(node)));
+                    }
+                }
             }
         }
-        let alone = above.filter(|above| above.contains(&line));
-        let mut holders: Vec<Holder> = alone
-            .map(|lines| Holder {
-                lines,
-                is_function: false,
-            })
-            .into_iter()
-            .collect();
-        let mut next = found;
-        while let Some((node, lines)) = next {
-            let within = node.parts().into_iter();
-            let within = within.filter(|part| part.lines().contains(&line)).rev();
-            next = within
-                .max_by_key(|part| part.lines().len())
-                .map(|part| (part, part.lines()));
-            holders.push(Holder {
-                lines,
-                is_function: node.is_function() && !node.is_group(),
-            });
-        }
-        holders
+        tops
     }
 
     /// The text of `node`.
@@ -159,6 +165,40 @@ pub struct Holder {
     /// Whether it is a function with a body of its own. One that mostly hands other functions on, as that of a `describe` does, is
     /// none.
     pub is_function: bool,
+}
+
+/// What is known of a node once a line of it was asked for.
+struct Read<'t> {
+    is_function: bool,
+    parts: Vec<(Range<usize>, Option<Node<'t>>)>,
+}
+
+impl<'t> Read<'t> {
+    fn of(node: Node<'t>) -> Read<'t> {
+        let parts = node.parts().into_iter();
+        Read {
+            is_function: node.is_function() && !node.is_group(),
+            parts: parts.map(|part| (part.lines(), Some(part))).collect(),
+        }
+    }
+}
+
+/// Pieces of a text one behind the other.
+trait InOrder<'t> {
+    /// The one that holds `line`, with its own lines where a comment stands above it; of several the first of the longest.
+    fn on(&self, line: usize) -> Option<(Range<usize>, Option<Node<'t>>)>;
+}
+
+impl<'t> InOrder<'t> for Vec<(Range<usize>, Option<Node<'t>>)> {
+    fn on(&self, line: usize) -> Option<(Range<usize>, Option<Node<'t>>)> {
+        let from = self.partition_point(|(lines, _)| lines.end <= line);
+        let to = self.partition_point(|(lines, _)| lines.start <= line);
+        let there = self.get(from..to)?.iter().rev();
+        let (lines, node) = there.max_by_key(|(lines, _)| lines.len())?;
+        let own = node.map(|node| node.lines());
+        let own = own.filter(|own| own.contains(&line));
+        Some((own.unwrap_or_else(|| lines.clone()), *node))
+    }
 }
 
 /// Where a node stands, and what stands in it.

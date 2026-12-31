@@ -537,8 +537,10 @@ impl Graph<'_> {
             let one = over.entry(names.by).or_insert_with(|| Namer {
                 step: step.clone(),
                 uses: Vec::new(),
+                calls: Vec::new(),
             });
             let name = self.name(item);
+            one.calls.push((names.line, name.to_owned()));
             let is_new = !one.uses.iter().any(|known| known == name);
             one.joins(step, is_new.then(|| name.to_owned()));
         }

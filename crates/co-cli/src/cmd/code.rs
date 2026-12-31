@@ -836,8 +836,8 @@ impl Indexed {
                 _ => standing.items.push(item),
             }
         }
-        for line in bare {
-            match outside.around(line) {
+        for (line, around) in bare.iter().copied().zip(outside.around(&bare)) {
+            match around {
                 Some(around) => parts.push(around),
                 None => standing.bare.push(line),
             }
@@ -872,7 +872,7 @@ impl Indexed {
         let there = match near {
             None => outside.statement(item.at.line),
             Some(line) => {
-                let there = outside.around(line);
+                let there = outside.around(&[line]).into_iter().flatten().next();
                 there.or_else(|| Some(outside.near(line, own.body.clone())))
             }
         };
@@ -1820,7 +1820,7 @@ impl Text<'_> {
     /// The bytes that `lines` take in an answer, each with its number and its end.
     fn size(&self, lines: &Range<u32>) -> usize {
         let lines = lines.clone().map_while(|line| self.line(line));
-        lines.map(|line| line.len() + 9).sum()
+        lines.map(Printed::line).sum()
     }
 
     /// The block that `line` opens with a brace, up to the line that closes it; none where it opens none.

@@ -162,6 +162,11 @@ impl Printed {
         self.shown > limit.unwrap_or(Printed::LEAST).min(Printed::MOST)
     }
 
+    /// The bytes that `line` of a file takes, with its number before it and its end.
+    pub fn line(line: &str) -> usize {
+        line.len() + 9
+    }
+
     /// The most bytes of one part.
     pub fn part(self) -> usize {
         self.shown - AROUND
@@ -1007,7 +1012,9 @@ impl Head<'_> {
             .map(|piece| (piece.at.file.as_str(), piece.body.start))
             .collect();
         let stands = |one: &Namer| {
-            near_whole.contains(&(one.step.at.file.as_str(), one.step.body.start))
+            // Of a script a part stands.
+            !one.step.at.is_script_of(&one.step.name)
+                && near_whole.contains(&(one.step.at.file.as_str(), one.step.body.start))
         };
         let callers_here = [
             is_alone.then(|| self.alone(known)),
@@ -1523,8 +1530,7 @@ impl<'h> Shown<'h> {
             let lines = lines.take(piece.lines().len());
             let file = &piece.at.file;
             let new = lines.filter(|(number, _)| !self.lines.has(file, *number));
-            // With its number and its end each takes nine bytes more.
-            new.map(|(_, line)| line.len() + 9).sum()
+            new.map(|(_, line)| Printed::line(line)).sum()
         };
         group.size_of_lines() + group.pieces.iter().map(code).sum::<usize>()
     }

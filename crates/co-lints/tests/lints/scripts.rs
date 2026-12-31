@@ -189,7 +189,7 @@ describe('a train', () => {
 ";
     let script = Script::of("a.mjs", text).expect("it is read");
     let held = |line| {
-        let holders = script.around(line).into_iter();
+        let holders = script.around(&[line]).into_iter().flatten();
         let lines = holders.map(|one| (one.lines, one.is_function));
         lines.collect::<Vec<_>>()
     };
