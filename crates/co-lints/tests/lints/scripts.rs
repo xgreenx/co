@@ -1,10 +1,15 @@
 //! What the checks of TypeScript and JavaScript find, and what they leave alone.
 
-use std::collections::BTreeSet;
+use std::{
+    cell::Cell,
+    collections::BTreeSet,
+    ops::Range,
+};
 
 use co_lints::{
     Edited,
     Find,
+    Holder,
     Project,
     Script,
 };
@@ -165,10 +170,10 @@ fn a_script_is_known_by_its_name() {
 }
 
 /// Breaks: give the whole file for a line outside of its functions; leave a comment without its statement, or give a statement that of
-/// the one before it; go into the name before a long argument on one line; or call a function one of its own that only
-/// hands others on.
+/// the one before it; go into the name before a long argument on one line; give a part of a function; or call a function one of its
+/// own that only hands others on.
 #[test]
-fn a_line_is_held_by_its_statement_and_by_each_node_in_it() {
+fn a_line_is_held_by_the_largest_part_of_its_statement_that_fits() {
     let text = "// The fares.
 import fs from 'fs'; // read
 
@@ -188,32 +193,80 @@ describe('a train', () => {
 // The end.
 ";
     let script = Script::of("a.mjs", text).expect("it is read");
-    let held = |line| {
-        let holders = script.around(&[line]).into_iter().flatten();
-        let lines = holders.map(|one| (one.lines, one.is_function));
-        lines.collect::<Vec<_>>()
-    };
-    let outer = |line| held(line).first().map(|(lines, _)| lines.clone());
-    for (line, lines) in [
-        (1, Some(1..3)),
-        (2, Some(2..3)),
-        (3, None),
-        (4, Some(4..10)),
-        (8, Some(6..10)),
-        (11, Some(11..17)),
-        (13, Some(11..17)),
-        (17, Some(17..18)),
-        (18, None),
+    let whole = |lines| Some(Holder::Whole(lines));
+    let long = |lines| Some(Holder::Long(lines));
+    for (most, held) in [
+        (
+            99,
+            vec![
+                (1, whole(1..3)),
+                (2, whole(2..3)),
+                (3, None),
+                (4, whole(4..10)),
+                (8, whole(6..10)),
+                (11, whole(11..17)),
+                (13, whole(11..17)),
+                (17, whole(17..18)),
+                (18, None),
+            ],
+        ),
+        (
+            2,
+            vec![
+                (4, long(4..10)),
+                (6, long(6..10)),
+                (8, whole(8..9)),
+                (11, long(11..17)),
+                (13, whole(12..16)),
+                (14, whole(12..16)),
+            ],
+        ),
     ] {
-        assert_eq!(outer(line), lines, "{line}");
+        let fits = |lines: &Range<usize>| lines.len() <= most;
+        for (line, holder) in &held {
+            let alone = script.around(&[*line], fits);
+            assert_eq!(alone.first(), Some(holder), "{line}");
+        }
+        // Together, in any order and twice, they are held as each alone is.
+        let twice = held.iter().rev().chain(&held).cloned();
+        let (lines, holders): (Vec<usize>, Vec<_>) = twice.unzip();
+        assert_eq!(script.around(&lines, fits), holders, "{most}");
     }
-    assert!(held(8).contains(&(8..9, false)), "{:?}", held(8));
-    assert!(held(6).contains(&(6..10, false)), "{:?}", held(6));
-    let functions = |line| {
-        let held = held(line).into_iter();
-        let functions = held.filter(|(_, is_function)| *is_function);
-        functions.map(|(lines, _)| lines).collect::<Vec<_>>()
+}
+
+/// Break: begin at the top again for each line, those of a comment above a statement among them.
+#[test]
+fn the_lines_of_a_text_are_looked_at_in_one_pass() {
+    let depth = 2_000;
+    let text = format!("{}1{}", "[x,\n".repeat(depth), "\n]".repeat(depth));
+    let script = Script::of("a.ts", &text).expect("it is read");
+    let lines: Vec<usize> = (1..=2 * depth + 1).collect();
+    let looks = Cell::new(0);
+    let fits = |lines: &Range<usize>| {
+        looks.set(looks.get() + 1);
+        lines.len() < 10
     };
-    assert_eq!(functions(13).first(), Some(&(12..16)));
-    assert!(functions(11).is_empty(), "{:?}", functions(11));
+    let around = script.around(&lines, fits);
+    assert!(around.iter().all(Option::is_some));
+    assert!(looks.get() < 10 * lines.len(), "{}", looks.get());
+
+    let above = 1_000;
+    let text = format!(
+        "{}const FARES = [\n{}];\n",
+        "// Each week.\n".repeat(above),
+        "  1,\n".repeat(20)
+    );
+    let script = Script::of("a.ts", &text).expect("it is read");
+    let lines: Vec<usize> = (1..=above + 2).collect();
+    looks.set(0);
+    let around = script.around(&lines, fits);
+    let last = above + 23;
+    assert_eq!(around.first(), Some(&Some(Holder::Long(1..last))));
+    assert_eq!(around.get(above - 1), Some(&Some(Holder::Long(1..last))));
+    let below = [
+        Holder::Long(above + 1..last),
+        Holder::Whole(above + 2..above + 3),
+    ];
+    assert_eq!(around.get(above..), Some(&below.map(Some)[..]));
+    assert!(looks.get() < 10, "{}", looks.get());
 }
