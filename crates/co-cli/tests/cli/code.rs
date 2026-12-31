@@ -69,6 +69,7 @@ use crate::{
     settings::settings,
 };
 
+mod followed;
 mod sandbox;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;

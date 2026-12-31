@@ -94,6 +94,10 @@ use crate::{
             Behind,
             Block,
             StopHook,
+            answers::{
+                Taker,
+                Thread,
+            },
             call::ToolCall,
             lines::{
                 Lines,
@@ -437,6 +441,15 @@ impl PostInput {
             .parse()?;
         Ok(Some(conversation))
     }
+
+    /// Who reads what the hook adds, and in which conversation; none for a mod's call.
+    pub(crate) fn reader(&self) -> Option<(Conversation, Thread)> {
+        if self.tool_use_id.as_ref().is_some_and(ToolUseId::is_mods) {
+            return None;
+        }
+        let thread = self.agent_id.clone().map_or(Thread::Main, Thread::Sub);
+        Some((self.session_id.as_deref()?.parse().ok()?, thread))
+    }
 }
 
 /// A Claude conversation's id as a file name: letters, digits and `-`, at most 64 of them.
@@ -730,6 +743,7 @@ impl PostHook {
         let mut added = Vec::new();
         let mut event = Event::default();
         let mut ends = false;
+        let mut taker = None;
         // The tool part reads apart from the input's routing fields, so a tool's own shape never holds the messages; a
         // call it does not fit fires no rule.
         let mut call = serde_json::from_str::<ToolCall>(text).ok();
@@ -759,7 +773,17 @@ impl PostHook {
                 Ok(conversation.map(|conversation| (conversation, input, home)))
             });
         match placed {
-            Ok(None) => {}
+            Ok(None) => {
+                let input = serde_json::from_str::<PostInput>(text).ok();
+                taker = input.zip(Home::of_env().ok()).and_then(|(input, home)| {
+                    Taker::of((&input, call.as_ref()), &home, ctx.company.now())
+                });
+                if let Some(taker) = &mut taker {
+                    let shown = Printed::of(ctx.company.env());
+                    roomy = Roomy::of(text, answered.as_ref(), shown);
+                    taker.takes(false, (&mut added, &mut roomy));
+                }
+            }
             Ok(Some((_, input, _))) if self.is_stale(ctx, &input) => {
                 Block::of("Every message that this prompt names is read.".to_owned())
                     .print(ctx)?;
@@ -806,6 +830,12 @@ impl PostHook {
                 };
                 let shown = Printed::of(ctx.company.env());
                 roomy = Roomy::of(text, answered.as_ref(), shown);
+                let now = ctx.company.now();
+                let is_over = additions.is_over(input.began(now));
+                taker = Taker::of((&input, call.as_ref()), &home, now);
+                if let Some(taker) = taker.as_mut().filter(|_| roomy.is_some()) {
+                    taker.takes(is_over, (&mut added, &mut roomy));
+                }
                 additions.add_lines(&refused, call.as_ref(), (&mut added, &mut roomy));
                 let reads = reads.as_ref().or(call.as_ref());
                 let look = reads.and_then(|reads| Some((additions.look(reads)?, reads)));
@@ -833,7 +863,6 @@ impl PostHook {
                     },
                 };
                 let began = input.began(ctx.company.now());
-                let is_over = additions.is_over(began);
                 // Taken also where something was added: the note is of this call alone.
                 let went_through = began.is_some_and(|began| {
                     call.as_ref().is_some_and(ToolCall::may_be_last)
@@ -877,6 +906,10 @@ impl PostHook {
                         .ok();
                     }
                 }
+                // Beside a call it takes the room of the messages, so they go first.
+                if let Some(taker) = taker.as_mut().filter(|_| roomy.is_none()) {
+                    taker.takes(is_over, (&mut added, &mut roomy));
+                }
                 // What was added waits for a chat that moves until it comes back.
                 let is_said = call.as_ref().is_some_and(ToolCall::is_last);
                 let is_bare =
@@ -919,6 +952,9 @@ impl PostHook {
             .ending(ends);
         if !output.is_empty() {
             output.print(ctx)?;
+        }
+        if let Some(taker) = taker {
+            taker.printed();
         }
         Ok(ExitCode::SUCCESS)
     }

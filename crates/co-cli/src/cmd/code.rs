@@ -108,6 +108,11 @@ use crate::{
         daemon::copies::StateCopies,
         doers::FetchesAs as _,
         hook::{
+            answers::{
+                Answers,
+                Begins,
+                FOLLOWS,
+            },
             long::Whole,
             post::Conversation,
             seen::{
@@ -227,6 +232,8 @@ pub(crate) struct Reader {
     /// The folder of its looks.
     looks: PathBuf,
     seen: Seen,
+    /// Where an answer waits for the hook behind its call.
+    answers: Answers,
 }
 
 /// A look that a conversation had.
@@ -256,6 +263,7 @@ impl Reader {
         Reader {
             looks: home.cache(LOOKS).join(conversation.as_str()),
             seen: Seen::of(home, conversation),
+            answers: Answers::of(home, conversation),
         }
     }
 
@@ -628,6 +636,16 @@ impl Indexed {
             };
         }
         meant
+    }
+
+    /// What tells the answers apart that begin the same: how many files differ says nothing new.
+    fn begins_as(&self) -> String {
+        let read = match &self.tree {
+            Tree::Folder => "folder",
+            Tree::Commit(at) => at.as_str(),
+        };
+        let differs = !self.differ.is_empty();
+        format!("{} {read} {} {differs}", self.repo, self.index.commit())
     }
 
     /// The first line: which commit tells the callers, and of which files it does not know the newest code.
@@ -1892,8 +1910,8 @@ impl Command for CodeArgs {
         };
         let Some(indexed) = indexed else {
             return Err(Refusal::new(
-                "co code: no commit at or before the last one here has an index: the daemon makes them of main and of the open \
-                 requests of the repositories that it follows"
+                "co code: no commit at or before the last one here has an index, so `git show` and `git grep` are right here: the \
+                 daemon makes indexes of main and of the open requests of the repositories that it follows"
                     .to_owned(),
             ));
         };
@@ -1909,18 +1927,35 @@ impl Command for CodeArgs {
         };
         let reader = Reader::of(&ctx.company)?;
         let spared = reader.as_ref().filter(|_| !self.whole);
+        let ran = spared.and_then(|reader| reader.answers.call());
         let Told {
             text,
             is_found,
             look,
         } = indexed.told(&self, (level, printed), spared)?;
         match reader {
-            Some(Reader { looks, .. }) => {
+            Some(Reader { looks, answers, .. }) => {
+                let of_look = look.as_ref().map(|look| look.mark.clone());
                 if let Some(Err(error)) = look.map(|look| look.write(&looks)) {
                     // Its reader has it all the same: it is printed once more.
                     tracing::warn!(%error, "what co code printed is not noted");
                 }
-                ctx.out.print(Whole(text))?;
+                let kept = ran.map(|ran| {
+                    let begins = Begins {
+                        known_as: indexed.begins_as(),
+                        text: indexed.begins(),
+                    };
+                    let rest = text.strip_prefix(&begins.text).unwrap_or(&text);
+                    answers.keep(ran, (begins, rest, of_look), ctx.company.now())
+                });
+                match kept {
+                    Some(Ok(())) => ctx.out.print(FOLLOWS)?,
+                    Some(Err(error)) => {
+                        tracing::warn!(%error, "the answer of co code is not kept, so it stands here");
+                        ctx.out.print(Whole(text))?;
+                    }
+                    None => ctx.out.print(Whole(text))?,
+                }
             }
             None => ctx.out.print(text)?,
         }
