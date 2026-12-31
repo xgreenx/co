@@ -19,6 +19,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    Decision,
     Home,
     Limit,
     Never,
@@ -26,13 +27,16 @@ use co_core::{
     Refusal,
     Scope,
     StaffLimits,
+    Subject,
     TakeSaid,
     Taken as RowTaken,
+    Verdict,
     daemon::StoreId,
 };
 use co_fixtures::tasks::{
     URL,
     pull,
+    verdict_of,
 };
 use co_ledger::times::Waits;
 use co_messages::{
@@ -82,6 +86,7 @@ use co_watch::{
         Tell,
         news::Bell,
     },
+    prs::Hears as _,
 };
 use tempfile::TempDir;
 
@@ -89,13 +94,16 @@ use crate::calls::{
     AUTHOR,
     FIRST,
     Idling,
+    NEXT,
     NOW,
     READY,
     Seats,
     Sizes,
     TASK,
+    Told as OnGitHub,
     asking,
     asks,
+    moved_at,
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -842,6 +850,56 @@ fn a_free_member_gets_a_review_without_a_command() -> Outcome {
     case.seats.leave(FIRST, URL)?;
     case.seats.called();
     assert_eq!(case.seats.reader(), None, "it gave it back");
+    case.seats.hears(FIRST);
+    assert_eq!(case.seats.reader(), None, "its turn ends");
+    Ok(())
+}
+
+/// Break: open a review again as the turn ends for who let its time pass, and it waits for them once more.
+#[test]
+fn who_let_the_time_of_a_review_pass_gets_it_no_more_as_a_turn_ends() -> Outcome {
+    let mut case = Case::with_idle_peer(Presence::Idle)?;
+    case.seats.called();
+    assert_eq!(case.seats.reader().as_deref(), Some(FIRST));
+    case.seats.desk.at("2026-12-17T10:20:00Z");
+    case.seats.called();
+    assert_eq!(case.seats.reader(), None);
+    case.seats.hears(FIRST);
+    assert_eq!(case.seats.reader(), None);
+    Ok(())
+}
+
+/// Break: tell the last reader nothing of a review that its chat does not come to: something keeps the chat, or it goes to
+/// another review first.
+#[test]
+fn a_last_reader_hears_of_each_review_that_is_not_opened_for_it() -> Outcome {
+    let other = URL.replace("/pull/9", "/pull/10");
+    for (is_idle, rings) in [(true, 1), (false, 2)] {
+        let mut case = Case::with_idle_peer(Presence::Idle)?;
+        if !is_idle {
+            case.seats.duty.idle = Arc::new(Idling::default());
+        }
+        case.seats.requests_like(&READY, AUTHOR, 10..=10);
+        for url in [URL, &other] {
+            let approve = Verdict {
+                subject: Subject::PullRequest(pull(url)).into(),
+                name: "dry-peer".to_owned(),
+                ..verdict_of("developer", Decision::Approve)
+            };
+            case.seats.write(FIRST, approve);
+        }
+        case.seats.called();
+        assert_eq!(case.seats.open(FIRST), 0);
+
+        let pushed = OnGitHub { sha: NEXT, ..READY };
+        case.seats.requests_like(&pushed, AUTHOR, 10..=10);
+        for url in [URL, &other] {
+            case.seats.duty.news.hear(&moved_at(url));
+        }
+        let called = case.seats.called();
+        let heard = called.iter().filter(|to| *to == FIRST).count();
+        assert_eq!((heard, case.seats.open(FIRST)), (rings, 2), "{called:?}");
+    }
     Ok(())
 }
 

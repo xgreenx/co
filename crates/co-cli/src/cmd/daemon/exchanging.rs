@@ -43,7 +43,10 @@ use co_store::{
         Act,
         Action,
     },
-    assignments::Goes,
+    assignments::{
+        Assignments,
+        Goes,
+    },
     exchanges::Exchanges,
     roster::Roster,
 };
@@ -259,6 +262,33 @@ impl ChatProcesses {
     }
 }
 
+/// What members have beside their rows: their reviews, and the questions that wait at the research they began.
+struct BesideRows<'r> {
+    roster: &'r Roster,
+    have: Assignments,
+    asked: BTreeSet<Action>,
+}
+
+impl<'r> BesideRows<'r> {
+    /// Those of the members of `roster`, by `looks`.
+    fn of(looks: &LiveLooks, roster: &'r Roster) -> Result<BesideRows<'r>, Refusal> {
+        Ok(BesideRows {
+            roster,
+            have: looks.assignments(roster)?,
+            asked: looks.waited_at(),
+        })
+    }
+
+    /// Whether the member of `session` has none.
+    fn has_none(&self, session: &str) -> bool {
+        let begun = self.roster.begun_for(session);
+        let answers = begun.is_some_and(|begun| {
+            matches!(begun.act, Act::Research(_)) && self.asked.contains(begun)
+        });
+        !answers && !self.have.reads(session)
+    }
+}
+
 /// The chats that a review is opened in, for the members with nothing in hand.
 pub struct IdleChats {
     /// The company over the daemon's mailroom.
@@ -279,17 +309,11 @@ impl IdleChats {
             .company(&set)
             .with_nothing_in_hand(roster)
             .map_err(Refusal::of)?;
-        let have = self.looks.assignments(roster)?;
-        let asked = self.looks.waited_at();
+        let beside = BesideRows::of(&self.looks, roster)?;
         idle.retain(|session| {
-            let begun = roster.begun_for(session);
-            let answers = begun.is_some_and(|begun| {
-                matches!(begun.act, Act::Research(_)) && asked.contains(begun)
-            });
             chats.contains(session)
-                && !answers
-                && !have.reads(session)
-                && have.next(session).is_none()
+                && beside.has_none(session)
+                && beside.have.next(session).is_none()
                 && !roster.lent.contains_key(session)
         });
         // One whose processes name another conversation, or none, is not exchanged.
@@ -433,18 +457,11 @@ impl Chats for LiveChats {
         if !self.board.is_filled() {
             return Ok(BTreeSet::new());
         }
-        let have = self.looks.assignments(roster)?;
         let set = self.looks.settings();
         let hands = self.looks.company(&set).in_hand(roster)?;
-        let asked = self.looks.waited_at();
+        let beside = BesideRows::of(&self.looks, roster)?;
         let free = hands.into_iter().filter(|(session, hand)| {
-            let begun = roster.begun_for(session);
-            hand.rows.is_empty()
-                && hand.meant.is_empty()
-                && !have.reads(session)
-                && begun.is_none_or(|begun| {
-                    !matches!(begun.act, Act::Research(_)) || !asked.contains(begun)
-                })
+            hand.rows.is_empty() && hand.meant.is_empty() && beside.has_none(session)
         });
         Ok(free.map(|(session, _)| session).collect())
     }

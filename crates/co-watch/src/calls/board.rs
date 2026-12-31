@@ -177,6 +177,9 @@ pub struct OpenSeat {
     /// The sessions of those who gave it back since the duty's last pass.
     #[serde(skip)]
     pub left: BTreeSet<String>,
+    /// The sessions of those in whose chats the daemon does not open it: who gave it back at this commit, or let its time pass.
+    #[serde(skip)]
+    pub passed: BTreeSet<String>,
     /// The session of who gave the last verdict for it.
     #[serde(skip)]
     pub last: Option<String>,
@@ -204,9 +207,13 @@ impl OpenSeat {
         self.to.is_none() && self.able.contains(member)
     }
 
-    /// Whether the daemon opens it in a chat: a review of a pull request alone.
-    fn is_opened(&self) -> bool {
-        matches!(&self.act, Some(Act::Review { change, .. }) if change.pull_request().is_some())
+    /// Whether the daemon opens it in the chat of `member`: a review of a pull request alone, that the member did not pass on.
+    fn opens_for(&self, member: &str) -> bool {
+        let is_review = matches!(&self.act, Some(Act::Review { change, .. }) if change.pull_request().is_some());
+        is_review
+            && !self.waits
+            && !self.left.contains(member)
+            && !self.passed.contains(member)
     }
 
     /// Whether those who heard of it had `time` to take it at `now`.
@@ -1042,9 +1049,7 @@ impl SeatTakes {
     fn opens(&self, asking: &Asking) -> Result<bool, Refusal> {
         let member = asking.member.as_str();
         let waiting = self.sends.room.read(Mailroom::waited_at);
-        let fits = |_: &ChangeName, seat: &OpenSeat| {
-            !seat.waits && !seat.left.contains(member) && seat.is_opened()
-        };
+        let fits = |_: &ChangeName, seat: &OpenSeat| seat.opens_for(member);
         // Every take waits for the turn: what its member has in hand is read before.
         let is_open = self
             .board

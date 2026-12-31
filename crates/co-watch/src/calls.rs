@@ -1738,6 +1738,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let reading = self.reading(round, (vacant, last), &ask);
         let mut late = last.map(|last| last.late.clone()).unwrap_or_default();
         let had = reading.as_ref().and_then(|reading| reading.call.to.clone());
+        let passed = had.iter().chain(&late).chain(left.keys());
+        let passed: BTreeSet<String> = passed.cloned().collect();
         let (mut tells, mut assigned, mut opens) = (Vec::new(), None, None);
         let mut call = Call {
             group: group.clone(),
@@ -1770,8 +1772,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .filter(|given| !waits && (given.alone || last.is_none()))
             .map(|given| given.to)
             .or_else(|| {
-                let passed = had.iter().chain(&late).chain(left.keys());
-                let passed: BTreeSet<String> = passed.cloned().collect();
                 let opened = self.opened(round, vacant, &sitters, &passed);
                 opened.filter(|_| !waits)
             })
@@ -1779,8 +1779,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             // Any other open seat is only taken.
             late.extend(had);
             let action = round.action(vacant, &to);
-            if round.is_opened(vacant, &to) {
-                self.looked.idle.remove(&to);
+            // Whose chat is kept, or goes to another review, would hear nothing of it.
+            if round.is_opened(vacant, &to) && self.looked.idle.remove(&to) {
                 call.text.clone_from(&words.opened);
                 opens = Some(Opens {
                     to: to.clone(),
@@ -1884,6 +1884,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             heard: call.heard.clone(),
             asked: call.asked,
             left: BTreeSet::new(),
+            passed,
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             waits: waits && call.to.is_none() && !call.nobody,
             nobody: call.nobody,

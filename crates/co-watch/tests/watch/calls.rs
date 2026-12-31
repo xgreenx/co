@@ -818,11 +818,17 @@ pub(crate) fn judge() -> Kind {
 
 /// An event of PR 9.
 fn moved() -> GitHubEvent {
+    moved_at(URL)
+}
+
+/// An event of the request at `url`.
+pub(crate) fn moved_at(url: &str) -> GitHubEvent {
+    let PullRequestRef { repo, number } = pull(url);
     GitHubEvent {
         delivery: None,
         kind: EventKind::PullRequest,
-        repo: pull(URL).repo,
-        number: Some(pull(URL).number),
+        repo,
+        number: Some(number),
         head: None,
         outside: None,
         going: false,
