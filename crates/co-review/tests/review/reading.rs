@@ -1190,6 +1190,71 @@ fn a_function_without_room_leaves_it_to_the_others() -> Outcome {
     Ok(())
 }
 
+/// Breaks: count the direct callers without a line as if what the added lines call, whose lines stand before theirs, took no room.
+#[test]
+fn the_first_lines_count_the_callers_that_have_no_line() -> Outcome {
+    let long = |line: usize| format!("step({line});{}\n", "x".repeat(200_000));
+    let at = Shop::of(&(0..100).map(long).collect::<String>())?;
+    let called = |nth: usize| Named {
+        added: true,
+        ..named(&format!("called_{nth}"), 31)
+    };
+    let mut of = reached()?;
+    of.named = (0..20_000).map(called).collect();
+    of.steps.truncate(1);
+    let told = at.beside("", Some(&Answer::Reaches(of)), room(0))?;
+    let lines = told.lines.concat();
+    assert!(!lines.contains("- `near` ") && !lines.contains("- `by_trait` "));
+    let first = told.callers_here;
+    assert!(
+        first.contains("2 that call or use what changes, not even named"),
+        "{first}"
+    );
+    Ok(())
+}
+
+/// Breaks: write the head of a new or a deleted file in other numbers than git does, once another place of the change is cut.
+#[test]
+fn a_new_file_keeps_its_head_where_another_place_is_cut() -> Outcome {
+    let suite = Suite::open()?;
+    let path = suite.root().join("clone");
+    fs::create_dir(&path)?;
+    path.run(&["init", "-q", "-b", "main"]);
+    let long = |last: &str| {
+        let body = "    long();\n".repeat(2000);
+        format!("fn long() {{\n{body}    end({last});\n}}\n")
+    };
+    path.put("a.rs", &long("1"))?;
+    path.put("gone.rs", "fn gone() {\n}\n")?;
+    let base = path.commit_all("the base");
+    path.put("a.rs", &long("2"))?;
+    path.put("new.rs", "fn new() {\n    step();\n}\n")?;
+    fs::remove_file(path.join("gone.rs"))?;
+    let commit = path.commit_all("the head");
+    let clone = Checkout::at(&*path);
+    let plain = String::from_utf8(clone.tree_diff(&base, &commit)?)?;
+    let whole = clone.clone().by_function().tree_diff(&base, &commit)?;
+    let whole = String::from_utf8(whole)?;
+    let head = Head {
+        clone: &clone,
+        commit: &commit_id(&commit),
+        pr: &"https://github.com/acme/shop/pull/7".parse()?,
+    };
+    let patches = Patches {
+        plain: &plain,
+        whole: &whole,
+    };
+    let left = room(ReviewLength::default().bytes() - 2500);
+    let beside = head.beside(patches, None, left, None)?;
+    let text = Reading::of("", &whole, &beside, self::whole())
+        .parts()
+        .concat();
+    for shown in ["… in part: ", "@@ -0,0 +1,3 @@", "@@ -1,2 +0,0 @@"] {
+        assert!(text.contains(shown), "{shown}: {text}");
+    }
+    Ok(())
+}
+
 /// The unchanged lines call two hundred short functions, and four hundred callers stand two steps up. Breaks: reserve less for the
 /// direct caller than it is then asked for, so that places further up take the room of its code.
 #[test]

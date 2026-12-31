@@ -936,10 +936,14 @@ impl Head<'_> {
         let left_code = left.saturating_sub(told);
         let (whole, short) = shown.whole(groups, &texts, (left_code, lines_left));
         let (whole, short) = (Group::joined(whole), Group::joined(short));
-        // It is the first of its groups, so the lines of no other take its room.
         let near = short.iter().find(is_near);
+        // The lines of the groups before it take their room first.
+        let before = short.iter().take_while(|group| !is_near(group));
+        let before = Group::all_in_lines(before, lines_left).told;
+        let before: usize = before.iter().map(|one| one.text.len()).sum();
         let near_place = further.iter().copied().find(is_near);
-        unnamed += near.map_or(0, |group| group.unnamed(lines_left));
+        unnamed +=
+            near.map_or(0, |group| group.unnamed(lines_left.saturating_sub(before)));
         unnamed += near_place.map_or(0, |group| group.unnamed(left_places));
         let count = |group: Option<&Group<'_>>| group.map_or(0, |one| one.pieces.len());
         let near_whole: HashSet<(&str, u32)> = whole
