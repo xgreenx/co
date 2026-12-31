@@ -10,15 +10,20 @@ use std::{
 use co_callers::{
     Bounds,
     Compiler,
+    MakeError,
     Making,
     Outside,
 };
-use co_core::System;
+use co_core::{
+    Sha,
+    System,
+};
 use co_fixtures::github::Repo as _;
 use flate2::{
     Compression,
     write::GzEncoder,
 };
+use tempfile::TempDir;
 
 use crate::compiled::Written as _;
 
@@ -71,67 +76,128 @@ fn neither() {
 }
 "#;
 
+/// A build script that makes a program of 2.5 GB, which takes no room on the disk.
+const MAKES_LARGE: &str = r#"
+use std::os::unix::fs::PermissionsExt as _;
+
+fn main() {
+    let made = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("made");
+    std::fs::File::create(&made).unwrap().set_len(2_500_000_000).unwrap();
+    std::fs::set_permissions(&made, std::fs::Permissions::from_mode(0o555)).unwrap();
+}
+"#;
+
+/// A repository with one crate, whose test program is [`TESTS`], and the folder of its build.
+struct Shop {
+    clone: TempDir,
+    /// It goes with the shop, and `folder` lies in it.
+    _kept: TempDir,
+    folder: PathBuf,
+    commit: Sha,
+    toolchain: PathBuf,
+    runner: System,
+}
+
+impl Shop {
+    /// One with the build script `makes`.
+    fn of(makes: &str) -> Outcome<Shop> {
+        let clone = tempfile::tempdir()?;
+        let at = clone.path();
+        at.init("main");
+        let version = Compiler::SERVES.version();
+        let package =
+            "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        for (file, text) in [
+            (
+                "rust-toolchain.toml",
+                format!("[toolchain]\nchannel = \"{version}\"\n").as_str(),
+            ),
+            (
+                "Cargo.toml",
+                "[workspace]\nresolver = \"3\"\nmembers = [\"crates/shop\"]\n",
+            ),
+            ("crates/shop/Cargo.toml", package),
+            (
+                "crates/shop/src/main.rs",
+                "fn main() {\n    println!(\"open\");\n}\n",
+            ),
+            ("crates/shop/build.rs", makes),
+            ("crates/shop/tests/all/main.rs", TESTS),
+            // The place of a test decides, whatever the file holds.
+            ("crates/shop/tests/all/sandbox.rs", ""),
+        ] {
+            at.put(file, text)?;
+        }
+        at.lock()?;
+        let commit = at.commit_all("a shop").parse()?;
+        let told = Command::new("rustc")
+            .args(["--print", "sysroot"])
+            .output()?;
+        let toolchain =
+            PathBuf::from(String::from_utf8(told.stdout)?.trim()).canonicalize()?;
+        let kept = tempfile::tempdir()?;
+        Ok(Shop {
+            folder: kept.path().join("tests"),
+            clone,
+            _kept: kept,
+            commit,
+            toolchain,
+            runner: System::default(),
+        })
+    }
+
+    fn making(&self) -> Making<'_> {
+        Making {
+            clone: self.clone.path(),
+            commit: &self.commit,
+            folder: &self.folder,
+            compiler: Compiler::SERVES,
+            toolchain: &self.toolchain,
+            bounds: Bounds::default(),
+            runner: &self.runner,
+        }
+    }
+
+    /// A clippy that says that it reads.
+    fn packed() -> Outcome<Vec<u8>> {
+        let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+        packed.write_all(b"#!/bin/sh\necho reads\n")?;
+        Ok(packed.finish()?)
+    }
+}
+
 /// Breaks: build with cargo outside the fence; leave out the programs that a test starts, those of a build
 /// script too, or the clippy; start what the build
 /// wrote; keep incremental files; or name the crates of these tests anywhere.
 #[test]
 fn the_tests_of_a_commit_are_built_in_the_fence_and_run_outside() -> Outcome {
-    let clone = tempfile::tempdir()?;
-    let at = clone.path();
-    at.init("main");
-    let version = Compiler::SERVES.version();
-    let package = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
-    for (file, text) in [
-        (
-            "rust-toolchain.toml",
-            format!("[toolchain]\nchannel = \"{version}\"\n").as_str(),
-        ),
-        (
-            "Cargo.toml",
-            "[workspace]\nresolver = \"3\"\nmembers = [\"crates/shop\"]\n",
-        ),
-        ("crates/shop/Cargo.toml", package),
-        (
-            "crates/shop/src/main.rs",
-            "fn main() {\n    println!(\"open\");\n}\n",
-        ),
-        ("crates/shop/build.rs", MAKES),
-        ("crates/shop/tests/all/main.rs", TESTS),
-        // The place of a test decides, whatever the file holds.
-        ("crates/shop/tests/all/sandbox.rs", ""),
-    ] {
-        at.put(file, text)?;
-    }
-    at.lock()?;
-    let commit = at.commit_all("a shop").parse()?;
-    let told = Command::new("rustc")
-        .args(["--print", "sysroot"])
-        .output()?;
-    let toolchain =
-        PathBuf::from(String::from_utf8(told.stdout)?.trim()).canonicalize()?;
-    let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
-    packed.write_all(b"#!/bin/sh\necho reads\n")?;
-    let folder = tempfile::tempdir()?;
+    let shop = Shop::of(MAKES)?;
+    let making = shop.making();
+    let suites = making.suites(&Shop::packed()?)?;
     let scripts = tempfile::tempdir()?;
-    let making = Making {
-        clone: at,
-        commit: &commit,
-        folder: &folder.path().join("tests"),
-        compiler: Compiler::SERVES,
-        toolchain: &toolchain,
-        bounds: Bounds::default(),
-        runner: &System::default(),
-    };
-    let suites = making.suites(&packed.finish()?)?;
     let results = making.lay(suites)?.run(Outside {
-        compiler: &toolchain.join("bin"),
+        compiler: &shop.toolchain.join("bin"),
         scripts: scripts.path(),
-        runner: &System::default(),
+        runner: &shop.runner,
     })?;
     assert!(results.said.contains("1 passed"), "{}", results.said);
     assert!(results.red.is_empty(), "{}", results.said);
-    let compiled = folder.path().join("tests/aside/debug");
+    let compiled = shop.folder.join("aside/debug");
     assert!(compiled.join("build").exists());
     assert!(!compiled.join("incremental").exists());
+    Ok(())
+}
+
+/// Breaks: take a program of any size, or say of one that is too large that there is none.
+#[test]
+fn a_program_of_the_tests_past_the_bound_is_refused_with_its_size() -> Outcome {
+    let refused = Shop::of(MAKES_LARGE)?.making().suites(&Shop::packed()?);
+    let refused = refused.map(drop).expect_err("it was taken");
+    assert!(matches!(refused, MakeError::TooLarge { .. }), "{refused:?}");
+    let said = refused.to_string();
+    assert!(
+        said.ends_with("made has 2.5 GB, and 2.0 GB is the most that is taken"),
+        "{said}"
+    );
     Ok(())
 }

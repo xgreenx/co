@@ -25,6 +25,7 @@ use co_core::{
     RunError,
     SANDBOX_TESTS,
 };
+use co_sys::Bytes;
 use serde::Deserialize;
 use sha2::{
     Digest as _,
@@ -66,6 +67,8 @@ use std::{
 const SCRIPTS: &str = "node";
 /// The most of what a test program says that is kept.
 const SAID: u64 = 16 * 1024 * 1024;
+/// The most that a program of the tests has: it is not optimised and keeps its symbols, so it is far larger than a version's.
+const LARGEST: Bytes = Bytes(2 * Bytes::GB);
 /// How long one start of a test program may take.
 const TIME: Duration = Duration::from_secs(30 * 60);
 /// How long git may take to list the files of a commit.
@@ -251,7 +254,7 @@ impl Making<'_> {
                 continue;
             }
             // The build wrote the path as well, and below its target folder alone nothing of the checkout lies.
-            let bytes = Making::taken(&below, &path)?;
+            let bytes = Making::taken(&below, &path, LARGEST)?;
             if target.is("test") {
                 let own = suites.iter().find(|one| one.test == target.name);
                 starts.extend(own.map(|suite| (suite.clone(), path.clone())));
@@ -259,7 +262,7 @@ impl Making<'_> {
             programs.push(Program { path, bytes });
         }
         for path in Wrote::programs(&told.stdout)? {
-            let bytes = Making::taken(&below, &path)?;
+            let bytes = Making::taken(&below, &path, LARGEST)?;
             programs.push(Program { path, bytes });
         }
         LeftIn(&folder).end()?;
