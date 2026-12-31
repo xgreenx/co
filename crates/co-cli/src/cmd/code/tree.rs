@@ -147,11 +147,9 @@ impl<'w> Choice<'w> {
                 '|' if is_empty || matches!(signs.peek(), None | Some('|' | ')')) => {
                     return true;
                 }
+                '|' if around.is_empty() && is_blank => return true,
                 '|' => {
                     if around.is_empty() {
-                        if is_blank {
-                            return true;
-                        }
                         (is_blank, is_side) = (true, true);
                     }
                     true
