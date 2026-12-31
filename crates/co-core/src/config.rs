@@ -959,6 +959,18 @@ impl Default for ReviewLength {
     }
 }
 
+impl Switches for ReviewLength {
+    fn switches(&self) -> Positions {
+        let ReviewLength {
+            tokens: _,
+            tokens_per_1000_characters: _,
+            callers_whole: _,
+            outline,
+        } = *self;
+        vec![("printed.outline".to_owned(), outline.into())]
+    }
+}
+
 impl ReviewLength {
     /// Up to which step up the call stack callers stand whole.
     pub fn callers_whole(self) -> WholeSteps {

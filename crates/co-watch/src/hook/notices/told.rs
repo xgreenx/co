@@ -14,6 +14,7 @@ use co_core::{
     ShortSha as _,
 };
 use co_github::{
+    Ci,
     Login,
     Note,
     ReviewState,
@@ -100,6 +101,14 @@ pub(crate) enum Stand {
     Passed,
     /// These of them failed.
     Failed(Vec<String>),
+}
+
+impl Stand {
+    /// The checks `names`, each quoted.
+    fn list(names: &[String]) -> String {
+        let names: Vec<String> = names.iter().map(|name| Ci::quoted(name)).collect();
+        names.join(", ")
+    }
 }
 
 /// What a notice tells, as GitHub reads it now.
@@ -321,7 +330,7 @@ impl Told {
                     ),
                     Stand::Passed => format!("the checks of {head} passed"),
                     Stand::Failed(names) => {
-                        format!("checks of {head} failed: {}", names.join(", "))
+                        format!("checks of {head} failed: {}", Stand::list(names))
                     }
                 };
                 format!("{task}: the latest updates on {url}:\n- {new}")
@@ -343,7 +352,7 @@ impl Told {
                 let failing = if failing.is_empty() {
                     "no check named".to_owned()
                 } else {
-                    failing.join(", ")
+                    Stand::list(failing)
                 };
                 format!(
                     "{task}: {url}: CI red at {}{}: {failing}",

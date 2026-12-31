@@ -24,6 +24,7 @@ use co_core::{
     PullRequestRef,
     Sha,
     company,
+    one_line,
 };
 use indexmap::IndexSet;
 use jiff::{
@@ -1007,6 +1008,15 @@ impl Ci {
     pub const FIRST_WORKFLOW: &'static str = "the first workflow";
     /// How long after its last check ended such a head may still get one.
     const FRESH: Duration = Duration::from_secs(60);
+    /// The most characters of a check's name that a line quotes.
+    const NAME: usize = 60;
+
+    /// The `name` of a check in backticks, cut at [`Self::NAME`]. Whoever wrote the workflow chose it, somebody outside too: none
+    /// of its characters ends the quote or the line.
+    pub fn quoted(name: &str) -> String {
+        let name = one_line(&name.replace('`', ""));
+        format!("`{}`", name.beginning(Self::NAME))
+    }
 
     /// When a head without any workflow, whose last check ended at `last`, waits for none any more.
     pub(crate) fn settled(last: At) -> At {

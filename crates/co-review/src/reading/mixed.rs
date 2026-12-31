@@ -165,6 +165,9 @@ impl<'d> Placed<'d> {
         let old = self.chunk.old.start + count(before, '+');
         let new = self.chunk.new.start + count(before, '-');
         let (gone, stand) = (count(own, '+'), count(own, '-'));
+        // Of no lines git names the one before them.
+        let old = old - usize::from(gone == 0);
+        let new = new - usize::from(stand == 0);
         let text = self.lines[lines].concat();
         format!("@@ -{old},{gone} +{new},{stand} @@ {function}\n{text}")
     }

@@ -800,8 +800,6 @@ impl Approved {
 impl Standing {
     /// The most characters of a note's first line a line quotes; its link holds the rest.
     const QUOTED: usize = 200;
-    /// The most characters of a check's name.
-    const NAME: usize = 60;
 
     /// `pr` as `github` answers it now, with the requests it joins and where its two ends stood in that answer. Its
     /// checks and all else are asked together, so a push can fall between the two answers: where they name two heads
@@ -920,7 +918,7 @@ impl Standing {
             .partition(|name| self.ci.unstarted.contains(name));
         let named = |what: &str, names: Vec<&String>| {
             let names: Vec<String> =
-                names.into_iter().map(|name| Self::quoted(name)).collect();
+                names.into_iter().map(|name| Ci::quoted(name)).collect();
             (!names.is_empty()).then(|| format!("{what}: {}", names.join(", ")))
         };
         let parts: Vec<String> = [
@@ -953,13 +951,6 @@ impl Standing {
                     .join("; ")
             }
         }
-    }
-
-    /// The `name` of a check in backticks, cut at [`Self::NAME`]. Whoever wrote the workflow chose it, somebody outside too: none
-    /// of its characters ends the quote or the line.
-    fn quoted(name: &str) -> String {
-        let name = one_line(&name.replace('`', ""));
-        format!("`{}`", name.beginning(Self::NAME))
     }
 
     /// The first line of `text` that says something, without control characters and cut at [`Self::QUOTED`].
