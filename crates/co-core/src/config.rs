@@ -501,6 +501,12 @@ impl Build {
         Ok(asked.collect())
     }
 
+    /// The importances of `routing.toml` whose paths need none of those questions, as `reviews.toml` lists them.
+    pub fn skipped_rounds(&self) -> Result<Vec<String>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().skip_rounds)
+    }
+
     /// How long the printed text of a review is, as `reviews.toml` sets it.
     pub fn review_length(&self) -> Result<ReviewLength, ConfigError> {
         let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
@@ -893,6 +899,9 @@ struct Reviews {
     printed: ReviewLength,
     #[serde(default)]
     round: Vec<AskedRound>,
+    /// The importances of `routing.toml` whose paths need none of these rounds.
+    #[serde(default)]
+    skip_rounds: Vec<String>,
 }
 
 /// One more round of a review, as `reviews.toml` lists it under `[[round]]`.
