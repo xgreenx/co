@@ -1088,7 +1088,7 @@ fn the_author_of_a_joint_request_is_called_to_hand_it_in_wherever_their_chat_is(
     is_called(calls(&mut told, &draft));
     let pushed = Awaits {
         head: Some(commit_id("89abcdef0123")),
-        ..draft.clone()
+        ..draft
     };
     assert_eq!(calls(&mut told, &pushed), []);
     desk.is_joint(false);

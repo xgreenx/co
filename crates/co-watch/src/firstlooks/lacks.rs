@@ -249,12 +249,10 @@ impl LacksTold {
                     let hands_in =
                         new_ones.any(|lack| lack.mover == Mover::Author(Does::HandIn));
                     let calls = joint.filter(|_| hands_in);
-                    let Some(to) = hearers.of_reader(reader, &pr, calls) else {
-                        continue;
-                    };
-                    let says = awaits.says(&pr, reader, &new, calls);
-                    let of_pr = tells.entry(pr.clone()).or_default();
-                    of_pr.push(Tell::act(to, says, Wake::Now));
+                    let to = hearers.of_reader(reader, &pr, calls);
+                    let says = || awaits.says(&pr, reader, &new, calls);
+                    let told = to.map(|to| Tell::act(to, says(), Wake::Now));
+                    tells.entry(pr.clone()).or_default().extend(told);
                 }
             }
             after.insert(pr, now);
