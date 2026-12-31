@@ -1391,6 +1391,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "update samples folder",
                 "commands",
                 "free-functions",
+                "carried-clippy",
                 "settings",
                 "settings acts folder",
                 "settings check folder",

@@ -144,6 +144,7 @@ use cmd::{
     daemon::{
         DaemonArgs,
         calls::Calls,
+        compiler::Carried,
         hearing::StoreHearing,
     },
     disk::DiskArgs,
@@ -856,6 +857,11 @@ impl Cli {
             Cli::tell_used();
             return code;
         }
+        if let Area::CarriedClippy = &self.command {
+            let code = Carried::OURS.tell();
+            Cli::tell_used();
+            return code;
+        }
         // It reads code by its own words alone, on a machine without a company too.
         if let Area::Callers(CallersArgs::Make(args)) = &self.command {
             let code = args.run();
@@ -1006,6 +1012,10 @@ pub enum Area {
     /// starts it, since a text that nests deep enough ends whoever parses it.
     #[command(hide = true)]
     FreeFunctions(FreeFunctionsArgs),
+    /// The SHA-256 of the packed clippy that this program carries, by the bytes in it: a release compares it with the one that
+    /// it built.
+    #[command(hide = true)]
+    CarriedClippy,
     /// The settings the services read at their start, each read as they read it, which
     /// `co update` asks before a restart.
     #[command(hide = true)]
@@ -1086,7 +1096,9 @@ impl Command for Area {
             Area::Daemon(args) => args.queue(),
             Area::Page(args) => args.queue(),
             // Both run before any settings, store or queue are read.
-            Area::Init(_) | Area::FreeFunctions(_) => QueueCheck::Read,
+            Area::Init(_) | Area::FreeFunctions(_) | Area::CarriedClippy => {
+                QueueCheck::Read
+            }
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
             Area::Unreleased(args) => args.queue(),
@@ -1166,6 +1178,7 @@ impl Command for Area {
             Area::Init(args) => Ok(args.run()),
             // `Cli::run` answers it before the settings are read.
             Area::FreeFunctions(args) => Ok(args.alone()),
+            Area::CarriedClippy => Ok(Carried::OURS.tell()),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
             Area::Unreleased(args) => checked.hand(ctx, args),
