@@ -63,6 +63,7 @@ use co_store::{
     task::{
         LeftBy,
         MergedFinding,
+        MergedReview,
         Of,
         Task,
         Tasks as _,
@@ -287,30 +288,35 @@ impl<'t> Mended<'t> {
         let tasks: BTreeMap<&str, &'t Task> = found()
             .map(|one| (one.task.id.as_str(), one.task))
             .collect();
+        let reviews = tasks.into_values().flat_map(|task| {
+            let reviews = task.merged_reviews().into_iter();
+            reviews.map(move |review| (task, review))
+        });
+        let held = reviews.flat_map(|(task, review)| {
+            let MergedReview {
+                change, findings, ..
+            } = review;
+            findings.into_iter().filter_map(move |one| {
+                let at = (change.clone(), one.tags.place.trim());
+                Some((task, at, one.held?))
+            })
+        });
         let mut plans = BTreeMap::new();
         let mut mended = HashMap::new();
-        for task in tasks.into_values() {
-            for review in task.merged_reviews() {
-                for one in &review.findings {
-                    let at = (review.change.clone(), one.tags.place.trim());
-                    let Some(held) = one.held.filter(|_| waits.contains(&at)) else {
-                        continue;
-                    };
-                    let row = Subtask {
-                        task: match &held.task {
-                            Some(task) => task.clone(),
-                            None => task.id.parse().map_err(Refusal::of)?,
-                        },
-                        row: held.row.clone(),
-                    };
-                    let plan = match plans.entry(row.task.clone()) {
-                        Entry::Occupied(read) => read.into_mut(),
-                        Entry::Vacant(new) => new.insert(write.plan(row.task.as_str())?),
-                    };
-                    if plan.of_id(&row.row).any(|row| row.done()) {
-                        mended.insert(at, row);
-                    }
-                }
+        for (task, at, held) in held.filter(|(_, at, _)| waits.contains(at)) {
+            let row = Subtask {
+                task: match &held.task {
+                    Some(task) => task.clone(),
+                    None => task.id.parse().map_err(Refusal::of)?,
+                },
+                row: held.row.clone(),
+            };
+            let plan = match plans.entry(row.task.clone()) {
+                Entry::Occupied(read) => read.into_mut(),
+                Entry::Vacant(new) => new.insert(write.plan(row.task.as_str())?),
+            };
+            if plan.of_id(&row.row).any(|row| row.done()) {
+                mended.insert(at, row);
             }
         }
         Ok(Mended(mended))
