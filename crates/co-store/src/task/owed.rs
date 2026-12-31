@@ -25,7 +25,10 @@ use co_core::{
     Sha,
     Tags,
 };
-use co_github::Spoken;
+use co_github::{
+    Login,
+    Spoken,
+};
 
 use super::{
     Recorded,
@@ -146,6 +149,16 @@ impl Task {
     /// The comment for the author of `pr` that was begun and of which it is not known yet whether it is on GitHub.
     pub fn reply_begun(&self, pr: &PullRequestRef) -> Option<&Recorded<ReplyBegun>> {
         self.replies.get(pr)
+    }
+
+    /// Whether the log alone says that the author of `pr` is owed something: a finding or a reviewer's answer without an end, or a
+    /// comment that is on its way.
+    pub fn owes(&self, pr: &PullRequestRef) -> bool {
+        let answers = self.word_answers.get(pr);
+        let mut answers = answers.into_iter().flat_map(BTreeMap::keys);
+        self.reply_begun(pr).is_some()
+            || !self.owed(pr, &[]).is_empty()
+            || answers.any(|word| self.owed_end(pr, word).is_none())
     }
 
     /// Each finding on `pr`, in the order given.
@@ -271,10 +284,14 @@ impl Task {
                 });
             }
         }
-        // What the owner writes there is no word of a coworker.
+        // What the owner writes there is no word of a coworker, but where they opened it.
+        let of_owner = self
+            .outside
+            .get(pr)
+            .is_some_and(|by| Login::from(by.as_str()).is_owner());
         let words = spoken
             .iter()
-            .filter(|one| one.note.asks() && !one.note.author.is_owner());
+            .filter(|one| one.note.asks() && (of_owner || !one.note.author.is_owner()));
         for word in words {
             let item = OwedItem::Word {
                 page: word.note.url.clone(),

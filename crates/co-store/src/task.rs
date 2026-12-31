@@ -557,6 +557,8 @@ pub struct Task {
     pub outside: ByChange<String>,
     /// Those of them whose opener GitHub names one of the repository's own people.
     pub coworkers: BTreeSet<PullRequestRef>,
+    /// The commit that is still reviewed of each coworker's PR that merged or closed before its review was over.
+    pub reviews_owed: BTreeMap<PullRequestRef, Sha>,
     /// The ends of what a coworker was owed, by their request.
     pub owed_ended: BTreeMap<PullRequestRef, BTreeMap<OwedItem, OwedEnd>>,
     /// The comment to a coworker that was begun last on each request, until it is known whether it is there.
@@ -1016,11 +1018,20 @@ impl Task {
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 let url = settled.url.of(&*self).first().into_owned();
+                url.pull_request()
+                    .map(|link| self.reviews_owed.remove(link));
                 self.settled.remove(&url);
             }
             Body::PrSettled(settled) => {
                 let url = settled.url.of(&*self).first().into_owned();
                 self.settled.insert(url, Recorded::of(&event, settled));
+            }
+            Body::ReviewOwed(owed) => {
+                self.reviews_owed
+                    .insert(owed.url.clone(), owed.head.clone());
+            }
+            Body::ReviewEnded(ended) => {
+                self.reviews_owed.remove(&ended.url);
             }
             Body::Published(published) => {
                 self.published.insert(published.release.clone());
@@ -1490,6 +1501,24 @@ impl Task {
     pub fn recorded_state(&self, pr: &impl NamesChange) -> PrState {
         let end = self.settled.get(pr);
         end.map_or(PrState::Open, |end| end.body.state)
+    }
+
+    /// The commit that is still reviewed of `pr`, a coworker's, which merged or closed before its review was over; none for any
+    /// other.
+    pub fn goes_on(&self, pr: &impl NamesChange) -> Option<&Sha> {
+        let name = pr.name();
+        self.reviews_owed.get(self.shown_by(&name)?)
+    }
+
+    /// Whether reviewers are still called to `pr`, which it links: it neither merged nor closed, or its review goes on after that.
+    pub fn is_reviewed_on(&self, pr: &impl NamesChange) -> bool {
+        !self.settled.contains_key(pr) || self.goes_on(pr).is_some()
+    }
+
+    /// Each PR that reviewers are still called to.
+    pub fn prs_to_review(&self) -> impl Iterator<Item = &PullRequestRef> {
+        let links = self.prs.keys().filter(|pr| self.is_reviewed_on(*pr));
+        links.filter_map(|name| self.shown_by(name))
     }
 
     /// Each PR it links, or that shows a change of it.

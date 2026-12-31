@@ -977,7 +977,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// This session, as the writer of a task's events.
-    fn writer(&mut self) -> Writer<'_, dyn Carries<Error = CarryError> + '_> {
+    pub(crate) fn writer(&mut self) -> Writer<'_, dyn Carries<Error = CarryError> + '_> {
         Writer {
             session: &self.session,
             routing: &self.config.routing,
@@ -1872,7 +1872,7 @@ impl Company<'_> {
             if let Some(refusal) = task.pause_refusal() {
                 // A developer without `reviews` comes to write, whatever groups hold its role.
                 let reader = reviews.is_some() || role != DEVELOPER && self.config.routing.reviews(role);
-                if !reader || task.unsettled_prs().next().is_none() {
+                if !reader || task.prs_to_review().next().is_none() {
                     let reason = refusal.reason();
                     return Err(Refusal::new(format!(
                         "{reason} Only a {} joins it, while a pull request of it is open.",

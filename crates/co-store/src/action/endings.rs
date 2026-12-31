@@ -68,7 +68,8 @@ impl<'s> Endings<'s> {
         }
     }
 
-    /// Whether a task tells that `action` is over: a row by its plan, what is done on a request by its merge or close, a research
+    /// Whether a task tells that `action` is over: a row by its plan, what is done on a request by its merge or close and the
+    /// end of a review that outlives it, a research
     /// by the end of the row that has its name, else by that of its task.
     pub fn is_over(&mut self, action: &Action) -> Result<bool, StoreError> {
         Ok(match self.shown(action)?.act {
@@ -285,13 +286,23 @@ impl<'s> Endings<'s> {
                     (ChangeName::Number(*number), ChangeName::from(link.clone()))
                 });
                 let links: BTreeMap<ChangeName, ChangeName> = links.collect();
-                let settled = tasks.flat_map(|task| task.settled.keys());
-                let settled =
-                    settled.map(|change| links.get(change).unwrap_or(change).clone());
-                Changes {
-                    settled: settled.collect(),
-                    links,
-                }
+                let named =
+                    |change: &ChangeName| links.get(change).unwrap_or(change).clone();
+                // One that opened again is reviewed in another task than the one that closed over it.
+                let reviewed: BTreeSet<ChangeName> = tasks
+                    .clone()
+                    .filter(|task| task.open())
+                    .flat_map(|task| {
+                        let links = task.prs.keys();
+                        links.filter(|change| task.is_reviewed_on(*change))
+                    })
+                    .map(named)
+                    .collect();
+                let settled = tasks.flat_map(|task| task.settled.keys()).map(named);
+                let settled: BTreeSet<ChangeName> = settled
+                    .filter(|change| !reviewed.contains(change))
+                    .collect();
+                Changes { settled, links }
             }
         };
         Ok(self.changes.insert(changes))

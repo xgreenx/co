@@ -14,6 +14,7 @@ mod plan;
 mod reply;
 mod shape;
 mod take;
+mod theirs;
 mod turn_end;
 mod verdict;
 

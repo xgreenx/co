@@ -269,6 +269,8 @@ fn full() -> FakeGitHub {
         url(),
         Head {
             sha: sha(HEAD),
+            title: "Keys that turn".to_owned(),
+            ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
             additions: 3,
             deletions: 2,
             files: 1,

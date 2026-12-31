@@ -214,6 +214,8 @@ pub use event::{
     ReposRemoved,
     Resolved,
     Resumed,
+    ReviewEnded,
+    ReviewOwed,
     ReviewRound,
     ReviewsJudged,
     RouteName,

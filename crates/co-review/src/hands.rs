@@ -321,6 +321,7 @@ impl Hands {
             | Body::ReplyUndone(_)
             // The daemon posts what a team lead sends, and takes their other ends of an item with it.
             | Body::OwedEnded(_)
+            | Body::ReviewEnded(_)
             | Body::Published(_)
             | Body::RunOver(_)
             | Body::Paused(_)
@@ -350,6 +351,8 @@ impl Hands {
             | Body::PrWentInto(_)
             | Body::PushCounts(_)
             | Body::PrLook(_)
+            // co writes it with a verdict too, by what GitHub says.
+            | Body::ReviewOwed(_)
             // Of a change that no pull request shows it is refused beside this table.
             | Body::PrSettled(_)
             // This, `LookTaken` and `LookEnded` are taken only together, as `co look fails` writes them.

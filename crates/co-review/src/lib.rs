@@ -97,6 +97,7 @@ pub mod summary;
 pub mod take;
 pub mod tell;
 pub mod tested;
+pub mod theirs;
 pub mod untaken;
 pub mod verdict;
 pub mod wanted;

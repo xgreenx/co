@@ -44,6 +44,7 @@ mod step;
 mod summary;
 mod tag;
 mod take;
+pub mod theirs;
 mod unassign;
 mod unhold;
 mod verdict;
@@ -208,6 +209,12 @@ pub use step::StepArgs;
 pub use summary::SummaryArgs;
 pub use tag::TagArgs;
 pub use take::TakeArgs;
+pub use theirs::{
+    LetsIn,
+    TheirsArgs,
+    TheirsAsk,
+    TheirsRoute,
+};
 pub use unassign::UnassignArgs;
 pub use unhold::UnholdArgs;
 pub use verdict::{
@@ -322,6 +329,7 @@ handed! {
         Says(SaysArgs),
         Words(WordsArgs),
         Reply(ReplyArgs),
+        Theirs(TheirsArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
         HandUp(HandUpArgs),

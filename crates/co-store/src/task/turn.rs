@@ -1737,7 +1737,7 @@ impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
 
 impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
     /// What a PR waits for at its latest head in the thread; none for a PR the task does not link, or that is merged or
-    /// closed.
+    /// closed and whose review does not go on.
     ///
     /// The author, until its self-review is recorded there; a PR someone outside the company opened has none, so its
     /// turn starts with the reviewers, and the member that linked it acts as its author. Then the members bound to each
@@ -1752,7 +1752,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
     /// gave none, a standing `changes` is the author's once every position has a verdict, and else the manager merges.
     pub fn turn(&mut self, pr: &impl NamesChange) -> Result<Option<Turn>, C::Error> {
         let task = self.task;
-        if task.settled.contains_key(pr) {
+        if !task.is_reviewed_on(pr) {
             return Ok(None);
         }
         let Some(author) = task.prs.get(pr).map(String::as_str) else {
@@ -1920,6 +1920,24 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
         let approves = own.is_some_and(|own| own.decision == Decision::Approve);
         Ok(self.task.starts_with_its_author(pr) && own.is_none()
             || needed.is_authors_too() && !approves)
+    }
+
+    /// Whether each review that `pr` needs at `sha` is in, the team lead's too. Not so while nobody knows which it needs.
+    pub fn is_reviewed(
+        &mut self,
+        pr: &impl NamesChange,
+        sha: &Sha,
+    ) -> Result<bool, C::Error> {
+        let (task, subject) = (self.task, pr.subject());
+        let recorded = task.required_at(&subject, &task.thread(&subject), Some(sha));
+        let facts = self.needs.facts(task, &pr.name(), sha);
+        let needed = task.needed(pr, recorded, facts);
+        if !needed.is_known() {
+            return Ok(false);
+        }
+        let ballots = self.reviews(pr, Some(sha))?;
+        let is_in = |group: &Group| ballots.values().any(|one| one.role.meets(group));
+        Ok(needed.of_others().iter().all(is_in))
     }
 
     /// The seats a PR's author waits on at its latest head before it pushes again: the silent ones, and the

@@ -244,8 +244,24 @@ impl Index {
 
     /// Each change that neither merged nor closed, once, by the task it belongs to; none that two open tasks hold.
     pub fn unsettled(&self) -> impl Iterator<Item = Unsettled<'_>> {
-        let linked = self.tasks.values().flat_map(|task| {
-            let links = task.unsettled_links();
+        self.linked(|task, change| !task.settled.contains_key(change))
+    }
+
+    /// The same, and each coworker's that did while its review goes on: those that reviewers are called to.
+    pub fn to_review(&self) -> impl Iterator<Item = Unsettled<'_>> {
+        self.linked(|task, change| task.is_reviewed_on(change))
+    }
+
+    /// Each change that `takes` takes of the task it belongs to, once; none that two open tasks hold.
+    fn linked(
+        &self,
+        takes: impl Fn(&Task, &ChangeName) -> bool + Copy,
+    ) -> impl Iterator<Item = Unsettled<'_>> {
+        let linked = self.tasks.values().flat_map(move |task| {
+            let links = task
+                .prs
+                .iter()
+                .filter(move |(change, _)| takes(task, change));
             links.map(move |(change, by)| Unsettled {
                 change,
                 task,

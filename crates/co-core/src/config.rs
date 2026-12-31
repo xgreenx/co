@@ -26,6 +26,7 @@ use serde::{
 };
 
 use crate::{
+    at::At,
     company::{
         self,
         OWNER_WORD,
@@ -509,6 +510,12 @@ impl Build {
         Ok(reviews.unwrap_or_default().kept_back)
     }
 
+    /// Whose requests make a review task by themselves, as `reviews.toml` says; none where nobody's do.
+    pub fn theirs(&self) -> Result<Option<Theirs>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().theirs)
+    }
+
     /// The importances of `routing.toml` whose paths need none of those questions, as `reviews.toml` lists them.
     pub fn skipped_rounds(&self) -> Result<Vec<String>, ConfigError> {
         let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
@@ -912,6 +919,25 @@ struct Reviews {
     skip_rounds: Vec<String>,
     #[serde(default)]
     kept_back: Vec<ClosedPaths>,
+    #[serde(default)]
+    theirs: Option<Theirs>,
+}
+
+/// The requests of people that make a review task by themselves, as `reviews.toml` says under `[theirs]`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Theirs {
+    /// The accounts on GitHub in whose repositories they do.
+    pub organisations: Vec<String>,
+    /// From when on: one that was ready for review before makes none by itself.
+    pub since: At,
+}
+
+impl Theirs {
+    /// Whether a request of `repo` may make one.
+    pub fn covers(&self, repo: &Repo) -> bool {
+        self.organisations.iter().any(|account| repo.is_of(account))
+    }
 }
 
 /// What no coworker reads on a request before the owner says so, as `reviews.toml` lists it under `[[kept_back]]`.

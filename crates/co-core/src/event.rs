@@ -1430,6 +1430,25 @@ pub struct PrSettled {
     pub state: PrState,
 }
 
+/// A coworker's PR is about to be settled, and its review goes on all the same: its seats stay open, and its author is still told
+/// what was found. A settle that opens the PR again ends this too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewOwed {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// Its last commit, which the review judges.
+    pub head: Sha,
+}
+
+/// The review of a coworker's PR that merged or closed before is over: each role judged it, and its author was told all of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewEnded {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The commit that was judged.
+    pub head: Sha,
+}
+
 /// A release that a row of the plan names is out on GitHub.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Published {
@@ -2143,6 +2162,8 @@ bodies! {
     ReplyUndone => "reply-undone",
     WordAnswered => "word-answered",
     PrSettled => "settled",
+    ReviewOwed => "review-owed",
+    ReviewEnded => "review-ended",
     Published => "published",
     RunOver => "run-over",
     PrHeld => "held",

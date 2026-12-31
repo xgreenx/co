@@ -67,6 +67,8 @@ const PR: &str = "https://github.com/o/tool/pull/7";
 fn opened(member: bool) -> Head {
     Head {
         sha: commit_id(&"c".repeat(40)),
+        title: "Keys that turn".to_owned(),
+        ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
         additions: 1,
         deletions: 0,
         files: 1,

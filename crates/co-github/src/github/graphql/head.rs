@@ -30,6 +30,8 @@ use crate::github::{
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HeadRaw {
     head_ref_oid: Sha,
+    title: String,
+    created_at: Stamp,
     additions: u64,
     deletions: u64,
     changed_files: u64,
@@ -41,6 +43,7 @@ pub(crate) struct HeadRaw {
     base_ref_name: String,
     head_ref_name: String,
     timeline_items: Nodes<BaseMove>,
+    readied: Nodes<Readied>,
     review_requests: Nodes<ReviewRequest>,
     requests: Nodes<RequestedAt>,
 }
@@ -50,6 +53,13 @@ pub(crate) struct HeadRaw {
 #[serde(rename_all = "camelCase")]
 struct BaseMove {
     old_base: String,
+}
+
+/// The moment its author marked a draft ready.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Readied {
+    created_at: Stamp,
 }
 
 /// A review asked of a user or a team; none where the reader may not see whom.
@@ -100,6 +110,12 @@ impl From<HeadRaw> for Head {
             .collect();
         Self {
             sha: raw.head_ref_oid,
+            title: raw.title,
+            ready_since: raw
+                .readied
+                .nodes
+                .last()
+                .map_or(raw.created_at.0, |readied| readied.created_at.0),
             additions: raw.additions,
             deletions: raw.deletions,
             files: raw.changed_files,

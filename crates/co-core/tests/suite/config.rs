@@ -239,6 +239,22 @@ fn the_review_task_reads() {
     assert_eq!(task.as_deref(), Some("T-0004"));
 }
 
+/// Breaks: make tasks where the settings name nobody; or cover a repository of another account.
+#[test]
+fn whose_requests_make_a_task_reads() {
+    let company = Rewritten::new();
+    let theirs = || company.build().theirs().expect("reviews.toml reads");
+    assert_eq!(theirs(), None);
+    company.rewrite(
+        "reviews.toml",
+        "task = \"T-0004\"\n",
+        "[theirs]\norganisations = [\"acme\"]\nsince = \"2026-12-17T08:00:00+00:00\"\n",
+    );
+    let theirs = theirs().expect("they are named");
+    let covers = |repo: &str| theirs.covers(&repo.parse().expect("a repository"));
+    assert_eq!([covers("acme/site"), covers("bcme/site")], [true, false]);
+}
+
 /// Breaks: read no task for what is left for later; or name one where the settings name none.
 #[test]
 fn the_task_for_what_is_left_for_later_reads() {
