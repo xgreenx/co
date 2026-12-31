@@ -1773,7 +1773,7 @@ impl Plain<'_> {
             world,
             calls: Cell::new(0),
             shows: None,
-            cwd: world.clone.to_path_buf(),
+            cwd: world.clone.clone(),
         }
     }
 
