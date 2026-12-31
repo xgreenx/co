@@ -1,4 +1,4 @@
-# What licences.py asks about the crates inside the program.
+# What `co-licences` asks about the crates inside the program.
 #
 # accepted: the licences a crate may name, word for word as its Cargo.toml writes them. A new one is read by a person
 #           before it stands here: may the program be given away with this code inside, and on what terms?
