@@ -3,6 +3,7 @@
 
 use std::{
     ffi::OsString,
+    iter,
     process,
     sync::{
         Arc,
@@ -37,6 +38,7 @@ use co_store::{
         Act,
         NamedAction,
     },
+    order::Subtask,
     roster::{
         Roster,
         Session,
@@ -62,10 +64,14 @@ use co_watch::{
 use crate::{
     Company,
     cmd::{
-        company::seat::{
-            Keeps,
-            Prints,
-            SeatArgs,
+        company::{
+            StateArgs,
+            TakeArgs,
+            seat::{
+                Keeps,
+                Prints,
+                SeatArgs,
+            },
         },
         hook::{
             call::ToolCall,
@@ -155,7 +161,7 @@ impl Identify for WithOwnSeat {
     }
 }
 
-/// Runs the take of a review in the place of its reader.
+/// Runs what opens an action in the place of its member.
 pub struct Reader {
     /// The store.
     pub store: Arc<Store>,
@@ -177,23 +183,8 @@ impl Reader {
             Some(at) => Company::owes(&at, owed),
             None => String::new(),
         };
-        let mut env = self.env.clone();
-        // No tool shows these results, so none cuts them.
-        let shown = Printed::MOST.to_string();
-        let [chat, runs] = Session::VARIABLES;
-        let said = [
-            (chat, came.session),
-            (runs, came.conversation),
-            (Printed::VARIABLE, &shown),
-        ];
-        let said = said.map(|(name, value)| (OsString::from(name), value.into()));
-        env.0.extend(said);
-        let seat = Session {
-            id: came.session.to_owned(),
-            claude: Some(came.conversation.to_owned()),
-        };
-        let place = Company::new(&env, self.build.clone(), SystemClock)
-            .in_chat(seat, came.folder.into());
+        let env = self.env_of(came);
+        let place = self.place(&env, came);
         let Prints { calls, keeps } =
             SeatArgs::opened((&place, &self.store), (taken, &owed))?;
         let parts = calls.iter().flat_map(|call| SeenPart::marks(&call.printed));
@@ -206,8 +197,58 @@ impl Reader {
         Ok(Opened { calls, marks })
     }
 
-    /// Writes down that the chat that `came` to a review holds what `laid` tells of.
+    /// What the chat that `came` to `row` reads of it: its take, and where each of its open requests stands.
+    pub fn goes_on(&self, came: Came<'_>, row: &Subtask) -> Result<Opened, Refusal> {
+        let env = self.env_of(came);
+        let place = self.place(&env, came);
+        let Some((take, requests)) = TakeArgs::opened((&place, &self.store), row)? else {
+            return Ok(Opened::default());
+        };
+        let stand = requests.iter().filter_map(|request| {
+            StateArgs::opened(&place, request).unwrap_or_else(|why| {
+                // Its take names the request.
+                tracing::warn!(%request, %why, "where a request stands is not laid in a chat");
+                None
+            })
+        });
+        Ok(Opened {
+            calls: iter::once(take).chain(stand).collect(),
+            marks: Marks::default(),
+        })
+    }
+
+    /// The environment of the command that is run for the chat that `came`.
+    fn env_of(&self, came: Came<'_>) -> Env {
+        let mut env = self.env.clone();
+        // No tool shows these results, so none cuts them.
+        let shown = Printed::MOST.to_string();
+        let [chat, runs] = Session::VARIABLES;
+        let said = [
+            (chat, came.session),
+            (runs, came.conversation),
+            (Printed::VARIABLE, &shown),
+        ];
+        let said = said.map(|(name, value)| (OsString::from(name), value.into()));
+        env.0.extend(said);
+        env
+    }
+
+    /// The company as the member of the chat that `came` finds it, whose commands have `env`.
+    fn place<'e>(&self, env: &'e Env, came: Came<'_>) -> Company<'e> {
+        let seat = Session {
+            id: came.session.to_owned(),
+            claude: Some(came.conversation.to_owned()),
+        };
+        Company::new(env, self.build.clone(), SystemClock)
+            .in_chat(seat, came.folder.into())
+    }
+
+    /// Writes down that the chat that `came` to an action holds what `laid` tells of.
     pub fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
+        if let Act::Work(row) = &came.action.act {
+            let env = self.env_of(came);
+            return TakeArgs::landed((&self.place(&env, came), &self.store), row);
+        }
         let place = Company::new(&self.env, self.build.clone(), SystemClock);
         let conversation: Conversation =
             came.conversation.parse().map_err(Refusal::of)?;
@@ -227,7 +268,7 @@ impl Reader {
     }
 }
 
-/// Takes the reviews that chats come to.
+/// Opens the rows and the reviews that chats come to: a review it takes.
 pub struct TakesReviews {
     /// The seats.
     pub seats: SeatTakes,
@@ -241,9 +282,6 @@ pub struct TakesReviews {
 
 impl Opens for TakesReviews {
     fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
-        let Act::Review { change, .. } = &came.action.act else {
-            return Ok(Opened::default());
-        };
         let roster = self.reader.store.reading().roster()?;
         let Some(member) = roster.by_session(came.session) else {
             return Ok(Opened::default());
@@ -255,6 +293,15 @@ impl Opens for TakesReviews {
             session,
         };
         let conversation = came.conversation.to_owned();
+        let change = match &came.action.act {
+            Act::Review { change, .. } => change,
+            Act::Work(row) => {
+                return self
+                    .seat
+                    .during(asking, conversation, || self.reader.goes_on(came, row));
+            }
+            _ => return Ok(Opened::default()),
+        };
         let taken = self
             .seats
             .take(&asking, &conversation, Some(change.clone()))

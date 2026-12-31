@@ -519,9 +519,16 @@ fn the_rows_of_a_piece_go_on_in_one_conversation() -> Outcome {
     desk.begins("dev-row", "c-1", HEARD, true)?;
     let desk = desk.later();
     desk.gives("dev-row", &["A"])?;
-    for (row, anew) in [("B", false), ("C", false), ("D", true)] {
+    for (row, anew, others) in [
+        ("B", false, &["A", "C"][..]),
+        ("C", false, &["A", "B"]),
+        ("D", true, &[]),
+    ] {
         let took = desk.co("dev-row").has_taken(desk.id(), row)?;
-        assert_eq!(took.ok_or("it is taken")?.anew, anew, "{row}");
+        let took = took.ok_or("it is taken")?;
+        assert_eq!(took.anew, anew, "{row}");
+        let joined: Vec<&str> = took.joined.iter().map(|row| row.id()).collect();
+        assert_eq!(joined, others, "the rest of the piece of {row}");
     }
     Ok(())
 }

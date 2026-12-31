@@ -113,8 +113,16 @@ impl ChatProcesses {
 
     /// What keeps the chat of `session` as it is now; none where nothing does.
     pub fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
-        let live = self.live(session)?;
-        if ChatProcesses::work(&live) {
+        self.keeps_of(session, &self.live(session)?)
+    }
+
+    /// The same of its processes `live`.
+    fn keeps_of(
+        &self,
+        session: &str,
+        live: &[SessionRecord],
+    ) -> Result<Option<String>, Refusal> {
+        if ChatProcesses::work(live) {
             return Ok(Some("a turn runs in it".to_owned()));
         }
         if self.hearing.wakes()?.contains(session) {
@@ -134,7 +142,7 @@ impl ChatProcesses {
         if typed {
             return Ok(Some("a person typed in it a moment ago".to_owned()));
         }
-        let why = match self.behind_of(session, &live)? {
+        let why = match self.behind_of(session, live)? {
             None => "its process does not say what it runs",
             Some(behind) if !behind.is_empty() => "a command runs in its background",
             Some(_) => return Ok(None),
@@ -286,14 +294,22 @@ impl Chats for LiveChats {
                 free,
                 going,
             };
-            let keeps = |session: &str| Ok(self.keeps(session)?.is_some());
+            let keeps = |session: &str| Ok(self.processes.keeps(session)?.is_some());
             next.extend(offers.next(keeps, begins)?);
         }
         Ok(next)
     }
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
-        self.processes.keeps(session)
+        let live = self.processes.live(session)?;
+        let why = self.processes.keeps_of(session, &live)?;
+        if why.is_some() {
+            // Not read again: a turn that ended since would look as if it had rested all along.
+            for record in live {
+                self.stirs.awaits(record);
+            }
+        }
+        Ok(why)
     }
 
     fn awaits(&self, session: &str) -> Result<(), Refusal> {

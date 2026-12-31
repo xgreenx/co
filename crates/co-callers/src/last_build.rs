@@ -29,12 +29,12 @@ pub struct LastBuild<'b> {
 
 /// A line of what cargo tells of a part of a package.
 #[derive(Deserialize)]
-struct Part {
+pub(crate) struct Part {
     package_id: String,
     #[serde(default)]
     filenames: Vec<PathBuf>,
-    /// The folder that its build script wrote to.
-    out_dir: Option<PathBuf>,
+    /// The folder that its build script wrote to, whose path the package may be compiled with.
+    pub(crate) out_dir: Option<PathBuf>,
     target: Option<Named>,
 }
 
@@ -52,6 +52,15 @@ struct Took {
     parts: BTreeSet<String>,
     /// Its programs, which cargo tells of by the copies beside all folders.
     programs: BTreeSet<String>,
+}
+
+impl Part {
+    /// Those of the checkout's own packages, of cargo's lines `told`.
+    pub(crate) fn own(told: &[u8]) -> impl Iterator<Item = Part> {
+        told.split(|byte| *byte == b'\n')
+            .filter_map(|line| serde_json::from_slice::<Part>(line).ok())
+            .filter(|part| part.package_id.contains("path+file:"))
+    }
 }
 
 impl LastBuild<'_> {
@@ -83,13 +92,7 @@ impl LastBuild<'_> {
     /// What it took of each package of the checkout, from the folder `build`.
     fn took(&self, build: &Path) -> BTreeMap<String, Took> {
         let mut all: BTreeMap<String, Took> = BTreeMap::new();
-        for line in self.told.split(|byte| *byte == b'\n') {
-            let Ok(part) = serde_json::from_slice::<Part>(line) else {
-                continue;
-            };
-            if !part.package_id.contains("path+file:") {
-                continue;
-            }
+        for part in Part::own(self.told) {
             let took = all.entry(part.package_id).or_default();
             for path in part.filenames.iter().chain(&part.out_dir) {
                 let below = path.strip_prefix(build).ok().and_then(Path::to_str);
