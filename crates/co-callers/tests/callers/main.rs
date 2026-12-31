@@ -2,6 +2,7 @@
 //! reach it.
 
 mod affected;
+mod answered;
 mod checkout;
 mod code;
 mod compiled;
@@ -13,6 +14,7 @@ mod form;
 mod free;
 mod guards;
 mod holes;
+mod last_build;
 mod lints;
 mod loaded;
 mod older;
@@ -42,6 +44,7 @@ use co_callers::{
     Entries,
     Index,
     Kind,
+    Namer,
     NoIndex,
     Shelf,
     Source,
@@ -907,7 +910,8 @@ fn every_way_is_kept_and_read_again() {
         ]
     );
     assert_eq!(kept.newest().expect("read").as_ref(), Some(&traces));
-    assert!(traces.passes(LIB) && !traces.passes("crates/post/src/other.rs"));
+    let written = String::from_utf8(traces.written().expect("written")).expect("text");
+    assert!(written.contains(LIB) && !written.contains("crates/post/src/other.rs"));
     let path = state.path().join(format!("traces/a/post/7/{head}.json.gz"));
     assert!(path.exists(), "{}", path.display());
 }
@@ -952,7 +956,11 @@ fn a_trace_holds_the_repository_s_own_code_alone_and_no_test() {
     for step in ways.iter().flat_map(|way| &way.through) {
         assert_eq!(step.at.file, LIB, "{}", step.name);
     }
-    assert!(!traces.passes(TESTS));
+    let written = String::from_utf8(traces.written().expect("written")).expect("text");
+    assert!(
+        written.contains(LIB) && !written.contains(TESTS),
+        "{written}"
+    );
 }
 
 /// Whoever names a type may meet its change, even where it has no function.
@@ -967,7 +975,7 @@ fn a_changed_type_reaches_who_names_it() {
         &[("struct Settings", "Settings#", Some("pub struct Settings"))],
     ));
     assert_eq!(name, "Settings");
-    assert_eq!(ways, ["FileForm read_settings, untested: read_settings?"]);
+    assert_eq!(ways, ["FileForm read_settings, untested: read_settings"]);
     let flag = (
         "pub struct SendArgs {}",
         "pub struct SendArgs {\n    loud: bool,\n}",
@@ -1040,9 +1048,10 @@ fn who_names_the_type_is_told_beside_a_direct_call() {
     assert_eq!(callers, [("deliver", false), ("read_settings", true)]);
 }
 
-/// Breaks: name what an unchanged line of a changed function uses, or what the change alters itself.
+/// Breaks: leave out what an unchanged line of a changed function uses, or tell it as used by an added one; name what a
+/// function uses that the change leaves; or name what the change alters itself.
 #[test]
-fn what_an_added_line_uses_is_told_with_its_lines() {
+fn what_a_changed_function_uses_is_told_with_its_lines() {
     let calls = (
         "        deliver();\n    }\n}\n\npub struct Watch",
         "        deliver();\n        size();\n    }\n}\n\npub struct Watch",
@@ -1052,11 +1061,105 @@ fn what_an_added_line_uses_is_told_with_its_lines() {
         let post = Post::new();
         let head = post.change_with(changes, names);
         let named = post.reaches(&post.base, head).named;
-        let told = named.into_iter().map(|one| (one.name, one.body.len()));
+        assert!(named.iter().all(|one| !one.is_type));
+        let told = named
+            .into_iter()
+            .map(|one| (one.name, one.body.len(), one.added));
         told.collect::<Vec<_>>()
     };
-    assert_eq!(named(&[calls]), [("size".to_owned(), 3)]);
-    assert_eq!(named(&[calls, ("    1;", "    4;")]), []);
+    let guard = || ("deliver".to_owned(), 5, false);
+    assert_eq!(named(&[calls]), [guard(), ("size".to_owned(), 3, true)]);
+    assert_eq!(named(&[calls, ("    1;", "    4;")]), [guard()]);
+}
+
+/// Break: name a changed item in the outline of its file, or leave out one that the change leaves.
+#[test]
+fn the_rest_of_a_changed_file_is_told() {
+    let post = Post::new();
+    let head = post.change(&[("    1;", "    4;")]);
+    let reaches = post.reaches(&post.base, head);
+    let outline = reaches.outline.iter().map(|one| one.name.as_str());
+    let outline: Vec<&str> = outline.collect();
+    assert!(outline.contains(&"checked"), "{outline:?}");
+    assert!(!outline.contains(&"size"), "{outline:?}");
+}
+
+/// Breaks: leave out a step up the call stack, or name a function at two of them; tell what a caller calls that is not one
+/// step nearer; take who reads a constant for a caller; or leave that one out.
+#[test]
+fn the_functions_above_a_change_are_told_step_by_step() {
+    let told = |old: &str, new: &str| {
+        let post = Post::new();
+        let head = post.change(&[(old, new)]);
+        let reaches = post.reaches(&post.base, head);
+        let names = |namers: &[Namer]| -> Vec<String> {
+            let one =
+                |one: &Namer| format!("{} > {}", one.step.name, one.uses.join(", "));
+            namers.iter().map(one).collect()
+        };
+        let steps: Vec<Vec<String>> = reaches
+            .steps
+            .iter()
+            .map(|step| names(&step.callers))
+            .collect();
+        (steps, names(&reaches.users))
+    };
+    let (steps, users) = told("    1;", "    4;");
+    let above: [&[&str]; 3] = [
+        &["checked > size"],
+        &["deliver > checked"],
+        &["SendArgs::run > deliver", "Drill::pass > deliver"],
+    ];
+    assert_eq!(steps, above);
+    assert_eq!(users, Vec::<String>::new());
+    let (steps, users) = told("LIMIT: u32 = 3", "LIMIT: u32 = 4");
+    assert_eq!(steps, Vec::<Vec<String>>::new());
+    assert_eq!(users, ["deliver > LIMIT"]);
+}
+
+/// Breaks: tell who names the type of a changed function as one who uses a changed type; or take who names a changed type for
+/// unsure, as if a trait stood between.
+#[test]
+fn who_uses_a_changed_type_is_sure_and_who_may_run_a_function_by_its_type_is_not() {
+    let told = |change: (&str, &str), names: &[Name]| {
+        let post = Post::new();
+        let head = post.change_with(&[change], names);
+        let reaches = post.reaches(&post.base, head);
+        let names = |namers: &[Namer]| -> Vec<(String, bool)> {
+            let one = |one: &Namer| (one.step.name.clone(), one.step.unsure);
+            namers.iter().map(one).collect()
+        };
+        (names(&reaches.users), names(&reaches.by_type))
+    };
+    let reads = |unsure: bool| vec![("read_settings".to_owned(), unsure)];
+    let of_type = told(
+        ("pub struct Settings {}", "pub struct Settings(u8);"),
+        &[("struct Settings", "Settings#", Some("pub struct Settings"))],
+    );
+    assert_eq!(of_type, (reads(false), Vec::new()));
+    let of_function = told(("        3;", "        6;"), &[]);
+    assert_eq!(of_function, (Vec::new(), reads(true)));
+}
+
+/// Breaks: take a caller that changed too for sure since the first name that it uses is, though a later one is not.
+#[test]
+fn a_changed_caller_is_unsure_where_one_of_its_uses_is() {
+    let post = Post::new();
+    let head = post.change_with(
+        &[
+            ("pub struct Settings {}", "pub struct Settings(u8);"),
+            ("        3;", "        6;"),
+            ("::<Settings>();\n", "::<Settings>();\n    7;\n"),
+        ],
+        &[("struct Settings", "Settings#", Some("pub struct Settings"))],
+    );
+    let callers = post.reaches(&post.base, head).changed_callers(|_| true);
+    let callers: Vec<(&str, String, bool)> = callers
+        .iter()
+        .map(|one| (one.step.name.as_str(), one.uses.join(", "), one.step.unsure))
+        .collect();
+    let uses = "Settings, Settings::from_str".to_owned();
+    assert_eq!(callers, [("read_settings", uses, true)]);
 }
 
 /// A module of tests inside the program, a function for tests alone and a new benchmark are no callers and no change;

@@ -404,6 +404,7 @@ fn a_member_writes_where_nobody_else_is_awaited() {
         (vec![], true),
         (vec![open(Mover::Author(Does::Mend))], true),
         (vec![open(Mover::Author(Does::Answer))], true),
+        (vec![open(Mover::Author(Does::HandIn))], true),
         (vec![Requested::Draft], true),
         (vec![open(lead()), Requested::Draft], true),
         (
@@ -422,10 +423,10 @@ fn a_member_writes_where_nobody_else_is_awaited() {
     ] {
         let requests = requests(&stands);
         let mut stood = Stood::of(&taken, &requests, None, None);
-        assert_eq!(stood.writes(&requests, None), writes, "{stands:?}");
+        assert_eq!(stood.writes(&requests), writes, "{stands:?}");
         let waits = Stood::of(&waits, &requests, None, None);
-        assert!(!waits.writes(&requests, None), "{stands:?}, and it waits");
+        assert!(!waits.writes(&requests), "{stands:?}, and it waits");
         stood.next = stood.next.stopped();
-        assert!(!stood.writes(&requests, None), "{stands:?}");
+        assert!(!stood.writes(&requests), "{stands:?}");
     }
 }

@@ -30,12 +30,13 @@ use co_github::{
     Blocked,
     ByPr,
     Carry,
+    GitHub,
+    GitHubError,
     Head,
     Known,
     Login,
     MergeState,
     Unread,
-    github::GitHub,
 };
 use co_messages::{
     members::{
@@ -162,34 +163,27 @@ impl Followed {
         questions: &TaskQuestions,
     ) -> Vec<Followed> {
         let mut followed = Vec::new();
-        for task in index.tasks() {
-            for pr in task.unsettled_prs() {
-                let owner = index
-                    .task_of(&pr.into())
-                    .ok()
-                    .flatten()
-                    .is_some_and(|owner| owner.id == task.id);
-                let thread = task.thread(&pr.into());
-                let last = thread.iter().rev().find_map(|entry| entry.counted());
-                if !owner || last.is_none_or(|last| last.decision != Decision::Approve) {
-                    continue;
-                }
-                if questions.blocks(task, pr) {
-                    continue;
-                }
-                let links = index.tasks().filter(|task| task.prs.contains_key(pr));
-                followed.push(Followed {
-                    own: OwnChecks::<()>::allowed(table, pr, links),
-                    asking: index
-                        .tasks()
-                        .filter(|task| task.asks_owner(pr))
-                        .cloned()
-                        .collect(),
-                    pr: pr.clone(),
-                    task: task.clone(),
-                    lead: task.lead(gone).unwrap_or(MANAGER).to_owned(),
-                });
+        for one in index.unsettled() {
+            let Some(pr) = one.pr() else { continue };
+            let thread = one.task.thread(&pr.into());
+            let last = thread.iter().rev().find_map(|entry| entry.counted());
+            if last.is_none_or(|last| last.decision != Decision::Approve)
+                || one.is_blocked(questions)
+            {
+                continue;
             }
+            let links = index.tasks().filter(|task| task.prs.contains_key(pr));
+            followed.push(Followed {
+                own: OwnChecks::<()>::allowed(table, pr, links),
+                asking: index
+                    .tasks()
+                    .filter(|task| task.asks_owner(pr))
+                    .cloned()
+                    .collect(),
+                pr: pr.clone(),
+                task: Task::clone(one.task),
+                lead: one.task.lead(gone).unwrap_or(MANAGER).to_owned(),
+            });
         }
         followed
     }
@@ -205,12 +199,12 @@ impl Followed {
         let subject = (&self.pr).into();
         let mut turns = self.task.turns(carry);
         let ballots = turns.ballots(&subject, Some(sha), None)?;
-        let Some(last) = ballots.values().last().copied() else {
+        let Some((_, last)) = ballots.everyones().next_back() else {
             return Ok(None);
         };
         if ballots
-            .values()
-            .any(|verdict| verdict.decision != Decision::Approve)
+            .everyones()
+            .any(|(_, verdict)| verdict.decision != Decision::Approve)
         {
             return Ok(None);
         }
@@ -227,6 +221,22 @@ impl Followed {
             missing: turns.missing(&self.pr, sha, own)?.unwrap_or_default(),
             said: turns.said(&self.pr, Some(sha), &self.asking)?,
         }))
+    }
+}
+
+/// The paths that several PRs change, asked for in one call.
+struct Listed<'g, G> {
+    github: &'g G,
+    paths: ByPr<Option<Vec<String>>>,
+}
+
+impl<G: GitHub> ChangedPaths for Listed<'_, G> {
+    /// By a question of its own for one that the call did not list.
+    fn paths(&self, pr: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
+        match self.paths.get(pr) {
+            Some(Some(paths)) => Ok(Some(paths.clone())),
+            Some(None) | None => self.github.paths(pr),
+        }
     }
 }
 
@@ -373,7 +383,7 @@ impl fmt::Display for Waits<'_> {
                 ..
             }) => {
                 write!(f, "the end of {}'s hold", called(by))?;
-                if let Some(finder) = finder {
+                if let Some(finder) = finder.as_ref().filter(|finder| *finder != by) {
                     write!(f, " by the word of {}", called(finder))?;
                 }
                 write!(f, ", set {at}: {reason}")
@@ -387,6 +397,8 @@ impl fmt::Display for Waits<'_> {
 impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
     const NAME: &'static str = "approved";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = ApprovedTold;
     type Error = PassError;
 
@@ -421,6 +433,20 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         }
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         carry.expect(&prs.iter().collect::<Vec<_>>());
+        let mut listed = Listed {
+            github: &*self.github,
+            paths: ByPr::new(),
+        };
+        let open: Vec<PullRequestRef> = heads
+            .iter()
+            .filter(|(_, head)| head.state == PrState::Open && !head.draft)
+            .map(|(pr, _)| pr.clone())
+            .collect();
+        if !open.is_empty() {
+            // One that is not told is asked for by itself.
+            (listed.paths, _) =
+                Answers::of(self.github.changed_paths(&open), &open).apart();
+        }
         let judge = Judge {
             table,
             github: &*self.github,
@@ -429,20 +455,25 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
             yes: &*self.yes,
             config: &set.config,
         };
-        // Whose merge it is, whose word it lacks for that, and the decision that holds for it. Whoever opened one from
+        // Whose merge it is, whose word it lacks for that, the decision that holds for it, and the roles that may still leave
+        // it to the company. Whoever opened one from
         // outside merges it, whatever the table says of the repository.
         let whose = |one: &Followed, head: &Head, said: &Said| {
             if head.outside() {
-                return Ok((Whose::Company, None, None));
+                return Ok((Whose::Company, None, None, Vec::new()));
             }
             let pr = &one.pr;
             let files = self.github.whole_files(pr).map_err(Refusal::of)?;
             let ruling = judge.over(pr, said, files.as_deref(), &NoReviews);
-            match ruling.map_err(Refusal::of)? {
-                Ruling::Company => return Ok((Whose::Company, None, None)),
-                Ruling::Manager(_) => return Ok((Whose::Manager, None, None)),
+            let ruling = ruling.map_err(Refusal::of)?;
+            match ruling {
+                Ruling::Company => return Ok((Whose::Company, None, None, Vec::new())),
+                Ruling::Manager(_) => {
+                    return Ok((Whose::Manager, None, None, Vec::new()));
+                }
                 Ruling::Owner(_) => {}
             }
+            let awaited = judge.awaited(pr, said, files.as_deref());
             let files = || Ok(files.as_deref());
             let unsaid = words.unsaid(&one.task, (pr, &head.sha), said, files)?;
             let named = one.task.request(pr).and_then(LinkedRequest::decision);
@@ -450,7 +481,13 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 Some(id) if self.yes.holds(pr, id)? => Some(id),
                 _ => None,
             };
-            Ok::<_, Refusal>((Whose::Owner, unsaid, decided))
+            // A decision that covers it, or may, goes before the word of a role that would leave it to the company.
+            Ok::<_, Refusal>(match (unsaid, decided) {
+                (None, None) if !awaited.is_empty() => {
+                    (Whose::Company, None, None, awaited)
+                }
+                (unsaid, decided) => (Whose::Owner, unsaid, decided, Vec::new()),
+            })
         };
         let mut seen = BTreeMap::new();
         let mut due = Vec::new();
@@ -466,8 +503,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 } else {
                     let own = OwnChecks {
                         config: &set.config,
-                        files: &*self.github,
+                        files: &listed,
                         allowed: one.own,
+                        is_merged: false,
                     };
                     match one.approved(&head.sha, &mut carry, &own) {
                         Ok(Some(standing)) if kept.due(standing.at, now) => {
@@ -504,7 +542,15 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         self.unread |= !unread.is_empty();
         let directory = self.staff.reach()?.directory;
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
-        for (one, head, Standing { at, missing, .. }, (whose, unsaid, decided)) in due {
+        for (one, head, standing, (whose, unsaid, decided, awaited)) in due {
+            let Standing {
+                at, mut missing, ..
+            } = standing;
+            for group in awaited {
+                if !missing.contains(&group) {
+                    missing.push(group);
+                }
+            }
             if unread.why(&one.pr).is_some() {
                 // The next pass tells of it, with whether it conflicts.
                 if let Some(kept) = seen.get_mut(&one.pr.to_string()) {

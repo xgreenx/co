@@ -1,19 +1,23 @@
 //! `co pr diff`: a change as a seat reviews it, from a clone: its base, head, merge base, files and tree
 //! diff, and none of its title, description or thread.
 
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
 use co_core::{
+    Beginning as _,
     ChangeName,
     ChangeOpened,
     Decision,
     MANAGER,
+    NotASha,
     Refusal,
     Repo,
     SECURITY_AUDITOR,
     Severity,
     Sha,
-    Tags,
 };
 use co_github::PullRequest;
 use co_lints::LintRules;
@@ -128,6 +132,58 @@ impl Whole {
         self.files.iter().map(String::as_str)
     }
 
+    /// The last commits of the first files that it changes, from before it, as its reader is told them, and how many others
+    /// stood there before it; empty where none did.
+    pub fn history(&self, clone: &Checkout) -> String {
+        /// The most files that are told of.
+        const FILES: usize = 40;
+        /// The most commits of a file.
+        const COMMITS: usize = 2;
+        /// The most characters of a commit.
+        const LINE: usize = 100;
+        let paths: Vec<&str> = self.paths().take(FILES).collect();
+        if paths.is_empty() {
+            return String::new();
+        }
+        let read = clone.changed_by(&self.start, &paths).and_then(|commits| {
+            Ok((commits, clone.files_before(&self.start, &self.head)?))
+        });
+        let (commits, before) = match read {
+            Ok(read) => read,
+            Err(why) => {
+                return format!("the last commits of its files did not read: {why}\n");
+            }
+        };
+        let of = |path: &str| {
+            let its = commits
+                .iter()
+                .filter(|(_, changed)| changed.iter().any(|one| one == path));
+            let its = its
+                .take(COMMITS)
+                .map(|(commit, _)| commit.first_words(LINE));
+            let its: Vec<String> = its.collect();
+            (!its.is_empty()).then(|| format!("- {path}: {}\n", its.join("; ")))
+        };
+        let told = paths.into_iter().filter_map(|path| Some((path, of(path)?)));
+        let (told, lines): (BTreeSet<&str>, String) = told.unzip();
+        let untold = before.iter().filter(|path| !told.contains(path.as_str()));
+        let untold = match untold.count() {
+            0 => String::new(),
+            count => format!(
+                "files that stood there before it and are not told of here: {count}\n"
+            ),
+        };
+        if lines.is_empty() && untold.is_empty() {
+            return String::new();
+        }
+        format!("the last commits of its files before it:\n{lines}{untold}")
+    }
+
+    /// The commit where it begins, on the branch that it is to go into.
+    pub fn start(&self) -> Result<Sha, NotASha> {
+        self.start.parse()
+    }
+
     /// That of `change`, from `clone`; refused where the clone lacks a commit, with the fetch that brings it.
     pub fn of(change: &Change, clone: &Checkout) -> Result<Whole, Refusal> {
         let unfetched = |why: ChangeError| match why {
@@ -212,14 +268,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Err(other) => return Err(other),
         };
         let (mut step, mut since_head) = (None, None);
-        if since
-            && let Some(Reviewer {
-                task, member, role, ..
-            }) = &reviewer
-        {
+        if since && let Some(reviewer) = &reviewer {
+            let Reviewer { task, role, .. } = reviewer;
             let read = Since {
                 pr: &change.name,
-                member,
+                voice: reviewer.voice(),
                 role,
                 head: &change.head,
                 base_sha: &change.base,
@@ -280,7 +333,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Reviewer {
             task, member, role, ..
         } = reviewer;
-        let prior = task.prior(&change.name, member, role);
+        let prior = task.prior(&change.name, reviewer.voice(), role);
         let Some(last) = prior.last() else {
             return Vec::new();
         };
@@ -307,8 +360,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task, member, role, ..
         } = reviewer;
         let mut lines = Vec::new();
-        if task.self_reviewer(&change.name) == Some(member.as_str()) || *role == *MANAGER
-        {
+        if reviewer.is_author(&change.name) || *role == *MANAGER {
             return lines;
         }
         for one in Lifter::judged(task, &change.name, member, role) {
@@ -343,9 +395,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The findings that the author of the change has to answer, where that is who reads it, each as `answered` takes it;
     /// nothing for a reviewer.
     fn to_answer(reviewer: &Reviewer, change: &Change) -> Result<Vec<String>, Refusal> {
-        let Reviewer { task, member, .. } = reviewer;
+        let task = &reviewer.task;
         let open = task.faults_to_answer(&change.name);
-        if open.is_empty() || task.self_reviewer(&change.name) != Some(member.as_str()) {
+        if open.is_empty() || !reviewer.is_author(&change.name) {
             return Ok(Vec::new());
         }
         let mut lines = vec![
@@ -356,7 +408,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         ];
         for one in &open {
             lines.push(ToAnswer::of(task, &change.name, one).line()?);
-            lines.push(Self::listed(one.raised.finding, one.tags));
+            lines.push(one.tags.listed(one.raised.finding));
         }
         Ok(lines)
     }
@@ -372,7 +424,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let numbered = (1..).zip(&earlier.verdict.findings);
         let open = numbered.filter(|(number, _)| earlier.open.contains(number));
         open.map(|(number, found)| {
-            let mut line = Self::listed(number, found);
+            let mut line = found.listed(number);
             let one = known.iter().find(|one| {
                 one.raised.by == member
                     && one.raised.at == earlier.at
@@ -391,16 +443,5 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             line
         })
         .collect()
-    }
-
-    /// A finding: its number, severity, place and text, a later line of the text indented under the first.
-    fn listed(number: usize, found: &Tags) -> String {
-        let severity = found.severity.map(|severity| format!("{severity}, "));
-        format!(
-            "{number}. {}{}: {}",
-            severity.unwrap_or_default(),
-            found.place,
-            found.text.trim().replace('\n', "\n   ")
-        )
     }
 }

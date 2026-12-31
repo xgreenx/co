@@ -105,6 +105,8 @@ impl<G: GitHub> Releases<G> {
 impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
     const NAME: &'static str = "published";
     const EVERY: Duration = PACE;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     /// The releases whose repository GitHub did not show, each told to a lead.
     type Told = BTreeSet<ReleaseRef>;

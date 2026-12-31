@@ -133,6 +133,7 @@ fn a_day_counts_each_request_that_somebody_else_helped_with() -> Outcome {
         row: row.to_owned(),
         repos: Vec::new(),
         word: None,
+        leaves: None,
         said: TakeSaid::default(),
     };
     let own = pr!(12);

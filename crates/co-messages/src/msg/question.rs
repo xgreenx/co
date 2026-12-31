@@ -373,29 +373,40 @@ impl Scene {
         }
     }
 
-    /// The members who have `role` in the task, or on the staff where nobody has it there.
+    /// The members at work who have `role` in the task, or on the staff where none of those works.
     fn holding(&self, role: &str) -> Vec<String> {
-        let directory = self.directory();
-        let here = self.task.members.iter();
-        let here: Vec<String> = here
-            .filter(|(member, held)| {
-                *held == role && !directory.former.contains_key(*member)
+        let works = |member: &String| self.directory().resting(member).is_none();
+        let here: Vec<String> = self.here(role).filter(works).collect();
+        match here.is_empty() {
+            true => self.standing(role).filter(works).collect(),
+            false => here,
+        }
+    }
+
+    /// The members who have `role` in the task, those at rest too.
+    fn here(&self, role: &str) -> impl Iterator<Item = String> {
+        let members = self.task.members.iter();
+        members
+            .filter(move |(member, held)| {
+                *held == role && !self.directory().former.contains_key(*member)
             })
             .map(|(member, _)| member.clone())
-            .collect();
-        if !here.is_empty() {
-            return here;
-        }
+    }
+
+    /// The members who have `role` on the staff, those at rest too.
+    fn standing(&self, role: &str) -> impl Iterator<Item = String> {
+        let directory = self.directory();
         let holders = directory.holders(role).into_iter();
         holders
             .filter(|member| directory.staff.contains_key(*member))
             .map(str::to_owned)
-            .collect()
     }
 
-    /// Whether `member` has `open` to answer, which its own asker never does.
-    fn has(&self, open: &Open, member: &str) -> bool {
-        self.holding(&open.to).iter().any(|holder| holder == member)
+    /// Whether `member` has `open` to answer, which its own asker never does: one of `got`, whom its ask went to, though they
+    /// marked or answered that ask, rest or another came back since, and whoever has its role now.
+    fn has(&self, open: &Open, got: &[String], member: &str) -> bool {
+        let got = got.iter().any(|one| self.directory().heir(one) == member);
+        (got || self.holding(&open.to).iter().any(|holder| holder == member))
             && !self.asked(open, member)
     }
 
@@ -807,6 +818,7 @@ impl Questioning {
             offer: false,
             wake: None,
             about: None,
+            from: None,
             teller: None,
             acts: Vec::new(),
         }
@@ -1199,14 +1211,15 @@ impl Questioning {
 
 impl Waits for Questioning {
     fn waiting(&self, member: &str) -> Vec<Waiting> {
-        let open: Vec<Open> = self
-            .sending
-            .room
-            .read(|mailroom| mailroom.questions().open().cloned().collect());
+        let open: Vec<(Open, Vec<String>)> = self.sending.room.read(|mailroom| {
+            let open = mailroom.questions().open();
+            open.map(|open| (open.clone(), mailroom.got(open)))
+                .collect()
+        });
         let now = self.sending.clock.now();
         let mut waiting = Vec::new();
         let mut scenes = BTreeMap::new();
-        for open in open {
+        for (open, got) in open {
             let task = &open.question.about.task;
             let scene = scenes.entry(task.clone()).or_insert_with(|| {
                 self.scene(task)
@@ -1219,7 +1232,7 @@ impl Waits for Questioning {
                 continue;
             };
             let late = open.late(now);
-            let mine = scene.has(&open, member);
+            let mine = scene.has(&open, &got, member);
             let own = scene.asked(&open, member);
             if scene.task.open() && (mine || own && late) {
                 waiting.push(Waiting {
@@ -1370,7 +1383,8 @@ impl Answer<AnswerRoute> for Questioning {
         let scene = self.scene(&open.question.about.task)?;
         let me = by.member.as_str();
         let manages = scene.directory().is_manager(me);
-        let answers = scene.has(&open, me) || manages;
+        let got = self.sending.room.read(|mailroom| mailroom.got(&open));
+        let answers = manages || scene.has(&open, &got, me);
         match act {
             Reply::Decision { decision } if manages => {
                 self.decision(by, &scene, &open, decision)
@@ -1419,7 +1433,9 @@ impl Answer<AnswerRoute> for Questioning {
                 unlike,
             } => {
                 let bare = *details == Draft::default() && recommend.is_none();
-                match (open.to == MANAGER || manages && !bare, bare) {
+                // Whom a manager handed its question may answer it, and puts nothing on the owner's list.
+                let to_owner = open.to == MANAGER || !bare;
+                match (manages && to_owner, to_owner) {
                     (true, _) => {
                         let details = *details;
                         self.to_owner(
@@ -1434,8 +1450,8 @@ impl Answer<AnswerRoute> for Questioning {
                             },
                         )
                     }
-                    (false, true) => self.up(by, &scene, &open, advice),
-                    (false, false) => Err(QuestionError::NotToOwner(id, open.to).into()),
+                    (false, false) => self.up(by, &scene, &open, advice),
+                    (false, true) => Err(QuestionError::NotToOwner(id, open.to).into()),
                 }
             }
             Reply::Same { item } => self.same(by, &scene, &open, item),
@@ -1473,22 +1489,23 @@ impl Questioning {
 
 impl Answer<RaisedRoute> for Questioning {
     /// The questions of `tasks`; of one whose texts stay with its members, any other caller learns that it was asked, to
-    /// whom, by whom and since when.
+    /// whom, by whom and since when, and not which of its rows a message waits at.
     fn answer(
         &self,
         by: &answer::Asking,
         tasks: Vec<TaskId>,
     ) -> Result<TaskQuestions, Refusal> {
-        let told = self
-            .sending
-            .room
-            .read(|mailroom| mailroom.questions().of(&tasks));
+        let told = self.sending.room.read(|mailroom| mailroom.told_of(&tasks));
         let closed = self.build.closed_tasks()?;
-        let mut kept = tasks
+        let is_closed = |task: &&TaskId| closed.named(task.as_str()).is_some();
+        let waited: BTreeSet<TaskId> = told
+            .asks_wait()
             .iter()
-            .filter(|task| closed.named(task.as_str()).is_some())
-            .peekable();
-        if kept.peek().is_none() {
+            .map(|row| row.task.clone())
+            .collect();
+        let kept: BTreeSet<&TaskId> =
+            tasks.iter().chain(&waited).filter(is_closed).collect();
+        if kept.is_empty() {
             return Ok(told);
         }
         let Reach { directory, .. } = self.sending.staff.reach()?;
@@ -1496,7 +1513,7 @@ impl Answer<RaisedRoute> for Questioning {
             id: by.member.as_str().to_owned(),
             claude: None,
         };
-        kept.try_fold(told, |told, id| {
+        kept.into_iter().try_fold(told, |told, id| {
             let task = self.store.load(id.as_str())?;
             Ok(match directory.shows(&task, &caller, &closed) {
                 true => told,

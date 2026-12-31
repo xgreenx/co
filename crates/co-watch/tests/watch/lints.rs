@@ -104,6 +104,7 @@ use co_watch::{
     },
     duty::{
         Duty as _,
+        Passed,
         Tell,
     },
     guests::{
@@ -705,7 +706,13 @@ impl Case {
         github: FakeGitHub,
         reviewed: Arc<dyn Reviewed>,
     ) -> (Vec<Tell>, bool) {
-        let mut duty = Lints {
+        let mut duty = self.duty(github, reviewed);
+        let tells = duty.pass(&mut self.told, self.now).expect("a pass");
+        (tells, duty.again)
+    }
+
+    fn duty(&self, github: FakeGitHub, reviewed: Arc<dyn Reviewed>) -> Lints<FakeGitHub> {
+        Lints {
             github: Arc::new(github),
             linter: self.linter(),
             reviewed,
@@ -719,9 +726,7 @@ impl Case {
             turns: Arc::new(self.turns()),
             again: false,
             outside: self.outside,
-        };
-        let tells = duty.pass(&mut self.told, self.now).expect("a pass");
-        (tells, duty.again)
+        }
     }
 }
 
@@ -2658,6 +2663,33 @@ fn a_refused_merge_of_a_change_is_told_to_whoever_asked_once_it_goes() {
     assert_eq!(case.merge(&head, "local_boss"), None);
     case.looks = HeadLooks::default();
     assert_eq!(case.pass_here().0, [], "it was answered");
+}
+
+/// Break: take the ask out while no word for a worker can go out, and nobody hears that the change merges.
+#[test]
+fn who_asked_for_a_merge_hears_that_it_goes_once_they_can() {
+    let mut case = Case::new();
+    let head = case.opens("impl Row { pub fn next(&self) {} }\n");
+    case.built(&head, &[]);
+    case.pass_here();
+    case.looks = HeadLooks::default();
+    let stop = case.merge(&head, "local_developer");
+    assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+    let silent = FakeGitHub {
+        failing: [Batch::Tips].into(),
+        ..FakeGitHub::default()
+    };
+    let mut duty = case.duty(silent, Arc::clone(&case.open) as _);
+    let duties = case.desk.exchanging(&["local_developer"]);
+    assert_eq!(duties.turn(&mut duty), Passed::Unheard);
+    case.desk.works(&[], &[]);
+    let Passed::Told(ids) = duties.turn(&mut duty) else {
+        panic!("the turn did not run")
+    };
+    let texts = ids.into_iter().map(|id| case.desk.room.logged(id).text);
+    let texts: Vec<String> = texts.collect();
+    let goes = "merges now: run `co change merge C-0001`";
+    assert!(texts.iter().any(|text| text.contains(goes)), "{texts:?}");
 }
 
 /// The lints let the change go after its merge was refused, and it is merged before their next pass. Break: keep the look

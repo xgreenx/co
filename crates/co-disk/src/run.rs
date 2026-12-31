@@ -14,6 +14,7 @@ use std::{
 use co_core::{
     Clock,
     IfThere as _,
+    MemberName,
 };
 use co_sys::{
     FreeSpace as _,
@@ -53,6 +54,8 @@ pub(crate) const ASIDE: &str = ".co-disk-goes";
 pub struct Run<'a> {
     /// The disk under the rules as they stand now.
     pub disk: &'a Disk<'a>,
+    /// The member who asked for it; none for a press and for a run by itself.
+    pub asked_by: Option<&'a MemberName>,
     /// Where each step is written down first.
     pub log: &'a RunLog,
     /// Who uses what at this moment.
@@ -83,6 +86,7 @@ impl Run<'_> {
             at: self.clock.now().into(),
             free: self.disk.home.free_space()?,
             by_itself,
+            asked_by: self.asked_by.cloned(),
             lost: lost.into_iter().map(Path::to_owned).collect(),
         })?;
         if !idle {
@@ -144,7 +148,7 @@ impl Run<'_> {
         }
         // What waits for the locks goes on in the folder while the rest is deleted beside it.
         drop(held);
-        self.log.delete(&take).map(|()| None)
+        self.log.delete(&take).map(|_| None)
     }
 
     /// Removes the image `name`, or says why it stays. Its registry confirms it first, and Docker itself refuses where a
@@ -211,7 +215,7 @@ impl RunLog {
                     if held.is_dir()
                         && (held.dev(), held.ino()) == (take.dev, take.ino) =>
                 {
-                    self.delete(&take)
+                    self.delete(&take).map(drop)
                 }
                 Ok(Some(_)) => Err(io::Error::other("another folder stands there")),
                 Ok(None) => self.add(&Record::Went {
@@ -228,8 +232,9 @@ impl RunLog {
         Ok(())
     }
 
-    /// Deletes the folder `take` names with all in it. A link in it goes; what it leads to stays.
-    pub(crate) fn delete(&self, take: &Take) -> io::Result<()> {
+    /// Deletes the folder `take` names with all in it, and gives the bytes that it held. A link in it goes; what it leads to
+    /// stays.
+    pub(crate) fn delete(&self, take: &Take) -> io::Result<u64> {
         let mut size = Size::default();
         // The folder itself is the run's own and freed nothing.
         for moved in fs::read_dir(&take.aside)? {
@@ -239,6 +244,7 @@ impl RunLog {
         self.add(&Record::Went {
             aside: take.aside.clone(),
             bytes: size.bytes,
-        })
+        })?;
+        Ok(size.bytes)
     }
 }

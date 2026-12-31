@@ -75,9 +75,35 @@ pub struct Say {
     pub live: bool,
     /// The line.
     pub line: String,
-    /// The file whose text follows the line.
-    #[serde(default)]
-    pub file: Option<UnderHome>,
+    /// The files whose texts follow the line, in the table one path or a list.
+    #[serde(default, rename = "file")]
+    pub files: Files,
+}
+
+/// The files of a rule, in the order they are read.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "OneOrMore")]
+pub struct Files(Vec<UnderHome>);
+
+/// How the table writes them.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OneOrMore {
+    One(String),
+    More(Vec<String>),
+}
+
+impl TryFrom<OneOrMore> for Files {
+    type Error = UnderHomeError;
+
+    fn try_from(written: OneOrMore) -> Result<Files, UnderHomeError> {
+        let paths = match written {
+            OneOrMore::One(path) => vec![path],
+            OneOrMore::More(paths) => paths,
+        };
+        let files = paths.into_iter().map(UnderHome::try_from);
+        files.collect::<Result<_, _>>().map(Files)
+    }
 }
 
 /// A path under the home folder, written `~/a/b`: the names after `~/`, none of them `..`.
@@ -110,8 +136,8 @@ pub struct Said<'t> {
     pub rule: &'t str,
     /// Its line.
     pub line: &'t str,
-    /// The file whose text follows the line, under the home folder.
-    pub file: Option<&'t Path>,
+    /// The files whose texts follow the line, under the home folder.
+    pub files: Vec<&'t Path>,
 }
 
 impl Rule {
@@ -132,9 +158,10 @@ impl Rule {
             || role.is_some_and(|role| self.roles.iter().any(|named| named == role))
     }
 
-    /// The file it says, under the home folder.
-    pub(crate) fn file(&self) -> Option<&Path> {
-        Some(&self.say.as_ref()?.file.as_ref()?.0)
+    /// The files it says, under the home folder.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &Path> {
+        let files = self.say.iter().flat_map(|say| &say.files.0);
+        files.map(|file| file.0.as_path())
     }
 
     /// What it says, with its line `line`.
@@ -142,7 +169,7 @@ impl Rule {
         Said {
             rule: self.name.as_str(),
             line,
-            file: self.file(),
+            files: self.files().collect(),
         }
     }
 

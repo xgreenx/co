@@ -82,6 +82,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let staff = self.staff()?;
         let reviewed = || {
             let member = self.member_of(task, &staff)?;
+            // On GitHub nobody approves what they wrote, however they reviewed it here.
+            if task.self_reviewer(pr) == Some(member) {
+                return None;
+            }
             let thread = task.thread(&pr.into());
             let of_member =
                 |entry: &&Entry<'_>| task.member_id(&entry.event.session) == member;

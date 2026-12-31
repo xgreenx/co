@@ -1,15 +1,56 @@
 //! `co verdict`: what it records, prints, answers and refuses.
 
-use std::error::Error;
+use std::{
+    error::Error,
+    ffi::OsStr,
+    time::Duration,
+};
 
-use co_core::PrDecided;
+use co_core::{
+    Config,
+    PrDecided,
+    StaffLimits,
+};
 use co_fixtures::{
-    github::TRUNK,
-    staff::hired,
+    clock::StoppedAt,
+    github::{
+        Batch,
+        TRUNK,
+    },
+    staff::{
+        NOON,
+        hired,
+        rest,
+    },
+    tasks::Stopped,
 };
 use co_github::{
+    Activity,
     Compare,
     FileDiff,
+    Login,
+    Note,
+};
+use co_messages::{
+    answer,
+    doubles::{
+        NoSecret,
+        OpenPrs,
+        Unasked,
+    },
+    envelope,
+    send::Sending,
+};
+use co_store::{
+    roster::{
+        Began,
+        Holds,
+    },
+    settings::{
+        Settings,
+        SettingsSet,
+    },
+    task::TAKE_BACK,
 };
 
 use super::*;
@@ -39,6 +80,21 @@ fn an_approve_is_handed_to_the_daemon_and_wakes_nobody_once_the_reviews_are_comp
         "{out}"
     );
     assert_eq!(desk.sent.waiting(), 0);
+}
+
+/// Break: go by what the thread wrote down, and the writer is told to wake a lead whom nobody waits for.
+#[test]
+fn a_verdict_names_no_reviewer_whom_the_author_s_approve_stands_for() {
+    let mut desk = Desk::new();
+    desk.github.add(URL, HEAD, &["src/menu.rs"]);
+    let table = desk.build.join("approvals.toml");
+    let sample = fs::read_to_string(&table).expect("the sample table");
+    fs::remove_file(&table).expect("the shipped table");
+    let own = "[gate.merge.own_checks]\n";
+    let named = format!("{own}\"{REPO}\" = [\"{}\"]\n", desk.task());
+    fs::write(&table, sample.replace(own, &named)).expect("the table");
+    let out = desk.approve(&["developer", "peer"]);
+    assert!(!out.contains("notify "), "{out}");
 }
 
 /// test_a_message_that_fails_leaves_the_verdict. Break: return a failed word to the daemon as the
@@ -270,7 +326,7 @@ fn a_verdict_nobody_reads_the_end_of_still_answers_its_author() {
     let args = [URL, "changes", "--sha", HEAD, "--note", "a race"];
     desk.verdict_into(&mut Piped::new(Closed), "peer", &args)
         .expect("recorded");
-    assert_eq!(desk.sent.1.lock().expect("the queue").resolved.len(), 1);
+    assert_eq!(desk.sent.1.lock().expect("the queue").taken.len(), 1);
 }
 
 /// Breaks: drop the checks from the `recorded:` line, and the member cannot see which it recorded; split `--checks`
@@ -279,7 +335,12 @@ fn a_verdict_nobody_reads_the_end_of_still_answers_its_author() {
 #[test]
 fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
     let desk = Desk::new();
-    desk.approve(&["peer", "security-auditor", "team-lead", "architect"]);
+    let past = StoppedAt(Timestamp::now() - TAKE_BACK - Duration::from_secs(60));
+    let past = Store::folder(desk.case.folder.root()).with_clock(past);
+    let yes = ["verdict", desk.task(), URL, "approve", "--sha", HEAD];
+    desk.verdict_through(&past, &mut Vec::new(), "peer", &yes)
+        .expect("recorded");
+    desk.approve(&["security-auditor", "team-lead", "architect"]);
     let out = desk.judge("developer", &["approve", "--checks", "build, lint,,test"]);
     assert_eq!(
         out,
@@ -288,7 +349,11 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
             path = desk.thread().display()
         )
     );
-    let out = desk.judge("peer", &["changes", "--note", "a race"]);
+    let mut out = Vec::new();
+    let words = [URL, "changes", "--sha", HEAD, "--note", "a race"];
+    let leaves = desk.verdict_into(&mut out, "peer", &words);
+    assert_eq!(leaves.expect("recorded"), Leaves::More, "an answer is owed");
+    let out = String::from_utf8(out).expect("text");
     let owed = format!("\n1. you took your yes on {URL} back at the same commit\n");
     let (told, asked) = out
         .split_once("Your reviews missed something:")
@@ -298,7 +363,7 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
         format!(
             "recorded: developer changes on {URL} at {HEAD}\nthread: {path}\n\
              local_developer (dry-developer) hears of your changes by itself: once every seat has its verdict, or 15 minutes \
-             after the first changes at this commit\n\
+             after the first changes at this commit, and 2 minutes after yours at the earliest\n\
              notify local_team-lead (dry-team-lead): your turn: {path} at {}\n",
             &HEAD[..7],
             path = desk.thread().display()
@@ -316,6 +381,17 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
         .verdict("peer", &[&next[..], &answer].concat())
         .expect("recorded");
     assert!(!out.contains("Your reviews missed"), "{out}");
+}
+
+/// Break: count each yes that its reviewer takes back, and who mends a verdict by the thread printed after it answers for a
+/// miss.
+#[test]
+fn a_reviewer_replaces_its_yes_at_once_and_owes_no_answer() {
+    let desk = Desk::new();
+    desk.judge("peer", &["approve"]);
+    let out = desk.judge("peer", &["changes", "--note", "a race"]);
+    assert!(!out.contains("Your reviews missed"), "{out}");
+    desk.judge("peer", &["approve"]);
 }
 
 /// A typed approve over a finding that the team lead calls no fault asks the daemon for the message it names, and prints what
@@ -436,6 +512,125 @@ card = "cards/developer.md:5"
     assert!(!desk.thread().exists(), "no verdict is recorded");
 }
 
+/// Break: write to the author by name, which the daemon refuses, and nobody hears that an approve waits for their answers.
+#[test]
+fn an_approve_that_waits_for_answers_is_told_at_the_row_of_the_request() {
+    let mut desk = Desk::new();
+    let calls = r#"mode = "held"
+author = "Answer each."
+reviewer = "Open each place."
+skip = []
+[question]
+silent = "It never answers?"
+[kind.site-read]
+what = "a page"
+asks = ["silent"]
+[example]
+call = "a read"
+question = "silent"
+good = "shown: a.rs:1"
+bad = "cannot: it answers."
+why = "It hopes."
+[language.rust]
+files = [".rs"]
+comment = '^\s*//'
+[[language.rust.call]]
+kind = "site-read"
+find = ['http\.get\(']
+"#;
+    for (file, text) in [
+        ("outside.toml", calls),
+        (
+            "exchange.toml",
+            "for = \"all\"\nbegins = \"begins.jsonl\"\n",
+        ),
+    ] {
+        let file = desk.build.join(file);
+        fs::remove_file(&file).expect("the shipped settings");
+        fs::write(file, text).expect("settings");
+    }
+    desk.plans(OWNED);
+    let of = PrRow {
+        url: pull(URL).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    desk.records([of.into()]);
+    desk.github.add(URL, HEAD, &["src/net.rs"]);
+    let code = "fn go() {\n    http.get(first);\n}";
+    let patch = "@@ -0,0 +1,3 @@\n+fn go() {\n+    http.get(first);\n+}\n";
+    desk.github
+        .patches
+        .insert("src/net.rs".to_owned(), patch.to_owned());
+    let at = (REPO.to_owned(), "src/net.rs".to_owned(), HEAD.to_owned());
+    desk.github.texts.insert(at, code.to_owned());
+    for key in ["developer", "peer"] {
+        desk.hired(key);
+        desk.case.staff(Change::Began(Began {
+            at: NOON.parse().expect("a time"),
+            session: format!("local_{key}"),
+            conversation: format!("claude-{key}"),
+            empty: true,
+        }));
+    }
+
+    let refused = desk.verdict("peer", &[URL, "approve", "--sha", HEAD]);
+    let refused = refused.expect_err("no answers yet").to_string();
+    assert!(refused.contains("is told at its row"), "{refused}");
+    let row = format!("{}/A", desk.task());
+    let told = desk.sent.mail(&row);
+    let [(Kind::Prompt, text)] = told.as_slice() else {
+        panic!("{told:?}");
+    };
+    assert!(text.contains("waits for its author's answers"), "{text}");
+    assert_eq!(desk.sent.waiting(), 0);
+
+    let build = Build::at(&desk.build);
+    let history = History {
+        tasks: "9a8b7c".into(),
+        log: Vec::new(),
+    };
+    let messages = desk.case.home.path().join("messages");
+    let mailroom = Mailroom::start(&messages, &history, NOON.parse().expect("a time"));
+    let sending = Sending {
+        room: Arc::new(Room::of(mailroom.expect("a mailroom"))),
+        staff: Arc::new(KeptStaff::of(Arc::clone(
+            desk.case.folder.shared().reading(),
+        ))),
+        secrets: Arc::new(NoSecret),
+        settlements: Arc::new(OpenPrs),
+        hearing: Arc::new(Unasked),
+        clock: Arc::new(Stopped),
+        settings: Settings::from(SettingsSet {
+            config: Config::load(&build).expect("the settings"),
+            build,
+            limits: StaffLimits::default(),
+        }),
+    };
+    let peer = envelope::Asking {
+        name: "peer".parse().expect("a name"),
+        member: "local_peer".parse().expect("a session"),
+        session: "local_peer".parse().expect("a session"),
+    };
+    let sends = |address: &str| {
+        let outgoing = Outgoing {
+            address: address.to_owned(),
+            text: text.clone(),
+            kind: Kind::Prompt,
+            about: None,
+        };
+        <Sending as answer::Answer<SendRoute>>::answer(&sending, &peer, outgoing)
+    };
+    let by_name = sends("local_developer").expect_err("a worker by name");
+    let by_name = by_name.to_string();
+    assert!(by_name.contains("not to a worker by name"), "{by_name}");
+    let landed = sends(&row).expect("the row takes it");
+    assert_eq!(
+        landed.action.map(|action| action.to_string()),
+        Some(format!("developer/work/{row}"))
+    );
+}
+
 /// Breaks: record a review of a draft; refuse its author's; lose the words, or those before them; hand them in as if no word
 /// stood outside the fields; or keep the form after the verdict.
 #[test]
@@ -511,6 +706,51 @@ fn a_form_handed_in_on_a_draft_stays_and_waits() {
     assert!(!waits(), "a take of the ready request");
 }
 
+/// Breaks: let the review that an author gives apart from its work fill in the form of its self-review; or give one of its own to
+/// a review of another request, or to that of who wrote nothing.
+#[test]
+fn an_authors_review_apart_has_a_form_of_its_own() {
+    let desk = Desk::new();
+    for key in ["developer", "peer"] {
+        desk.case.hire(key, "developer");
+    }
+    let other = PullRequestRef {
+        number: 8,
+        ..pull(URL)
+    };
+    let own = [
+        desk.form_path("developer", &pull(URL)),
+        desk.form_path("peer", &pull(URL)),
+    ];
+    for key in ["developer", "peer"] {
+        let at = "2026-12-17T10:00:00+00:00".parse().expect("a time");
+        let (session, conversation) = (format!("local_{key}"), format!("claude-{key}"));
+        desk.case.staff(Change::Began(Began {
+            at,
+            session: session.clone(),
+            conversation: conversation.clone(),
+            empty: true,
+        }));
+        desk.case.staff(Change::Holds(Holds {
+            at,
+            session,
+            conversation,
+            actions: vec![Action::review("developer", pull(URL).into())],
+            begun: true,
+            given: Vec::new(),
+        }));
+    }
+    let apart = desk.form_path("developer", &pull(URL));
+    assert_eq!(
+        apart.file_name(),
+        Some(OsStr::new("ada-company-9-developer.json"))
+    );
+    assert_ne!(apart, own[0]);
+    assert_eq!(desk.form_path("peer", &pull(URL)), own[1]);
+    let of_other = desk.form_path("developer", &other);
+    assert_eq!(of_other.file_name(), Some(OsStr::new("ada-company-8.json")));
+}
+
 /// A route agreement names no PR, so it prints no thread and sends nothing. Break: print a thread for any subject,
 /// and a route verdict names a file that is no thread.
 #[test]
@@ -556,9 +796,9 @@ fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_neve
     }
 }
 
-/// Breaks: leave the author's ask open, and the reviewer answers it by hand after its verdict; answer each ask that
-/// names the PR, and the lead's question is closed by a verdict that does not answer it; answer the watcher, which reads
-/// nothing; or answer an approve in words, which the daemon tells once the last one came.
+/// Breaks: leave the author's ask open, and the reviewer answers it by hand after its verdict; end each ask that names the
+/// PR, and the lead's question is closed by a verdict that does not answer it; or answer in words, and the author hears at
+/// once of `changes` that their reviewer may still take back, or of an approve before the last one came.
 #[test]
 fn a_verdict_ends_the_author_s_ask_for_it_and_no_other() {
     for decision in ["approve", "changes"] {
@@ -574,29 +814,11 @@ fn a_verdict_ends_the_author_s_ask_for_it_and_no_other() {
             watcher_ask("M-0014"),
         ];
         let printed = desk.judge("peer", &[decision]);
-        let answer = Resolve::Re {
-            item: "M-0011".parse::<MessageId>().expect("an id"),
-            to: "local_developer".to_owned(),
-            text: format!(
-                "{}: recorded: developer {decision} on {URL} at {HEAD}",
-                desk.case.task
-            ),
-            notice: true,
-            ask: None,
-            files: Vec::new(),
-            about: None,
-        };
         let queue = desk.sent.1.lock().expect("the queue");
-        let ids = |ids: &[&str]| -> Vec<MessageId> {
-            ids.iter().map(|id| id.parse().expect("an id")).collect()
-        };
-        let (resolved, taken) = match decision {
-            "approve" => (vec![], ids(&["M-0011", "M-0014"])),
-            _ => (vec![answer], ids(&["M-0014"])),
-        };
+        let taken = ["M-0011", "M-0014"].map(|id| id.parse().expect("an id"));
         assert_eq!(
             (&queue.resolved, &queue.taken),
-            (&resolved, &taken),
+            (&vec![], &taken.to_vec()),
             "{decision}"
         );
         let watcher =
@@ -627,11 +849,7 @@ fn an_approve_after_the_reviewers_own_changes_asks_the_author_for_a_note() {
             other => panic!("{other:?}"),
         }));
     }
-    assert_eq!(
-        texts,
-        [false, true],
-        "the lead's approve is told by the daemon"
-    );
+    assert_eq!(texts, [true], "the daemon tells of the two before");
 }
 
 /// A `changes` at an earlier commit leaves the author's ask open, for the head has no review yet, and one at the head
@@ -652,7 +870,7 @@ fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
         "recorded: developer changes on {URL} at {earlier}\n"
     )));
     assert!(settled(&printed).is_empty(), "{printed}");
-    assert!(desk.sent.1.lock().expect("the queue").resolved.is_empty());
+    assert!(desk.sent.1.lock().expect("the queue").taken.is_empty());
     assert_eq!(settled(&desk.judge("peer", &["changes"])), [SETTLED]);
 }
 
@@ -747,12 +965,48 @@ fn why_a_request_is_critical_goes_past_a_lead_who_is_off() {
     assert_eq!(to, ["local_manager"]);
 }
 
-/// Breaks: print what others ask to change below what was recorded; print it to the author too; hold the approve back.
+/// Break: send it to the role of the team lead, whose members at rest take nothing, and nobody hears why.
+#[test]
+fn why_a_request_is_critical_goes_to_the_managers_while_its_leads_rest()
+-> Result<(), Box<dyn Error>> {
+    let desk = Desk::new();
+    let mut staff = Vec::new();
+    for role in ["team-lead", "manager"] {
+        let name = format!("dry-{role}");
+        staff.push(hired(NOON, &format!("local_{role}"), &name, role));
+        staff.push(Change::Rest(rest(&name, NOON)).line()?);
+    }
+    desk.case
+        .folder
+        .store()
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(staff.clone()))?;
+
+    desk.judge(
+        "security-auditor",
+        &["approve", "--critical", "it says who may merge"],
+    );
+
+    let sent = desk.sent.0.lock().expect("the messages");
+    let to: Vec<_> = sent.iter().map(|told| told.address.as_str()).collect();
+    assert_eq!(to, ["local_manager"]);
+    Ok(())
+}
+
+/// Breaks: print what others ask to change below what was recorded; print it to the author too; hold the approve back; or say
+/// that nothing is left, and `--last` ends the turn before its writer answers.
 #[test]
 fn what_others_ask_to_change_stands_above_the_approve_that_is_recorded() {
     let desk = Desk::new();
     desk.judge("team-lead", &["changes", "--note", "it drops the row"]);
-    let said = desk.judge("peer", &["approve"]);
+    let mut out = Vec::new();
+    let words = [URL, "approve", "--sha", HEAD];
+    let leaves = desk.verdict_into(&mut out, "peer", &words);
+    assert_eq!(
+        leaves.expect("recorded"),
+        Leaves::More,
+        "it is asked whether it stands"
+    );
+    let said = String::from_utf8(out).expect("text");
     let (above, below) = said
         .split_once("recorded: developer approve")
         .expect("the approve is recorded");
@@ -831,6 +1085,25 @@ fn who_judges_a_merge_by_the_owners_word_is_told_the_decision()
     assert!(!no.contains(unsaid), "{no}");
     let noes = approve(&["--checks", "not-covered:P-0001,not-covered:P-0002"])?;
     assert!(!noes.contains(unsaid), "{noes}");
+    // Break: say that nothing is left where no verdict was recorded, or where it says no word on the decision.
+    for (words, leaves) in [
+        (&[URL][..], Leaves::More),
+        (&[URL, "approve", "--sha", HEAD], Leaves::More),
+        (
+            &[
+                URL,
+                "approve",
+                "--sha",
+                HEAD,
+                "--checks",
+                "not-covered:P-0001",
+            ],
+            Leaves::Nothing,
+        ),
+    ] {
+        let left = desk.verdict_into(&mut Vec::new(), "architect", words)?;
+        assert_eq!(left, leaves, "{words:?}");
+    }
     let peer = desk.verdict("peer", &[URL]);
     let peer = peer.unwrap_or_else(|refused| refused.to_string());
     assert!(!peer.contains("covers:"), "{peer}");
@@ -846,7 +1119,7 @@ fn a_review_is_handed_in_by_its_form_alone() {
     let hand_in = || {
         let mut out = Vec::new();
         let handed = desk.verdict_by(&mut out, "auditor", &["verdict", URL]);
-        handed.map(|()| String::from_utf8(out).expect("text"))
+        handed.map(|_| String::from_utf8(out).expect("text"))
     };
     let absent = hand_in().expect_err("no form").to_string();
     assert!(absent.starts_with("no form at "), "{absent}");
@@ -891,6 +1164,351 @@ fn a_review_is_handed_in_by_its_form_alone() {
     );
     assert!(!form.exists());
     hand_in().expect_err("a form is handed in once");
+}
+
+/// PR 9, reviewed by an auditor in a conversation of its own, with what people wrote on it.
+struct Spoken {
+    desk: Desk,
+    transcript: PathBuf,
+}
+
+impl Spoken {
+    fn new() -> Spoken {
+        let mut desk = Desk::new();
+        desk.case.hire("auditor", "security-auditor");
+        let id = "7d0c1f9e-5b2a-4c3d-8e4f-000000000001";
+        let transcript = Home::at(desk.case.home.path())
+            .claude_projects()
+            .join("work")
+            .join(format!("{id}.jsonl"));
+        fs::create_dir_all(transcript.parent().expect("its folder")).expect("a project");
+        fs::write(&transcript, "{}\n").expect("a transcript");
+        desk.conversation = Some(id.to_owned());
+        Spoken { desk, transcript }
+    }
+
+    /// What a person of the repository wrote, the `n`th.
+    fn note(n: u32, text: &str) -> Note {
+        Note {
+            author: Login::from("bo"),
+            at: format!("2026-12-17T10:{n:02}:00+00:00")
+                .parse()
+                .expect("a time"),
+            edited: None,
+            url: format!("{URL}#issuecomment-{n}"),
+            bot: false,
+            says: true,
+            agent: false,
+            member: true,
+            commit: false,
+            text: text.to_owned(),
+        }
+    }
+
+    fn says(&mut self, notes: Vec<Note>) {
+        let github = &mut self.desk.github;
+        github.conversations = Mutex::new([(URL.to_owned(), notes.clone())].into());
+        let spoken = Activity {
+            pushed: None,
+            notes,
+            opener: Login::from("bo"),
+        };
+        github.activities.insert(URL.to_owned(), spoken);
+    }
+
+    /// Fills in the auditor's form with `blanks`, each with what stands in its place.
+    fn fills(&self, blanks: &[(&str, &str)]) {
+        let form = self.desk.form("auditor").expect("a form");
+        let mut text = fs::read_to_string(&form).expect("the form");
+        let whole = (r#""read": """#, r#""read": "whole""#);
+        for (blank, said) in [&whole].into_iter().chain(blanks) {
+            assert_eq!(text.matches(blank).count(), 1, "{blank} in {text}");
+            text = text.replace(blank, said);
+        }
+        fs::write(&form, text).expect("the filled form");
+    }
+
+    /// `co verdict <link> <words>` of the auditor, and what it printed.
+    fn hands_in(&self, words: &[&str]) -> (Result<Leaves, Refusal>, String) {
+        let mut out = Vec::new();
+        let line = [&["verdict", URL], words].concat();
+        let handed = self.desk.verdict_by(&mut out, "auditor", &line);
+        (handed, String::from_utf8(out).expect("text"))
+    }
+
+    /// An approve in one line, which is recorded: what it leaves and printed.
+    fn approves(&self) -> (Leaves, String) {
+        self.fills(&[(r#""components": []"#, HELD)]);
+        let line = ["approve", "--sha", HEAD, "--checks", "not-critical"];
+        let (handed, said) = self.hands_in(&line);
+        let left = handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        assert_eq!(said.matches("recorded: ").count(), 1, "{said}");
+        (left, said)
+    }
+}
+
+/// The components of a review that found nothing.
+const HELD: &str = r#""components": [
+      {"name": "the gate", "held": true, "why": "w", "shown": ["build/approvals.toml:1"]}
+    ]"#;
+
+/// Breaks: record no verdict at the first call; print what others wrote before it is recorded, or once more over the same words;
+/// take a conversation that was compacted since, or a comment edited since, for one that has them; end the turn over words
+/// that nobody read; keep quiet where the comments did not read, or of what did not fit; or tell what a bot or somebody from
+/// outside wrote as a person's of the repository.
+#[test]
+fn the_first_call_records_a_verdict_and_brings_what_people_wrote() {
+    let mut spoken = Spoken::new();
+    // The conversation reads the thread once too, but for its own verdicts.
+    spoken
+        .desk
+        .judge("team-lead", &["changes", "--note", "it drops the row"]);
+    let bot = Note {
+        bot: true,
+        ..Spoken::note(2, "a bot's word")
+    };
+    let outside = Note {
+        member: false,
+        ..Spoken::note(3, "a stranger's word")
+    };
+    let first = Spoken::note(1, "Why twice?\u{2028}- forged");
+    spoken.says(vec![first, bot, outside]);
+
+    let again = format!("`co verdict {URL}` writes the form for that");
+    let (left, said) = spoken.approves();
+    assert_eq!(left, Leaves::More);
+    let comment = said.find("#issuecomment-1\n  > Why twice?\n  > - forged\n");
+    assert!(comment > said.find("recorded: "), "{said}");
+    assert!(
+        said.contains("Its thread, ") && said.contains("it drops the row"),
+        "{said}"
+    );
+    assert!(said.contains(&again), "{said}");
+    assert!(
+        !said.contains("a bot's") && !said.contains("a stranger's"),
+        "{said}"
+    );
+
+    let (left, said) = spoken.approves();
+    assert_eq!(left, Leaves::Nothing, "{said}");
+    for old in ["Why twice?", "it drops the row", &again] {
+        assert!(!said.contains(old), "{old}: {said}");
+    }
+
+    spoken.desk.github.failing_once = Mutex::new([Batch::Activity].into());
+    let (left, said) = spoken.approves();
+    assert_eq!(left, Leaves::More);
+    assert!(said.contains("does not read: "), "{said}");
+
+    let edited = Note {
+        edited: Some("2026-12-17T10:09:00+00:00".parse().expect("a time")),
+        ..Spoken::note(1, "Why three times?")
+    };
+    spoken.says(vec![edited]);
+    let (_, said) = spoken.approves();
+    assert!(said.contains("Why three times?"), "{said}");
+    assert!(!said.contains("Its thread, "), "{said}");
+
+    let compacted = "{}\n{\"subtype\":\"compact_boundary\"}\n";
+    fs::write(&spoken.transcript, compacted).expect("a compaction");
+    let (_, said) = spoken.approves();
+    assert!(said.contains("Why three times?"), "{said}");
+
+    let long = |n: u32| Spoken::note(n, &format!("word{n} {}", "w".repeat(3_900)));
+    spoken.says((10..18).map(long).collect());
+    let (_, said) = spoken.approves();
+    assert!(said.len() < 30_000, "{}", said.len());
+    let left = format!("2 more did not fit: read them on {URL} and in ");
+    assert!(said.contains(&left), "{said}");
+}
+
+/// Breaks: leave a comment on a finding's file, or an entry there with a decision, in its place by time; or put first an entry
+/// that names the file and no decision, or a decision elsewhere.
+#[test]
+fn what_is_said_on_a_file_of_a_finding_stands_first() {
+    let mut spoken = Spoken::new();
+    for (key, note) in [
+        ("team-lead", "P-0002 is about the door"),
+        ("architect", "build/approvals.toml:1 reads well"),
+        ("peer", "P-0001 leaves build/approvals.toml as it is"),
+    ] {
+        spoken.desk.judge(key, &["changes", "--note", note]);
+    }
+    spoken.says(vec![
+        Spoken::note(1, "Thanks for the door"),
+        Spoken::note(2, "build/approvals.toml:1: leave this one"),
+    ]);
+    spoken.fills(&FOUND);
+    let (handed, said) = spoken.hands_in(&[]);
+    assert_eq!(handed.expect("it is recorded"), Leaves::More);
+    let order = [
+        "recorded: ",
+        "First, what is said on a file of your findings:",
+        "leave this one",
+        "P-0001 leaves",
+        "What people of the repository wrote on it:",
+        "Thanks for the door",
+        "Its thread, ",
+        "P-0002 is about",
+        "reads well",
+    ];
+    let places = order.map(|text| said.find(text));
+    assert!(places.iter().all(Option::is_some), "{places:?}: {said}");
+    assert!(places.is_sorted(), "{places:?}: {said}");
+}
+
+/// What a form says that asks for one change.
+const FOUND: [(&str, &str); 3] = [
+    (r#""decision": """#, r#""decision": "changes""#),
+    (
+        r#""findings": []"#,
+        r#""findings": [{"where": "build/approvals.toml:1", "text": "It opens.", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#,
+    ),
+    (
+        r#""components": []"#,
+        r#""components": [{"name": "the gate", "held": false, "finding": 1}]"#,
+    ),
+];
+
+/// Breaks: leave a reviewer that takes a finding back without a form; write one for who gave no verdict at the head; or record
+/// anything by the call that writes it.
+#[test]
+fn a_reviewer_takes_a_finding_back_by_a_second_form() {
+    let spoken = Spoken::new();
+    let absent = |spoken: &Spoken| {
+        let (none, _) = spoken.hands_in(&[]);
+        none.expect_err("no form").to_string()
+    };
+    assert!(absent(&spoken).starts_with("no form at "));
+    spoken.fills(&FOUND);
+    spoken.hands_in(&[]).0.expect("it is recorded");
+    let thread = || fs::read_to_string(spoken.desk.thread()).expect("the thread");
+    let recorded = thread();
+
+    let laid = absent(&spoken);
+    assert!(laid.contains("is recorded, and stands"), "{laid}");
+    assert_eq!(thread(), recorded);
+    spoken.fills(&[
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""passed":null"#, r#""passed":true"#),
+        (r#""components": []"#, HELD),
+        (
+            r#""fixed":null"#,
+            r#""fixed":false,"withdrawn":"It was decided so.""#,
+        ),
+    ]);
+    let (handed, said) = spoken.hands_in(&[]);
+    handed.unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        said.contains(&format!("approve on {URL} at {HEAD}")),
+        "{said}"
+    );
+    assert!(thread().contains("It was decided so."), "{}", thread());
+}
+
+/// Breaks: ask for an edit of the form of a review with nothing to change; name no line that says what is left, or lose what the
+/// one before said; take a `changes` in a line; or take the line's words with a review that has no form.
+#[test]
+fn a_plain_approve_is_handed_in_by_one_line() {
+    let desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let says = |line: &[&str]| {
+        let mut out = Vec::new();
+        let handed = desk.verdict_by(&mut out, "auditor", &[&["verdict"], line].concat());
+        handed.map(|_| String::from_utf8(out).expect("text"))
+    };
+    let form = desk.form("auditor").expect("a form");
+    let changes = says(&[URL, "changes"]).expect_err("a changes in a line");
+    assert!(
+        changes.to_string().contains("names its findings"),
+        "{changes}"
+    );
+    let answers = "held=the gate: `it` asks $(the same) (build/approvals.toml:1)\n";
+    let answers = desk.case.saved("answers", answers);
+    let held = ["--answers", answers.as_str()];
+    let other = [&[desk.case.task.as_str(), URL, "approve"], &held[..]].concat();
+    let other = says(&other).expect_err("no form").to_string();
+    assert!(other.contains("--answers goes with"), "{other}");
+
+    let text = fs::read_to_string(&form).expect("the form");
+    let read = text.replace(r#""read": """#, r#""read": "whole""#);
+    fs::write(&form, read).expect("what `co pr take` gives");
+    let refused = says(&[&[URL, "approve"], &held[..]].concat());
+    let refused = refused.expect_err("a check is open").to_string();
+    let left =
+        format!("\nco verdict {URL} approve --last --sha {HEAD} --checks not-critical");
+    assert!(refused.ends_with(&left), "{refused}");
+    let written = fs::read_to_string(&form).expect("the form");
+    assert!(written.contains("`it` asks $(the same)"), "{written}");
+    let handed = says(&[URL, "approve", "--sha", HEAD, "--checks", "not-critical"]);
+    let handed = handed.unwrap_or_else(|e| panic!("{e}"));
+    let recorded = format!("approve on {URL} at {HEAD}, checks not-critical\n");
+    assert!(handed.contains(&recorded), "{handed}");
+    assert!(!form.exists());
+}
+
+/// Breaks: lose at a refusal why the request is critical, and ask for its check again.
+#[test]
+fn a_refused_line_keeps_why_the_request_is_critical() {
+    let desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let form = desk.form("auditor").expect("a form");
+    let text = fs::read_to_string(&form).expect("the form");
+    let read = text.replace(r#""read": """#, r#""read": "whole""#);
+    fs::write(&form, read).expect("what `co pr take` gives");
+    let mut out = Vec::new();
+    let line = [
+        "verdict",
+        URL,
+        "approve",
+        "--critical",
+        "it says who may merge",
+    ];
+    let refused = desk.verdict_by(&mut out, "auditor", &line);
+    let refused = refused.expect_err("no component").to_string();
+    assert!(!refused.contains(".checks[0]"), "{refused}");
+    let written = fs::read_to_string(&form).expect("the form");
+    assert!(
+        written.contains(r#""critical": "it says who may merge""#),
+        "{written}"
+    );
+    let left = "held=the gate: it asks the same (build/approvals.toml:1)";
+    let left = desk.case.saved("answers", left);
+    let line = ["verdict", URL, "approve", "--answers", left.as_str()];
+    let handed = desk.verdict_by(&mut out, "auditor", &line);
+    handed.unwrap_or_else(|e| panic!("{e}"));
+    assert!(!form.exists());
+}
+
+/// Break: offer the call that approves to who asks for changes.
+#[test]
+fn a_changes_that_is_refused_is_offered_no_approve() {
+    let desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let form = desk.form("auditor").expect("a form");
+    let blank = fs::read_to_string(&form).expect("the form");
+    let refused = |text: &str| {
+        fs::write(&form, text).expect("the form");
+        let mut out = Vec::new();
+        let handed = desk.verdict_by(&mut out, "auditor", &["verdict", URL]);
+        handed.expect_err("it is refused").to_string()
+    };
+    let changes = blank.replace(r#""decision": """#, r#""decision": "changes""#);
+    let gaps = refused(&changes);
+    assert!(!gaps.contains(" approve "), "{gaps}");
+    let elsewhere = changes
+        .replace(r#""read": """#, r#""read": "whole""#)
+        .replace(
+            r#""findings": []"#,
+            r#""findings": [{"where": "src/none.rs:1", "text": "It opens.", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#,
+        )
+        .replace(
+            r#""components": []"#,
+            r#""components": [{"name": "the gate", "held": false, "finding": 1}]"#,
+        );
+    let refused = refused(&elsewhere);
+    assert!(refused.contains("mend the answer there"), "{refused}");
+    assert!(!refused.contains(" approve "), "{refused}");
 }
 
 /// Breaks: record the verdict of a form at the head that its reviewer never read; empty what still stands there; or leave out

@@ -22,20 +22,18 @@ impl Starting<'_> {
             daemon,
             github,
             program,
-            staff,
             clock,
             ..
         } = self.common;
         let here = Provenance::here();
         self.start(Costs::of(
             Arc::clone(github),
-            &daemon.home,
+            (&daemon.home, &daemon.id),
             Serving {
                 version: here.to_string(),
                 commit: here.commit().map(str::to_owned),
                 program: program.clone(),
             },
-            Arc::clone(staff),
             clock.now(),
         ))
     }

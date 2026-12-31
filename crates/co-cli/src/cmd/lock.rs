@@ -28,10 +28,8 @@ use crate::{
     Context,
     NO,
     cmd::{
-        hook::{
-            closed::Walked,
-            shelltoml::ShellToml,
-        },
+        daemon::closedplaces::Walked,
+        hook::shelltoml::ShellToml,
         msg::Print as _,
     },
 };

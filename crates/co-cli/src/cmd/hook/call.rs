@@ -5,36 +5,24 @@ use std::{
     collections::BTreeSet,
     ffi::OsStr,
     fs,
-    iter,
-    mem,
     path::{
         Path,
         PathBuf,
     },
-    sync::LazyLock,
 };
 
-use co_command::shim::GhCall;
 use co_core::{
+    Lenient,
     RunRef,
-    pattern,
 };
 use co_messages::envelope::MessageId;
-use regex::Regex;
+use co_session::shown::ShownCall;
 use serde::{
     Deserialize,
     Serialize,
 };
 
-use co_usage::shell::{
-    Ran,
-    Then,
-};
-
-use super::{
-    closed::Deeds as _,
-    heard::Inner,
-};
+use crate::cmd::hook::values::Valued;
 
 /// The tool call in Claude Code's PostToolUse input: the tool, what it was given and what it answered, the fields
 /// that name the files it touched.
@@ -92,21 +80,60 @@ pub struct ToolInput {
 }
 
 impl ToolInput {
-    /// The words of Bash's command line, split at blanks, quotes and shell operators.
+    /// The words of `line`, split at blanks, quotes and shell operators.
+    pub(crate) fn split(line: &str) -> impl Iterator<Item = &str> {
+        line.split(|c: char| c.is_whitespace() || ";|&()<>'\"`".contains(c))
+    }
+
+    /// The words of Bash's command line.
     fn words(&self) -> impl Iterator<Item = &str> {
-        self.command.as_deref().into_iter().flat_map(|line| {
-            line.split(|c: char| c.is_whitespace() || ";|&()<>'\"`".contains(c))
-        })
+        self.command.iter().flat_map(|line| ToolInput::split(line))
+    }
+
+    /// Bash's command line before the first text that it hands a command with `<<`.
+    fn before_text(&self) -> Option<&str> {
+        self.command.as_deref()?.split("<<").next()
+    }
+
+    /// The command line before that text, with the values that it gives its names.
+    pub(crate) fn valued(&self) -> Valued {
+        Valued::of(self.before_text().unwrap_or_default())
+    }
+
+    /// The words of the command line before the first text that it hands a command with `<<`.
+    pub(crate) fn typed(&self) -> impl Iterator<Item = &str> {
+        self.before_text().into_iter().flat_map(ToolInput::split)
+    }
+
+    /// Those of [`ToolInput::typed`] that a command is given: all but the program that starts each one.
+    pub(crate) fn arguments(&self) -> impl Iterator<Item = &str> {
+        self.commands().flat_map(|words| words.skip(1))
+    }
+
+    /// The words of each command of [`ToolInput::typed`].
+    fn commands(&self) -> impl Iterator<Item = impl Iterator<Item = &str>> {
+        let commands = self
+            .before_text()
+            .into_iter()
+            .flat_map(|line| line.split([';', '|', '&', '(', '`', '\n']));
+        commands.map(|command| ToolInput::split(command).filter(|word| !word.is_empty()))
     }
 }
 
-/// A tool's answer: Bash's output, each field absent for any other tool.
+/// A tool's answer, the fields that `co` reads: each absent for a tool that gives none.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolResponse {
     /// What the command printed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stdout: Option<String>,
+    /// The lines that Grep found, or the text that a Write wrote. Other tools give another thing this name.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub content: Option<String>,
     /// What a Write did: `create` for a file that was not there, `update` for another.
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
@@ -116,16 +143,31 @@ pub struct ToolResponse {
     /// The file that holds the output, when it is too long for the conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persisted_output_path: Option<String>,
+    /// What Read read.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub file: Option<ReadText>,
     /// The id of the command where it went to the background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_task_id: Option<String>,
+    /// The id of what a Monitor runs. Other tools give another thing this name.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub task_id: Option<String>,
 }
 
-/// A pull request as a link or a ref's path names it.
-static REQUEST: LazyLock<Regex> = pattern!(r"\b(?:pull|pr)/(\d+)\b");
-
-/// The options of `gh pr` whose value is a number and names no pull request.
-const COUNTS: [&str; 4] = ["-L", "--limit", "-i", "--interval"];
+/// The text that Read answers with.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadText {
+    /// The lines that it read, without their numbers.
+    pub content: String,
+}
 
 /// The tools that write a file whole or in part.
 const WRITES: [&str; 3] = ["Write", "Edit", "MultiEdit"];
@@ -133,85 +175,36 @@ const WRITES: [&str; 3] = ["Write", "Edit", "MultiEdit"];
 /// How a transcript's result of a Write opens when the file was not there before.
 const CREATED: &str = "File created successfully at";
 
-impl ToolCall {
-    /// The numbers of the pull requests Bash's command line names: each in a link, a `pull/<n>` or `pr/<n>` path, and
-    /// each number that `gh pr`, `co pr` or `co verdict` takes, itself or from a loop around it. A message that names one is
-    /// no work on it, and neither is a heredoc's text.
-    pub fn requests(&self) -> BTreeSet<u64> {
-        let Some(line) = self.tool_input.command.as_deref() else {
-            return BTreeSet::new();
-        };
-        let line = Ran::with_variables(line, "");
-        let line = Ran::with_loops(&line).unwrap_or(line);
-        let commands: Vec<Ran> = Ran::all(&line)
-            .into_iter()
-            .filter(|ran| !(ran.program == "co" && ran.verb() == Some("msg")))
-            .collect();
-        let words = || {
-            commands
-                .iter()
-                .flat_map(|ran| iter::once(&ran.program).chain(&ran.args))
-        };
-        let named = |word: &String| {
-            let numbers = REQUEST
-                .captures_iter(word)
-                .filter_map(|found| found[1].parse().ok());
-            numbers.collect::<Vec<u64>>()
-        };
-        let mut requests: BTreeSet<u64> = words().flat_map(named).collect();
-        requests.extend(commands.iter().flat_map(ToolCall::taken_by));
-        requests
-    }
-
-    /// The numbers of pull requests that `ran` takes: those behind the `pr` of `gh` or `co`, or the `verdict` of `co`, that
-    /// are no value of an option which takes a count.
-    fn taken_by(ran: &Ran) -> Vec<u64> {
-        let on_requests: &[&str] = match ran.program.as_str() {
-            "gh" => &["pr"],
-            "co" => &["pr", "verdict"],
-            _ => return Vec::new(),
-        };
-        let mut args = ran.args.iter().map(String::as_str);
-        let mut before = None;
-        let mut command = args.by_ref().filter(|arg| {
-            // `-R` may stand before the command, with the repository behind it.
-            let value = matches!(before.replace(*arg), Some("-R" | "--repo"));
-            !value && !arg.starts_with('-')
-        });
-        if !command
-            .next()
-            .is_some_and(|word| on_requests.contains(&word))
-        {
-            return Vec::new();
+impl From<&ShownCall> for ToolCall {
+    fn from(shown: &ShownCall) -> ToolCall {
+        ToolCall {
+            tool_name: "Bash".to_owned(),
+            tool_input: ToolInput {
+                command: Some(shown.command.clone()),
+                ..ToolInput::default()
+            },
+            tool_response: Some(ToolResponse {
+                stdout: Some(shown.printed.clone()),
+                ..ToolResponse::default()
+            }),
+            error: None,
         }
-        let mut counts = false;
-        let taken = args.filter(|arg| !mem::replace(&mut counts, COUNTS.contains(arg)));
-        // A loop's words stand as a list in braces.
-        taken
-            .flat_map(|arg| arg.trim_matches(['{', '}']).split(','))
-            .filter_map(|number| number.parse().ok())
-            .collect()
+    }
+}
+
+impl ToolCall {
+    /// Whether the command line speaks of a workflow.
+    pub fn names_workflow(&self) -> bool {
+        self.tool_input.words().any(|word| word == "workflow")
     }
 
-    /// The workflow runs that a call which ran `gh workflow run` started, by the links it printed. Each link counts, also one
-    /// that another command of the call printed: the output does not tell whose it is.
-    pub fn started(&self) -> BTreeSet<RunRef> {
-        let is_start = |ran: &Ran| {
-            ran.program == "gh"
-                && GhCall::of(&ran.args).is_ok_and(GhCall::starts_workflow)
-        };
-        let starts = |line: &str| {
-            Inner::all(line).iter().any(|Inner { ran, .. }| {
-                is_start(ran) || ran.started_by().as_ref().is_some_and(is_start)
-            })
-        };
-        let line = self.tool_input.command.as_deref();
+    /// The workflow runs whose links the call printed.
+    pub fn runs(&self) -> BTreeSet<RunRef> {
         let printed = self
             .tool_response
             .as_ref()
             .and_then(|answer| answer.stdout.as_deref());
         printed
-            .filter(|_| line.is_some_and(starts))
             .into_iter()
             .flat_map(str::split_whitespace)
             .filter_map(|word| word.parse().ok())
@@ -300,8 +293,20 @@ impl ToolCall {
             || self.diffs_rust()
     }
 
-    /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` whose output stays in the
-    /// result, or the Skill tool loading its folder. Paths compare by their last two parts, the folder and the file,
+    /// A search in Rust, as a call that touches it and names no file.
+    pub(crate) fn seeks_rust() -> ToolCall {
+        ToolCall {
+            tool_name: "Grep".to_owned(),
+            tool_input: ToolInput {
+                kind: Some("rust".to_owned()),
+                ..ToolInput::default()
+            },
+            ..ToolCall::default()
+        }
+    }
+
+    /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` whose
+    /// output goes nowhere else, or the Skill tool loading its folder. Paths compare by their last two parts, the folder and the file,
     /// as `~`, `$HOME` and an absolute path all name it.
     pub fn reads_skill(&self, file: &Path) -> bool {
         let tail = |path: &Path| {
@@ -326,17 +331,40 @@ impl ToolCall {
                     .is_some_and(|skill| Some(skill) == folder)
             }
             _ if self.went_to_a_file() => false,
-            _ => given.command.as_deref().map(Ran::all).is_some_and(|ran| {
-                let shown = |ran: &Ran| {
-                    ran.program == "cat" && ran.into.is_empty() && ran.then != Then::Pipe
-                };
-                ran.iter()
-                    .any(|ran| shown(ran) && ran.args.iter().any(|arg| named(arg)))
-            }),
+            _ => {
+                // What goes to standard error, or runs only where the command before it failed, sends no output of `cat` away.
+                let line = given.command.as_deref().unwrap_or_default();
+                let line = line.replace("2>&1", " ").replace("2>", " ");
+                let line = line.replace("||", ";").replace("&&", ";");
+                line.split([';', '\n']).any(|part| {
+                    !part.contains(['|', '>'])
+                        && ToolInput::split(part).any(|word| word == "cat")
+                        && ToolInput::split(part).any(named)
+                })
+            }
         }
     }
 
-    /// Whether the output was too long for the conversation, which holds its start alone.
+    /// The same call, with the value of each name that its command line gives one in the name's place.
+    pub(crate) fn with_values(&self) -> ToolCall {
+        let mut call = self.clone();
+        if let Some(line) = &mut call.tool_input.command {
+            let before = line.find("<<").unwrap_or(line.len());
+            line.replace_range(..before, &self.tool_input.valued().line);
+        }
+        call
+    }
+
+    /// The same call, of which the conversation reads `printed` as its output.
+    pub(crate) fn reading(&self, printed: String) -> ToolCall {
+        let mut call = self.clone();
+        let answer = call.tool_response.get_or_insert_default();
+        answer.stdout = Some(printed);
+        answer.persisted_output_path = None;
+        call
+    }
+
+    /// Whether the output was too long for the conversation, which holds its start alone or its two ends.
     pub fn went_to_a_file(&self) -> bool {
         let response = self.tool_response.as_ref();
         response.is_some_and(|response| response.persisted_output_path.is_some())

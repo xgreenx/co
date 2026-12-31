@@ -28,6 +28,7 @@ use co_fixtures::{
         Batch,
         FakeGitHub,
     },
+    movers::none_carried,
     pr,
     settings::{
         configured,
@@ -52,10 +53,13 @@ use co_github::{
 };
 use co_messages::{
     members::KeptStaff,
-    messages::record::{
-        PrHold,
-        Record,
-        Wake,
+    messages::{
+        record::{
+            PrHold,
+            Record,
+            Wake,
+        },
+        room::Part,
     },
     msg::acted::AskedAct,
 };
@@ -71,7 +75,10 @@ use co_watch::{
     },
 };
 
-use crate::duties::Desk;
+use crate::duties::{
+    Desk,
+    Wakes as _,
+};
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`).
 const TASK: &str = "T-0001";
@@ -110,6 +117,7 @@ impl Asks {
             carry: desk.carry(&github),
             github,
             settings: settings(StaffLimits::default()),
+            turns: none_carried(),
             looked: Looked::default(),
         };
         Asks { desk, duty }
@@ -500,19 +508,23 @@ fn a_commit_that_is_not_the_newest_of_an_open_request_asks_nobody() {
     assert_eq!(asks.told().len(), 1, "the next pass asks GitHub again");
 }
 
-/// Break: ask about a request that a hold or an open block stops.
+/// Breaks: ask about a request that a hold for a finding or an open block stops; or ask nobody under a hold that stops the
+/// merge alone.
 #[test]
-fn a_request_that_is_held_asks_nobody() {
-    let mut asks = Asks::waiting();
-    let hold = PrHold {
+fn a_request_that_is_held_for_a_finding_asks_nobody() {
+    let hold = |finder: Option<&str>| PrHold {
         pr: URL.parse().unwrap(),
         by: "local_architect".into(),
         at: "2026-12-17T10:00:00+00:00".parse().unwrap(),
         reason: "The index is missing.".into(),
-        finder: None,
+        finder: finder.map(str::to_owned),
     };
-    asks.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
-    assert_eq!(asks.told(), []);
+    for (finder, told) in [(Some("local_architect"), 0), (None, 1)] {
+        let mut asks = Asks::waiting();
+        let held = Record::PrHeld(hold(finder));
+        asks.desk.room.add(vec![held]).unwrap();
+        assert_eq!(asks.told().len(), told, "{finder:?}");
+    }
 
     let mut asks = Asks::waiting();
     asks.write(
@@ -604,7 +616,7 @@ fn an_ask_stays_while_github_cannot_tell_whose_turn_it_is() {
     assert_eq!(asks.open(LEAD).0, 1);
 }
 
-/// The settings of a company whose reviewers are called for each request linked from `since` on.
+/// The settings of a company whose reviewers are called from `since` on.
 fn called(since: jiff::Timestamp) -> Settings {
     let mut config = Config::load(&Build::compiled()).unwrap();
     config.routing.reviewers_called = Some(since.into());
@@ -658,4 +670,12 @@ fn a_paused_account_keeps_its_own_ask_and_holds_up_no_other() {
     );
     asks.github(NEXT, PrState::Open);
     assert_eq!(asks.asked(), [(LEAD.to_owned(), URL.to_owned())]);
+}
+
+/// A changed rule and a new list of files may leave a request to its lead alone, and no task tells of either. Break: wake at a
+/// change of a task alone.
+#[test]
+fn a_look_at_the_open_requests_wakes_the_asks_of_the_leads() {
+    let Asks { desk, duty } = Asks::new();
+    assert!(duty.is_woken_by(|| desk.room.moved(Part::Looks)));
 }

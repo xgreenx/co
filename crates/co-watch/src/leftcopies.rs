@@ -27,6 +27,8 @@ impl Duty for LeftCopies {
     const NAME: &'static str = "left-copies";
     /// A process that dies changes no file of the queue.
     const EVERY: Duration = Duration::from_secs(300);
+    /// It tells nobody.
+    const WAITS: bool = false;
 
     type Told = ();
     type Error = RunsError;

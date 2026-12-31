@@ -288,6 +288,8 @@ pub enum Kind {
 pub struct Log {
     /// How far it is read.
     pub cursor: Cursor,
+    /// The inode of the file that was read, where a look found it: another file under the same path is another log.
+    pub file: Option<u64>,
     /// Its closed turns.
     pub turns: Vec<ClosedTurn>,
     /// The messages its own sends reported.
@@ -307,6 +309,7 @@ impl Log {
     pub fn new(kind: Kind) -> Log {
         Log {
             cursor: Cursor::of(kind),
+            file: None,
             turns: Vec::new(),
             sent: Vec::new(),
             read: Vec::new(),

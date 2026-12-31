@@ -56,7 +56,11 @@ const NAMES_MAIN: [(&str, &[&str]); 6] = [
     ),
     (
         "the branch that `co` itself is built from",
-        &["co-cli/src/provenance.rs", "co-github/src/github/commit.rs"],
+        &[
+            "co-changes/src/number.rs",
+            "co-cli/src/provenance.rs",
+            "co-github/src/github/commit.rs",
+        ],
     ),
     (
         "Rust's own `main`",
@@ -69,7 +73,11 @@ const NAMES_MAIN: [(&str, &[&str]); 6] = [
     ),
     (
         "a folder or a repository that `co` makes",
-        &["co-cli/src/cmd/daemon/compiler.rs", "co-run/src/copies.rs"],
+        &[
+            "co-cli/src/cmd/daemon/compiler.rs",
+            "co-run/src/copies.rs",
+            "co-stranger/src/stranger.rs",
+        ],
     ),
     (
         "the key of a settings row that holds the branch",

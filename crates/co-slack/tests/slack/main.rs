@@ -5,6 +5,7 @@ mod attendant;
 mod book;
 mod call;
 mod connection;
+mod context;
 mod door;
 mod files;
 mod made_up;

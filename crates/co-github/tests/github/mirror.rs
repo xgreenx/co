@@ -1,6 +1,7 @@
 //! What git alone says of a merge, and the commits of a base.
 
 use std::{
+    collections::BTreeSet,
     env,
     fs::{
         self,
@@ -10,11 +11,13 @@ use std::{
     path::Path,
     slice,
     sync::Arc,
+    time::Duration,
 };
 
 use co_core::{
     Home,
     PullRequestRef,
+    Sha,
     company::Place,
 };
 use co_fixtures::{
@@ -34,6 +37,7 @@ use co_github::{
     Source,
     TakenBack,
 };
+use co_sys::FileLock;
 
 use crate::{
     repo,
@@ -160,16 +164,7 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
     let origin = suite.root().join("acme/site.git");
     fs::create_dir_all(&origin).expect("a folder");
     at.run(&["clone", "-q", "--bare", ".", &origin.display().to_string()]);
-    let mirrors = Mirrors {
-        folder: suite.root().join("mirrors"),
-        source: Source {
-            address: format!("file://{}/", suite.root().display()),
-            protocol: "file",
-            login: FetchLogin::Nobody,
-            checkouts: Default::default(),
-        },
-        forks: Arc::default(),
-    };
+    let mirrors = Site::copies(suite.root());
     let cases = [
         ("the pressed commit", &pressed, "open", SITE, false),
         ("one merge", &once, "open", SITE, true),
@@ -365,16 +360,7 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
     let origin = suite.root().join("acme/site.git");
     fs::create_dir_all(&origin).expect("a folder");
     at.run(&["clone", "-q", "--bare", ".", &origin.display().to_string()]);
-    let mirrors = Mirrors {
-        folder: suite.root().join("mirrors"),
-        source: Source {
-            address: format!("file://{}/", suite.root().display()),
-            protocol: "file",
-            login: FetchLogin::Nobody,
-            checkouts: Default::default(),
-        },
-        forks: Arc::default(),
-    };
+    let mirrors = Site::copies(suite.root());
     let request: PullRequestRef = "https://github.com/acme/site/pull/12"
         .parse()
         .expect("a pull request");
@@ -553,16 +539,7 @@ fn the_landings_are_the_base_s_own_commits() {
     let last = commit("By hand");
     let push = |at: &Path| work.run(&["push", "-q", &at.display().to_string(), "main"]);
     push(&origin);
-    let mirrors = Mirrors {
-        folder: suite.root().join("mirrors"),
-        source: Source {
-            address: format!("file://{}/", suite.root().display()),
-            protocol: "file",
-            login: FetchLogin::Nobody,
-            checkouts: Default::default(),
-        },
-        forks: Arc::default(),
-    };
+    let mirrors = Site::copies(suite.root());
     let mirror = mirrors.of(&repo("acme/site"));
     mirror
         .fetch(&["main".to_owned()].into(), &[].into())
@@ -622,6 +599,162 @@ fn a_copy_of_a_repository_here_is_fetched_from_its_checkout() {
     let brought = newest.git_dir().to_owned();
     newest.fetch_newest().expect("a fetch");
     assert_eq!(brought.run(&["rev-parse", Mirror::NEWEST]), main.as_str());
+}
+
+/// A site with a commit on `main` and one that no branch holds, and the copies of it.
+struct Site {
+    suite: Suite,
+    left: Sha,
+    mirrors: Mirrors,
+}
+
+impl Site {
+    fn open() -> Site {
+        let suite = Suite::open().expect("a folder");
+        let origin = suite.root().join("acme/site.git");
+        fs::create_dir_all(&origin).expect("a folder");
+        origin.init("main");
+        let commit = |what: &str| {
+            origin.run(&["commit", "-q", "--allow-empty", "-m", what]);
+            sha(&origin.run(&["rev-parse", "HEAD"]))
+        };
+        let main = commit("The start");
+        let left = commit("A try");
+        origin.run(&["reset", "-q", "--hard", main.as_str()]);
+        origin.run(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        let mirrors = Site::copies(suite.root());
+        Site {
+            suite,
+            left,
+            mirrors,
+        }
+    }
+
+    /// The copies of the repositories that lie below `root`.
+    fn copies(root: &Path) -> Mirrors {
+        Mirrors {
+            folder: root.join("mirrors"),
+            source: Source {
+                address: format!("file://{}/", root.display()),
+                protocol: "file",
+                login: FetchLogin::Nobody,
+                checkouts: Default::default(),
+            },
+            forks: Arc::default(),
+        }
+    }
+
+    fn copy(&self) -> Mirror<'_> {
+        self.mirrors.of(&repo("acme/site"))
+    }
+
+    fn fetches(&self, copy: &Mirror<'_>) {
+        copy.fetch(&["main".to_owned()].into(), &[].into())
+            .expect("a fetch");
+    }
+}
+
+/// Breaks: make a copy that its owner makes at that moment, or remove one that grew under its readers; or say of a commit that it is
+/// there where it is not.
+#[test]
+fn who_does_not_own_a_copy_adds_to_one_that_serves_alone() {
+    let site = Site::open();
+    let copy = site.copy();
+    assert!(!copy.adds(&[&site.left]).expect("a look"));
+    assert!(!copy.git_dir().exists());
+    site.fetches(&copy);
+    assert!(copy.adds(&[&site.left]).expect("the commit"));
+    assert!(copy.has(&[&site.left]).expect("a look"));
+
+    let large = copy.git_dir().join("objects/pack/tmp_large");
+    let file = fs::File::create(&large).expect("a file");
+    file.set_len(2 << 30).expect("a file without blocks");
+    assert!(!copy.adds(&[&site.left]).expect("a look"));
+    assert!(large.exists());
+}
+
+/// A fetch that is ended at its deadline leaves its tidying running, beside the next one. Breaks: tidy up as who does not own the
+/// copy adds to it; or never.
+#[test]
+fn the_owner_of_a_copy_alone_tidies_it_up() {
+    let site = Site::open();
+    let copy = site.copy();
+    site.fetches(&copy);
+    let folder = copy.git_dir();
+    // Each fetch is a pack, and two are too many. A newer git tidies by another strategy, which has other limits.
+    for (name, value) in [
+        ("fetch.unpackLimit", "1"),
+        ("gc.autoPackLimit", "1"),
+        ("maintenance.strategy", "gc"),
+    ] {
+        folder.run(&["config", name, value]);
+    }
+    folder.run(&["repack", "-q", "-a", "-d"]);
+    let packs = || {
+        let files = fs::read_dir(folder.join("objects/pack")).expect("the packs");
+        let names = files.map(|file| file.expect("a file").path());
+        names
+            .filter(|path| path.extension().is_some_and(|kind| kind == "pack"))
+            .count()
+    };
+    assert!(copy.adds(&[&site.left]).expect("the commit"));
+    assert_eq!(packs(), 2);
+    site.fetches(&site.copy().keeping([site.left.clone()]));
+    assert_eq!(packs(), 1);
+    assert!(copy.has(&[&site.left]).expect("a look"));
+}
+
+/// Break: fetch into a copy while another does, whose tidying throws away what no ref holds yet.
+#[test]
+fn one_at_a_time_writes_to_a_copy() {
+    let site = Site::open();
+    site.fetches(&site.copy());
+    let lock = site.suite.root().join("mirrors/acme/site.lock");
+    let held = FileLock::open(&lock).expect("the lock");
+    let hurried = site.copy().within(Duration::from_millis(200));
+    let refused = hurried.adds(&[&site.left]).expect_err("another writes");
+    assert!(
+        refused
+            .to_string()
+            .contains("another fetch into it goes on"),
+        "{refused}"
+    );
+    drop(held);
+    assert!(site.copy().adds(&[&site.left]).expect("the commit"));
+}
+
+/// Breaks: let go of the commit of a review as another fetch comes, or while nobody knows which are read; or keep each one for
+/// ever.
+#[test]
+fn a_fetch_lets_go_of_all_but_what_stays() {
+    let site = Site::open();
+    let copy = site.copy();
+    copy.hold(&[&site.left]).expect("the commit");
+    let is_held = || {
+        let refs = copy.git_dir().run(&["for-each-ref"]);
+        refs.contains(site.left.as_str())
+    };
+    site.fetches(&site.copy().keeping([site.left.clone()]));
+    assert!(is_held());
+    site.fetches(&site.copy().keeping_all());
+    assert!(is_held());
+    site.fetches(&site.copy());
+    assert!(!is_held());
+}
+
+/// Break: keep the name of a branch that the repository has no longer, whose commit then passes for its newest one.
+#[test]
+fn a_base_that_is_gone_goes_also_where_all_stays() {
+    let site = Site::open();
+    let copy = site.copy().keeping_all();
+    copy.hold(&[&site.left]).expect("the commit");
+    site.fetches(&copy);
+    let origin = site.suite.root().join("acme/site.git");
+    origin.run(&["branch", "-m", "main", "next"]);
+    let main = BTreeSet::from(["main".to_owned()]);
+    assert_eq!(copy.fetch(&main, &[].into()).expect("a fetch"), main);
+    assert!(copy.base("main").is_err());
+    assert!(copy.has(&[&site.left]).expect("a look"));
 }
 
 /// git reads the logins of the home folder's `.netrc` by itself. Breaks, each in turn: leave a fetch that nobody signs in

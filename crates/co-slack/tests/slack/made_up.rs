@@ -159,12 +159,10 @@ impl Server {
                     _ => left.remove(0),
                 })
         };
-        // A thread that no test laid down holds nothing.
-        let empty = asked.starts_with("conversations.replies?").then_some(Reply(
-            200,
-            "",
-            r#"{"ok":true,"messages":[]}"#,
-        ));
+        // A thread that no test laid down holds nothing, and neither does a place before a message.
+        let is_empty = asked.starts_with("conversations.replies?")
+            || asked.starts_with("conversations.history?") && asked.contains("&latest=");
+        let empty = is_empty.then_some(Reply(200, "", r#"{"ok":true,"messages":[]}"#));
         let Reply(status, header, body) = reply
             .or(empty)
             .unwrap_or_else(|| panic!("no reply for {asked}"));

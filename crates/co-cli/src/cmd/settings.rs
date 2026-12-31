@@ -81,7 +81,6 @@ use co_messages::{
 use co_reader::ReaderToml;
 use co_research::ResearchToml;
 use co_review::{
-    fresh_reviews::FreshReviews,
     outside::OutsideCalls,
     scope::Scopes,
     sets::{
@@ -94,6 +93,7 @@ use co_run::{
     Lanes,
     Runners,
 };
+use co_server::ServerTable;
 use co_shown::{
     PageFile,
     PageList,
@@ -101,9 +101,14 @@ use co_shown::{
 };
 use co_slack::SlackSettings;
 use co_staff::servers::WakeServers;
-use co_store::hooks::{
-    HookFolder,
-    Laying,
+use co_store::{
+    exchanges::Exchanges,
+    fresh_reviews::FreshReviews,
+    hooks::{
+        HookFolder,
+        Laying,
+    },
+    roster::Sizes,
 };
 use co_usage::prices::{
     self,
@@ -120,6 +125,7 @@ use co_watch::{
         Unreleased,
     },
     watched::WatchedRows,
+    watches::Watch,
     weekly::WeeklyRuns,
 };
 use co_web::{
@@ -145,7 +151,7 @@ use crate::{
             StateCopies,
         },
         hook::{
-            closed::SETTINGS,
+            settings::SETTINGS,
             shelltoml::ShellToml,
             triggers::Table,
             unlisted::AsksToml,
@@ -524,7 +530,9 @@ pub enum Setting {
     Disk,
     /// The virtual machine Docker runs in.
     Docker,
-    /// After how many reviews a member begins an empty conversation.
+    /// Whose chats change their conversation by an exchange of its content.
+    Exchange,
+    /// How long the cache holds a conversation, when its summary is asked for, and from what length a team lead's begins anew.
     Fresh,
     /// The members that run another vendor's program.
     Harness,
@@ -570,10 +578,14 @@ pub enum Setting {
     Runs,
     /// What a change touches, by its lines.
     Scopes,
+    /// What the rented machine for builds and tests has.
+    Server,
     /// The question about the design of a new feature.
     Shape,
     /// The members whose containers get a label, the paths no Bash line may name, and the lock of macOS.
     Shell,
+    /// The sizes of the company.
+    Sizes,
     /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
     Slack,
     /// How the runners of tests print how many ran.
@@ -588,6 +600,8 @@ pub enum Setting {
     Version,
     /// The tool servers of a woken member.
     Wake,
+    /// What the daemon watches by programs of the company's.
+    Watches,
 }
 
 /// When `co daemon` reads a change of a setting. Another service reads each at its start alone.
@@ -604,7 +618,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 45] = [
+    pub const ALL: [Setting; 49] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -618,6 +632,7 @@ impl Setting {
         Setting::Deploys,
         Setting::Disk,
         Setting::Docker,
+        Setting::Exchange,
         Setting::Fresh,
         Setting::Harness,
         Setting::Issues,
@@ -641,8 +656,10 @@ impl Setting {
         Setting::Runs,
         Setting::Scopes,
         Setting::SecondLook,
+        Setting::Server,
         Setting::Shape,
         Setting::Shell,
+        Setting::Sizes,
         Setting::Slack,
         Setting::Tests,
         Setting::Times,
@@ -650,6 +667,7 @@ impl Setting {
         Setting::Unreleased,
         Setting::Version,
         Setting::Wake,
+        Setting::Watches,
     ];
 
     /// Its file in `build/`.
@@ -668,6 +686,7 @@ impl Setting {
             Setting::Deploys => "deploys.toml",
             Setting::Disk => "disk.toml",
             Setting::Docker => "docker.toml",
+            Setting::Exchange => Exchanges::FILE,
             Setting::Fresh => "fresh.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
@@ -691,8 +710,10 @@ impl Setting {
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
             Setting::Scopes => "scopes.toml",
+            Setting::Server => "server.toml",
             Setting::Shape => "shape.toml",
             Setting::Shell => "shell.toml",
+            Setting::Sizes => Sizes::FILE,
             Setting::Slack => "slack.toml",
             Setting::Tests => "tests.toml",
             Setting::Times => "times.toml",
@@ -700,6 +721,7 @@ impl Setting {
             Setting::Unreleased => Unreleased::FILE,
             Setting::Version => "version.toml",
             Setting::Wake => "wake.toml",
+            Setting::Watches => "watches.toml",
         }
     }
 
@@ -711,6 +733,7 @@ impl Setting {
             | Setting::Buttons
             | Setting::Consents
             | Setting::Disk
+            | Setting::Exchange
             | Setting::Fresh
             | Setting::Harness
             | Setting::Lanes
@@ -724,8 +747,10 @@ impl Setting {
             | Setting::Recall
             | Setting::Research
             | Setting::Scopes
+            | Setting::Server
             | Setting::Shape
             | Setting::Shell
+            | Setting::Sizes
             | Setting::Slack
             | Setting::Tests
             | Setting::Triggers
@@ -749,7 +774,8 @@ impl Setting {
             | Setting::Runs
             | Setting::SecondLook
             | Setting::Times
-            | Setting::Version => Read::AsItRuns,
+            | Setting::Version
+            | Setting::Watches => Read::AsItRuns,
             Setting::Acts => Read::AtTheStart,
         }
     }
@@ -786,6 +812,9 @@ impl Setting {
         Ok(Some(match self {
             Setting::Approvals => Config::load(build)?.approvals.merge.switches(),
             Setting::Disk => DiskRules::of(build)?.switches(),
+            Setting::Exchange => {
+                return Ok(Exchanges::of(build)?.map(|exchange| exchange.switches()));
+            }
             Setting::Fresh => {
                 return Ok(FreshReviews::of(build)?.map(|fresh| fresh.switches()));
             }
@@ -800,6 +829,7 @@ impl Setting {
                 return Ok(QuestionSets::written(build)?.map(|sets| sets.switches()));
             }
             Setting::Reader => ReaderToml::of(build)?.switches(),
+            Setting::Reviews => build.review_length()?.switches(),
             Setting::Routing => Config::load(build)?.routing.switches(),
             Setting::SecondLook => SecondLook::of(build)?.switches(),
             Setting::Shell => ShellToml::of(build)?.switches(),
@@ -819,6 +849,7 @@ impl Setting {
             | Setting::Consents
             | Setting::Deploys
             | Setting::Docker
+            | Setting::Server
             | Setting::Harness
             | Setting::Issues
             | Setting::Limits
@@ -828,11 +859,12 @@ impl Setting {
             | Setting::Projects
             | Setting::Recall
             | Setting::Research
-            | Setting::Reviews
             | Setting::Roles
             | Setting::Runs
             | Setting::Scopes
             | Setting::Shape
+            | Setting::Sizes
+            | Setting::Watches
             | Setting::Tests
             | Setting::Times
             | Setting::Unreleased
@@ -905,11 +937,19 @@ impl Setting {
             Setting::Budget => drop(Budget::of(build)?),
             Setting::Buttons => drop(Buttons::of(build)?),
             Setting::Checks => drop(Check::all(build)?),
+            Setting::Watches => drop(Watch::all(build)?),
             Setting::Consents => Consent::check(build, &Config::load(build)?.routing)?,
             Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(DockerRules::of(build)?),
-            Setting::Fresh => drop(FreshReviews::of(build)?),
+            Setting::Exchange => {
+                if let Some(set) = Exchanges::of(build)? {
+                    set.beginning(build)?;
+                }
+            }
+            Setting::Fresh => {
+                FreshReviews::of(build)?;
+            }
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(IssueWatch::all(build)?),
             Setting::Lanes => drop(Lanes::of(build)?),
@@ -933,8 +973,10 @@ impl Setting {
             Setting::SecondLook => drop(SecondLook::of(build)?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(WatchedRows::of(build)?),
+            Setting::Server => drop(ServerTable::of(build)?),
             Setting::Shape => drop(ShapeToml::of(build)?),
             Setting::Shell => drop(ShellToml::of(build)?),
+            Setting::Sizes => drop(Sizes::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Tests => drop(Runners::of(build)?),
             Setting::Times => drop(Times::of(build)?),

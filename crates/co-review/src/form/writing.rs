@@ -7,6 +7,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Sha,
+    VerdictAct,
 };
 use co_github::{
     FileDiff,
@@ -74,24 +75,26 @@ impl Company<'_, Store> {
             on_behalf,
         } = at;
         let files = &live.files;
+        let reviewer = self.reviewer(pr, on_behalf)?;
+        let voice = reviewer.voice();
         let Reviewer {
             task, member, role, ..
-        } = self.reviewer(pr, on_behalf)?;
+        } = &reviewer;
         let name = ChangeName::from(pr.clone());
         let staff = self.staff()?;
-        let known = staff.by_session(&member).map(|own| own.name.as_str());
-        let known = known.or_else(|| task.names.get(&member).map(String::as_str));
+        let known = staff.by_session(member).map(|own| own.name.as_str());
+        let known = known.or_else(|| task.names.get(member).map(String::as_str));
         let plan = self.store.plan(&task.id)?;
-        let wrote = Self::has_part_in(self.store.as_ref(), &task, pr, &member)?;
+        let wrote = voice.act == VerdictAct::Work;
         let lifter = Lifter {
-            task: &task,
+            task,
             plan: &plan,
             pr: &name,
-            member: &member,
+            voice,
             name: known.unwrap_or_default(),
-            role: &role,
+            role,
             last: None,
-            beside: self.beside(&task, pr, (&member, wrote))?.is_some(),
+            beside: self.beside(task, pr, (voice, member, wrote))?.is_some(),
         };
         let theirs: Vec<Theirs<'_>> = lifter
             .to_judge(head)
@@ -103,12 +106,13 @@ impl Company<'_, Store> {
             .collect();
         let approver = Approver {
             config: self.config,
-            task: &task,
+            task,
             pr: &name,
             repo: &pr.repo,
-            member: &member,
-            role: &role,
+            voice,
+            role,
             files,
+            now: self.store.as_ref().now(),
         };
         let offer = approver.asked().then(|| approver.offer());
         let merge = &self.config.approvals.merge;
@@ -122,7 +126,7 @@ impl Company<'_, Store> {
         let known = Known {
             to_answer,
             to_judge: &self.to_judge(github, asked, live, on_behalf)?,
-            own: &task.prior(pr, &member, &role),
+            own: &task.prior(pr, voice, role),
             theirs: &theirs,
             back: offer
                 .as_ref()

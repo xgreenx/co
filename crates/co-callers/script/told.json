@@ -1,7 +1,7 @@
 {
   "symbols": [
     "scip-typescript npm . . `page.ts`/",
-    "scip-typescript npm . . `page.ts`/line.",
+    "scip-typescript npm . . `page.ts`/line().",
     "scip-typescript npm . . `page.ts`/spare."
   ],
   "files": [

@@ -42,7 +42,7 @@ use crate::{
 
 impl Answer<HoldRoute> for Sending {
     /// Holds it for the caller, whoever else holds it; a second hold of the caller's for the same finder takes the first
-    /// one's place, so none for another's finding goes by a new one of the caller's own.
+    /// one's place, so none for a finding goes by a new one that stops the merge alone.
     /// Refused without a reason that others can read, which is all that the stopped merge can tell.
     fn answer(
         &self,
@@ -60,8 +60,9 @@ impl Answer<HoldRoute> for Sending {
             at: self.clock.now().into(),
             reason,
             finder: match finding {
-                Some(finding) => Some(self.finder(finding)?)
-                    .filter(|finder| finder != asking.member.as_str()),
+                Some(Finding::Own) => Some(asking.member.as_str().to_owned()),
+                Some(Finding::Of(address)) => Some(self.finder(address)?),
+                Some(Finding::In(id)) => Some(self.finder(self.said(id)?.sender)?),
                 None => None,
             },
         };
@@ -77,13 +78,9 @@ impl Answer<HoldRoute> for Sending {
 }
 
 impl Sending {
-    /// The session of the member whose `finding` it is. Refused for an address of several, and for who is not on the
-    /// staff, since that one's word would never come.
-    fn finder(&self, finding: Finding) -> Result<String, Refusal> {
-        let address = match finding {
-            Finding::Of(address) => address,
-            Finding::In(id) => self.said(id)?.sender,
-        };
+    /// The session of the member at `address`, whose finding it is. Refused for an address of several, and for who is not on
+    /// the staff, since that one's word would never come.
+    fn finder(&self, address: String) -> Result<String, Refusal> {
         let mut members = self.staff.reach()?.directory.resolve(&address)?;
         match (members.pop(), members.is_empty()) {
             (Some(member), true) => Ok(member),
@@ -265,6 +262,18 @@ impl Room {
     /// The holds that stand on `prs`, in their order and then as they were set, each member by its name in `directory`.
     pub fn held(&self, directory: &Directory, prs: &[PullRequestRef]) -> Vec<HeldPr> {
         self.read(|mailroom| mailroom.held(directory, prs))
+    }
+
+    /// The hold that stops the reviews of `pr`, by [`Mailroom::review_hold`], its members by their names in `directory`.
+    pub fn review_hold(
+        &self,
+        directory: &Directory,
+        pr: &PullRequestRef,
+    ) -> Option<HeldPr> {
+        self.read(|mailroom| {
+            let hold = mailroom.review_hold(pr)?;
+            Some(HeldPr::of(hold, directory))
+        })
     }
 
     /// Whether a hold stands on any pull request.

@@ -118,8 +118,6 @@ pub struct Start {
     #[serde(default)]
     aliases: BTreeMap<String, String>,
     #[serde(default)]
-    spelled: Vec<Starter>,
-    #[serde(default)]
     valued: Vec<String>,
 }
 
@@ -237,6 +235,25 @@ impl Asked {
         let of_rustup = |word: &&String| Some(*word) != self.toolchain.as_ref();
         self.command.iter().filter(of_rustup).cloned().collect()
     }
+
+    /// The command as it is typed and by its long name; none where the words are options alone.
+    pub fn words(&self) -> Vec<&str> {
+        let words = [&self.verb, &self.typed].into_iter().flatten();
+        words.map(String::as_str).collect()
+    }
+
+    /// The first word before a `--` that gives one of `options`.
+    pub fn option<S: AsRef<str>>(&self, options: &[S]) -> Option<&str> {
+        // A short option takes its value right after it too, as `-C../other`.
+        let gives = |word: &str, option: &str| {
+            word.strip_prefix(option).is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with('=') || !option.starts_with("--")
+            })
+        };
+        let own = self.command.iter().take_while(|word| *word != "--");
+        own.map(String::as_str)
+            .find(|word| options.iter().any(|option| gives(word, option.as_ref())))
+    }
 }
 
 impl<'l> Started<'l> {
@@ -308,22 +325,13 @@ impl<'l> Started<'l> {
 
     /// The command of `asked` and its first word that points it past the clone it starts in.
     pub fn past_clone<'a>(&'a self, asked: &'a Asked) -> Option<(&'a str, &'a str)> {
-        // A short option takes its value right after it too, as `-C../other`.
-        let names = |word: &str, option: &str| {
-            word.strip_prefix(option).is_some_and(|rest| {
-                rest.is_empty() || rest.starts_with('=') || !option.starts_with("--")
-            })
-        };
         self.verbs(asked).find_map(|verb| {
             let past = self
                 .guards
                 .iter()
                 .filter_map(|guard| guard.past_clone.get(verb));
             let past: Vec<&String> = past.flatten().collect();
-            let own = asked.command.iter().take_while(|word| *word != "--");
-            let mut own = own.map(String::as_str);
-            let word = own.find(|word| past.iter().any(|option| names(word, option)))?;
-            Some((verb, word))
+            Some((verb, asked.option(&past)?))
         })
     }
 
@@ -337,8 +345,7 @@ impl<'l> Started<'l> {
 
     /// Each word that may be the command of `asked`: as it is typed, by its long name, and what starts the program.
     fn verbs<'a>(&'a self, asked: &'a Asked) -> impl Iterator<Item = &'a str> {
-        let own = [&asked.verb, &asked.typed].into_iter().flatten();
-        own.map(String::as_str).chain(self.row.words())
+        asked.words().into_iter().chain(self.row.words())
     }
 }
 
@@ -368,21 +375,6 @@ impl Lanes {
         let shipped = SHIPPED.start.iter();
         self.own_programs()
             .chain(shipped.filter(|(name, _)| !self.start.contains_key(*name)))
-    }
-
-    /// `command`, typed in a shell, as the list of what the queue starts names it, where the queue alone starts it: with the
-    /// words of `start`, the long name of its command, and what a row says of its options. A program without a row is taken
-    /// as it is typed.
-    pub fn queued_as(&self, command: Vec<String>) -> Option<Vec<String>> {
-        let rows: Vec<(&ProgramName, &Start)> = self.programs_started().collect();
-        let read = rows.into_iter().filter_map(|(name, row)| {
-            let mut starters = iter::once(&row.start).chain(&row.spelled);
-            let own = starters.find_map(|starter| command.strip_prefix(&*starter.0))?;
-            Some(self.started(name.borrow())?.asked(own).judged())
-        });
-        let mut read: Vec<Vec<String>> = read.collect();
-        read.push(command.clone());
-        read.into_iter().find(|command| self.queued_only(command))
     }
 
     /// The names of `[guard]` in the settings that no started program goes by, so that they guard nothing.

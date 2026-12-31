@@ -3,11 +3,13 @@
 
 use std::{
     collections::BTreeMap,
+    fmt::Write as _,
     path::PathBuf,
     sync::Arc,
 };
 
 use co_core::{
+    CompanyRoles,
     Doing,
     DoingRoute,
     Refusal,
@@ -21,6 +23,10 @@ use co_messages::answer::{
 };
 use co_review::free::FreeRoute;
 use co_store::{
+    action::{
+        ChatsRoute,
+        InChat,
+    },
     roster::Session,
     task::Tasks as _,
 };
@@ -58,7 +64,22 @@ impl Answer<FreeRoute> for Free {
         let roster = company.store.roster()?;
         let member = company.standing(&roster)?;
         let free = company.free_rows(member, &self.moving.of(member)?)?;
-        Ok(free.to_string())
+        let role = CompanyRoles::position_of(&member.role);
+        let mut waiting = String::new();
+        for one in self.looks.unrun_research() {
+            if one.action.role.as_str() == role
+                && self.looks.may_answer(&one, &member.session, &roster)?
+            {
+                let _ = write!(waiting, "\n- {}", one.action);
+            }
+        }
+        Ok(match waiting.is_empty() {
+            true => free.to_string(),
+            false => format!(
+                "{free}\nQuestions wait for your role. `co` brings a chat with no work to the conversation of each by itself. \
+                 Where a command in the background keeps yours, `co take <the question's place>` takes one on here:{waiting}"
+            ),
+        })
     }
 }
 
@@ -78,6 +99,24 @@ impl Serves for EachDoing {
         let roster = company.store.reading().roster()?;
         let each = company.each_now(&roster)?.into_iter();
         Ok(each.map(|(session, now)| (session, now.doing())).collect())
+    }
+}
+
+/// What the chat of each member of the staff holds.
+pub struct EachChat {
+    /// The company over the daemon's mailroom.
+    pub looks: LiveLooks,
+}
+
+impl Serves for EachChat {
+    type Route = ChatsRoute;
+    type Error = Refusal;
+
+    fn serve(&self, (): ()) -> Result<BTreeMap<String, InChat>, Refusal> {
+        let set = self.looks.settings();
+        let company = self.looks.company(&set);
+        let roster = company.store.reading().roster()?;
+        Ok(company.chats(&roster)?)
     }
 }
 

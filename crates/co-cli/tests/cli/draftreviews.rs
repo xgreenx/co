@@ -2,14 +2,14 @@
 
 use std::{
     fs,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::PathBuf,
     sync::{
         Arc,
         Mutex,
+        mpsc,
     },
+    thread,
+    time::Duration,
 };
 
 use co_cli::cmd::daemon::draftreviews::{
@@ -47,7 +47,14 @@ use co_watch::duty::{
     Tell,
 };
 use jiff::Timestamp;
+use nix::{
+    sys::stat::Mode,
+    unistd::mkfifo,
+};
 use tempfile::TempDir;
+
+/// How long a pass may take that waits on nothing.
+const PASS: Duration = Duration::from_secs(20);
 
 /// Whether the one request is a draft, as a test sets it.
 #[derive(Clone, Default)]
@@ -88,7 +95,6 @@ impl Case {
             staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             drafts: Arc::new(self.stands.clone()),
             work: self.home.path().join("work"),
-            state: self.home.path().join("state"),
         }
     }
 
@@ -103,13 +109,6 @@ impl Case {
         self.duty()
             .pass(told, Timestamp::UNIX_EPOCH)
             .expect("a pass")
-    }
-
-    /// The file `name` of what an earlier version kept of `session`.
-    fn kept(&self, session: &str, name: &str, text: &str) {
-        let folder = self.home.path().join("state/draft-words").join(session);
-        fs::create_dir_all(&folder).expect("a folder");
-        fs::write(folder.join(name), text).expect("the words");
     }
 }
 
@@ -144,7 +143,12 @@ fn a_reviewer_hears_once_that_the_request_of_their_form_is_ready() {
         panic!("one message: {sent:?}")
     };
     assert_eq!(tell.address, "local_auditor");
-    for part in [URL, &path.display().to_string(), "co pr take", "co verdict"] {
+    for part in [
+        URL,
+        &path.display().to_string(),
+        "co pr take",
+        "--last` hands it in",
+    ] {
         assert!(tell.text.contains(part), "{part}: {}", tell.text);
     }
     for quiet in [Some(false), None, Some(false), Some(true)] {
@@ -158,43 +162,56 @@ fn a_reviewer_hears_once_that_the_request_of_their_form_is_ready() {
     assert_eq!(told, DraftReviewsTold::default());
 }
 
-/// Breaks: lose what an earlier version kept; read a position's words as the member's own; write over a form that lies there;
-/// or read the folder at each pass.
+/// Breaks: open a pipe among the forms as a file, which waits for a writer for good.
 #[test]
-fn what_an_earlier_version_kept_goes_into_forms_once() {
+fn a_pipe_among_the_forms_holds_no_pass() {
     let case = Case::new();
+    let task = "T-0001".parse().expect("a task");
+    let form = words("a race").form(task, &pull(URL), None);
+    let path = case.form(None);
+    form.expect("a form").write(&path).expect("written");
+    mkfifo(&path.with_file_name("a-pipe.json"), Mode::S_IRUSR).expect("a pipe");
+    *case.stands.0.lock().whole() = Some(false);
+
+    let mut duty = case.duty();
+    let (done, passed) = mpsc::channel();
+    thread::spawn(move || {
+        let told = duty.pass(&mut DraftReviewsTold::default(), Timestamp::UNIX_EPOCH);
+        done.send(told.expect("a pass"))
+    });
+    let sent = passed.recv_timeout(PASS).expect("a pass that ends");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+}
+
+/// Breaks: fail the pass for each member where the forms of one do not read; or forget what that one heard, and tell it again.
+#[test]
+fn a_member_whose_forms_do_not_read_is_passed_over() {
+    let case = Case::new();
+    let hired = hired(AT, "local_reviewer", "reviewer", "reviewer");
+    let store = case.tasks.store();
+    store
+        .log(FOLDER, "staff", |_| {
+            Ok::<_, StoreError>(vec![hired.clone()])
+        })
+        .expect("the staff's log");
+    let form = words("a race").form("T-0001".parse().expect("a task"), &pull(URL), None);
+    let form = form.expect("a form");
+    form.write(&case.form(None)).expect("written");
     let mut told = DraftReviewsTold::default();
-    let repo = pull(URL).repo.as_str().replace('/', "-");
-    let number = pull(URL).number;
-    let old = |note: &str| {
-        format!(
-            r#"{{"at":"{AT}","sha":"{HEAD}","decision":"changes","note":"{note}","text":null,"findings":null}}"#
-        )
-    };
-    let own = format!("{repo}-{number}.json");
-    case.kept("local_auditor", &own, &old("a race"));
-    case.kept(
-        "local_auditor",
-        &format!("architect-{repo}-{number}.json"),
-        &old("a second copy"),
-    );
-    case.kept(
-        "local_auditor",
-        &format!("{repo}-{number}0.json"),
-        &old("over"),
-    );
-    case.kept("local_gone", &own, &old("nobody's"));
+    assert_eq!(case.hears(&mut told, Some(false)).len(), 1);
 
-    assert_eq!(case.hears(&mut told, Some(false)).len(), 2);
-    let read = |path: &Path| fs::read_to_string(path).expect("a form");
-    assert!(read(&case.form(None)).contains("a race"));
-    let position = read(&case.form(Some("architect")));
-    assert!(position.contains("a second copy"), "{position}");
-    let forms = fs::read_dir(case.home.path().join("work/auditor/forms"));
-    assert_eq!(forms.expect("the forms").count(), 2);
-    assert!(!case.home.path().join("state/draft-words").exists());
+    let forms = case.home.path().join("work/auditor/forms");
+    let aside = forms.with_file_name("aside");
+    fs::rename(&forms, &aside).expect("moved");
+    fs::write(&forms, "no folder").expect("a file in its place");
+    let other =
+        ReviewForm::path(&case.home.path().join("work/reviewer"), &pull(URL), None);
+    form.write(&other).expect("written");
+    let sent = case.hears(&mut told, Some(false));
+    let addresses: Vec<&str> = sent.iter().map(|tell| tell.address.as_str()).collect();
+    assert_eq!(addresses, ["local_reviewer"]);
 
-    case.kept("local_auditor", &own, &old("a later word"));
-    case.hears(&mut told, Some(false));
-    assert!(read(&case.form(None)).contains("a race"), "it stays");
+    fs::remove_file(&forms).expect("the file");
+    fs::rename(&aside, &forms).expect("moved back");
+    assert_eq!(case.hears(&mut told, Some(false)), [], "heard already");
 }

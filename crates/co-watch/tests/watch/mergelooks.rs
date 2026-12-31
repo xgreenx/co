@@ -3,6 +3,7 @@
 
 use std::{
     cell::Cell,
+    collections::BTreeSet,
     fs,
     slice,
     sync::{
@@ -20,14 +21,23 @@ use std::{
 };
 
 use co_core::{
+    Body,
+    Build,
+    ChangeName,
     Clock as _,
+    Config,
+    DEVELOPER,
     Decision,
+    Globs,
     LintsPassed,
+    PathRule,
     PrOutside,
     PrSettled,
     PrState,
     PullRequestRef,
     Refusal,
+    Repo,
+    Sha,
     ShortSha as _,
     StaffLimits,
     UnreadFiles,
@@ -49,7 +59,10 @@ use co_fixtures::{
         verdict_of,
     },
 };
-use co_github::Base;
+use co_github::{
+    Base,
+    Carried,
+};
 use co_messages::{
     answer::{
         Answer as _,
@@ -67,22 +80,34 @@ use co_messages::{
             Room,
         },
     },
+    msg::notices::About,
     queue::MergeLook,
 };
 use co_store::{
     Comes,
     Does,
+    Joint,
     Lack,
     Mover,
+    Movers as _,
+    action::Action,
     log::LogRow as _,
     roster::{
         Change,
         FOLDER,
     },
-    task::Step,
+    task::{
+        Facts,
+        Needs,
+        Step,
+        Task,
+    },
 };
 use co_watch::{
-    duty::Duty as _,
+    duty::{
+        Duty as _,
+        Tell,
+    },
     event::{
         GitHubEvent,
         PrChange,
@@ -99,14 +124,27 @@ use co_watch::{
         LooksAtMerges,
         MergeLooks,
     },
-    prs::Hears as _,
+    prs::{
+        Hears as _,
+        HearsSettings as _,
+    },
+    unseated::{
+        LacksReviews,
+        Missing,
+        ReviewsJudged,
+        TellsLacks as _,
+    },
 };
 use jiff::{
     SignedDuration,
     Timestamp,
 };
 
-use crate::moves::room;
+use crate::{
+    duties::Wakes as _,
+    letgo::LetGo,
+    moves::room,
+};
 
 const NOW: &str = "2026-12-20T10:00:00Z";
 const OTHER: &str = pr!(10);
@@ -137,6 +175,9 @@ fn judged(text: &str) -> Awaits {
     lacking(text, &[(Mover::Author(Does::Mend), text)])
 }
 
+/// The words of a lack that is an approve.
+const APPROVE: &str = "it lacks an approve";
+
 /// What a judge says in `text` of a request at [`HEAD`] whose line rang nobody: it lacks each of `lacks`.
 fn lacking(text: &str, lacks: &[(Mover, &str)]) -> Awaits {
     let lack = |(mover, why): &(Mover, &str)| Lack {
@@ -144,6 +185,7 @@ fn lacking(text: &str, lacks: &[(Mover, &str)]) -> Awaits {
         why: (*why).to_owned(),
         fault: (*why).to_owned(),
         unoffered: false,
+        approve: *why == APPROVE,
     };
     Awaits {
         text: text.to_owned(),
@@ -158,6 +200,24 @@ fn lacking(text: &str, lacks: &[(Mover, &str)]) -> Awaits {
 struct Judge {
     began: Mutex<Sender<Look>>,
     says: Mutex<Receiver<Result<Awaits, Refusal>>>,
+    beside: Arc<Beside>,
+}
+
+/// What the judge is asked beside a look.
+struct Beside {
+    /// The rows of each request.
+    joint: Mutex<Result<Option<Joint>, Refusal>>,
+    /// Which requests ended by now.
+    ended: Mutex<Result<BTreeSet<PullRequestRef>, Refusal>>,
+}
+
+impl Default for Beside {
+    fn default() -> Beside {
+        Beside {
+            joint: Mutex::new(Ok(None)),
+            ended: Mutex::new(Ok(BTreeSet::new())),
+        }
+    }
 }
 
 impl LooksAtMerges for Judge {
@@ -189,15 +249,75 @@ impl LooksAtMerges for Judge {
             .recv_timeout(Duration::from_secs(20));
         said.expect("the test answers")
     }
+
+    fn joint(&self, _: &PullRequestRef) -> Result<Option<Joint>, Refusal> {
+        self.beside.joint.lock().whole().clone()
+    }
+
+    fn ended(&self, _: &[PullRequestRef]) -> Result<BTreeSet<PullRequestRef>, Refusal> {
+        self.beside.ended.lock().whole().clone()
+    }
+}
+
+/// What tells that PR 9 changes a source file, and the reviews that it needs by `config`.
+#[derive(Clone)]
+struct Rules {
+    config: Config,
+    repo: Repo,
+    paths: Vec<String>,
+    carried: Carried,
+}
+
+impl Rules {
+    /// The sample settings.
+    fn sample() -> Rules {
+        Rules {
+            config: Config::load(&Build::compiled()).expect("the sample settings"),
+            repo: pull(URL).repo,
+            paths: vec!["src/till/drawer.rs".to_owned()],
+            carried: Carried::default(),
+        }
+    }
+
+    /// The same, but an architect reads its file.
+    fn with_architect(mut self) -> Rules {
+        self.config.routing.paths.push(PathRule {
+            repo: "*".to_owned(),
+            globs: Globs::new(vec!["src/till/**".to_owned()]).expect("a glob"),
+            importance: "design".to_owned(),
+        });
+        self
+    }
+}
+
+impl AsRef<Carried> for Rules {
+    fn as_ref(&self) -> &Carried {
+        &self.carried
+    }
+}
+
+impl Needs for Rules {
+    fn facts<'f>(&'f self, _: &Task, _: &ChangeName, _: &Sha) -> Option<Facts<'f>> {
+        Some(Facts {
+            config: &self.config,
+            repo: &self.repo,
+            paths: Some(&self.paths),
+            own: false,
+            is_merged: false,
+        })
+    }
 }
 
 struct Desk {
+    /// What the daemon goes by now.
+    rules: Arc<Mutex<Rules>>,
     room: Arc<Room>,
     tasks: TaskFolder,
     clock: Hands,
     looks: MergeLooks<Judge>,
     began: Receiver<Look>,
     says: Sender<Result<Awaits, Refusal>>,
+    beside: Arc<Beside>,
 }
 
 impl Desk {
@@ -217,27 +337,36 @@ impl Desk {
         let clock = Hands::at(NOW.parse().expect("a moment"));
         let (began, heard) = mpsc::channel();
         let (says, said) = mpsc::channel();
+        let beside = Arc::new(Beside::default());
         let judge = Judge {
             began: Mutex::new(began),
             says: Mutex::new(said),
+            beside: Arc::clone(&beside),
         };
         let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));
         let path = tasks.suite().root().join("merge-looks.json");
+        let rules = Arc::new(Mutex::new(Rules::sample()));
+        let now = Arc::clone(&rules);
         let looks = MergeLooks::of(
             path,
             judge,
             Arc::clone(&room),
-            staff,
+            (
+                staff,
+                Box::new(move || Arc::new(now.lock().whole().clone())),
+            ),
             Arc::new(clock.clone()),
         )
         .expect("the looks");
         Desk {
+            rules,
             room,
             tasks,
             clock,
             looks,
             began: heard,
             says,
+            beside,
         }
     }
 
@@ -496,6 +625,53 @@ fn a_verdict_makes_the_words_old() {
     desk.is_judged_anew();
 }
 
+/// Breaks: keep the judgement of the rules before, and whoever asks whose move it is hears of the merge while an architect
+/// is called; or leave the duty asleep until its time.
+#[test]
+fn a_changed_rule_makes_the_words_old_and_wakes_the_duty() {
+    let desk = Desk::open();
+    let verdict = verdict_of("developer", Decision::Approve);
+    desk.tasks
+        .append("T-0001", &session("local_developer"), verdict.into(), None)
+        .expect("a verdict");
+    desk.says("first");
+    assert_eq!(desk.told(), ("first".to_owned(), false));
+    assert_eq!(desk.looked(), 1);
+    let author = Mover::Author(Does::Mend);
+    assert_eq!(desk.looks.current(&pull(URL)), Some(author));
+    let news = desk.first_looks().news().expect("the news");
+    let mut news = news.expect("a source of news");
+    news.wait().expect("the first look");
+
+    let changed = Rules::sample().with_architect();
+    *desk.rules.lock().whole() = changed;
+    desk.looks.settings_moved();
+    news.wait().expect("a look at the change");
+    assert_eq!(desk.looks.current(&pull(URL)), None);
+    desk.is_judged_anew();
+}
+
+/// The files at a commit are listed after a judgement began, and ask for a review that its thread did not name. Break: leave
+/// the duty asleep until a task changes.
+#[test]
+fn a_look_at_the_open_requests_wakes_the_duty_for_what_it_made_old() {
+    let desk = Desk::open();
+    let verdict = verdict_of("developer", Decision::Approve);
+    desk.tasks
+        .append("T-0001", &session("local_developer"), verdict.into(), None)
+        .expect("a verdict");
+    desk.says("first");
+    assert_eq!(desk.told(), ("first".to_owned(), false));
+    assert_eq!(desk.looked(), 1);
+    let listed = || {
+        let files = Rules::sample().with_architect();
+        *desk.rules.lock().whole() = files;
+        desk.room.moved(Part::Looks);
+    };
+    assert!(desk.first_looks().is_woken_by(listed));
+    desk.is_judged_anew();
+}
+
 /// Breaks: read whatever request a member names; or one that no task links once it is ready.
 #[test]
 fn a_request_that_no_task_links_is_not_read() {
@@ -675,11 +851,44 @@ impl Desk {
 
     /// What the duty tells once the judge finds that the request `awaits`: to whom, and what.
     fn hears(&self, told: &mut LacksTold, awaits: Awaits) -> Vec<(String, String)> {
+        let told = self.tells(told, awaits).into_iter();
+        told.map(|tell| (tell.address, tell.text)).collect()
+    }
+
+    /// The messages of the duty once the judge finds that the request `awaits`.
+    fn tells(&self, told: &mut LacksTold, awaits: Awaits) -> Vec<Tell> {
         self.says.send(Ok(awaits)).expect("the judge listens");
         self.looks.linted(&pull(URL));
         let pass = self.first_looks().pass(told, self.clock.now());
-        let told = pass.expect("a pass").into_iter();
-        told.map(|tell| (tell.address, tell.text)).collect()
+        pass.expect("a pass")
+    }
+
+    /// Writes `change` of the staff.
+    fn staff(&self, change: &Change) {
+        let line = change.line().expect("a line");
+        let store = self.tasks.shared();
+        store
+            .write(|write| write.add_lines(FOLDER, slice::from_ref(&line), "staff"))
+            .expect("a change of the staff");
+    }
+
+    /// Hires the author of the request as `role`.
+    fn hires_the_author(&self, role: &str) {
+        self.staff(&Change::Hired {
+            at: NOW.parse::<Timestamp>().expect("a moment").into(),
+            session: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            role: role.to_owned(),
+            harness: "claude".to_owned(),
+        });
+    }
+
+    /// Has the request hold rows of others beside `T-0001/Lock`, its author's, whether or not they are `filled`.
+    fn is_joint(&self, filled: bool) {
+        *self.beside.joint.lock().whole() = Ok(Some(Joint {
+            own: "T-0001/Lock".parse().expect("a row"),
+            filled,
+        }));
     }
 
     /// The requests that the next pass of the duty judges, for which the judge says `says`, one after the other.
@@ -750,6 +959,82 @@ fn the_duty_judges_anew_what_an_event_made_old_and_asks_once_for_all() {
     pass.expect("a pass");
     let asked: Vec<usize> = desk.began.try_iter().map(|look| look.ahead).collect();
     assert_eq!(asked, [2, 2]);
+}
+
+/// Breaks: judge a draft anew at each merge beside it; tell its words as new after one; keep one whose answer a merge can
+/// change; or keep a draft after its own event.
+#[test]
+fn a_merge_beside_it_has_the_duty_judge_only_what_that_can_change() {
+    let merge = GitHubEvent::merged(&pull(OTHER), &commit_id(HEAD));
+    let own = event(
+        Kind::PullRequest,
+        Some(pull(URL).number),
+        Some(PrChange::Pushed),
+    );
+    for (mover, again) in [
+        (Mover::Author(Does::Finish), false),
+        (Mover::Author(Does::Answer), false),
+        (Mover::Author(Does::Review), false),
+        (Mover::Author(Does::HandIn), true),
+        (Mover::Author(Does::Solve), true),
+        (Mover::Author(Does::Mend), true),
+        (Mover::Reviewers(Vec::new()), true),
+        (Mover::Nobody(Comes::Base), true),
+    ] {
+        let desk = Desk::open();
+        let waits = lacking("first", &[(mover.clone(), "first")]);
+        desk.says.send(Ok(waits)).expect("the judge listens");
+        let (desk, _) = desk.judges_ahead(&[]);
+        desk.looks.hear(&merge);
+        let last = desk.looks.mover(&pull(URL)).expect("a mover");
+        assert_eq!((last.mover, last.old), (mover, again));
+        let says: &[&str] = if again { &["second"] } else { &[] };
+        let (desk, judged) = desk.judges_ahead(says);
+        assert_eq!(judged.len(), says.len());
+        if !again {
+            desk.looks.hear(&own);
+            assert_eq!(desk.judges_ahead(&["second"]).1, [pull(URL)]);
+        }
+    }
+
+    let desk = Desk::open();
+    let waits = lacking("first", &[(Mover::Author(Does::Finish), "first")]);
+    desk.says.send(Ok(waits)).expect("the judge listens");
+    let (desk, _) = desk.judges_ahead(&[]);
+    desk.looks.hear(&merge);
+    desk.is_judged_anew();
+}
+
+/// GitHub names no request with a check where several stand at its commit. Breaks: judge the others of the repository too; or
+/// leave one whose commit it is, or all where no request is known to stand there, as for the main branch.
+#[test]
+fn a_check_that_names_its_commit_is_of_the_request_there() {
+    let elsewhere = "b".repeat(40);
+    let check = |head: &str| GitHubEvent {
+        head: Some(commit_id(head)),
+        ..event(Kind::CheckSuite, None, None)
+    };
+    let desk = Desk::open();
+    desk.tasks
+        .append("T-0001", &session("local_developer"), linked(OTHER), None)
+        .expect("a link");
+    let other = Awaits {
+        head: Some(commit_id(&elsewhere)),
+        ..judged("other")
+    };
+    desk.says("first");
+    desk.says
+        .send(Ok(other.clone()))
+        .expect("the judge listens");
+    let (desk, both) = desk.judges_ahead(&[]);
+    assert_eq!(both, [pull(URL), pull(OTHER)]);
+    desk.looks.hear(&check(HEAD));
+    let (desk, judged) = desk.judges_ahead(&["mended"]);
+    assert_eq!(judged, [pull(URL)]);
+    desk.looks.hear(&check(&"c".repeat(40)));
+    desk.says("mended");
+    desk.says.send(Ok(other)).expect("the judge listens");
+    assert_eq!(desk.judges_ahead(&[]).1, [pull(URL), pull(OTHER)]);
 }
 
 /// Break: judge one anew by its events alone, and a round of reviews that ended by time keeps its author waiting.
@@ -885,7 +1170,10 @@ fn a_request_is_handed_in_and_merged_by_hand_once_nothing_else_is_missing() {
         panic!("one message");
     };
     assert_eq!(to, "local_developer");
-    assert!(text.contains(&format!("`co pr hand {URL}`")), "{text}");
+    assert!(
+        text.contains(&format!("`co pr hand {URL} --last`")),
+        "{text}"
+    );
 
     let by_hand = (Mover::Merger, "bo wrote on it");
     let reviewed = lacking("", &[by_hand.clone(), review]);
@@ -901,6 +1189,119 @@ fn a_request_is_handed_in_and_merged_by_hand_once_nothing_else_is_missing() {
     assert_ne!(to, "local_developer");
     let command = format!("`co pr merge {URL} --at {}`", commit_id(HEAD));
     assert!(text.contains(&command), "{text}");
+}
+
+/// Breaks, each in turn: ask while a row of another member lacks its word; ask nobody once the last one came; ask again at
+/// each push of the author's; keep it to itself once another row joined and said its own; leave the word where the rows of the
+/// others are; send the hand-in of a ready one there; call a second time once a plan that did not read reads again; or tell
+/// nobody anything where one does not read.
+#[test]
+fn the_author_of_a_joint_request_is_called_to_hand_it_in_wherever_their_chat_is() {
+    let desk = Desk::open();
+    desk.hires_the_author(DEVELOPER);
+    let mut told = LacksTold::default();
+    desk.hears(&mut told, lacking("", &[]));
+    let line = (Mover::Author(Does::HandIn), "it has no merge line");
+    let draft = lacking(
+        "",
+        &[line.clone(), (Mover::Author(Does::Finish), "a draft")],
+    );
+    let calls = |told: &mut LacksTold, awaits: &Awaits| {
+        let tells = desk.tells(told, awaits.clone()).into_iter();
+        tells
+            .map(|tell| (tell.address, tell.on, tell.text))
+            .collect::<Vec<_>>()
+    };
+    let own = Action::work(DEVELOPER, "T-0001/Lock".parse().expect("a row"));
+    let is_called = |heard: Vec<(String, About, String)>| {
+        let [(to, on, text)] = &heard[..] else {
+            panic!("one message: {heard:?}");
+        };
+        assert_eq!(to, "local_developer");
+        assert_eq!(*on, About::Call(own.clone()));
+        for command in [
+            format!("`co pr hand {URL} --last`"),
+            "`co take T-0001 Lock`".to_owned(),
+        ] {
+            assert!(text.contains(&command), "{text}");
+        }
+    };
+
+    desk.is_joint(false);
+    assert_eq!(calls(&mut told, &draft), []);
+    desk.is_joint(true);
+    is_called(calls(&mut told, &draft));
+    let pushed = Awaits {
+        head: Some(commit_id("89abcdef0123")),
+        ..draft
+    };
+    assert_eq!(calls(&mut told, &pushed), []);
+    desk.is_joint(false);
+    assert_eq!(calls(&mut told, &pushed), []);
+    desk.is_joint(true);
+    is_called(calls(&mut told, &pushed));
+    let unread = || {
+        *desk.beside.joint.lock().whole() = Err(Refusal::new("the plan does not read"))
+    };
+    unread();
+    assert_eq!(calls(&mut told, &pushed), []);
+    desk.is_joint(true);
+    assert_eq!(calls(&mut told, &pushed), []);
+    is_called(calls(&mut told, &lacking("", slice::from_ref(&line))));
+
+    desk.hears(&mut told, lacking("", &[]));
+    unread();
+    assert_eq!(calls(&mut told, &lacking("", &[line])).len(), 1);
+}
+
+/// Breaks: call an author of another role to the row as a developer's work; or call who stands in for one that left to the row
+/// of that one.
+#[test]
+fn the_call_to_a_joint_hand_in_names_the_work_of_its_author_alone() {
+    let hand_in = |desk: &Desk| {
+        let mut told = LacksTold::default();
+        desk.hears(&mut told, lacking("", &[]));
+        desk.is_joint(true);
+        let line = (Mover::Author(Does::HandIn), "it has no merge line");
+        let mut tells = desk.tells(&mut told, lacking("", &[line]));
+        let tell = tells.pop().expect("a message");
+        assert!(tells.is_empty(), "one message: {tells:?}");
+        tell
+    };
+    let desk = Desk::open();
+    desk.hires_the_author("release-operator");
+    let own = Action::work("release-operator", "T-0001/Lock".parse().expect("a row"));
+    let tell = hand_in(&desk);
+    assert_eq!(tell.address, "local_developer");
+    assert_eq!(tell.on, About::Call(own));
+
+    desk.staff(&Change::Fired {
+        at: NOW.parse::<Timestamp>().expect("a moment").into(),
+        name: "dry-developer".to_owned(),
+    });
+    let tell = hand_in(&desk);
+    assert_eq!(tell.address, "local_team-lead");
+    assert_eq!(tell.on, About::Named([pull(URL).into()].into()));
+    assert!(tell.text.contains("`co pr hand "), "{}", tell.text);
+    assert!(!tell.text.contains("`co take "), "{}", tell.text);
+}
+
+/// Breaks, each in turn: ask for the merge line of a request that somebody merged a moment ago; take what was not told for
+/// told once it is open again; or tell nothing where GitHub does not answer.
+#[test]
+fn nobody_hears_of_a_request_that_ended_before_its_task_knows() {
+    let desk = Desk::open();
+    let mut told = LacksTold::default();
+    desk.hears(&mut told, lacking("", &[]));
+    let line = lacking("", &[(Mover::Author(Does::HandIn), "it has no merge line")]);
+    let ended = |now| *desk.beside.ended.lock().whole() = now;
+    ended(Ok([pull(URL)].into()));
+    assert_eq!(desk.hears(&mut told, line.clone()), []);
+    ended(Ok(BTreeSet::new()));
+    assert_eq!(desk.hears(&mut told, line.clone()).len(), 1);
+    desk.hears(&mut told, lacking("", &[]));
+    ended(Err(Refusal::new("GitHub is away")));
+    assert_eq!(desk.hears(&mut told, line).len(), 1);
 }
 
 /// Break: go through the linked requests once an hour alone.
@@ -1029,4 +1430,68 @@ fn nobody_is_told_to_mend_the_request_of_an_outside_author() {
     assert_eq!(heard, Vec::<(String, String)>::new());
     let by_hand = (Mover::Merger, "grace is a stranger");
     assert_eq!(desk.hears(&mut told, lacking("", &[by_hand])).len(), 1);
+}
+
+/// Breaks: tell the author who was just told that somebody else goes on; or count it as told, from then or from before, and
+/// who takes it never hears.
+#[test]
+fn what_a_let_go_request_lacks_is_told_to_who_takes_it() {
+    let desk = Desk::open();
+    let writes = |body: Body| {
+        let written =
+            desk.tasks
+                .append("T-0001", &session("local_developer"), body, None);
+        written.expect("a write");
+    };
+    let LetGo { taken, row, left } = LetGo::new();
+    for body in [taken.clone().into(), row.into(), left.into()] {
+        writes(body);
+    }
+    let mut told = LacksTold::default();
+    desk.hears(&mut told, lacking("", &[]));
+    let failed = [(Mover::Author(Does::Mend), "these checks failed: tests")];
+    let heard = desk.hears(&mut told, lacking("", &failed));
+    assert_eq!(heard, Vec::<(String, String)>::new());
+    writes(taken.clone().into());
+    let to_author = |told: &mut LacksTold| {
+        let heard = desk.hears(told, lacking("", &failed)).into_iter();
+        heard.map(|(to, _)| to).collect::<Vec<String>>()
+    };
+    assert_eq!(to_author(&mut told), ["local_developer"]);
+    // What its author was told before the let-go is news to whoever takes it, and one message tells it.
+    writes(LetGo::new().left.into());
+    assert_eq!(to_author(&mut told), Vec::<String>::new());
+    writes(taken.into());
+    assert_eq!(to_author(&mut told), ["local_developer"]);
+    assert_eq!(to_author(&mut told), Vec::<String>::new());
+}
+
+/// Breaks, each in turn: take an approve of no named role for none that is missing; count what a reviewer clears beside an
+/// approve; name a group twice that two lacks hold; or take a judgement that something changed since for one that holds.
+#[test]
+fn what_a_request_lacks_of_its_reviews_is_told_by_its_approves_alone() {
+    let reviews = |lacks: &[(Mover, &str)]| {
+        let desk = Desk::open();
+        let said = lacking("first", lacks);
+        desk.says.send(Ok(said)).expect("the judge listens");
+        desk.told();
+        let all = desk.looks.lacks();
+        all.get(&pull(URL)).expect("it was judged").clone()
+    };
+    let any = Mover::Reviewers(Vec::new());
+    let of = |role: &str| Mover::Reviewers(vec![vec![role.to_owned()]]);
+    let lacks = |missing: Missing| {
+        let head = Some(commit_id(HEAD));
+        ReviewsJudged::Lacks(LacksReviews { head, missing })
+    };
+    assert_eq!(reviews(&[(any.clone(), APPROVE)]), lacks(Missing::Any));
+    assert_eq!(
+        reviews(&[(any.clone(), "an answer that nobody judged")]),
+        ReviewsJudged::Whole
+    );
+    let architect = lacks(Missing::Of(vec![vec!["architect".to_owned()]]));
+    let twice = [(of("architect"), APPROVE), (of("architect"), APPROVE)];
+    assert_eq!(reviews(&twice), architect);
+    let beside = [(any, APPROVE), (of("architect"), APPROVE)];
+    assert_eq!(reviews(&beside), architect);
 }

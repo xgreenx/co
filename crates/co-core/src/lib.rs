@@ -14,8 +14,11 @@ mod ancestry;
 mod at;
 pub mod attached;
 pub mod blank;
+mod build_machine;
+mod change_notes;
 mod chat;
 mod clock;
+mod code_at;
 mod code_language;
 pub mod company;
 mod conclusion;
@@ -84,6 +87,11 @@ pub use at::{
     AtError,
     Minute,
 };
+pub use build_machine::MachineFolder;
+pub use change_notes::{
+    NOTE_ASKS,
+    NOTES,
+};
 pub use chat::{
     ChatMessage,
     ChatPerson,
@@ -97,6 +105,7 @@ pub use clock::{
     Clock,
     SystemClock,
 };
+pub use code_at::CodeAt;
 pub use code_language::CodePath;
 pub use conclusion::{
     Conclusion,
@@ -116,6 +125,7 @@ pub use default_branch::{
 };
 pub use event::{
     ActGranted,
+    ActionSummed,
     Answer,
     Answered,
     Assigned,
@@ -201,6 +211,7 @@ pub use event::{
     Routed,
     RowCancelled,
     RowMoved,
+    RowOpened,
     RowsDesigned,
     RunGranted,
     RunOver,
@@ -224,6 +235,8 @@ pub use event::{
     Unplaced,
     UnreadFiles,
     Verdict,
+    VerdictAct,
+    WentBack,
     WindowGranted,
     json_lines,
 };
@@ -257,7 +270,10 @@ pub use ids::{
 };
 pub use json::StoreJson;
 pub use last_test::LastTest;
-pub use launchd::LaunchdJob;
+pub use launchd::{
+    LaunchdJob,
+    Loaded,
+};
 pub use lenient::{
     Lenient,
     Object,

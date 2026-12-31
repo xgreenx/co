@@ -40,6 +40,7 @@ use co_messages::answer::Asking;
 use co_review::{
     company::CompanyError,
     hands::Giver,
+    holds::Untold,
     link::{
         Link,
         LinkedFrom,
@@ -63,13 +64,14 @@ use co_store::{
         Way,
     },
     task::{
+        Asks,
+        ByThread,
         NoCarry,
         Of,
         Task,
         TaskFile,
         Tasks as _,
         Turn,
-        Who,
     },
 };
 
@@ -138,7 +140,10 @@ impl OpensChanges for Desk {
 
     fn turn_of(&self, change: ChangeId) -> Outcome<Turn> {
         let task = self.now()?;
-        let turn = task.turns(&mut NoCarry).turn(&ChangeName::from(change))?;
+        let turn = task
+            .turns(&mut NoCarry)
+            .by(&ByThread)
+            .turn(&ChangeName::from(change))?;
         Ok(turn.ok_or("no turn")?)
     }
 
@@ -171,7 +176,7 @@ fn an_opened_branch_waits_for_its_reviewers() -> Outcome {
             .contains("The pads are wider.")
     );
     let turn = desk.turn_of(opened.change)?;
-    assert_eq!(turn.who, Who::Reviewers);
+    assert!(matches!(turn.asks, Some(Asks::Missing(_))));
     assert_eq!(turn.sha, Some(commit_id(HEAD)));
     assert!(
         turn.missing.contains(&vec![TEAM_LEAD.to_owned()]),
@@ -199,6 +204,7 @@ impl Way for Applier {
             asking: &asking,
             directory: &self.directory,
             store: self.store.reading(),
+            conversation: &Untold,
         };
         let taken = self
             .store
@@ -244,7 +250,7 @@ fn a_change_that_every_group_approves_waits_for_its_merge() -> Outcome {
     for by in [("peer", "developer"), ("team-lead", TEAM_LEAD)] {
         desk.judges(by, change, (Decision::Approve, HEAD))?;
     }
-    assert_eq!(desk.turn_of(change)?.who, Who::Merge);
+    assert!(desk.turn_of(change)?.is_complete());
     Ok(())
 }
 
@@ -270,7 +276,10 @@ fn a_branch_opened_again_keeps_its_number_and_moves_its_head() -> Outcome {
     let mut carry = NoCarry;
     let mut turns = task.turns(&mut carry);
     let counted = turns.ballots(&name.subject(), Some(&there), None)?;
-    let counted: Vec<_> = counted.values().map(|verdict| verdict.decision).collect();
+    let counted: Vec<_> = counted
+        .everyones()
+        .map(|(_, verdict)| verdict.decision)
+        .collect();
     assert_eq!(counted, []);
     let asking = task.asking(&name, &"developer".into());
     assert_eq!(asking.len(), 1);

@@ -27,12 +27,12 @@ impl fmt::Display for Ask<'_> {
         let Ask { what, commit, call } = self;
         write!(
             f,
-            "the {} reads the change and runs it in a terminal outside any sandbox. Say in one line what the change does, and send:\n\
+            "the {} reads the change and runs it outside any sandbox. Say in one line what the change does, and send:\n\
              co msg send {MANAGER} --ask --body-file - <<'ASK'\n\
              Please read this change and run its test, which macOS alone answers.\n\
              - The change: <what it does>\n\
              - Commit {commit} in {}\n\
-             - In a terminal outside any sandbox, since a run starts in the sandbox of whoever adds it: {call}\n\
+             - Outside any sandbox, since a run starts in the sandbox of whoever adds it: {call}\n\
              ASK\n\
              Is it a mend that nobody outside may see yet? Then send this to a {} alone.",
             called(MANAGER),

@@ -1205,8 +1205,8 @@ const VALUES = new Set([SyntaxKind.VariableDeclaration, SyntaxKind.PropertyDecla
 /** What stands between a declaration and what it belongs to. */
 const BETWEEN = new Set([SyntaxKind.VariableDeclarationList, SyntaxKind.VariableStatement, SyntaxKind.ModuleBlock])
 const isFunction = (node) => node && (ast.isArrowFunction(node) || node.kind === SyntaxKind.FunctionExpression)
-/** Whether `node` is a part of a type that holds a function, which is called as a method is. */
-const isCalled = (node) => (node.kind === SyntaxKind.PropertyDeclaration || node.kind === SyntaxKind.PropertySignature) && (isFunction(node.initializer) || node.type?.kind === SyntaxKind.FunctionType)
+/** Whether `node` is a constant or a part of a type that holds a function, which is called as one is. */
+const isCalled = (node) => (ast.isVariableDeclaration(node) && isFunction(node.initializer)) || ((node.kind === SyntaxKind.PropertyDeclaration || node.kind === SyntaxKind.PropertySignature) && (isFunction(node.initializer) || node.type?.kind === SyntaxKind.FunctionType))
 const ends = (node) => (TYPES.has(node.kind) ? '#' : FUNCTIONS.has(node.kind) || isCalled(node) ? '().' : VALUES.has(node.kind) ? '.' : undefined)
 const scipPaths = new Map()
 /** The name of what `node` declares, as SCIP writes it; none for what stands inside a function. */

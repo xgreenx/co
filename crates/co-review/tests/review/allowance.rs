@@ -23,6 +23,7 @@ use co_ledger::stages::{
 use co_review::{
     at_rest::Moves,
     company::Took,
+    leave::Leaving,
     untaken::OfferedRow,
     wanted::Wanted,
 };
@@ -564,6 +565,32 @@ fn one_take_gives_the_small_rows_that_fit_and_leaves_the_rest_free() -> Outcome 
     Ok(())
 }
 
+/// Break: let a small free row join whoever gave it back a moment ago, and it is theirs again though another member was to have it.
+#[test]
+fn a_row_that_was_given_back_joins_no_take_of_who_gave_it() -> Outcome {
+    let rows = [
+        ("A", FREE, "2", "open"),
+        ("B", FREE, "2", "open"),
+        ("C", FREE, "1", "open"),
+    ];
+    let desk = desk(5, &rows)?;
+    let mut co = desk.co("dev-a");
+    let alone = Wanted {
+        said: TakeSaid {
+            alone: Some("the test's".to_owned()),
+            ..TakeSaid::default()
+        },
+        ..Wanted::from("B")
+    };
+    co.take(desk.id(), alone)?;
+    let back = Leaving::back("another goes on".to_owned(), None)?;
+    co.leave(desk.id(), "B", back)?;
+    let Took { joined, .. } = co.take(desk.id(), "A")?;
+    let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
+    assert_eq!(joined, ["C"]);
+    Ok(())
+}
+
 /// Break: count the taken row, which names its taker, as in work already, and nothing joins it.
 #[test]
 fn a_row_that_names_its_taker_brings_the_small_ones_too() -> Outcome {
@@ -635,7 +662,11 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
 impl Desk {
     /// How far the daemon tells the member's row `A` to be.
     pub(crate) fn told(&self, writes: bool) -> Outcome<Stages> {
-        let next = if writes { Next::Answer } else { Next::Finish };
+        let next = if writes {
+            Next::Answer
+        } else {
+            Next::Approve(Vec::new())
+        };
         let stood = Stood {
             next,
             merged: 0,
@@ -657,8 +688,7 @@ impl Desk {
 }
 
 /// A member with a piece in work takes no other, whatever its points. Breaks: ask the allowance alone; go by the log where
-/// the daemon tells more; pass over a mend; leave out what a member does whose piece merged inside another's
-/// request; or count a row that is only meant for the member against another of its own.
+/// the daemon tells more; pass over a mend; or count a row that is only meant for the member against another of its own.
 #[test]
 fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
     let rows = [
@@ -683,14 +713,7 @@ fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
     let at_work = desk(8, &rows)?;
     for row in ["B", "C"] {
         let refused = take(&at_work, row, None).expect_err(row).to_string();
-        assert!(
-            refused.contains("nothing to write") && refused.contains("--mend"),
-            "{refused}"
-        );
-        assert!(
-            refused.contains("`co pr join <its link> --row <row>`"),
-            "{refused}"
-        );
+        assert!(refused.contains("A in work: hand it in first"), "{refused}");
     }
     assert_eq!(take(&at_work, "B", Some("the oven is cold"))?, "B");
 

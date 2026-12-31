@@ -6,12 +6,16 @@ use std::{
 };
 
 /// Each language with the endings of its files. Texts, settings, pictures and lock files are no code.
-const LANGUAGES: [(&str, &[&str]); 27] = [
+const LANGUAGES: [(&str, &[&str]); 35] = [
+    ("Apps Script", &["gs"]),
+    ("Astro", &["astro"]),
     ("C", &["c", "h"]),
     ("C#", &["cs"]),
     ("C++", &["cc", "cpp", "cxx", "hpp"]),
     ("Cairo", &["cairo"]),
     ("Circom", &["circom"]),
+    ("Dart", &["dart"]),
+    ("Elixir", &["ex", "exs"]),
     ("Go", &["go"]),
     ("Java", &["java"]),
     ("JavaScript", &["cjs", "js", "jsx", "mjs"]),
@@ -30,15 +34,19 @@ const LANGUAGES: [(&str, &[&str]); 27] = [
     ("Scala", &["scala"]),
     ("Shell", &["bash", "sh", "zsh"]),
     ("Solidity", &["sol"]),
+    ("Svelte", &["svelte"]),
     ("Swift", &["swift"]),
     ("Tamarin", &["spthy"]),
     ("TypeScript", &["cts", "mts", "ts", "tsx"]),
+    ("Vue", &["vue"]),
     ("Vyper", &["vy"]),
+    ("WGSL", &["wgsl"]),
+    ("Zig", &["zig"]),
 ];
 
 /// The path of a file in its repository.
 pub trait CodePath {
-    /// The language of its code; none for a file that is known to hold none.
+    /// The language of its code; none for an ending that is not in the list.
     fn code_language(&self) -> Option<&'static str>;
 }
 

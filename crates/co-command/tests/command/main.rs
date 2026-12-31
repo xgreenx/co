@@ -10,6 +10,7 @@ mod ghapp;
 mod git;
 mod handed;
 mod laid;
+mod lock_start;
 mod lock_vars;
 mod names;
 mod packages;

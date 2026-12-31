@@ -34,7 +34,7 @@ pub struct GitHubEvent {
     pub repo: Repo,
     /// The pull request or issue number, when the event has one.
     pub number: Option<u64>,
-    /// The head commit, when the event has one.
+    /// The head commit, when the event has one: a push that deleted its branch has none.
     pub head: Option<Sha>,
     /// The comment or review the event is of, when none of the repository's own people wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,14 +113,6 @@ impl GitHubEvent {
             repo: self.repo.clone(),
             number: self.number?,
         })
-    }
-
-    /// Whether it is a push that deleted a branch: GitHub names forty zeros as the new commit.
-    pub fn deletes_branch(&self) -> bool {
-        let zeros = |head: &Sha| head.as_str().bytes().all(|digit| digit == b'0');
-        self.kind == Kind::Push
-            && self.branch.is_some()
-            && self.head.as_ref().is_some_and(zeros)
     }
 
     /// The news that `pr` merged at `head`, from the command that merged it.

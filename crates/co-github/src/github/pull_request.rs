@@ -14,14 +14,17 @@ use std::{
 use co_core::{
     AskedMethod,
     At,
+    Beginning as _,
     Changed,
     Command,
     CommandRunner,
     Done,
+    EveryLine as _,
     PrState,
     PullRequestRef,
     Sha,
     company,
+    one_line,
 };
 use indexmap::IndexSet;
 use jiff::{
@@ -142,6 +145,16 @@ pub enum PostId {
 }
 
 impl PostId {
+    /// What the page of each kind of post has behind its pull request's link.
+    pub(crate) const PAGES: [&str; 3] =
+        ["#issuecomment-", "#discussion_r", "#pullrequestreview-"];
+
+    /// The review whose page `url` is, however the link spells its repository.
+    pub(crate) fn review(url: &str) -> Option<u64> {
+        let (_, id) = url.split_once(Self::PAGES[2])?;
+        id.parse().ok()
+    }
+
     /// Its link on `pr`.
     pub fn on(self, pr: &PullRequestRef) -> String {
         match self {
@@ -386,6 +399,15 @@ impl FileDiff {
         std::iter::once(self.filename.as_str()).chain(self.previous_filename.as_deref())
     }
 
+    /// Every path of `files`, with the old one of each that was renamed.
+    pub fn all_paths(files: &[FileDiff]) -> Vec<String> {
+        files
+            .iter()
+            .flat_map(FileDiff::paths)
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Each line it adds or removes, without its sign; none where its patch does not hold all it changes.
     pub(crate) fn lines(&self) -> Option<Vec<&str>> {
         let patch = self.patch.as_deref()?;
@@ -560,6 +582,26 @@ impl GitHubReview {
         self.author == BOT_LOGIN && self.commit.as_ref() == Some(head)
     }
 
+    /// It as a note on `pr`; none while it is pending.
+    pub(crate) fn note(self, pr: &PullRequestRef) -> Option<Note> {
+        let author = match self.author.is_empty() {
+            true => Login::ghost(),
+            false => Login::from(self.author.as_str()),
+        };
+        Some(Note {
+            at: self.at?,
+            edited: None,
+            url: PostId::Review(self.id).on(pr),
+            bot: self.bot,
+            says: true,
+            agent: self.from_agent() || FirstLine::of(&self.body).signs(&author),
+            member: self.association.inside(),
+            commit: false,
+            author,
+            text: self.body,
+        })
+    }
+
     /// A review the App posted, or an approval that the company gave from the owner's account.
     pub fn from_agent(&self) -> bool {
         self.author == BOT_LOGIN || self.company_approval().is_some()
@@ -648,6 +690,73 @@ impl Note {
     pub fn asks(&self) -> bool {
         self.says && self.member && !self.bot && !self.ours()
     }
+
+    /// The same without its words where `is_secret` finds a credential in them: a log and a conversation outlast its page.
+    #[must_use]
+    pub fn cleaned(self, is_secret: impl Fn(&str) -> bool) -> Note {
+        let text = match is_secret(&self.text) {
+            true => {
+                "The words hold a credential, so they are left out: its page has them."
+                    .to_owned()
+            }
+            false => self.text,
+        };
+        Note { text, ..self }
+    }
+
+    /// The line that names it: who, when, its last edit and its page. One edited since has another.
+    pub fn heading(&self) -> String {
+        let edited = self.edited.map(|at| format!(", edited {at}"));
+        format!(
+            "- {} at {}{}, {}",
+            self.author,
+            self.at,
+            edited.unwrap_or_default(),
+            self.url
+        )
+    }
+
+    /// Each line of `text` that reads as the heading of what was written on a pull request. The words below one are quoted, so
+    /// none of theirs does.
+    pub fn headings(text: &str) -> impl Iterator<Item = &str> {
+        text.lines().filter(|line| {
+            line.starts_with("- ") && PostId::PAGES.iter().any(|page| line.contains(page))
+        })
+    }
+}
+
+/// A note with its words under its heading, each line of them quoted: they are what somebody wrote, and no line of theirs
+/// reads as another's.
+#[derive(Clone, Copy, Debug)]
+pub struct Words<'n>(pub &'n Note);
+
+impl Words<'_> {
+    /// The most characters of one note; its page has the rest.
+    const MOST: usize = 4000;
+}
+
+impl fmt::Display for Words<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Words(note) = self;
+        writeln!(f, "{}", note.heading())?;
+        let text = note.text.trim().beginning(Words::MOST);
+        text.every_line().into_iter().try_for_each(|line| {
+            let shown: String = line
+                .chars()
+                .filter(|sign| *sign == '\t' || !sign.is_control())
+                .collect();
+            writeln!(f, "{}", format!("  > {shown}").trim_end())
+        })
+    }
+}
+
+/// What a person of the repository wrote on a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spoken {
+    /// The review that it is of, by GitHub's id; none for a comment on the conversation.
+    pub review: Option<u64>,
+    /// Their words.
+    pub note: Note,
 }
 
 /// When we last pushed a commit of our own to a PR, merges of main aside, its notes oldest first, and who opened it.
@@ -673,18 +782,21 @@ impl Activity {
         replies.chain([self.pushed]).max().flatten()
     }
 
-    /// Itself with the comments of `conversation` for its notes, each with the edit that the note of its page here names:
-    /// GitHub's list of a conversation names none.
+    /// Itself with `conversation` for its notes, each review with the edit that is named here: GitHub's list of reviews names
+    /// none, and its list of comments names theirs.
     #[must_use]
     pub fn in_conversation(self, conversation: Vec<Note>) -> Activity {
-        let edits: BTreeMap<String, At> = self
+        let edits: BTreeMap<u64, At> = self
             .notes
-            .into_iter()
-            .filter_map(|note| Some((note.url, note.edited?)))
+            .iter()
+            .filter_map(|note| Some((PostId::review(&note.url)?, note.edited?)))
             .collect();
-        let edited = |note: Note| Note {
-            edited: note.edited.max(edits.get(&note.url).copied()),
-            ..note
+        let edited = |note: Note| {
+            let edit = PostId::review(&note.url).and_then(|id| edits.get(&id));
+            Note {
+                edited: note.edited.max(edit.copied()),
+                ..note
+            }
         };
         Activity {
             notes: conversation.into_iter().map(edited).collect(),
@@ -896,6 +1008,15 @@ impl Ci {
     pub const FIRST_WORKFLOW: &'static str = "the first workflow";
     /// How long after its last check ended such a head may still get one.
     const FRESH: Duration = Duration::from_secs(60);
+    /// The most characters of a check's name that a line quotes.
+    const NAME: usize = 60;
+
+    /// The `name` of a check in backticks, cut at [`Self::NAME`]. Whoever wrote the workflow chose it, somebody outside too: none
+    /// of its characters ends the quote or the line.
+    pub fn quoted(name: &str) -> String {
+        let name = one_line(&name.replace('`', ""));
+        format!("`{}`", name.beginning(Self::NAME))
+    }
 
     /// When a head without any workflow, whose last check ended at `last`, waits for none any more.
     pub(crate) fn settled(last: At) -> At {

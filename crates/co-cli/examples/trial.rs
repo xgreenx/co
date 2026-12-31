@@ -62,6 +62,7 @@ fn main() -> io::Result<ExitCode> {
             home: Home::at(home.path()),
             github: Some(fs::read_to_string(&version)?),
             before: company.at("bin/co-current"),
+            store: None,
         };
         let ended = match trial.run(&company.at("bin/co")) {
             Ok(passed) => format!("passed and {passed}"),

@@ -1,9 +1,6 @@
 //! What a request's merge asks of the company beside itself: whoever merges answers it in the same call.
 
-use co_core::{
-    Refusal,
-    Sha,
-};
+use co_core::Refusal;
 
 use crate::merge::MergeRequest;
 
@@ -13,17 +10,15 @@ pub trait Asks {
     /// answers.
     fn lets(&self, request: &MergeRequest) -> Result<Option<Asked>, Refusal>;
 
-    /// Keeps the answer to `asked` once `request` merged, and says so, or why it is not kept.
-    fn keeps(&self, request: &MergeRequest, asked: &Asked) -> String;
+    /// Keeps the answer to `asked`, before the merge starts: how a merge ended is not always known.
+    fn keeps(&self, asked: &Asked) -> Result<(), Refusal>;
 }
 
 /// What a merge asks of the company, answered before the merge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
-    /// Main as it stood before the merge.
-    pub main: Sha,
-    /// The files the merge adds that ask it, by their paths.
-    pub files: Vec<String>,
+    /// By what the answer to each thing it asks is kept.
+    pub keys: Vec<String>,
     /// The answer.
     pub done: String,
 }

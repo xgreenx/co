@@ -117,6 +117,7 @@ fn sort_at(
         payer: Payer::Key {
             key: KEY.parse().expect("a key"),
             home: PathBuf::from("/answers"),
+            curl: PathBuf::from("curl"),
         },
         folder: PathBuf::from("/answers"),
         env: Env::default(),
@@ -268,6 +269,7 @@ fn the_sorting_costs_what_its_tokens_cost_on_its_model() {
         payer: Payer::Key {
             key: KEY.parse().expect("a key"),
             home: PathBuf::from("/answers"),
+            curl: PathBuf::from("curl"),
         },
         folder: PathBuf::from("/answers"),
         env: Env::default(),
@@ -296,6 +298,7 @@ fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::
         payer: Payer::Key {
             key: KEY.parse().expect("a key"),
             home: home.path().to_owned(),
+            curl: PathBuf::from("curl"),
         },
         folder: home.path().to_owned(),
         env,

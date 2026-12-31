@@ -91,6 +91,7 @@ use co_github::{
     SearchKind,
     Seen,
     Settlement,
+    Spoken,
     TakenBack,
     Tips,
     Touched,
@@ -233,6 +234,8 @@ pub struct FakeGitHub {
     pub files: BTreeMap<String, Vec<String>>,
     /// The old path of each renamed path, as a PR's own file list gives it.
     pub renamed: BTreeMap<String, String>,
+    /// The paths that a PR's own file list gives as removed.
+    pub removed: BTreeSet<String>,
     /// The patch of each path that has one, as a PR's own file list gives it.
     pub patches: BTreeMap<String, String>,
     /// How many lines each path's patch adds and removes, by path; 1 where unnamed.
@@ -251,6 +254,8 @@ pub struct FakeGitHub {
     pub older: BTreeMap<String, Vec<Sha>>,
     /// The comments on each PR's conversation by its link, oldest first; a test adds one with [`FakeGitHub::say`].
     pub conversations: Mutex<BTreeMap<String, Vec<Note>>>,
+    /// The comments on lines of each PR's change by its link, oldest first.
+    pub inline: BTreeMap<String, Vec<Spoken>>,
     /// How often a conversation was read whole.
     pub conversation_reads: AtomicUsize,
     /// Whether one of the repository's own people wrote each post that is asked for alone; a post not here is deleted.
@@ -1279,10 +1284,10 @@ impl GitHub for FakeGitHub {
                 let previous = self.renamed.get(path).cloned();
                 FileDiff {
                     filename: path.clone(),
-                    status: if previous.is_some() {
-                        "renamed"
-                    } else {
-                        "modified"
+                    status: match previous {
+                        Some(_) => "renamed",
+                        None if self.removed.contains(path) => "removed",
+                        None => "modified",
                     }
                     .into(),
                     previous_filename: previous,
@@ -1467,6 +1472,15 @@ impl GitHub for FakeGitHub {
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
         self.called("conversation", 1);
         Ok(self.said(pr))
+    }
+
+    fn inline(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>> {
+        self.called("inline", 1);
+        Ok(self
+            .inline
+            .get(&pr.to_string())
+            .cloned()
+            .unwrap_or_default())
     }
 
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText> {

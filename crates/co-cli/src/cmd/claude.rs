@@ -29,7 +29,7 @@ use crate::{
     Command,
     Context,
     cmd::{
-        hook::closed::SETTINGS as FILE,
+        hook::settings::SETTINGS as FILE,
         roles::CHECKOUT,
     },
 };

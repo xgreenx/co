@@ -142,7 +142,7 @@ impl Case {
     fn tries(&self) -> Result<(), NeedsError> {
         self.waiting.look(Outside {
             store: self.folder.store().reading(),
-            merge: &self.config.approvals.merge,
+            config: &self.config,
             github: &self.github,
             checks: &|prs| self.github.checks(prs),
             follows: &|_, age| age < self.stands,
@@ -162,7 +162,9 @@ impl Case {
 
     /// The links under Merge.
     fn to_merge(&self) -> Result<Vec<String>, NeedsError> {
-        let needs = self.waiting.needs(self.folder.store().reading())?;
+        let needs = self
+            .waiting
+            .needs(self.folder.store().reading(), &self.config)?;
         Ok(needs.merge.into_iter().map(|item| item.url).collect())
     }
 
@@ -418,7 +420,7 @@ fn what_a_used_up_limit_left_unread_is_named_and_asked_for_again() {
     case.look();
     let board = |case: &Case| {
         case.waiting
-            .needs(case.folder.store().reading())
+            .needs(case.folder.store().reading(), &case.config)
             .expect("the board")
     };
     assert_eq!(board(&case).unread, [pull(APPROVED)].into());
@@ -444,7 +446,9 @@ fn a_failed_look_leaves_the_last_board_for_ten_minutes() {
         .insert(APPROVED.to_owned(), conflicted);
     case.look();
     let merge = |case: &Case| {
-        let needs = case.waiting.needs(case.folder.store().reading());
+        let needs = case
+            .waiting
+            .needs(case.folder.store().reading(), &case.config);
         needs.map(|needs| needs.merge)
     };
     let before = merge(&case).expect("the board");
@@ -487,7 +491,9 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     case.writes("developer", linked(APPROVED), None);
     case.look();
     let unread = || {
-        let board = case.waiting.needs(case.folder.store().reading());
+        let board = case
+            .waiting
+            .needs(case.folder.store().reading(), &case.config);
         board.expect("the board").unread
     };
     assert_eq!(unread(), [].into());
@@ -510,6 +516,34 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     assert_eq!(unread(), [].into());
     case.passes(1);
     assert_eq!(unread(), [pull(APPROVED)].into());
+}
+
+/// Breaks, each in turn: list a merge that the auditor may still leave to the company, as after a push; or leave it out for
+/// good once the auditor approved without the word.
+#[test]
+fn a_merge_is_the_owners_once_the_auditor_does_not_let_it_go() {
+    let to_merge = |checks: Option<&[&str]>| {
+        let mut case = Case::new();
+        let files = vec![".github/dependabot.yml".to_owned()];
+        case.github.files.insert(APPROVED.to_owned(), files);
+        case.writes("developer", linked(APPROVED), None);
+        for (key, role) in [
+            ("developer", "developer"),
+            ("peer", "developer"),
+            ("team-lead", "team-lead"),
+        ] {
+            case.approves(key, role, Vec::new());
+        }
+        if let Some(checks) = checks {
+            let checks = checks.iter().map(|&check| check.to_owned()).collect();
+            case.approves("security-auditor", "security-auditor", checks);
+        }
+        case.look();
+        case.to_merge().expect("the board")
+    };
+    assert_eq!(to_merge(None), [""; 0]);
+    assert_eq!(to_merge(Some(&["not-critical"])), [""; 0]);
+    assert_eq!(to_merge(Some(&[])), [APPROVED]);
 }
 
 /// Breaks: have GitHub list the files of a head again that the standings hold; ask each five minutes whether a request is

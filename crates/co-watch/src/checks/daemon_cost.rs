@@ -11,6 +11,7 @@ use co_core::{
     Clock as _,
     Home,
     SystemClock,
+    daemon::StoreId,
 };
 use co_sys::Process;
 use jiff::{
@@ -131,10 +132,10 @@ pub struct OwnCosts {
 }
 
 impl OwnCosts {
-    /// Those of the daemon that keeps its stretches under `home`.
-    pub fn of(home: &Home) -> OwnCosts {
+    /// Those of the daemon that keeps the stretches of the company `id` under `home`.
+    pub fn of(home: &Home, id: &StoreId) -> OwnCosts {
         OwnCosts {
-            stretches: Stretches::of(home),
+            stretches: Stretches::of(home, id),
         }
     }
 

@@ -31,12 +31,10 @@ use co_shown::Site;
 use crate::{
     Context,
     cmd::{
-        hook::{
-            closed::SETTINGS,
-            settings::{
-                Printed,
-                Standings,
-            },
+        hook::settings::{
+            Printed,
+            SETTINGS,
+            Standings,
         },
         settings::Setting,
         update::swapped::Job,

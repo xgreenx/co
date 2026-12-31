@@ -109,10 +109,8 @@ fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
     let installed = Installed::with(&settings("office"))?;
     let main = installed.0.path().canonicalize()?;
     let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/all/**/secret\", \"~/office-work/**/secret\"]\n";
-    let rules = r#"{"permissions":{"deny":["Read(~/all/**/secret)","Read(~/office-work/**/secret)"]}}"#;
     for (file, text) in [
         (main.join("build/shell.toml"), table),
-        (main.join(".claude/settings.json"), rules),
         (folder.join("all/a/b/secret"), "made up"),
         (folder.join("office-work/one/clone/secret"), "made up"),
         (folder.join("office-work/two/clone/secret"), "made up"),
@@ -125,8 +123,11 @@ fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
     let tasks = folder.join("tasks");
     let state = Home::at(&folder).state_dir(&StoreId::of(&tasks)?);
     fs::create_dir_all(&state)?;
-    let walk = |began: Timestamp| -> Outcome {
-        Ok(Closed::of(&main, &folder)?.places(began)?.save(&state)?)
+    let (all, work) = ("~/all/**/secret", "~/office-work/**/secret");
+    let walk = |places: &[&str], began: Timestamp| -> Outcome {
+        let places = places.iter().map(|place| place.parse());
+        let places: Vec<LockedPath> = places.collect::<Result<_, _>>()?;
+        Ok(Walk::of(&places, &folder, &state, began)?.save(&state)?)
     };
     let check = || -> Result<(Option<i32>, String), Box<dyn Error>> {
         let mut co = installed.typed()?;
@@ -148,17 +149,14 @@ fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
     let (code, said) = check()?;
     assert!(code == Some(3) && said.starts_with(&unsought(2)), "{said}");
     let now = Timestamp::now();
-    walk(now - SignedDuration::from_hours(3))?;
+    walk(&[all, work], now - SignedDuration::from_hours(3))?;
     let (code, said) = check()?;
     assert!(code == Some(3) && said.starts_with(&unsought(2)), "{said}");
-    let narrow = r#"{"permissions":{"deny":["Read(~/all/**/secret)"]}}"#;
-    fs::write(main.join(".claude/settings.json"), narrow)?;
-    walk(now)?;
+    walk(&[all], now)?;
     let (code, said) = check()?;
     assert!(code == Some(3) && said.starts_with(&unsought(1)), "{said}");
 
-    fs::write(main.join(".claude/settings.json"), rules)?;
-    walk(now)?;
+    walk(&[all, work], now)?;
     let count = format!(
         "3 closed at any depth, by the walk at {}; 2 of them in members' work folders\n",
         now.strftime("%H:%M UTC")

@@ -4,6 +4,7 @@
 //! request once.
 
 use std::{
+    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -203,6 +204,30 @@ impl<G: GitHub> OpenPulls<G> {
         let mut aside = self.aside.lock().whole();
         let drafts = open.iter().filter(|one| aside.remove(&one.pr) && one.draft);
         drafts.collect()
+    }
+}
+
+/// Tells which open request a branch has.
+pub trait OfBranch: Send + Sync {
+    /// The open request of `branch` in `repo` at `now`, that of a fork aside; none where it has none.
+    fn on_branch(
+        &self,
+        of: (&Repo, &str),
+        now: Timestamp,
+    ) -> Result<Option<PullRequestRef>, GitHubError>;
+}
+
+impl<G: GitHub + Send + Sync> OfBranch for OpenPulls<G> {
+    fn on_branch(
+        &self,
+        (repo, branch): (&Repo, &str),
+        now: Timestamp,
+    ) -> Result<Option<PullRequestRef>, GitHubError> {
+        let open = self.at(repo, now)?;
+        let mut own = open.iter().filter(|one| !one.fork);
+        Ok(own
+            .find(|one| one.branch == branch)
+            .map(|one| one.pr.clone()))
     }
 }
 
@@ -553,6 +578,12 @@ impl<'l> Look<'l> {
         self.roster.goes_on(self.index.open(), pr)
     }
 
+    /// The first row that `pr` is for, where a message about it goes; none where it names none.
+    fn piece(&self, pr: &PullRequestRef) -> Option<String> {
+        let mut rows = self.index.open().rows_for(pr);
+        rows.find_map(|(task, rows)| Some(format!("{}/{}", task.id, rows.first()?)))
+    }
+
     /// Whether the author's own review of the draft `pr` approves the commit of `tip`. One of an earlier commit counts where
     /// `carried` takes it on; at a commit that no look has seen yet, one of that commit alone does.
     fn finished(&self, pr: &PullRequestRef, tip: &Tip, carried: &Carried) -> bool {
@@ -664,21 +695,27 @@ impl<'l> Look<'l> {
         NoneTakes::Misfits(why.filter(|why| *why != Misfit::Alone).collect())
     }
 
-    /// The one of `others` that `change`, which is `pieces`, is best joined with, of those where that holds up least and starts
-    /// the fewest tests anew; none where none takes another in or each that does merges within minutes.
+    /// The one of `others` that `change`, which is `pieces`, is best joined with: the one that shares the most files with it, then
+    /// the one where that holds up least and starts the fewest tests anew, then the most folders, the oldest first. None where
+    /// none takes another in or each that does merges within minutes.
     fn nearest(
         &self,
         (change, pieces): (&Change<'_>, &[Piece]),
         others: impl Iterator<Item = &'l OpenPull>,
     ) -> Option<Nearest<'l>> {
-        let takes = others.filter(|one| self.takes(one, (change, pieces)).is_some());
-        let holds_up = |one| (self.holds_up(one), self.tested(one).tenths);
-        let takes: Vec<((HoldsUp, u8), &OpenPull)> =
-            takes.map(|one| (holds_up(one), one)).collect();
-        let least = takes.iter().map(|(holds_up, _)| *holds_up).min()?;
-        let takes = takes.into_iter().filter(|(holds_up, _)| *holds_up == least);
-        let takes: Vec<&OpenPull> = takes.map(|(_, one)| one).collect();
-        Some(self.joined(change, change.nearest(&takes)?))
+        let ranked = others.filter_map(|one| {
+            let shared = self.takes(one, (change, pieces))?.len();
+            let held = (self.holds_up(one), self.tested(one).tenths);
+            let rank = (
+                shared,
+                Reverse(held),
+                change.folders(one),
+                Reverse(one.opened),
+            );
+            Some((rank, one))
+        });
+        let (_, into) = ranked.max_by_key(|(rank, _)| *rank)?;
+        Some(self.joined(change, into))
     }
 
     /// The draft that `change`, which is `pieces`, goes into: the one that shares the most files with it, else any one, the same
@@ -704,6 +741,7 @@ impl<'l> Look<'l> {
         Nearest {
             shared: Shared(change.shares(into)),
             author: self.author(&into.pr).map(|(_, name)| name),
+            piece: self.piece(&into.pr),
             into,
         }
     }

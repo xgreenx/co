@@ -1,0 +1,33 @@
+[package]
+name = "co-stranger"
+description = "Goes a stranger's way on a Mac: from the `co` program alone and an empty folder to a reviewed change on the main branch."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 1
+
+[lib]
+test = false
+bench = false
+
+[[bin]]
+name = "co-stranger"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+co-core.workspace = true
+rustix.workspace = true
+shlex.workspace = true
+# signal-hook: an interrupted proof still ends its daemon and removes its folders.
+signal-hook.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

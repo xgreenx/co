@@ -1,5 +1,6 @@
 //! The doorbell: one line on the socket a member's session listens on, which a mod that delivers reads as a
-//! ring and answers by delivering the member's unread messages between turns.
+//! ring and answers by delivering the member's unread messages between turns. A ring for another chat, whose process
+//! ended, the mod passes on by a message of the app's, which starts that chat.
 
 use std::{
     fs::{
@@ -113,9 +114,14 @@ impl Doorbell {
     /// rung, and so does a session whose socket takes no connection or line within the timeout; any failure but
     /// nothing listening is logged.
     pub fn ring(&self, session: &CompanySession) -> bool {
+        self.write(session, session)
+    }
+
+    /// Writes a ring for `to` on `session`'s socket, as [`Doorbell::ring`] does: whether it took the line.
+    fn write(&self, session: &CompanySession, to: &CompanySession) -> bool {
         let bell = Bell {
             v: RING_VERSION,
-            to: session.as_str(),
+            to: to.as_str(),
         };
         let rung = (StoreJson { ascii: true })
             .write(&bell)
@@ -136,7 +142,7 @@ impl Doorbell {
                     %session,
                     path = %self.path(session).display(),
                     %error,
-                    "co_staff::doorbell::Doorbell::ring: the ring failed"
+                    "co_staff::doorbell::Doorbell::write: the ring failed"
                 );
                 false
             }
@@ -182,5 +188,9 @@ impl Doorbell {
 impl Ring for Doorbell {
     fn ring(&self, session: &CompanySession) -> bool {
         Doorbell::ring(self, session)
+    }
+
+    fn pass(&self, by: &CompanySession, chat: &CompanySession) -> bool {
+        self.write(by, chat)
     }
 }

@@ -1,1 +1,0 @@
-- **The branch of a run whose process died is deleted** also where the company's checkout has a `pre-push` hook that refuses it. One that can't be deleted keeps no other one, and neither does a repository that gives no answer.

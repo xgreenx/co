@@ -5,7 +5,6 @@ use std::{
     path::Path,
 };
 
-use co_usage::shell::Ran;
 use yaml_rust2::{
     Yaml,
     YamlLoader,
@@ -56,13 +55,15 @@ impl SolidityCheck {
         })
     }
 
-    /// Whether `script` runs `forge fmt --check`.
+    /// Whether a command of `script` begins with `forge fmt`, behind its variables or not, and has `--check`.
     fn is_run_by(script: &str) -> bool {
-        Ran::all(script).iter().any(|ran| {
-            let mut arguments = ran.args.iter();
-            ran.program == "forge"
-                && arguments.next().is_some_and(|word| word == "fmt")
-                && arguments.any(|word| word == "--check")
+        let script = script.replace("\\\n", " ");
+        script.split(['\n', ';', '&', '|']).any(|command| {
+            let words = command.split_whitespace();
+            let mut words = words.skip_while(|word| word.contains('='));
+            words.next() == Some("forge")
+                && words.next() == Some("fmt")
+                && words.any(|word| word == "--check")
         })
     }
 }

@@ -3,19 +3,25 @@
 use std::{
     collections::BTreeSet,
     iter,
+    sync::Arc,
 };
 
 use co_core::{
     PullRequestRef,
     Refusal,
-    daemon::Serves as _,
 };
 use co_ledger::reminders::Reminders;
 use co_messages::answer::{
     Answer,
     Asking,
 };
-use co_review::crew_now::CrewNow;
+use co_review::{
+    crew_now::CrewNow,
+    state::{
+        Brief,
+        BriefStart,
+    },
+};
 use co_store::{
     roster::{
         Absent,
@@ -33,14 +39,12 @@ use co_watch::next::{
 
 use super::states::States;
 use crate::cmd::{
-    pages::{
-        TellsOrders,
-        Which,
-    },
+    pages::TellsOrders,
     staff::overview::{
         Overview,
         OverviewRoute,
         Part,
+        RequestsRoute,
     },
 };
 
@@ -95,8 +99,13 @@ impl Around<'_> {
 }
 
 impl<G: Send + Sync> Overviews<G> {
-    /// Each open request with what it lacks.
-    fn requests(&self, around: &Around<'_>) -> Result<Vec<String>, Refusal> {
+    /// Each open request with what it lacks, as far as that is told: those of the tasks that `member` leads which lack
+    /// something first.
+    fn requests(
+        &self,
+        around: &Around<'_>,
+        member: &str,
+    ) -> Result<Vec<String>, Refusal> {
         let set = self.states.looks.settings();
         let company = self.states.looks.company(&set);
         let told = self.states.standings.told();
@@ -106,14 +115,20 @@ impl<G: Send + Sync> Overviews<G> {
                 .developer(pr, &around.gone)
                 .map(|author| format!(", {}", task.name_of(author, around.roster)))
                 .unwrap_or_default();
-            let stands = match self.states.open_state(&company, &told, pr) {
-                Ok(Some(state)) => state.in_short(),
-                Ok(None) => "not told yet".to_owned(),
-                Err(why) => format!("not read: {why}"),
+            let (lacks, stands) = match self.states.told_state(&company, &told, pr) {
+                Ok(Some((state, old))) => (state.lacks_some(), state.in_short(&old)),
+                Ok(None) => (false, "not told yet".to_owned()),
+                Err(why) => (false, format!("not read: {why}")),
             };
-            format!("{pr} ({}{author}): {stands}", task.id)
+            let first = lacks && task.lead(&around.gone) == Some(member);
+            (first, format!("{pr} ({}{author}): {stands}", task.id))
         });
-        Ok(lines.collect())
+        let (first, rest): (Vec<_>, Vec<_>) = lines.partition(|(first, _)| *first);
+        Ok(first
+            .into_iter()
+            .chain(rest)
+            .map(|(_, line)| line)
+            .collect())
     }
 
     /// The holds that stand on the open requests.
@@ -143,16 +158,42 @@ impl<G: Send + Sync> Overviews<G> {
             })
             .collect())
     }
+}
 
-    /// The open rows of all tasks in the order they are offered in.
-    fn order(&self) -> Result<Vec<String>, Refusal> {
-        let ordered = self.orders.serve(Which::AllRows)?;
-        // The first line is the base that a new order names.
-        Ok(ordered.text.lines().skip(1).map(str::to_owned).collect())
+impl<G: Send + Sync> Answer<RequestsRoute> for Arc<Overviews<G>> {
+    fn answer(&self, asking: &Asking, (): ()) -> Result<Part, Refusal> {
+        let set = self.states.looks.settings();
+        let company = self.states.looks.company(&set);
+        let gone = self.nexts.store.roster()?.gone(&set.limits);
+        let kept = self.nexts.staff.read(|index, _| index.shared())?;
+        let told = self.states.standings.told();
+        let member = asking.member.as_str();
+        let open = kept.iter().filter(|task| task.open());
+        let requests =
+            open.flat_map(|task| task.unsettled_prs().map(move |pr| (task, pr)));
+        let own = requests
+            .filter(|(task, pr)| task.developer(*pr, &gone) == Some(member))
+            .map(|(_, pr)| pr);
+        let own: BTreeSet<&PullRequestRef> = own.collect();
+        let lines = own.into_iter().map(|pr| {
+            let untold = match self.states.brief(&company, &told, pr) {
+                Ok(Some(brief)) => return brief.line(),
+                Ok(None) => "not told yet".to_owned(),
+                Err(why) => format!("not read: {why}"),
+            };
+            let next = self.states.movers.mover(pr);
+            let next = next.as_ref();
+            Brief::cut(&format!("{}{untold}", BriefStart { pr, next }))
+        });
+        Ok(Part::whole(
+            &Brief::heading("Your open requests"),
+            Some("pr state <link>"),
+            lines.collect(),
+        ))
     }
 }
 
-impl<G: Send + Sync> Answer<OverviewRoute> for Overviews<G> {
+impl<G: Send + Sync> Answer<OverviewRoute> for Arc<Overviews<G>> {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Overview, Refusal> {
         let member = asking.member.as_str();
         let store = &self.nexts.store;
@@ -189,11 +230,11 @@ impl<G: Send + Sync> Answer<OverviewRoute> for Overviews<G> {
                 Part::of(
                     "Open requests and what each lacks",
                     Some("pr state <link>"),
-                    self.requests(&around),
+                    self.requests(&around, member),
                 ),
                 Part::of("Held", Some("pr state <link>"), self.holds(asking, &around)),
                 Part::of("Your promises", None, self.promises(name)),
-                Part::of("Next rows", Some("order --all"), self.order()),
+                Part::of("Next rows", Some("order --all"), self.orders.next_rows()),
                 Part::of(
                     "Asks that wait on you",
                     Some("next"),

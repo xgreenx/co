@@ -49,13 +49,6 @@ why = "a plain listing brings no hint"
 given = ["ls -la", "git status"]
 fires = []
 
-# Shell lines that a `Read` rule of `.claude/settings.json` refuses, `gives = { refused-by = [words of the rule] }`, or that
-# run. `folder` is where they are typed, the checkout without it; the home is `{home}`.
-[[closed]]
-why = "a member lists its own folder"
-lines = ["ls ~/your-company-work"]
-gives = "runs"
-
 # Texts that `approvals.toml` keeps out of a note or a message as a secret, or lets pass. `{36}` stands for that many
 # letters and digits, `{hex:64}` for hexadecimal ones, so that no search takes the line itself for a secret.
 [[credential]]

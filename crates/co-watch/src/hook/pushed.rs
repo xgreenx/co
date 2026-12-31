@@ -2,12 +2,14 @@
 //! one what changed since its own, once the new head's CI passed or the head runs none.
 
 use co_core::{
+    At,
     Body,
     PullRequestRef,
     Sha,
     ShortSha as _,
 };
 use co_store::{
+    action::Action,
     roster::Absent,
     task::{
         Carries,
@@ -90,6 +92,20 @@ impl<'p> Pushed<'p> {
             .collect()
     }
 
+    /// The review of each role whose last reader judged this head, with when it did so last.
+    pub(crate) fn reviews(&self) -> BTreeMap<Action, At> {
+        let thread = self.task.thread(&self.url.into());
+        let last = thread.iter().filter(|entry| entry.successor().is_none());
+        last.filter_map(|entry| Some((entry.review()?, entry.event.at)))
+            .filter(|(verdict, _)| verdict.sha.as_ref() == Some(self.head))
+            .map(|(verdict, at)| {
+                let review =
+                    Action::review(verdict.role.clone(), self.url.clone().into());
+                (review, at)
+            })
+            .collect()
+    }
+
     /// Of `reviewers`, those no verdict of whose counts at this head, as `carry` reads what the head kept of an earlier
     /// one: a clean merge of the base asks nobody to look again.
     pub(crate) fn behind<C: Carries + ?Sized>(
@@ -101,7 +117,10 @@ impl<'p> Pushed<'p> {
             self.task
                 .turns(carry)
                 .ballots(&self.url.into(), Some(self.head), None)?;
-        let counted: BTreeSet<&str> = ballots.keys().map(|(member, _)| *member).collect();
+        let counted: BTreeSet<&str> = ballots
+            .reviews()
+            .map(|((voice, _), _)| voice.member)
+            .collect();
         Ok(&reviewers - &counted)
     }
 

@@ -294,7 +294,7 @@ fn an_approve_leaves_the_seat_open_until_it_says_yes_or_no() {
 fn a_merge_that_a_check_may_give_to_the_company_waits_for_it() {
     let (mut let_go, _) = seats_of(ASKED);
     let_go.names("P-0001");
-    assert_eq!(let_go.beside(), [""; 0]);
+    assert_eq!(let_go.beside(), ["security-auditor"]);
     let_go.approves(AUDITOR, "security-auditor", HEAD, &["not-critical"]);
     assert_eq!(let_go.beside(), [""; 0]);
 
@@ -302,6 +302,23 @@ fn a_merge_that_a_check_may_give_to_the_company_waits_for_it() {
     kept.names("P-0001");
     kept.approves(AUDITOR, "security-auditor", HEAD, COVERS);
     assert_eq!(kept.beside(), ["architect"]);
+}
+
+/// Breaks: take the approve of an older commit for the auditor's word on this one, which the merge does not; or call the
+/// auditor again once they said it here.
+#[test]
+fn a_push_after_the_auditors_word_calls_the_auditor_again() {
+    let (mut seats, _) = seats_of(ASKED);
+    seats.approves(AUDITOR, "security-auditor", HEAD, &["not-critical"]);
+    assert_eq!(seats.beside(), [""; 0]);
+    seats.github(Told {
+        sha: NEXT,
+        file: ASKED,
+        ..READY
+    });
+    assert_eq!(seats.beside(), ["security-auditor"]);
+    seats.approves(AUDITOR, "security-auditor", NEXT, &["not-critical"]);
+    assert_eq!(seats.beside(), [""; 0]);
 }
 
 /// Break: go by the table alone, which leaves the move to the owner.
@@ -406,4 +423,20 @@ fn a_request_whose_reviews_did_not_read_is_read_again_in_five_minutes() {
     seats.called();
     let next = seats.duty.next("2026-12-17T10:05:00Z".parse().unwrap());
     assert_eq!(next, Some("2026-12-17T10:10:00Z".parse().unwrap()));
+}
+
+/// Breaks: write the word on a decision down as a review, and the conversation of the review stands for it; or call the review
+/// itself a word on the decision.
+#[test]
+fn who_is_asked_for_the_decision_alone_takes_that_and_no_review() {
+    let (mut seats, _) = seats_of(OWNERS);
+    seats.names("P-0001");
+    seats.approves(ARCHITECT, "architect", HEAD, &[]);
+    seats.turn();
+    let action = |member| {
+        let taken = seats.taken(member, Some(URL)).expect("a seat");
+        taken.action.expect("an action").to_string()
+    };
+    assert_eq!(action(ARCHITECT), "architect/cover/ada/company#9");
+    assert_eq!(action(AUDITOR), "security-auditor/review/ada/company#9");
 }

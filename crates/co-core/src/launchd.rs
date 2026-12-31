@@ -25,8 +25,48 @@ const LAUNCHCTL: &str = "/bin/launchctl";
 /// How long `launchctl print` may take.
 const PRINT: Duration = Duration::from_secs(30);
 
+/// How long launchd may take to load or unload a job, whose process has its own time to end.
+const LOAD: Duration = Duration::from_secs(60);
+
 /// The job's process as `launchctl print` names it: the first `pid = ` line.
 static PID_LINE: LazyLock<Regex> = pattern!(r"(?m)^\s*pid = ([0-9]+)$");
+
+/// What `launchctl print` says of a loaded job that decides how it starts again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Loaded {
+    /// launchd pinned a code requirement for the job's program that the binary now at its path no longer meets
+    /// (`needs LWCR update` among its properties).
+    pub stale: bool,
+    /// The plist launchd loaded the job from.
+    pub plist: Option<String>,
+    /// The process it runs now.
+    pub pid: Option<Pid>,
+}
+
+impl Loaded {
+    /// The print's text read for the job's own properties, path and process, its first of each.
+    pub fn of(print: &str) -> Loaded {
+        let field = |name: &str| {
+            print
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(" = "))
+        };
+        Loaded {
+            stale: field("properties").is_some_and(|properties| {
+                properties
+                    .split(" | ")
+                    .any(|property| property == "needs LWCR update")
+            }),
+            plist: field("path").map(str::to_owned),
+            pid: LaunchdJob::running(print),
+        }
+    }
+
+    /// Whether launchd refuses to start it: it runs no process, and its program is another than launchd pinned.
+    pub fn is_refused(&self) -> bool {
+        self.stale && self.pid.is_none()
+    }
+}
 
 /// A launchd job of this user's GUI domain, by its label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +84,27 @@ impl LaunchdJob<'_> {
             return Ok(None);
         }
         Ok(LaunchdJob::running(&String::from_utf8_lossy(&done.stdout)))
+    }
+
+    /// What launchd says of the job; none where it has no such job loaded.
+    pub fn loaded(&self, runner: &dyn CommandRunner) -> Result<Option<Loaded>, RunError> {
+        let done = self.print(runner)?;
+        let print = done.succeeded().then_some(&done.stdout);
+        Ok(print.map(|print| Loaded::of(&String::from_utf8_lossy(print))))
+    }
+
+    /// Unloads the job, and ends its process.
+    pub fn unload(&self, runner: &dyn CommandRunner) -> Result<(), RunError> {
+        let target = format!("gui/{}/{}", Uid::current(), self.label);
+        let argv = [LAUNCHCTL, "bootout", &target].map(str::to_owned);
+        runner.run(&Command::new(argv, LOAD))?.checked().map(drop)
+    }
+
+    /// Loads the job that `plist` describes. launchd refuses it to a program inside a sandbox.
+    pub fn load(runner: &dyn CommandRunner, plist: &str) -> Result<(), RunError> {
+        let domain = format!("gui/{}", Uid::current());
+        let argv = [LAUNCHCTL, "bootstrap", &domain, plist].map(str::to_owned);
+        runner.run(&Command::new(argv, LOAD))?.checked().map(drop)
     }
 
     /// What `launchctl print` answers for the job.

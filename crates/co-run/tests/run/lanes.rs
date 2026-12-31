@@ -88,7 +88,7 @@ fn a_queue_whose_settings_name_no_program_starts_tests() {
     for one in TestCommand::ALL {
         let run = words(&format!("{} --quiet", one.words()));
         assert!(bare.admits(&run).is_ok(), "{one:?}");
-        assert!(bare.queued_only(&run), "{one:?}");
+        assert!(bare.queues(&run), "{one:?}");
     }
     assert!(bare.admits(&words("cargo check")).is_err());
 
@@ -295,6 +295,50 @@ fn clippy_of_a_push_is_said_here_where_the_settings_say_so() {
     }
 }
 
+/// Breaks: ask the other machine for a repository that the settings keep here, or without a machine; leave a push of one
+/// that it reads to the queue; or answer by the index a command that asks for other code, or for more, than that was built of.
+#[test]
+fn clippy_of_a_push_comes_from_the_machine_that_reads_its_repository() {
+    let folder = TempDir::new().expect("a folder");
+    let lanes = |leaves: &str| {
+        let text = format!(
+            "programs = [\"cargo\"]\n[leaves]\nunseen = []\nthreads = 4\n{leaves}"
+        );
+        fs::write(folder.path().join("lanes.toml"), text).expect("the settings");
+        Lanes::of(&Build::at(folder.path())).expect("they read")
+    };
+    let [engine, other] = ["ada/engine", "ada/other"]
+        .map(|repo| repo.parse::<Repo>().expect("a repository"));
+    let away = lanes("machine = \"server\"\nhere = [\"ada/other\"]\n");
+    let (_, machine) = away.reads(&engine).expect("it is read there");
+    assert_eq!(machine, Path::new("server"));
+    assert!(away.has_clippy_here(&engine));
+    assert!(away.reads(&other).is_none() && !away.has_clippy_here(&other));
+    let machine = Machine::new();
+    let says = |line: &str| {
+        away.says_here(&What {
+            repo: Some(engine.clone()),
+            lane: Lane::Away,
+            push: Some(OfPush::Checks(1)),
+            ..machine.what(&line.split(' ').collect::<Vec<_>>())
+        })
+    };
+    assert!(says(
+        "cargo clippy --workspace --all-targets --locked -- -D warnings"
+    ));
+    for more in [
+        "cargo clippy --all-targets --all-features -- -D warnings",
+        "cargo clippy --workspace --exclude tool -- -D warnings",
+        "cargo clippy --manifest-path rust/Cargo.toml -- -D warnings",
+        "cargo clippy --workspace -- -D warnings -D clippy::pedantic",
+        "cargo clippy --workspace",
+    ] {
+        assert!(!says(more), "{more}");
+    }
+    let nowhere = lanes("");
+    assert!(nowhere.reads(&engine).is_none() && !nowhere.has_clippy_here(&engine));
+}
+
 #[test]
 fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
     let lanes = lanes();
@@ -418,7 +462,7 @@ fn a_project_that_the_settings_name_nowhere_goes_to_the_machine_by_itself() {
     let read = |machine: &str| {
         let folder = TempDir::new().expect("a folder");
         let leaves = format!(
-            "[leaves]\n{machine}here = [\"ada/other\"]\nprograms = []\nunseen = []\nthreads = 4\n"
+            "[leaves]\n{machine}here = [\"ada/other\"]\nunseen = []\nthreads = 4\n"
         );
         let mac = "[mac]\nreasons = [\"store\"]\n";
         fs::write(
@@ -662,7 +706,7 @@ fn a_step_of_a_push_is_known_by_its_words() {
     }
 }
 
-/// Breaks: leave out the list, the free programs or the words after `--`.
+/// Breaks: leave out the free programs or the words after `--`.
 #[test]
 fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
     let read = |settings: &str| {
@@ -670,10 +714,6 @@ fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
         fs::write(folder.path().join("lanes.toml"), settings).expect("the settings");
         Lanes::of(&Build::at(folder.path())).expect("they read")
     };
-    assert!(
-        !lanes().queued_only(&words("cargo test")),
-        "no list, no refusal"
-    );
     let some = read(&format!("by_hand = [\"cargo check\"]\n{SETTINGS}"));
     for (line, queued) in [
         ("cargo test --workspace", true),
@@ -687,7 +727,7 @@ fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
         ("git status", false),
         ("cargo run -p engine", false),
     ] {
-        assert_eq!(some.queued_only(&words(line)), queued, "{line}");
+        assert_eq!(some.queues(&words(line)), queued, "{line}");
     }
     let builds =
         "by_hand = [\"cargo fmt\"]\nprograms = [\"cargo build\", \"cargo fmt\"]\n";
@@ -697,7 +737,7 @@ fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
         ("cargo run --help", false),
         ("cargo run -p engine --example turns -- 3", true),
     ] {
-        assert_eq!(read(builds).queued_only(&words(line)), queued, "{line}");
+        assert_eq!(read(builds).queues(&words(line)), queued, "{line}");
     }
     for (line, build, start) in [
         (

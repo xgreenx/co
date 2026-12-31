@@ -14,6 +14,7 @@ mod builds;
 mod clone;
 mod finished;
 mod images;
+mod lent;
 mod log;
 mod look;
 mod rules;

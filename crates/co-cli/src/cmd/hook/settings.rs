@@ -38,6 +38,8 @@ use crate::{
     },
 };
 
+/// The settings in a company's main checkout.
+pub(crate) const SETTINGS: &str = ".claude/settings.json";
 /// Each hook of a session but [`COMPACT`], the one place that names its event.
 const LINES: [Line; 9] = [
     Line::on(Event::SessionStart, "shims", 30),
@@ -200,6 +202,9 @@ pub(crate) struct Standings {
     /// The variables it gives a session.
     #[serde(default)]
     pub(crate) env: Variables,
+    /// How many characters of a command's output a session shows.
+    #[serde(default, rename = "bashOutputMaxChars")]
+    pub(crate) output: Option<usize>,
 }
 
 /// The variables of a `.claude/settings.json` that co compares.
@@ -208,6 +213,9 @@ pub(crate) struct Variables {
     /// [`Compaction::VARIABLE`].
     #[serde(default, rename = "CLAUDE_CODE_AUTO_COMPACT_WINDOW")]
     pub(crate) window: Option<String>,
+    /// [`Printed::VARIABLE`](co_review::reading::Printed::VARIABLE).
+    #[serde(default, rename = "CO_OUTPUT_SHOWN")]
+    pub(crate) shown: Option<String>,
 }
 
 #[derive(Deserialize)]

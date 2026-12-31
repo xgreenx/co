@@ -197,7 +197,7 @@ impl Finished {
                     "**Your branch `{branch}` waits by itself again in {repo}:** `{into}` takes it in no more. It keeps its \
                      place in line, and you hear of a place or of others to go with.",
                 );
-                Tell::notice(one.member.clone(), text, Wake::Ride)
+                Tell::notice(one.its_worker(), text, Wake::Ride)
             })
         }));
         tells
@@ -301,7 +301,7 @@ impl Finished {
                 )
             };
             let new = facts.iter().any(|fact| !together.heard.contains(fact));
-            let to = one.member.clone();
+            let to = one.its_worker();
             if let Some(together) = line[at].together.as_mut().filter(|_| new) {
                 let unheard = facts
                     .into_iter()

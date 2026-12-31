@@ -178,6 +178,24 @@ fn each_compiler_lies_in_a_folder_of_its_own_and_has_its_own_parts() -> Outcome 
     Ok(())
 }
 
+/// Breaks: remove the one that serves where nobody names it, or what is no compiler.
+#[test]
+fn a_compiler_that_nobody_names_goes() -> Outcome {
+    let server = Server::open()?;
+    let toolchains = server.whole();
+    toolchains.keep(&[])?;
+    toolchains.laid(&server)?;
+    for name in ["1.99.0", "1.100.1", "cargo-home"] {
+        fs::create_dir(toolchains.folder.join(name))?;
+    }
+    toolchains.keep(&[Compiler::V1_100_1])?;
+    let left = ["1.100.1", "1.101.0", "cargo-home", "lock"];
+    assert_eq!(server.lies("")?, left);
+    toolchains.keep(&[])?;
+    assert_eq!(server.lies("")?, left[1..]);
+    Ok(())
+}
+
 /// Break: unpack an archive before its SHA-256 is compared.
 #[test]
 fn an_archive_of_another_sha_256_is_not_laid() -> Outcome {

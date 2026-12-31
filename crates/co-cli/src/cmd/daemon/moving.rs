@@ -20,6 +20,7 @@ use co_review::{
         EachMovesRoute,
         Moves,
         MovesRoute,
+        OpenQuestion,
     },
     holds::TellsMoves,
 };
@@ -56,13 +57,25 @@ impl Moving {
             let moves = |member: &Member| {
                 let open = mailroom.questions().open().map(|open| &open.question);
                 let asked = open.filter(|question| question.asker == member.session);
-                let mut work = runs.remove(&member.name).unwrap_or_default();
-                work.extend(asked.map(|question| {
+                let runs = runs.remove(&member.name).unwrap_or_default();
+                let questions = asked.map(|question| {
                     let About { task, row } = question.about.clone();
-                    (task, row.map(String::from))
-                }));
+                    OpenQuestion {
+                        task,
+                        row: row.map(String::from),
+                        at: question.at,
+                    }
+                });
+                let questions = questions.collect();
                 let asks = mailroom.awaits(&member.session);
-                (member.session.clone(), Moves { work, asks })
+                (
+                    member.session.clone(),
+                    Moves {
+                        runs,
+                        questions,
+                        asks,
+                    },
+                )
             };
             members.iter().map(moves).collect()
         });

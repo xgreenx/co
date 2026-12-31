@@ -1,3 +1,0 @@
-- **A note comes for what a command does, not for a text it carries.** The pattern of a search, a message, an `echo` into a file and a heredoc that no shell reads bring none.
-- **A note on the answer of a command** comes only where that command ran: a path such as `~/.claude/…` is no run of `claude`.
-- **What `co recall`, `co note` and the like print brings no note,** also where a variable names `co`, as in `$C recall`.

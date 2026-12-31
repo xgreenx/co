@@ -30,10 +30,12 @@ use std::{
 
 use co_callers::{
     Asked,
+    Files,
     Index,
     NoIndex,
     ReadBy,
     Readers,
+    ReviewedHeads,
     Shelf,
     ShelfError,
     TRIES,
@@ -63,7 +65,10 @@ use co_ledger::Projects;
 use co_lints::Origin;
 use co_messages::{
     messages::room::Room,
-    msg::traffic::Works,
+    msg::traffic::{
+        Judgements,
+        Works,
+    },
 };
 use co_run::{
     Runs,
@@ -307,20 +312,45 @@ impl Left {
     }
 }
 
-/// Makes the index of a commit on this machine.
+/// A commit that an index is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToRead<'c> {
+    /// It.
+    pub commit: &'c Sha,
+    /// The commit of the main branch that it changes, where GitHub may not know it yet; none for one that came from there.
+    pub base: Option<&'c Sha>,
+    /// How it is read.
+    pub by: &'c ReadBy,
+}
+
+impl<'c> ToRead<'c> {
+    /// `commit`, which came from GitHub, to be read as `by` says.
+    pub fn of(commit: &'c Sha, by: &'c ReadBy) -> ToRead<'c> {
+        ToRead {
+            commit,
+            base: None,
+            by,
+        }
+    }
+}
+
+/// Makes the index of a commit, on this machine or on another one.
 pub trait Compiles: Send + Sync {
     /// Whether runs of the queue go on or wait here, behind which a build stands.
     fn is_busy(&self) -> bool;
 
-    /// The index of a commit of `repo`, which the repository at `copy` holds, read as these settings say and built in the
-    /// folder of `place`; else why there is none. Somebody waits for it, so it goes before the build of a version and the runs
+    /// Whether the builds of several branches of `repo` go on side by side. Else each waits for the one before it.
+    fn goes_beside(&self, repo: &Repo) -> bool;
+
+    /// The index of a commit of `repo`, which the repository at `copy` holds, built in the folder of `place`; else why there
+    /// is none. Somebody waits for it, so it goes before the build of a version and the runs
     /// of the queue here.
     fn index(
         &self,
         repo: &Repo,
         place: Place,
         copy: &Path,
-        read: (&Sha, &ReadBy),
+        read: ToRead<'_>,
     ) -> Result<Index, Unmade>;
 
     /// What the settings say of the indexes of each of `repos`; nothing where they do not read, and then what they said last
@@ -341,6 +371,9 @@ pub trait Compiles: Send + Sync {
     /// those of the open requests, which it names. That of a branch of ours that had none yet rests a while first. All of a
     /// repository stays whose open requests are not known, which it names with none.
     fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>);
+
+    /// How long the index of a head that a review was given at stays once its request is over, by the settings.
+    fn keeps_reviewed(&self) -> SignedDuration;
 
     /// Removes what the queue's runs compiled for each request of the repositories that `open` names, but for the ones open
     /// there.
@@ -596,7 +629,7 @@ pub struct CallersIndex<G> {
     pub state: PathBuf,
     /// The folder of the members' own files, where commands hand over what they point at.
     pub members: PathBuf,
-    /// The copies that tell what a request changes. Nobody else fetches into them.
+    /// The copies that tell what a request changes. Whoever opens a review adds its commits to them.
     pub mirrors: Mirrors,
     /// The copies that a name is looked for in, of the newest commit alone. Nobody else fetches into them.
     pub beside: Mirrors,
@@ -668,7 +701,7 @@ struct Builder {
 
 impl Builder {
     fn index(&self, place: Place, commit: &Sha) -> Result<Index, Unmade> {
-        let read = (commit, &self.read_by);
+        let read = ToRead::of(commit, &self.read_by);
         let made = self.compiler.index(&self.repo, place, &self.copy, read);
         made.inspect_err(|why| {
             tracing::warn!(repo = %self.repo, ?place, %commit, %why, "no index of callers");
@@ -751,6 +784,8 @@ pub struct Fetched {
     pub main: String,
     /// When it was asked for, by [`KeptCarry::now`].
     pub asked: Duration,
+    /// Whether its newest commit has a submodule; none where git did not tell.
+    pub has_submodule: Option<bool>,
 }
 
 /// The newest commits of the branches that a request is compared with.
@@ -792,6 +827,26 @@ impl Named {
     }
 }
 
+/// The heads that reviews were given at.
+struct Judged {
+    /// Those of each request of a repository.
+    of: BTreeMap<Repo, BTreeMap<u64, Judgements>>,
+    /// The index of one stays whose request is open, or was judged or ended after this.
+    over: Timestamp,
+}
+
+impl Judged {
+    /// Those in `repo` whose index stays, where the requests of these numbers are `open`.
+    fn staying(&self, repo: &Repo, open: &BTreeSet<u64>) -> ReviewedHeads {
+        let judged = self.of.get(repo).into_iter().flatten();
+        let stay = judged.filter(|(number, one)| {
+            open.contains(number) || Timestamp::from(one.last) > self.over
+        });
+        stay.map(|(number, one)| (*number, one.heads.clone()))
+            .collect()
+    }
+}
+
 /// The indexes of one repository.
 struct Watched<'d, G> {
     duty: &'d CallersIndex<G>,
@@ -830,6 +885,8 @@ pub enum CallersIndexError {
 impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     const NAME: &'static str = "callers-index";
     const EVERY: Duration = EVERY;
+    /// It tells nobody.
+    const WAITS: bool = false;
     /// Pushes come close together, and the first tells of all. Whoever points at a change waits as long at most.
     const REST: Duration = Duration::from_secs(5);
     type Told = KeepsNothing;
@@ -870,13 +927,18 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         let repos = self.in_work(&turns, &named);
         kept = kept.and(self.fetch_beside(&named.ours.projects, &pushed, now));
         kept = kept.and(self.keep_settings(&repos));
+        let judged = self.judged(now);
         for repo in &repos {
             if self.mains.last(repo).is_none() {
                 kept = kept.and(self.main_of(repo, now).map(drop));
             }
-            kept = kept.and(self.watched(repo).forget());
+            // Without them nobody knows which index may go.
+            if let Ok(judged) = &judged {
+                kept = kept.and(self.watched(repo).forget(judged));
+            }
             kept = kept.and(self.watched(repo).trace());
         }
+        kept = kept.and(judged.map(drop));
         let mut tried = BTreeSet::new();
         let first = Round::First;
         let time = Passing {
@@ -953,6 +1015,14 @@ impl<G: GitHub> CallersIndex<G> {
         Ok(read?)
     }
 
+    /// What was judged, and since when a request that is over keeps none of its indexes at `now`.
+    fn judged(&self, now: Timestamp) -> Result<Judged, CallersIndexError> {
+        Ok(Judged {
+            of: self.works.judged()?,
+            over: now - self.compiler.keeps_reviewed(),
+        })
+    }
+
     fn named(&self) -> Result<Named, CallersIndexError> {
         let of_tasks = self.works.repos()?.into_values().flatten();
         Ok(Named {
@@ -965,10 +1035,22 @@ impl<G: GitHub> CallersIndex<G> {
         })
     }
 
-    /// Keeps what the settings say now of the indexes of each of `repos`, for the builds that follow.
+    /// Keeps what the settings say now of the indexes of each of `repos`, for the builds that follow. No other machine reads a
+    /// repository with submodules.
     fn keep_settings(&self, repos: &BTreeSet<Repo>) -> Result<(), CallersIndexError> {
-        for (repo, read_by) in self.compiler.settings(repos) {
-            Shelf::of(&self.state, &repo).keep_settings(&read_by)?;
+        for (repo, mut read_by) in self.compiler.settings(repos) {
+            let shelf = Shelf::of(&self.state, &repo);
+            if read_by.target.is_some() {
+                let last = self.fetched.get(&repo);
+                match last.and_then(|last| last.has_submodule) {
+                    Some(true) => read_by.target = None,
+                    Some(false) => {}
+                    // The first fetch after a start tells.
+                    None if shelf.is_new()? => {}
+                    None => read_by.target.clone_from(&shelf.read_by().target),
+                }
+            }
+            shelf.keep_settings(&read_by)?;
         }
         Ok(())
     }
@@ -1203,7 +1285,13 @@ impl<G: GitHub> CallersIndex<G> {
                     // It may have another name by now: the next look asks.
                     self.mains.forget(repo);
                 })?;
-                self.fetched.insert(repo.clone(), Fetched { main, asked });
+                let has_submodule = self.watched(repo).has_submodule(&newest);
+                let fetched = Fetched {
+                    main,
+                    asked,
+                    has_submodule,
+                };
+                self.fetched.insert(repo.clone(), fetched);
                 newest
             }
         };
@@ -1213,8 +1301,10 @@ impl<G: GitHub> CallersIndex<G> {
             return Ok(());
         };
         let since = *self.waits.entry(repo.clone()).or_insert(now);
+        // Another machine builds beside this one's runs.
+        let builds_here = self.watched(repo).shelf().read_by().target.is_none();
         // The wait begins anew with each start of the daemon, and a first index comes once.
-        if !is_first && self.compiler.is_busy() && since + WAITS > now {
+        if !is_first && builds_here && self.compiler.is_busy() && since + WAITS > now {
             return Ok(());
         }
         self.waits.remove(repo);
@@ -1432,9 +1522,14 @@ impl<G: GitHub> Watched<'_, G> {
         Shelf::of(&self.duty.state, self.repo)
     }
 
-    /// The copy that tells what a request of the repository changes.
+    /// The copy that tells what a request of the repository changes. The head of each open one stays in it: its reviewer reads
+    /// there. While the open ones are not known, all that it holds stays.
     fn copy(&self) -> Mirror<'_> {
-        self.duty.mirrors.of(self.repo)
+        let copy = self.duty.mirrors.of(self.repo);
+        match self.duty.reviewed.under_review(self.repo) {
+            Some(open) => copy.keeping(open.into_iter().map(|one| one.head)),
+            None => copy.keeping_all(),
+        }
     }
 
     /// Brings the newest of `bases` and the heads of `requests` into `copy`, and lets the others go: a request's by its
@@ -1461,6 +1556,17 @@ impl<G: GitHub> Watched<'_, G> {
         let copy = self.copy();
         copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
         Ok(copy.base(main)?)
+    }
+
+    /// Whether `commit` has a submodule; none where git does not tell.
+    fn has_submodule(&self, commit: &Sha) -> Option<bool> {
+        let copy = self.copy();
+        let files = Files {
+            clone: copy.git_dir(),
+            commit,
+            runner: &System::default(),
+        };
+        files.has_submodule().ok()
     }
 
     /// Whether this program has no index of the main branch, nor of a commit before its newest one, and never said why.
@@ -1533,20 +1639,22 @@ impl<G: GitHub> Watched<'_, G> {
         }
     }
 
-    /// Lets go what is kept of the heads that no open request has any more.
-    fn forget(&self) -> Result<(), CallersIndexError> {
+    /// Lets go what is kept of the heads that no open request has any more, but for those of `judged` that stay.
+    fn forget(&self, judged: &Judged) -> Result<(), CallersIndexError> {
         let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
             return Ok(());
         };
         let (ours, strangers): (Vec<_>, Vec<_>) =
             requests.iter().partition(|request| request.ours);
-        self.shelf().keep_only(
-            &ours.iter().map(|one| one.head.clone()).collect(),
-            &strangers
-                .iter()
-                .map(|one| (one.name.number(), one.head.clone()))
-                .collect(),
-        )?;
+        let open = requests.iter().map(|one| one.name.number()).collect();
+        let ours = ours.iter().map(|one| one.head.clone()).collect();
+        let strangers = strangers
+            .iter()
+            .map(|one| (one.name.number(), one.head.clone()))
+            .collect();
+        let reviewed = judged.staying(self.repo, &open);
+        self.shelf()
+            .keep_with_reviewed((&ours, &strangers), &reviewed)?;
         Ok(())
     }
 

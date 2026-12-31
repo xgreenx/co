@@ -323,6 +323,8 @@ impl<G: GitHub> GuardRuns<G> {
 impl<G: GitHub + Send + Sync + 'static> Duty for GuardRuns<G> {
     const NAME: &'static str = "guard-runs";
     const EVERY: Duration = EVERY;
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = GuardRunsTold;
     type Error = PassError;
 

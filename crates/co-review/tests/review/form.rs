@@ -3,10 +3,13 @@
 use std::{
     collections::BTreeSet,
     fs,
+    thread,
 };
 
 use co_core::{
     Decision,
+    Env,
+    Scope,
     TaskId,
 };
 use co_fixtures::tasks::{
@@ -19,6 +22,8 @@ use co_review::{
         NoCallers,
     },
     form::{
+        Answers,
+        Approves,
         DraftWords,
         Form as _,
         FormAt,
@@ -29,6 +34,11 @@ use co_review::{
     live::{
         Live,
         Reads,
+    },
+    reading::{
+        Beside,
+        Printed,
+        Reading,
     },
 };
 
@@ -127,7 +137,7 @@ impl Case {
         let heads = (&old.head, &self.head);
         let co = self.desk.co(key);
         let to_answer =
-            co.numbered_before(to_answer, (&fresh.task, &fresh.request), heads)?;
+            co.numbered_before(to_answer, (&fresh.task, &fresh.request), heads, None)?;
         let kept = fresh.keeping(old.clone(), &to_answer, Some(&files(file)))?;
         let path =
             ReviewForm::path(&self.desk.store().root().join("new"), &kept.request, None);
@@ -152,6 +162,39 @@ impl Case {
         fs::write(&path, text)?;
         Ok(ReviewForm::read(&path)?)
     }
+}
+
+/// Why the company does not merge a request goes with a check that did not pass. Breaks: keep the reason of an earlier call once
+/// each check passed, and no call hands the form in; or drop it while one did not.
+#[test]
+fn a_reason_leaves_the_form_once_each_check_passed() -> Outcome {
+    let case = Case::of_traces()?;
+    let ways = [way("co one", 10, &[])];
+    let mut form = case.form("peer", &reaches(&[("rule::typed", &ways)]))?;
+    form.gives(Scope::Whole)?;
+    let asks = r#""checks": [{"check": "not-critical", "passed": null}]"#;
+    let mut form = case.filled(&form, &[(r#""checks": []"#, asks)])?;
+    let call = |answers: &str, checks: &[&str], critical: Option<&str>| -> Outcome<_> {
+        Ok(Approves {
+            answers: answers.parse()?,
+            checks: checks.iter().map(|&check| check.to_owned()).collect(),
+            critical: critical.map(str::to_owned),
+            sha: Some(case.head.clone()),
+        })
+    };
+    let answers = "held=the call: it holds (src/net.rs:3)\ntrace 1=it reads nothing";
+    let why = Some("it says who may merge");
+    for (line, passed, reason) in [
+        (call(answers, &[], why)?, &[][..], why),
+        (call("", &[], None)?, &[], why),
+        (call("", &["not-critical"], None)?, &["not-critical"], None),
+    ] {
+        form.approves(&line)?;
+        let filled = form.filled()?;
+        assert_eq!(filled.checks, passed);
+        assert_eq!(filled.critical.as_deref(), reason);
+    }
+    Ok(())
 }
 
 /// Breaks: write a blank answer that reads as given; leave out a question; name the first gap alone; or ask again what the
@@ -212,9 +255,11 @@ fn a_changes_leaves_blank_what_waits_for_an_approve() -> Outcome {
         let filled = [
             (r#""decision": """#, format!(r#""decision": "{decision}""#)),
             (r#""read": """#, r#""read": "whole""#.to_owned()),
+            (r#""components": []"#, HELD.to_owned()),
+            // The empty `shown` beside a reason may stay.
             (
                 r#"limit?","shown":"""#,
-                r#"limit?","cannot":"it has none""#.to_owned(),
+                r#"limit?","shown":"","cannot":"it has none""#.to_owned(),
             ),
         ];
         let filled = filled
@@ -230,6 +275,102 @@ fn a_changes_leaves_blank_what_waits_for_an_approve() -> Outcome {
         "the question of an approve alone: {gaps}"
     );
     assert!(gaps.to_string().contains(".own["), "{gaps}");
+    Ok(())
+}
+
+/// Breaks: leave a question out of the line, or ask there for what is answered; lose what a refused line said; fill in by the
+/// numbers of another commit, or by none; take an answer to what nobody asks; judge a finding otherwise than as mended; print
+/// an answer where a shell reads it; or offer the call while something is left that it can't say.
+#[test]
+fn a_plain_approve_is_said_in_one_line() -> Outcome {
+    let case = Case::of_traces()?;
+    let ways = [way("co one", 10, &[]), way("co two", 20, &[])];
+    let index = reaches(&[("rule::typed", &ways)]);
+    let mut form = case.form("peer", &index)?;
+    form.gives(Scope::Whole)?;
+    let blank = form.line().ok_or("a line answers it all")?;
+    let all = format!(
+        "co verdict {URL} approve --last --sha {} --answers - <<'EOF'\nheld=<what the change can affect>: <why it holds> \
+         (<path:line>)\ntrace 1,2=<one file:line, or a reason in words>\nEOF",
+        case.head
+    );
+    assert_eq!(blank, all);
+
+    let says = |held: &[&str], says: &[&str], sha: bool| -> Outcome<Approves> {
+        Ok(Approves {
+            answers: held
+                .iter()
+                .map(|one| format!("held={one}\n"))
+                .chain(says.iter().map(|one| format!("{one}\n")))
+                .collect::<String>()
+                .parse()?,
+            sha: sha.then(|| case.head.clone()),
+            ..Approves::default()
+        })
+    };
+    let mut unread = case.form("peer", &index)?;
+    assert_eq!(unread.line(), None, "it does not say what was read");
+    unread.gives(Scope::Whole)?;
+    assert!(unread.line().is_some());
+    let wrong = "held=the call holds"
+        .parse::<Answers>()
+        .err()
+        .ok_or("no place")?;
+    assert!(
+        wrong.to_string().starts_with("`held=the call holds`: "),
+        "{wrong}"
+    );
+    for blank in [
+        "held=<what the change can affect>: <why it holds> (<path:line>)",
+        "trace 1,2=<one file:line, or a reason in words>",
+        "reads=<one file:line, or a reason in words>",
+        "bond 1= <what you compared, in words> ",
+    ] {
+        let refused = blank.parse::<Answers>().err().ok_or(blank)?.to_string();
+        assert!(refused.contains("this is the blank"), "{refused}");
+    }
+    let first = "trace 1=it reads nothing";
+    for (line, why) in [
+        (says(&[], &[first], false)?, "hold at one commit"),
+        (
+            says(&[], &["trace 7=it reads nothing"], true)?,
+            "`trace 7` names no",
+        ),
+        (says(&[], &["reads=it is stored"], true)?, "asks no `reads`"),
+        (
+            says(&[], &["finding 1=open"], true)?,
+            "`finding <number>=fixed` alone",
+        ),
+        (
+            Approves {
+                sha: Some("c".repeat(40).parse()?),
+                ..Approves::default()
+            },
+            "hold at one commit",
+        ),
+    ] {
+        let refused = form.clone().approves(&line);
+        let refused = refused.err().ok_or(why)?.to_string();
+        assert!(refused.contains(why), "{why}: {refused}");
+    }
+
+    form.approves(&says(&[], &[first], true)?)?;
+    assert_eq!(form.decision(), Some(Decision::Approve));
+    let gaps = form.filled().err().ok_or("two gaps")?.to_string();
+    assert_eq!(gaps.lines().count(), 2, "{gaps}");
+    let left = form.line().ok_or("a line answers the rest")?;
+    assert!(
+        left.contains("\ntrace 2=") && left.contains("\nheld="),
+        "{left}"
+    );
+    // A shell would run what stands in backticks.
+    let held = "the call: `touch it` and $(it) aren't run (src/net.rs:3, src/net.rs:4)";
+    form.approves(&says(&[held], &["trace 2=src/net.rs:1"], true)?)?;
+    let done = format!("co verdict {URL} approve --last --sha {}", case.head);
+    assert_eq!(form.line(), Some(done));
+    let filled = form.filled()?;
+    let weighed = case.weighed_typed("peer", &filled.findings, &filled.checks)?;
+    assert!(weighed.refused.is_none(), "{weighed:?}");
     Ok(())
 }
 
@@ -280,6 +421,46 @@ fn an_answer_goes_to_no_other_trace_of_its_number() -> Outcome {
         "{refused}"
     );
     assert_eq!(case.recorded("traces-answered")?.len(), 0);
+    Ok(())
+}
+
+/// Breaks: take a review whose reviewer did not have a part of the change printed; name one part alone of three; ask for a
+/// part again that was printed; or let two calls that print at once take a mark from each other, or what the form says.
+#[test]
+fn a_form_names_each_part_of_the_change_that_was_not_printed() -> Outcome {
+    let case = Case::by_role()?;
+    let mut form = case.form("peer", &NoCallers)?;
+    form.gives(Scope::Since)?;
+    let path = case.desk.store().root().join("form.json");
+    form.write(&path)?;
+    let written = fs::read_to_string(&path)?;
+    assert!(written.contains(r#""read": "since""#), "{written}");
+    let unread = || -> Outcome<Vec<String>> {
+        let form = ReviewForm::of(&path, &pull(URL))?;
+        let gaps = form.filled().err().ok_or("a gap")?.to_string();
+        let gaps = gaps.lines().filter(|gap| gap.contains(".unread"));
+        Ok(gaps.map(str::to_owned).collect())
+    };
+    assert_eq!(unread()?, Vec::<String>::new(), "no text lies there");
+    let folder = ReviewForm::text(&path);
+    let long = "a line\n".repeat(10_000);
+    let text = Reading::of(&long, "", &Beside::default(), Printed::of(&Env::default()));
+    assert_eq!(text.write(&folder)?.len(), 3);
+    let all = unread()?;
+    for (number, gap) in (1..).zip(&all) {
+        assert!(gap.contains(&format!("`co pr take {URL} --part {number}`")));
+    }
+    assert_eq!(all.len(), 3);
+    thread::scope(|calls| {
+        for number in [2, 3] {
+            let folder = &folder;
+            calls.spawn(move || Reading::prints(folder, number));
+        }
+    });
+    assert_eq!(unread()?, all[..1]);
+    assert_eq!(fs::read_to_string(&path)?, written);
+    text.write(&folder)?;
+    assert_eq!(unread()?, all, "another text");
     Ok(())
 }
 
@@ -337,8 +518,8 @@ fn a_form_for_a_position_has_a_file_of_its_own() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave the author's answers out of the form, and an approve is refused a second time for them; or hold a `changes`
-/// up for them.
+/// Breaks: leave the author's answers out of the form, and an approve is refused a second time for them; hold a `changes`
+/// up for them; or show no number by which a call names one.
 #[test]
 fn a_form_asks_its_reviewer_to_judge_the_authors_answers() -> Outcome {
     let case = Case::open("held")?;
@@ -360,6 +541,21 @@ fn a_form_asks_its_reviewer_to_judge_the_authors_answers() -> Outcome {
         None,
     );
     let text = fs::read_to_string(&path)?;
+    let numbers: Vec<String> = (1..=ANSWERS.len()).map(|n| n.to_string()).collect();
+    for number in &numbers {
+        assert!(
+            text.contains(&format!(r#"{{"number":{number},"set""#)),
+            "{text}"
+        );
+    }
+    let mut said = form;
+    let answers = format!("answer {}=held", numbers.join(","));
+    said.approves(&Approves {
+        answers: answers.parse()?,
+        sha: Some(case.head.clone()),
+        ..Approves::default()
+    })?;
+    said.filled()?;
     fs::write(&path, text.replace(r#""held":null"#, r#""held":true"#))?;
     let judged = ReviewForm::read(&path)?;
     let filled = judged.filled()?;

@@ -14,7 +14,10 @@ use serde::{
 use super::{
     inbox::Ask,
     mailroom::Mailroom,
-    record::MessageId,
+    record::{
+        MessageId,
+        Sent,
+    },
 };
 
 /// An ask that a member read and has not answered, as its next conversation reads it.
@@ -26,6 +29,16 @@ pub struct Owed {
     pub from: String,
     /// Its words.
     pub text: String,
+}
+
+impl From<&Sent> for Owed {
+    fn from(sent: &Sent) -> Owed {
+        Owed {
+            id: sent.id,
+            from: sent.name.clone(),
+            text: sent.text.clone(),
+        }
+    }
 }
 
 impl fmt::Display for Owed {
@@ -76,16 +89,6 @@ impl fmt::Display for LeftOpen {
 }
 
 impl Mailroom {
-    /// Whether no message needs what `member` knows: it read no ask that it still owes an answer to, parked or not, it
-    /// waits for no answer to an ask of its own, and no answer waits to be read.
-    pub fn at_rest(&self, member: &str) -> bool {
-        let owes = |to: &str, ask: &Ask| to == member && ask.read.is_some();
-        let asks = self.open_asks();
-        let mut asks = asks.iter();
-        !asks.any(|(to, ask)| ask.sent.sender == member || owes(to, ask))
-            && !self.inbox(member).unread().any(|sent| sent.answer)
-    }
-
     /// Whether `member` has done all that reached it: no message rings it, and it read no ask that it neither answered nor
     /// parked. Its own asks may wait for others.
     pub fn has_done(&self, member: &str) -> bool {
@@ -95,26 +98,17 @@ impl Mailroom {
     /// What `member`, by its session, left open.
     pub fn left_open(&self, member: &str) -> LeftOpen {
         let asks = self.open_asks();
-        let own = asks.iter().filter(|(_, ask)| ask.sent.sender == member);
-        let mut own: Vec<MessageId> = own.map(|(_, ask)| ask.sent.id).collect();
-        own.sort_unstable();
-        own.dedup();
         let calls = asks
             .iter()
             .filter(|(to, ask)| *to == member && ask.sent.sender == WATCHER);
         let read = asks
             .iter()
             .filter(|(to, ask)| *to == member && ask.read.is_some());
-        let mut owed: Vec<Owed> = read
-            .map(|(_, Ask { sent, .. })| Owed {
-                id: sent.id,
-                from: sent.name.clone(),
-                text: sent.text.clone(),
-            })
-            .collect();
+        let mut owed: Vec<Owed> =
+            read.map(|(_, Ask { sent, .. })| Owed::from(sent)).collect();
         owed.sort_unstable_by_key(|owed| owed.id);
         LeftOpen {
-            asks: own,
+            asks: self.unanswered(member).into_iter().collect(),
             owed,
             holds: self.holds_of(member),
             reviews: calls.into_iter().any(|(_, ask)| {

@@ -47,9 +47,11 @@ use co_store::{
     Wait,
     Waits,
     What,
+    holds_name,
     order::{
         OrderError,
         Orders,
+        Subtask,
     },
     raised::{
         Answer,
@@ -86,6 +88,7 @@ use crate::duty::{
     News,
     STORE_REST,
     Tell,
+    To,
 };
 
 /// The duty's name.
@@ -623,15 +626,21 @@ impl Look {
         vec![Tell::notice(self.lead(task), text, Wake::Now)]
     }
 
-    /// A notice to each member of the staff who owns `row`.
-    fn to_owners(&self, row: &Row, text: &str) -> Vec<Tell> {
+    /// A notice to each member of the staff who owns `row` of `task`.
+    fn to_owners(&self, task: &Task, row: &Row, text: &str) -> Vec<Tell> {
         let owners = self
             .roster
             .members()
             .iter()
             .filter(|one| row.owned_by(&one.name));
         owners
-            .map(|owner| Tell::notice(&owner.session, text.to_owned(), Wake::Now))
+            .map(|owner| {
+                let of = task.id.parse().ok().map(|task| Subtask {
+                    task,
+                    row: row.id().to_owned(),
+                });
+                Tell::notice(To::piece(&owner.session, of), text, Wake::Now)
+            })
             .collect()
     }
 
@@ -649,7 +658,7 @@ impl Look {
             "{id} row `{name}` waits for nothing now: go on with it.\n{came}{}",
             Row::cut(&row.label)
         );
-        match self.to_owners(row, &text) {
+        match self.to_owners(task, row, &text) {
             tells if tells.is_empty() => {
                 let text = format!(
                     "{id} row `{name}` waits for nothing now, and nobody of the staff owns it.\n{came}"
@@ -658,6 +667,26 @@ impl Look {
             }
             tells => tells,
         }
+    }
+
+    /// Who hears that `row` of `task`, which waits for nothing, names them: each of its owners but those that it named as `before`
+    /// has it, who heard of it then.
+    fn newly_named(&self, task: &Task, row: &Row, before: Option<&Mark>) -> Vec<Tell> {
+        let text = format!(
+            "{} row `{}` names you and waits for nothing: it is yours to begin.\n{}",
+            task.id,
+            row.id(),
+            Row::cut(&row.label)
+        );
+        let mut owners = self.to_owners(task, row, &text);
+        let Some(Mark::Ready(cell)) = before else {
+            return owners;
+        };
+        owners.retain(|tell| {
+            let owner = self.roster.by_session(&tell.address);
+            !owner.is_some_and(|one| holds_name(cell, &one.name))
+        });
+        owners
     }
 
     /// Whether `row` can be taken by a role and could not be as `before` has it.
@@ -724,7 +753,7 @@ impl Look {
                             Row::cut(&row.label)
                         );
                         // Each member of the task hears that it goes on from the owner's word itself.
-                        let mut owners = self.to_owners(row, &text);
+                        let mut owners = self.to_owners(task, row, &text);
                         owners.retain(|tell| !task.members.contains_key(&tell.address));
                         tells.extend(owners);
                     }
@@ -736,7 +765,20 @@ impl Look {
                             task.id,
                             Row::cut(&row.label)
                         );
-                        tells.extend(self.to_owners(row, &text));
+                        tells.extend(self.to_owners(task, row, &text));
+                    }
+                    (
+                        None
+                        | Some(
+                            Mark::Held
+                            | Mark::Ready(_)
+                            | Mark::Unpointed
+                            | Mark::Stepless
+                            | Mark::Featureless,
+                        ),
+                        Mark::Ready(_),
+                    ) if row.free_for().is_none() => {
+                        tells.extend(self.newly_named(task, row, was));
                     }
                     _ => {}
                 }

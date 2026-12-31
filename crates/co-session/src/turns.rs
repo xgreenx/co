@@ -4,6 +4,7 @@ use std::{
     collections::HashSet,
     fs::File,
     io,
+    iter,
 };
 
 use co_core::IfThere as _;
@@ -14,7 +15,10 @@ use jiff::{
 
 use crate::{
     backwards::Backwards,
-    prompt::Line,
+    prompt::{
+        Begins,
+        Line,
+    },
     transcript::Transcript,
 };
 
@@ -47,6 +51,15 @@ pub struct Turn {
     pub text: String,
 }
 
+/// What a conversation began after a moment, each by when.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Begun {
+    /// The prompts, whoever sent them: a person, a member, `co` or the app, with a command's end.
+    pub prompts: Vec<Timestamp>,
+    /// The calls of tools.
+    pub calls: Vec<Timestamp>,
+}
+
 impl Transcript {
     /// The turns from `from` on and before `to`, in the transcript's order, read from its end. None of a transcript that
     /// is gone.
@@ -69,5 +82,32 @@ impl Transcript {
         }
         turns.reverse();
         Ok(turns)
+    }
+
+    /// What the main conversation began after `since`. Nothing of a transcript that is gone.
+    pub fn begun_after(&self, since: Timestamp) -> io::Result<Begun> {
+        let mut begun = Begun::default();
+        let Some(file) = File::open(self.path()).if_there()? else {
+            return Ok(begun);
+        };
+        let mut seen = HashSet::new();
+        for line in Backwards::<Line>::before(file, u64::MAX, KINDS)? {
+            let line = line?;
+            let Some((uuid, at, begins)) = line.begins() else {
+                continue;
+            };
+            if at.duration_until(since) > APART {
+                break;
+            }
+            if at <= since || !seen.insert(uuid.to_owned()) {
+                continue;
+            }
+            match begins {
+                Begins::Prompt => begun.prompts.push(at),
+                Begins::Calls(calls) => begun.calls.extend(iter::repeat_n(at, calls)),
+                Begins::Nothing => {}
+            }
+        }
+        Ok(begun)
     }
 }

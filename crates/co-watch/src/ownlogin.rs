@@ -90,6 +90,8 @@ pub struct OwnLoginTold(BTreeMap<String, At>);
 impl Duty for OwnLogin {
     const NAME: &'static str = "own-login";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = OwnLoginTold;
     type Error = Infallible;
 

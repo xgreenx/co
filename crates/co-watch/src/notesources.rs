@@ -146,6 +146,8 @@ impl<G: GitHub> NoteSources<G> {
 impl<G: GitHub + Send + Sync + 'static> Duty for NoteSources<G> {
     const NAME: &'static str = "note-sources";
     const EVERY: Duration = DAY;
+    /// It tells nobody.
+    const WAITS: bool = false;
 
     type Told = SourcesTold;
     type Error = PassError;

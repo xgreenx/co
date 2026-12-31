@@ -38,6 +38,8 @@ use co_review::{
     wanted::Wanted,
 };
 use co_store::{
+    Next,
+    Stood,
     Waits,
     raised::{
         Answer,
@@ -168,6 +170,24 @@ impl Case {
             .map(|wait| wait.to_string()))
     }
 
+    /// What the row `Oven`, which is in the chat of `dev-a`, waits for there while its request is a draft.
+    fn chat_waits(&self) -> Outcome<Option<String>> {
+        let row = format!("developer/work/{}/Oven", self.desk.id()).parse()?;
+        self.desk.co("dev-a").given_to("c-1", [row])?;
+        let stood = Stood {
+            next: Next::Finish,
+            merged: 0,
+            requests: 1,
+            moved: None,
+            waits: true,
+        };
+        self.desk.stand_so(&["Oven"], &stood)?;
+        let roster = self.desk.store().roster()?;
+        let mut chats = self.desk.co("manager").chats(&roster)?;
+        let chat = chats.remove("local_dev-a").ok_or("its chat")?;
+        Ok(chat.waits)
+    }
+
     /// Puts what `row` changes to the owner: what its taker reads.
     fn put(&self, row: &str) -> Outcome<String> {
         let mut co = self.desk.co("dev-a");
@@ -277,6 +297,7 @@ fn a_changed_point_is_put_to_the_owner_and_its_row_alone_rests_until_he_answers(
         held.starts_with("is held until the owner is asked about P-0001.1"),
         "{held}"
     );
+    assert_eq!(case.chat_waits()?, None, "its member asks him");
     let told = case.put("Oven")?;
     assert_eq!(
         told,

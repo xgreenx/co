@@ -250,6 +250,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
         row: "Menu".to_owned(),
         repos: Vec::new(),
         word: None,
+        leaves: None,
         said: TakeSaid::default(),
     };
     desk.write_as("developer", taken)?;

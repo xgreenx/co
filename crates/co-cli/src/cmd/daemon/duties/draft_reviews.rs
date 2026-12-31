@@ -21,7 +21,6 @@ impl Starting<'_> {
             staff: Arc::clone(staff),
             drafts: Arc::new(board.clone()),
             work: daemon.home.work(),
-            state: daemon.home.state_dir(&daemon.id),
         })
     }
 }

@@ -1,8 +1,12 @@
 //! A review that its reviewer began while the request was a draft: it lies in its form until the request is ready.
 
 use std::{
+    collections::BTreeSet,
     fs,
-    io,
+    io::{
+        self,
+        BufReader,
+    },
     path::{
         Path,
         PathBuf,
@@ -11,17 +15,17 @@ use std::{
 
 use co_core::{
     Decision,
+    Home,
     IfThere as _,
     PullRequestRef,
     Sha,
     TaskId,
 };
+use co_sys::PlainFile as _;
 use serde::Deserialize;
 
 use super::{
     Entries,
-    FOLDER,
-    Form as _,
     FormError,
     ReviewForm,
 };
@@ -74,23 +78,26 @@ impl DraftWords {
             checks: Vec::new(),
             critical: None,
             met: Vec::new(),
+            unread: BTreeSet::new(),
             review: review.map_err(FormError::Unwritten)?,
         })
     }
 }
 
 impl ReviewForm {
-    /// The forms of drafts in the work folder `folder` of a member, each with its file. What reads as no form of a review is
-    /// passed over: the form of a request lies there too.
+    /// The forms of drafts in the work folder `folder` of a member, each with its file. What is no regular file, as a pipe or a
+    /// link, or reads as no form of a review is passed over: the form of a request lies there too.
     pub fn of_drafts(folder: &Path) -> io::Result<Vec<(PathBuf, ReviewForm)>> {
-        let Some(files) = fs::read_dir(folder.join(FOLDER)).if_there()? else {
+        let Some(files) = fs::read_dir(folder.join(Home::FORMS)).if_there()? else {
             return Ok(Vec::new());
         };
         let mut forms = Vec::new();
         for file in files {
             let path = file?.path();
             if path.extension().is_some_and(|kind| kind == "json")
-                && let Ok(form) = ReviewForm::read(&path)
+                && let Ok(Some(file)) = path.open_plain()
+                && let Ok(form) =
+                    serde_json::from_reader::<_, ReviewForm>(BufReader::new(file))
                 && form.draft
             {
                 forms.push((path, form));

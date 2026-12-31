@@ -4,14 +4,24 @@ use std::{
     fmt,
     process::ExitCode,
     slice,
+    str::FromStr,
 };
 
-use clap::Args;
+use clap::{
+    ArgMatches,
+    Args,
+    FromArgMatches,
+    error::ErrorKind,
+};
 use co_core::{
     AnsweredPoint,
+    Beginning as _,
+    ChangeName,
     Left,
     MANAGER,
+    NamesChange as _,
     PointId,
+    PullRequestRef,
     PushRef,
     QuestionId,
     Refusal,
@@ -35,14 +45,28 @@ use co_messages::{
 };
 use co_review::{
     at_rest::MovesRoute,
-    company::Took,
-    decided::WholeTask,
+    company::{
+        self,
+        Took,
+    },
+    decided::Decided,
     design::Behind,
     free::FreeRoute,
+    state::{
+        OpenRequest,
+        OpenRequestsRoute,
+    },
+    summary::SummaryOf,
     wanted::Wanted,
 };
+use co_session::shown::ShownCall;
 use co_store::{
     Row,
+    action::{
+        Act,
+        Action,
+        NamedAction,
+    },
     called::{
         self,
         called,
@@ -54,9 +78,10 @@ use co_store::{
         TellsQuestions,
     },
     roster::Roster,
+    store::Store,
     task::{
-        Of,
         Task,
+        Tasks as _,
     },
 };
 use co_watch::alsochanged::{
@@ -68,9 +93,13 @@ use super::Post;
 use crate::{
     Checked,
     Command,
+    Company,
     Context,
+    Output,
     about::About,
     cmd::{
+        daemon::questions::TakeResearchRoute,
+        hook::longrun::KeepsChat,
         msg::{
             ANSWER,
             Print,
@@ -79,15 +108,108 @@ use crate::{
     },
 };
 
+/// What a take names first.
+#[derive(Clone, Debug)]
+enum Named {
+    /// The task whose rows follow.
+    Task(TaskId),
+    /// A research where a question waits.
+    Research(Action),
+}
+
+impl FromStr for Named {
+    type Err = <TaskId as FromStr>::Err;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text.parse::<Action>() {
+            Ok(action) if matches!(action.act, Act::Research(_)) => {
+                Ok(Named::Research(action))
+            }
+            _ => text.parse().map(Named::Task),
+        }
+    }
+}
+
+/// The words that say what is taken.
+#[derive(Debug, Args)]
+struct TakeWords {
+    /// The task; or a research, `developer/research/T-0001/Menu`, whose waiting questions you answer in this conversation. Your
+    /// chat goes there by itself once nothing runs in its background.
+    id: Option<Named>,
+    /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
+    row: Vec<String>,
+}
+
+/// What they name.
+#[derive(Debug)]
+enum What {
+    /// Nothing: the free rows are listed.
+    Free,
+    /// A row of a task, by one word of its name or more.
+    Row(TaskId, Vec<String>),
+    /// A research where a question waits.
+    Research(Action),
+}
+
+impl TryFrom<TakeWords> for What {
+    type Error = clap::Error;
+
+    fn try_from(words: TakeWords) -> Result<Self, clap::Error> {
+        let TakeWords { id, row } = words;
+        match id {
+            None => Ok(What::Free),
+            Some(Named::Task(id)) if row.is_empty() => Err(clap::Error::raw(
+                ErrorKind::MissingRequiredArgument,
+                format!("name the row of {id} too; `co take` alone lists the free ones"),
+            )),
+            Some(Named::Task(id)) => Ok(What::Row(id, row)),
+            Some(Named::Research(research)) if row.is_empty() => {
+                Ok(What::Research(research))
+            }
+            Some(Named::Research(research)) => Err(clap::Error::raw(
+                ErrorKind::UnknownArgument,
+                format!(
+                    "{research} is taken by itself: leave out `{}`",
+                    row.join(" ")
+                ),
+            )),
+        }
+    }
+}
+
+impl FromArgMatches for What {
+    fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+        TakeWords::from_arg_matches(matches)?.try_into()
+    }
+
+    fn update_from_arg_matches(
+        &mut self,
+        matches: &ArgMatches,
+    ) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
+impl Args for What {
+    fn augment_args(command: clap::Command) -> clap::Command {
+        TakeWords::augment_args(command)
+    }
+
+    fn augment_args_for_update(command: clap::Command) -> clap::Command {
+        TakeWords::augment_args_for_update(command)
+    }
+}
+
+/// How many characters of the plan's line of a row before it a take prints.
+const BEFORE: usize = 900;
+
 /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
 /// you can take now. With one that you have, print again what its take said.
 #[derive(Debug, Args)]
 pub struct TakeArgs {
-    /// The task.
-    #[arg(requires = "row")]
-    id: Option<TaskId>,
-    /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
-    row: Vec<String>,
+    #[command(flatten)]
+    what: What,
     /// Another row to take with it, once for each. One that is gone meanwhile is left out.
     #[arg(long, requires = "row")]
     with: Vec<String>,
@@ -103,8 +225,8 @@ pub struct TakeArgs {
     /// What of your own broke live: its mend goes before the piece you have in work.
     #[arg(long, value_name = "what", requires = "row")]
     mend: Option<String>,
-    /// The open row of yours whose request these go into. Without it they are your next piece of work, which begins in an
-    /// empty conversation where this one held another.
+    /// The open row of yours whose request these go into. Without it they are your next piece of work, which goes
+    /// on in its own conversation where the chat is exchanged and this one holds another.
     #[arg(long, value_name = "row", requires = "row")]
     joins: Option<String>,
     /// How you build a point of the owner that a row names, once for each: `P-0001.2=as asked`,
@@ -123,8 +245,10 @@ impl Command for TakeArgs {
 
     /// The rows it takes; the list of the free ones is about none.
     fn about(&self) -> Option<About> {
-        let id = self.id.as_ref().filter(|_| !self.row.is_empty())?;
-        let rows = self.row.first().into_iter().chain(&self.with);
+        let What::Row(id, row) = &self.what else {
+            return None;
+        };
+        let rows = row.first().into_iter().chain(&self.with);
         Some(About::default().rows(rows).within(id))
     }
 
@@ -134,8 +258,7 @@ impl Command for TakeArgs {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let TakeArgs {
-            id,
-            row,
+            what,
             with,
             alone,
             because,
@@ -147,10 +270,22 @@ impl Command for TakeArgs {
         } = self;
         let place = &ctx.company;
         let out = &mut *ctx.out;
-        let Some(id) = id else {
-            let free = ask::<FreeRoute>(place.daemon()?, &(), ANSWER)?;
-            out.print(format_args!("{free}\n"))?;
-            return Ok(ExitCode::SUCCESS);
+        let (id, row) = match what {
+            What::Row(id, row) => (id, row),
+            What::Free => {
+                let free = ask::<FreeRoute>(place.daemon()?, &(), ANSWER)?;
+                out.print(format_args!("{free}\n"))?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            What::Research(research) => {
+                ask::<TakeResearchRoute>(place.daemon()?, &research, ANSWER)?;
+                let owed = place.owed_at(&NamedAction::Key(research.clone()))?;
+                out.print(format_args!(
+                    "{research} is yours, in this conversation. What nobody read there comes to you with your next step: \
+                     answer each with `co msg send <who asks> --re <id>`.\n{owed}"
+                ))?;
+                return Ok(ExitCode::SUCCESS);
+            }
         };
         let store = place.store(&checked)?;
         let mut co = place.acting(store)?;
@@ -196,6 +331,17 @@ impl Command for TakeArgs {
             out.print(format_args!("Left out: {}\n", gone.reason()))?;
         }
         let Took { task, row, .. } = &took;
+        // Rows that go on in another conversation are taken again in it.
+        if !took.anew {
+            let rows = [row].into_iter().chain(&took.joined).map(Row::id);
+            // The conversation of a row that is taken again is that of all it was taken with.
+            let own = task.row_takes.get(row.id()).map(|take| &take.name);
+            let piece = task.piece_of(row.id()).into_iter().filter(|one| {
+                again && task.row_takes.get(*one).map(|take| &take.name) == own
+            });
+            let member = roster.by_session(&co.session.id);
+            place.given_rows(store, member, &id, rows.chain(piece));
+        }
         for row in [row].into_iter().chain(&took.joined) {
             let mut post = Post {
                 place,
@@ -210,29 +356,183 @@ impl Command for TakeArgs {
                 [row].into_iter().chain(&took.joined).map(Row::id).collect();
             out.print(format_args!("{id}: {} is yours.\n", rows.join(", ")))?;
             let session = &co.session.id;
-            if let Some(due) = co.due_fresh(&roster, Some(session))?.remove(session) {
-                out.print(format_args!("{}\n", due.asks_summary()))?;
+            if let Some(ahead) = co.next_row(&roster, session)? {
+                out.print(format_args!("{}\n", ahead.ends_turn()))?;
             }
-            Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+            let keeps = KeepsChat::told_by(place.daemon()?, ANSWER);
+            if let Some(keeps) = &keeps {
+                out.print(format_args!("{keeps}\n"))?;
+            }
+            if !again {
+                Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+            }
+            if keeps.is_none() {
+                place.note_last_act();
+            }
             return Ok(ExitCode::SUCCESS);
         }
+        let told = Told {
+            place,
+            store,
+            id: &id,
+            roster: &roster,
+            took: &took,
+            now: &now,
+        };
+        told.prints(&co, out)?;
+        // They come as a message.
+        if let Err(why) =
+            ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER)
+        {
+            out.print(format_args!(
+                "{OWNER}'s decisions were not read ({why}): `co decision list {} --row {}`\n",
+                task.id,
+                row.id()
+            ))?;
+        }
+        if !again {
+            Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl TakeArgs {
+    /// `co take` of the row `of`, which the member of `place` has already, with what it prints of all the rows of its piece, for a
+    /// chat that it is laid into, and the open requests of these. It only reads. None where the member has it no more, or where
+    /// it goes on in another conversation.
+    pub(crate) fn opened(
+        (place, store): (&Company<'_>, &Store),
+        of: &Subtask,
+    ) -> Result<Option<(ShownCall, Vec<PullRequestRef>)>, Refusal> {
+        let co = place.acting(store)?;
+        let Some(took) = co.at_home(&of.task, &of.row)? else {
+            return Ok(None);
+        };
+        let roster = Roster::of(&**store)?;
+        let mut out = Vec::new();
+        let told = Told {
+            place,
+            store,
+            id: &of.task,
+            roster: &roster,
+            took: &took,
+            now: &[],
+        };
+        told.prints(&co, &mut out)?;
+        let call = ShownCall {
+            command: format!("co take {} {}", of.task, of.row),
+            printed: String::from_utf8(out).map_err(Refusal::of)?,
+        };
+        let requests = took.requests().into_iter();
+        let requests = requests.filter_map(|change| change.pull_request().cloned());
+        Ok(Some((call, requests.collect())))
+    }
+
+    /// Writes down that the conversation of `place` was given the piece of the row `of`, once it holds what opens that.
+    pub(crate) fn landed(
+        (place, store): (&Company<'_>, &Store),
+        of: &Subtask,
+    ) -> Result<(), Refusal> {
+        let co = place.acting(store)?;
+        if let Some(took) = co.at_home(&of.task, &of.row)? {
+            let roster = Roster::of(&**store)?;
+            let rows = [&took.row].into_iter().chain(&took.joined).map(Row::id);
+            let member = roster.by_session(&co.session.id);
+            place.given_rows(store, member, &of.task, rows);
+        }
+        Ok(())
+    }
+}
+
+/// What a member reads of the rows that it took.
+struct Told<'t> {
+    place: &'t Company<'t>,
+    store: &'t Store,
+    /// Their task.
+    id: &'t TaskId,
+    roster: &'t Roster,
+    took: &'t Took,
+    /// The points that this take itself answered.
+    now: &'t [PointId],
+}
+
+impl Told<'_> {
+    /// Prints it, and writes nothing down.
+    fn prints(
+        &self,
+        co: &company::Company<'_>,
+        out: &mut dyn Output,
+    ) -> Result<(), Refusal> {
+        let Told {
+            place,
+            store,
+            id,
+            roster,
+            took,
+            now,
+        } = *self;
+        let Took { task, row, .. } = took;
+        let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
         let questions = Question::open(store, &[task])?;
-        let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
+        let asked = TellsQuestions::of(place, slice::from_ref(id)).ok();
+        let changes = took.requests();
+        let requests: Vec<PullRequestRef> = changes
+            .iter()
+            .filter_map(|change| change.pull_request().cloned())
+            .collect();
+        let mut open = Vec::new();
+        if !requests.is_empty() {
+            match ask::<OpenRequestsRoute>(place.daemon()?, &requests, ANSWER) {
+                Ok(known) => open = known,
+                // The row is taken, and the links of its requests stand below.
+                Err(why) => out.print(format_args!(
+                    "How far its open requests are is not known: {why}\n"
+                ))?,
+            }
+        }
+        let decided = co.decided_for_task(task);
         out.print(BeforeCode {
             taker,
             task,
             row,
-            roster: &roster,
+            roster,
             routing: &co.config.routing,
             questions: &questions,
             asked: asked.as_ref(),
-            decided: &co.decided_for_all(task),
+            changes: &changes,
+            open: &open,
+            decided: decided.whole(),
         })?;
         for row in [row].into_iter().chain(&took.joined) {
+            for before in row.rows_before(id) {
+                // The row is taken, whatever the plan of the one before is.
+                let line = match store.plan(before.task.as_str()) {
+                    Ok(plan) => plan
+                        .every()
+                        .iter()
+                        .find(|row| row.id() == before.row)
+                        .map_or_else(
+                            || "its plan has no such row".to_owned(),
+                            |before| called::row(&before.line).beginning(BEFORE),
+                        ),
+                    Err(why) => format!("its plan was not read: {why}"),
+                };
+                out.print(format_args!(
+                    "{id}/{} was to wait for {before}: {line}\n",
+                    row.id()
+                ))?;
+            }
+            let for_row = decided.for_row(row);
             let row = Subtask {
                 task: id.clone(),
                 row: row.id().to_owned(),
             };
+            if let Some(summary) = SummaryOf::of(task, &row) {
+                out.print(format_args!("Its summary, {summary}\n"))?;
+            }
+            // Those that nobody read come with the next hook.
+            out.print(place.owed_at(&NamedAction::Row(row.clone()))?)?;
             for agreed in co.agreed(task, &row.row)? {
                 if !now.contains(&agreed.said.answered.point) {
                     out.print(format_args!("- {agreed}\n"))?;
@@ -259,6 +559,7 @@ impl Command for TakeArgs {
                 // The row is taken, whatever its steps are.
                 Err(why) => out.print(format_args!("{row}: its steps are not known: {why}\n"))?,
             }
+            out.print(for_row)?;
         }
         match Times::of(co.build) {
             Ok(times) => {
@@ -292,20 +593,50 @@ impl Command for TakeArgs {
                 ))?,
             }
         }
-        // They come as a message.
-        if let Err(why) =
-            ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER)
-        {
-            out.print(format_args!(
-                "{OWNER}'s decisions were not read ({why}): `co decision list {} --row {}`\n",
-                task.id,
-                row.id()
-            ))?;
+        Ok(())
+    }
+}
+
+/// What the reviews of a row's open request still ask of whoever goes on with it, of whatever round; nothing for a request
+/// that nobody but its author reviewed.
+struct StillAsked<'a> {
+    task: &'a Task,
+    change: &'a ChangeName,
+}
+
+impl fmt::Display for StillAsked<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let StillAsked { task, change } = self;
+        let open = task.kept_findings(*change);
+        let in_words = task.asking_in_words(*change);
+        for one in &open {
+            let by = task.reviewer(&one.raised.by, one.verdict);
+            writeln!(f, "Open finding of {by}, given {}:", one.raised.at)?;
+            writeln!(f, "{}", one.tags.listed(one.raised.finding))?;
+            if let Some(answer) = task.answer_to(*change, one) {
+                writeln!(f, "   its author says: {answer}")?;
+            }
         }
-        if !again {
-            Post::landed(Post { place, out }.taken(&co, &took, taker), what);
+        for one in &in_words {
+            let by = task.reviewer(one.member, one.verdict);
+            writeln!(
+                f,
+                "{by} asks for changes in words, given {}: they stand in the request's thread.",
+                one.at
+            )?;
         }
-        Ok(ExitCode::SUCCESS)
+        let is_reviewed = || {
+            let author = task.self_reviewer(*change);
+            let thread = task.thread(&change.subject());
+            thread.iter().any(|entry| {
+                let by = task.member_id(&entry.event.session);
+                entry.verdict().is_some() && author != Some(by)
+            })
+        };
+        if open.is_empty() && in_words.is_empty() && is_reviewed() {
+            writeln!(f, "Its reviews leave no finding open.")?;
+        }
+        Ok(())
     }
 }
 
@@ -323,8 +654,12 @@ struct BeforeCode<'a> {
     questions: &'a [Question],
     /// The task's questions as the mailroom tells them, with their answers; none where it did not answer.
     asked: Option<&'a TaskQuestions>,
+    /// The open requests of all rows that were taken together.
+    changes: &'a [&'a ChangeName],
+    /// How far these are, as far as the daemon knows them.
+    open: &'a [OpenRequest],
     /// What the owner decided for the whole task.
-    decided: &'a WholeTask,
+    decided: Decided<'a>,
 }
 
 impl BeforeCode<'_> {
@@ -336,17 +671,26 @@ impl BeforeCode<'_> {
             handed_on,
             ..
         } = left;
+        let sums_left = self.task.sums_left(self.row.id());
+        let name = &left.name;
         match (because, back) {
-            (Some(why), _) => writeln!(
-                f,
-                "{} had it and {why}. What `co` knows of the work:",
-                left.name
-            )?,
-            (None, Some(back)) => writeln!(f, "{} gave it back: {back}", left.name)?,
-            (None, None) => writeln!(f, "{} let it go:", left.name)?,
+            (Some(why), _) if sums_left => {
+                writeln!(f, "{name} had it and {why}; its summary stands below.")?
+            }
+            (Some(why), _) => {
+                writeln!(f, "{name} had it and {why}. What `co` knows of the work:")?
+            }
+            (None, Some(back)) => writeln!(f, "{name} gave it back: {back}")?,
+            (None, None) if sums_left => {
+                writeln!(f, "{name} let it go; its summary stands below.")?
+            }
+            (None, None) => writeln!(f, "{name} let it go:")?,
         }
-        for (what, said) in left.parts() {
-            writeln!(f, "  {what}: {said}")?;
+        // The summary is its member's; what `co` found of the work stands beside it.
+        if !sums_left || because.is_some() {
+            for (what, said) in left.parts() {
+                writeln!(f, "  {what}: {said}")?;
+            }
         }
         if let Some(PushRef { repo, branch }) = &left.branch {
             writeln!(f, "  Branch: {branch} of {repo}")?;
@@ -444,8 +788,20 @@ impl fmt::Display for BeforeCode<'_> {
         if let Some(left) = task.row_lefts.get(self.row.id()) {
             self.left(f, left)?;
         }
-        for request in task.open_requests_of(self.row.id(), Of::Work) {
-            writeln!(f, "Open request: {request}")?;
+        for request in self.changes.iter().copied() {
+            let known = self
+                .open
+                .iter()
+                .find(|one| request.pull_request() == Some(&one.request));
+            match known {
+                Some(open) => writeln!(f, "Open request: {open}")?,
+                None => writeln!(f, "Open request: {request}")?,
+            }
+            let asked = StillAsked {
+                task,
+                change: request,
+            };
+            write!(f, "{asked}")?;
         }
         for question in self.questions {
             writeln!(f, "Open question: {}", question.what)?;

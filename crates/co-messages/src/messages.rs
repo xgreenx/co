@@ -43,6 +43,7 @@ use co_store::{
     Need,
     Needed,
     Stands,
+    action::Action,
     roster::{
         Directory,
         Except,
@@ -53,6 +54,8 @@ use serde::Serialize;
 use record::{
     Awaited,
     AwaitedLater,
+    CALLS,
+    EXCHANGE,
     Ending,
     Merge,
     MergeLine,
@@ -139,6 +142,7 @@ pub fn tells_hold(text: &str) -> bool {
 pub const RESENT: Duration = Duration::from_secs(120);
 
 /// A notice of the watcher's before the mailroom numbers it.
+#[derive(Clone, Debug)]
 pub struct WatcherNotice {
     /// The address it was sent to, as the log keeps it: a member's session, or a role such as `manager`.
     pub address: String,
@@ -167,6 +171,15 @@ impl WatcherNotice {
             text,
             at,
             wake,
+        }
+    }
+
+    /// This one, lying at `action` for whoever works on that.
+    pub(crate) fn at_piece(self, action: &Action) -> WatcherNotice {
+        WatcherNotice {
+            address: action.to_string(),
+            to: vec![action.to_string()],
+            ..self
         }
     }
 
@@ -227,6 +240,7 @@ impl WatcherNotice {
             offer: false,
             wake: Some(self.wake),
             about: None,
+            from: None,
             teller: None,
             acts: Vec::new(),
         }
@@ -246,8 +260,8 @@ impl MergeLine {
         } else {
             (
                 format!(
-                    "{} merged at {} from head {}, not {} as your merge line named: check what merged.",
-                    self.pr, merge.commit, merge.head, self.sha
+                    "{} merged at {} from head {}, not {} as the merge line {} named: check what merged.",
+                    self.pr, merge.commit, merge.head, self.sha, self.id
                 ),
                 Wake::Now,
             )
@@ -259,8 +273,8 @@ impl MergeLine {
     /// merges it any more.
     pub(crate) fn closed(&self, at: At) -> WatcherNotice {
         let text = format!(
-            "{} was closed unmerged, which ends your merge line.",
-            self.pr
+            "{} was closed unmerged, which ends the merge line {}.",
+            self.pr, self.id
         );
         WatcherNotice::to_member(&self.by, text, at, Wake::Now)
     }
@@ -387,6 +401,26 @@ impl Awaited {
 }
 
 impl Sent {
+    /// Whether the watcher's `duty` told it at `since` or later.
+    pub fn is_told(&self, duty: &str, since: At) -> bool {
+        let told = self.teller.as_ref().map(|teller| &*teller.duty);
+        self.at >= since && told == Some(duty)
+    }
+
+    /// Whether it calls its reader to a seat of a change: the ask of the duty that does so, or of the take of the seat, which no
+    /// duty tells.
+    pub(crate) fn is_call(&self) -> bool {
+        let told = self.teller.as_ref().map(|teller| &*teller.duty);
+        self.sender == WATCHER && !self.notice && told.is_none_or(|duty| duty == CALLS)
+    }
+
+    /// Whether a chat hears it that holds a conversation lent at `since`: what that is asked, the owner's word and the
+    /// watcher's of a hold. All else is its member's own and waits.
+    pub fn reaches_lent(&self, since: At) -> bool {
+        let is_hold = self.sender == WATCHER && tells_hold(&self.text);
+        self.is_told(EXCHANGE, since) || self.word().is_some() || is_hold
+    }
+
     /// When it reaches its recipient: as logged, or for an older line as it did then, at once for a
     /// message, an answer and any notice of the watcher's.
     pub fn wakes(&self) -> Wake {
@@ -421,6 +455,26 @@ impl Sent {
             true => PullRequestRef::sole_link(&self.text),
             false => AskedAct::sole_verdict(&self.acts).cloned(),
         }
+    }
+
+    /// The action it went to; none for one to members.
+    pub fn action(&self) -> Option<Action> {
+        let address = self.to.first().filter(|to| Action::is_named(to))?;
+        address.parse().ok()
+    }
+
+    /// The draft, lying at `action` for whoever works on that.
+    pub fn at_piece(self, action: &Action) -> Sent {
+        Sent {
+            to: vec![action.to_string()],
+            address: action.to_string(),
+            ..self
+        }
+    }
+
+    /// Whether `to` is an action, which its recipients are then.
+    pub(crate) fn waits_at(to: &[String]) -> bool {
+        to.iter().any(|to| Action::is_named(to))
     }
 
     /// Whether `member` may open it: its sender, or a member it went to.
@@ -516,11 +570,11 @@ impl Sent {
     }
 
     /// The message of `logged`, in the order logged, that this draft repeats: its sender's latest one to the same
-    /// address within [`RESENT`] before it, with the same text, flags and row, that none of its recipients has written to
-    /// the sender since.
+    /// address within [`RESENT`] before it, with the same text, flags and row, that nobody answered and none of its
+    /// recipients has written to the sender since.
     pub fn repeats<'a>(&self, logged: &'a [Sent]) -> Option<&'a Sent> {
         let since = self.at - RESENT;
-        let mut answering = HashSet::new();
+        let (mut answering, mut answered) = (HashSet::new(), HashSet::new());
         for m in logged.iter().rev().take_while(|m| m.at >= since) {
             // A meeting's messages are addressed to the meeting, which no `send` addresses.
             if m.sender == self.sender && m.address == self.address {
@@ -534,12 +588,14 @@ impl Sent {
                     && (m.reply, m.follows) == (self.reply, self.follows)
                     && m.about == self.about
                     && m.acts == self.acts;
-                return (same && m.to.iter().all(|to| !answering.contains(to.as_str())))
-                    .then_some(m);
+                let open = !answered.contains(&m.id)
+                    && m.to.iter().all(|to| !answering.contains(to.as_str()));
+                return (same && open).then_some(m);
             }
             if m.reaches(&self.sender) {
                 answering.insert(m.sender.as_str());
             }
+            answered.extend(m.reply.filter(|_| m.answer).into_iter().chain(m.follows));
         }
         None
     }
@@ -559,6 +615,12 @@ pub struct Prompt {
     /// What the session is prompted with once its conversation is cleared; none where it goes on in the one it has.
     pub clear: Option<String>,
 }
+
+/// What stands between the number of a prompt's messages and their names.
+const NAMES: &str = " company messages for you: ";
+/// What stands behind their names.
+const BESIDE: &str =
+    ". Their text is beside this prompt, or comes with your next tool call.";
 
 /// The prompt as the mod reads it, its fields in the order the mod was written for.
 #[derive(Serialize)]
@@ -580,12 +642,26 @@ impl Prompt {
         Self {
             ids: envelopes().map(|envelope| envelope.id).collect(),
             wait: Duration::ZERO,
-            reminder: format!(
-                "{} company messages for you: {}. Their text is beside this prompt, or comes with your next tool call.",
-                named.len(),
-                named.join(", ")
-            ),
+            reminder: format!("{}{NAMES}{}{BESIDE}", named.len(), named.join(", ")),
             clear: None,
+        }
+    }
+
+    /// The messages that `prompt` names, where it is one that [`Prompt::naming`] made; none for any other.
+    pub fn named_in(prompt: &str) -> Vec<MessageId> {
+        let named = prompt.split_once(NAMES).and_then(|(count, rest)| {
+            Some((count.parse::<usize>().ok()?, rest.strip_suffix(BESIDE)?))
+        });
+        let Some((count, named)) = named else {
+            return Vec::new();
+        };
+        let ids: Vec<MessageId> = named
+            .split(", ")
+            .filter_map(|one| one.split_once(" from ")?.0.parse().ok())
+            .collect();
+        match ids.len() == count {
+            true => ids,
+            false => Vec::new(),
         }
     }
 
@@ -622,4 +698,7 @@ impl Prompt {
 pub trait Ring {
     /// Rings `session`; whether the session took the ring.
     fn ring(&self, session: &CompanySession) -> bool;
+
+    /// Has the chat `by` pass a ring on to `chat`, whose process ended; whether `by` took it.
+    fn pass(&self, by: &CompanySession, chat: &CompanySession) -> bool;
 }

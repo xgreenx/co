@@ -133,6 +133,8 @@ impl Lack {
 impl Duty for Leadless {
     const NAME: &'static str = "leadless";
     const EVERY: Duration = IDLE;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = LeadlessTold;
     type Error = PassError;
 

@@ -147,7 +147,7 @@ fn one_member_hears_of_a_piece_at_a_time_until_the_routing_table_says_how_many()
 /// Break: take a missing line for every member, read `all` as the name of one, or a role as nobody.
 #[test]
 fn a_rule_for_members_is_on_for_nobody_until_the_routing_table_says_for_whom() {
-    for key in ["next_piece", "fresh_start"] {
+    for key in ["next_piece", "news"] {
         let company = Rewritten::new();
         let serves = |name: &str, role: &str| {
             let routing = Config::load(&company.build())
@@ -155,7 +155,7 @@ fn a_rule_for_members_is_on_for_nobody_until_the_routing_table_says_for_whom() {
                 .routing;
             let rule = match key {
                 "next_piece" => routing.next_piece,
-                _ => routing.fresh_start,
+                _ => routing.news,
             };
             rule.serves(name, role)
         };
@@ -1276,6 +1276,18 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
     }
 }
 
+/// Breaks: take any path rule for one that gives the importance asked for, or a rule of another repository.
+#[test]
+fn a_file_has_the_importances_that_the_path_rules_give_it() {
+    let routing = config().routing;
+    let gives = |repo: &str, file: &str, importance: &str| {
+        routing.gives(repo, file, &[importance.to_owned()])
+    };
+    assert!(gives("Acme/App", "src/keys/seed.rs", "gate"));
+    assert!(!gives("acme/app", "src/keys/seed.rs", "design"));
+    assert!(!gives("acme/site", "src/keys/seed.rs", "gate"));
+}
+
 /// Break: pass over the path rules in `Config::check`, or name one importance for each of its rules.
 #[test]
 fn a_path_rule_names_an_importance_there_is() {
@@ -1474,6 +1486,7 @@ fn a_file_that_guards_something_leaves_out_no_key_but_a_switch_at_its_top() {
         "lanes.toml",
         "limits.toml",
         "page.toml",
+        "sizes.toml",
         "slack.toml",
         "wake.toml",
         "web.toml",

@@ -20,6 +20,10 @@ use co_store::{
         TaskQuestions,
         TellsQuestions,
     },
+    roster::{
+        Roster,
+        TellsConversation,
+    },
 };
 
 use crate::at_rest::EachMoves;
@@ -60,7 +64,7 @@ pub trait TellsMoves {
     fn moves(&self) -> EachMoves;
 }
 
-/// The holds, the lints, the questions, the stages and the moves of a company that judges no merge and closes no task: it tells none, so nothing
+/// The holds, the lints, the questions, the stages, the moves and the conversation of a company that judges no merge and closes no task: it tells none, so nothing
 /// merges through it and each task stays open.
 #[derive(Clone, Copy, Debug)]
 pub struct Untold;
@@ -96,6 +100,12 @@ impl TellsQuestions for Untold {
 
 impl TellsStages for Untold {
     fn stages(&self) -> Option<Stages> {
+        None
+    }
+}
+
+impl TellsConversation for Untold {
+    fn conversation(&self, _: &Roster) -> Option<String> {
         None
     }
 }

@@ -2,8 +2,15 @@
 
 use std::fmt;
 
-use crate::task::Turn;
+use crate::{
+    order::Subtask,
+    task::{
+        TellsTurns,
+        Turn,
+    },
+};
 use co_core::{
+    At,
     Group,
     PullRequestRef,
 };
@@ -87,6 +94,17 @@ pub struct Lack {
     pub fault: String,
     /// Whether a merge by hand waits for it that neither the owner's list nor an offer to the managers tells of.
     pub unoffered: bool,
+    /// Whether it is an approve: of the groups that `mover` names, or of any reviewer where that names none.
+    pub approve: bool,
+}
+
+/// A request that holds rows of other members beside its author's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joint {
+    /// The author's own row in it.
+    pub own: Subtask,
+    /// Whether nothing of those others keeps its author from handing it in: each said how to see their row live.
+    pub filled: bool,
 }
 
 /// Whose move a request was found to wait for last.
@@ -118,6 +136,32 @@ pub trait Movers: Send + Sync {
         let last = self.mover(pr).filter(|last| !last.old)?;
         Some(last.mover)
     }
+
+    /// Whose move `pr`, an open request, waits for at `now`: as it was judged, else as `turn`, its thread, tells; none
+    /// where the thread tells that every review is in, and nothing more is known.
+    fn of(&self, pr: &PullRequestRef, turn: &Turn, now: At) -> Option<Mover> {
+        self.current(pr).or_else(|| turn.mover(now))
+    }
+}
+
+/// Judges no request: its thread alone tells whose move it is.
+pub struct Unjudged;
+
+impl Movers for Unjudged {
+    fn mover(&self, _: &PullRequestRef) -> Option<LastMover> {
+        None
+    }
+}
+
+/// What tells whose move the open requests wait for.
+#[derive(Clone, Copy)]
+pub struct Judged<'j> {
+    /// How each was judged.
+    pub movers: &'j dyn Movers,
+    /// Which verdicts of earlier commits count in its thread, and which reviews it needs.
+    pub carried: &'j dyn TellsTurns,
+    /// The time.
+    pub now: At,
 }
 
 impl fmt::Display for Does {
@@ -155,6 +199,19 @@ impl Mover {
     pub fn first(all: impl IntoIterator<Item = Mover>) -> Mover {
         let first = all.into_iter().min_by_key(Mover::rank);
         first.unwrap_or(Mover::Nobody(Comes::Merge))
+    }
+
+    /// What a request waits for by `mover`; its merge, where nothing more is known than that every review is in.
+    pub fn told(mover: Option<&Mover>) -> String {
+        mover.map_or_else(
+            || "its merge, as every review is in".to_owned(),
+            Mover::step,
+        )
+    }
+
+    /// Whether a review is to be given: a reviewer's, or the team lead's, who decides a round.
+    pub fn reviews(&self) -> bool {
+        matches!(self, Mover::Reviewers(_) | Mover::Lead)
     }
 
     /// Whose move it is and what they do, in words.

@@ -70,7 +70,8 @@ fn a_row_that_another_one_built_ends_by_a_command_and_who_it_was_for_hears() {
     let door = format!("{}/Door", desk.task());
     let said = built(&[&door]).expect("the end of the row");
     assert!(said.contains("row Door is done"), "{said}");
-    assert!(said.contains("dev-9"), "{said}");
+    let untold = format!("dev-9 was not told that {door} is over");
+    assert!(said.contains(&untold), "{said}");
     let plan = desk.plan();
     assert!(
         plan.contains("| Door | only dev-9 | Menu | done |"),

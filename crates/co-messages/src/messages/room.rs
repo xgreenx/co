@@ -40,12 +40,19 @@ use co_store::{
         TaskQuestions,
         TellsQuestions,
     },
+    roster::Directory,
+};
+
+use crate::{
+    envelope::Received,
+    msg::decisions::LogEnd,
 };
 
 use super::{
     mailroom::{
         Mailroom,
         MailroomError,
+        Runners,
         Tail,
     },
     record::{
@@ -174,7 +181,7 @@ impl Moves {
 
 impl TellsQuestions for Room {
     fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
-        Ok(self.read(|mailroom| mailroom.questions().of(tasks)))
+        Ok(self.read(|mailroom| mailroom.told_of(tasks)))
     }
 }
 
@@ -218,6 +225,26 @@ impl Room {
         }
         self.opened.notify_all();
         drop(looking);
+    }
+
+    /// Whether `member` may open `sent`: its sender, whom it reached, and of an answer who asked, wherever it lies.
+    pub(crate) fn opens(&self, member: &str, sent: &Sent) -> Result<bool, Refusal> {
+        let reached = |mailroom: &Mailroom| mailroom.reached(member, sent.id);
+        if sent.opens_to(member) || self.read(reached) {
+            return Ok(true);
+        }
+        let asked = sent.reply.filter(|_| sent.answer);
+        let asked = asked.map(|id| self.message(id)).transpose()?.flatten();
+        Ok(asked.is_some_and(|asked| asked.sender == member))
+    }
+
+    /// Takes which member's chat runs each action from now on. Where mail changed hands with it, every waiter looks again.
+    /// `staff` is how far the staff log was read for it; none while the seats of the reviews are not known yet.
+    pub fn run(&self, runners: Runners, staff: Option<LogEnd>) {
+        let moved = self.lock().run(runners, staff);
+        if moved {
+            self.changed.notify_all();
+        }
     }
 
     /// Counts a member's normal turn end, and wakes every waiter to look again.
@@ -291,6 +318,40 @@ impl Room {
     /// `look` reads memory alone: no file, subprocess or network, and no formatting of the reply.
     pub fn read<T>(&self, look: impl FnOnce(&Mailroom) -> T) -> T {
         look(&self.lock())
+    }
+
+    /// The messages that `member` read at `at` or later, of the last ones it read, but for those that the watcher's `duty` sent
+    /// since then.
+    pub fn read_beside(
+        &self,
+        duty: &str,
+        member: &str,
+        at: At,
+    ) -> Result<Vec<MessageId>, Refusal> {
+        let mut beside = Vec::new();
+        for id in self.read(|mailroom| mailroom.inbox(member).read_since(at)) {
+            let sent = self.message(id)?;
+            let is_of_duty = sent.is_some_and(|sent| sent.is_told(duty, at));
+            if !is_of_duty {
+                beside.push(id);
+            }
+        }
+        Ok(beside)
+    }
+
+    /// The messages `ids` as a session receives them, by the names of `directory`; without those that the log does not hold.
+    pub fn received(
+        &self,
+        ids: &[MessageId],
+        directory: &Directory,
+    ) -> Result<Vec<Received>, Refusal> {
+        let mut received = Vec::new();
+        for id in ids {
+            if let Some(sent) = self.message(*id)? {
+                received.push(Received::of(&sent, directory).map_err(Refusal::of)?);
+            }
+        }
+        Ok(received)
     }
 
     /// The message `id`, read from the log; none where it holds none.

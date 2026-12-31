@@ -34,6 +34,8 @@ use co_core::{
     Decision,
     MergesWithoutOwner,
     Message,
+    PointAnswered,
+    PrRow,
     PrSettled,
     PrState,
     PullRequestRef,
@@ -81,6 +83,7 @@ use co_fixtures::{
         commit_id,
         pull,
         session,
+        takes,
         verdict_of,
     },
 };
@@ -146,7 +149,9 @@ use co_messages::{
     },
 };
 use co_store::{
+    action::Action,
     log::LogRow as _,
+    order::Subtask,
     raised::TaskQuestions,
     roster::{
         Change,
@@ -198,6 +203,7 @@ use co_watch::{
         NextRoute,
         Nexts,
         Reads,
+        Resting,
         RowTaken,
         Unbuilt,
         Unconfirmed,
@@ -205,6 +211,7 @@ use co_watch::{
         Unknown,
         Unread,
         Unsaid,
+        WaitingQuestions,
     },
     openchanges::ReviewName,
     prs::Hears,
@@ -228,7 +235,10 @@ use jiff::{
 };
 use tempfile::TempDir;
 
-use crate::moves::room;
+use crate::{
+    letgo::LetGo,
+    moves::room,
+};
 
 /// The head a merge of main made on top of [`HEAD`].
 const MERGED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -284,6 +294,21 @@ impl Desk {
             .expect("a write");
     }
 
+    /// The staff log knows the developer by name.
+    fn hires_the_developer(&self) {
+        let hired = Change::Hired {
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            session: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            role: "developer".to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let store = self.folder.store();
+        store
+            .write(|write| write.add_rows(slice::from_ref(&hired), "staff"))
+            .expect("the staff log");
+    }
+
     /// The developer's self-review at `sha`, requiring the auditor and the team lead.
     fn self_review(&self, sha: &str) {
         let own = Verdict {
@@ -332,7 +357,7 @@ impl Desk {
     ) -> Told {
         let outside = Outside {
             store: self.folder.store(),
-            merge: &self.config.approvals.merge,
+            config: &self.config,
             github,
             files: &KeptFiles::default(),
             checks: &|prs| github.checks(prs),
@@ -351,7 +376,7 @@ impl Desk {
             store: self.folder.store(),
             staff: None,
             limits: &self.limits,
-            told,
+            told: told.map(|told| told.by(&self.config)),
             movers: None,
             conflicts: self.conflicts.as_ref(),
             holds: &|_| self.holds.clone(),
@@ -659,6 +684,12 @@ fn every() -> Next {
             taken("M-0010", "dev-4"),
             taken("M-0011", "dev-9"),
         ],
+        own: vec!["T-0001/Menu".parse().expect("a row")],
+        resting: vec![Resting {
+            row: "T-0001/Roof".parse().expect("a row"),
+            wait: "is held until you ask".to_owned(),
+        }],
+        unanswered: vec![RESEARCH.parse().expect("a research")],
         rows: vec![
             row_taken("T-0001/Talk", "dev-9"),
             row_taken("T-0001/Files", "dev-4"),
@@ -715,6 +746,9 @@ fn the_report_prints_a_line_each() {
          move: T-0001: answer the question; other\n\
          ask: M-0001 from dev-4, unanswered\n\
          ask: M-0002 from dev-4, unanswered\n\
+         yours: T-0001/Menu: `co take T-0001 Menu` goes on with it\n\
+         yours: T-0001/Roof is held until you ask\n\
+         a question waits: manager/research/T-0001/Menu: `co take manager/research/T-0001/Menu` takes it on\n\
          learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n\
          what to build: T-0071: P-0007: Pictures open in place: co decision work P-0007 --feature <none or names>, \
          or --features <file>\n\
@@ -786,6 +820,9 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         red: Vec::new(),
         unread: Vec::new(),
         taken: Vec::new(),
+        own: Vec::new(),
+        resting: Vec::new(),
+        unanswered: Vec::new(),
         rows: Vec::new(),
         behind: None,
         ..every()
@@ -819,8 +856,35 @@ fn an_author_owes_a_fix_after_changes() {
     desk.self_review(HEAD);
     desk.verdict("team-lead", Decision::Changes);
     desk.verdict("security-auditor", Decision::Approve);
-    assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
+    assert_eq!(
+        desk.moves("developer"),
+        [desk.on_pr("make the changes that are asked for")]
+    );
     assert_eq!(desk.moves("team-lead"), []);
+}
+
+/// Breaks: name a request to its author that went with its row to whoever is free, and two members mend it; or leave it out
+/// once its author took it again, and nobody does.
+#[test]
+fn an_author_owes_no_fix_of_a_request_that_was_handed_on() {
+    let desk = Desk::open();
+    let LetGo { taken, row, left } = LetGo::new();
+    desk.write("developer", taken.clone());
+    desk.write("developer", row);
+    desk.self_review(HEAD);
+    desk.verdict("team-lead", Decision::Changes);
+    desk.verdict("security-auditor", Decision::Approve);
+    assert_eq!(
+        desk.moves("developer"),
+        [desk.on_pr("make the changes that are asked for")]
+    );
+    desk.write("manager", left);
+    assert_eq!(desk.moves("developer"), []);
+    desk.write("developer", taken);
+    assert_eq!(
+        desk.moves("developer"),
+        [desk.on_pr("make the changes that are asked for")]
+    );
 }
 
 /// A branch that no request shows is named by its number: to who judges it, to its author after changes, and to the
@@ -864,7 +928,7 @@ fn a_change_without_a_request_waits_on_its_next_reader() {
     };
     judge("security-auditor", Decision::Approve);
     judge("team-lead", Decision::Changes);
-    assert_eq!(owes("developer"), ["its author"]);
+    assert_eq!(owes("developer"), ["make the changes that are asked for"]);
     judge("team-lead", Decision::Approve);
     assert_eq!(owes("team-lead"), ["your merge"]);
 }
@@ -956,6 +1020,87 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
     assert_eq!(other.unconfirmed, []);
 }
 
+/// Breaks: name a row that its member took to nobody, and it waits unseen once their chat goes on with another one; name it to
+/// another member, once a request is for it, or while it waits for another row or is held; or say that nothing waits.
+#[test]
+fn a_member_sees_the_rows_that_they_took_and_did_not_begin() {
+    let desk = Desk::open();
+    desk.hires_the_developer();
+    let owner = "dry-developer (took; was free (developer))";
+    let plan = format!(
+        "| row | owner | after | state |\n|---|---|---|---|\n| **Talk. one** | {owner} | | open |\n\
+         | **Files. two** | {owner} | | open |\n| **Roof. three** | {owner} | Files | open |\n\
+         | **Door. four** | {owner} | | held (until the wood is dry) |\n"
+    );
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)
+        .expect("the plan");
+    for row in ["Talk", "Files", "Roof", "Door"] {
+        desk.write("developer", takes(row));
+    }
+    let of = PrRow {
+        url: pull(URL).into(),
+        row: "Talk".to_owned(),
+        beside: Vec::new(),
+    };
+    desk.write("developer", of);
+    let next = |key: &str| desk.next(key, None, &mut NoCarry).expect("the moves");
+    let own = next("developer");
+    let line = format!(
+        "yours: {0}/Files: `co take {0} Files` goes on with it\n",
+        desk.task
+    );
+    assert!(own.to_string().contains(&line), "{own}");
+    assert!(!own.to_string().contains("nothing waits"), "{own}");
+    let files: Subtask = format!("{}/Files", desk.task).parse().expect("a row");
+    assert_eq!(own.own, [files]);
+    assert_eq!(next("team-lead").own, []);
+}
+
+/// Breaks: leave out a row that waits for its member's own question to the owner, also one with a request, or say that nothing
+/// waits; name it to another member; or name it so while it is held for something else too.
+#[test]
+fn a_member_sees_the_rows_whose_question_they_did_not_put() {
+    let desk = Desk::open();
+    desk.hires_the_developer();
+    let owner = "dry-developer (took; was free (developer))";
+    let plan = format!(
+        "| row | owner | after | state |\n|---|---|---|---|\n| **Files. one** | {owner} | | open |\n\
+         | **Door. two** | {owner} | | held (until the wood is dry) |\n"
+    );
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)
+        .expect("the plan");
+    for row in ["Files", "Door"] {
+        desk.write("developer", takes(row));
+        let said = PointAnswered {
+            row: row.to_owned(),
+            answered: "P-0001.1=changed: a count; why: a list is long"
+                .parse()
+                .expect("an answer"),
+            asked: None,
+        };
+        desk.write("developer", said);
+    }
+    let next = |key: &str| desk.next(key, None, &mut NoCarry).expect("the moves");
+    let own = next("developer");
+    desk.write(
+        "developer",
+        PrRow {
+            url: pull(URL).into(),
+            row: "Files".to_owned(),
+            beside: Vec::new(),
+        },
+    );
+    assert_eq!(next("developer").resting, own.resting);
+    let line = format!(
+        "yours: {0}/Files is held until the owner is asked about P-0001.1: `co point {0} Files \"P-0001.1=<answer>\"`\n",
+        desk.task
+    );
+    assert!(own.to_string().contains(&line), "{own}");
+    assert!(!own.to_string().contains("nothing waits"), "{own}");
+    assert_eq!((own.own.len(), own.resting.len()), (0, 1), "{own}");
+    assert_eq!(next("team-lead").resting, []);
+}
+
 /// Breaks: show a take to everybody on the task; show the lead its own, and the manager none; or show each take there ever
 /// was.
 #[test]
@@ -967,6 +1112,7 @@ fn a_lead_sees_the_rows_taken_in_the_last_hour() {
             member: format!("local_{key}"),
             name: format!("dry-{key}"),
             row: row.to_owned(),
+            leaves: None,
             repos: Vec::new(),
             word: None,
             said: TakeSaid::default(),
@@ -1373,10 +1519,30 @@ impl Takers for Taken {
     }
 }
 
+const RESEARCH: &str = "manager/research/T-0001/Menu";
+
+/// A question waits at [`RESEARCH`].
+struct OneResearch;
+
+impl WaitingQuestions for OneResearch {
+    fn unanswered(&self, _: &str) -> Result<Vec<Action>, Refusal> {
+        Ok(vec![RESEARCH.parse().map_err(Refusal::of)?])
+    }
+}
+
+/// The questions that wait do not read.
+struct UnreadResearch;
+
+impl WaitingQuestions for UnreadResearch {
+    fn unanswered(&self, _: &str) -> Result<Vec<Action>, Refusal> {
+        Err(Refusal::new("a move does not read"))
+    }
+}
+
 /// The daemon answers `co next` from its last look, as a process with a carry of its own reads it, and asks GitHub
 /// nothing, however long ago the look was: neither a `co next` nor a `co queue` after it compares two commits again.
-/// Break: read the checks, a merge state or a carry at the ask, or leave out that nothing is
-/// read yet.
+/// Break: read the checks, a merge state or a carry at the ask, leave out that nothing is
+/// read yet, or refuse the whole answer where the questions of others do not read.
 #[test]
 fn an_ask_after_a_look_asks_github_nothing() {
     let desk = Desk::open();
@@ -1430,6 +1596,7 @@ fn an_ask_after_a_look_asks_github_nothing() {
         raised: Arc::new(OneQuestion),
         ledger: KeptLedger::of(Arc::clone(desk.folder.shared().reading())),
         taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
+        unanswered: Arc::new(OneResearch),
         records: Records {
             folder: cache.path().join("none"),
         },
@@ -1491,6 +1658,10 @@ fn an_ask_after_a_look_asks_github_nothing() {
         (&first.taken, first.behind),
         (&vec![taken("M-0009", "dev-9")], None)
     );
+    assert!(
+        first.to_string().contains(&format!("`co take {RESEARCH}`")),
+        "{first}"
+    );
     assert_eq!(next(&nexts), first);
     assert!(github.asked.lock().expect("the reads").is_empty());
     assert!(github.batched.lock().expect("the reads").is_empty());
@@ -1501,6 +1672,15 @@ fn an_ask_after_a_look_asks_github_nothing() {
         "nothing waits, and nothing is untold or old"
     );
     assert!(github.asked.lock().expect("the reads").is_empty());
+    let unread = Nexts {
+        unanswered: Arc::new(UnreadResearch),
+        ..nexts
+    };
+    let without = Next {
+        unanswered: Vec::new(),
+        ..first
+    };
+    assert_eq!(next(&unread), without);
 }
 
 /// Before the first look one line says how many requests are untold. Each that GitHub does not tell of then has a line of
@@ -1834,6 +2014,13 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     );
     assert_eq!(shown(&desk, "team-lead"), shown(&desk, "developer"));
     assert_eq!(shown(&desk, "security-auditor"), []);
+    let LetGo { taken, row, left } = LetGo::new();
+    desk.write("developer", taken.clone());
+    desk.write("developer", row);
+    desk.write("developer", left);
+    assert_eq!(shown(&desk, "developer"), [], "it was let go");
+    desk.write("developer", taken);
+    assert_eq!(shown(&desk, "developer"), shown(&desk, "team-lead"));
     desk.conflicts = told(true);
     assert_eq!(
         (shown(&desk, "developer"), shown(&desk, "team-lead")),
@@ -2505,6 +2692,23 @@ fn an_unmoved_request_is_asked_about_soon_once_an_event_was_missed() {
     assert_eq!([12, 18].map(|at| round.asks_at(at)), [[0, 1]; 2]);
     round.hears_elsewhere(Kind::IssueComment);
     assert_eq!([24, 30].map(|at| round.asks_at(at)), [[0, 0]; 2]);
+}
+
+/// Breaks: give a time of what was read just now; or none of what is five minutes old, or of which no look has read all.
+#[test]
+fn an_old_part_of_what_was_told_has_the_time_of_its_read() {
+    let desk = Desk::open();
+    let github = FakeGitHub {
+        activities: [(URL.to_owned(), quiet())].into(),
+        ..github(ci(HEAD, RollupState::Success, &[]))
+    };
+    let none = MovedRepos::default();
+    let told = desk.look(&github, &mut NoCarry, &Told::default(), &none);
+    let after = |minutes| {
+        told.old_reads(&pull(URL), desk.now + SignedDuration::from_mins(minutes))
+    };
+    assert_eq!(after(4), (None, None));
+    assert_eq!(after(5), (Some(desk.now), Some(desk.now)));
 }
 
 /// Break: answer who acts on a request now by a commit status that was read a while ago; or leave a request without one
@@ -3351,6 +3555,8 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
 fn a_requests_files_are_read_once_whoever_asks() {
     let desk = Desk::open();
     desk.at_merge();
+    // Its files tell that a developer reviews it too.
+    desk.write("peer", verdict_of("developer", Decision::Approve));
     let kept = KeptFiles::default();
     let reads = |github: FakeGitHub| {
         let cache = TempDir::new().expect("a folder");
@@ -3525,7 +3731,7 @@ fn one_paused(state: RollupState) -> FakeGitHub {
 }
 
 /// One account's used-up limit leaves the other's requests told. Breaks: fail the whole look, and the other's red checks
-/// stay unknown; take the request not read for one that is gone; or call it as fresh as the look.
+/// stay unknown; take the request not read for one that is gone; call it as fresh as the look; or give no time of its last read.
 #[test]
 fn a_used_up_limit_stops_the_requests_of_its_own_account_alone() {
     let mut desk = Desk::open();
@@ -3556,6 +3762,10 @@ fn a_used_up_limit_stops_the_requests_of_its_own_account_alone() {
     assert!(
         part.fresh(&pull(URL), desk.now).is_none(),
         "it was told five minutes ago"
+    );
+    assert_eq!(
+        part.old_reads(&pull(URL), desk.now),
+        (Some(start), Some(start))
     );
     assert_eq!(
         part.rest(),

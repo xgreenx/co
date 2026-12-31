@@ -42,7 +42,7 @@ use std::{
 
 use co_cli::{
     cmd::{
-        hook::closed::Closed,
+        daemon::closedplaces::Walk,
         settings::{
             Setting,
             check::Found,
@@ -61,6 +61,7 @@ use co_cli::{
     },
     provenance::Provenance,
 };
+use co_command::lock::LockedPath;
 use co_core::{
     Acts,
     Build,
@@ -422,11 +423,6 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
             "agents/reviewer.md has no \"Refuse the exact commit you read\"",
         ),
         (
-            "gives = \"runs\"",
-            "gives = { refused-by = [\"work\"] }",
-            "\"ls ~/your-company-work\": it runs",
-        ),
-        (
             "secret = true",
             "secret = false",
             "\"ghp_{36}\": it counts as a secret",
@@ -662,6 +658,36 @@ fn the_sizes_at_which_conversations_are_compacted_need_their_variable_and_hook()
         said.contains("compacted at 400000 tokens, those of role manager at 600000"),
         "{said}"
     );
+    Ok(())
+}
+
+/// Breaks: let co print more at once than a session shows, by a variable without its setting or by a lower setting; or refuse
+/// the two where they fit.
+#[test]
+fn co_prints_no_more_at_once_than_a_session_shows() -> Outcome {
+    let checkout = Checkout::open()?;
+    let settings = checkout.0.path().join(".claude/settings.json");
+    let plain = fs::read_to_string(&settings)?;
+    let variable = r#""env": {"CO_OUTPUT_SHOWN": "128000"},"#;
+    let cases = [
+        (variable.to_owned(), false),
+        (
+            format!(r#""bashOutputMaxChars": 127999, {variable}"#),
+            false,
+        ),
+        (r#""bashOutputMaxChars": 29999,"#.to_owned(), false),
+        (format!(r#""bashOutputMaxChars": 128000, {variable}"#), true),
+        (r#""bashOutputMaxChars": 128000,"#.to_owned(), true),
+    ];
+    for (keys, fits) in cases {
+        fs::write(&settings, plain.replacen('{', &format!("{{{keys}"), 1))?;
+        let faults = checkout.faults()?;
+        let told = faults
+            .iter()
+            .any(|fault| fault.contains("`bashOutputMaxChars`"));
+        assert_eq!(told, !fits, "{keys}: {faults:?}");
+        assert_eq!(faults.is_empty(), fits, "{keys}: {faults:?}");
+    }
     Ok(())
 }
 
@@ -1847,7 +1873,7 @@ fn the_tests_app_is_the_one_the_sample_names() {
 }
 
 /// One that anyone downloaded, under the name they gave it, and one `co update` installed. Break: refuse the sample to a
-/// program `co update` named alone, and one called `co` serves it; or look for a mistyped command in the tables of a company
+/// program `co update` named alone, and one called `co` serves it; ask one that only reads a commit for settings; or look for a mistyped command in the tables of a company
 /// that is not there.
 #[test]
 fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outcome {
@@ -1869,6 +1895,15 @@ fn a_program_without_settings_says_what_is_missing_and_what_comes_next() -> Outc
         }
         let mistyped = Command::new(installed.program()?).arg("tsak").output()?;
         assert_eq!(mistyped.status.code(), Some(2), "{mistyped:?}");
+        // A machine that only reads code has no company.
+        let commit = "a".repeat(40);
+        let came = installed.program()?.with_file_name("came");
+        let make = Command::new(installed.program()?)
+            .args(["callers", "make", "/nowhere", &commit])
+            .arg(&came)
+            .output()?;
+        let said = String::from_utf8(make.stderr)?;
+        assert!(said.contains("/nowhere") && came.exists(), "{said}");
     }
     Ok(())
 }
@@ -2949,7 +2984,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     assert_eq!(faults()?, Vec::<String>::new());
 
     let shell = build.join("shell.toml");
-    fs::write(&shell, "closed = false\n")?;
+    fs::write(&shell, "")?;
     let lints = build.join("lints.toml");
     fs::write(&lints, "asked = false\n")?;
     let entries = build.join("unreleased.toml");
@@ -2960,6 +2995,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     let missing = faults()?;
     let off = [
         "`by_itself` of disk.toml",
+        "`finished` of disk.toml",
         "`only_way` of memory.toml",
         "`only_read_by` of second-look.toml",
         "`asks_split` of routing.toml",
@@ -2971,14 +3007,13 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         "`gate.merge.self` of approvals.toml",
         "`next` of version.toml",
         "`follow` of version.toml",
-        "`fresh_start` of routing.toml",
         "`asked` of lints.toml",
-        "`closed` of shell.toml",
-        "`refuse_crashed` of shell.toml",
         "`lock.on` of shell.toml",
         "`programs_need_gb` of lanes.toml",
         "`silent` of lanes.toml",
         "`long_run` of triggers.toml",
+        "`plain_code` of triggers.toml",
+        "`plain_code.callers` of triggers.toml",
     ];
     for switch in off {
         let named = missing.iter().filter(|fault| fault.contains(switch));
@@ -2994,10 +3029,13 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     };
     let all = [
         ("disk.toml", "by_itself"),
+        ("disk.toml", "finished"),
         ("memory.toml", "only_way"),
         ("lanes.toml", "programs_need_gb"),
         ("lanes.toml", "silent"),
         ("triggers.toml", "long_run"),
+        ("triggers.toml", "plain_code"),
+        ("triggers.toml", "plain_code.callers"),
         ("second-look.toml", "only_read_by"),
         ("routing.toml", "asks_split"),
         ("routing.toml", "asks_steps"),
@@ -3008,10 +3046,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ("approvals.toml", "gate.merge.self"),
         ("version.toml", "next"),
         ("version.toml", "follow"),
-        ("routing.toml", "fresh_start"),
         ("lints.toml", "asked"),
-        ("shell.toml", "closed"),
-        ("shell.toml", "refuse_crashed"),
         ("shell.toml", "lock.on"),
     ];
     let all = all.map(|(file, key)| entry(file, key)).concat();
@@ -3023,14 +3058,15 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     assert!(found.to_string().contains(gone), "{found}");
     fs::write(&entries, all)?;
     assert_eq!(faults()?, Vec::<String>::new());
-    fs::write(&shell, "closed = true\n")?;
+    let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\n";
+    fs::write(&shell, lock)?;
     assert_eq!(
         faults()?,
         [
-            "build/unreleased.toml: closed is on, by `closed` of shell.toml: take its entry out"
+            "build/unreleased.toml: lock.on is on, by `lock.on` of shell.toml: take its entry out"
         ]
     );
-    fs::write(&shell, "closed = false\n")?;
+    fs::write(&shell, "")?;
     // The lints ask where the file says nothing of it, and one of them starts as off.
     fs::write(&lints, "")?;
     assert_eq!(
@@ -3204,6 +3240,30 @@ fn a_word_of_the_lock_is_a_role_or_a_member() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a role that the company lacks, and the size it stands in leaves out whom it was written for; or a size at
+/// which no team lead works.
+#[test]
+fn a_size_names_roles_of_the_company_alone() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let small = "[small]\nothers = 0\nroles = { manager = 1, develper = 2 }\n";
+    fs::write(root.join("build/sizes.toml"), small)?;
+    let roles = root.join("build/roles.toml");
+    let lead = "\n[role.team-lead]\ncard = \"manager\"\nmodel = \"opus\"\ntools = []\ndescription = \"Leads.\"\nread = []\n";
+    fs::write(&roles, fs::read_to_string(&roles)? + lead)?;
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    let sizes = |fault: &&String| fault.contains("sizes.toml");
+    assert_eq!(
+        found.wrong().iter().filter(sizes).collect::<Vec<_>>(),
+        [
+            "build/sizes.toml: small has no place for a team-lead, who hears what no other member at work can",
+            "build/sizes.toml: small names develper, no role of build/roles.toml"
+        ]
+    );
+    Ok(())
+}
+
 /// Each word of a list of `routing.toml` is a role or a member, as one of the lock. Break: leave out one of the lists, and
 /// those whom a misspelt word is for hear nothing.
 #[test]
@@ -3217,7 +3277,7 @@ fn a_word_of_a_routing_list_is_a_role_or_a_member() -> Outcome {
     };
     let routing = root.join("build/routing.toml");
     let sample = fs::read_to_string(&routing)?;
-    let keys = ["next_piece", "news", "fresh_start"];
+    let keys = ["next_piece", "news"];
     let others = sample.lines().filter(|line| {
         !keys
             .iter()
@@ -3707,7 +3767,7 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
     );
     let fresh = Build::compiled().text("fresh.toml")?;
     let rests = format!("{fresh}[rest]\nover = 100000\ncached = \"1h\"\n");
-    let for_nobody = fresh.replace("[\"dev-2\"]", "[]");
+    let summed = format!("{rests}summed_before = \"10m\"\n");
     let lanes = Build::compiled().text("lanes.toml")?;
     let (silent, room) = (
         format!("{lanes}\n[silent]\nafter = \"45m\"\n"),
@@ -3746,20 +3806,19 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
             "enforce_reviews = false\n",
             SwitchPosition::Off,
         ),
-        ("shell.toml", "closed", "", SwitchPosition::Off),
+        ("shell.toml", "lock.on", "", SwitchPosition::Off),
         (
             "shell.toml",
-            "closed",
-            "closed = false\n",
+            "lock.on",
+            "[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n",
             SwitchPosition::Off,
         ),
         (
             "shell.toml",
-            "closed",
-            "closed = true\n",
+            "lock.on",
+            "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\n",
             SwitchPosition::On,
         ),
-        ("shell.toml", "lock.on", "", SwitchPosition::Off),
         ("outside.toml", "mode", &left_out, SwitchPosition::Off),
         ("outside.toml", "mode", &outside, SwitchPosition::Off),
         ("outside.toml", "mode", &told, SwitchPosition::Told),
@@ -3802,8 +3861,19 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
         ),
         ("fresh.toml", "rest", &fresh, SwitchPosition::Off),
         ("fresh.toml", "rest", &rests, SwitchPosition::On),
-        ("fresh.toml", "for", &fresh, SwitchPosition::On),
-        ("fresh.toml", "for", &for_nobody, SwitchPosition::Off),
+        (
+            "fresh.toml",
+            "rest.summed_before",
+            &rests,
+            SwitchPosition::Off,
+        ),
+        (
+            "fresh.toml",
+            "rest.summed_before",
+            &summed,
+            SwitchPosition::On,
+        ),
+        ("fresh.toml", "leads", &fresh, SwitchPosition::Off),
         ("lanes.toml", "silent", &lanes, SwitchPosition::Off),
         ("lanes.toml", "silent", &silent, SwitchPosition::On),
         (
@@ -3844,6 +3914,13 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
         ),
         ("questions.toml", "uses", ASKS, SwitchPosition::Off),
         ("questions.toml", "uses", &uses, SwitchPosition::On),
+        ("reviews.toml", "printed.outline", "", SwitchPosition::Off),
+        (
+            "reviews.toml",
+            "printed.outline",
+            "[printed]\noutline = true\n",
+            SwitchPosition::On,
+        ),
         ("disk.toml", "finished", DISK, SwitchPosition::Off),
         ("disk.toml", "finished", &names, SwitchPosition::Told),
         ("disk.toml", "finished", &deletes, SwitchPosition::On),

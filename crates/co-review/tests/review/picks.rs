@@ -1,7 +1,10 @@
 //! Which of its role's questions a reviewer is asked as a row of the plan goes on: at a later head, beside another
 //! reviewer, on another pull request.
 
-use std::iter;
+use std::{
+    fs,
+    iter,
+};
 
 use co_core::{
     Assigned,
@@ -336,6 +339,30 @@ fn another_pull_request_of_the_row_goes_on_where_the_first_stopped() -> Outcome 
     Ok(())
 }
 
+/// Break: read the answers of the whole task for one review, while everybody waits to write.
+#[test]
+fn a_review_reads_the_answers_of_its_own_row_alone() -> Outcome {
+    let mut case = Case::picks()?;
+    let [ten, eleven] = [10, 11].map(|n| URL.replace("/pull/9", &format!("/pull/{n}")));
+    case.of_rows(&[(URL, Some("A")), (&ten, Some("A")), (&eleven, Some("B"))])?;
+    let first = ["caller", "same", "shape"];
+    assert_eq!(case.names("peer", URL)?, first);
+    assert_eq!(case.names("peer", &eleven)?, first);
+    let folder = case.desk.path("answers");
+    let of_eleven = fs::read_dir(&folder)?
+        .map(|entry| Ok(entry?.path()))
+        .collect::<Outcome<Vec<_>>>()?
+        .into_iter()
+        .find(|path| path.to_string_lossy().ends_with("-11.jsonl"));
+    // Whoever reads these fails.
+    fs::write(of_eleven.ok_or("no answers of 11")?, "no line\n")?;
+    fs::write(case.desk.path("answers.jsonl"), "no line\n")?;
+    assert_eq!(case.names("peer", &ten)?, ["simpler", "names", "hack"]);
+    assert_eq!(case.names("peer", URL)?, first);
+    assert!(case.names("peer", &eleven).is_err());
+    Ok(())
+}
+
 /// Break: go by the order of the pull requests in the task, and what the later one was asked first counts as the newest.
 #[test]
 fn the_question_that_waited_longest_comes_first_whichever_pull_request_asked_it()
@@ -555,5 +582,37 @@ fn a_question_at_an_approve_waits_for_the_approve_and_is_answered_at_its_head() 
     assert_eq!(names(&case.said("peer", URL)?), ["claim"]);
     case.changes("peer", &[found], &[])?;
     case.own("peer", &[], &[cannot("claim")])?;
+    Ok(())
+}
+
+/// Break: know what a member answered by its session alone, and what one who wrote a part said from that work answers for the
+/// review that they give apart from it.
+#[test]
+fn an_answer_from_the_work_answers_nothing_in_the_review_apart() -> Outcome {
+    let case = Case::picks()?;
+    let pr = pull(URL);
+    case.desk.writes_a_part("peer", &pr)?;
+    let asked = case.names("peer", URL)?;
+    let known = ["names", "hack", "caller", "same", "shape", "simpler"];
+    let put = known
+        .into_iter()
+        .filter(|name| asked.iter().any(|one| one == name));
+    let answers: Vec<OwnEntry<'_>> = put
+        .map(|question| OwnEntry {
+            question,
+            shown: None,
+            cannot: Some("nothing to show"),
+            finding: None,
+        })
+        .collect();
+    assert_eq!(case.own("peer", &[], &answers)?, "");
+    assert_eq!(case.own("peer", &[], &[])?, "", "the work is answered");
+
+    case.desk.begins_review("peer", "developer", &pr)?;
+    assert_eq!(case.names("peer", URL)?, asked, "the review is asked");
+    let refused = case.own_refused("peer", &[], &[])?;
+    assert_eq!(names(&refused), asked, "{refused}");
+    assert_eq!(case.own("peer", &[], &answers)?, "");
+    assert_eq!(case.own("peer", &[], &[])?, "", "the review is answered");
     Ok(())
 }

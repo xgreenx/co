@@ -53,6 +53,7 @@ use co_core::{
 use co_github::{
     Commit,
     GitHub,
+    Standing,
 };
 use co_messages::queue::QueueCheck;
 use co_store::{
@@ -104,6 +105,7 @@ use super::{
         Offered,
         Requests,
     },
+    notes::Behind,
     own::{
         Builds,
         InQueue,
@@ -591,7 +593,8 @@ impl Way<'_> {
     }
 
     /// How far it came; none where another call is under way. It looks again after a call that found it under way: a build
-    /// and the checks of its commit may end together, and nothing rings again after both.
+    /// and the checks of its commit may end together, or these during the trial, and nothing rings again after both. A call
+    /// by hand that opened a request ends with it, since the next one merges.
     pub(crate) fn goes(
         &self,
         args: &VersionArgs,
@@ -602,7 +605,12 @@ impl Way<'_> {
         loop {
             let began = Timestamp::now();
             let end = self.goes_once(args, out)?;
-            if answers || end != Some(End::Newest) || !self.knocked_since(began)? {
+            let looks_again = match &end {
+                Some(End::Newest) => !answers,
+                Some(End::Opened(_)) => args.by_itself,
+                _ => false,
+            };
+            if !looks_again || !self.knocked_since(began)? {
                 return Ok(end);
             }
         }
@@ -721,6 +729,16 @@ impl Way<'_> {
         let to = &args.to;
         let main = self.main();
         let ours = main.repository()?;
+        let (version, named) = (&next.commit, &next.named);
+        if matches!(next.made, Made::Release(_))
+            && self.kept().is_behind(version, named).at(Stage::Checks)?
+        {
+            let behind = Behind {
+                version: version.clone(),
+                named: named.clone(),
+            };
+            return Err(Refusal::from(behind)).at(Stage::Checks);
+        }
         // The open request that is to name the version anew.
         let mut again = None;
         if let Some(request) = self
@@ -780,8 +798,16 @@ impl Way<'_> {
                 return Ok(End::Live);
             }
         }
-        next.commit.prove(self.update.github).at(Stage::Checks)?;
-        let opened = self.offered(next, again, out)?;
+        self.has_passed(next).at(Stage::Checks)?;
+        let Some(opened) = self.offered(next, again, out)? else {
+            out.print(format_args!(
+                "main names another version by now: this call opens no request of {}\n",
+                next.commit
+            ))?;
+            // A call that goes on looks at once, and one that waits beside a look hears it.
+            self.knocks()?;
+            return Ok(End::Newest);
+        };
         let link = &opened.pr;
         out.print(format_args!("{link} names {}\n", next.commit))?;
         if args.by_itself {
@@ -806,6 +832,20 @@ impl Way<'_> {
              it merges the request and installs the version\n"
         ))?;
         Ok(End::Opened(opened))
+    }
+
+    /// Whether the checks of `next` passed. While they go on, one that this machine built is tried beside them and merges
+    /// after them; any other is refused until they passed.
+    fn has_passed(&self, next: &Next) -> Result<bool, Refusal> {
+        let commit = &next.commit;
+        if matches!(next.made, Made::Release(_))
+            && self.ours(commit)?.is_some()
+            && self.standing(commit, &self.checked(&commit.repo))? == Standing::UnderWay
+        {
+            return Ok(false);
+        }
+        commit.prove(self.update.github)?;
+        Ok(true)
     }
 
     /// The folder of the trials, one for each commit.
@@ -870,17 +910,31 @@ impl Way<'_> {
     }
 
     /// Makes the pin of `next` on `head` in a checkout of its own, tries it there and opens its request, or has the open
-    /// one, `again`, name it.
+    /// one, `again`, name it; none where main came to name another version since it was read, before the trial or during it.
     fn offered(
         &self,
         next: &Next,
         again: Option<PullRequestRef>,
         out: &mut dyn Write,
-    ) -> Result<Opened, Halt> {
+    ) -> Result<Option<Opened>, Halt> {
         let main = self.main();
         if again.is_none() {
             // Before the trial, which every call would run in vain.
             self.has_place(&main.repository()?, out)?;
+        }
+        if self.has_moved(next)? {
+            return Ok(None);
+        }
+        let answered = match next.made {
+            Made::Release(_) => {
+                self.answered(&next.named, &next.commit).at(Stage::Pin)?
+            }
+            Made::Merge(_) => String::new(),
+        };
+        if !answered.is_empty() {
+            out.print(format_args!(
+                "asked of the company, and answered:\n{answered}"
+            ))?;
         }
         let own = self.proofs().own(&next.commit);
         let checkout = own.join(CHECKOUT);
@@ -1059,6 +1113,9 @@ impl Way<'_> {
             // Others opened theirs during the trial.
             self.has_place(&main.repository()?, out)?;
         }
+        if self.has_moved(next)? {
+            return Ok(None);
+        }
         main.git(&["fetch", "--quiet", "--no-write-fetch-head", &shown, "HEAD"])
             .at(Stage::Request)?;
         let to = format!("+{tried}:refs/heads/{}", next.branch);
@@ -1072,7 +1129,10 @@ impl Way<'_> {
                 laid: &laid,
                 took,
                 ours: ours.is_some(),
+                // Where they failed meanwhile the next look closes the request.
+                has_passed: matches!(self.has_passed(next), Ok(true)),
                 unpassed: next.unpassed(self.update.github),
+                answered,
             },
         );
         let offer = Offer {
@@ -1087,12 +1147,21 @@ impl Way<'_> {
         self.proofs()
             .keep(&next.commit, REQUEST, &request)
             .at(Stage::Request)?;
-        Ok(Opened {
+        Ok(Some(Opened {
             pr: request,
             head: tried,
             passed: trials.commands(),
             laid,
-        })
+        }))
+    }
+
+    /// Whether main names another version by now than the one that `next` comes after. A way back goes on: it undoes one merge,
+    /// whatever came after it.
+    fn has_moved(&self, next: &Next) -> Result<bool, Halt> {
+        match next.made {
+            Made::Release(_) => Ok(self.stands()?.named != next.named),
+            Made::Merge(_) => Ok(false),
+        }
     }
 
     /// Stops where `repo` has as many drafts as may be. Without the daemon's answer it goes on: the way back from a version
@@ -1280,8 +1349,8 @@ impl Way<'_> {
             at: Timestamp::now(),
         };
         self.proofs().keep(version, LIVE, &passed).at(Stage::Look)?;
-        if let Err(why) = self.drops_built(version) {
-            out.print(format_args!("each program built here stays: {why}\n"))?;
+        if let Err(why) = self.drops_old(version) {
+            out.print(format_args!("what old versions left stays: {why}\n"))?;
         }
         out.print(format_args!("live: {version}\n"))?;
         Ok(())
@@ -1444,8 +1513,12 @@ struct Shown<'a> {
     took: Option<Duration>,
     /// Whether this machine built it.
     ours: bool,
+    /// Whether its checks passed on main; those of one that this machine built may go on.
+    has_passed: bool,
     /// The lines on the checks that did not pass at its commit.
     unpassed: String,
+    /// The notes on what it asks of the company, each with its answer.
+    answered: String,
 }
 
 /// The version to go to.
@@ -1578,8 +1651,21 @@ impl Next {
             laid,
             took,
             ours,
+            has_passed,
             unpassed,
+            answered,
         } = shown;
+        let (checked, waits) = match has_passed {
+            true => (", and its `ci` passed there", ""),
+            false => (
+                "",
+                "- Its `ci` on `main`, which goes on: this request merges once that passed.\n",
+            ),
+        };
+        let answered = match answered.as_str() {
+            "" => String::new(),
+            answered => format!("**Asked of the company**\n{answered}\n"),
+        };
         let (why, changes) = match &self.made {
             Made::Release(version) => (
                 format!("The company's `co` moves to version {version}."),
@@ -1616,8 +1702,8 @@ impl Next {
             .collect();
         format!(
             "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}{laid}\n\n\
-             **Verified**\n- The commit is on `main` of its repository, and its `ci` passed there.\n- The program reads \
-             the settings of this request.\n{served}{passed}\n**Not verified**\n{unpassed}{unsigned}- The program on the live store: `co version` \
+             {answered}**Verified**\n- The commit is on `main` of its repository{checked}.\n- The program reads \
+             the settings of this request.\n{served}{passed}\n**Not verified**\n{waits}{unpassed}{unsigned}- The program on the live store: `co version` \
              looks at it once it serves.\n",
             self.commit.url(),
             self.commit.rev,

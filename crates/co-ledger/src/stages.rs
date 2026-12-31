@@ -205,7 +205,7 @@ impl Standing {
         steps: Option<&Steps>,
         time: Option<TimeUsed>,
     ) -> Standing {
-        let writes = stood.writes(requests, steps);
+        let writes = stood.writes(requests);
         let mut requests: Vec<&RowRequest> = requests.iter().collect();
         requests.sort_by_key(|one| matches!(one.stands, Requested::Merged(_)));
         let drafts = requests.iter().filter(|one| {

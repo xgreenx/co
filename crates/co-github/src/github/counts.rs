@@ -157,9 +157,6 @@ pub struct Part(String);
 type Counting = Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
 
 impl Part {
-    /// What the part of a member begins with.
-    const MEMBER: &str = "member ";
-
     /// The part that answers the daemon's route `name`.
     pub fn route(name: &str) -> Part {
         Part(format!("route {name}"))
@@ -167,12 +164,7 @@ impl Part {
 
     /// What the member `name` reads.
     pub fn member(name: &str) -> Part {
-        Part(format!("{}{name}", Part::MEMBER))
-    }
-
-    /// The member whose reads these are; none for a part of the daemon.
-    pub fn of_member(&self) -> Option<&str> {
-        self.0.strip_prefix(Part::MEMBER)
+        Part(format!("member {name}"))
     }
 
     /// The part that runs here: the one the thread works for, else by the thread's name.

@@ -15,7 +15,10 @@ use co_core::{
 use co_store::{
     called::called,
     roster::Roster,
-    task::Task,
+    task::{
+        Task,
+        Voice,
+    },
 };
 
 use crate::lifts::Lifter;
@@ -33,7 +36,7 @@ pub struct HasSeat {
 pub(crate) struct Second<'a> {
     pub(crate) task: &'a Task,
     pub(crate) pr: &'a ChangeName,
-    pub(crate) member: &'a str,
+    pub(crate) voice: Voice<'a>,
     pub(crate) role: &'a RoleKey,
     pub(crate) sha: &'a Sha,
     /// Whether that is the newest commit of the change.
@@ -51,7 +54,7 @@ impl Second<'_> {
         let Second {
             task,
             pr,
-            member,
+            voice: Voice { member, .. },
             role,
             sha,
             newest,
@@ -105,7 +108,7 @@ impl Second<'_> {
         if self.is_no_review() {
             return None;
         }
-        let others = Lifter::others(self.task, self.pr, self.member, self.role);
+        let others = Lifter::others(self.task, self.pr, self.voice.member, self.role);
         let left = others.iter().find(|one| {
             let typed = !one.verdict.findings.is_empty();
             !lifts(one.member) && (typed || self.staff.left(one.member).is_none())
@@ -130,6 +133,6 @@ impl Second<'_> {
     }
 
     fn is_no_review(&self) -> bool {
-        *self.role == *MANAGER || self.task.self_reviewer(self.pr) == Some(self.member)
+        *self.role == *MANAGER || self.voice.is_authors(self.task.self_reviewer(self.pr))
     }
 }

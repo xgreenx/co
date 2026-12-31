@@ -161,7 +161,9 @@ fn plain(text: &str) -> Text {
 
 /// What stands below a post in a channel.
 fn named() -> Text {
-    plain("In a channel I read only messages that name me.")
+    plain(
+        "In a channel I read a message that names me, and what was said just before it.",
+    )
 }
 
 /// The small lines alone that stand below a post.

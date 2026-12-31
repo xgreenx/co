@@ -43,6 +43,8 @@ pub trait Mind: Send + Sync {
     ) -> Result<Ask, AskError>;
     /// The answer to a question.
     fn reply(&self, asked: &ChatQuestion<'_>) -> Result<Replied, ReplyError>;
+    /// Leaves out each of `files` that costs a model too much to read, before one does.
+    fn weigh(&self, files: &mut [GivenFile], settings: &SlackSettings);
     /// Leaves out each of `files` that may show a credential.
     fn clean(&self, files: &mut [GivenFile], settings: &SlackSettings);
 }

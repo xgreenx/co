@@ -359,7 +359,7 @@ fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
         assert_eq!(commits(&(runs(command) + release), &text), "");
     }
 
-    let checks = runs("\"cd contracts && forge fmt --check\"");
+    let checks = runs("\"cd contracts && FOUNDRY_PROFILE=ci forge fmt --check\"");
     let named = |release: &str| format!("{checks}env:\n  FOUNDRY_VERSION: {release}\n");
     let formatted = "co: formatted for this commit: contracts/src/A.sol\n";
     for release in ["v1.8.5", "\"1.8.5\""] {
