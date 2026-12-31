@@ -626,7 +626,8 @@ impl Command for HandIn {
 impl HandIn {
     /// Records the verdict and takes the form away; then prints what stands on the request and the conversation lacks. A
     /// review that is asked in rounds records it with the last one: before that its form keeps the round, and the next question
-    /// is printed. Refused naming every gap of the form.
+    /// is printed. What the call says beside the form goes into it first, so that no later call has to say it again. Refused
+    /// naming every gap of the form.
     pub(crate) fn record(
         self,
         place: &crate::Company<'_>,
@@ -639,6 +640,11 @@ impl HandIn {
             mut form,
             said,
         } = self;
+        let beside = said.beside();
+        if !beside.is_empty() {
+            form.keeps(beside)?;
+            form.write(&path)?;
+        }
         let pr = &form.request;
         let link = pr.to_string();
         let now = reads
@@ -680,6 +686,8 @@ impl HandIn {
         let questions = Questions {
             pr,
             form: &path,
+            beside: form.beside(),
+            has_findings: form.has_findings(),
             texts: place.build().review_rounds(reviewer.role.as_str())?,
         };
         if let Some(open) = form.open_round().filter(|open| said.round != Some(*open))
@@ -727,13 +735,6 @@ impl HandIn {
         let latest =
             Latest::of((place, store), reads.github, (pr, &reviewer), &findings)?;
         let decision = form.decision();
-        // One that the line named stands in the form too.
-        let mut checks = checks;
-        for check in said.checks.0 {
-            if !checks.contains(&check) {
-                checks.push(check);
-            }
-        }
         let verdict = Given {
             id: form.task,
             subject: Subject::PullRequest(form.request),
@@ -743,9 +744,9 @@ impl HandIn {
             said: Said {
                 sha: Some(form.head),
                 checks: Keys(checks),
-                critical: said.critical.or(critical),
-                clone: said.clone.or(form.clone),
-                met: [met, said.met].concat(),
+                critical,
+                clone: form.clone,
+                met,
                 ..said
             },
         };

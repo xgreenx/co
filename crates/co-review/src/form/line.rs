@@ -228,6 +228,12 @@ impl ReviewForm {
                 self.head
             )));
         }
+        if line.sha.is_some()
+            && !self.is_given()
+            && let Some(gave) = self.gave
+        {
+            self.gives(gave)?;
+        }
         for one in says {
             self.takes(one)?;
         }

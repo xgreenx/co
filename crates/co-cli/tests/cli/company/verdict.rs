@@ -9,6 +9,7 @@ use std::{
 use co_core::{
     Config,
     PrDecided,
+    Scope,
     StaffLimits,
     Verdict,
     Worked,
@@ -1486,6 +1487,116 @@ fn a_review_that_is_asked_in_rounds_is_recorded_with_the_last_one() {
     let form = spoken.desk.form("auditor").expect("a form");
     let form = fs::read_to_string(form).expect("the form");
     assert!(!form.contains("rounds"), "{form}");
+}
+
+/// Breaks: record of the words beside the form those of the last call alone; ask for them once more; lose one that no file asks
+/// for by a second take; take two answers about one thing for two; or ask who found nothing to sort it.
+#[test]
+fn what_an_earlier_round_said_beside_the_form_is_recorded_with_the_last() {
+    let spoken = Spoken::new();
+    spoken.asks_rounds();
+    spoken.fills(&[
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""components": []"#, HELD),
+    ]);
+    let once = "1=once the race shows only under load";
+    let first = spoken.is_asked(&[
+        "--checks",
+        "not-critical,build",
+        "--met",
+        "1=once nobody could have seen it",
+        "--clone",
+        "/tmp/a-clone",
+    ]);
+    for held in [
+        "`--checks not-critical,build`",
+        "`--met \"1=once nobody could have seen it\"`",
+        "`--clone /tmp/a-clone`",
+    ] {
+        assert!(first.contains(held), "no {held} in {first}");
+    }
+    spoken.desk.form("auditor").expect("the form once more");
+    // A call that names no round is asked the open one again, and what it says stays too.
+    let again = spoken.is_asked(&["--met", once]);
+    assert!(
+        again.contains(once) && !again.contains("nobody could"),
+        "{again}"
+    );
+    assert!(again.contains("not-critical,build"), "{again}");
+
+    let (handed, said) = spoken.hands_in(&["--round", "2"]);
+    let left = handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+    assert_ne!(left, Leaves::Round, "{said}");
+    let given = spoken.given().expect("a verdict");
+    assert_eq!(given.checks, ["not-critical", "build"]);
+    assert_eq!(given.rounds.len(), 2);
+}
+
+/// Break: lose why a request is critical between two rounds, or keep it beside the check that passed since.
+#[test]
+fn why_a_request_is_critical_stays_until_its_check_passes() {
+    let why = "it says who may merge";
+    for (more, checks) in [
+        (&[][..], &[][..]),
+        (&["--checks", "not-critical"], &["not-critical"]),
+    ] {
+        let spoken = Spoken::new();
+        spoken.asks_rounds();
+        spoken.fills(&[
+            (r#""decision": """#, r#""decision": "approve""#),
+            (r#""passed":null"#, r#""passed":false"#),
+            (r#""components": []"#, HELD),
+        ]);
+        let first = spoken.is_asked(&["--critical", why]);
+        let held = format!("`--critical \"{why}\"`");
+        assert!(first.contains(&held), "{first}");
+        let (handed, said) = spoken.hands_in(&[&["--round", "2"], more].concat());
+        handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        assert_eq!(spoken.given().expect("a verdict").checks, checks);
+        let sent = spoken.desk.sent.0.lock().expect("the messages");
+        let is_told = sent.iter().any(|told| told.text.contains(why));
+        assert_eq!(is_told, checks.is_empty(), "{sent:?}");
+    }
+}
+
+/// Breaks: refuse the approve of who read the whole change before a push for what they read; take it without the commit; or
+/// drop a check that the reviewer named, or take it for said of the new commit.
+#[test]
+fn an_approve_after_a_push_says_what_its_reviewer_was_given() {
+    const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut spoken = Spoken::new();
+    spoken.fills(&[
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""components": []"#, HELD),
+    ]);
+    let refused = |spoken: &Spoken, words: &[&str]| {
+        let (handed, said) = spoken.hands_in(words);
+        handed.expect_err(&said).to_string()
+    };
+    let github = &mut spoken.desk.github;
+    github.add(URL, NEXT, &["build/approvals.toml"]);
+    let nothing = Compare {
+        files: Vec::new(),
+        merge_base: HEAD.to_owned(),
+    };
+    let pair = (HEAD.to_owned(), NEXT.to_owned());
+    github.compares.insert(pair, nothing);
+
+    let moved = refused(&spoken, &["--checks", "not-critical,build"]);
+    assert!(moved.contains("went on from"), "{moved}");
+    let bare = refused(&spoken, &["approve"]);
+    let take = format!("the findings.read: `co pr take {URL}` writes it");
+    assert!(bare.contains(&take), "{bare}");
+    let line = format!(
+        "co verdict {URL} approve --last --sha {NEXT} --checks not-critical,build"
+    );
+    assert!(bare.contains(&line), "{bare}");
+    let words = ["approve", "--sha", NEXT, "--checks", "not-critical,build"];
+    let (handed, said) = spoken.hands_in(&words);
+    handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+    let given = spoken.given().expect("a verdict");
+    assert_eq!(given.read, Some(Scope::Whole));
+    assert_eq!(given.checks, ["not-critical", "build"]);
 }
 
 /// Break: let a round take out what the one before found, and nobody knows that it was there.

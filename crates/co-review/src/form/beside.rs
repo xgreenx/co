@@ -1,0 +1,107 @@
+//! What a reviewer says beside the form, in the call that hands it in: the form keeps it, so that a later call need not say it
+//! again.
+
+use std::path::{
+    self,
+    Path,
+};
+
+use serde_json::value::to_raw_value;
+
+use super::{
+    Check,
+    Entry as _,
+    FormError,
+    ReviewForm,
+    edited,
+};
+use crate::finish::MetAnswer;
+
+/// The words of one call.
+#[derive(Clone, Copy, Debug)]
+pub struct Beside<'s> {
+    /// The checks that passed.
+    pub checks: &'s [String],
+    /// Why the company does not merge the request.
+    pub critical: Option<&'s str>,
+    /// What the reviewer says of each thing that its earlier reviews missed.
+    pub met: &'s [MetAnswer],
+    /// The clone in which the review was read.
+    pub clone: Option<&'s Path>,
+}
+
+impl Beside<'_> {
+    /// Whether the call says none.
+    pub fn is_empty(&self) -> bool {
+        self.checks.is_empty()
+            && self.critical.is_none()
+            && self.met.is_empty()
+            && self.clone.is_none()
+    }
+}
+
+impl ReviewForm {
+    /// Takes in what `said` says, in place of what an earlier call said of the same.
+    pub fn keeps(&mut self, said: Beside<'_>) -> Result<(), FormError> {
+        let turned = edited(&mut self.checks, |_, check: &mut Check| {
+            let turns = check.passed != Some(true) && said.checks.contains(&check.check);
+            if turns {
+                check.passed = Some(true);
+            }
+            turns
+        })
+        .map_err(FormError::Unwritten)?;
+        for check in said.checks {
+            if self.each_check().all(|held| held.check != *check) {
+                let named = to_raw_value(&Check {
+                    check: check.clone(),
+                    files: Vec::new(),
+                    passed: Some(true),
+                });
+                self.checks.push(named.map_err(FormError::Unwritten)?);
+            }
+        }
+        // The reason stood for a check that passes now.
+        let is_past =
+            turned > 0 && self.each_check().all(|check| check.passed == Some(true));
+        if said.critical.is_some() || is_past {
+            self.critical = said.critical.map(str::to_owned);
+        }
+        self.met.retain(|raw| {
+            let held = raw.says::<String>().and_then(|held| held.parse().ok());
+            held.is_none_or(|held: MetAnswer| {
+                !said.met.iter().any(|one| one.is_of_same(&held))
+            })
+        });
+        for one in said.met {
+            let one = to_raw_value(&one.to_string());
+            self.met.push(one.map_err(FormError::Unwritten)?);
+        }
+        if let Some(clone) = said.clone {
+            // A later call may stand in another folder.
+            let whole = path::absolute(clone).unwrap_or_else(|_| clone.to_owned());
+            self.clone = Some(whole);
+        }
+        Ok(())
+    }
+
+    /// What it holds of all that a call may say beside it, each as the call says it.
+    pub fn beside(&self) -> Vec<String> {
+        let passed = self.each_check().filter(|check| check.passed == Some(true));
+        let passed: Vec<String> = passed.map(|check| check.check).collect();
+        let checks =
+            (!passed.is_empty()).then(|| format!("--checks {}", passed.join(",")));
+        let critical = self.critical.as_ref();
+        let critical = critical.map(|why| format!("--critical \"{why}\""));
+        let met = self.met.iter().filter_map(|raw| raw.says::<String>());
+        let met = met.map(|one| format!("--met \"{one}\""));
+        let clone = self.clone.as_ref();
+        let clone = clone.map(|clone| format!("--clone {}", clone.display()));
+        let held = checks.into_iter().chain(critical).chain(met).chain(clone);
+        held.collect()
+    }
+
+    fn each_check(&self) -> impl Iterator<Item = Check> {
+        self.checks.iter().filter_map(|raw| raw.says())
+    }
+}
