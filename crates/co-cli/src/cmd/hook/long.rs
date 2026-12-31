@@ -228,6 +228,13 @@ impl Roomy {
         self.room.less(GAP.len())
     }
 
+    /// Whether `text` has no room even behind a command that prints nothing. Behind another tool, which shows less, nobody
+    /// can tell.
+    pub(crate) fn is_past_all(&self, text: &str) -> bool {
+        let mut empty = self.empty;
+        self.field == [Answered::PRINTED] && !empty.take(&format!("{text}{GAP}"))
+    }
+
     /// Puts `text` behind the others, where it has room; whether it had.
     pub(crate) fn take(&mut self, text: String) -> bool {
         let fits = self.room.take(&format!("{text}{GAP}"));
@@ -392,7 +399,7 @@ impl Long {
     }
 
     /// The two ends of `text` around the path of its `file`; all of a text that is no longer than they are.
-    fn ends(text: &str, file: &Path) -> String {
+    pub(crate) fn ends(text: &str, file: &Path) -> String {
         let characters = text.chars().count();
         let left_out = characters.saturating_sub(2 * END);
         let place = |nth| text.char_indices().nth(nth).map(|(at, _)| at);
