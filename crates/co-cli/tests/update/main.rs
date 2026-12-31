@@ -6173,7 +6173,9 @@ fn commits_of_tests_and_workflows_alone_bring_no_version() {
         fs::create_dir_all(file.parent().expect("a folder")).expect("its folder");
         fs::write(&file, path).expect("a file");
         versions.here.passed.push(true);
-        program.commit_all(path)
+        let commit = program.commit_all(path);
+        versions.commits.push(commit.clone());
+        commit
     };
     for path in [
         "crates/co-cli/tests/cli/main.rs",
