@@ -96,11 +96,18 @@ impl Rings for Kept {
 
 fn last() {}
 ";
+/// How many lines [`long`] gives a file.
+const LONG: usize = 420;
 const TESTS: &str = "#[test]
 fn it_starts() {
     start();
 }
 ";
+
+/// `main` with so much behind it that the file is told by its outline.
+fn long(main: &str) -> String {
+    main.to_owned() + &"// More.\n".repeat(LONG - main.lines().count())
+}
 
 /// An item of an index: its name, its file, its first line, that of its name, its last one, whether it is a type, whether it
 /// is a test, and who names it.
@@ -502,6 +509,7 @@ fn an_outline_that_stands_above_is_only_named() -> Outcome {
     let world = World::new()?;
     let asks = Asks(&world);
     asks.goes_on("{}")?;
+    fs::write(world.clone.join("src/main.rs"), long(MAIN))?;
     let first = asks.reads(&["src/main.rs"])?;
     assert!(first.contains("\nsrc/main.rs holds "), "{first}");
     assert!(first.contains("  `stop`, "), "{first}");
@@ -514,7 +522,7 @@ fn an_outline_that_stands_above_is_only_named() -> Outcome {
     let all = asks.told(&["--whole", "src/main.rs"])?;
     assert!(all.contains("  `stop`, "), "{all}");
     let moved = format!("use std::fs;\n\n{MAIN}");
-    fs::write(world.clone.join("src/main.rs"), moved)?;
+    fs::write(world.clone.join("src/main.rs"), long(&moved))?;
     let anew = asks.reads(&["src/main.rs"])?;
     assert!(anew.contains("     8  `stop`, "), "{anew}");
     Ok(())
@@ -557,13 +565,14 @@ fn a_list_is_the_same_as_the_last_one_alone() -> Outcome {
     let asks = Asks(&world);
     asks.goes_on("{}")?;
     let main = world.clone.join("src/main.rs");
+    fs::write(&main, long(MAIN))?;
     asks.reads(&["src/main.rs"])?;
-    fs::write(&main, format!("use std::fs;\n\n{MAIN}"))?;
+    fs::write(&main, long(&format!("use std::fs;\n\n{MAIN}")))?;
     let moved = asks.reads(&["src/main.rs"])?;
     assert!(moved.contains("     8  `stop`, "), "{moved}");
     let still = asks.reads(&["src/main.rs"])?;
     assert!(still.contains("still the same 7 as above"), "{still}");
-    fs::write(&main, MAIN)?;
+    fs::write(&main, long(MAIN))?;
     let back = asks.reads(&["src/main.rs"])?;
     assert!(back.contains("     6  `stop`, "), "{back}");
     let same = asks.reads(&["src/main.rs"])?;
@@ -1031,10 +1040,10 @@ fn a_word_names_a_file_a_line_or_an_item() -> Outcome {
         assert!(one.stdout.contains("\n## `Kept::ring`"), "{one}");
     }
     let path = world.clone.canonicalize()?.join("src/main.rs");
+    fs::write(&path, long(MAIN))?;
     for file in ["main.rs", path.to_str().ok_or("a path of letters")?] {
         let outline = world.code(&[file])?;
-        let told =
-            "src/main.rs holds 7:\n     2  `start`, function\n     6  `stop`, function\n";
+        let told = "src/main.rs holds 7; `co code src/main.rs:1-420` prints its text:\n     2  `start`, function\n     6  `stop`, function\n";
         assert!(outline.stdout.contains(told), "{outline}");
     }
     let none = world.code(&["nobody"])?;
@@ -1796,8 +1805,8 @@ fn a_name_and_a_text_are_looked_for_in_one_place_alone() -> Outcome {
         none.stderr.contains("`--in nowhere` holds no file"),
         "{none}"
     );
-    let outline = world.code(&["--in", "duty.rs", "src/main.rs"])?;
-    assert!(outline.stdout.contains("src/main.rs holds 1:"), "{outline}");
+    let file = world.code(&["--in", "duty.rs", "src/main.rs"])?;
+    assert!(file.stdout.contains("     2      let one = 1;\n"), "{file}");
     for place in [
         "src/main.rs:1-2",
         "src/main.rs:2",

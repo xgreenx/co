@@ -25,6 +25,7 @@ use super::{
     LINE,
     here,
     tree::{
+        Choice,
         Source,
         Tree,
         Within,
@@ -329,7 +330,13 @@ impl Indexed {
             .filter_map(|one| Commit::read(one, holds))
             .collect();
         if commits.is_empty() {
-            writeln!(text, "None.{}", self.begins_late(source)?).ok();
+            let is_pattern =
+                matches!(subject, Subject::Text) && Choice::loose(what).is_pattern();
+            let reads = match is_pattern {
+                true => " A history looks for a text sign for sign, and as no pattern.",
+                false => "",
+            };
+            writeln!(text, "None.{reads}{}", self.begins_late(source)?).ok();
             return Ok(Histories {
                 text,
                 is_found: false,
@@ -484,11 +491,11 @@ impl Change {
                     change.lines.push(line.to_owned());
                 }
             } else if let Some(path) = line.strip_prefix("--- ") {
-                before = path.trim_start_matches("a/").to_owned();
+                before = path.strip_prefix("a/").unwrap_or(path).to_owned();
             } else if let Some(path) = line.strip_prefix("+++ ") {
                 let file = match path {
                     "/dev/null" => before.clone(),
-                    path => path.trim_start_matches("b/").to_owned(),
+                    path => path.strip_prefix("b/").unwrap_or(path).to_owned(),
                 };
                 all.push(Change {
                     file,

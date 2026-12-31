@@ -13,12 +13,14 @@ use std::{
 use co_fixtures::github::Repo as _;
 
 use super::{
+    Asks,
     Done,
     MAIN,
     Of,
     Outcome,
     STOP,
     World,
+    long,
 };
 
 const TERRAFORM: &str = "provider \"aws\" {\n  region = \"eu\"\n}\n\n# Mail.\nresource \"queue\" \"mail\" {\n  name = \"mail\"\n\n  \
@@ -166,7 +168,8 @@ fn a_text_brings_the_block_that_holds_it() -> Outcome {
 }
 
 /// Breaks: tell of an item only the commits that change how often its name stands; of a text those that leave it; lose a path that
-/// is gone; read lines of a folder that changed since as those of the last commit; or refuse a call without a name.
+/// is gone, or a folder of its path; read lines of a folder that changed since as those of the last commit; keep silent that no
+/// pattern is read; or refuse a call without a name.
 #[test]
 fn a_history_tells_what_changed_there() -> Outcome {
     let mut world = World::new()?;
@@ -178,6 +181,7 @@ fn a_history_tells_what_changed_there() -> Outcome {
     let first = format!("//! A station.\n\n{held}");
     world.commits(("src/main.rs", &first), "Say what it is")?;
     world.commits(("notes/old.md", "Gone soon.\n"), "A note")?;
+    world.commits(("b/b/note.md", "Two folders.\n"), "Below two")?;
     fs::remove_file(world.clone.join("notes/old.md"))?;
     world.head = world.clone.commit_all("No note");
     world.keeps(&[Of("stop", "src/main.rs", [8, 8, 10], false, false, &[])])?;
@@ -206,6 +210,7 @@ fn a_history_tells_what_changed_there() -> Outcome {
 
     for (what, told) in [
         ("notes/old.md", "    -Gone soon.\n"),
+        ("b/b/note.md", "  b/b/note.md:\n    +Two folders.\n"),
         (
             "src/main.rs",
             ": Say what it is\n  src/main.rs:\n    +//! A station.\n",
@@ -237,6 +242,12 @@ fn a_history_tells_what_changed_there() -> Outcome {
         places.is_sorted() && places[0].is_some(),
         "{places:?}: {told}"
     );
+    for (what, says) in [("nobody|wrote", true), ("nobody wrote", false)] {
+        let none = world.code(&["--history", what])?;
+        assert_eq!(none.code, Some(1), "{none}");
+        let pattern = none.stdout.contains("sign for sign, and as no pattern");
+        assert_eq!(pattern, says, "{none}");
+    }
     assert_eq!(world.code(&[])?.code, Some(2));
     Ok(())
 }
@@ -380,5 +391,34 @@ fn a_text_that_stands_nowhere_as_written_is_looked_for_once_more() -> Outcome {
         none.stderr.contains("`--in nowhere` holds no file here"),
         "{none}"
     );
+    Ok(())
+}
+
+/// Breaks: tell a short file of code by its outline; print it once more where it stands above; or print a long one whole, or one
+/// for which the answer has no room.
+#[test]
+fn a_short_file_of_code_comes_whole() -> Outcome {
+    let world = World::new()?;
+    let whole = "     1  /// Starts.\n     2  fn start() {\n     3      stop();\n";
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let first = asks.reads(&["src/main.rs"])?;
+    assert!(first.contains(whole), "{first}");
+    assert!(first.contains("    20  fn last() {}\n"), "{first}");
+    assert!(!first.contains("src/main.rs holds"), "{first}");
+    let again = asks.reads(&["src/main.rs"])?;
+    assert!(again.contains("still the same as above"), "{again}");
+    assert!(!again.contains(whole), "{again}");
+
+    let path = world.clone.join("src/main.rs");
+    let wide = format!("{MAIN}// {}\n", "x".repeat(30_000));
+    for text in [long(MAIN), wide] {
+        fs::write(&path, text)?;
+        let outline = world.code(&["src/main.rs"])?.stdout;
+        assert!(outline.contains("     6  `stop`, function\n"), "{outline}");
+        assert!(!outline.contains(whole), "{outline}");
+        let text = world.types(&outline, "src/main.rs holds 7; `")?.stdout;
+        assert!(text.contains(whole), "{text}");
+    }
     Ok(())
 }

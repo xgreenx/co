@@ -1258,7 +1258,7 @@ impl Head<'_> {
         .command()
     }
 
-    /// The command that prints the file at `path`: of code that has an index its `lines`, or its outline where none are given.
+    /// The command that prints the file at `path`: of code that has an index its `lines`, or where none are given all of a short one and the outline of a long one.
     /// The change named the file, so the shell gets it as one word; none where it can't be one.
     fn prints(&self, path: &str, lines: Option<&str>) -> Option<String> {
         let lines = lines.map(|lines| format!(":{lines}"));

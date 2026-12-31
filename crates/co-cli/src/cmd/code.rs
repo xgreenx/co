@@ -141,6 +141,8 @@ use crate::{
 const LISTED: usize = 60;
 /// The most items that the outline of a file names: a script that a program wrote holds thousands.
 const OUTLINE: usize = 400;
+/// The most lines of a file with code that is told by its text, and not by its outline.
+const SHORT: usize = 400;
 /// The most others of a name that stand beside the one that is printed.
 const OTHERS: usize = 8;
 /// The most bytes of code that stand whole around a line of it, where it is in no item or at the end of the lines asked for:
@@ -173,15 +175,15 @@ const SPARED: &str = "\nCode that stands in this conversation above is only name
 /// `co code <name>…`
 #[derive(Debug, Args)]
 pub struct CodeArgs {
-    /// A name by its last parts, such as `start` or `Duties::start`; a file, whose outline is printed; a line of one, as
-    /// `src/duty.rs:40`; lines of one, as `src/duty.rs:40-90`; a folder, whose files are listed; or any other
-    /// text, as it is written, or a choice such as `one|other`, read as `git grep -P` does; where no line holds it so, in other letters
-    /// and as a pattern. A name that is also a folder is the
-    /// folder with a `/` at its end. Several at once share the room of one output. A name and a single line bring
-    /// the places that call it. A name of several places brings the whole functions where these are short, else a line for
-    /// each. A text brings a line for each place, then the whole functions while there is room; in a file that is no code, such as `Cargo.toml` or one of
-    /// Terraform, the whole block. A repository without an index is read by git alone. Behind the code of a name stand the other lines that hold it, such as those of a
-    /// comment, a string or a manifest.
+    /// A name by its last parts, such as `start` or `Duties::start`; a file, whole where it is short, and of a long one with
+    /// code the outline; a line of one, as `src/duty.rs:40`; lines of one, as `src/duty.rs:40-90`; a folder, whose files are
+    /// listed; or any other text, as it is written, or a choice such as `one|other`, read as `git grep -P` does; where no line
+    /// holds it so, in other letters and as a pattern. A name that is also a folder is the folder with a `/` at its end.
+    /// Several at once share the room of one output. A name and a single line bring the places that call it. A name of several
+    /// places brings the whole functions where these are short, else a line for each. A text brings a line for each place, then
+    /// the whole functions while there is room; in a file that is no code, such as `Cargo.toml` or one of Terraform, the whole
+    /// block. A repository without an index is read by git alone. Behind the code of a name stand the other lines that hold it,
+    /// such as those of a comment, a string or a manifest.
     #[arg(required_unless_present = "history", value_name = "NAME")]
     names: Vec<String>,
     /// Tell which commits changed this, the newest first: each with its date, its message without its sign-offs, and the lines
@@ -898,16 +900,21 @@ impl Indexed {
         self.command(&words)
     }
 
-    /// What stands before the outline of `file`, which `holds` these items: where not all have a line, the command that prints
-    /// what stands behind the `first` ones.
-    fn heads(&self, file: &str, holds: &[Listed], first: usize) -> String {
+    /// What stands before an outline, with the command that prints the file's text: where not all of its items have a line, the
+    /// one too that prints what stands behind the `first` ones.
+    fn heads(&self, Outline { file, holds, lines }: &Outline, first: usize) -> String {
         let below = holds.get(first).zip(holds.last()).map(|(next, last)| {
             let lines = next.at.line..last.at.line + 1;
             let command = self.command(&[&Asked::written(file, &lines)]);
             format!(", the first {first} here, and `{command}` prints the others")
         });
         let below = below.unwrap_or_default();
-        format!("\n{file} holds {}{below}:\n", holds.len())
+        let text = lines.as_ref().map(|lines| {
+            let command = self.command(&[&Asked::written(file, lines)]);
+            format!("; `{command}` prints its text")
+        });
+        let text = text.unwrap_or_default();
+        format!("\n{file} holds {}{below}{text}:\n", holds.len())
     }
 
     /// `item` with what stands `around` it.
@@ -1458,13 +1465,23 @@ impl Indexed {
         let mut texts: Vec<&str> = Vec::new();
         // Those of the words that are the name of an item, and not its place.
         let mut names: Vec<&str> = Vec::new();
-        // The lists that are the outline of a file, with what it holds.
-        let mut outlines: Vec<(usize, String, Vec<Listed>)> = Vec::new();
-        for word in &asked.names {
-            if asked.text {
+        // The lists that are the outline of a file, each by its place among all.
+        let mut outlines: Vec<(usize, Outline)> = Vec::new();
+        let words = asked.names.iter();
+        let words =
+            words.map(|word| (word, (!asked.text).then(|| self.meant(word, within))));
+        let words: Vec<(&String, Option<Meant>)> = words.collect();
+        let files = words.iter().filter_map(|(_, meant)| match meant {
+            Some(Meant::File(file, _)) => Some(file.as_str()),
+            _ => None,
+        });
+        // One that does not read says so where it is told.
+        source.texts(files.collect()).ok();
+        for (word, meant) in words {
+            let Some(meant) = meant else {
                 texts.push(word);
                 continue;
-            }
+            };
             if (word.ends_with('/')
                 || Path::new(word)
                     .components()
@@ -1475,7 +1492,6 @@ impl Indexed {
                 found.add_folder(self, &folder);
                 continue;
             }
-            let meant = self.meant(word, within);
             is_found |= meant != Meant::Nothing;
             let lines = word.rsplit_once(':');
             let lines = lines.and_then(|(_, lines)| Asked::of(lines));
@@ -1507,16 +1523,41 @@ impl Indexed {
                     found.add_several(self, (word, &place), &all, &mut source)?;
                 }
                 Meant::File(file, holds) => {
+                    let text = source.text(&file).unwrap_or_else(|error| {
+                        writeln!(
+                            found.told,
+                            "\nThe text of `{word}` is not told: {error}"
+                        )
+                        .ok();
+                        None
+                    });
+                    let text = text.unwrap_or_default();
+                    let text: Vec<&str> = text.lines().collect();
+                    let text = Text(&text);
+                    let all = text.trimmed(1..u32::MAX).map(|(from, to)| from..to);
+                    let short = all.as_ref().filter(|all| all.len() <= SHORT);
+                    let short = short.map(|all| (all, text.size(all) + FRAME));
+                    if let Some((all, size)) = short.filter(|(_, size)| *size <= left) {
+                        left -= size;
+                        found.items.push(self.lines(&file, all.clone()));
+                        continue;
+                    }
                     let lines = holds.iter().take(OUTLINE).map(|item| {
                         format!("{:>6}  `{}`, {}\n", item.at.line, item.name, item.what)
                     });
-                    let list = List {
-                        title: format!("What {file} holds"),
-                        head: self.heads(&file, &holds, 0),
-                        count: holds.len(),
-                        lines: lines.collect(),
+                    let lines = lines.collect();
+                    let outline = Outline {
+                        file,
+                        holds,
+                        lines: all,
                     };
-                    outlines.push((found.lists.len(), file, holds));
+                    let list = List {
+                        title: format!("What {} holds", outline.file),
+                        head: self.heads(&outline, 0),
+                        count: outline.holds.len(),
+                        lines,
+                    };
+                    outlines.push((found.lists.len(), outline));
                     found.lists.push(list);
                 }
                 Meant::Files(files) => {
@@ -1611,9 +1652,9 @@ impl Indexed {
             .part()
             .saturating_sub(told.len() + MORE.len() + FRAME);
         let mut lists = List::within(lists, for_lists);
-        for (nth, file, holds) in &outlines {
+        for (nth, outline) in &outlines {
             if let Some(list) = lists.get_mut(*nth) {
-                list.head = self.heads(file, holds, list.lines.len());
+                list.head = self.heads(outline, list.lines.len());
             }
         }
         let taken =
@@ -2079,6 +2120,14 @@ impl Asked {
             _ => format!("{file}:{}-{}", lines.start, lines.end - 1),
         }
     }
+}
+
+/// A file with code that is told by what it holds.
+struct Outline {
+    file: String,
+    holds: Vec<Listed>,
+    /// Its lines, without blank ones at both ends; none where its text is not there.
+    lines: Option<Range<u32>>,
 }
 
 /// What holds some lines of a file.
