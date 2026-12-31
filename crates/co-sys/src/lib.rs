@@ -27,6 +27,8 @@ mod size;
 mod space;
 mod thread;
 mod used;
+#[cfg(all(target_os = "macos", feature = "test-helpers"))]
+mod volume;
 
 #[cfg(all(target_os = "macos", feature = "test-helpers"))]
 pub use cloned::ClonedByPath;
@@ -57,3 +59,5 @@ pub use space::{
 };
 pub use thread::ThisThread;
 pub use used::Used;
+#[cfg(all(target_os = "macos", feature = "test-helpers"))]
+pub use volume::Volume;

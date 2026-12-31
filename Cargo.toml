@@ -73,6 +73,9 @@ memmap2 = "0.9.12"
 # nix: the user database (`user`), the process at the other end of a daemon connection (`socket`), and a socket's
 # close-on-exec flag where `socket()` cannot set it (`fs`), and a signal to a process group (`signal`).
 nix = { version = "0.32.0", features = ["event", "fs", "signal", "socket", "user"] }
+# objc2-*: macOS's disk arbitration and what its calls take. Without their default features they bring no Objective-C.
+objc2-core-foundation = { version = "0.3.2", default-features = false }
+objc2-disk-arbitration = { version = "0.3.2", default-features = false }
 object = { version = "0.41.1", default-features = false, features = ["elf", "read_core", "std"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 percent-encoding = "2.3.2"

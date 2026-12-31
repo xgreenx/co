@@ -50,7 +50,10 @@ use co_core::{
     System,
 };
 #[cfg(target_os = "macos")]
-use co_sys::ClonedByPath as _;
+use co_sys::{
+    ClonedByPath as _,
+    Volume,
+};
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -473,17 +476,19 @@ enum Call {
     Swap,
     /// Connects to the socket at the first path.
     Connect,
+    /// Has the volume of the device at the first path mounted over the folder at the second.
+    Mount,
 }
 
 #[cfg(target_os = "macos")]
 impl Call {
-    const ALL: [Call; 3] = [Call::Clone, Call::Swap, Call::Connect];
+    const ALL: [Call; 4] = [Call::Clone, Call::Swap, Call::Connect, Call::Mount];
 
     /// The command line of a session that makes it with the paths `from` and `to`, and fails where it is refused.
     fn line(self, from: &str, to: &str) -> io::Result<String> {
         let program = std::env::current_exe()?;
         Ok(format!(
-            "{CALL}={self:?} {FROM}={from} {TO}={to} '{}' --exact sandbox::lock::a_call_of_the_system --ignored > /dev/null",
+            "{CALL}={self:?} {FROM}={from} {TO}={to} '{}' --exact sandbox::lock::a_call_of_the_system --ignored --nocapture > /dev/null",
             program.display()
         ))
     }
@@ -510,6 +515,7 @@ fn a_call_of_the_system() -> Outcome {
         Call::Clone => from.cloned_to(&to)?,
         Call::Swap => renameat_with(CWD, from, CWD, to, RenameFlags::EXCHANGE)?,
         Call::Connect => drop(UnixStream::connect(from)?),
+        Call::Mount => Volume::of(from.to_str().ok_or("no device")?)?.mounted_at(&to)?,
     }
     Ok(())
 }
@@ -614,10 +620,8 @@ impl Drop for Attached {
     }
 }
 
-/// Under either lock nothing is mounted, over a kept folder nor by the system's disk arbitration, though the same lines mount
-/// it outside the lock. `hdiutil mountvol` asks the arbitration for one volume; `diskutil` first asks for every disk of the
-/// machine, and on GitHub's macOS machines no answer comes. Break: leave the mounts out of either profile, and the kept
-/// folder shows the image's file.
+/// Under either lock nothing is mounted over a folder, a kept one too, though the same lines mount it outside the lock.
+/// Break: leave the mounts out of either profile, and the kept folder shows the image's file.
 #[test]
 #[cfg(target_os = "macos")]
 fn nothing_is_mounted_over_a_folder() -> Outcome {
@@ -632,8 +636,6 @@ fn nothing_is_mounted_over_a_folder() -> Outcome {
     );
     home.lock.lay(&toml::from_str::<Lock>(&table)?)?;
     // HFS+, since the partition of an APFS image does not mount: its volume is on another disk, which attach also lists.
-    // Where the arbitration mounts a volume is told by its name.
-    let volume = format!("co-lock-{}", std::process::id());
     for image in ["own.dmg", "disk.dmg"] {
         let made = Command::new("hdiutil")
             .args([
@@ -641,8 +643,6 @@ fn nothing_is_mounted_over_a_folder() -> Outcome {
                 "-quiet",
                 "-fs",
                 "HFS+",
-                "-volname",
-                &volume,
                 "-srcfolder",
                 "own",
                 image,
@@ -655,20 +655,19 @@ fn nothing_is_mounted_over_a_folder() -> Outcome {
     let held = home.folder.join("held");
     // The session under no lock is the last, since an image goes with its mount.
     for (session, word) in [("member", "kept"), ("lead", "kept"), ("owner", "theirs")] {
-        let line = "hdiutil attach -nobrowse -mountpoint held own.dmg";
-        let ran = home.runs(session, line);
-        let shown = fs::read_to_string(held.join("word"));
-        let _ = Command::new("hdiutil")
-            .args(["detach", "-force"])
-            .arg(&held)
-            .output();
-        let (_, said) = ran?;
-        assert_eq!(shown?, word, "{session}: {line}: {said}");
-
-        let line = format!("hdiutil mountvol {}", attached.volume);
-        let (_, said) = home.runs(session, &line)?;
-        let is_mounted = PathBuf::from("/Volumes").join(&volume).exists();
-        assert_eq!(is_mounted, session == "owner", "{session}: {line}: {said}");
+        for line in [
+            "hdiutil attach -nobrowse -mountpoint held own.dmg".to_owned(),
+            Call::Mount.line(&attached.volume, "held")?,
+        ] {
+            let ran = home.runs(session, &line);
+            let shown = fs::read_to_string(held.join("word"));
+            let _ = Command::new("hdiutil")
+                .args(["detach", "-force"])
+                .arg(&held)
+                .output();
+            let (_, said) = ran?;
+            assert_eq!(shown?, word, "{session}: {line}: {said}");
+        }
     }
     Ok(())
 }
