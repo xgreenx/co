@@ -116,6 +116,8 @@ struct Desk {
     posts: Arc<Mutex<Vec<PostAsk>>>,
     /// What it brings; it answers no ask for messages where that is none.
     brings: Arc<Mutex<Option<Posted>>>,
+    /// Whether the input of a call names the transcript, without which nothing stands behind an output.
+    is_transcribed: bool,
 }
 
 /// What the daemon says of a review that is open to the member.
@@ -136,6 +138,7 @@ impl Desk {
             due: Arc::default(),
             posts: Arc::default(),
             brings: Arc::default(),
+            is_transcribed: false,
         };
         fs::create_dir_all(desk.tasks.path().join("T-0001"))?;
         if let Some(open) = open {
@@ -202,8 +205,12 @@ impl Desk {
     /// What `hook` says after `command`, called by the subagent `agent` or on the main thread.
     fn says(&self, hook: &str, command: &str, agent: Option<&str>) -> Outcome<Said> {
         let agent = agent.map_or_else(String::new, |id| format!(r#""agent_id":"{id}","#));
+        let transcript = match self.is_transcribed {
+            true => r#""transcript_path":"/work/a.jsonl","#,
+            false => "",
+        };
         let input = format!(
-            r#"{{"session_id":"{CONVERSATION}","transcript_path":"/work/a.jsonl",{agent}"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","duration_ms":{},"tool_input":{{"command":"{command}"}},"tool_response":{{"stdout":"{RUN}"}}}}"#,
+            r#"{{"session_id":"{CONVERSATION}",{transcript}{agent}"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","duration_ms":{},"tool_input":{{"command":"{command}"}},"tool_response":{{"stdout":"{RUN}"}}}}"#,
             TOOK.as_millis()
         );
         let said = self.runs(hook, &input)?;
@@ -364,7 +371,10 @@ fn a_message_that_a_call_beside_the_last_act_brought_is_read_first() -> Outcome 
 /// words that nobody read.
 #[test]
 fn a_message_behind_the_output_of_the_last_act_is_read_first() -> Outcome {
-    let desk = Desk::open(Some(Vec::new()))?;
+    let desk = Desk {
+        is_transcribed: true,
+        ..Desk::open(Some(Vec::new()))?
+    };
     let log = desk.tasks.path().join("messages.jsonl");
     fs::write(&log, "")?;
     let notice = received("M-0001", Sort::Notice, &"The oven is cold. ".repeat(1_000));
@@ -388,7 +398,10 @@ fn a_message_behind_the_output_of_the_last_act_is_read_first() -> Outcome {
 /// alone, and the turn ends over a rule that nobody read.
 #[test]
 fn a_rule_behind_the_output_of_the_last_act_is_read_first() -> Outcome {
-    let desk = Desk::open(Some(Vec::new()))?;
+    let desk = Desk {
+        is_transcribed: true,
+        ..Desk::open(Some(Vec::new()))?
+    };
     let rules = desk.home.path().join(".claude/skills/rust-rules");
     fs::create_dir_all(&rules)?;
     fs::write(rules.join("SKILL.md"), "- No `unwrap`.\n".repeat(1_000))?;
