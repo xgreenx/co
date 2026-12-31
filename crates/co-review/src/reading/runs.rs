@@ -167,11 +167,12 @@ impl Span {
                         && inner.get(..at).is_some_and(Span::begins_pattern) =>
                 {
                     let rest = inner.get(at..)?;
-                    if let Some(len) = Span::pattern_len(rest) {
-                        while signs.next_if(|(next, _)| *next < at + len).is_some() {}
-                    } else {
+                    let len = Span::pattern_len(rest);
+                    if len.is_none() {
                         failed = at + rest.find('\n').unwrap_or(rest.len());
                     }
+                    let end = at + len.unwrap_or_default();
+                    while signs.next_if(|(at, _)| *at < end).is_some() {}
                 }
                 (Within::Hole(depth), '{') => *depth += 1,
                 (Within::Hole(0), '}') => {
