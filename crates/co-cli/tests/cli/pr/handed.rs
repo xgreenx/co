@@ -47,10 +47,14 @@ use co_core::{
     Env,
     Home,
     MergesWithoutOwner,
+    PrCoworkers,
+    PrOutside,
     PrRow,
     PullRequestRef,
     Refusal,
     Scope,
+    Subject,
+    Verdict,
     daemon::{
         Request,
         Route as _,
@@ -58,6 +62,7 @@ use co_core::{
     },
 };
 use co_fixtures::{
+    Program as _,
     github::Repo as _,
     store::git,
     tasks::{
@@ -65,6 +70,7 @@ use co_fixtures::{
         pull,
         session,
         takes,
+        verdict_of,
     },
 };
 use co_messages::{
@@ -82,6 +88,7 @@ use co_review::state::{
 };
 use co_store::{
     action::Action,
+    assignments::Room,
     log::LogRow as _,
     roster::{
         Began,
@@ -160,6 +167,42 @@ const SAID: &[(&str, &str)] = &[
 ];
 
 impl Case {
+    /// The daemon as it takes a review for the chat of the peer.
+    fn reader(&self, checkout: &Checkout) -> Reader {
+        let call = self.call("peer", &[], &checkout.path());
+        let env = call.get_envs();
+        let env =
+            env.filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
+        // The daemon's own names no session.
+        let env = env.filter(|(name, _)| !name.to_string_lossy().starts_with("CLAUDE"));
+        Reader {
+            store: Arc::clone(self.folder.shared()),
+            build: Build::compiled(),
+            env: Env(env.collect()),
+            copies: copies_of(self.home.path(), self.home.path().join("copies")),
+        }
+    }
+
+    /// Has the stand-in `gh`, as [`Case::gh`] wrote it, tell of these words of `ada` on [`NEW`], the first the oldest.
+    fn tells_words(&self, words: &[&str]) -> Result<(), Box<dyn Error>> {
+        let gh = self.tools.path().join("gh");
+        let script = fs::read_to_string(&gh)?;
+        let first = "case \"$*\" in\n";
+        assert_eq!(script.matches(first).count(), 1, "{script}");
+        let words = (1..).zip(words).map(|(n, text)| {
+            format!(
+                r#"{{"html_url":"{NEW}#issuecomment-{n}","user":{{"login":"ada","type":"User"}},"created_at":"2026-12-17T10:{n:02}:00Z","updated_at":"2026-12-17T10:{n:02}:00Z","author_association":"MEMBER","body":"{text}"}}"#
+            )
+        });
+        let words = words.collect::<Vec<_>>().join(",");
+        let activity = r#"{"data":{"p0":{"pullRequest":{"author":{"login":"ada","__typename":"User"},"authorAssociation":"MEMBER","commits":{"nodes":[]},"comments":{"nodes":[]},"reviews":{"nodes":[]}}}}}"#;
+        let more = format!(
+            "{first}*\"fragment Activity \"*) echo '{activity}' ;;\n*\"/issues/31/comments\"*) echo '[{words}]' ;;\n*\"/pulls/31/reviews\"*) echo '[]' ;;\n"
+        );
+        gh.script(&script.replacen(first, &more, 1))?;
+        Ok(())
+    }
+
     /// Has the stand-in `gh` tell of [`NEW`] as an open draft without a text, and take its text and that it is ready. Somebody
     /// edits the text as soon as it is written.
     fn tells_of_a_draft(&self) -> Result<(), Box<dyn Error>> {
@@ -291,7 +334,7 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     let (form, _) = told.ok_or_else(|| format!("no form: {}", first.out))?;
     nothing_is_written(&first);
     for takes in [
-        r#"- `findings`: {"where": "path:line", "text": "…", "severity": "low|medium|high""#,
+        r#"- `findings`: {"where": "path:line", "text": "…", "severity": "low|medium|high", "mend": "now|later|leave""#,
         r#"- `components`: {"name": "…", "held": true, "why": "…", "shown": ["path:line"]}"#,
     ] {
         assert!(first.out.contains(takes), "{takes}: {}", first.out);
@@ -753,7 +796,7 @@ fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error
         assert_eq!(said, (how, "a sum"), "{change:?}");
     }
 
-    let found = r#""findings": [{"where": "docs/flow.md:1", "text": "a typo that a crafted case meets, a small fix", "severity": "low", "trigger": "crafted", "fix": "small", "rule": "RC-01"}]"#;
+    let found = r#""findings": [{"where": "docs/flow.md:1", "text": "a typo that a crafted case meets, a small fix", "severity": "low", "mend": "later", "trigger": "crafted", "fix": "small", "rule": "RC-01"}]"#;
     writes(&[(r#""findings": []"#, found)])?;
     hand();
     assert_eq!(reviews(), first + 2, "with a finding");
@@ -837,10 +880,7 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     let none = part("2");
     assert_ne!(none.code, Some(0));
     assert!(none.err.contains("there is no part 2"), "{}", none.err);
-    // No copy is there, and a command writes to none.
-    let own = format!(
-        "in a clone of {REPO}: `git fetch -q origin {head}; git show '{head}:<path>'`\n"
-    );
+    let own = format!("Type it in a clone of {REPO}, of which there is no copy here.\n");
     assert_eq!(told.matches(&own).count(), 2, "{told}");
     let form = |told: &str| {
         let mut lines = told.lines();
@@ -887,9 +927,8 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
 
 /// Breaks: leave out the merge and the checks at the commit under review, or tell those of another commit; show what others say of
 /// it, which its reader has after the code; say that the checks of a push did not read, as the daemon's copy is a bare
-/// repository; name no copy that a reader without a clone can read, or not at the start, or not at a file that is left out; leave
-/// a commit that was pushed since the copy was fetched out of it; print a line that shows no file as it stands; or send the reader
-/// of a repository without an index to `co code`, which refuses there.
+/// repository; name no command that a reader without a clone can type, or not at the start, or not at a file that is left out; leave
+/// a commit that was pushed since the copy was fetched out of it; or send the reader of a repository without an index to git.
 #[test]
 fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Error>> {
     let taken = |told: &dyn Fn(&str) -> String,
@@ -909,7 +948,6 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
         let base = checkout.commit("a.txt", "one\n");
         let id = StoreId::of(case.folder.root())?;
         let state = Home::at(case.home.path()).state_dir(&id);
-        let copy = state.join(format!("copies/callers/{REPO}.git"));
         let origin = case.home.path().join("origin");
         let served = origin.join(format!("{REPO}.git"));
         bare(&checkout.path(), &served)?;
@@ -978,34 +1016,14 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
         let Opened { calls, marks, .. } = reader.takes(came, taken, &[])?;
         assert_eq!(marks.head.is_some(), is_indexed);
         let printed: String = calls.iter().map(|call| call.printed.as_str()).collect();
-        let left_out = format!(
-            "- long.txt, 25000 bytes: `git -C {} show {head}:long.txt`\n",
-            copy.display()
-        );
+        let left_out =
+            format!("- long.txt, 25000 bytes: `co code --at {REPO}@{head} long.txt`\n");
         assert!(printed.contains(&left_out), "{left_out}: {printed}");
-        let git = format!("git -C '{}'", copy.display());
-        let shows = format!("{git} show '{head}:<path>'");
-        let finds = format!("{git} grep -n '<text>' {head}");
-        let typed = format!("{shows}; {finds}")
-            .replace("<path>", "a.txt")
-            .replace("<text>", "two");
-        let ran = Command::new("sh").args(["-c", &typed]).output()?;
-        let ran = String::from_utf8(ran.stdout)?;
-        assert_eq!(
-            ran,
-            format!("two long.txt\n{head}:a.txt:1:two long.txt\n"),
-            "{typed}"
+        let line = format!(
+            "Code is searched and read with `co code --at {REPO}@{head} <name, file:lines or 'text'>…`, in any folder, several at \
+             once. Do not use `git grep`, `git show` or `sed` for it.\nIt lists a folder by its path with a `/` behind it, reads \
+             files that are no code too, and `--history <what>` tells which commits changed a name, a file or a text.\n"
         );
-        let line = match is_indexed {
-            true => format!(
-                "Code is searched and read with `co code --at {REPO}@{head} <name, file:lines or 'text'>…`, in any folder, \
-                     several at once. Do not use `git grep`, `git show` or `sed` for it.\nLists of places and files that are no \
-                     code are read as before, with no clone of your own: `{shows}`\n"
-            ),
-            false => format!(
-                "\nOther files at this commit are read with no clone of your own: `{shows}`, `{finds}`\n"
-            ),
-        };
         Ok((printed, line))
     };
 
@@ -1028,7 +1046,7 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
     for unread in [None, Some(unread)] {
         let (older, line) = taken(&|_| "c".repeat(40), unread)?;
         assert_eq!(older.matches(&line).count(), 2, "{line}: {older}");
-        assert!(!older.contains("co code --at"), "{older}");
+        assert!(!older.contains("git show '"), "{older}");
         assert!(!older.contains("checks: 9 passed"), "{older}");
     }
     Ok(())
@@ -1095,7 +1113,7 @@ fn a_function_too_long_for_one_review_stands_by_its_changed_lines()
             "{lines} lines"
         );
         assert_eq!(
-            told.contains(&format!("… in part: `git show {head}:a.rs`")),
+            told.contains(&format!("… in part: `co code --at {REPO}@{head} a.rs:")),
             is_cut,
             "{lines} lines"
         );
@@ -1320,17 +1338,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     git(&checkout.path(), &["remote", "add", "origin", &origin]);
     let heard = Heard::peer(&case);
     heard.goes_on("{}")?;
-    let call = case.call("peer", &[], &checkout.path());
-    let env = call.get_envs();
-    let env = env.filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
-    // The daemon's own names no session.
-    let env = env.filter(|(name, _)| !name.to_string_lossy().starts_with("CLAUDE"));
-    let reader = Reader {
-        store: Arc::clone(case.folder.shared()),
-        build: Build::compiled(),
-        env: Env(env.collect()),
-        copies: copies_of(case.home.path(), case.home.path().join("copies")),
-    };
+    let reader = case.reader(&checkout);
     let action = Action::review("developer", pull(NEW).into());
     let folder = checkout.path();
     let session = heard.session();
@@ -1379,7 +1387,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     };
     let led = reader.takes(came_to_lead, led, &[])?.calls;
     let led: String = led.iter().map(|call| call.printed.as_str()).collect();
-    let alone = "The change stands here without the code around it: `git show";
+    let alone = "The change stands here without the code around it: `co code --at ";
     assert!(led.contains(alone) && led.contains("+line 8999 of it\n"));
     assert!(led.contains("Your review's form: ") && !led.contains("not known here"));
     assert!(!all.contains(alone) && all.contains("not known here"));
@@ -1423,6 +1431,97 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
 
     fs::write(case.tools.path().join("gh"), "#!/bin/sh\nexit 1\n")?;
     assert_eq!(reader.takes(came(folder), taken, &[])?.calls, []);
+    Ok(())
+}
+
+/// Breaks: lay a coworker's words into the first look, where they would lead its reader; leave them out of the next one, or stand them behind
+/// the change; count them as read though the chat never got them; or tell them once more.
+#[test]
+fn a_coworkers_new_words_stand_before_the_change_once_it_is_read_again()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    case.gh(&checkout.commit("a.txt", "two\n"), &base);
+    case.tells_words(&["Shall we reuse the lock?"])?;
+    case.linked(NEW);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let heard = Heard::peer(&case);
+    heard.goes_on("{}")?;
+    let outside = PrOutside {
+        url: pull(NEW),
+        author: "ada".to_owned(),
+    };
+    let theirs = PrCoworkers { url: pull(NEW) };
+    let watcher = session("co-watch");
+    let folder = &case.folder;
+    folder.append(&case.task, &watcher, outside.into(), None)?;
+    folder.append(&case.task, &watcher, theirs.into(), None)?;
+
+    let reader = case.reader(&checkout);
+    let action = Action::review("developer", pull(NEW).into());
+    let (member, path) = (heard.session(), checkout.path());
+    let came = Came {
+        session: &member,
+        conversation: heard.conversation,
+        folder: path.to_str().ok_or("a path")?,
+        action: &action,
+    };
+    let taken = || Taken {
+        change: pull(NEW).into(),
+        said: TAKEN.to_owned(),
+        reads: Scope::Whole,
+        action: Some(action.clone()),
+        moves: false,
+    };
+    let laid = |opened: &Opened| -> String {
+        opened
+            .calls
+            .iter()
+            .map(|call| call.printed.as_str())
+            .collect()
+    };
+    let lands = |opened: Opened| -> Result<(), Box<dyn Error>> {
+        heard.goes_on("{}")?;
+        let calls = LaidCalls {
+            marks: opened.marks,
+            length: fs::metadata(heard.transcript())?.len(),
+            commands: Vec::new(),
+            left: Vec::new(),
+        };
+        Ok(reader.lands(came, &calls)?)
+    };
+    let first = reader.takes(came, taken(), &[])?;
+    let text = laid(&first);
+    assert!(text.contains("1+two"), "{text}{:?}", case.gh_calls());
+    assert!(!text.contains("Shall we reuse the lock?"), "{text}");
+    assert!(text.contains("Each says `goes_out`"), "{text}");
+    lands(first)?;
+    let changes = Verdict {
+        subject: Subject::from(&pull(NEW)).into(),
+        ..verdict_of("developer", Decision::Changes)
+    };
+    folder.append(&case.task, &session(&member), changes.into(), None)?;
+
+    case.gh(&checkout.commit("a.txt", "two\nthree\n"), &base);
+    case.tells_words(&["Shall we reuse the lock?", "It is mended now."])?;
+    let again = reader.takes(came, taken(), &[])?;
+    let text = laid(&again);
+    let new = text.find("## What is new on the request");
+    let [asked, mended, change] =
+        ["Shall we reuse the lock?", "It is mended now.", "+three"]
+            .map(|words| text.find(words));
+    assert!(new.is_some() && new < asked, "{text}");
+    assert!(asked < mended && mended < change, "{text}");
+
+    let unlaid = laid(&reader.takes(came, taken(), &[])?);
+    assert!(unlaid.contains("It is mended now."), "{unlaid}");
+    lands(again)?;
+    let own = heard.takes(&checkout.path());
+    assert!(!own.contains("It is mended now."), "{own}");
+    assert!(!own.contains("## What is new on the request"), "{own}");
     Ok(())
 }
 
@@ -1638,7 +1737,7 @@ impl Daemon {
                 next: Next {
                     session: chat.session(),
                     action: action.clone(),
-                    apart: false,
+                    room: Room::Any,
                     read: Vec::new(),
                 },
                 conversations: conversations.into(),

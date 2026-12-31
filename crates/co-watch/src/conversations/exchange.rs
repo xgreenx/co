@@ -12,7 +12,6 @@ use std::{
     fmt,
     fs,
     io,
-    ops::Not,
     os::unix::fs::MetadataExt as _,
     path::{
         Path,
@@ -67,6 +66,7 @@ use co_store::{
         Endings,
         UNNAMED,
     },
+    assignments::Room,
     exchanges::Exchanges,
     fresh_reviews::Cache,
     roster::{
@@ -132,9 +132,8 @@ pub struct Next {
     pub session: String,
     /// What it goes on with.
     pub action: Action,
-    /// Whether it does so in no conversation that knows anything else: who wrote a change reviews it apart from the work, and a
-    /// research is answered apart from any.
-    pub apart: bool,
+    /// Which conversation it does so in.
+    pub room: Room,
     /// The messages it read since it took that: no other conversation knows them.
     pub read: Vec<MessageId>,
 }
@@ -288,9 +287,9 @@ struct Move {
     worked: Vec<Action>,
     /// The action that the chat goes on with.
     action: Action,
-    /// Whether it goes on in no conversation that knows anything else.
-    #[serde(default, skip_serializing_if = "Not::not")]
-    apart: bool,
+    /// Which conversation it goes on in.
+    #[serde(flatten)]
+    room: Room,
     /// The messages that the conversation which the chat ran read last.
     read: Vec<MessageId>,
     /// The calls that open the action, from right before the transcript is written with them.
@@ -301,7 +300,12 @@ struct Move {
 impl Move {
     /// Whether the chat can go on in a conversation that has all this `known`, which the daemon `begun`.
     fn fits(&self, (known, begun): (&[Action], bool)) -> bool {
-        !self.apart || (begun && known == slice::from_ref(&self.action))
+        match self.room {
+            Room::Any => true,
+            Room::Apart => begun && known == slice::from_ref(&self.action),
+            // Its member may have done something else in it since.
+            Room::Own => Action::keeper(known) == Some(&self.action),
+        }
     }
 
     /// What keeps the conversation of the chat of `session`, which has all this `known` of its own, where the chat goes on in
@@ -725,7 +729,8 @@ impl Conversations {
         if let Some(lies) = &found.lies {
             let transcript = Transcript::at(lies.clone());
             // What stands in no summary is known there alone.
-            if self.is_past(&transcript, now)
+            if one.room != Room::Own
+                && self.is_past(&transcript, now)
                 && self.is_summed(store, &found.knows, &transcript)?
             {
                 found.past = found.lies.take();
@@ -1082,7 +1087,7 @@ impl<C: Chats> Exchange<C> {
             kept_by: Action::keeper(&known).cloned(),
             worked,
             action: next.action.clone(),
-            apart: next.apart,
+            room: next.room,
             read: next.read.clone(),
             laid: None,
         };
@@ -1651,7 +1656,7 @@ impl<C: Chats> Duty for Exchange<C> {
                 let Next {
                     session,
                     action,
-                    apart,
+                    room,
                     read: _,
                 } = &next;
                 let member = roster.by_session(session);
@@ -1672,7 +1677,7 @@ impl<C: Chats> Duty for Exchange<C> {
                 let running = roster.running.get(session);
                 let same = |one: &Move| {
                     one.action == *action
-                        && one.apart == *apart
+                        && one.room == *room
                         && running.is_some_and(|now| now.conversation == one.conversation)
                 };
                 let ended = match waiting.remove(session).filter(same) {

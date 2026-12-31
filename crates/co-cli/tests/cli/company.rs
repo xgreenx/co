@@ -5,13 +5,16 @@ mod block;
 mod changes;
 mod costs;
 mod design;
+mod findings;
 mod finish;
 mod hand;
 mod leave;
 mod offers;
 mod plan;
+mod reply;
 mod shape;
 mod take;
+mod theirs;
 mod turn_end;
 mod verdict;
 

@@ -37,9 +37,12 @@ use co_core::{
     Joined,
     Left,
     MANAGER,
+    Mend,
     PathRule,
+    PrCoworkers,
     PrJoined,
     PrLinked,
+    PrOutside,
     PrRow,
     PrSettled,
     PrState,
@@ -324,8 +327,10 @@ impl Bench {
             typed: None,
             words: &[],
             judged: &[],
+            answers: &[],
             clone: None,
             taken: None,
+            rounds: &[],
             reading: &[],
             tasks: None,
         }
@@ -821,13 +826,15 @@ fn a_seat_records_typed_fields_with_no_run_file() -> Outcome {
         },
     )?;
     assert!(bench.thread().contains(
-        "1. drops the row.\n   Where: build/co/task.py:3\n   Severity: medium\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
+        "1. drops the row.\n   Where: build/co/task.py:3\n   Severity: medium\n   Mend: now\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
          Components:\n- `task.py`'s callers: held because the change reaches none. (`build/co/task.py:3`)"
     ));
     let [verdict] = task.on_pr().try_into().map_err(|_| "one verdict")?;
     let tags = Tags {
         place: "build/co/task.py:3".into(),
         severity: Some(Severity::Medium),
+        mend: Some(Mend::Now),
+        goes_out: None,
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".into(),
@@ -1099,6 +1106,32 @@ fn a_verdict_on_a_pr_github_reports_closed_records_the_settle_once() -> Outcome 
     Ok(())
 }
 
+/// Break: settle a coworker's merged request at the first verdict after it and say nothing of its review, and nobody else reads it.
+#[test]
+fn a_verdict_on_a_coworkers_merged_pr_leaves_its_other_seats_open() -> Outcome {
+    let mut bench = Bench::seated(&[])?;
+    bench.github.prs.get_mut(URL).ok_or("the PR")?.state = PrState::Merged;
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "ada".to_owned(),
+    };
+    let theirs = PrCoworkers { url: pull(URL) };
+    for body in [Body::from(outside), theirs.into()] {
+        bench
+            .folder
+            .append(&bench.task, &member("developer"), body, None)?;
+    }
+    let read = Judgment {
+        decision: Some(Decision::Approve),
+        note: "read",
+        ..bench.ask()
+    };
+    let task = bench.verdict("team-lead", read)?;
+    assert_eq!(task.goes_on(&pull(URL)), Some(&*AT_HEAD));
+    assert_eq!(task.recorded_state(&pull(URL)), PrState::Merged);
+    Ok(())
+}
+
 /// Breaks: keep what the link said once the files say otherwise, and code pushed to a design leaves its row open for ever,
 /// or a design that lost its code ends the row.
 #[test]
@@ -1329,9 +1362,7 @@ fn a_seat_judges_each_of_its_findings_and_approves_over_no_serious_one() -> Outc
     );
     let refused = refused.refused();
     assert!(
-        refused.starts_with(
-            "approve with open finding(s) of a medium or high severity: medium 2 of"
-        ),
+        refused.starts_with("approve with open finding(s) to be mended now: medium 2 of"),
         "{refused}"
     );
     let mended = Judged {
@@ -1369,7 +1400,7 @@ fn a_plain_approve_answers_for_the_open_findings_too() -> Outcome {
 
         let refused = bench.verdict("peer", bench.approve()).refused();
         assert!(
-            refused.starts_with("approve with open finding(s) of a medium or high")
+            refused.starts_with("approve with open finding(s) to be mended now")
                 && refused.contains("--findings"),
             "{harness}: {refused}"
         );
@@ -3127,11 +3158,9 @@ fn for_names_the_manager_s_subagent_s_position() -> Outcome {
         "since: {}, the head of your last developer verdict",
         clone.heads[4]
     )));
-    assert!(
-        printed.contains(
-            "are open; `prior` judges each:\n1. medium, a.txt:3: drops the row."
-        )
-    );
+    assert!(printed.contains(
+        "are open; `prior` judges each:\n1. medium, now, a.txt:3: drops the row."
+    ));
     Ok(())
 }
 
@@ -3148,7 +3177,7 @@ fn both_print_the_findings_of_the_caller_s_own_last_changes() -> Outcome {
     };
     clone.typed("peer", &clone.heads[4], changes)?;
     let listed = "these findings of your developer verdicts are open; `prior` judges each:\n\
-                  1. medium, a.txt:3: drops the row.\n   Twice.\n\n";
+                  1. medium, now, a.txt:3: drops the row.\n   Twice.\n\n";
     for since in [false, true] {
         assert!(
             clone.diff("peer", since, None)?.contains(listed),

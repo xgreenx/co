@@ -317,6 +317,11 @@ impl Hands {
             | Body::Blocker(_)
             | Body::Deployed(_)
             | Body::PrOutside(_)
+            | Body::ReplyBegun(_)
+            | Body::ReplyUndone(_)
+            // The daemon posts what a team lead sends, and takes their other ends of an item with it.
+            | Body::OwedEnded(_)
+            | Body::ReviewEnded(_)
             | Body::Published(_)
             | Body::RunOver(_)
             | Body::Paused(_)
@@ -333,7 +338,10 @@ impl Hands {
             // co writes the second with a step that it takes by itself.
             | Body::Learned(_)
             | Body::LearnedOwed(_)
+            // co writes the second beside the first, by what GitHub says of who opened it.
             | Body::PrLinked(_)
+            | Body::PrCoworkers(_)
+            | Body::WordAnswered(_)
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
             | Body::PrHolds(_)
@@ -343,6 +351,8 @@ impl Hands {
             | Body::PrWentInto(_)
             | Body::PushCounts(_)
             | Body::PrLook(_)
+            // co writes it with a verdict too, by what GitHub says.
+            | Body::ReviewOwed(_)
             // Of a change that no pull request shows it is refused beside this table.
             | Body::PrSettled(_)
             // This, `LookTaken` and `LookEnded` are taken only together, as `co look fails` writes them.

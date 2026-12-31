@@ -79,7 +79,8 @@ fn activity([opener, commenter, reviewer]: [&str; 3]) -> String {
 /// An open PR of `head.graphql` by a person GitHub ties to the repository by `association`.
 fn head(association: &str) -> String {
     format!(
-        r#"{{"pullRequest": {{"headRefOid": "cccccccccccccccccccccccccccccccccccccccc", "additions": 1, "deletions": 0,
+        r#"{{"pullRequest": {{"headRefOid": "cccccccccccccccccccccccccccccccccccccccc", "title": "Keys",
+            "createdAt": "2026-12-17T08:00:00Z", "readied": {{"nodes": []}}, "additions": 1, "deletions": 0,
             "changedFiles": 1, "state": "OPEN", "isDraft": false, "headRefName": "b", "isCrossRepository": false, "author": {{"login": "bo", "__typename": "User"}},
             "authorAssociation": "{association}", "baseRefName": "main", "timelineItems": {{"nodes": []}},
             "reviewRequests": {{"nodes": []}}, "requests": {{"nodes": []}}}}}}"#

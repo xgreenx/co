@@ -2,6 +2,7 @@
 //! files. No model, request or code stands behind it.
 
 mod asked;
+mod coworker;
 mod handed_on;
 mod lent;
 
@@ -625,6 +626,14 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
         let review = Action::review("developer", pull(URL).into());
         let (chat, kept) = (way.file(DEV), way.stored(&work)?);
         way.writes("08:00", takes(ROW))?;
+        let answer = way
+            .duty
+            .home
+            .cache("co/answers")
+            .join(RUNS)
+            .join("1-1.json");
+        fs::create_dir_all(answer.parent().ok_or("a folder")?)?;
+        fs::write(&answer, "an answer of `co code` that waits")?;
         way.writes(
             "09:10",
             PrRow {
@@ -651,6 +660,7 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
         );
         assert_eq!(fs::read_to_string(&kept)?, talk);
         assert!(!fs::read_to_string(&chat)?.contains("the work"));
+        assert!(!answer.exists(), "it waits for the work");
         assert_eq!(way.knows()?, slice::from_ref(&review));
         assert_eq!(way.case.roster()?.begun_for(DEV), Some(&review));
 
@@ -686,6 +696,7 @@ fn a_piece_goes_its_whole_way_also_where_the_daemon_stops() -> Outcome {
         assert_eq!(fs::read_to_string(&chat)?, talk);
         assert_eq!(fs::read_to_string(&kept_review)?, read);
         assert!(!kept.exists());
+        assert!(answer.exists(), "the work has it again");
         assert_eq!(way.knows()?, slice::from_ref(&work));
         let [brought, _, again] = way.hears()?;
         assert!(brought.contains("The page needs a title."), "{brought}");

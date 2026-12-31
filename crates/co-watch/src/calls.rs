@@ -6,7 +6,7 @@
 //! without a take, while free. An architect's seat waits first until the question about the design of the request is
 //! answered, and its ask says the answer. An ask without a verdict goes back to the role after [`Waits::seat`]. It ends with the
 //! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held for a finding; any other
-//! hold stops the merge alone. Where a request is to
+//! hold stops the merge alone. A coworker's request that merged or closed keeps its seats and its asks until its review is over. Where a request is to
 //! merge by a decision of the owner that does not name it, an architect and a security auditor are called too, to say
 //! whether the words cover it.
 
@@ -406,8 +406,10 @@ enum Stage {
 }
 
 impl Stage {
-    fn of(head: &Head) -> Stage {
+    /// Of a request at `head`; `goes_on` says that its review does so after its end.
+    fn of(head: &Head, goes_on: bool) -> Stage {
         match (head.state, head.draft) {
+            (PrState::Merged | PrState::Closed, false) if goes_on => Stage::Ready,
             (PrState::Open, true) => Stage::Draft,
             (PrState::Open, false) => Stage::Ready,
             (PrState::Merged | PrState::Closed, _) => Stage::Over,
@@ -601,6 +603,10 @@ pub(crate) struct Open {
     called: BTreeSet<RoleKey>,
     /// Whether its author may stand for the reviews every request needs.
     own: bool,
+    /// Whether a coworker opened it, as its task has it.
+    is_coworkers: bool,
+    /// Whether it merged or closed and its review goes on: a coworker's.
+    goes_on: bool,
     events: usize,
     /// When its last verdict was given, where its task changed since the last look.
     judged: Option<At>,
@@ -615,6 +621,12 @@ impl Open {
         iter::once(self.change.clone()).chain(number).collect()
     }
 
+    /// Whether somebody outside the company opened it, where `is_ours` says that GitHub shows an account of the company there. The
+    /// owner's own is a coworker's, and the program's is nobody's.
+    fn is_from_outside(&self, is_ours: bool) -> bool {
+        self.outside.is_some() && (self.is_coworkers || !is_ours)
+    }
+
     /// Those of `index` that are called for at `now`, each once, by the task it belongs to; and what keeps the seats of the
     /// others closed.
     fn all(
@@ -625,7 +637,7 @@ impl Open {
         drafts: &DraftBox,
     ) -> (Vec<Open>, Closed) {
         let (mut open, mut shut) = (Vec::new(), Closed::default());
-        for listed in index.unsettled() {
+        for listed in index.to_review() {
             let (task, name, author) = (listed.task, listed.change, listed.author);
             let events = task.events.len();
             let subject = name.subject();
@@ -699,6 +711,8 @@ impl Open {
                 asks_owner,
                 called: BTreeSet::new(),
                 own,
+                is_coworkers: task.is_coworkers(name),
+                goes_on: task.goes_on(name).is_some(),
                 events,
                 judged: (!same).then(|| Open::judged(task, name)).flatten(),
                 changed: (!same).then(|| Arc::clone(task)),
@@ -1099,7 +1113,7 @@ impl Round<'_> {
         } = self.open;
         let whose = match outside {
             // The program names itself where it links a request of its own, and a stranger may have the same name.
-            Some(login) if !self.ours => {
+            Some(login) if self.open.is_from_outside(self.ours) => {
                 format!("{login}'s, from outside the company")
             }
             _ => format!("{}'s", self.members.directory.label(author)),
@@ -1109,6 +1123,9 @@ impl Round<'_> {
             whose += &format!(
                 " It mends {merged}: ask for changes where it does more than that."
             );
+        }
+        if self.open.goes_on {
+            whose += " It merged or closed, and its review goes on: what you find is for a next change of its author.";
         }
         whose
     }
@@ -1173,6 +1190,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             if one.judged.zip(read).is_some_and(|(at, read)| at >= read) {
                 looked.remove(&one.change);
             }
+            // Its end was read before the task heard of it.
+            if one.goes_on
+                && looked
+                    .get(&one.change)
+                    .is_some_and(|live| live.stage == Stage::Over)
+            {
+                looked.remove(&one.change);
+            }
             if let Some(opened) = &one.here {
                 looked.insert(one.change.clone(), Live::of(opened, now));
             }
@@ -1186,11 +1211,18 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         if due.is_empty() {
             return;
         }
+        let goes_on: BTreeSet<&PullRequestRef> = open
+            .iter()
+            .filter(|one| one.goes_on)
+            .filter_map(|one| one.change.pull_request())
+            .collect();
+        let stage =
+            |pr: &PullRequestRef, head: &Head| Stage::of(head, goes_on.contains(pr));
         // Where GitHub answers nothing, the store alone still tells what keeps some of them closed.
         let (heads, mut unread) = Answers::of(self.github.heads(&due), &due).apart();
         let asked: Vec<PullRequestRef> = heads
             .iter()
-            .filter(|(_, head)| Stage::of(head) == Stage::Ready)
+            .filter(|(pr, head)| stage(pr, head) == Stage::Ready)
             .map(|(pr, _)| pr.clone())
             .collect();
         let mut paths = ByPr::new();
@@ -1205,7 +1237,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             if unread.why(&pr).is_some() {
                 continue;
             }
-            let stage = Stage::of(&head);
+            let stage = stage(&pr, &head);
             let files = match paths.remove(&pr).flatten() {
                 Some(paths) => Ok(Some(paths)),
                 None if stage == Stage::Ready => self.alone(&pr),
@@ -1499,6 +1531,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 unknown.insert(one.change.to_string());
                 continue;
             };
+            if live.stage == Stage::Over && one.is_coworkers {
+                // Its task has yet to hear of the end, and then tells that the review goes on: its readers keep their seats.
+                unknown.insert(one.change.to_string());
+                continue;
+            }
             let calling = live.calling(one);
             if calling == Calling::Nothing {
                 continue;

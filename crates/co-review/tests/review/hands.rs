@@ -25,6 +25,7 @@ use co_core::{
     PrUntagged,
     PushLetGo,
     PushRef,
+    ReviewEnded,
     ScopePlaces,
     TakeSaid,
     Taken,
@@ -259,8 +260,14 @@ fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
             assert_eq!(taken.is_ok(), may, "{key}: {taken:?}");
         }
     }
-    let refused = case.adds("manager", &case.log(), cancelled)?;
-    assert!(refused.is_err(), "{refused:?}");
+    let ended = ReviewEnded {
+        url: pull(URL),
+        head: commit_id(HEAD),
+    };
+    for line in [cancelled.to_owned(), case.event("manager", ended)?] {
+        let refused = case.adds("manager", &case.log(), &line)?;
+        assert!(refused.is_err(), "{refused:?}");
+    }
     Ok(())
 }
 

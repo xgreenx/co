@@ -25,6 +25,7 @@ use co_core::{
     PushRef,
     Refusal,
     Refuses,
+    ReviewRound,
     RoleKey,
     SECURITY_AUDITOR,
     Scope,
@@ -36,6 +37,7 @@ use co_core::{
     TaskId,
     Verdict,
     VerdictAct,
+    WordAnswered,
     Work,
 };
 use co_store::{
@@ -126,10 +128,14 @@ pub struct Judgment<'a> {
     pub words: &'a [Word],
     /// The judgements of the author's answers that go into the record with the verdict ([`Company::weigh`]).
     pub judged: &'a [AnswerRow],
+    /// What it answers the words of the coworker who opened the request: a team lead reads each before it goes out.
+    pub answers: &'a [WordAnswered],
     /// The clone a typed read since the reviewer's own last verdict is measured in.
     pub clone: Option<&'a Checkout>,
     /// Since when the session has the review.
     pub taken: Option<At>,
+    /// The rounds of the review; empty for one that was not asked in rounds.
+    pub rounds: &'a [ReviewRound],
     /// Who has a seat of the change now.
     pub reading: &'a [HasSeat],
     /// Every task, where the caller has read them; with none the write reads them.
@@ -159,31 +165,32 @@ pub struct Said<'w> {
 }
 
 impl Judgment<'_> {
-    /// The decision it gives; refused where it names none, or says beside its typed fields what those hold.
-    fn decided(&self) -> Result<Decision, Refusal> {
+    /// Refuses `checks` where one says a word on a decision and names none.
+    pub(crate) fn names_decisions(checks: &[String]) -> Result<(), Refusal> {
         let (covers, not_covered) = (Verdict::COVERS, Verdict::NOT_COVERED);
-        let named =
-            |check: &String, word| check.strip_prefix(word).map(str::parse::<DecisionId>);
         let misnamed = |check: &&String| {
-            let ids = [covers, not_covered].map(|word| named(check, word));
-            ids.into_iter().flatten().any(|id| id.is_err())
+            let ids = [covers, not_covered].map(|word| check.strip_prefix(word));
+            let mut ids = ids.into_iter().flatten();
+            ids.any(|id| id.parse::<DecisionId>().is_err())
         };
-        let bad: Vec<&str> = self
-            .checks
-            .iter()
-            .filter(misnamed)
-            .map(String::as_str)
-            .collect();
-        if !bad.is_empty() {
-            return Err(Refusal::new(format!(
+        let bad: Vec<&str> = checks.iter().filter(misnamed).map(String::as_str).collect();
+        match bad.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::new(format!(
                 "--checks {}: {covers} and {not_covered} name one decision id, as {covers}P-0001.",
                 bad.join(", ")
-            )));
+            ))),
         }
-        let mut covered = self
-            .checks
-            .iter()
-            .filter_map(|check| named(check, covers)?.ok());
+    }
+
+    /// The decision it gives; refused where it names none, or says beside its typed fields what those hold.
+    fn decided(&self) -> Result<Decision, Refusal> {
+        Judgment::names_decisions(self.checks)?;
+        let covered = self.checks.iter();
+        let mut covered = covered.filter_map(|check| {
+            let id = check.strip_prefix(Verdict::COVERS)?;
+            id.parse::<DecisionId>().ok()
+        });
         if let Some(id) = covered.find(|id| Verdict::denies(self.checks, *id)) {
             return Err(Refusal::new(format!(
                 "--checks says that {id} covers the change and that it does not: say one of the two."
@@ -449,7 +456,7 @@ impl Company<'_> {
     /// On a PR, the member that linked it records its self-review and every other member a review. A standing
     /// member reviews a PR or a push of any task in its role's position, under its staff name. The text is
     /// the verdict's thread message, written in the same commit; without it the note is. An approve of a PR names its
-    /// live head and, plain or typed, leaves no finding of its role above a low severity open. A typed review
+    /// live head and, plain or typed, leaves no finding of its role open that is mended now. A typed review
     /// (`co verdict --findings`), at the live head, gives the decision and the message: a
     /// review in a role `reviews.toml` lists as a seat, by a member in Claude Code, is one, but for an approve that
     /// agrees with the team lead's decision over its `changes`. A typed read of the change since its reviewer's own
@@ -470,23 +477,26 @@ impl Company<'_> {
             store.write(|write| {
                 let mut task = company.judge(write, asked, subject, decision)?;
                 write.add_answers(asked.task_id, asked.judged, "judged")?;
+                for one in asked.answers {
+                    task =
+                        company.append(write, asked.task_id, one.clone().into(), None)?;
+                }
                 let of_link = task.link_of(subject).zip(asked.live);
                 if let Some((pr, live)) = &of_link
                     && let Read::Head(head) = &live.read
                 {
                     task = company.reads_kind(write, task, pr, &head.files)?;
                 }
-                let settled =
-                    of_link.and_then(|(pr, live)| live.unrecorded_settle(&task, &pr));
-                match (subject, settled) {
-                    (Subject::Route, _) => {
-                        company.advanced(write, asked.task_id, &Seen::default())
-                    }
-                    (_, Some(settled)) => {
-                        company.append(write, asked.task_id, settled.into(), None)
-                    }
-                    _ => Ok(task),
+                if *subject == Subject::Route {
+                    return company.advanced(write, asked.task_id, &Seen::default());
                 }
+                let Some((pr, live)) = of_link else {
+                    return Ok(task);
+                };
+                while let Some(lacks) = live.unrecorded_settle(&task, &pr) {
+                    task = company.append(write, asked.task_id, lacks, None)?;
+                }
+                Ok(task)
             })
         })
     }
@@ -569,6 +579,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let first = task.first_name(subject).into_owned();
         let subject = &first;
         self.clean(asked.note)?;
+        for one in asked.answers {
+            self.clean(&one.text)?;
+        }
         if let Some(text) = asked.text {
             if !matches!(subject, Subject::Change(_) | Subject::PullRequest(_)) {
                 return Err(Refusal::new(
@@ -725,6 +738,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             if let Some(why) = typed.refusal(&head.files, &prior) {
                 return Err(why.into());
             }
+            if task.is_coworkers(on_pr.change) {
+                typed.may_go_out()?;
+            }
             let found = prior.last().map(|one| one.at);
             let times = task.verdict_times(on_pr.change, voice, &role);
             let lead = self.config.roles.holder(TEAM_LEAD);
@@ -852,6 +868,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             text = Some(rendered);
         }
         if let Some(on_pr) = pr
+            && decision == Decision::Changes
+            && asked.typed.is_none()
+            && task.is_coworkers(on_pr.change)
+        {
+            return Err(Refusal::new(format!(
+                "a coworker opened {subject}, and a team lead sends them each finding: write yours as typed fields and record `co \
+                 verdict {task_id} {subject} --sha <head> --findings <file.json>`"
+            ))
+            .into());
+        }
+        if let Some(on_pr) = pr
             && decision == Decision::Approve
             && let Some(why) =
                 Self::still_open(&task, (on_pr.change, voice, &role), &judged)
@@ -932,6 +959,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 (false, false) => None,
             },
             taken: asked.taken,
+            rounds: asked.rounds.to_vec(),
         };
         let text = text.unwrap_or_else(|| asked.note.to_owned());
         self.append(write, task_id, body.into(), Some(&text))
@@ -1059,7 +1087,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(listed && staff.is_claude(&self.session.id))
     }
 
-    /// Why `member` does not approve the change in `role`: a finding of more than a low severity is open there that `judged`
+    /// Why `member` does not approve the change in `role`: a finding that is mended now is open there that `judged`
     /// does not end. Of the change's author only its own count, and nobody else answers for those.
     fn still_open(
         task: &Task,
@@ -1091,7 +1119,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             })
             .collect();
         Some(Refusal::new(format!(
-            "approve with open finding(s) of a medium or high severity: {}. They are mended in this request, so the \
+            "approve with open finding(s) to be mended now: {}. They are mended in this request, so the \
              decision is changes, unless your review in `--findings <file.json>` says for each what ended it, under `prior`, or \
              under `lifts` for another's",
             open.join("; ")

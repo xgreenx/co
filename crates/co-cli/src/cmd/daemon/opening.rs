@@ -30,7 +30,10 @@ use co_messages::{
     messages::left_open::Owed,
     msg::runs::Runs,
 };
-use co_review::reading::Printed;
+use co_review::{
+    kept::mark,
+    reading::Printed,
+};
 use co_session::shown::ShownCall;
 use co_store::{
     Row,
@@ -187,12 +190,16 @@ impl Reader {
         };
         let env = self.env_of(came);
         let place = self.place(&env, came);
-        let Prints { calls, keeps, head } =
-            SeatArgs::opened((&place, &self.store), (taken, &owed), &self.copies)?;
+        let Prints {
+            calls,
+            keeps,
+            words,
+            head,
+        } = SeatArgs::opened((&place, &self.store), (taken, &owed), &self.copies)?;
         let parts = calls.iter().flat_map(|call| SeenPart::marks(&call.printed));
         let look = keeps.map(|keeps| serde_json::to_string(&keeps));
         let marks = Marks {
-            parts: parts.collect(),
+            parts: parts.chain(words.iter().map(|one| mark(one))).collect(),
             look: look.transpose().map_err(Refusal::of)?,
             head,
             ..Marks::default()

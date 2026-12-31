@@ -1,8 +1,11 @@
-//! The row for what a merged request left open: each finding that no later review judged goes into the task's plan, so
-//! somebody mends it. With a medium or a high one, which a person merged over, the row stands first in its task. The row and
-//! the line that says which findings it holds are one write, so a finding stands in one row alone, however often this runs. A
-//! small finding on a file that an open row of small findings names already goes into that row, while none of its requests is
-//! open and no merged one ends it. Any other that comes later makes a row of its own.
+//! The rows for what merged requests left open: each finding that no later review judged goes into a plan, so somebody mends
+//! it. A row and the lines that say which findings it holds are one write, so a finding stands in one row alone, however often
+//! this runs.
+//!
+//! What was to be mended before the merge, over which a person merged, makes a row of the request's own task at once, first in
+//! its order. What the reviews left for later waits where it is stored until a row of it is due: [`FULL`] findings on one
+//! repository, or fewer once the oldest merged [`WAITS`] ago. That row is written whole, into the task that `later` of
+//! `reviews.toml` names, else into the request's own.
 
 use std::{
     cmp::Reverse,
@@ -10,42 +13,54 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    mem,
-    slice,
+    iter,
+    sync::Arc,
 };
 
 use co_core::{
-    Cell as _,
+    At,
     ChangeName,
     DEVELOPER,
     Leftover,
+    MANAGER,
     Refusal,
     Repo,
-    Severity,
+    ReposAdded,
+    TEAM_LEAD,
     TaskId,
+    daemon::Route,
 };
 use co_store::{
     NewCell,
     Plan,
     Points,
-    Row,
+    called::called,
     order::{
         End,
         Put,
         Subtask,
     },
-    roster::Roster,
+    roster::{
+        Directory,
+        Roster,
+    },
     spec::SERVES_NONE,
     steps::{
         GivenSteps,
         StepText,
     },
+    store::Write,
     task::{
+        LeftBy,
+        MergedFinding,
         Of,
-        OpenFinding,
         Task,
         Tasks as _,
     },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 
 use crate::{
@@ -54,11 +69,26 @@ use crate::{
         CompanyError,
     },
     findings::Place,
-    plan::HandFile,
 };
 
-/// How many findings make a row of one point; more make one of two.
+/// How many findings that a merge by hand left make a row of one point; more make one of two.
 const ONE_POINT: usize = 3;
+/// The points of a row of findings for later.
+const LATER_POINTS: &str = "2";
+/// How many findings for later make a full row.
+const FULL: usize = 8;
+/// How long after its merge a finding for later waits for a full row.
+const WAITS: SignedDuration = SignedDuration::from_hours(24);
+/// `findings.row`: the daemon writes the findings for later that wait on a repository, or on all where none is named, into rows
+/// at once, for a team lead or the manager. It answers the rows.
+pub struct FindingsRowRoute;
+
+impl Route for FindingsRowRoute {
+    const NAME: &'static str = "findings.row";
+    type Ask = Option<Repo>;
+    type Answer = Vec<String>;
+}
+
 /// The steps of each such row.
 const STEPS: [&str; 3] = [
     "a test fails for each finding of the row that one can show",
@@ -66,327 +96,476 @@ const STEPS: [&str; 3] = [
     "merged: the findings are mended",
 ];
 
-/// The findings of a merged request that go into one row.
-struct Left<'t> {
+/// An open finding of a merged change.
+#[derive(Clone)]
+struct Found<'t> {
     task: &'t Task,
-    change: &'t ChangeName,
-    repo: Repo,
-    findings: Vec<OpenFinding<'t>>,
+    change: ChangeName,
+    merged: At,
+    one: MergedFinding<'t>,
 }
 
-impl<'t> Left<'t> {
-    /// Whether a medium or a high finding is among them, over which `co` merges nothing by itself.
-    fn is_serious(&self) -> bool {
-        self.findings.iter().any(|one| one.severity > Severity::Low)
+impl<'t> Found<'t> {
+    /// Those of `left`, which `task` holds.
+    fn of(task: &'t Task, left: LeftBy<'t>) -> impl Iterator<Item = Found<'t>> {
+        let LeftBy {
+            change,
+            merged,
+            findings,
+        } = left;
+        findings.into_iter().map(move |one| Found {
+            task,
+            change: change.clone(),
+            merged,
+            one,
+        })
     }
 
-    /// How the request is named in the row: its link, or its number where it shows none.
+    /// How its request is named in a row: its link, or its number where it shows none.
     fn request(&self) -> String {
-        let shown = self.task.shown_by(self.change);
+        let shown = self.task.shown_by(&self.change);
         shown.map_or_else(|| self.change.to_string(), ToString::to_string)
     }
 
-    /// A name for the row that `plan` has not: `Left`, then the request's number.
-    fn row_id(&self, plan: &Plan) -> String {
-        let request = self.request();
-        let number = request.rsplit(['/', '-']).next().unwrap_or_default();
-        let first = format!("Left{number}");
-        let rows = plan.rows();
-        let is_free = |id: &String| rows.iter().all(|row| row.id() != id);
-        let more = (2..).map(|nth: usize| format!("{first}n{nth}"));
-        let mut names = std::iter::once(first.clone()).chain(more);
-        names.find(is_free).unwrap_or(first)
-    }
-
-    /// What `one` says and of which place, on one line.
-    fn says(one: &OpenFinding<'_>) -> String {
-        let text: Vec<&str> = one.tags.text.split_whitespace().collect();
-        format!("{} At `{}`", text.join(" "), one.tags.place)
-    }
-
-    /// Its findings one by one, the first with the number `from`: what each says, where it is and who found it.
-    fn listed(&self, from: usize) -> String {
-        let findings = (from..).zip(&self.findings).map(|(number, one)| {
-            let by = self.task.reviewer(&one.raised.by, one.verdict);
-            let severity = match one.severity {
-                Severity::Low => String::new(),
-                severity => format!("{severity}: "),
-            };
-            format!("({number}) {severity}{}, found by {by}.", Left::says(one))
-        });
-        findings.collect::<Vec<_>>().join(" ")
-    }
-
-    /// What the row is, with its findings.
-    fn text(&self) -> String {
-        let (request, findings) = (self.request(), self.listed(1));
-        match self.is_serious() {
-            true => {
-                format!("findings on {request} left open at a merge by hand. {findings}")
-            }
-            false => format!(
-                "small findings that the reviews of {request} left open at its merge. {findings}"
-            ),
-        }
-    }
-
-    /// The files that the findings name.
-    fn files(&self) -> String {
-        let named = self
-            .findings
-            .iter()
-            .filter_map(|one| Place(&one.tags.place).word());
-        let files: BTreeSet<&str> = named.collect();
-        let files: Vec<&str> = files.into_iter().collect();
-        format!("{}: {}", self.repo, files.join(", "))
-    }
-
-    /// The line that says that the row `id` holds them.
-    fn held_by(&self, id: &str) -> Leftover {
-        Leftover {
-            url: self.change.clone().into(),
-            row: id.to_owned(),
-            findings: self.findings.iter().map(|one| one.raised.clone()).collect(),
-        }
-    }
-
-    /// Whether the row `id` takes a small finding: `co` made it for small ones alone, no request of it is open, whose reviews
-    /// would not have read the finding, and none that merged ends it, with which the finding would be over unmended.
-    fn is_joined(&self, id: &str) -> bool {
-        let task = self.task;
-        let mut held = task.held_in_rows().filter(|held| held.row == id).peekable();
-        held.peek().is_some()
-            && !held.any(|held| task.is_serious(held))
-            && task.open_requests_of(id, Of::Any).next().is_none()
-            && !task.ends_by(id, &task.merged_for(id))
-    }
-
-    /// Takes out the small findings that open rows of `plan` take, by the row that [takes](Left::is_joined) them: each names
-    /// the finding's file in the same repository.
-    fn joining(&mut self, plan: &Plan) -> BTreeMap<String, Left<'t>> {
-        let mut rows = plan.open_rows();
-        rows.retain(|row| self.is_joined(row.id()));
-        let mut joining: BTreeMap<String, Left<'t>> = BTreeMap::new();
-        for one in mem::take(&mut self.findings) {
-            let file = Place(&one.tags.place).word();
-            let takes = |row: &&Row| {
-                let named = row.paths_in(slice::from_ref(&self.repo));
-                named.iter().any(|(repo, path)| {
-                    repo.as_deref() == Some(self.repo.name())
-                        && Some(path.as_str()) == file
-                })
-            };
-            match rows
-                .iter()
-                .find(takes)
-                .filter(|_| one.severity == Severity::Low)
-            {
-                Some(row) => joining
-                    .entry(row.id().to_owned())
-                    .or_insert_with(|| Left {
-                        task: self.task,
-                        change: self.change,
-                        repo: self.repo.clone(),
-                        findings: Vec::new(),
-                    })
-                    .findings
-                    .push(one),
-                None => self.findings.push(one),
-            }
-        }
-        joining
-    }
-
-    /// The text of `plan` with them in its row `id`, behind those that it holds. One that says the same of the same place as
-    /// one of these is named there by who found it alone.
-    fn beside(&self, plan: &Plan, id: &str) -> Result<String, Refusal> {
-        let mut line = plan
-            .open_row(id)
-            .ok_or_else(|| {
-                Refusal::new(format!("{} has no open row {id}", self.task.id))
-            })?
-            .line;
-        let before = line.clone();
-        let mut new = Left {
-            repo: self.repo.clone(),
-            findings: Vec::new(),
-            ..*self
-        };
-        for one in &self.findings {
-            let found = format!("{}, found by", Left::says(one)).cell();
-            match line.contains(&found) {
-                true => {
-                    let by = self.task.reviewer(&one.raised.by, one.verdict);
-                    line = line.replace(&found, &format!("{found} {by} and"));
-                }
-                false => new.findings.push(one.clone()),
-            }
-        }
-        let plan = Plan::from(plan.with_line(&before, &line).as_str());
-        // What two reviewers say alike has one number.
-        let held = (1..)
-            .take_while(|number| line.contains(&format!("({number}) ")))
-            .count();
-        let more = (!new.findings.is_empty())
-            .then(|| format!("From {}: {}", self.request(), new.listed(held + 1)));
-        let is_small = plan
-            .lines()
-            .any(|row| row.text().trim() == line && row.cell("points") == Some("1"));
-        let grows = is_small && held + new.findings.len() > ONE_POINT;
-        let points = grows.then(|| NewCell {
-            heading: "points".to_owned(),
-            text: "2".to_owned(),
-        });
-        plan.with_cells_of(id, points.as_slice(), more.as_deref())
-            .map_err(Refusal::of)
-    }
-
-    /// Whose row it is meant to be: the request's author, where that is a developer of the company.
-    fn owner(&self, staff: &Roster) -> String {
-        let author = self.task.self_reviewer(self.change);
-        let author = author
-            .and_then(|id| staff.by_session(id))
-            .filter(|member| member.role == DEVELOPER);
-        author.map_or_else(
-            || format!("free ({DEVELOPER})"),
-            |member| member.name.clone(),
+    /// What it says, of which place, and who found it, on one line.
+    fn says(&self) -> String {
+        let text: Vec<&str> = self.one.tags.text.split_whitespace().collect();
+        format!(
+            "{} At `{}`, found by {}",
+            text.join(" "),
+            self.one.tags.place,
+            self.task.reviewer(&self.one.raised.by, self.one.verdict)
         )
     }
+}
 
-    /// The text of `plan` with the row `id` below the request's own, or below the last one; and how large it is.
-    fn over(
-        &self,
-        plan: &Plan,
-        id: &str,
-        staff: &Roster,
-    ) -> Result<(String, Points), Refusal> {
-        let points: Points = match self.findings.len() {
-            ..=ONE_POINT => "1",
-            _ => "2",
-        }
-        .parse()
-        .map_err(Refusal::of)?;
-        let own = self.task.rows_of(self.change, Of::Any);
-        let rows = plan.rows();
-        let its_last = rows.iter().rfind(|row| own.iter().any(|id| id == row.id()));
-        let below = its_last.or(rows.last()).ok_or_else(|| {
-            Refusal::new(format!("the plan of {} has no table", self.task.id))
-        })?;
-        let line = plan.lines().find(|line| line.text().trim() == below.line);
-        let (what, why) = match self.is_serious() {
-            true => (
-                "Faults that a change went in with are mended.",
-                "A person merged it while its reviews asked for the mend.",
-            ),
-            false => (
-                "Small faults that reviewers found in a merged change are mended.",
-                "The change went in with them written down.",
-            ),
-        };
-        let cells = [
-            ("owner", self.owner(staff)),
-            ("files it owns", self.files()),
-            ("files", self.files()),
-            ("points", points.to_string()),
+/// The findings of one row, all of one repository.
+struct Holds<'t> {
+    repo: Repo,
+    findings: Vec<Found<'t>>,
+}
+
+/// A row of findings before it stands in a plan.
+struct NewRow {
+    id: String,
+    text: String,
+    owner: String,
+    files: String,
+    points: Points,
+    what: &'static str,
+    why: &'static str,
+}
+
+impl NewRow {
+    /// Its first cell.
+    fn label(&self) -> String {
+        format!("{}: {}", self.id, self.text)
+    }
+
+    /// The others, by their headings.
+    fn cells(&self) -> [(&'static str, String); 7] {
+        [
+            ("owner", self.owner.clone()),
+            ("files", self.files.clone()),
+            ("points", self.points.to_string()),
             // It mends, and builds none of the features that the request's own rows name.
             ("feature", SERVES_NONE.to_owned()),
-            ("what", what.to_owned()),
-            ("why", why.to_owned()),
+            ("what", self.what.to_owned()),
+            ("why", self.why.to_owned()),
             ("gives", "No known fault is lost.".to_owned()),
-        ];
+        ]
+    }
+
+    /// The text of `plan` with it as the last row.
+    fn last_in(&self, plan: &Plan) -> String {
+        let cells = self.cells();
+        let more: Vec<(&str, &str)> = cells
+            .iter()
+            .map(|(heading, text)| (*heading, text.as_str()))
+            .collect();
+        plan.with_new_row(&self.label(), &[("state", "open")], &more)
+    }
+
+    /// The text of `plan` with it right below the row `below`.
+    fn below(&self, plan: &Plan, below: &str) -> Result<String, Refusal> {
+        let row = plan.one_row(below).map_err(Refusal::of)?;
+        let line = plan.lines().find(|line| line.text().trim() == row.line);
+        let has = |heading: &str| {
+            let line = line.as_ref();
+            line.is_some_and(|line| line.cell(heading).is_some())
+        };
+        // The column of the files goes by either name.
+        let cells = self.cells().into_iter();
         let cells: Vec<NewCell> = cells
-            .into_iter()
             .filter(|(heading, _)| {
-                line.as_ref()
-                    .is_some_and(|line| line.cell(heading).is_some())
+                has(heading) || *heading == "files" && has("files it owns")
             })
             .map(|(heading, text)| NewCell {
                 heading: heading.to_owned(),
                 text,
             })
             .collect();
-        let label = format!("{id}: {}", self.text());
-        let text = plan
-            .with_row_below(below.id(), &label, &cells)
-            .map_err(Refusal::of)?;
-        Ok((text, points))
+        plan.with_row_below(below, &self.label(), &cells)
+            .map_err(Refusal::of)
+    }
+}
+
+impl<'t> Holds<'t> {
+    /// The files that they name.
+    fn files(&self) -> String {
+        let named = self
+            .findings
+            .iter()
+            .filter_map(|found| Place(&found.one.tags.place).word());
+        let files: BTreeSet<&str> = named.collect();
+        let files: Vec<&str> = files.into_iter().collect();
+        format!("{}: {}", self.repo, files.join(", "))
+    }
+
+    /// The row `id` for those that a person merged over, the gravest first.
+    fn over(&self, id: String, owner: String) -> Result<NewRow, Refusal> {
+        let points = match self.findings.len() {
+            ..=ONE_POINT => "1",
+            _ => "2",
+        };
+        let findings = (1..).zip(&self.findings).map(|(number, found)| {
+            format!("({number}) {}: {}.", found.one.severity, found.says())
+        });
+        let findings: Vec<String> = findings.collect();
+        let request = self.findings.first().map(Found::request);
+        Ok(NewRow {
+            id,
+            text: format!(
+                "findings on {} left open at a merge by hand. {}",
+                request.unwrap_or_default(),
+                findings.join(" ")
+            ),
+            owner,
+            files: self.files(),
+            points: points.parse().map_err(Refusal::of)?,
+            what: "Faults that a change went in with are mended.",
+            why: "A person merged it while its reviews asked for the mend.",
+        })
+    }
+
+    /// The row `id` for those that the reviews left for later.
+    fn later(&self, id: String) -> Result<NewRow, Refusal> {
+        let findings = (1..).zip(&self.findings).map(|(number, found)| {
+            format!("({number}) {} in {}.", found.says(), found.request())
+        });
+        let findings: Vec<String> = findings.collect();
+        Ok(NewRow {
+            id,
+            text: format!(
+                "findings on {} that its reviews left for later. {}",
+                self.repo,
+                findings.join(" ")
+            ),
+            owner: format!("free ({DEVELOPER})"),
+            files: self.files(),
+            points: LATER_POINTS.parse().map_err(Refusal::of)?,
+            what: "Small faults that reviewers found in merged changes are mended.",
+            why: "The changes went in with them written down.",
+        })
+    }
+
+    /// The lines that say that `row` holds them, one for each change, each for the log of the change's task.
+    fn lines(&self, row: &Subtask) -> Vec<(String, Leftover)> {
+        let mut by_change: Vec<(&Found<'t>, Vec<_>)> = Vec::new();
+        for found in &self.findings {
+            let raised = found.one.raised.clone();
+            let same = by_change.iter_mut().find(|(one, _)| {
+                one.task.id == found.task.id && one.change == found.change
+            });
+            match same {
+                Some((_, findings)) => findings.push(raised),
+                None => by_change.push((found, vec![raised])),
+            }
+        }
+        let lines = by_change.into_iter().map(|(found, findings)| {
+            let elsewhere = found.task.id != row.task.as_str();
+            let line = Leftover {
+                url: found.change.clone().into(),
+                task: elsewhere.then(|| row.task.clone()),
+                row: row.row.clone(),
+                findings,
+            };
+            (found.task.id.clone(), line)
+        });
+        lines.collect()
+    }
+
+    /// A name that no row of `plan` has: `Left`, then the number of the request that they were left on.
+    fn row_id(&self, plan: &Plan) -> String {
+        let request = self.findings.first().map(Found::request);
+        let request = request.unwrap_or_default();
+        let number = request.rsplit(['/', '-']).next().unwrap_or_default();
+        let first = format!("Left{number}");
+        let more = (2..).map(|nth: usize| format!("{first}n{nth}"));
+        let names = iter::once(first.clone()).chain(more);
+        plan.free_ids(names).next().unwrap_or(first.clone())
+    }
+}
+
+/// Which findings for later go into rows.
+#[derive(Clone, Copy, Debug)]
+pub enum Which<'r> {
+    /// Those whose row is due.
+    Due,
+    /// All that wait on this repository, or on each where none is named.
+    All(Option<&'r Repo>),
+}
+
+impl Which<'_> {
+    /// Those of `waiting`, of one repository and the oldest first, that go into rows at `now`, by their rows.
+    fn rows<'t>(
+        self,
+        repo: &Repo,
+        mut waiting: Vec<Found<'t>>,
+        now: Timestamp,
+    ) -> Vec<Holds<'t>> {
+        if let Which::All(Some(only)) = self
+            && only != repo
+        {
+            return Vec::new();
+        }
+        let full = waiting.len() - waiting.len() % FULL;
+        let is_due = match self {
+            Which::Due => waiting
+                .get(full)
+                .is_some_and(|oldest| now.duration_since(oldest.merged.into()) >= WAITS),
+            Which::All(_) => true,
+        };
+        if !is_due {
+            waiting.truncate(full);
+        }
+        let rows = waiting.chunks(FULL).map(|findings| Holds {
+            repo: repo.clone(),
+            findings: findings.to_vec(),
+        });
+        rows.collect()
+    }
+}
+
+/// What waits for later in all tasks, by the task whose plan takes it and by repository.
+pub(crate) struct Later<'t>(BTreeMap<TaskId, BTreeMap<Repo, Vec<Found<'t>>>>);
+
+impl<'t> Later<'t> {
+    /// Of `tasks`, for the plan of the task `into`, or of each one's own where none is named.
+    fn of(tasks: &'t [Arc<Task>], into: Option<&TaskId>) -> Result<Later<'t>, Refusal> {
+        let mut later: BTreeMap<TaskId, BTreeMap<Repo, Vec<Found<'t>>>> = BTreeMap::new();
+        for task in tasks {
+            for left in task.left_for_later(into.is_some()) {
+                let Some(repo) = task.repo_of(&left.change) else {
+                    continue;
+                };
+                let target = match into {
+                    Some(into) => into.clone(),
+                    None => task.id.parse().map_err(Refusal::of)?,
+                };
+                let waiting = later.entry(target).or_default().entry(repo).or_default();
+                waiting.extend(Found::of(task, left));
+            }
+        }
+        for waiting in later.values_mut().flat_map(BTreeMap::values_mut) {
+            waiting.sort_by_key(|found| found.merged);
+        }
+        Ok(Later(later))
+    }
+
+    /// The rows for the plan of `target` at `now`.
+    fn rows(
+        &mut self,
+        target: &TaskId,
+        which: Which<'_>,
+        now: Timestamp,
+    ) -> Vec<Holds<'t>> {
+        let by_repo = self.0.remove(target).unwrap_or_default().into_iter();
+        by_repo
+            .flat_map(|(repo, waiting)| which.rows(&repo, waiting, now))
+            .collect()
     }
 }
 
 impl Company<'_> {
-    /// Writes the findings that the merged `change` of `task_id` left open into the plan, with the lines that name them, all in
-    /// one write: those that an open row of such findings [takes](Left::joining) go into it, the others make one row, the
-    /// gravest first, which stands before the task's other rows where one is medium or high. Answers the rows.
+    /// The steps of a row of findings.
+    fn mending_steps() -> Result<GivenSteps, Refusal> {
+        let steps = STEPS.iter().map(|step| step.parse().map_err(Refusal::of));
+        let steps: Vec<StepText> = steps.collect::<Result<_, _>>()?;
+        GivenSteps::try_from(steps).map_err(Refusal::of)
+    }
+
+    /// Writes down the steps of the new `row` of `points`, which `holds` them, and the lines that say so.
+    fn holds_findings(
+        &mut self,
+        write: &mut Write<'_>,
+        (row, points): (&Subtask, Points),
+        holds: &Holds<'_>,
+    ) -> Result<(), CompanyError> {
+        let steps = self.step_lines(write, row, Some(points), &Self::mending_steps()?)?;
+        write.add_task_rows(row.task.as_str(), &steps, "steps")?;
+        for (task, line) in holds.lines(row) {
+            self.append(write, &task, line.into(), None)?;
+        }
+        Ok(())
+    }
+
+    /// Writes the findings that a person merged over with `change` of `task_id` into its plan, as one row before the task's
+    /// others, the gravest first. Answers the row; none where nothing is left.
     pub fn leave_over(
         &mut self,
         task_id: &TaskId,
         change: &ChangeName,
-    ) -> Result<Vec<String>, CompanyError> {
-        let store = self.store;
+    ) -> Result<Option<String>, CompanyError> {
         let staff = self.staff()?;
-        let steps: Vec<StepText> = STEPS
-            .iter()
-            .map(|step| step.parse().map_err(Refusal::of))
-            .collect::<Result<_, _>>()?;
-        let steps = GivenSteps::try_from(steps).map_err(Refusal::of)?;
-        store.write(|write| {
+        self.store.write(|write| {
             let task = write.load(task_id.as_str())?;
-            if !task.merged(change) {
-                return Ok(Vec::new());
-            }
-            let mut findings = task.kept_findings(change);
-            findings.sort_by_key(|one| Reverse(one.severity));
+            let mut left = task.left_for_now();
+            left.retain(|left| left.change == *change);
+            let mut findings: Vec<Found<'_>> = left
+                .into_iter()
+                .flat_map(|left| Found::of(&task, left))
+                .collect();
             if findings.is_empty() {
-                return Ok(Vec::new());
+                return Ok(None);
             }
+            findings.sort_by_key(|found| Reverse(found.one.severity));
             let repo = task.repo_of(change).ok_or_else(|| {
                 Refusal::new(format!("{change} has no repository in {task_id}."))
             })?;
-            let mut left = Left {
-                task: &task,
-                change,
-                repo,
-                findings,
-            };
-            let file = HandFile::Plan;
-            let held = Plan::from(write.text(task_id.as_str(), file.file())?.as_str());
-            let id = left.row_id(&held);
-            let joining = left.joining(&held);
-            let has_own = !left.findings.is_empty();
-            // One replacement: the next would find rows that no landed plan holds.
-            self.replaces_plan(write, task_id, |plan| {
-                let mut plan = plan.clone();
-                let mut text = String::new();
-                for (id, part) in &joining {
-                    text = part.beside(&plan, id)?;
-                    plan = Plan::from(text.as_str());
-                }
-                if has_own {
-                    text = left.over(&plan, &id, &staff)?.0;
-                }
-                Ok(text)
+            let holds = Holds { repo, findings };
+            let held = write.plan(task_id.as_str())?;
+            let new = holds.over(holds.row_id(&held), task.mender(change, &staff))?;
+            let own = task.rows_of(change, Of::Any);
+            let rows = held.rows();
+            let its_last = rows.iter().rfind(|row| own.iter().any(|id| id == row.id()));
+            let below = its_last.or(rows.last()).ok_or_else(|| {
+                Refusal::new(format!("the plan of {task_id} has no table"))
             })?;
-            for (id, part) in &joining {
-                self.append(write, task_id.as_str(), part.held_by(id).into(), None)?;
-            }
-            let mut rows: Vec<String> = joining.into_keys().collect();
-            if !has_own {
-                return Ok(rows);
-            }
-            let (_, points) = left.over(&held, &id, &staff)?;
+            self.replaces_plan(write, task_id, |plan| Ok(new.below(plan, below.id())?))?;
             let row = Subtask {
                 task: task_id.clone(),
-                row: id.clone(),
+                row: new.id.clone(),
             };
-            let steps = self.step_lines(write, &row, Some(points), &steps)?;
-            write.add_task_rows(task_id.as_str(), &steps, "steps")?;
-            if left.is_serious() {
-                let at = End::First.place();
-                self.put_within(write, &Put::Row { row, at }, None)?;
-            }
-            self.append(write, task_id.as_str(), left.held_by(&id).into(), None)?;
-            rows.push(id);
-            Ok(rows)
+            self.holds_findings(write, (&row, new.points), &holds)?;
+            let at = End::First.place();
+            self.put_within(write, &Put::Row { row, at }, None)?;
+            Ok(Some(new.id))
         })
+    }
+
+    /// The tasks into whose plans rows of findings for later go now.
+    pub fn later_due(&self) -> Result<Vec<TaskId>, CompanyError> {
+        self.later_of(Which::Due)
+    }
+
+    /// The tasks into whose plans rows of `which` go now.
+    fn later_of(&self, which: Which<'_>) -> Result<Vec<TaskId>, CompanyError> {
+        let into = self.build.later_task()?;
+        let tasks = self.store.tasks()?.tasks;
+        let mut later = Later::of(&tasks, into.as_ref())?;
+        let targets: Vec<TaskId> = later.0.keys().cloned().collect();
+        let now = self.store.now();
+        let due = targets
+            .into_iter()
+            .filter(|target| !later.rows(target, which, now).is_empty());
+        Ok(due.collect())
+    }
+
+    /// Writes rows of `which` findings for later into the plan of `target`, each whole. Answers the rows.
+    pub fn leave_for_later(
+        &mut self,
+        target: &TaskId,
+        which: Which<'_>,
+    ) -> Result<Vec<String>, CompanyError> {
+        let into = self.build.later_task()?;
+        self.store.write(|write| {
+            let tasks = write.tasks()?.tasks;
+            // Read again under the lock: another write may have ended one of them or put it into a row.
+            let rows = Later::of(&tasks, into.as_ref())?.rows(target, which, write.now());
+            if rows.is_empty() {
+                return Ok(Vec::new());
+            }
+            let task = write.load(target.as_str())?;
+            if !task.open() {
+                return Err(Refusal::new(format!(
+                    "{target} is closed, and the findings for later wait for its plan: name an open task under `later` of \
+                     build/reviews.toml"
+                ))
+                .into());
+            }
+            // Whoever takes a row works in the repositories of its task.
+            let new: BTreeSet<&Repo> = rows.iter().map(|holds| &holds.repo).collect();
+            let new = new.into_iter().filter(|repo| !task.repos.contains(repo));
+            let repos: Vec<String> = new.map(Repo::to_string).collect();
+            if !repos.is_empty() {
+                self.append(write, target.as_str(), ReposAdded { repos }.into(), None)?;
+            }
+            let held = write.plan(target.as_str())?;
+            let ids = held.free_ids((1..).map(|nth: usize| format!("Later{nth}")));
+            let new = rows.iter().zip(ids).map(|(holds, id)| holds.later(id));
+            let new: Vec<NewRow> = new.collect::<Result<_, _>>()?;
+            // One replacement: the next would find rows that no landed plan holds.
+            self.replaces_plan(write, target, |plan| {
+                let text = new.iter().fold(None, |text: Option<String>, row| {
+                    let before = text.as_deref().map(Plan::from);
+                    Some(row.last_in(before.as_ref().unwrap_or(plan)))
+                });
+                Ok(text.unwrap_or_default())
+            })?;
+            for (holds, new) in rows.iter().zip(&new) {
+                let row = Subtask {
+                    task: target.clone(),
+                    row: new.id.clone(),
+                };
+                self.holds_findings(write, (&row, new.points), holds)?;
+            }
+            Ok(new.into_iter().map(|row| row.id).collect())
+        })
+    }
+
+    /// Writes all findings for later that wait on `repo`, or on every repository, into rows at once, as the member `asks`
+    /// wants it. Refused unless that is a team lead or the manager.
+    pub fn leave_all_for_later(
+        &mut self,
+        asks: &str,
+        repo: Option<&Repo>,
+    ) -> Result<Vec<String>, CompanyError> {
+        let directory = Directory::load(self.store.as_ref())?;
+        let mut held = directory.held_by(asks);
+        if !held.any(|role| [MANAGER, TEAM_LEAD].contains(&role)) {
+            return Err(Refusal::new(format!(
+                "to have findings written into a row at once belongs to the {} or the {}",
+                called(MANAGER),
+                called(TEAM_LEAD)
+            ))
+            .into());
+        }
+        let which = Which::All(repo);
+        let mut rows = Vec::new();
+        for target in self.later_of(which)? {
+            let written = self.leave_for_later(&target, which)?;
+            rows.extend(written.into_iter().map(|row| format!("{target}/{row}")));
+        }
+        Ok(rows)
+    }
+}
+
+/// Who mends what a merge left.
+trait Mender {
+    /// Whose row what `change` left is meant to be: its author's, where that is a developer of the company.
+    fn mender(&self, change: &ChangeName, staff: &Roster) -> String;
+}
+
+impl Mender for Task {
+    fn mender(&self, change: &ChangeName, staff: &Roster) -> String {
+        let author = self
+            .self_reviewer(change)
+            .and_then(|id| staff.by_session(id))
+            .filter(|member| member.role == DEVELOPER);
+        author.map_or_else(
+            || format!("free ({DEVELOPER})"),
+            |member| member.name.clone(),
+        )
     }
 }

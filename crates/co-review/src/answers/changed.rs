@@ -23,6 +23,9 @@ use co_messages::question::{
     Whom,
 };
 use co_store::{
+    Comes,
+    Does,
+    Mover,
     Plan,
     raised::{
         Answer,
@@ -117,9 +120,27 @@ pub(crate) struct Put {
     pub(crate) left: BTreeSet<StillAsks>,
 }
 
+/// Why a change waits for what the owner says of its points, and who moves.
+pub(crate) struct PointsWait {
+    /// Why, in words.
+    pub(crate) why: String,
+    /// Its author; nobody while each open point has its question with the owner.
+    pub(crate) by: Mover,
+}
+
 impl ChangedPoint {
-    /// Why its approve waits, by how the owner answered; none once he said yes.
-    fn waits(&self, answer: Option<&Answer>) -> Option<String> {
+    /// Why its approve waits, by how the owner answered, and who moves; none once he said yes.
+    fn waits(&self, answer: Option<&Answer>) -> Option<PointsWait> {
+        let why = self.unanswered(answer)?;
+        let by = match (&self.asked, answer) {
+            (Some(_), None) => Mover::Nobody(Comes::Answer),
+            _ => Mover::Author(Does::Clear),
+        };
+        Some(PointsWait { why, by })
+    }
+
+    /// Why its approve waits, in words.
+    fn unanswered(&self, answer: Option<&Answer>) -> Option<String> {
         let point = &self.point;
         let again = "answer the point again";
         let Some(asked) = &self.asked else {
@@ -152,13 +173,17 @@ impl OwnersAnswers<'_> {
         })
     }
 
-    /// Why the change can't be approved yet; none where he said yes to each.
-    pub(crate) fn waits(&self) -> Option<String> {
-        let waits: Vec<String> = self
+    /// Why the change can't be approved yet, and who moves; none where he said yes to each.
+    pub(crate) fn waits(&self) -> Option<PointsWait> {
+        let waits = self
             .each()
-            .filter_map(|(point, answer)| point.waits(answer))
-            .collect();
-        (!waits.is_empty()).then(|| waits.join("; "))
+            .filter_map(|(point, answer)| point.waits(answer));
+        let (whys, movers): (Vec<String>, Vec<Mover>) =
+            waits.map(|PointsWait { why, by }| (why, by)).unzip();
+        (!whys.is_empty()).then(|| PointsWait {
+            why: whys.join("; "),
+            by: Mover::first(movers),
+        })
     }
 }
 

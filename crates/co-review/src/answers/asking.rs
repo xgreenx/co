@@ -22,6 +22,7 @@ use co_core::{
     CompanyRoles,
     DEVELOPER,
     Decision,
+    GateName,
     Group,
     PullRequestRef,
     Refusal,
@@ -41,12 +42,18 @@ use co_lints::{
     Linted,
 };
 use co_store::{
+    Comes,
+    Does,
+    Mover,
     called::called,
     store::{
         ReadStore,
         Store,
     },
-    task::Tasks as _,
+    task::{
+        Task,
+        Tasks as _,
+    },
 };
 use indexmap::IndexSet;
 use serde::Serialize;
@@ -80,7 +87,10 @@ use super::{
     ToldUses,
     Waiting,
     bonded::Sides,
-    changed::Put,
+    changed::{
+        PointsWait,
+        Put,
+    },
     given::Says,
     pointed::TaskPlan,
     traces::Reached,
@@ -154,9 +164,10 @@ pub struct ToldAuthor {
 }
 
 /// The one role of a company with `roles` that judges the answers about calls where a merge needs a review of each of
-/// `groups`: the security auditor where one group is the auditor's alone, else a developer, or who has that role's duties
-/// where the company has none.
-fn judge_of(groups: &[Group], roles: &CompanyRoles) -> &'static str {
+/// `groups` and of those `tagged` for it: the security auditor where one group is the auditor's alone, else a
+/// developer, or who has that role's duties where the company has none. Where none of these reviews is that role's, the
+/// first that one is of: nobody else is called to read the change.
+fn judge_of(groups: &[Group], tagged: &[&Group], roles: &CompanyRoles) -> String {
     let auditors = |group: &Group| {
         !group.is_empty() && group.iter().all(|role| role == SECURITY_AUDITOR)
     };
@@ -164,10 +175,26 @@ fn judge_of(groups: &[Group], roles: &CompanyRoles) -> &'static str {
         true => SECURITY_AUDITOR,
         false => DEVELOPER,
     };
-    match roles.gives(&[judge.to_owned()]) {
+    let holder = match roles.gives(&[judge.to_owned()]) {
         true => judge,
         false => roles.holder(judge),
-    }
+    };
+    let seats = || groups.iter().chain(tagged.iter().copied()).flatten();
+    let first = match seats().any(|role| role == judge || role == holder) {
+        true => None,
+        false => seats().find(|role| roles.gives(slice::from_ref(*role))),
+    };
+    first.map_or(holder, String::as_str).to_owned()
+}
+
+/// Why a change can't merge yet though every review of it is in, and who clears that.
+pub(crate) struct AnswersWait {
+    /// Why, in words.
+    pub(crate) why: String,
+    /// Who clears it.
+    pub(crate) by: Mover,
+    /// How many answers wait for a judgement; 0 where it waits for something else.
+    pub(crate) answers: usize,
 }
 
 /// A file of a change with its text at the head.
@@ -574,13 +601,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .contains_key(at.pr))
     }
 
-    /// Why the change at `at` can't merge yet: an answer its reviewer has not judged. None unless the settings hold
-    /// approves back, and none for a change from outside the staff.
+    /// Why the change at `at` can't merge yet: an answer that its author owes, or one that no reviewer has judged. None
+    /// unless the settings hold approves back, and none for a change from outside the staff.
     pub(crate) fn unjudged(
         &self,
         github: &impl GitHub,
         at: AskedAt<'_>,
-    ) -> Result<Option<String>, CompanyError> {
+    ) -> Result<Option<AnswersWait>, CompanyError> {
         let (questions, unread) = Questions::of_approve(self.build)?;
         if let Some(why) = unread {
             tracing::warn!(%why, "the sets of questions do not read; a merge waits for none of them");
@@ -591,11 +618,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if self.by_outsider(at)? {
             return Ok(None);
         }
+        let of_author = |why| AnswersWait {
+            why,
+            by: Mover::Author(Does::Clear),
+            answers: 0,
+        };
         let mut texts = HeadTexts::new(github, at);
         let head = self.head_now(&mut texts, &questions, Sides::Unread)?;
         let changed = head.as_ref().map_or(&[][..], |head| &head.changed);
-        if let Some(why) = self.owners_answers(at.task_id, changed)?.waits() {
-            return Ok(Some(why));
+        let points = self.owners_answers(at.task_id, changed)?.waits();
+        let points = points.map(|PointsWait { why, by }| AnswersWait {
+            why,
+            by,
+            answers: 0,
+        });
+        // Where the owner alone moves there, the author gives meanwhile what else they owe.
+        let is_nobodys =
+            |waits: &AnswersWait| matches!(waits.by, Mover::Nobody(Comes::Answer));
+        if points.as_ref().is_some_and(|waits| !is_nobodys(waits)) {
+            return Ok(points);
         }
         // GitHub is asked for the files only where a lint that asks has not looked.
         let unlooked = head
@@ -606,27 +647,69 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         {
             let files = files.iter().map(|file| file.filename.as_str());
             if let Some(names) = Lint::over(&unlooked, files) {
-                return Ok(Some(format!(
+                return Ok(Some(of_author(format!(
                     "these lints did not look at its newest version: {names}: co pr link {} {}",
                     at.task_id, at.pr
-                )));
+                ))));
             }
         }
         let holds =
             |question: &Question| questions.holds(&question.set, &question.question);
-        let waits = head.and_then(|head| head.waits(holds));
-        Ok(waits.map(|waits| match waits {
-            Waiting::Unanswered(open) => format!(
+        Ok(match head.and_then(|head| head.waits(holds)) {
+            None => points,
+            // No judge approves before the owner answered.
+            Some(Waiting::Unjudged(_)) if points.is_some() => points,
+            Some(Waiting::Unanswered(open)) => Some(of_author(format!(
                 "{} question(s) on what it calls or what the lints find wait for the author's answers: co pr link {} {}",
                 open.len(),
                 at.task_id,
                 at.pr
-            ),
-            Waiting::Unjudged(open) => format!(
-                "{} answer(s) on what it calls or what the lints find wait for the reviewer's judgement",
-                open.len()
-            ),
-        }))
+            ))),
+            Some(Waiting::Unjudged(open)) => {
+                let files = texts.files(|path| questions.reads(path))?;
+                let files = files.iter().flat_map(|files| files.iter());
+                let files: Vec<String> =
+                    files.flat_map(FileDiff::paths).map(str::to_owned).collect();
+                let required =
+                    self.config
+                        .required(&at.pr.repo, &files, GateName::Merge, &[]);
+                let task = self.store.as_ref().load(at.task_id)?;
+                let judges = self.judges_of(&task, at.pr, &required)?;
+                let roles: BTreeSet<&str> = open
+                    .iter()
+                    .map(|question| judges.of(&question.set))
+                    .collect();
+                let named: Vec<String> =
+                    roles.iter().map(|role| called(role).to_string()).collect();
+                Some(AnswersWait {
+                    why: format!(
+                        "{} answer(s) of its author wait for the judgement of the {}",
+                        open.len(),
+                        named.join(" and the ")
+                    ),
+                    by: Mover::Reviewers(
+                        roles.iter().map(|role| vec![(*role).to_owned()]).collect(),
+                    ),
+                    answers: open.len(),
+                })
+            }
+        })
+    }
+
+    /// Who judges the author's answers about the change `pr` of `task`, whose merge needs a review of each of
+    /// `required`.
+    fn judges_of(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        required: &[Group],
+    ) -> Result<Judges, CompanyError> {
+        let others = judge_of(required, &task.tagged_groups(pr), &self.config.roles);
+        let points = task.point_judge(pr, required, &self.gone()?);
+        Ok(Judges {
+            points: points.map_or_else(|| others.clone(), str::to_owned),
+            others,
+        })
     }
 
     /// `given` as the log keeps it at `head`, that of `texts`, with what it says of the functions that got stricter. Refused
@@ -978,15 +1061,12 @@ impl Company<'_, Store> {
         questions: &'q Questions,
     ) -> Result<AnswersJudge<'q>, CompanyError> {
         let task = &reviewer.task;
-        let others = judge_of(&live.required, &self.config.roles);
-        let points = task.point_judge(pr, &live.required, &self.gone()?);
         let author = task.prs.get(pr).filter(|_| task.id == task_id);
         Ok(AnswersJudge {
             questions,
             is_author: author.is_none_or(|author| *author == reviewer.member),
             role: reviewer.role.clone(),
-            points: points.unwrap_or(others).to_owned(),
-            others,
+            judges: self.judges_of(task, pr, &live.required)?,
         })
     }
 
@@ -1156,7 +1236,7 @@ impl Company<'_, Store> {
                 names.join(", ")
             ));
         }
-        if let Some(why) = agreed.waits() {
+        if let Some(PointsWait { why, .. }) = agreed.waits() {
             weighed.refused = Some(Refusal::new(format!(
                 "approve refused: {why}. What differs from the owner's words merges once he agreed."
             )));
@@ -1205,19 +1285,31 @@ struct AnswersJudge<'q> {
     /// Whether the reviewer wrote the change, whose author judges nothing.
     is_author: bool,
     role: RoleKey,
+    judges: Judges,
+}
+
+/// The roles that judge the answers of a change's author.
+struct Judges {
     /// Who judges the answers about points of the owner.
     points: String,
     /// Who judges those about calls and lints.
-    others: &'static str,
+    others: String,
+}
+
+impl Judges {
+    /// The role that judges the answers of `set`.
+    fn of(&self, set: &SetName) -> &str {
+        match *set == SetName::points() {
+            true => &self.points,
+            false => &self.others,
+        }
+    }
 }
 
 impl AnswersJudge<'_> {
     /// The role that judges the answers of `set`.
     fn of(&self, set: &SetName) -> &str {
-        match *set == SetName::points() {
-            true => &self.points,
-            false => self.others,
-        }
+        self.judges.of(set)
     }
 
     /// Whether the settings ask the questions of `set`.

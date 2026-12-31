@@ -6154,6 +6154,48 @@ fn a_version_without_a_release_is_built_here_and_serves() {
     assert_eq!(versions.here.taken(), [""; 0]);
 }
 
+/// Commits of tests and workflows alone bring no version, and the next one that changes more brings them along. Breaks, each
+/// in turn: build the newest whatever it changes; compare it with the commit before alone; take each folder
+/// `tests/` for one of tests; or say nothing of it.
+#[test]
+fn commits_of_tests_and_workflows_alone_bring_no_version() {
+    let mut versions = Versions::without_releases([true; 3]);
+    assert!(matches!(versions.end(), End::Opened(_)));
+    versions.here.taken();
+    versions.approved = true;
+    versions.merged(1);
+    assert_eq!(versions.end(), End::Live);
+    let named = own(&versions.commits[2]);
+
+    let program = versions.checkout._folder.path().join("program");
+    let lands = |versions: &mut Versions, path: &str| {
+        let file = program.join(path);
+        fs::create_dir_all(file.parent().expect("a folder")).expect("its folder");
+        fs::write(&file, path).expect("a file");
+        versions.here.passed.push(true);
+        let commit = program.commit_all(path);
+        versions.commits.push(commit.clone());
+        commit
+    };
+    for path in [
+        "crates/co-cli/tests/cli/main.rs",
+        ".github/workflows/ci.yml",
+    ] {
+        let same = lands(&mut versions, path);
+        let said = versions.go("next").expect("an answer");
+        let passed = format!("passed over {same}: since {named} only tests");
+        assert_eq!(said.matches(&passed).count(), 1, "{said}");
+        assert_eq!(versions.told(), Some(End::Newest));
+        assert!(!versions.built(), "{path}");
+    }
+
+    lands(&mut versions, "crates/co-cli/src/tests/of_a_module.rs");
+    let newest = lands(&mut versions, "crates/co-cli/tests/cli/more.rs");
+    let end = versions.end();
+    assert!(matches!(end, End::Opened(_)), "{end:?}");
+    assert_eq!(versions.here.taken(), [newest]);
+}
+
 /// One build waits for its turn while main moves on by two commits. Breaks: build what was the newest as the wait began;
 /// drop it for one whose checks did not pass; go on with the newer one before its notes are looked at.
 #[test]

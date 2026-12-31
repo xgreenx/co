@@ -70,7 +70,10 @@ pub use owner::{
     OwnerCell,
 };
 pub use plain::Plain;
-pub use planned::LastPlanned;
+pub use planned::{
+    Edited,
+    LastPlanned,
+};
 pub use points::{
     OffScale,
     Points,

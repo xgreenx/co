@@ -4,6 +4,7 @@ use std::{
     borrow::Cow,
     fmt,
     iter,
+    ops,
     str,
 };
 
@@ -176,8 +177,14 @@ pub enum LeftOut {
     Uncounted,
     /// Enough others are read.
     Many,
-    /// Slack did not hand it over whole.
+    /// Slack names no address that may be opened, or no size.
+    Unoffered,
+    /// Slack refuses to say where it lies.
+    Refused,
+    /// Its download failed.
     Unloaded,
+    /// It came in another size than Slack said.
+    OtherSize,
     /// It opens with a password alone.
     Locked,
     /// It holds what looks like a credential.
@@ -205,7 +212,12 @@ impl fmt::Display for LeftOut {
                 "how much it holds could not be counted. Please try again later"
             }
             LeftOut::Many => "four are read at most",
-            LeftOut::Unloaded => "it did not load",
+            LeftOut::Unoffered => "Slack does not offer it for download",
+            LeftOut::Refused => "Slack refuses to show it to me",
+            LeftOut::Unloaded => "it did not load. Please try again later",
+            LeftOut::OtherSize => {
+                "it arrived in another size than Slack says. Please send it again"
+            }
             LeftOut::Locked => "it has a password",
             LeftOut::Credential => "it seems to show a credential",
             LeftOut::Unchecked => "it could not be checked for a credential",
@@ -267,6 +279,9 @@ pub struct GivenFile {
     pub name: FileName,
     /// Whether it came with something said before the message.
     pub earlier: bool,
+    /// Whether it lay inside an e-mail that came there: whoever posted that only forwarded it.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub in_mail: bool,
     /// What there is of it.
     pub content: FileContent,
 }
@@ -326,9 +341,11 @@ impl GivenFile {
         Listed {
             file: self.number,
             name: &self.name,
-            came_with: match self.earlier {
-                true => "the thread",
-                false => "the question",
+            came_with: match (self.in_mail, self.earlier) {
+                (true, true) => "an e-mail in the thread",
+                (true, false) => "an e-mail beside the question",
+                (false, true) => "the thread",
+                (false, false) => "the question",
             },
             state: match (&self.content, self.kind()) {
                 (FileContent::Left(why), _) => format!("not read: {why}"),
@@ -365,9 +382,11 @@ impl FilesTold<'_> {
 
 impl fmt::Display for FilesTold<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let place = |file: &GivenFile| match file.earlier {
-            true => ", from before in this thread",
-            false => "",
+        let place = |file: &GivenFile| match (file.in_mail, file.earlier) {
+            (true, true) => ", inside an e-mail from before in this thread",
+            (true, false) => ", inside an e-mail",
+            (false, true) => ", from before in this thread",
+            (false, false) => "",
         };
         let read = self.0.iter().filter_map(|file| {
             let kind = file.kind()?;

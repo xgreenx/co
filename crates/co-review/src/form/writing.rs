@@ -6,6 +6,7 @@ use co_core::{
     ChangeName,
     PullRequestRef,
     Refusal,
+    Repo,
     Sha,
     VerdictAct,
 };
@@ -25,6 +26,7 @@ use super::{
     ReviewForm,
     Theirs,
     ToAnswer,
+    rounds::Rounds,
 };
 use crate::{
     answers::{
@@ -136,7 +138,24 @@ impl Company<'_, Store> {
         };
         let id = task.id.parse().map_err(Refusal::of)?;
         let form = known.form(id, (pr, head), on_behalf, clone);
-        Ok(form.map_err(Refusal::of)?)
+        let mut form = form.map_err(Refusal::of)?;
+        let is_first = !wrote && task.verdicts_of(pr, voice, role).is_empty();
+        if is_first
+            && !self.build.review_rounds(role.as_str())?.is_empty()
+            && !self.skips_rounds(&pr.repo, files)?
+        {
+            form.rounds = Some(Rounds::begun(self.store.now()));
+        }
+        Ok(form)
+    }
+
+    /// Whether a review of a change of `files` in `repo` is asked no round: each file has an importance that the settings
+    /// name for it. Where no file is listed it is asked them.
+    fn skips_rounds(&self, repo: &Repo, files: &[String]) -> Result<bool, CompanyError> {
+        let skipped = self.build.skipped_rounds()?;
+        let routing = &self.config.routing;
+        let is_skipped = |file: &String| routing.gives(repo.as_str(), file, &skipped);
+        Ok(!files.is_empty() && files.iter().all(is_skipped))
     }
 }
 

@@ -92,7 +92,7 @@ pub enum SlackCommand {
     #[command(name = "drop")]
     Drops(Drops),
     /// Print what was said before a task or a question from Slack. The words of whom the settings leave out are counted, and
-    /// an assistant reads them too.
+    /// an assistant reads them too, with each file of the message and the place where it lies.
     #[command(name = "thread")]
     Threads(Threads),
     /// Delete a message's record and the application's answer to it: the manager. What was said before a later message goes

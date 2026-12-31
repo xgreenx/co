@@ -54,6 +54,7 @@ use co_messages::{
     },
 };
 use co_store::{
+    Comes,
     Does,
     Joint,
     Lack,
@@ -102,7 +103,7 @@ use crate::{
 /// How long a judgement stands without an event: one may have been lost.
 const STANDS: SignedDuration = SignedDuration::from_mins(10);
 
-/// How long one stands while nobody asks and no reviewer has the move: a round of reviews ends by time alone.
+/// How long one stands while nobody asks and neither a reviewer nor the owner's answer is waited for: a round of reviews ends by time alone.
 const RESTS: SignedDuration = SignedDuration::from_hours(1);
 
 /// Reads a request on GitHub and judges it.
@@ -134,7 +135,8 @@ pub struct Awaits {
     pub lacks: Vec<Lack>,
     /// Its newest commit; none where it was not read as far.
     pub head: Option<Sha>,
-    /// Whether its merge line says that it merges by itself, and so rang nobody.
+    /// Whether its merge line rings nobody: it says that it merges by itself, or whoever it asked put it off until the
+    /// merge.
     pub silent: bool,
 }
 
@@ -421,7 +423,8 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         }
         let made = slot.made.as_ref()?;
         let rests = match made.awaits.mover {
-            Mover::Reviewers(_) => STANDS,
+            // No event tells of the owner's answer.
+            Mover::Reviewers(_) | Mover::Nobody(Comes::Answer) => STANDS,
             _ => RESTS,
         };
         Some(Timestamp::from(made.begun.at) + rests)
@@ -441,6 +444,20 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         let late = Self::stands_until(slot).is_none_or(|until| until <= now);
         let changed = |made: &Made| !made.names_the_mover() || made.begun.says != says;
         Ok(late || slot.failed.is_none() && slot.made.as_ref().is_some_and(changed))
+    }
+
+    /// The same as [`MergeLooks::found`], for whoever is told of it: a merge line whose reader parked it until the
+    /// merge rings nobody any more.
+    pub(crate) fn to_tell(&self) -> Vec<(PullRequestRef, Option<Awaits>)> {
+        let mut found = self.found();
+        self.0.room.read(|mailroom| {
+            for (pr, awaits) in &mut found {
+                if let Some(awaits) = awaits {
+                    awaits.silent |= mailroom.is_merge_parked(pr);
+                }
+            }
+        });
+        found
     }
 
     /// What each request that is judged was found to wait for; none where it was not read, or something changed since.
@@ -651,6 +668,12 @@ impl<J: LooksAtMerges> TellsLacks for MergeLooks<J> {
     fn lacks(&self) -> BTreeMap<PullRequestRef, ReviewsJudged> {
         let judged = |awaits: Awaits| {
             let approves = awaits.lacks.into_iter().filter(|lack| lack.approve);
+            let approves: Vec<Lack> = approves.collect();
+            let answers = match approves.iter().all(|lack| lack.answers > 0) {
+                true => approves.iter().map(|lack| lack.answers).sum(),
+                false => 0,
+            };
+            let approves = approves.into_iter();
             let groups = approves.filter_map(|lack| match lack.mover {
                 Mover::Reviewers(groups) => Some(groups),
                 _ => None,
@@ -659,6 +682,7 @@ impl<J: LooksAtMerges> TellsLacks for MergeLooks<J> {
                 Some(missing) => ReviewsJudged::Lacks(LacksReviews {
                     head: awaits.head,
                     missing,
+                    answers,
                 }),
                 None => ReviewsJudged::Whole,
             }

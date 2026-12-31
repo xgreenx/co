@@ -12,10 +12,12 @@ mod judge;
 mod judged;
 mod last_look;
 mod leaving;
+mod left;
 mod linked_request;
 mod missing;
 mod named;
 mod needed;
+pub mod owed;
 mod owners;
 mod passed;
 mod pins;
@@ -68,6 +70,9 @@ use co_core::{
     NamesChange,
     NoteId,
     Orbit,
+    OwedEnd,
+    OwedEnded,
+    OwedItem,
     PointAnswered,
     PointId,
     PrHelped,
@@ -81,8 +86,10 @@ use co_core::{
     Refusal,
     Refuses,
     ReleaseRef,
+    ReplyBegun,
     Repo,
     Resolved,
+    RoleKey,
     Route,
     RouteName,
     Routing,
@@ -97,6 +104,7 @@ use co_core::{
     Told,
     Verdict,
     WATCHER,
+    WordAnswered,
     WordId,
     company::{
         OWNER,
@@ -160,6 +168,11 @@ use last_look::RowLook;
 pub use last_look::{
     EndedLook,
     Later,
+};
+pub use left::{
+    LeftBy,
+    MergedFinding,
+    MergedReview,
 };
 pub use linked_request::{
     LinkedRequest,
@@ -542,6 +555,16 @@ pub struct Task {
     /// Each PR someone outside the company opened that the task links or a review row of its plan names, with the
     /// opener's GitHub login: no member self-reviews it.
     pub outside: ByChange<String>,
+    /// Those of them whose opener GitHub names one of the repository's own people.
+    pub coworkers: BTreeSet<PullRequestRef>,
+    /// The commit that is still reviewed of each coworker's PR that merged or closed before its review was over.
+    pub reviews_owed: BTreeMap<PullRequestRef, Sha>,
+    /// The ends of what a coworker was owed, by their request.
+    pub owed_ended: BTreeMap<PullRequestRef, BTreeMap<OwedItem, OwedEnd>>,
+    /// The comment to a coworker that was begun last on each request, until it is known whether it is there.
+    pub replies: BTreeMap<PullRequestRef, Recorded<ReplyBegun>>,
+    /// The newest answer of a reviewer to each word of a coworker, by their request.
+    pub word_answers: BTreeMap<PullRequestRef, BTreeMap<OwedItem, String>>,
     /// What each linked or joined PR is of, work or design, and the plan rows it is for, in the order they were named.
     pub requests: ByChange<LinkedRequest>,
     /// The merged design that each row came from which one split off a larger row, by the row's id.
@@ -639,6 +662,23 @@ impl Shows for Task {
 }
 
 impl Task {
+    /// Whether a coworker opened `change`: somebody outside the staff whom GitHub names one of its repository's own people.
+    pub fn is_coworkers(&self, change: &impl NamesChange) -> bool {
+        let name = change.name();
+        let link = name.pull_request();
+        self.outside.contains_key(change)
+            && link.is_some_and(|link| self.coworkers.contains(link))
+    }
+
+    /// Whether `role` has reviewed `change`, which a coworker opened, so that whoever reviews it for that role reads it again.
+    pub fn is_read_again(&self, change: &impl NamesChange, role: &RoleKey) -> bool {
+        let thread = self.thread(&change.subject());
+        self.is_coworkers(change)
+            && thread
+                .iter()
+                .any(|entry| entry.verdict().is_some() && entry.role() == role)
+    }
+
     /// Whether the log tells how `attempt` of `run` ended.
     pub fn ran(&self, run: &RunRef, attempt: u64) -> bool {
         let tells = |event: &Arc<Event>| matches!(&event.body, Body::Deployed(told) if told.run == *run && told.attempt == attempt);
@@ -853,6 +893,49 @@ impl Task {
                 self.outside
                     .insert(outside.url.clone().into(), outside.author.clone());
             }
+            Body::PrCoworkers(theirs) => {
+                self.coworkers.insert(theirs.url.clone());
+            }
+            Body::OwedEnded(ended) => {
+                let OwedEnded { url, item, end } = &**ended;
+                // The comment that tells it is there.
+                if matches!(end, OwedEnd::Sent(_))
+                    && self
+                        .replies
+                        .get(url)
+                        .is_some_and(|begun| begun.body.items.contains(item))
+                {
+                    self.replies.remove(url);
+                }
+                self.owed_ended
+                    .entry(url.clone())
+                    .or_default()
+                    .entry(item.clone())
+                    .or_insert_with(|| end.clone());
+            }
+            Body::ReplyBegun(begun) => {
+                self.replies
+                    .insert(begun.url.clone(), Recorded::of(&event, begun));
+            }
+            Body::ReplyUndone(undone) => {
+                self.replies.remove(&undone.url);
+            }
+            Body::WordAnswered(answered) => {
+                let WordAnswered {
+                    url,
+                    page,
+                    since,
+                    text,
+                } = &**answered;
+                let item = OwedItem::Word {
+                    page: page.clone(),
+                    since: *since,
+                };
+                self.word_answers
+                    .entry(url.clone())
+                    .or_default()
+                    .insert(item, text.clone());
+            }
             Body::PrRow(named) => {
                 let url = named.url.of(&*self).first().into_owned();
                 let rows: Vec<String> =
@@ -935,11 +1018,20 @@ impl Task {
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 let url = settled.url.of(&*self).first().into_owned();
+                url.pull_request()
+                    .map(|link| self.reviews_owed.remove(link));
                 self.settled.remove(&url);
             }
             Body::PrSettled(settled) => {
                 let url = settled.url.of(&*self).first().into_owned();
                 self.settled.insert(url, Recorded::of(&event, settled));
+            }
+            Body::ReviewOwed(owed) => {
+                self.reviews_owed
+                    .insert(owed.url.clone(), owed.head.clone());
+            }
+            Body::ReviewEnded(ended) => {
+                self.reviews_owed.remove(&ended.url);
             }
             Body::Published(published) => {
                 self.published.insert(published.release.clone());
@@ -1409,6 +1501,24 @@ impl Task {
     pub fn recorded_state(&self, pr: &impl NamesChange) -> PrState {
         let end = self.settled.get(pr);
         end.map_or(PrState::Open, |end| end.body.state)
+    }
+
+    /// The commit that is still reviewed of `pr`, a coworker's, which merged or closed before its review was over; none for any
+    /// other.
+    pub fn goes_on(&self, pr: &impl NamesChange) -> Option<&Sha> {
+        let name = pr.name();
+        self.reviews_owed.get(self.shown_by(&name)?)
+    }
+
+    /// Whether reviewers are still called to `pr`, which it links: it neither merged nor closed, or its review goes on after that.
+    pub fn is_reviewed_on(&self, pr: &impl NamesChange) -> bool {
+        !self.settled.contains_key(pr) || self.goes_on(pr).is_some()
+    }
+
+    /// Each PR that reviewers are still called to.
+    pub fn prs_to_review(&self) -> impl Iterator<Item = &PullRequestRef> {
+        let links = self.prs.keys().filter(|pr| self.is_reviewed_on(*pr));
+        links.filter_map(|name| self.shown_by(name))
     }
 
     /// Each PR it links, or that shows a change of it.
@@ -2049,9 +2159,13 @@ impl Task {
     }
 
     /// Who hears what is for the developer of `change`: the same, else the company's managers, while nobody of the task is
-    /// at work; none for a change that the task does not link.
+    /// at work; none for a change that the task does not link, nor for a coworker's: they hear on their request, and the team lead
+    /// of what waits to be sent there.
     pub fn hears_of(&self, change: &impl NamesChange, gone: &Absent) -> Option<&str> {
         self.prs.get(change)?;
+        if self.is_coworkers(change) {
+            return None;
+        }
         self.developer(change, gone).or(Some(MANAGER))
     }
 

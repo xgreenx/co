@@ -45,6 +45,7 @@ use co_core::{
 };
 use co_github::{
     Act,
+    Acting,
     Approval,
     AskAgain,
     Carry,
@@ -148,6 +149,7 @@ use co_watch::{
         Looked as Approved,
         Rounds,
     },
+    coworkers::Replying,
     event::GitHubEvent,
     leftapprovals::LeftApprovalsDuty,
     lints::HeadLooks,
@@ -651,6 +653,7 @@ impl Looks for LiveLooks {
                 mended.map_err(Refusal::of)
             }
             Act::Approve { .. }
+            | Act::Comment { .. }
             | Act::StartWorkflow { .. }
             | Act::Rerun { .. }
             | Act::Cancel { .. }
@@ -857,6 +860,38 @@ impl Daemon {
             news,
             looked: Approved::default(),
         }))
+    }
+
+    /// What writes down what coworkers are owed, and posts it from the App's account where the company has one; none for a daemon
+    /// over a copy of the store, which writes nothing on GitHub.
+    pub fn replying(&self) -> Option<Replying> {
+        if self.serves != Serves::Company {
+            return None;
+        }
+        let acting = self.replies_by_app().unwrap_or_else(|error| {
+            tracing::error!(%error, replies = "unsent", "co daemon: nobody posts what coworkers are owed");
+            None
+        });
+        Some(Replying {
+            store: Arc::clone(&self.store),
+            acting,
+            settings: self.settings.clone(),
+        })
+    }
+
+    /// What posts from the App's account; none where the company has no App.
+    fn replies_by_app(&self) -> Result<Option<Arc<dyn Acting + Send + Sync>>, ActsError> {
+        if !Acts::app_named(&self.build)? {
+            return Ok(None);
+        }
+        let doers = CompanyDoers::installed(
+            &self.github(),
+            &self.build,
+            &self.settings,
+            (&self.home, &self.id),
+            self.mirrors(CopyUse::Reverts),
+        )?;
+        Ok(Some(Arc::new(doers)))
     }
 
     /// What takes back an approval that a dead run left; none where the company approves in no repository.

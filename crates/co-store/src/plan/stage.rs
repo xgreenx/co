@@ -392,9 +392,9 @@ impl From<&Mover> for Next {
             Mover::Holder => {
                 Next::Rests("is held by a member, who lets it go".to_owned())
             }
-            Mover::Nobody(comes @ (Comes::Lift | Comes::Other(_) | Comes::Base)) => {
-                Next::Rests(comes.to_string())
-            }
+            Mover::Nobody(
+                comes @ (Comes::Lift | Comes::Other(_) | Comes::Answer | Comes::Base),
+            ) => Next::Rests(comes.to_string()),
             Mover::Nobody(Comes::Checks | Comes::Lints | Comes::GitHub) => Next::Check,
             Mover::Nobody(Comes::Merge)
             | Mover::Merger

@@ -18,6 +18,7 @@ use clap::Args;
 use co_core::{
     ChangeName,
     CodeAt,
+    NamesChange as _,
     PullRequestRef,
     Refusal,
     ReviewLength,
@@ -37,6 +38,7 @@ use co_review::{
     findings::{
         COMPONENT,
         FINDING,
+        GOES_OUT,
     },
     kept::{
         Kept,
@@ -45,7 +47,6 @@ use co_review::{
     },
     reading::{
         Beside,
-        CodeBy,
         Part,
         Printed,
         Reading,
@@ -59,6 +60,7 @@ use co_store::{
         NamedAction,
     },
     store::Store,
+    task::Tasks as _,
 };
 use co_watch::calls::{
     LeaveRoute,
@@ -81,6 +83,7 @@ use super::{
         Forms,
         Written,
     },
+    latest::Latest,
 };
 use crate::{
     Checked,
@@ -310,42 +313,26 @@ enum Reads<'c> {
 
 /// How a reader comes to all else that the repository holds at the commit under review.
 struct Code<'c> {
-    /// The copy that holds the commit; none where none does.
-    copy: Option<&'c Path>,
+    /// Whether the daemon has a copy of the repository.
+    has_copy: bool,
     at: CodeAt<'c>,
-    /// Whether `co code` can read it: a repository without an index has nothing to tell.
-    is_indexed: bool,
 }
 
 impl fmt::Display for Code<'_> {
-    /// The commit stands written out: of `$H:crates` zsh takes the letter behind the colon for an order on the variable.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Code {
-            copy,
-            at,
-            is_indexed,
-        } = self;
-        let CodeAt { repo, commit } = at;
-        f.write_str(&match is_indexed {
-            true => format!(
-                "{at}\nLists of places and files that are no code are read as before, "
-            ),
-            false => "Other files at this commit are read ".to_owned(),
-        })?;
-        let Some(copy) = copy else {
-            return writeln!(
-                f,
-                "in a clone of {repo}: `git fetch -q origin {commit}; git show '{commit}:<path>'`"
-            );
-        };
-        let git = format!("git -C '{}'", copy.display());
-        write!(
+        let Code { has_copy, at } = self;
+        writeln!(
             f,
-            "with no clone of your own: `{git} show '{commit}:<path>'`"
+            "{at}\nIt lists a folder by its path with a `/` behind it, reads files that are no code too, and `--history <what>` \
+             tells which commits changed a name, a file or a text."
         )?;
-        match is_indexed {
-            true => f.write_str("\n"),
-            false => writeln!(f, ", `{git} grep -n '<text>' {commit}`"),
+        match has_copy {
+            true => Ok(()),
+            false => writeln!(
+                f,
+                "Type it in a clone of {}, of which there is no copy here.",
+                at.repo
+            ),
         }
     }
 }
@@ -355,6 +342,8 @@ impl fmt::Display for Code<'_> {
 struct Gave {
     /// What is written down once a chat holds it.
     keeps: Option<Keeps>,
+    /// The first line of each of a coworker's words that stand in it.
+    words: Vec<String>,
     /// The commit under review; none where `co code` can't read it.
     head: Option<Sha>,
 }
@@ -365,6 +354,8 @@ pub(crate) struct Prints {
     pub(crate) calls: Vec<ShownCall>,
     /// What is written down once the chat holds them.
     pub(crate) keeps: Option<Keeps>,
+    /// The first line of each of a coworker's words that stand in them: the conversation has those from then on.
+    pub(crate) words: Vec<String>,
     /// The commit of the pull request that they are about; none where `co code` can't read it.
     pub(crate) head: Option<Sha>,
 }
@@ -384,10 +375,22 @@ impl Written {
         let line = self.line().map(|line| {
             format!("With nothing to change, one call does it without an edit:\n{line}\n")
         });
+        let round = self.open_round().map(|round| {
+            format!(
+                "Round {round} of it is open: `co verdict {pr}` prints its question.\n"
+            )
+        });
+        let goes_out = match self.is_coworkers() {
+            true => format!(
+                "- A coworker opened this request, and a team lead sends them the findings. Each says {GOES_OUT}\n"
+            ),
+            false => String::new(),
+        };
         Ok(format!(
             "{FORM}Your review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
-             {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{ToAdd}\n{ANSWERS}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\n{code}",
+             {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{}{ToAdd}\n{ANSWERS}\n{goes_out}The diff stands above, so run no `gh pr diff` and no `co pr diff`.\n{code}",
             self.look_again(),
+            round.unwrap_or_default(),
             line.unwrap_or_default(),
         ))
     }
@@ -506,9 +509,9 @@ impl SeatArgs {
             let pull =
                 github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
             let form = forms.written(&pull, (&github, &source))?;
-            Ok((forms, pull, form))
+            Ok((forms, pull, form, github))
         });
-        let (forms, pull, mut form) = match given {
+        let (forms, pull, mut form, github) = match given {
             Ok(given) => given,
             Err(why) => {
                 out.print(format_args!(
@@ -555,20 +558,43 @@ impl SeatArgs {
             })
         });
         let read = is_indexed.then(|| head.clone());
-        let reads_code = match is_indexed {
-            true => CodeBy::Index,
-            false => CodeBy::Git,
-        };
         let holding = copy.as_deref().filter(|_| holds(&[&head]));
         let role = role.map(|(_, role)| role);
-        let reader = Reader::of(role, callers, (reads_code, holding));
+        let reader = Reader::of(role, callers, holding);
         let code = Code {
-            copy: holding,
+            has_copy: copy.is_some(),
             at: CodeAt {
                 repo: &pr.repo,
                 commit: &head,
             },
-            is_indexed,
+        };
+        // At a first look they come behind the verdict, so that nothing leads its reader.
+        let listing = store.tasks().map_err(Refusal::of)?;
+        let task = listing.task_of(&change.subject());
+        let is_again = role
+            .zip(task)
+            .is_some_and(|(role, task)| task.is_read_again(pr, role));
+        let words = match is_again {
+            true => Some(Latest::words(place, &github, pr)?),
+            false => None,
+        };
+        let words = words.filter(|words| !words.is_empty());
+        let since = words.as_ref().map_or_else(String::new, |words| {
+            format!(
+                "## What is new on the request\n\n{}\n",
+                words.ahead(&pr.to_string())
+            )
+        });
+        let told = |words: &Option<Latest>| match (by, words) {
+            // It lies there only once the daemon has laid it.
+            (Reads::Chat(_), Some(words)) => {
+                words.headings().map(str::to_owned).collect()
+            }
+            (Reads::Member { .. }, Some(words)) => {
+                words.is_told();
+                Vec::new()
+            }
+            (_, None) => Vec::new(),
         };
         let facts = StateArgs::facts(place, pr, &pull.head_sha).unwrap_or_default();
         let folder = forms.text(pr);
@@ -585,10 +611,11 @@ impl SeatArgs {
         if form.again && first.is_some() && !whole && has {
             let last = form.behind(pr, &code)?;
             out.print(format_args!(
-                "{said}\n{facts}The change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
+                "{said}\n{facts}{since}The change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
             ))?;
             return Ok(Some(Gave {
                 keeps: None,
+                words: told(&words),
                 head: read,
             }));
         }
@@ -602,7 +629,7 @@ impl SeatArgs {
         let summary = summary.filter(|_| earlier.look.is_none());
         let summary =
             summary.map_or_else(String::new, |of| format!("How far it was, {of}\n\n"));
-        let said = format!("{code}\n{}{said}\n\n{facts}{summary}", earlier.lost);
+        let said = format!("{code}\n{}{said}\n\n{facts}{summary}{since}", earlier.lost);
         let follows = form.behind(pr, &code)?.len();
         let text = DiffArgs::to_read(
             place,
@@ -635,6 +662,7 @@ impl SeatArgs {
         let length = place.build().review_length()?;
         let mut gave = given.is_some().then(|| Gave {
             keeps: None,
+            words: Vec::new(),
             head: read.clone(),
         });
         if let Some((_, look, rests)) = given {
@@ -645,7 +673,11 @@ impl SeatArgs {
             let keeps = earlier.keeps(look, rests);
             match by {
                 Reads::Chat(_) => {
-                    gave = Some(Gave { keeps, head: read });
+                    gave = Some(Gave {
+                        keeps,
+                        words: Vec::new(),
+                        head: read,
+                    });
                 }
                 Reads::Member { .. } => {
                     // Without it the next take prints the whole.
@@ -656,7 +688,8 @@ impl SeatArgs {
             }
         }
         forms.prints(out, pr, (NonZeroUsize::MIN, length))?;
-        Ok(gave)
+        let words = told(&words);
+        Ok(gave.map(|gave| Gave { words, ..gave }))
     }
 
     /// What `co pr take` and `co change take` print to the member of `place`, who has the review `taken` and the asks `owed` at
@@ -675,10 +708,11 @@ impl SeatArgs {
         let mut out = Vec::new();
         let by = Reads::Chat(copies);
         let gave = SeatArgs::tells((place, store), &mut out, (taken, owed), by)?;
-        let Some(Gave { keeps, head }) = gave else {
+        let Some(Gave { keeps, words, head }) = gave else {
             return Ok(Prints {
                 calls: Vec::new(),
                 keeps: None,
+                words: Vec::new(),
                 head: None,
             });
         };
@@ -688,7 +722,12 @@ impl SeatArgs {
         };
         let mut calls = vec![shown(command.clone(), out)?];
         let ChangeName::PullRequest(pr) = &change else {
-            return Ok(Prints { calls, keeps, head });
+            return Ok(Prints {
+                calls,
+                keeps,
+                words,
+                head,
+            });
         };
         let forms = Forms::of(place, store, None)?;
         let length = place.build().review_length()?;
@@ -698,7 +737,12 @@ impl SeatArgs {
             forms.prints(&mut out, pr, (number, length))?;
             calls.push(shown(format!("{command} --part {number}"), out)?);
         }
-        Ok(Prints { calls, keeps, head })
+        Ok(Prints {
+            calls,
+            keeps,
+            words,
+            head,
+        })
     }
 }
 

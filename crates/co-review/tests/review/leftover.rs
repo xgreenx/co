@@ -1,31 +1,35 @@
-//! The row for what a merged request left open: what stands in it, and that no finding stands in two.
+//! The rows for what merged requests left open: when each is written, what stands in it, and that no finding stands in two.
 
-use std::{
-    collections::BTreeSet,
-    fs,
-};
+use std::fs;
 
 use co_core::{
     Body,
     ChangeName,
     Fix,
+    Mend,
     PrLinked,
     PrRow,
     PrSettled,
     PrState,
+    Repo,
     Severity,
     Tags,
+    TaskId,
     Trigger,
     Verdict,
 };
 use co_fixtures::{
     pr,
     tasks::{
+        AT,
         URL,
         pull,
     },
 };
-use co_review::step::Seen;
+use co_review::{
+    leftover::Which,
+    step::Seen,
+};
 use co_store::{
     order::{
         End,
@@ -37,20 +41,27 @@ use co_store::{
     },
 };
 
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use tempfile::TempDir;
+
 use crate::fixture::{
     Desk,
     Outcome,
     Refused as _,
     approve,
+    member,
 };
 
-const ONE: &str = pr!(21);
+pub(crate) const ONE: &str = pr!(21);
 const PLAN: &str = "| row | owner | after | files | state | points | feature |\n|---|---|---|---|---|---|---|\n\
     | A. the gate | dev-9 (took) | | src/gate.rs | done | 1 | none |\n\
     | B. the door | free (developer) | A | src/door.rs | open | 1 | none |\n";
 
 /// A task whose row A is built by the request [`ONE`] of the author `author`.
-fn desk(author: &str) -> Outcome<Desk> {
+pub(crate) fn desk(author: &str) -> Outcome<Desk> {
     let desk = Desk::open()?;
     desk.hire("dev-9", "developer", "claude")?;
     fs::write(desk.path("plan.md"), PLAN)?;
@@ -69,10 +80,12 @@ fn desk(author: &str) -> Outcome<Desk> {
 }
 
 /// A finding of `severity` at `place`.
-fn finding(severity: Severity, place: &str) -> Tags {
+pub(crate) fn finding(severity: Severity, place: &str) -> Tags {
     Tags {
         place: place.into(),
         severity: Some(severity),
+        mend: None,
+        goes_out: None,
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".into(),
@@ -98,16 +111,37 @@ impl Desk {
         self.write_as("manager", merged)
     }
 
-    /// The rows that took [`ONE`]'s open findings just now, by their names; none where nothing was left.
+    /// The row that took what a person merged over with [`ONE`] just now, by its name; none where nothing was left.
     fn left_over(&self) -> Outcome<Option<String>> {
-        self.left_over_of(ONE)
+        let change = ChangeName::from(pull(ONE));
+        Ok(self.co("manager").leave_over(self.id(), &change)?)
     }
 
-    /// The same of the request `url`.
-    fn left_over_of(&self, url: &str) -> Outcome<Option<String>> {
-        let change = ChangeName::from(pull(url));
-        let rows = self.co("manager").leave_over(self.id(), &change)?;
-        Ok((!rows.is_empty()).then(|| rows.join(", ")))
+    /// The rows of findings for later that are due and go into the plan of `task` now.
+    fn due_in(&self, task: &TaskId) -> Outcome<Vec<String>> {
+        let due = self.co("manager").later_due()?;
+        let rows = self.co("manager").leave_for_later(task, Which::Due)?;
+        assert_eq!(due.contains(task), !rows.is_empty(), "{due:?}, {rows:?}");
+        Ok(rows)
+    }
+
+    /// The rows that the daemon writes at once for the member `key`, of what waits on `repo` or on all.
+    pub(crate) fn at_once(&self, key: &str, repo: Option<&Repo>) -> Outcome<Vec<String>> {
+        Ok(self
+            .co("manager")
+            .leave_all_for_later(&member(key).id, repo)?)
+    }
+
+    /// The same of the desk's own task.
+    fn due(&self) -> Outcome<Vec<String>> {
+        self.due_in(self.id())
+    }
+
+    /// From now on it is a day after the merges.
+    fn next_day(&mut self) -> Outcome {
+        let merged: Timestamp = AT.parse()?;
+        self.go_to(merged + SignedDuration::from_hours(24));
+        Ok(())
     }
 
     /// The request `url` of dev-9 for the row `row`.
@@ -129,35 +163,19 @@ impl Desk {
         )
     }
 
-    /// The request `url` merges, and `by` left `findings` open in it. Answers the rows that took them.
-    fn merges_with(
-        &self,
-        url: &str,
-        by: &str,
-        findings: Vec<Tags>,
-    ) -> Outcome<Option<String>> {
-        self.merges_for((url, "A"), by, findings)
-    }
-
-    /// The same of the request `url` for the row `row`.
-    fn merges_for(
-        &self,
-        (url, row): (&str, &str),
-        by: &str,
-        findings: Vec<Tags>,
-    ) -> Outcome<Option<String>> {
-        self.requests(url, row)?;
+    /// The request `url` merges, and the peer left `findings` open in it.
+    pub(crate) fn merges_with(&self, url: &str, findings: Vec<Tags>) -> Outcome {
+        self.requests(url, "A")?;
         let left = Verdict {
             findings,
             ..approve(url, "developer", &["developer"])
         };
-        self.write_as(by, left)?;
+        self.write_as("peer", left)?;
         let merged = PrSettled {
             url: pull(url).into(),
             state: PrState::Merged,
         };
-        self.write_as("manager", merged)?;
-        self.left_over_of(url)
+        self.write_as("manager", merged)
     }
 
     /// The manager puts row B first, so that a row nobody placed stands behind it.
@@ -178,7 +196,7 @@ impl Desk {
     }
 
     /// Writes that the row `id` is done.
-    fn row_done(&self, id: &str) -> Outcome {
+    pub(crate) fn row_done(&self, id: &str) -> Outcome {
         let line = self.row_line(id);
         let done = line.replace("| open |", "| done |");
         let plan = self.file("plan.md").replace(&line, &done);
@@ -195,49 +213,173 @@ impl Desk {
     }
 }
 
-/// Breaks, each in turn: write the row before the merge; put it before the task's other rows; or write no line that names
-/// the findings, and the second pass makes a second row.
+/// `many` small findings, each in a file of its own.
+fn small(many: usize) -> Vec<Tags> {
+    let small = |line| finding(Severity::Low, &format!("src/lock{line}.rs:{line}"));
+    (1..=many).map(small).collect()
+}
+
+/// Breaks, each in turn: write the row before the merge; write it at once, and a day of merges makes a row for each; put it
+/// before the task's other rows; or write no line that names the findings, and the second pass makes a second row.
 #[test]
-fn the_small_findings_of_a_merged_request_become_one_row() -> Outcome {
-    let desk = desk("")?;
+fn what_waits_for_later_becomes_one_row_a_day_after_its_merge() -> Outcome {
+    let mut desk = desk("")?;
     desk.orders()?;
     desk.leaves(vec![
         finding(Severity::Low, "src/gate.rs:3"),
         finding(Severity::Low, "src/lock.rs:9"),
     ])?;
-    assert_eq!(desk.left_over()?, None);
+    assert_eq!(desk.due()?, [""; 0], "it is not merged");
+    desk.merges()?;
+    assert_eq!(desk.due()?, [""; 0], "it merged just now");
     assert_eq!(desk.file("plan.md"), PLAN);
 
-    desk.merges()?;
-    assert_eq!(desk.left_over()?.as_deref(), Some("Left21"));
-    let line = desk.row_line("Left21");
+    desk.next_day()?;
+    assert_eq!(desk.due()?, ["Later1"]);
+    let line = desk.row_line("Later1");
     for part in [
-        "small findings",
-        "(1) the text of src/gate.rs:3 is wrong. At `src/gate.rs:3`",
-        "(2) the text of src/lock.rs:9 is wrong. At `src/lock.rs:9`",
-        "| dev-9 |",
+        "that its reviews left for later",
+        "(1) the text of src/gate.rs:3 is wrong. At `src/gate.rs:3`, found by ",
+        &format!(
+            "(2) the text of src/lock.rs:9 is wrong. At `src/lock.rs:9`, found by dry-peer in {ONE}."
+        ),
+        "| free (developer) |",
         ": src/gate.rs, src/lock.rs |",
-        "| open | 1 | none |",
+        "| open | 2 | none |",
     ] {
         assert!(line.contains(part), "no {part:?} in {line}");
     }
-    assert_eq!(desk.order()?, ["B", "Left21"]);
+    assert_eq!(desk.order()?, ["B", "Later1"]);
     let plan = desk.file("plan.md");
-    assert_eq!(desk.left_over()?, None);
+    assert_eq!(desk.due()?, [""; 0]);
     assert_eq!(desk.file("plan.md"), plan);
     Ok(())
 }
 
-/// Breaks, each in turn: leave out a finding that a person merged over; name it like a small one, or for anybody; or leave
-/// the row behind the task's others.
+/// Breaks: let eight findings wait for the day; put more into a row than it takes; or write a row of the rest, which is not
+/// full.
+#[test]
+fn eight_findings_make_a_row_at_once_and_the_rest_waits() -> Outcome {
+    let mut desk = desk("")?;
+    desk.merges_with(ONE, small(5))?;
+    assert_eq!(desk.due()?, [""; 0]);
+    desk.merges_with(pr!(22), small(5))?;
+    assert_eq!(desk.due()?, ["Later1"]);
+    let line = desk.row_line("Later1");
+    assert!(line.contains(" (8) ") && !line.contains(" (9) "), "{line}");
+    assert!(line.contains(ONE) && line.contains(pr!(22)), "{line}");
+    assert_eq!(desk.due()?, [""; 0], "two are left");
+    desk.next_day()?;
+    assert_eq!(desk.due()?, ["Later2"]);
+    let line = desk.row_line("Later2");
+    assert!(line.contains(" (2) ") && !line.contains(" (3) "), "{line}");
+    Ok(())
+}
+
+/// Breaks: let a lead who asks for the row wait with the others; write it for a developer; or write the full rows of a
+/// repository that nobody asked for.
+#[test]
+fn a_row_is_written_at_once_where_it_is_asked_for() -> Outcome {
+    let desk = desk("")?;
+    desk.merges_with(ONE, small(8))?;
+    let elsewhere = "acme/other".parse()?;
+    let rows = desk.at_once("team-lead", Some(&elsewhere))?;
+    assert_eq!(rows, [""; 0]);
+    let refused = desk.at_once("dev-9", None).err().ok_or("it is written")?;
+    assert!(refused.to_string().contains("belongs to the"), "{refused}");
+    let rows = desk.at_once("team-lead", None)?;
+    assert_eq!(rows, [format!("{}/Later1", desk.task)]);
+    Ok(())
+}
+
+/// Breaks: make a row of what its reviewer leaves as it is; or ask a later review to judge it.
+#[test]
+fn what_stays_as_it_is_goes_into_no_row() -> Outcome {
+    let mut desk = desk("")?;
+    let stays = Tags {
+        mend: Some(Mend::Leave),
+        ..finding(Severity::Low, "src/gate.rs:3")
+    };
+    desk.leaves(vec![stays])?;
+    let task = desk.store().load(&desk.task)?;
+    assert!(task.open_findings(&pull(ONE)).is_empty());
+    desk.merges()?;
+    desk.next_day()?;
+    assert_eq!(desk.due()?, [""; 0]);
+    assert_eq!(desk.left_over()?, None);
+    Ok(())
+}
+
+/// Two tasks leave findings, one of which is closed by then. Breaks: write the row into the plan of the request's own task;
+/// name no task in the line, and the row is looked for there; pass over a closed task; leave the standing task without the
+/// repository, and nobody of it may take the row; or let the task that left them stay open for that row.
+#[test]
+fn a_standing_task_takes_what_all_tasks_leave() -> Outcome {
+    let settings = TempDir::new()?;
+    let desk = desk("")?;
+    let standing: TaskId = desk.open_task("what reviews left")?.parse()?;
+    let mut desk = desk.with_settings(
+        settings.path(),
+        "reviews.toml",
+        &format!("later = \"{standing}\"\n"),
+    )?;
+    let sorted = Tags {
+        mend: Some(Mend::Later),
+        ..finding(Severity::Low, "src/gate.rs:3")
+    };
+    desk.leaves(vec![sorted])?;
+    desk.merges()?;
+    desk.row_done("B")?;
+    desk.co("manager")
+        .step(&desk.task, Step::Done, "finished: all merged")?;
+    desk.next_day()?;
+    assert_eq!(desk.due_in(&standing)?, ["Later1"]);
+    let store = desk.store();
+    let plan = store.plan(standing.as_str())?;
+    assert_eq!(plan.of_id("Later1").count(), 1);
+    let repos = &store.load(standing.as_str())?.repos;
+    assert!(repos.contains(&pull(ONE).repo), "{repos:?}");
+    let task = store.load(&desk.task)?;
+    let held: Vec<_> = task.held_in_rows().map(|held| held.task.clone()).collect();
+    assert_eq!(held, [Some(standing.clone())]);
+    assert!(!task.open());
+    assert_eq!(desk.due_in(&standing)?, [""; 0]);
+    Ok(())
+}
+
+/// Break: write the row into a closed plan, where nobody finds it, or say nothing of it.
+#[test]
+fn a_closed_standing_task_takes_no_row() -> Outcome {
+    let settings = TempDir::new()?;
+    let desk = desk("")?;
+    let standing: TaskId = desk.open_task("what reviews left")?.parse()?;
+    let named = format!("later = \"{standing}\"\n");
+    let mut desk = desk.with_settings(settings.path(), "reviews.toml", &named)?;
+    desk.co("manager")
+        .step(standing.as_str(), Step::Done, "stopped: a trial")?;
+    desk.merges_with(ONE, small(1))?;
+    desk.next_day()?;
+    let mut manager = desk.co("manager");
+    let refused = manager.leave_for_later(&standing, Which::Due).refused();
+    assert!(refused.contains("is closed"), "{refused}");
+    Ok(())
+}
+
+/// Breaks, each in turn: leave out a finding that a person merged over; put one for later beside it; give the row to
+/// anybody; or leave it behind the task's others.
 #[test]
 fn what_a_person_merged_over_becomes_one_row_before_the_others() -> Outcome {
-    let desk = desk("")?;
+    let mut desk = desk("")?;
     desk.orders()?;
+    let now = Tags {
+        mend: Some(Mend::Now),
+        ..finding(Severity::Low, "src/gate.rs:3")
+    };
     desk.leaves(vec![
-        finding(Severity::Low, "src/gate.rs:3"),
+        now,
         finding(Severity::Medium, "src/wall.rs:1"),
         finding(Severity::High, "src/lock.rs:9"),
+        finding(Severity::Low, "src/later.rs:1"),
     ])?;
     desk.merges()?;
     assert_eq!(desk.left_over()?.as_deref(), Some("Left21"));
@@ -246,20 +388,24 @@ fn what_a_person_merged_over_becomes_one_row_before_the_others() -> Outcome {
         &format!("findings on {ONE} left open at a merge by hand."),
         "(1) high: the text of src/lock.rs:9 is wrong.",
         "(2) medium: the text of src/wall.rs:1 is wrong.",
-        "(3) the text of src/gate.rs:3 is wrong.",
+        "(3) low: the text of src/gate.rs:3 is wrong.",
         "| dev-9 |",
+        "| open | 1 | none |",
     ] {
         assert!(line.contains(part), "no {part:?} in {line}");
     }
+    assert!(!line.contains("src/later.rs"), "{line}");
     assert_eq!(desk.order()?, ["Left21", "B"]);
     assert_eq!(desk.left_over()?, None);
+    desk.next_day()?;
+    assert_eq!(desk.due()?, ["Later1"]);
     Ok(())
 }
 
 /// Breaks: leave out what the reviews of a request found that went into the merged one; or write it once more for itself.
 #[test]
 fn the_findings_of_a_request_that_went_into_another_go_with_it() -> Outcome {
-    let desk = desk("")?;
+    let mut desk = desk("")?;
     let own = pull(pr!(20));
     let linked = PrLinked {
         url: own.clone().into(),
@@ -275,14 +421,25 @@ fn the_findings_of_a_request_that_went_into_another_go_with_it() -> Outcome {
     desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
     desk.merges()?;
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.left_open(), [ChangeName::from(pull(ONE))]);
-    assert_eq!(desk.left_over()?.as_deref(), Some("Left21"));
-    let line = desk.row_line("Left21");
+    let left: Vec<ChangeName> = task
+        .left_for_later(false)
+        .into_iter()
+        .map(|left| left.change)
+        .collect();
+    assert_eq!(left, [ChangeName::from(pull(ONE))]);
+    desk.next_day()?;
+    assert_eq!(desk.due()?, ["Later1"]);
+    let line = desk.row_line("Later1");
     assert!(
         line.contains("`src/gate.rs:3`") && line.contains("`src/lock.rs:9`"),
         "{line}"
     );
-    assert!(desk.store().load(&desk.task)?.left_open().is_empty());
+    assert!(
+        desk.store()
+            .load(&desk.task)?
+            .left_for_later(false)
+            .is_empty()
+    );
     Ok(())
 }
 
@@ -311,12 +468,12 @@ fn a_request_with_a_grave_finding_open_goes_into_no_other() -> Outcome {
 
 /// Break: give the row the features of the request's own rows, and its author is asked how it builds each of them.
 #[test]
-fn the_row_of_small_findings_builds_no_feature() -> Outcome {
+fn the_row_of_findings_builds_no_feature() -> Outcome {
     let desk = desk("")?;
     let plan = PLAN.replace("| done | 1 | none |", "| done | 1 | Gate |");
     assert_ne!(plan, PLAN);
     fs::write(desk.path("plan.md"), plan)?;
-    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    desk.leaves(vec![finding(Severity::Medium, "src/gate.rs:3")])?;
     desk.merges()?;
     assert_eq!(desk.left_over()?.as_deref(), Some("Left21"));
     let line = desk.row_line("Left21");
@@ -329,10 +486,10 @@ fn the_row_of_small_findings_builds_no_feature() -> Outcome {
 #[test]
 fn a_finding_after_the_row_goes_into_a_row_of_its_own() -> Outcome {
     let desk = desk("")?;
-    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    desk.leaves(vec![finding(Severity::Medium, "src/gate.rs:3")])?;
     desk.merges()?;
     assert_eq!(desk.left_over()?.as_deref(), Some("Left21"));
-    let late = |line: usize| finding(Severity::Low, &format!("src/lock.rs:{line}"));
+    let late = |line: usize| finding(Severity::Medium, &format!("src/lock.rs:{line}"));
     let left = Verdict {
         findings: (1..=4).map(late).collect(),
         ..approve(ONE, "team-lead", &["team-lead"])
@@ -345,122 +502,11 @@ fn a_finding_after_the_row_goes_into_a_row_of_its_own() -> Outcome {
     Ok(())
 }
 
-/// Three merges leave findings in one file. Breaks: write a row for each; leave one out that says something else of a line that the
-/// row names; say twice what two of them say alike, or leave a number out for it; put one of another file, or a grave one, into the row; or leave it at the
-/// points of one.
-#[test]
-fn small_findings_on_one_file_go_into_one_row() -> Outcome {
-    let desk = desk("")?;
-    let gate = || finding(Severity::Low, "src/gate.rs:3");
-    let other = |text: &str| Tags {
-        text: text.to_owned(),
-        ..gate()
-    };
-    assert_eq!(
-        desk.merges_with(ONE, "peer", vec![gate()])?.as_deref(),
-        Some("Left21")
-    );
-    let second = desk.merges_with(
-        pr!(22),
-        "team-lead",
-        vec![
-            gate(),
-            other("a | b"),
-            finding(Severity::Low, "src/lock.rs:9"),
-        ],
-    )?;
-    assert_eq!(second.as_deref(), Some("Left21, Left22"));
-    let line = desk.row_line("Left21");
-    assert!(line.contains("| open | 1 | none |"), "two findings: {line}");
-    let third = desk.merges_with(
-        pr!(23),
-        "peer",
-        vec![
-            other("it leaks."),
-            other("it waits."),
-            finding(Severity::Medium, "src/gate.rs:3"),
-        ],
-    )?;
-    assert_eq!(third.as_deref(), Some("Left21, Left23"));
-
-    let line = desk.row_line("Left21");
-    let same = "the text of src/gate.rs:3 is wrong. At `src/gate.rs:3`, found by ";
-    assert_eq!(line.matches(same).count(), 1, "{line}");
-    for part in [
-        &format!("{same}dry-team-lead and dry-peer."),
-        &format!("From {}: ", pr!(22)),
-        "(2) a \\| b At `src/gate.rs:3`, found by dry-team-lead.",
-        &format!("From {}: ", pr!(23)),
-        "(3) it leaks. At `src/gate.rs:3`, found by dry-peer.",
-        "(4) it waits.",
-        "| open | 2 | none |",
-    ] {
-        assert!(line.contains(part), "no {part:?} in {line}");
-    }
-    assert!(!line.contains("src/lock.rs"), "{line}");
-    assert!(desk.store().load(&desk.task)?.left_open().is_empty());
-    let plan = desk.file("plan.md");
-    for url in [ONE, pr!(22), pr!(23)] {
-        assert_eq!(desk.left_over_of(url)?, None, "{url}");
-    }
-    assert_eq!(desk.file("plan.md"), plan);
-    Ok(())
-}
-
-/// Breaks: put a finding into a row whose request is under review, where no reviewer read it; or into one that is over.
-#[test]
-fn a_row_under_review_or_over_takes_no_finding() -> Outcome {
-    for is_over in [false, true] {
-        let desk = desk("")?;
-        let gate = || vec![finding(Severity::Low, "src/gate.rs:3")];
-        desk.merges_with(ONE, "peer", gate())?;
-        match is_over {
-            true => desk.row_done("Left21")?,
-            false => desk.requests(pr!(30), "Left21")?,
-        }
-        let took = desk.merges_with(pr!(22), "peer", gate())?;
-        assert_eq!(took.as_deref(), Some("Left22"), "over: {is_over}");
-    }
-    Ok(())
-}
-
-/// Break: put a finding of the row's own request into that row, which this merge ends, so nobody mends it.
-#[test]
-fn a_row_that_its_own_merge_ends_takes_no_finding() -> Outcome {
-    let desk = desk("")?;
-    let gate = || vec![finding(Severity::Low, "src/gate.rs:3")];
-    desk.merges_with(ONE, "peer", gate())?;
-    let own = pr!(22);
-    let took = desk.merges_for((own, "Left21"), "peer", gate())?;
-    assert_eq!(took.as_deref(), Some("Left22"));
-
-    let merged = BTreeSet::from([ChangeName::from(pull(own))]);
-    desk.co("manager")
-        .end_merged(desk.id(), "Left21", &merged)?;
-    let line = desk.row_line("Left21");
-    assert!(line.contains("| done |"), "{line}");
-    let line = desk.row_line("Left22");
-    assert!(line.contains("| open |"), "{line}");
-    assert!(line.contains("src/gate.rs:3"), "{line}");
-    Ok(())
-}
-
-/// Break: put a small finding into the row of what a person merged over.
-#[test]
-fn a_row_of_a_grave_finding_takes_no_small_one() -> Outcome {
-    let desk = desk("")?;
-    let gate = |severity| vec![finding(severity, "src/gate.rs:3")];
-    desk.merges_with(ONE, "peer", gate(Severity::Medium))?;
-    let took = desk.merges_with(pr!(22), "peer", gate(Severity::Low))?;
-    assert_eq!(took.as_deref(), Some("Left22"));
-    Ok(())
-}
-
 /// Break: name the member who linked the request as the owner.
 #[test]
 fn the_row_of_an_outside_author_s_request_is_for_any_developer() -> Outcome {
     let desk = desk("somebody")?;
-    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    desk.leaves(vec![finding(Severity::Medium, "src/gate.rs:3")])?;
     desk.merges()?;
     desk.left_over()?;
     let line = desk.row_line("Left21");
@@ -471,9 +517,9 @@ fn the_row_of_an_outside_author_s_request_is_for_any_developer() -> Outcome {
 /// Breaks, each in turn: write the row in the manager's name; close the task before the row is there; or close it over the
 /// row.
 #[test]
-fn a_task_closes_once_the_rows_of_its_small_findings_are_over() -> Outcome {
+fn a_task_closes_once_the_rows_of_its_findings_are_over() -> Outcome {
     let desk = desk("")?;
-    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    desk.leaves(vec![finding(Severity::Medium, "src/gate.rs:3")])?;
     desk.merges()?;
     let closes = || {
         let mut manager = desk.co("manager");
@@ -495,12 +541,12 @@ fn a_task_closes_once_the_rows_of_its_small_findings_are_over() -> Outcome {
     Ok(())
 }
 
-/// Break: close a task whose work is done by itself before the row of its small findings is there, or over that row.
+/// Break: close a task whose work is done by itself before the row of its findings is there, or over that row.
 #[test]
-fn a_task_that_closes_by_itself_waits_for_its_small_findings() -> Outcome {
+fn a_task_that_closes_by_itself_waits_for_its_findings() -> Outcome {
     let desk = desk("")?;
     desk.row_done("B")?;
-    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    desk.leaves(vec![finding(Severity::Medium, "src/gate.rs:3")])?;
     let seen = Seen::reported(
         &desk.store().load(&desk.task)?,
         [(&pull(URL), PrState::Closed), (&pull(ONE), PrState::Merged)],
@@ -515,11 +561,11 @@ fn a_task_that_closes_by_itself_waits_for_its_small_findings() -> Outcome {
     Ok(())
 }
 
-/// Break: keep a stopped task open for its small findings.
+/// Break: keep a stopped task open for its findings.
 #[test]
-fn a_task_stops_over_its_small_findings() -> Outcome {
+fn a_task_stops_over_its_findings() -> Outcome {
     let desk = desk("")?;
-    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    desk.leaves(vec![finding(Severity::Medium, "src/gate.rs:3")])?;
     desk.merges()?;
     desk.co("manager")
         .step(&desk.task, Step::Done, "stopped: a trial")?;
@@ -531,7 +577,7 @@ fn a_task_stops_over_its_small_findings() -> Outcome {
 #[test]
 fn the_row_comes_with_its_steps() -> Outcome {
     let desk = desk("")?;
-    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    desk.leaves(vec![finding(Severity::Medium, "src/gate.rs:3")])?;
     desk.merges()?;
     desk.left_over()?;
     let task = desk.store().load(&desk.task)?;

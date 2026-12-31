@@ -410,6 +410,8 @@ pub enum StopKind {
     Bond(Compares),
     /// An approve of each review group its change needs. `co pr merge` tells it and merges.
     Review,
+    /// A team lead sends the coworker who opened it what they are owed: the findings and the answers to their words.
+    Owed,
     /// A test run the repo asks for its files is named. `co pr merge` tells it and merges.
     Run,
     /// Whoever merges reads it.
@@ -443,6 +445,7 @@ impl StopKind {
             StopKind::Company
             | StopKind::ToRead
             | StopKind::Checks
+            | StopKind::Owed
             | StopKind::Approval => Mover::Merger,
         }
     }
@@ -467,6 +470,7 @@ impl StopKind {
             | StopKind::Company
             | StopKind::Veto { .. }
             | StopKind::Bond(_)
+            | StopKind::Owed
             | StopKind::Review => true,
             StopKind::Conflict
             | StopKind::Rule
@@ -513,6 +517,8 @@ pub struct Stop {
     pub why: String,
     /// Who lifts it, where its cause says more than its kind.
     by: Option<Mover>,
+    /// How many answers of its author a reviewer has still to judge, where that is what it lacks.
+    answers: usize,
     /// The part of `why` that stays while it stands; none where that is all of it.
     fault: Option<String>,
 }
@@ -541,6 +547,7 @@ impl Stop {
             kind,
             why,
             by: None,
+            answers: 0,
             fault: None,
         }
     }
@@ -571,8 +578,13 @@ impl Stop {
         self.by.clone().unwrap_or_else(|| self.kind.mover())
     }
 
-    /// Whether it lacks an approve that a reviewer gives. An answer that nobody judged yet is a stop of the same kind, and
-    /// nobody is named for it.
+    /// How many answers of its author wait for a reviewer's judgement; 0 where it lacks something else.
+    pub(crate) fn answers(&self) -> usize {
+        self.answers
+    }
+
+    /// Whether it lacks an approve that a reviewer gives, or their judgement of an answer, which they give with an
+    /// approve. An answer that its author owes is a stop of the same kind, and is the author's.
     pub(crate) fn is_an_approve(&self) -> bool {
         self.kind == StopKind::Review && matches!(self.by, Some(Mover::Reviewers(_)))
     }
@@ -734,6 +746,7 @@ impl State {
 
     /// The points of the repo's people a merger answers or reads first: each written or edited since the last approval, and every
     /// one where no reviewer approved; those `seen` holds for are left out.
+    /// On a coworker's request the owner's alone: what is owed there to anybody else is a stop of its own.
     fn open_points(&self, seen: impl Fn(At) -> bool) -> Vec<&Note> {
         let approved = self
             .counted()
@@ -744,6 +757,7 @@ impl State {
         notes
             .filter(|note| {
                 note.asks()
+                    && (!self.is_coworkers || note.author.is_owner())
                     && approved.is_none_or(|approved| note.since() > approved)
                     && !seen(note.since())
             })
@@ -1424,6 +1438,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 stops.push(Stop::new(StopKind::Review, why).by(by));
             }
         }
+        stops.extend(self.owes_a_coworker(github, state, pr)?);
         let runs = self.unnamed(github, request, state)?.into_iter();
         stops.extend(runs.map(|why| Stop::new(StopKind::Run, why)));
         stops.extend(
@@ -1452,15 +1467,42 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 linted: None,
             };
             let unjudged = self.unjudged(github, at)?;
-            stops.extend(
-                unjudged.map(|why| Stop::new(StopKind::Review, format!("{why}."))),
-            );
+            stops.extend(unjudged.map(|waits| Stop {
+                answers: waits.answers,
+                ..Stop::new(StopKind::Review, format!("{}.", waits.why)).by(waits.by)
+            }));
             let unfitting = self.unfitting(github, at)?;
             stops.extend(unfitting.into_iter().map(|Unfitting { why, by }| {
                 Stop::new(StopKind::Bond(by), format!("{why}."))
             }));
         }
         Ok(stops)
+    }
+
+    /// That the coworker who opened `pr` is still owed something; none for any other request.
+    fn owes_a_coworker(
+        &self,
+        github: &impl GitHub,
+        state: &State,
+        pr: &PullRequestRef,
+    ) -> Result<Option<Stop>, CompanyError> {
+        let Some((task_id, _)) = state.reviews.as_ref().filter(|_| state.is_coworkers)
+        else {
+            return Ok(None);
+        };
+        let task = self.store.as_ref().load(task_id)?;
+        let owed = task.owed(pr, &github.spoken(pr)?).len();
+        Ok((owed > 0).then(|| {
+            let what = match owed {
+                1 => "one thing",
+                _ => "several things",
+            };
+            let why = format!(
+                "the coworker who opened {pr} is still owed {what}: a team lead sends them the findings and the answers with \
+                 `co pr reply {pr}`."
+            );
+            Stop::new(StopKind::Owed, why)
+        }))
     }
 
     /// A line for each test run the merge table asks for the files `request`'s PR changes that no merge line names. The

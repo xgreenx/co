@@ -1,19 +1,26 @@
 //! `co code`: code by its name, its place or its text, from the daemon's index of the repository in this folder.
 
+mod history;
 pub(crate) mod tree;
 
 use std::{
     borrow::Cow,
+    cell::LazyCell,
     cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
     },
+    convert::Infallible,
     env,
-    fmt::Write as _,
+    fmt::{
+        self,
+        Write as _,
+    },
     fs,
     ops::Range,
     path::{
+        Component,
         Path,
         PathBuf,
     },
@@ -67,6 +74,8 @@ use co_review::{
         PlainRead,
     },
     reading::{
+        Block,
+        Blocks,
         ByName,
         Cuts as _,
         Level,
@@ -85,15 +94,19 @@ use serde::{
     Serialize,
 };
 
-use self::tree::{
-    Choice,
-    Hit,
-    Lines,
-    Sought,
-    Source,
-    Tree,
-    Typed as _,
-    Within,
+use self::{
+    history::Histories,
+    tree::{
+        Choice,
+        Folder,
+        Hit,
+        Lines,
+        Sought,
+        Source,
+        Tree,
+        Typed as _,
+        Within,
+    },
 };
 use crate::{
     Checked,
@@ -108,6 +121,11 @@ use crate::{
         daemon::copies::StateCopies,
         doers::FetchesAs as _,
         hook::{
+            answers::{
+                Answers,
+                Begins,
+                FOLLOWS,
+            },
             long::Whole,
             post::Conversation,
             seen::{
@@ -123,6 +141,8 @@ use crate::{
 const LISTED: usize = 60;
 /// The most items that the outline of a file names: a script that a program wrote holds thousands.
 const OUTLINE: usize = 400;
+/// The most lines of a file with code that is told by its text, and not by its outline.
+const SHORT: usize = 400;
 /// The most others of a name that stand beside the one that is printed.
 const OTHERS: usize = 8;
 /// The most bytes of code that stand whole around a line of it, where it is in no item or at the end of the lines asked for:
@@ -134,6 +154,10 @@ const SEVERAL: usize = 8_000;
 const ELSEWHERE: usize = 4_000;
 /// The most signs of a line that holds a text.
 const LINE: usize = 240;
+/// The most files whose lines are counted that have none in an answer.
+const COUNTED: usize = 20;
+/// The most bytes that all histories of one call take.
+const HISTORIES: usize = 28_000;
 /// The bytes of a function's heads beside its code.
 const HEADS: usize = 300;
 /// The bytes of a block of lines beside its code: its heads, and what says that it is cut.
@@ -151,15 +175,30 @@ const SPARED: &str = "\nCode that stands in this conversation above is only name
 /// `co code <name>…`
 #[derive(Debug, Args)]
 pub struct CodeArgs {
-    /// A name by its last parts, such as `start` or `Duties::start`; a file, whose outline is printed; a line of one, as
-    /// `src/duty.rs:40`; lines of one, as `src/duty.rs:40-90`; or any other text, as it is written, or a choice such as
-    /// `one|other`, read as `git grep -P` does. Several at once share the room of one output. A name and a single line bring
-    /// the places that call it. A name of several places brings the whole functions where these are short, else a line for
-    /// each. A text brings a line for each place, then the whole functions while there is room. Files that are no code, such as
-    /// `Cargo.toml`, are read and searched too. Behind the code of a name stand the other lines that hold it, such as those of a
-    /// comment, a string or a manifest.
-    #[arg(required = true, value_name = "NAME")]
+    /// A name by its last parts, such as `start` or `Duties::start`; a file, whole where it is short, and of a long one with
+    /// code the outline; a line of one, as `src/duty.rs:40`; lines of one, as `src/duty.rs:40-90`; a folder, whose files are
+    /// listed; or any other text, as it is written, or a choice such as `one|other`, read as `git grep -P` does; where no line
+    /// holds it so, in other letters and as a pattern. A name that is also a folder is the folder with a `/` at its end.
+    /// Several at once share the room of one output. A name and a single line bring the places that call it. A name of several
+    /// places brings the whole functions where these are short, else a line for each. A text brings a line for each place, then
+    /// the whole functions while there is room; in a file that is no code, such as `Cargo.toml` or one of Terraform, the whole
+    /// block. A repository without an index is read by git alone. Behind the code of a name stand the other lines that hold it,
+    /// such as those of a comment, a string or a manifest.
+    #[arg(required_unless_present = "history", value_name = "NAME")]
     names: Vec<String>,
+    /// Tell which commits changed this, the newest first: each with its date, its message without its sign-offs, and the lines
+    /// that it changed there. It is a name, a file, lines of one, a folder or a text, as `NAME` is, also a path that is gone. It
+    /// may stand several times, beside names or alone, and `--in`, `--at` and `--text` hold for it too.
+    #[arg(long, value_name = "what")]
+    history: Vec<String>,
+    /// Pass over so many of the newest commits of a history: the line behind a long one names it.
+    #[arg(
+        long,
+        default_value_t = 0,
+        requires = "history",
+        value_name = "commits"
+    )]
+    skip: usize,
     /// Look for the names and texts there alone: in a file, by its path or the end of that, in a folder, or in what a pattern
     /// such as `crates/*/src` matches. It may stand several times. A file or lines of one are read wherever they lie.
     #[arg(long = "in", value_name = "path")]
@@ -174,8 +213,8 @@ pub struct CodeArgs {
     /// Print too what stands around the code: the types that it names, its tests, what it calls, and who calls its callers.
     #[arg(long)]
     around: bool,
-    /// Read the code of this commit, branch or tag of the clone, and not the folder. As `<owner>/<name>@<commit>`, with
-    /// the commit's full id, it is read in any folder: from the daemon's copy of that repository, and what that lacks is fetched.
+    /// Read the code of this commit, branch or tag of the clone, and not the folder. As `<owner>/<name>@<commit>` it is read in
+    /// any folder: from the daemon's copy of that repository, and what that lacks is fetched where the commit's id is whole.
     #[arg(long, value_name = "commit")]
     at: Option<At>,
     /// Print too what stands in this conversation already, from a review or an earlier `co code`: for a subagent, which has
@@ -191,34 +230,33 @@ pub(crate) enum At {
     Here(String),
     /// One of this repository, by its full id.
     Of(Repo, Sha),
+    /// One of this repository, by the beginning of its id.
+    Begins(Repo, String),
 }
 
-/// A repository is named with the beginning of a commit's id, which another commit may share.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("name the commit by its full id: `{commit}` is the beginning of one")]
-pub(crate) struct ShortId {
-    commit: String,
+impl At {
+    /// Whether `commit` may be the beginning of a commit's id.
+    fn is_short(commit: &str) -> bool {
+        (4..40).contains(&commit.len())
+            && commit.bytes().all(|sign| sign.is_ascii_hexdigit())
+    }
 }
 
 impl FromStr for At {
-    type Err = ShortId;
+    type Err = Infallible;
 
-    fn from_str(text: &str) -> Result<At, ShortId> {
+    fn from_str(text: &str) -> Result<At, Infallible> {
         let named = text
             .split_once('@')
             .and_then(|(repo, commit)| Some((repo.parse().ok()?, commit)));
         let Some((repo, commit)) = named else {
             return Ok(At::Here(text.to_owned()));
         };
-        let is_short = (7..40).contains(&commit.len())
-            && commit.bytes().all(|sign| sign.is_ascii_hexdigit());
-        match commit.parse() {
-            Ok(commit) => Ok(At::Of(repo, commit)),
-            Err(_) if is_short => Err(ShortId {
-                commit: commit.to_owned(),
-            }),
-            Err(_) => Ok(At::Here(text.to_owned())),
-        }
+        Ok(match commit.parse() {
+            Ok(commit) => At::Of(repo, commit),
+            Err(_) if At::is_short(commit) => At::Begins(repo, commit.to_owned()),
+            Err(_) => At::Here(text.to_owned()),
+        })
     }
 }
 
@@ -227,6 +265,8 @@ pub(crate) struct Reader {
     /// The folder of its looks.
     looks: PathBuf,
     seen: Seen,
+    /// Where an answer waits for the hook behind its call.
+    answers: Answers,
 }
 
 /// A look that a conversation had.
@@ -256,6 +296,7 @@ impl Reader {
         Reader {
             looks: home.cache(LOOKS).join(conversation.as_str()),
             seen: Seen::of(home, conversation),
+            answers: Answers::of(home, conversation),
         }
     }
 
@@ -415,6 +456,9 @@ pub(crate) enum Unread {
     /// The clone lacks the commit that is asked for.
     #[error("co code: {} has no commit `{at}`: `git fetch origin` brings what was pushed", .clone.display())]
     NoCommit { clone: PathBuf, at: String },
+    /// Several commits begin so.
+    #[error("co code: {} commits begin with `{at}`; name one by more of its id: {}", .commits.len(), Shas(.commits))]
+    Several { at: String, commits: Vec<Sha> },
     /// The look itself broke.
     #[error(transparent)]
     Broke(#[from] Refusal),
@@ -422,13 +466,27 @@ pub(crate) enum Unread {
 
 impl Refuses for Unread {}
 
+/// Commits, as a sentence lists them.
+struct Shas<'s>(&'s [Sha]);
+
+impl fmt::Display for Shas<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let all: Vec<&str> = self.0.iter().map(Sha::as_str).collect();
+        f.write_str(&all.join(", "))
+    }
+}
+
 /// The code of a clone with the index that tells who calls whom in it.
 pub(crate) struct Indexed {
     folder: PathBuf,
+    /// The clone or the daemon's copy that stays when this has gone.
+    clone: PathBuf,
     repo: Repo,
     /// The daemon's copy of its repository, which holds the commits of reviews; none where it keeps none.
     copy: Option<PathBuf>,
     index: Index,
+    /// Whether no commit has an index that tells of this one, so that git alone does.
+    is_blank: bool,
     /// What is read.
     tree: Tree,
     /// Whether the reader named the repository, and so may stand in no clone of it.
@@ -440,8 +498,8 @@ pub(crate) struct Indexed {
 }
 
 impl Indexed {
-    /// That of the clone that holds `folder`, or of the commit `at` there or in the daemon's copy that the folder is; none where no
-    /// commit at or before that, or the last one of the folder, has an index.
+    /// That of the clone that holds `folder`, or of the commit `at` there or in the daemon's copy that the folder is; none where
+    /// the clone has no commit yet.
     pub(crate) fn at(
         folder: &Path,
         at: Option<&str>,
@@ -466,9 +524,14 @@ impl Indexed {
         };
         let head = Indexed::commit(&here, at.unwrap_or("HEAD"))?;
         if let (Some(at), None) = (at, &head) {
-            return Err(Unread::NoCommit {
-                clone: here.clone,
-                at: at.to_owned(),
+            let commits = Indexed::beginning(&here, at)?;
+            let at = at.to_owned();
+            return Err(match commits.is_empty() {
+                true => Unread::NoCommit {
+                    clone: here.clone,
+                    at,
+                },
+                false => Unread::Several { at, commits },
             });
         }
         let Some(head) = head else {
@@ -479,33 +542,24 @@ impl Indexed {
             None => Tree::Folder,
         };
         let indexed = Indexed::read((&here, None), (head, tree), company, own)?;
-        Ok(indexed.map(|indexed| Indexed {
+        Ok(Some(Indexed {
             is_named,
             ..indexed
         }))
     }
 
     /// That of `commit` of `repo`, from the daemon's copy or the clone of it that holds `folder`, whichever has it. Where both lack
-    /// it, it is fetched beside the first of them. None as [`Indexed::at`] has none.
+    /// it, it is fetched beside the first of them.
     fn named(
         (repo, commit): (&Repo, &Sha),
         folder: &Path,
         company: &Company<'_>,
         own: impl FnOnce(&Here) -> Option<Shelf>,
-    ) -> Result<Option<Indexed>, Refusal> {
-        let copy = StateCopies::of(company.state_dir()?).read_by(repo);
-        let copy = copy.map(|clone| Here {
-            clone,
-            repo: repo.clone(),
-        });
-        let clone = Here::of(folder, &company.records_home()?).ok();
-        let clone = clone.filter(|here| here.repo == *repo);
-        let all: Vec<Here> = [copy, clone].into_iter().flatten().collect();
+    ) -> Result<Indexed, Refusal> {
+        let all = Indexed::clones(repo, folder, company)?;
         let holds = |here: &&Here| Checkout::at(&here.clone).holds_all(&[commit]);
         let Some(here) = all.iter().find(holds).or(all.first()) else {
-            return Err(Refusal::new(format!(
-                "co code: the daemon has no copy of {repo}, since no open task works there: run it in a clone of that"
-            )));
+            return Err(Indexed::no_copy(repo));
         };
         let login = company.build().fetches_as();
         let source = Fetches::github(login).with_places(places(), company.home()?);
@@ -520,10 +574,84 @@ impl Indexed {
                 })?;
         let read = (commit.clone(), Tree::Commit(commit.clone()));
         let indexed = Indexed::read((here, Some(at_hand)), read, company, own)?;
-        Ok(indexed.map(|indexed| Indexed {
+        Ok(Indexed {
             is_named: true,
             ..indexed
-        }))
+        })
+    }
+
+    /// The daemon's copy of `repo` and the clone of it that holds `folder`, as far as they are there.
+    fn clones(
+        repo: &Repo,
+        folder: &Path,
+        company: &Company<'_>,
+    ) -> Result<Vec<Here>, Refusal> {
+        let copy = StateCopies::of(company.state_dir()?).read_by(repo);
+        let copy = copy.map(|clone| Here {
+            clone,
+            repo: repo.clone(),
+        });
+        let clone = Here::of(folder, &company.records_home()?).ok();
+        let clone = clone.filter(|here| here.repo == *repo);
+        Ok([copy, clone].into_iter().flatten().collect())
+    }
+
+    fn no_copy(repo: &Repo) -> Refusal {
+        Refusal::new(format!(
+            "co code: the daemon has no copy of {repo}, since no open task works there: run it in a clone of that"
+        ))
+    }
+
+    /// The one commit of `repo` whose id begins with `short`, in the daemon's copy or in the clone of it that holds `folder`.
+    fn whole_id(
+        (repo, short): (&Repo, &str),
+        folder: &Path,
+        company: &Company<'_>,
+    ) -> Result<Sha, Unread> {
+        let all = Indexed::clones(repo, folder, company)?;
+        let mut commits = BTreeSet::new();
+        for here in &all {
+            commits.extend(Indexed::beginning(here, short)?);
+        }
+        let mut commits: Vec<Sha> = commits.into_iter().collect();
+        match (commits.pop(), &commits[..]) {
+            (Some(commit), []) => Ok(commit),
+            (Some(last), _) => {
+                commits.push(last);
+                Err(Unread::Several {
+                    at: short.to_owned(),
+                    commits,
+                })
+            }
+            (None, _) if all.is_empty() => Err(Indexed::no_copy(repo).into()),
+            (None, _) => Err(Refusal::new(format!(
+                "co code: no commit of {repo} here begins with `{short}`: by its full id it is fetched"
+            ))
+            .into()),
+        }
+    }
+
+    /// The commits in `here` whose ids begin with `short`; none for another word.
+    fn beginning(here: &Here, short: &str) -> Result<Vec<Sha>, Refusal> {
+        if !At::is_short(short) {
+            return Ok(Vec::new());
+        }
+        let named = format!("--disambiguate={short}");
+        let told = here.ran(&["rev-parse", &named]).and_then(Done::checked);
+        let told = told.map_err(Refusal::of)?.stdout;
+        let told = String::from_utf8_lossy(&told);
+        let ids: Vec<&str> = told.lines().collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Files and folders have such ids too, and git lists the commits alone.
+        let listed = here.ran(&[&["rev-list", "--no-walk"], &ids[..]].concat());
+        let listed = listed.and_then(Done::checked).map_err(Refusal::of)?.stdout;
+        let commits = String::from_utf8_lossy(&listed);
+        commits
+            .lines()
+            .map(|commit| commit.parse().map_err(Refusal::of))
+            .collect()
     }
 
     /// The commit that `name` stands for in `here`; none where there is none.
@@ -555,14 +683,14 @@ impl Indexed {
         Ok(String::from_utf8_lossy(&told).trim().parse().ok())
     }
 
-    /// The code of `tree` in `here`, whose commit is `head`, or in the repository `at_hand` that has it beside that; none where no
-    /// commit at or before that, or the last one of `here`, has an index.
+    /// The code of `tree` in `here`, whose commit is `head`, or in the repository `at_hand` that has it beside that. Where no
+    /// commit at or before that, or the last one of `here`, has an index, nothing is known of what stands there.
     fn read(
         (here, at_hand): (&Here, Option<AtHand>),
         (head, tree): (Sha, Tree),
         company: &Company<'_>,
         own: impl FnOnce(&Here) -> Option<Shelf>,
-    ) -> Result<Option<Indexed>, Refusal> {
+    ) -> Result<Indexed, Refusal> {
         let folder = match &at_hand {
             Some(at_hand) => at_hand.checkout().path().to_owned(),
             None => here.clone.clone(),
@@ -574,8 +702,20 @@ impl Indexed {
         if tree != Tree::Folder && found.is_none() {
             found = shelves.last()?;
         }
+        let copy = StateCopies::of(company.state_dir()?).read_by(&here.repo);
         let Some(index) = found else {
-            return Ok(None);
+            return Ok(Indexed {
+                folder,
+                clone: here.clone.clone(),
+                repo: here.repo.clone(),
+                copy,
+                index: Index::blank(head),
+                is_blank: true,
+                tree,
+                is_named: false,
+                differ: Vec::new(),
+                _at_hand: at_hand,
+            });
         };
         // Whatever folder it is asked in, git follows none of the settings there.
         let runner = SteadyGit::default();
@@ -591,17 +731,23 @@ impl Indexed {
         let (index, differ) = index
             .laid_on(to, |words| lent.git(words))
             .map_err(Refusal::of)?;
-        let copy = StateCopies::of(company.state_dir()?).read_by(&here.repo);
-        Ok(Some(Indexed {
+        Ok(Indexed {
             folder,
+            clone: here.clone.clone(),
             repo: here.repo.clone(),
             copy,
             index,
+            is_blank: false,
             tree,
             is_named: false,
             differ,
             _at_hand: at_hand,
-        }))
+        })
+    }
+
+    /// Whether no index tells of it.
+    pub(crate) fn is_blank(&self) -> bool {
+        self.is_blank
     }
 
     /// What `word` means there, in the files `within` where these are some; its path may begin with that of the clone. A file, or
@@ -630,14 +776,39 @@ impl Indexed {
         meant
     }
 
+    /// What tells the answers apart that begin the same: how many files differ says nothing new.
+    fn begins_as(&self) -> String {
+        let read = match &self.tree {
+            Tree::Folder => "folder",
+            Tree::Commit(at) => at.as_str(),
+        };
+        let differs = !self.differ.is_empty();
+        let (repo, commit, blank) = (&self.repo, self.index.commit(), self.is_blank);
+        format!("{repo} {read} {commit} {differs} {blank}")
+    }
+
     /// The first line: which commit tells the callers, and of which files it does not know the newest code.
     fn begins(&self) -> String {
         let commit = self.index.commit().short_sha();
         let read = match &self.tree {
             Tree::Folder => "as it stands in this folder".to_owned(),
+            // Of a named repository the id may have been completed, and another commit was meant.
+            Tree::Commit(at) if self.is_named => format!("of {at}"),
             Tree::Commit(at) => format!("of {}", at.short_sha()),
         };
+        if self.is_blank {
+            let untracked = match &self.tree {
+                Tree::Folder => " Files that git does not track are not looked at.",
+                Tree::Commit(_) => "",
+            };
+            return format!(
+                "The code {read}, by git alone: {} has no index at or before {commit}, so names and callers are not known. A \
+                 name is looked for as a text.{untracked}\n",
+                self.repo
+            );
+        }
         let mut told = match self.differ.len() {
+            0 if self.is_named => format!("The code {read}, by its index.\n"),
             0 => format!("The code of {commit}, by its index.\n"),
             differ => format!(
                 "The code {read}. Who calls whom is read at {commit}: calls that came or went since are not known. \
@@ -666,7 +837,7 @@ impl Indexed {
             Meant::File(..) | Meant::Files(_) | Meant::Nothing => 0,
         });
         let mut told = match elsewhere {
-            _ if self.meant(word, within) != Meant::Nothing => {
+            _ if self.is_blank || self.meant(word, within) != Meant::Nothing => {
                 format!("\n`{word}` is looked for as a text.")
             }
             Some(count) if count > 0 => format!(
@@ -677,8 +848,31 @@ impl Indexed {
         };
         match reads {
             Reads::Text | Reads::Choice => {}
+            Reads::Loose(is_pattern) => {
+                told += " No line holds it as it is written.";
+                told += match is_pattern {
+                    true => {
+                        " Read as `git grep -P -i` does, a pattern in large or small letters:"
+                    }
+                    false => " In other letters:",
+                };
+            }
             Reads::Sided => {
                 told += " It is read sign for sign alone, since nothing stands at one side of a `|`."
+            }
+            Reads::NotOtherwise(why) => {
+                write!(
+                    told,
+                    " Whether one holds it in other letters is not known: {why}."
+                )
+                .ok();
+            }
+            Reads::NoPattern(why) => {
+                write!(
+                    told,
+                    " It is read sign for sign, in other letters too, since git does not read it as a pattern: {why}."
+                )
+                .ok();
             }
             Reads::Unread(why) => {
                 write!(
@@ -705,9 +899,13 @@ impl Indexed {
         };
         if lines == 0 {
             if matches!(reads, Reads::Text) {
-                told += " Without a `|` no sign is a pattern: `one|other` is a choice, read as `git grep -P` does.";
+                told += " Nor does one hold it in other letters, or as a pattern where it has the signs of one. `one|other` is a \
+                         choice of two.";
             }
-            told += " A file that git does not track is searched only where it is code.";
+            if !self.is_blank {
+                told +=
+                    " A file that git does not track is searched only where it is code.";
+            }
         }
         told + "\n"
     }
@@ -728,9 +926,9 @@ impl Indexed {
     }
 
     /// The command that looks for `word` as a text in `places`.
-    fn searches(&self, word: &str, places: &[&str]) -> String {
+    fn searches(&self, source: &Source<'_>, word: &str, places: &[&str]) -> String {
         let mut words = Vec::new();
-        if self.meant(word, None) != Meant::Nothing {
+        if self.meant(word, None) != Meant::Nothing || source.has_folder(word) {
             words.push("--text");
         }
         words.extend(places.iter().flat_map(|place| ["--in", place]));
@@ -738,16 +936,21 @@ impl Indexed {
         self.command(&words)
     }
 
-    /// What stands before the outline of `file`, which `holds` these items: where not all have a line, the command that prints
-    /// what stands behind the `first` ones.
-    fn heads(&self, file: &str, holds: &[Listed], first: usize) -> String {
+    /// What stands before an outline, with the command that prints the file's text: where not all of its items have a line, the
+    /// one too that prints what stands behind the `first` ones.
+    fn heads(&self, Outline { file, holds, lines }: &Outline, first: usize) -> String {
         let below = holds.get(first).zip(holds.last()).map(|(next, last)| {
             let lines = next.at.line..last.at.line + 1;
             let command = self.command(&[&Asked::written(file, &lines)]);
             format!(", the first {first} here, and `{command}` prints the others")
         });
         let below = below.unwrap_or_default();
-        format!("\n{file} holds {}{below}:\n", holds.len())
+        let text = lines.as_ref().map(|lines| {
+            let command = self.command(&[&Asked::written(file, lines)]);
+            format!("; `{command}` prints its text")
+        });
+        let text = text.unwrap_or_default();
+        format!("\n{file} holds {}{below}{text}:\n", holds.len())
     }
 
     /// `item` with what stands `around` it.
@@ -782,18 +985,55 @@ impl Indexed {
             let start = own.map_or(0, |own| own.body.start);
             found.push((start, self.wanted(item, around)));
         }
-        let mut plain: BTreeSet<(u32, u32)> = loose.into_iter().collect();
+        let blocks = LazyCell::new(|| Blocks::of(file, &whole));
+        let mut plain: BTreeMap<(u32, u32), Option<Range<u32>>> =
+            loose.into_iter().map(|part| (part, None)).collect();
         for line in bare {
+            // What was found for a line before it may hold it: its text is read once for all of these.
+            let mut before = plain.range(..=(line, u32::MAX));
+            if before.next_back().is_some_and(|((_, to), _)| line < *to) {
+                continue;
+            }
             // A line such as `impl Kept {` is in no item, and what it opens holds some.
-            let around = text.opened(line).or_else(|| {
-                let around = self.index.between(file, line)?;
-                text.trimmed(around)
+            let known = self.index.between(file, line).and_then(|between| {
+                let around = text.opened(line).or_else(|| text.trimmed(between));
+                around.filter(|(from, to)| text.size(&(*from..*to)) <= NEW)
             });
-            let around = around.filter(|(from, to)| text.size(&(*from..*to)) <= NEW);
-            plain.insert(around.unwrap_or((line, line + 1)));
+            let (part, of) = match known {
+                Some(part) => (part, None),
+                None => match blocks.around(line) {
+                    Some(Block { lines, of }) => ((lines.start, lines.end), of),
+                    None => ((line, line + 1), None),
+                },
+            };
+            plain.insert(part, of);
         }
-        let plain = plain.into_iter();
-        found.extend(plain.map(|(from, to)| (from, self.lines(file, from..to))));
+        // The lines near two places of a long block may be the same.
+        let mut parts: Vec<(Range<u32>, Option<Range<u32>>)> = Vec::new();
+        for ((from, to), of) in plain {
+            match parts.last_mut() {
+                Some((last, whole)) if from < last.end => {
+                    last.end = last.end.max(to);
+                    *whole = whole.take().or(of);
+                }
+                _ => parts.push((from..to, of)),
+            }
+        }
+        for (lines, of) in parts {
+            let from = lines.start;
+            let mut wanted = self.lines(file, lines.clone());
+            if let Some(of) = of.filter(|of| *of != lines) {
+                let command = self.command(&[&Asked::written(file, &of)]);
+                writeln!(
+                    wanted.head,
+                    "A part of the {} lines of `{}`: `{command}` prints all.",
+                    of.len(),
+                    blocks.head(&of).trim()
+                )
+                .ok();
+            }
+            found.push((from, wanted));
+        }
         found.sort_by_key(|(from, _)| *from);
         Ok(found.into_iter().map(|(_, wanted)| wanted).collect())
     }
@@ -948,19 +1188,7 @@ impl Indexed {
             },
             None => (word, Asked::File),
         };
-        let file = match self.meant(path, None) {
-            Meant::File(file, _) => Some(file),
-            _ => {
-                let from = here()?;
-                let below = Path::new(path).below(&self.folder);
-                let (path, from) = match &below {
-                    Some(below) => (below.as_str(), &self.folder),
-                    None => (path, &from),
-                };
-                source.file(path, from)?
-            }
-        };
-        let Some(file) = file else {
+        let Some(file) = self.file_at(source, path)? else {
             return Ok(None);
         };
         match asked {
@@ -974,35 +1202,91 @@ impl Indexed {
         .map(Some)
     }
 
-    /// The places of `texts` in the files `within`, a line for each, as many as `room` bytes take.
+    /// The file that `path` names; none where it names none, or several.
+    fn file_at(
+        &self,
+        source: &mut Source<'_>,
+        path: &str,
+    ) -> Result<Option<String>, Refusal> {
+        if let Meant::File(file, _) = self.meant(path, None) {
+            return Ok(Some(file));
+        }
+        let from = here()?;
+        let below = Path::new(path).below(&self.folder);
+        let (path, from) = match &below {
+            Some(below) => (below.as_str(), &self.folder),
+            None => (path, &from),
+        };
+        source.file(path, from)
+    }
+
+    /// The places of `texts` in the files `within`, a line for each, as many as `room` bytes take. A text that git does not look
+    /// for says why, and the others have their places.
     fn holding(
         &self,
         source: &Source<'_>,
         texts: &[&str],
         (within, room): (Option<&Within>, usize),
     ) -> Result<(String, Places), Refusal> {
-        let exact = source.search(Sought::Texts(texts), within)?.hits;
+        let all = source.search(Sought::Texts(texts), within);
         let mut told = String::new();
         let mut places = Places::new();
         for word in texts {
+            let alone;
+            let exact = match &all {
+                Ok(all) => &all.hits,
+                Err(_) => match source.search(Sought::Texts(&[*word]), within) {
+                    Ok(one) => {
+                        alone = one;
+                        &alone.hits
+                    }
+                    Err(error) => {
+                        writeln!(told, "\nWhere `{word}` stands is not told: {error}")
+                            .ok();
+                        continue;
+                    }
+                },
+            };
             let own = exact.iter().filter(|hit| hit.text.contains(word));
             let mut all: Vec<&Hit> = own.collect();
             let choice = Choice::of(word);
+            // One that fails says so for its word, and the others have their answers.
+            let search = |sought: Sought<'_>| {
+                let lines = source.search(sought, within);
+                lines.unwrap_or_else(|error| Lines {
+                    unread: Some(error.to_string()),
+                    ..Lines::default()
+                })
+            };
             let chosen = match choice {
-                Some(choice) => source.search(Sought::Choice(choice), within)?,
+                Some(choice) => search(Sought::Choice(choice)),
                 None => Lines::default(),
             };
             // Those that hold it sign for sign stand first.
             let more = chosen.hits.iter().filter(|hit| !hit.text.contains(word));
             all.extend(more);
+            let mut loose = Choice::loose(word);
+            let mut others = match all.is_empty() {
+                true => search(Sought::Loose(loose)),
+                false => Lines::default(),
+            };
+            let no_pattern = others.unread.take();
+            if all.is_empty() && others.hits.is_empty() && loose.is_pattern() {
+                loose = Choice::text(word);
+                others = search(Sought::Loose(loose));
+            }
+            all.extend(&others.hits);
             let read = match (choice, &chosen.unread) {
+                _ if !others.hits.is_empty() => Reads::Loose(loose.is_pattern()),
+                (None, _) if let Some(why) = &others.unread => Reads::NotOtherwise(why),
+                (None, _) if let Some(why) = &no_pattern => Reads::NoPattern(why),
                 (_, Some(why)) => Reads::Unread(why),
                 (Some(_), None) => Reads::Choice,
                 (None, None) if word.contains('|') => Reads::Sided,
                 (None, None) => Reads::Text,
             };
             told += &self.lacks(word, (all.len(), read), within);
-            told += &self.each(word, &all, room / texts.len());
+            told += &self.each(source, word, (&all, room / texts.len()));
             for hit in all {
                 places
                     .entry(hit.file.clone())
@@ -1014,13 +1298,18 @@ impl Indexed {
     }
 
     /// The line of each of `hits` for `word`, with the item that it stands in, as many as `left` bytes take.
-    fn each(&self, word: &str, hits: &[&Hit], mut left: usize) -> String {
+    fn each(
+        &self,
+        source: &Source<'_>,
+        word: &str,
+        (hits, mut left): (&[&Hit], usize),
+    ) -> String {
         let mut told = String::new();
         for (nth, hit) in hits.iter().enumerate() {
             let one = self.line(hit);
             // What has no line leaves none to those behind it.
             let Some(rest) = left.checked_sub(one.len()) else {
-                return told + &self.unnamed(word, hits, nth);
+                return told + &self.unnamed(source, word, (hits, nth));
             };
             left = rest;
             told += &one;
@@ -1091,7 +1380,7 @@ impl Indexed {
                     "\n### {title}: {}, files with such: {}. `{}` prints all that hold it.\n",
                     own.len(),
                     files.len(),
-                    self.searches(name, &places)
+                    self.searches(source, name, &places)
                 ),
                 title,
                 count: own.len(),
@@ -1102,7 +1391,12 @@ impl Indexed {
     }
 
     /// How many of `hits` for `word` have no line, those from the `nth` on, and the command that goes on with them.
-    fn unnamed(&self, word: &str, hits: &[&Hit], nth: usize) -> String {
+    fn unnamed(
+        &self,
+        source: &Source<'_>,
+        word: &str,
+        (hits, nth): (&[&Hit], usize),
+    ) -> String {
         let (named, unnamed) = hits.split_at(nth);
         let Some(first) = unnamed.first() else {
             return String::new();
@@ -1118,13 +1412,26 @@ impl Indexed {
                     });
                 self.command(&[&Asked::written(&first.file, &(from..to + 1))])
             }
-            false => self.searches(word, &[&first.file]),
+            false => self.searches(source, word, &[&first.file]),
         };
-        let files: BTreeSet<&str> = unnamed.iter().map(|hit| &*hit.file).collect();
+        let mut files: BTreeMap<&str, usize> = BTreeMap::new();
+        for hit in unnamed {
+            *files.entry(&hit.file).or_default() += 1;
+        }
+        let count = files.len();
+        let counted = files.into_iter().take(COUNTED);
+        let counted: Vec<String> = counted
+            .map(|(file, lines)| format!("{} {lines}", file.escape_debug()))
+            .collect();
+        let others = match count.saturating_sub(COUNTED) {
+            0 => String::new(),
+            others => format!(", and {others} more files"),
+        };
         format!(
-            "- {} more lines, files with such: {}. `{command}` goes on with the first of these.\n",
+            "- {} more lines, files with such: {count}. `{command}` goes on with the first of these. How many each file has: \
+             {}{others}.\n",
             unnamed.len(),
-            files.len()
+            counted.join(", ")
         )
     }
 
@@ -1136,9 +1443,8 @@ impl Indexed {
         places: &Places,
         (most, mut left): (usize, usize),
     ) -> Result<(Vec<Wanted>, bool), Refusal> {
-        let files = places.iter().filter(|(file, _)| source.is_code(file));
-        let mut files: Vec<_> = files.collect();
-        files.sort_by_key(|(file, _)| file.is_test());
+        let mut files: Vec<_> = places.iter().collect();
+        files.sort_by_key(|(file, _)| (!source.is_code(file), file.is_test()));
         let mut is_all = files.len() <= LISTED;
         files.truncate(LISTED);
         source.texts(files.iter().map(|(file, _)| file.as_str()).collect())?;
@@ -1190,13 +1496,14 @@ impl Indexed {
         &self,
         asked: &CodeArgs,
         (level, printed): (Level, Printed),
-        reader: Option<&Reader>,
+        (histories, reader): (Histories, Option<&Reader>),
     ) -> Result<Told, Refusal> {
+        let printed = printed.without(histories.text.len());
         let mut found = Found {
             told: self.begins(),
             ..Found::default()
         };
-        let mut is_found = false;
+        let mut is_found = histories.is_found;
         let runner = SteadyGit::default();
         let lent = || LentRepo::empty(&runner, GIT)?.borrows_of(&self.folder);
         let (borrowed, _) = lent().map_err(Refusal::of)?;
@@ -1204,6 +1511,9 @@ impl Indexed {
         let mut source = Source::of(of, borrowed, self.index.languages());
         let within = source.within(&asked.places, &here()?)?;
         let within = within.as_ref();
+        for place in within.iter().flat_map(|within| &within.empty) {
+            writeln!(found.told, "\n`--in {place}` holds no file here.").ok();
+        }
         let place = within.map(Within::told).unwrap_or_default();
         let room = ByName::room(level, printed);
         // Blocks of lines share it: what one takes, the next ones lack.
@@ -1211,14 +1521,33 @@ impl Indexed {
         let mut texts: Vec<&str> = Vec::new();
         // Those of the words that are the name of an item, and not its place.
         let mut names: Vec<&str> = Vec::new();
-        // The lists that are the outline of a file, with what it holds.
-        let mut outlines: Vec<(usize, String, Vec<Listed>)> = Vec::new();
-        for word in &asked.names {
-            if asked.text {
+        // The lists that are the outline of a file, each by its place among all.
+        let mut outlines: Vec<(usize, Outline)> = Vec::new();
+        let words = asked.names.iter();
+        let words =
+            words.map(|word| (word, (!asked.text).then(|| self.meant(word, within))));
+        let words: Vec<(&String, Option<Meant>)> = words.collect();
+        let files = words.iter().filter_map(|(_, meant)| match meant {
+            Some(Meant::File(file, _)) => Some(file.as_str()),
+            _ => None,
+        });
+        // One that does not read says so where it is told.
+        source.texts(files.collect()).ok();
+        for (word, meant) in words {
+            let Some(meant) = meant else {
                 texts.push(word);
                 continue;
+            };
+            if (word.ends_with('/')
+                || Path::new(word)
+                    .components()
+                    .all(|part| part == Component::CurDir))
+                && let Some(folder) = source.folder(word, &here()?)?
+            {
+                is_found = true;
+                found.add_folder(self, &folder);
+                continue;
             }
-            let meant = self.meant(word, within);
             is_found |= meant != Meant::Nothing;
             let lines = word.rsplit_once(':');
             let lines = lines.and_then(|(_, lines)| Asked::of(lines));
@@ -1228,6 +1557,14 @@ impl Indexed {
                 && !names.contains(&&**word)
             {
                 names.push(word);
+                if source.has_folder(word) {
+                    let folder = self.command(&[&format!("{word}/")]);
+                    writeln!(
+                        found.told,
+                        "\n`{word}` is a folder too: `{folder}` lists it."
+                    )
+                    .ok();
+                }
             }
             match meant {
                 Meant::One(item, others) => {
@@ -1242,16 +1579,41 @@ impl Indexed {
                     found.add_several(self, (word, &place), &all, &mut source)?;
                 }
                 Meant::File(file, holds) => {
+                    let text = source.text(&file).unwrap_or_else(|error| {
+                        writeln!(
+                            found.told,
+                            "\nThe text of `{word}` is not told: {error}"
+                        )
+                        .ok();
+                        None
+                    });
+                    let text = text.unwrap_or_default();
+                    let text: Vec<&str> = text.lines().collect();
+                    let text = Text(&text);
+                    let all = text.trimmed(1..u32::MAX).map(|(from, to)| from..to);
+                    let short = all.as_ref().filter(|all| all.len() <= SHORT);
+                    let short = short.map(|all| (all, text.size(all) + FRAME));
+                    if let Some((all, size)) = short.filter(|(_, size)| *size <= left) {
+                        left -= size;
+                        found.items.push(self.lines(&file, all.clone()));
+                        continue;
+                    }
                     let lines = holds.iter().take(OUTLINE).map(|item| {
                         format!("{:>6}  `{}`, {}\n", item.at.line, item.name, item.what)
                     });
-                    let list = List {
-                        title: format!("What {file} holds"),
-                        head: self.heads(&file, &holds, 0),
-                        count: holds.len(),
-                        lines: lines.collect(),
+                    let lines = lines.collect();
+                    let outline = Outline {
+                        file,
+                        holds,
+                        lines: all,
                     };
-                    outlines.push((found.lists.len(), file, holds));
+                    let list = List {
+                        title: format!("What {} holds", outline.file),
+                        head: self.heads(&outline, 0),
+                        count: outline.holds.len(),
+                        lines,
+                    };
+                    outlines.push((found.lists.len(), outline));
                     found.lists.push(list);
                 }
                 Meant::Files(files) => {
@@ -1271,18 +1633,34 @@ impl Indexed {
                     word,
                     // With next to none left it is told that it has no room beside the others.
                     if left > FRAME { left } else { room },
-                )? {
-                    Some((_, code)) if code.is_empty() => {
+                ) {
+                    // The others have their answers all the same.
+                    Err(error) => {
+                        writeln!(found.told, "\n`{word}` is not told: {error}").ok();
+                    }
+                    Ok(Some((_, code))) if code.is_empty() => {
                         writeln!(found.told, "\n`{word}`: no code stands there.").ok();
                     }
-                    Some((rest, code)) => {
+                    Ok(Some((rest, code))) => {
                         is_found = true;
                         found.told += &rest;
                         let size = self.size(&mut source, &code)? + FRAME;
                         left = left.saturating_sub(size);
                         found.items.extend(code);
                     }
-                    None => texts.push(word),
+                    Ok(None) => match source.folder(word, &here()?)? {
+                        Some(folder) => {
+                            is_found = true;
+                            writeln!(
+                                found.told,
+                                "\n`{word}` is a folder here: `{}` looks for the text.",
+                                self.searches(&source, word, &[])
+                            )
+                            .ok();
+                            found.add_folder(self, &folder);
+                        }
+                        None => texts.push(word),
+                    },
                 },
             }
         }
@@ -1336,9 +1714,9 @@ impl Indexed {
             .part()
             .saturating_sub(told.len() + MORE.len() + FRAME);
         let mut lists = List::within(lists, for_lists);
-        for (nth, file, holds) in &outlines {
+        for (nth, outline) in &outlines {
             if let Some(list) = lists.get_mut(*nth) {
-                list.head = self.heads(file, holds, list.lines.len());
+                list.head = self.heads(outline, list.lines.len());
             }
         }
         let taken =
@@ -1375,6 +1753,7 @@ impl Indexed {
         }
         told += &none;
         told += &others;
+        told += &histories.text;
         let look = has_look.then(|| of_items.look((&self.repo, &told), &code));
         Ok(Told {
             text: told,
@@ -1428,6 +1807,17 @@ impl Found {
                             .iter()
                             .any(|test| is_in(&test.step.at, &test.step.body))
             })
+    }
+
+    /// Adds what `folder` holds.
+    fn add_folder(&mut self, indexed: &Indexed, folder: &Folder) {
+        let lines = folder.lines();
+        self.lists.push(List {
+            title: format!("What {} holds", folder.path),
+            head: folder.head(&indexed.command(&[])),
+            count: lines.len(),
+            lines,
+        });
     }
 
     /// Adds the one `item` that `word` means in `place`, beside `others` whose names end so; of a long constant the lines
@@ -1503,6 +1893,12 @@ enum Reads<'w> {
     Choice,
     /// Sign for sign, since git reads no choice in it, for this reason.
     Unread(&'w str),
+    /// In large or small letters, since no line holds it as it is written; and whether as a pattern.
+    Loose(bool),
+    /// Sign for sign, in large and small letters, for this reason why it is no pattern.
+    NoPattern(&'w str),
+    /// Sign for sign alone, since for this reason no other way was looked for.
+    NotOtherwise(&'w str),
 }
 
 /// The lines that hold a text, by file, each with whether its place tells all of it.
@@ -1792,6 +2188,14 @@ impl Asked {
     }
 }
 
+/// A file with code that is told by what it holds.
+struct Outline {
+    file: String,
+    holds: Vec<Listed>,
+    /// Its lines, without blank ones at both ends; none where its text is not there.
+    lines: Option<Range<u32>>,
+}
+
 /// What holds some lines of a file.
 #[derive(Default)]
 struct Standing {
@@ -1881,21 +2285,25 @@ impl Command for CodeArgs {
     ) -> Result<ExitCode, Refusal> {
         let folder = here()?;
         let own = |here: &Here| here.own(ctx).ok();
-        let indexed = match &self.at {
-            Some(At::Of(repo, commit)) => {
-                Indexed::named((repo, commit), &folder, &ctx.company, own)?
-            }
-            Some(At::Here(commit)) => {
-                Indexed::at(&folder, Some(commit), &ctx.company, own)?
-            }
-            None => Indexed::at(&folder, None, &ctx.company, own)?,
+        let here_at = |at: Option<&str>| -> Result<Indexed, Refusal> {
+            let indexed = Indexed::at(&folder, at, &ctx.company, own)?;
+            indexed.ok_or_else(|| {
+                Refusal::new("co code: this clone has no commit yet".to_owned())
+            })
         };
-        let Some(indexed) = indexed else {
-            return Err(Refusal::new(
-                "co code: no commit at or before the last one here has an index: the daemon makes them of main and of the open \
-                 requests of the repositories that it follows"
-                    .to_owned(),
-            ));
+        let named = |repo: &Repo, commit: &Sha| {
+            Indexed::named((repo, commit), &folder, &ctx.company, own)
+        };
+        let indexed = match &self.at {
+            Some(At::Of(repo, commit)) => named(repo, commit)?,
+            Some(At::Begins(repo, short)) => {
+                let commit = Indexed::whole_id((repo, short), &folder, &ctx.company)?;
+                named(repo, &commit)?
+            }
+            Some(At::Here(commit)) => here_at(Some(commit))?,
+            // A history is of commits alone.
+            None if self.names.is_empty() => here_at(Some("HEAD"))?,
+            None => here_at(None)?,
         };
         let printed = Printed::of(ctx.company.env());
         let callers = match self.callers {
@@ -1907,20 +2315,51 @@ impl Command for CodeArgs {
             callers,
             around: self.around,
         };
+        let histories = match self.history.is_empty() {
+            true => Histories::default(),
+            false => {
+                let most = match self.names.is_empty() {
+                    true => printed.part(),
+                    false => printed.part() / 2,
+                };
+                let room = most.saturating_sub(FRAME).min(HISTORIES);
+                match indexed.tree {
+                    Tree::Folder => here_at(Some("HEAD"))?.histories(&self, room)?,
+                    Tree::Commit(_) => indexed.histories(&self, room)?,
+                }
+            }
+        };
         let reader = Reader::of(&ctx.company)?;
         let spared = reader.as_ref().filter(|_| !self.whole);
+        let ran = spared.and_then(|reader| reader.answers.call());
         let Told {
             text,
             is_found,
             look,
-        } = indexed.told(&self, (level, printed), spared)?;
+        } = indexed.told(&self, (level, printed), (histories, spared))?;
         match reader {
-            Some(Reader { looks, .. }) => {
+            Some(Reader { looks, answers, .. }) => {
+                let of_look = look.as_ref().map(|look| look.mark.clone());
                 if let Some(Err(error)) = look.map(|look| look.write(&looks)) {
                     // Its reader has it all the same: it is printed once more.
                     tracing::warn!(%error, "what co code printed is not noted");
                 }
-                ctx.out.print(Whole(text))?;
+                let kept = ran.map(|ran| {
+                    let begins = Begins {
+                        known_as: indexed.begins_as(),
+                        text: indexed.begins(),
+                    };
+                    let rest = text.strip_prefix(&begins.text).unwrap_or(&text);
+                    answers.keep(ran, (begins, rest, of_look), ctx.company.now())
+                });
+                match kept {
+                    Some(Ok(())) => ctx.out.print(FOLLOWS)?,
+                    Some(Err(error)) => {
+                        tracing::warn!(%error, "the answer of co code is not kept, so it stands here");
+                        ctx.out.print(Whole(text))?;
+                    }
+                    None => ctx.out.print(Whole(text))?,
+                }
             }
             None => ctx.out.print(text)?,
         }

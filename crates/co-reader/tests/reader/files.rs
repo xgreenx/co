@@ -159,6 +159,7 @@ fn a_file_goes_on_once_a_session_saw_no_credential_in_it() {
         number: 0,
         name: "a".to_owned().into(),
         earlier: false,
+        in_mail: false,
         content: FileContent::Read(bytes.to_vec().into()),
     };
     let read = [&b"a log"[..], &picture, b"%PDF-1.7"].map(given);
@@ -305,6 +306,7 @@ fn a_pdf_of_too_many_pages_is_left_out() {
         number: 2,
         name: "a".to_owned().into(),
         earlier: false,
+        in_mail: false,
         content: FileContent::Left(LeftOut::Long),
     };
     let told = FilesTold(&[file]).to_string();

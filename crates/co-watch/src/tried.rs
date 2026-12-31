@@ -80,11 +80,22 @@ impl Tries {
         to: &str,
         failed: impl IntoIterator<Item = String>,
     ) {
+        self.add_for(key, what, (to, PATIENCE), failed);
+    }
+
+    /// The same, of which `to` hears once it failed for `patience`.
+    pub fn add_for(
+        &mut self,
+        key: TryKey,
+        what: String,
+        (to, patience): (&str, SignedDuration),
+        failed: impl IntoIterator<Item = String>,
+    ) {
         let tried = self.0.entry(key).or_insert_with_key(|key| Tried {
             key: key.clone(),
             what,
             to: to.to_owned(),
-            patience: PATIENCE,
+            patience,
             failed: None,
         });
         for why in failed {
@@ -106,6 +117,9 @@ impl Tries {
 
 /// How long a thing fails before its address hears of it, where nothing else is said.
 pub const PATIENCE: SignedDuration = SignedDuration::from_hours(1);
+
+/// The patience with what its address hears of at the second try that fails, however soon that comes.
+pub const AT_THE_SECOND: SignedDuration = SignedDuration::from_nanos(1);
 
 /// A thing a duty tried at its last turn, such as the read of a cluster, and what came of it.
 #[derive(Debug, Clone, PartialEq, Eq)]

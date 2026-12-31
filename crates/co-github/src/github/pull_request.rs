@@ -155,6 +155,12 @@ impl PostId {
         id.parse().ok()
     }
 
+    /// The number of the comment on the conversation whose page `url` is.
+    pub(crate) fn comment(url: &str) -> Option<u64> {
+        let (_, id) = url.split_once(Self::PAGES[0])?;
+        id.parse().ok()
+    }
+
     /// Its link on `pr`.
     pub fn on(self, pr: &PullRequestRef) -> String {
         match self {
@@ -750,11 +756,23 @@ impl fmt::Display for Words<'_> {
     }
 }
 
+/// Where a comment on a line of a change stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtLine {
+    /// The file.
+    pub path: String,
+    /// GitHub's number of the comment that began the thread there: its own, or the one it answers.
+    pub thread: u64,
+}
+
 /// What a person of the repository wrote on a pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spoken {
     /// The review that it is of, by GitHub's id; none for a comment on the conversation.
     pub review: Option<u64>,
+    /// Where in the change it stands; none for a comment on the conversation and for a review's own words.
+    #[serde(default)]
+    pub at_line: Option<AtLine>,
     /// Their words.
     pub note: Note,
 }
@@ -1173,6 +1191,10 @@ impl Ci {
 pub struct Head {
     /// The head commit.
     pub sha: Sha,
+    /// Its title, in its author's words.
+    pub title: String,
+    /// When it was opened, or marked ready last where it was a draft.
+    pub ready_since: At,
     /// Lines added.
     pub additions: u64,
     /// Lines deleted.
@@ -1217,6 +1239,14 @@ impl Head {
     /// Whether a person outside the company opened it, who merges it.
     pub fn outside(&self) -> bool {
         self.author.opened_outside(self.author.is_bot())
+    }
+
+    /// Whether it waits for a review as the work of a team member: open and no draft, opened by one of the repo's own people or the
+    /// owner, by no bot and none of the accounts that the company looks after.
+    pub fn is_team_members(&self) -> bool {
+        let by = &self.author;
+        let is_theirs = by.is_owner() || (self.member && !by.looked_after());
+        self.state == PrState::Open && !self.draft && is_theirs && !by.is_bot()
     }
 
     /// The request of the owner's review a colleague's PR waits on: one on a PR that is open and no draft, opened by

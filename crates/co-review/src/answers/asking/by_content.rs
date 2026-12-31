@@ -84,7 +84,7 @@ impl Company<'_> {
             ..ByContent::default()
         };
         let listing = self.store.tasks()?;
-        let open = |task: &&Task| task.open() && !task.settled.contains_key(pr);
+        let open = |task: &&Task| task.open() && task.is_reviewed_on(pr);
         let Some(task) = listing.task_of(&pr.into()).filter(open) else {
             return Ok(found);
         };

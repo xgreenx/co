@@ -302,6 +302,7 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         back: Vec::new(),
         act: None,
         taken: None,
+        rounds: Vec::new(),
     }
 }
 
@@ -506,6 +507,8 @@ fn no_event_names_what_the_page_never_shows() {
         findings: vec![Tags {
             place: "src/lib.rs:4".into(),
             severity: None,
+            mend: None,
+            goes_out: None,
             trigger: Trigger::Realistic,
             fix: Fix::Small,
             rule: "P-0012".into(),

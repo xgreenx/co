@@ -10,12 +10,14 @@ use std::{
 };
 
 use co_core::{
+    PrOutside,
     StaffLimits,
     WATCHER,
 };
 use co_fixtures::{
     github::{
         FakeGitHub,
+        head_by,
         opened,
     },
     settings::settings,
@@ -25,7 +27,10 @@ use co_fixtures::{
         session,
     },
 };
-use co_github::PullRequest;
+use co_github::{
+    Head,
+    PullRequest,
+};
 use co_store::{
     store::Store,
     task::{
@@ -100,6 +105,7 @@ fn the_opener_of_a_reviewed_request_is_recorded_once_where_it_is_from_outside() 
         settings: settings(StaffLimits::default()),
         ours: Default::default(),
         hidden: Default::default(),
+        strangers: Default::default(),
     };
 
     let passes = [
@@ -126,5 +132,49 @@ fn the_opener_of_a_reviewed_request_is_recorded_once_where_it_is_from_outside() 
         );
         assert_eq!(task.events.len(), 2);
         assert_eq!(github.pull_reads.load(Ordering::Relaxed), asked, "{now}");
+    }
+}
+
+/// Breaks: leave the request of a coworker a stranger's; take a stranger's for a coworker's; ask of one again that is known; or
+/// know none while GitHub does not give one of them.
+#[test]
+fn a_coworkers_request_is_known_from_a_strangers() {
+    let tasks = TaskFolder::open();
+    tasks.create("a tool", &session("local_lead"));
+    for url in [THEIRS, UNREAD, OURS] {
+        let opened = PrOutside {
+            url: pull(url),
+            author: "grace".to_owned(),
+        };
+        tasks
+            .append(TASK, &session(WATCHER), opened.into(), None)
+            .unwrap();
+    }
+    let stranger = Head {
+        member: false,
+        ..head_by("grace", "b")
+    };
+    let github = Arc::new(FakeGitHub {
+        head_states: BTreeMap::from([
+            (THEIRS.to_owned(), head_by("grace", "a")),
+            (UNREAD.to_owned(), stranger),
+        ]),
+        ..FakeGitHub::new()
+    });
+    let mut duty = Openers {
+        store: Arc::new(Store::folder(tasks.root())),
+        github: Arc::clone(&github),
+        settings: settings(StaffLimits::default()),
+        ours: Default::default(),
+        hidden: Default::default(),
+        strangers: Default::default(),
+    };
+    for now in ["2026-12-22T14:00:00Z", "2026-12-22T14:01:00Z"] {
+        duty.pass(&mut (), now.parse().unwrap()).unwrap();
+        let task = Store::folder(tasks.root()).load(TASK).unwrap();
+        assert!(task.is_coworkers(&pull(THEIRS)));
+        assert!(!task.is_coworkers(&pull(UNREAD)));
+        assert!(!task.is_coworkers(&pull(OURS)), "GitHub does not give it");
+        assert_eq!(task.events.len(), 5, "{now}");
     }
 }

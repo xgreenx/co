@@ -236,6 +236,8 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "tell $TASK --body-file -")
         .given("hello")
         .may(&[NAMED]),
+    typed("developer", "findings known").may(&[LOGS, STAMPS]),
+    typed("developer", "findings known --weeks").may(&[LOGS, STAMPS]),
     typed("developer", "gripe slow").may(&[NAMED]),
     typed("developer", "gripes").may(&[NAMED]),
     typed("manager", "gripes end --no 'it is quick' G-0001").may(&[NAMED]),
@@ -280,6 +282,11 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
     typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
+    typed("developer", "pr words $PR").may(&[ASKED_OF_GITHUB, GH_AND_GIT]),
+    // It ends with 1: no daemon answers it.
+    typed("team-lead", "pr theirs || [ $? = 1 ]"),
+    // It ends with 1: a member opened the request.
+    typed("team-lead", "pr reply $PR || [ $? = 1 ]").may(&[LOGS, STAMPS]),
     typed("architect", "verdict $TASK $PR --sha $HEAD --findings $REVIEW").may(&[
         LOGS,
         grows(
@@ -364,6 +371,11 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "staff overview", &["staff.overview"]),
     asks("developer", "wait show 1", &["wait.list"]),
+    asks(
+        "developer",
+        "findings known --row",
+        &["queue.open", "findings.row"],
+    ),
     asks("developer", "pr first oven --because main", &["pr.first"]),
     asks("developer", "pr apart oven --because main", &["pr.apart"]),
     asks("developer", "pr hold --reason no $PR", &["pr.hold"]),

@@ -116,6 +116,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     SessionRecords,
+    Sha,
     System,
     SystemClock,
     Wakes,
@@ -136,6 +137,7 @@ use co_github::{
     Counts,
     Forks,
     Gh,
+    Head,
     KeptCarry,
     Known,
     Mirrors,
@@ -171,6 +173,7 @@ use co_reader::ReportReader;
 use co_review::{
     company::Company,
     step::Seen,
+    theirs::TheirRequest,
 };
 use co_session::conversation::Reads;
 use co_shown::PageFile;
@@ -235,6 +238,10 @@ use co_watch::{
     ownlogin::Refused,
     resolved::Resolved,
     ring::RingState,
+    theirs::{
+        OpensReviews,
+        TheirRequests,
+    },
     turns::OrderlyEnd,
     unnamed::StoreScreens,
 };
@@ -347,15 +354,44 @@ impl TaskSettles for StoreSettles {
     fn settled(
         &self,
         task: &Task,
-        states: &[(&PullRequestRef, PrState)],
+        (pr, head): (&PullRequestRef, &Sha),
+        state: PrState,
     ) -> Result<(), Refusal> {
         let set = self.settings.now();
         let company = Company {
             questions: Box::new(&*self.room),
             ..Company::watcher(&set.config, &set.build, self.store.as_ref())
         };
-        company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
+        company.advance(&task.id, &Seen::reported(task, [(pr, state)]).at(pr, head))?;
         Ok(())
+    }
+
+    fn reviewed(&self, task: &Task, pr: &PullRequestRef) -> Result<(), Refusal> {
+        let set = self.settings.now();
+        let company = Company {
+            questions: Box::new(&*self.room),
+            ..Company::watcher(&set.config, &set.build, self.store.as_ref())
+        };
+        company.ends_review(task, pr)?;
+        Ok(())
+    }
+}
+
+impl OpensReviews for StoreSettles {
+    fn opens(
+        &self,
+        pr: &PullRequestRef,
+        head: &Head,
+        led: (&str, &str),
+    ) -> Result<Option<String>, Refusal> {
+        let set = self.settings.now();
+        let theirs = TheirRequest {
+            pr,
+            title: &head.title,
+            author: &head.author.to_string(),
+        };
+        let mut company = Company::watcher(&set.config, &set.build, self.store.as_ref());
+        Ok(company.review_theirs(&theirs, led)?.map(|task| task.id))
     }
 }
 
@@ -1149,7 +1185,7 @@ impl Daemon {
             ringer: RingState::file(&self.home),
         });
         let unlinked = Unlinked {
-            reviews: self.reviews(),
+            reviews: self.reviews(room, &staff),
             reports: self.reports(room, &staff, clock.clone())?,
             mains: self.parts.watched.clone(),
         };
@@ -1158,11 +1194,7 @@ impl Daemon {
             room: Arc::clone(room),
             clock: clock.clone(),
         });
-        let records = Arc::new(StoreSettles {
-            settings: self.settings.clone(),
-            store: Arc::clone(&self.store),
-            room: Arc::clone(room),
-        });
+        let records = self.records(room);
         let ports = GitHubPorts {
             reads: WorkerReads {
                 staff,
@@ -1191,6 +1223,35 @@ impl Daemon {
         })
     }
 
+    /// What makes the review tasks of the requests that people open.
+    pub(crate) fn theirs(
+        &self,
+        room: &Arc<Room>,
+        staff: &Arc<KeptStaff>,
+    ) -> TheirRequests {
+        TheirRequests {
+            opens: Arc::new(self.settles(room)),
+            staff: Arc::clone(staff),
+            room: Arc::clone(room),
+            settings: self.settings.clone(),
+            standing: self.parts.reviews.clone(),
+        }
+    }
+
+    /// Where the state of a linked PR on GitHub is recorded in its tasks, and the task of a person's request is opened.
+    fn settles(&self, room: &Arc<Room>) -> StoreSettles {
+        StoreSettles {
+            settings: self.settings.clone(),
+            store: Arc::clone(&self.store),
+            room: Arc::clone(room),
+        }
+    }
+
+    /// Where the state of a linked PR on GitHub is recorded in its tasks.
+    pub(crate) fn records(&self, room: &Arc<Room>) -> Arc<dyn TaskSettles> {
+        Arc::new(self.settles(room))
+    }
+
     /// Whether it serves a company that has no GitHub App.
     pub fn lacks_app(&self) -> bool {
         self.serves == Serves::Company && !AppConfig::named(&self.build)
@@ -1204,8 +1265,9 @@ impl Daemon {
     /// The task that reviews the PRs requesting the owner's review, over the accounts the App is installed on, for the
     /// company's daemon alone: a test's copy of a store must search no account. None where `reviews.toml` names no
     /// task or the company has no App.
-    fn reviews(&self) -> Option<Reviews> {
+    fn reviews(&self, room: &Arc<Room>, staff: &Arc<KeptStaff>) -> Option<Reviews> {
         Some(Reviews {
+            theirs: self.theirs(room, staff),
             task: self.parts.reviews.clone(),
             owners: self
                 .parts

@@ -778,6 +778,7 @@ impl Company<'_> {
                 file: HandFile::Plan,
                 before: held,
                 after: now,
+                took_over: None,
                 owes: Vec::new(),
                 lost: Vec::new(),
             },

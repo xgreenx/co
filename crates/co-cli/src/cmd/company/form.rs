@@ -1,8 +1,6 @@
 //! The form of a review: `co pr take` writes it, `co verdict <link>` hands it in.
 
 use std::{
-    collections::BTreeSet,
-    fmt,
     fs,
     io::Write,
     path::{
@@ -13,12 +11,8 @@ use std::{
 };
 
 use co_core::{
-    Beginning as _,
-    ChangeName,
     Decision,
-    DecisionId,
     IfThere as _,
-    NamesChange as _,
     OfPath as _,
     PullRequestRef,
     Refusal,
@@ -32,7 +26,7 @@ use co_github::{
     GitHub,
     PullRequest,
     Source,
-    Words,
+    Spoken,
 };
 use co_messages::queue::{
     QueueCheck,
@@ -40,7 +34,6 @@ use co_messages::queue::{
 };
 use co_review::{
     answers::ToReview,
-    findings::Findings,
     form::{
         Approves,
         DraftWords,
@@ -56,16 +49,16 @@ use co_review::{
         Reads,
     },
     reading::Reading,
-    verdict::Reviewer,
 };
 use co_store::{
     roster::Roster,
     store::Store,
-    task::Task,
 };
 
 use super::{
     Keys,
+    latest::Latest,
+    rounds::Questions,
     verdict::{
         Asking,
         Given,
@@ -83,10 +76,7 @@ use crate::{
     cmd::{
         hook::{
             post::Conversation,
-            seen::{
-                LOOKS,
-                Seen,
-            },
+            seen::LOOKS,
         },
         msg::Print as _,
     },
@@ -106,6 +96,11 @@ pub struct Written {
 }
 
 impl Written {
+    /// Whether a coworker opened the request.
+    pub fn is_coworkers(&self) -> bool {
+        self.form.is_coworkers
+    }
+
     /// The commit that the review is of.
     pub fn head(&self) -> &Sha {
         &self.form.head
@@ -120,6 +115,11 @@ impl Written {
     /// The call that approves the request without an edit of the form; none where the form alone takes what is left.
     pub fn line(&self) -> Option<String> {
         self.form.line()
+    }
+
+    /// The number of the round that a question opened; none before the first hand-in.
+    pub fn open_round(&self) -> Option<usize> {
+        self.form.open_round().filter(|round| *round > 1)
     }
 
     /// A line for each finding whose file a push changed since the form was written.
@@ -318,186 +318,22 @@ impl<'p> Forms<'p> {
         let clone = Given::clone_here(&pr.repo);
         let mut form = co.review_form(github, at, &asked.to_answer, clone)?;
         form.draft = read.unready();
+        let reviewer = co.reviewer(pr, on_behalf)?;
+        if reviewer.task.is_coworkers(pr) {
+            let approvals = &self.place.config()?.approvals;
+            // Without them the review goes on, and the team lead answers what nobody else did.
+            let spoken = github.spoken(pr).unwrap_or_else(|error| {
+                tracing::warn!(%error, %pr, "co_cli::cmd::company::form: what the coworker wrote does not read");
+                Vec::new()
+            });
+            let spoken = spoken.into_iter().map(|one| Spoken {
+                note: one.note.cleaned(|text| approvals.secret(text).is_some()),
+                ..one
+            });
+            let spoken: Vec<Spoken> = spoken.collect();
+            form.puts_words(&reviewer.task, &reviewer.role, &spoken);
+        }
         Ok((form, asked))
-    }
-}
-
-/// What a reviewer reads once its verdict is recorded, one comment or one entry of the thread.
-struct Told {
-    part: Part,
-    /// Its first line, which no other one has.
-    heading: String,
-    text: String,
-}
-
-/// Where a reviewer reads it, in this order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Part {
-    /// Before all others: a person's words, or a decision of the owner, on a file that a finding stands at.
-    OnFinding,
-    /// What people of the repository wrote.
-    Comments,
-    /// The thread.
-    Thread,
-}
-
-/// What stands on a request, its comments and its thread, that the conversation of its reviewer has not yet: as much as one
-/// output holds, of each part the oldest first.
-struct Latest {
-    told: Vec<Told>,
-    /// How many more there are.
-    left: usize,
-    /// The file of the thread.
-    thread: PathBuf,
-    /// Where it is written down what the conversation has; none outside of one.
-    seen: Option<Seen>,
-    /// What did not read, a line each: its reader looks for itself.
-    unread: Vec<String>,
-}
-
-impl Latest {
-    /// The most characters of all that is printed at once: a command's longer output does not stand whole in a conversation.
-    const MOST: usize = 25_000;
-
-    /// Of `pr`, for `reviewer`, whose review holds `findings`. What does not read is named: a verdict waits for no answer of
-    /// GitHub's.
-    fn of(
-        (place, store): (&crate::Company<'_>, &Store),
-        github: &impl GitHub,
-        (pr, reviewer): (&PullRequestRef, &Reviewer),
-        findings: &Findings,
-    ) -> Result<Latest, Refusal> {
-        let mut unread = Vec::new();
-        let spoken = github.spoken(pr).unwrap_or_else(|error| {
-            unread.push(format!("What people wrote on {pr} does not read: {error}"));
-            Vec::new()
-        });
-        let approvals = &place.config()?.approvals;
-        let comments = spoken.into_iter().map(|one| {
-            let note = one.note.cleaned(|text| approvals.secret(text).is_some());
-            Told {
-                part: match findings.stand_at(&note.text) {
-                    true => Part::OnFinding,
-                    false => Part::Comments,
-                },
-                heading: note.heading(),
-                text: Words(&note).to_string(),
-            }
-        });
-        let mut told: Vec<Told> = comments.collect();
-        let task = &reviewer.task;
-        let change = ChangeName::from(pr.clone());
-        let named = task
-            .first_name(&change.subject())
-            .change()
-            .unwrap_or(change);
-        let thread = store.root().join(&task.id).join(Task::thread_path(&named));
-        // The author hears what is asked of it by message.
-        if !reviewer.is_author(pr) {
-            // It has no file before its first entry.
-            let file = fs::read_to_string(&thread).if_there();
-            let file = file.unwrap_or_else(|error| {
-                unread.push(format!("{} does not read: {error}", thread.display()));
-                None
-            });
-            let file = file.unwrap_or_default();
-            let texts = task.thread_texts(&pr.into(), &file).into_iter();
-            let others = texts.filter(|(entry, _)| {
-                task.voice(entry) != reviewer.voice() || *entry.role() != reviewer.role
-            });
-            told.extend(others.map(|(_, text)| {
-                let decides = DecisionId::named_in(text).next().is_some();
-                Told {
-                    part: match decides && findings.stand_at(text) {
-                        true => Part::OnFinding,
-                        false => Part::Thread,
-                    },
-                    heading: text.lines().next().unwrap_or_default().to_owned(),
-                    text: format!("{}\n\n", text.beginning(Latest::MOST)),
-                }
-            }));
-        }
-        let conversation = Conversation::of_env(place.env());
-        let seen = conversation.zip(place.home().ok());
-        let seen = seen.map(|(conversation, home)| Seen::of(home, &conversation));
-        if let Some(seen) = &seen {
-            let all: Vec<String> = told.iter().map(|one| one.heading.clone()).collect();
-            let has = seen.has(&all).unwrap_or_else(|error| {
-                tracing::warn!(%error, "what the conversation has of them is not known");
-                BTreeSet::new()
-            });
-            told.retain(|one| !has.contains(&one.heading));
-        }
-        told.sort_by_key(|one| one.part);
-        let all = told.len();
-        let mut used = 0;
-        let fits = |one: &Told| {
-            let before = used;
-            used += one.text.chars().count();
-            // The first one stands alone where it is longer than all may be.
-            before == 0 || used <= Latest::MOST
-        };
-        let told: Vec<Told> = told.into_iter().take_while(fits).collect();
-        Ok(Latest {
-            left: all - told.len(),
-            told,
-            thread,
-            seen,
-            unread,
-        })
-    }
-
-    /// Prints it to the reviewer of the request at `link`, whose verdict is recorded, and what that verdict leaves to it.
-    fn print(&self, link: &str, out: &mut dyn Write) -> Result<Leaves, Refusal> {
-        out.print(self)?;
-        if self.told.is_empty() {
-            return Ok(match self.unread.is_empty() {
-                true => Leaves::Nothing,
-                false => Leaves::More,
-            });
-        }
-        if let Some(seen) = &self.seen {
-            let headings = self.told.iter().map(|one| one.heading.as_str());
-            if let Err(error) = seen.told(headings) {
-                tracing::warn!(%error, "what stands on the request is not noted as told");
-            }
-        }
-        if self.left > 0 {
-            out.print(format_args!(
-                "{} more did not fit: read them on {link} and in {}.\n",
-                self.left,
-                self.thread.display()
-            ))?;
-        }
-        out.print(format_args!(
-            "Your verdict is recorded, and what stands above was not in this conversation. Only where it changes a finding, hand \
-             in again: `co verdict {link}` writes the form for that. Else you are done, with no further call.\n"
-        ))?;
-        Ok(Leaves::More)
-    }
-}
-
-impl fmt::Display for Latest {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for unread in &self.unread {
-            writeln!(f, "{unread}. Read it yourself: does your verdict stand?")?;
-        }
-        for part in self.told.chunk_by(|one, next| one.part == next.part) {
-            match part.first().map(|one| one.part) {
-                Some(Part::OnFinding) => {
-                    writeln!(f, "First, what is said on a file of your findings:")?;
-                }
-                Some(Part::Comments) => {
-                    writeln!(f, "What people of the repository wrote on it:")?;
-                }
-                Some(Part::Thread) => {
-                    writeln!(f, "Its thread, {}:", self.thread.display())?;
-                }
-                None => {}
-            }
-            part.iter().try_for_each(|one| f.write_str(&one.text))?;
-        }
-        Ok(())
     }
 }
 
@@ -561,6 +397,8 @@ impl Anew {
 pub struct HandIn {
     path: PathBuf,
     form: ReviewForm,
+    /// The form as it was before the command said anything.
+    before: ReviewForm,
     /// What the command adds to it.
     pub(crate) said: Said,
 }
@@ -574,10 +412,16 @@ impl HandIn {
     ) -> Result<HandIn, Refusal> {
         let path = forms.path(pr);
         let form = ReviewForm::of(&path, pr)?;
-        Ok(HandIn { path, form, said })
+        Ok(HandIn {
+            path,
+            before: form.clone(),
+            form,
+            said,
+        })
     }
 
-    /// The same, with what `line` says written into its file first: a refusal, a draft and a push leave it there.
+    /// The same, with what `line` says written into its file first. A draft and a push leave all of it there; a
+    /// verdict that is refused leaves what fills in the form, and takes out what is said beside it where the form was whole.
     pub(crate) fn approving(
         forms: &Forms<'_>,
         pr: &PullRequestRef,
@@ -609,15 +453,20 @@ impl Command for HandIn {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let (pr, head) = (self.form.request.clone(), self.form.head.clone());
-        Judged::Form(Box::new(self)).on_github(ctx, &checked)?;
-        ctx.tells_brief(&pr, &head);
+        let leaves = Judged::Form(Box::new(self)).on_github(ctx, &checked)?;
+        if leaves != Leaves::Round {
+            ctx.tells_brief(&pr, &head);
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl HandIn {
-    /// Records the verdict and takes the form away; then prints what stands on the request and the conversation lacks. Refused
-    /// naming every gap of the form.
+    /// Records the verdict and takes the form away; then prints what stands on the request and the conversation lacks. A
+    /// review that is asked in rounds records it with the last one: before that its form keeps the round, and the next question
+    /// is printed. What the call says beside the form goes into it first, so that no later call has to say it again; a verdict
+    /// that is refused once the form is whole takes it out, so that the next call can say it right. Refused naming every gap of
+    /// the form.
     pub(crate) fn record(
         self,
         place: &crate::Company<'_>,
@@ -628,8 +477,20 @@ impl HandIn {
         let HandIn {
             path,
             mut form,
+            mut before,
             said,
         } = self;
+        if form.has_met() || !said.met.is_empty() {
+            let given = place.acting(store)?.verdicts_given()?;
+            form.numbers_met_by(given);
+            before.numbers_met_by(given);
+        }
+        let beside = said.beside();
+        let is_said = !beside.is_empty();
+        if is_said {
+            form.keeps(beside)?;
+            form.write(&path)?;
+        }
         let pr = &form.request;
         let link = pr.to_string();
         let now = reads
@@ -666,11 +527,27 @@ impl HandIn {
                 now_written.path.display()
             )));
         }
+        let co = place.acting(store)?;
+        let reviewer = co.reviewer(pr, said.on_behalf.as_deref())?;
+        let questions = Questions {
+            pr,
+            form: &path,
+            beside: form.beside(),
+            has_findings: form.has_findings(),
+            rounds: place.build().review_rounds(reviewer.role.as_str())?,
+        };
+        if let Some(open) = form.open_round().filter(|open| said.round != Some(*open))
+            && let Some(question) = questions.opens(open)
+        {
+            out.print(question)?;
+            return Ok(Leaves::Round);
+        }
         let Filled {
             findings,
             checks,
             critical,
             met,
+            answers,
         } = form.filled().map_err(|gaps| {
             let line = match form.decision() {
                 Some(Decision::Changes) => None,
@@ -680,35 +557,56 @@ impl HandIn {
                 format!("\nTo approve, say what is left in one call instead:\n{line}")
             });
             let line = line.unwrap_or_default();
+            let read = match form.is_given() {
+                true => String::new(),
+                false => format!(
+                    "\n`co pr take {}` writes `read` with the change that it prints.",
+                    form.request
+                ),
+            };
             Refusal::new(format!(
-                "no verdict is recorded: fill in what {} lacks, then `co verdict {} --last` again.\n{gaps}{line}",
+                "no verdict is recorded: fill in what {} lacks, then `co verdict {}{} --last` again.\n{gaps}{read}{line}",
                 path.display(),
-                form.request
+                form.request,
+                form.names_round()
             ))
         })?;
-        let co = place.acting(store)?;
-        let reviewer = co.reviewer(pr, said.on_behalf.as_deref())?;
+        let round = form.names_round();
+        let mut ended = form.clone();
+        let worked = form.round_since().and_then(|since| place.worked(since));
+        let rounds = ended.ends_round(place.now(), worked).map_err(|gaps| {
+            Refusal::new(format!(
+                "the round is not handed in: mend {}, then the same call again.\n{gaps}",
+                path.display()
+            ))
+        })?;
+        if let Some(question) = ended.open_round().and_then(|next| questions.opens(next))
+        {
+            ended.write(&path)?;
+            out.print(question)?;
+            return Ok(Leaves::Round);
+        }
         let latest =
             Latest::of((place, store), reads.github, (pr, &reviewer), &findings)?;
         let decision = form.decision();
-        // One that the line named stands in the form too.
-        let mut checks = checks;
-        for check in said.checks.0 {
-            if !checks.contains(&check) {
-                checks.push(check);
-            }
-        }
+        // The reason of an earlier call goes with an approve alone.
+        let critical = critical
+            .filter(|_| said.critical.is_some() || decision != Some(Decision::Changes));
+        let mut as_before = form.clone();
+        as_before.takes_beside_of(before);
         let verdict = Given {
             id: form.task,
             subject: Subject::PullRequest(form.request),
             typed: Some(findings),
             has_thread: true,
+            rounds,
+            answers,
             said: Said {
                 sha: Some(form.head),
                 checks: Keys(checks),
-                critical: said.critical.or(critical),
-                clone: said.clone.or(form.clone),
-                met: [met, said.met].concat(),
+                critical,
+                clone: form.clone,
+                met,
                 ..said
             },
         };
@@ -716,17 +614,37 @@ impl HandIn {
         let anew = match decision {
             Some(Decision::Changes) => String::new(),
             Some(Decision::Approve) | None => format!(
-                ", or say it anew with `co verdict {link} approve --last --sha {} --answers -`, a line each on standard input",
+                ", or say it anew with `co verdict {link} approve{round} --last --sha {} --answers -`, a line each on standard input",
                 now.head_sha
             ),
         };
+        let again = match is_said {
+            true => {
+                " What this call said beside the form is not kept: say it again, as it is right."
+            }
+            false => "",
+        };
+        let held = as_before.beside();
+        let held = match held.is_empty() {
+            true => String::new(),
+            false => format!(
+                " The form holds `{}`, from before: what is wrong of it, change there.",
+                held.join("`, `")
+            ),
+        };
         let mend = format!(
-            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link} --last`{anew}.",
+            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}{round} --last`{anew}.{again}{held}",
             path.display()
         );
-        let leaves = verdict
-            .write(place, store, reads, out)
-            .map_err(|why| why.and(Refusal::new(mend)))?;
+        let leaves = match verdict.write(place, store, reads, out) {
+            Ok(leaves) => leaves,
+            Err(why) => {
+                if is_said {
+                    as_before.write(&path)?;
+                }
+                return Err(why.and(Refusal::new(mend)));
+            }
+        };
         // The verdict is recorded, and a form that stays would hand it in twice.
         fs::remove_file(&path).if_there().map_err(|e| {
             Refusal::new(format!(
@@ -742,9 +660,9 @@ impl HandIn {
             ))
         })?;
         // Its findings were written before their reviewer read what others say.
-        Ok(match latest.print(&link, out)? {
-            Leaves::More => Leaves::More,
+        Ok(match latest.behind_verdict(&link, out)? {
             Leaves::Nothing => leaves,
+            more => more,
         })
     }
 }

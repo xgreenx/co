@@ -29,12 +29,19 @@ use co_core::{
     Home,
     PullRequestRef,
     Refuses,
+    RoleKey,
     Scope,
     Sha,
     TaskId,
+    WordAnswered,
     replace::Replace as _,
 };
-use co_store::task::Earlier;
+use co_github::Spoken;
+use co_store::task::{
+    Earlier,
+    Task,
+    owed,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -65,11 +72,14 @@ use crate::{
     reading::Reading,
 };
 
+mod beside;
 mod draft;
 mod line;
 mod request;
+mod rounds;
 mod writing;
 
+pub use beside::Beside;
 pub use draft::DraftWords;
 pub use line::{
     Answers,
@@ -82,6 +92,8 @@ pub use request::{
     ToMerge,
     Unfilled,
 };
+use rounds::Rounds;
+pub(crate) use rounds::TakenBack;
 pub use writing::FormAt;
 
 /// What a review is called where a field of it is wrong.
@@ -193,11 +205,39 @@ pub struct ReviewForm {
     /// What the reviewer says of each thing that its earlier reviews missed.
     #[serde(default)]
     met: Vec<Box<RawValue>>,
+    /// How many verdicts the reviewer had given when it said that: each one numbers anew what its reviews missed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    met_after: Option<usize>,
+    /// How far it is, for a review that is asked in rounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rounds: Option<Rounds>,
+    /// How much of the change its reviewer was given at an earlier head, each part of it printed, where no push changed a file
+    /// since: an approve in one call at this one says the same of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gave: Option<Scope>,
     /// The parts of the change that its reviewer did not have printed yet, as the change lay beside it when it was read.
     #[serde(skip)]
     unread: BTreeSet<usize>,
+    /// Whether a coworker opened the request, so that each finding says whether it goes out.
+    #[serde(skip)]
+    pub is_coworkers: bool,
+    /// What the coworker who opened the request wrote to the reviewer's role, each with the answer that the reviewer writes: a team
+    /// lead reads it before it goes out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    coworker: Vec<WordPut>,
     /// The review.
     review: Entries,
+}
+
+/// Words of a coworker that wait for an answer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WordPut {
+    page: String,
+    since: At,
+    says: String,
+    #[serde(default)]
+    answer: String,
 }
 
 /// A form that its reviewer filled in.
@@ -211,6 +251,8 @@ pub struct Filled {
     pub critical: Option<String>,
     /// What the reviewer says of each thing that its earlier reviews missed.
     pub met: Vec<MetAnswer>,
+    /// Its answers to the coworker who opened the request.
+    pub answers: Vec<WordAnswered>,
 }
 
 impl Filled {
@@ -250,6 +292,7 @@ impl Filled {
             checks: passed,
             critical: critical.clone(),
             met,
+            answers: Vec::new(),
         })
     }
 }
@@ -301,6 +344,9 @@ struct Check {
     /// The files that ask for it, for who reads the form.
     #[serde(default)]
     files: Vec<String>,
+    /// Whether its reviewer named it, and no file asks for it.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    named: bool,
     /// Whether it passed, which its reviewer says.
     passed: Option<bool>,
 }
@@ -312,14 +358,35 @@ struct CheckName {
 }
 
 impl Check {
-    /// `blank`, the checks of which nobody said anything, each as `said` of the same head has it.
+    /// `blank`, the checks of which nobody said anything, each as `said` of the same head has it, and those that its reviewer
+    /// named besides.
     fn kept(blank: Vec<Box<RawValue>>, said: &[Box<RawValue>]) -> Vec<Box<RawValue>> {
         let name = |raw: &RawValue| raw.says::<CheckName>().map(|one| one.check);
+        let named = said.iter().filter(|raw| {
+            let own = raw.says::<Check>().is_some_and(|one| one.named);
+            own && !blank.iter().any(|blank| name(blank) == name(raw))
+        });
+        let named: Vec<Box<RawValue>> = named.cloned().collect();
         let kept = blank.into_iter().map(|blank| {
             let same = said.iter().find(|raw| name(raw) == name(&blank));
             same.cloned().unwrap_or(blank)
         });
-        kept.collect()
+        kept.chain(named).collect()
+    }
+
+    /// `blank`, the checks at another head than that of `said`, and those that its reviewer named there: each is asked again.
+    fn again(
+        blank: Vec<Box<RawValue>>,
+        mut said: Vec<Box<RawValue>>,
+    ) -> Result<Vec<Box<RawValue>>, serde_json::Error> {
+        edited(&mut said, |_, check: &mut Check| {
+            check.passed.take().is_some()
+        })?;
+        said.retain(|raw| {
+            let check: Option<Check> = raw.says();
+            check.is_some_and(|check| check.named)
+        });
+        Ok(Check::kept(blank, &said))
     }
 }
 
@@ -426,6 +493,14 @@ impl ReviewForm {
         to_answer: &ToAnswer,
         moved: Option<&Moved>,
     ) -> Result<ReviewForm, FormError> {
+        let gave = match moved {
+            // Where a file changed, or a part was not printed, nobody read the change as it is now.
+            Some(moved) if moved.is_none() && old.unread.is_empty() => {
+                old.review.read.says().or(old.gave)
+            }
+            Some(_) => None,
+            None => old.gave,
+        };
         let review = self.review.keeping(old.review, to_answer, moved);
         let mut review = review.map_err(FormError::Unwritten)?;
         // What the author answered since stands behind what was asked before.
@@ -435,14 +510,32 @@ impl ReviewForm {
         })
         .map_err(FormError::Unwritten)?;
         let checks = match moved {
-            Some(_) => self.checks,
+            Some(_) => {
+                Check::again(self.checks, old.checks).map_err(FormError::Unwritten)?
+            }
             None => Check::kept(self.checks, &old.checks),
         };
+        // At another head the change is read from the first round on.
+        let rounds = match moved {
+            Some(_) => self.rounds,
+            None => self.rounds.map(|begun| old.rounds.unwrap_or(begun)),
+        };
+        let mut coworker = self.coworker;
+        for one in &mut coworker {
+            let same = |had: &&WordPut| (&had.page, had.since) == (&one.page, one.since);
+            if let Some(had) = old.coworker.iter().find(same) {
+                one.answer.clone_from(&had.answer);
+            }
+        }
         Ok(ReviewForm {
+            coworker,
+            rounds,
+            gave,
             checks,
             clone: old.clone.or(self.clone),
             critical: old.critical,
             met: old.met,
+            met_after: old.met_after,
             words: old.words,
             review,
             ..self
@@ -507,7 +600,47 @@ impl ReviewForm {
                 "put what still holds of it into the fields, then take it out",
             );
         }
+        for (at, one) in self.coworker.iter().enumerate() {
+            if one.answer.trim().is_empty() {
+                gaps.empty(
+                    &format!(".coworker[{at}].answer"),
+                    "the answer to these words of the request's author, as they will read it",
+                );
+            }
+        }
+        let answers = self.coworker.iter().map(|one| WordAnswered {
+            url: self.request.clone(),
+            page: one.page.clone(),
+            since: one.since,
+            text: one.answer.clone(),
+        });
+        let filled = filled.map(|filled| Filled {
+            answers: answers.collect(),
+            ..filled
+        });
         gaps.none_in(filled)
+    }
+
+    /// Puts to the reviewer in `role` what the coworker who opened the request wrote to that role, where people `spoke` there and
+    /// `task` links it: each of their words that nobody of the role answered yet.
+    pub fn puts_words(&mut self, task: &Task, role: &RoleKey, spoken: &[Spoken]) {
+        let request = &self.request;
+        let owed = task.owed(request, spoken).into_iter();
+        let words = owed.filter_map(|one| {
+            let is_open = task.word_answer(request, &one.item).is_none();
+            let is_of_role = one.role.as_ref() == Some(role);
+            match one.about {
+                owed::About::Word(word) if is_open && is_of_role => Some(WordPut {
+                    page: word.note.url.clone(),
+                    since: word.note.since(),
+                    says: word.note.text,
+                    answer: String::new(),
+                }),
+                _ => None,
+            }
+        });
+        self.coworker = words.collect();
+        self.is_coworkers = true;
     }
 }
 
@@ -859,6 +992,11 @@ pub enum Moved {
 }
 
 impl Moved {
+    /// Whether it is known to have changed no file.
+    fn is_none(&self) -> bool {
+        matches!(self, Moved::Files(files) if files.is_empty())
+    }
+
     /// Whether it changed a file that `text` names.
     fn touches(&self, text: &str) -> bool {
         match self {
@@ -901,11 +1039,16 @@ impl Known<'_> {
             position: position.map(str::to_owned),
             draft: false,
             words: None,
+            coworker: Vec::new(),
             clone,
             checks: self.checks()?,
             critical: None,
             met: Vec::new(),
+            met_after: None,
+            rounds: None,
+            gave: None,
             unread: BTreeSet::new(),
+            is_coworkers: false,
             review: self.review()?,
         })
     }
@@ -915,6 +1058,7 @@ impl Known<'_> {
         raw(self.checks.iter().map(|(check, files)| Check {
             check: (*check).to_owned(),
             files: files.iter().map(|file| (*file).to_owned()).collect(),
+            named: false,
             passed: None,
         }))
     }

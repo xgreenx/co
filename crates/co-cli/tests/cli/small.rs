@@ -531,8 +531,10 @@ impl Office {
             typed: None,
             words: &[],
             judged: &[],
+            answers: &[],
             clone: None,
             taken: None,
+            rounds: &[],
             reading: &[],
             tasks: None,
         });
@@ -663,6 +665,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
         files: vec!["README.md".to_owned()],
         default: Some("main".to_owned()),
         pushed: None,
+        coworkers: false,
         from: LinkedFrom {
             branch: Some(BRANCH.to_owned()),
             head: Some(commit_id(HEAD)),

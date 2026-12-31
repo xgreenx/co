@@ -89,7 +89,7 @@ impl Remark {
             time,
             by,
             words,
-            files: event.files.into_iter().map(SlackFile::from).collect(),
+            files: SlackFile::all(event.files),
             passed_on: None,
         };
         [said].into_iter().chain(attached).collect()
@@ -155,7 +155,7 @@ impl Slack {
                 Some(time) if time == heard.time => {
                     talk.before
                         .extend(Remark::attached(&event, time, workspace));
-                    talk.files = event.files.into_iter().map(SlackFile::from).collect();
+                    talk.files = SlackFile::all(event.files);
                 }
                 _ => {}
             }

@@ -864,6 +864,7 @@ fn a_question_after_a_forgotten_message_brings_no_earlier_file() -> Outcome {
         number,
         name: "door.png".to_owned().into(),
         earlier,
+        in_mail: false,
         content: FileContent::Left(LeftOut::Credential),
     };
     ask.files = vec![given(1, false), given(2, true)];

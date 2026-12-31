@@ -8,8 +8,15 @@ use std::{
 
 use co_core::{
     Config,
+    Decision,
+    MetEnd,
+    MetSaid,
     PrDecided,
+    ReviewsJudged,
+    Scope,
     StaffLimits,
+    Verdict,
+    Worked,
 };
 use co_fixtures::{
     clock::StoppedAt,
@@ -22,7 +29,12 @@ use co_fixtures::{
         hired,
         rest,
     },
-    tasks::Stopped,
+    tasks::{
+        Stopped,
+        found,
+        subject,
+        verdict_of,
+    },
 };
 use co_github::{
     Activity,
@@ -407,7 +419,7 @@ fn an_approve_over_a_finding_called_wrong_reads_the_lead_s_message() {
             .saved(file, &format!(r#"{{"read": "whole", {part}, {rest}}}"#));
         desk.verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
     };
-    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
+    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "severity": "medium", "mend": "now", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
     review("changes.json", found).expect("recorded");
     let left = |id: &str| {
         format!(
@@ -1167,13 +1179,13 @@ fn a_review_is_handed_in_by_its_form_alone() {
 }
 
 /// PR 9, reviewed by an auditor in a conversation of its own, with what people wrote on it.
-struct Spoken {
-    desk: Desk,
+pub(super) struct Spoken {
+    pub(super) desk: Desk,
     transcript: PathBuf,
 }
 
 impl Spoken {
-    fn new() -> Spoken {
+    pub(super) fn new() -> Spoken {
         let mut desk = Desk::new();
         desk.case.hire("auditor", "security-auditor");
         let id = "7d0c1f9e-5b2a-4c3d-8e4f-000000000001";
@@ -1188,7 +1200,7 @@ impl Spoken {
     }
 
     /// What a person of the repository wrote, the `n`th.
-    fn note(n: u32, text: &str) -> Note {
+    pub(super) fn note(n: u32, text: &str) -> Note {
         Note {
             author: Login::from("bo"),
             at: format!("2026-12-17T10:{n:02}:00+00:00")
@@ -1205,7 +1217,7 @@ impl Spoken {
         }
     }
 
-    fn says(&mut self, notes: Vec<Note>) {
+    pub(super) fn says(&mut self, notes: Vec<Note>) {
         let github = &mut self.desk.github;
         github.conversations = Mutex::new([(URL.to_owned(), notes.clone())].into());
         let spoken = Activity {
@@ -1217,7 +1229,7 @@ impl Spoken {
     }
 
     /// Fills in the auditor's form with `blanks`, each with what stands in its place.
-    fn fills(&self, blanks: &[(&str, &str)]) {
+    pub(super) fn fills(&self, blanks: &[(&str, &str)]) {
         let form = self.desk.form("auditor").expect("a form");
         let mut text = fs::read_to_string(&form).expect("the form");
         let whole = (r#""read": """#, r#""read": "whole""#);
@@ -1229,7 +1241,7 @@ impl Spoken {
     }
 
     /// `co verdict <link> <words>` of the auditor, and what it printed.
-    fn hands_in(&self, words: &[&str]) -> (Result<Leaves, Refusal>, String) {
+    pub(super) fn hands_in(&self, words: &[&str]) -> (Result<Leaves, Refusal>, String) {
         let mut out = Vec::new();
         let line = [&["verdict", URL], words].concat();
         let handed = self.desk.verdict_by(&mut out, "auditor", &line);
@@ -1362,13 +1374,494 @@ const FOUND: [(&str, &str); 3] = [
     (r#""decision": """#, r#""decision": "changes""#),
     (
         r#""findings": []"#,
-        r#""findings": [{"where": "build/approvals.toml:1", "text": "It opens.", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#,
+        r#""findings": [{"where": "build/approvals.toml:1", "text": "It opens.", "severity": "medium", "mend": "now", "trigger": "realistic", "fix": "small", "rule": "none"}]"#,
     ),
     (
         r#""components": []"#,
         r#""components": [{"name": "the gate", "held": false, "finding": 1}]"#,
     ),
 ];
+
+impl Spoken {
+    /// The settings ask each review two questions more.
+    fn asks_rounds(&self) {
+        let table = self.desk.build.join("reviews.toml");
+        let sample = fs::read_to_string(&table).expect("the sample settings");
+        fs::remove_file(&table).expect("the shipped settings");
+        let rounds = "\n[[round]]\ntext = \"Sort them.\"\nneeds = \"findings\"\n\n[[round]]\ntext = \"Look again.\"\n";
+        fs::write(&table, sample + rounds).expect("the settings");
+    }
+
+    /// Writes `said` over the one `blank` of the auditor's form.
+    pub(super) fn edits(&self, blank: &str, said: &str) {
+        let form = self.desk.form("auditor").expect("a form");
+        let text = fs::read_to_string(&form).expect("the form");
+        assert_eq!(text.matches(blank).count(), 1, "{blank} in {text}");
+        fs::write(&form, text.replace(blank, said)).expect("the form");
+    }
+
+    /// The question that `co verdict <link> <words>` answers with, and records nothing.
+    fn is_asked(&self, words: &[&str]) -> String {
+        let (handed, said) = self.hands_in(words);
+        assert_eq!(handed.expect("a question"), Leaves::Round, "{said}");
+        assert!(self.given().is_none(), "{said}");
+        said
+    }
+
+    /// The last verdict of the auditor on PR 9.
+    pub(super) fn given(&self) -> Option<Verdict> {
+        let store = self.desk.case.folder.store();
+        let task = store.load(&self.desk.case.task).expect("the task");
+        let mut verdicts = task.verdicts().rev();
+        let own = verdicts.find(|given| {
+            let on = given.body.subject.of(&task).link();
+            given.session == "local_auditor" && on == Some(&pull(URL))
+        });
+        own.map(|given| given.body.clone())
+    }
+}
+
+/// Breaks: record a verdict before the last question; go on to the next round by a call that answers none, or by one that names
+/// a round that ended; ask for the sorting before the last round, or not even there; record what was taken back; or lose what a
+/// round found and took.
+#[test]
+fn a_review_that_is_asked_in_rounds_is_recorded_with_the_last_one() {
+    let spoken = Spoken::new();
+    spoken.asks_rounds();
+    let calls = [
+        r#"{"type":"tool_use","name":"Bash","input":{"command":"cd /x; co code Gate"}}"#,
+        r#"{"type":"tool_use","name":"Bash","input":{"command":"cd /x; grep -rn Gate src"}}"#,
+    ];
+    let lines = calls.map(|call| {
+        format!(
+            r#"{{"type":"assistant","timestamp":"2999-01-01T00:00:00Z","message":{{"model":"m","content":[{call}]}}}}"#
+        )
+    });
+    fs::write(&spoken.transcript, lines.join("\n") + "\n").expect("a transcript");
+    let [decision, (blank, found), component] = FOUND;
+    let unsorted = found.replace(r#""mend": "now", "#, "");
+    spoken.fills(&[decision, (blank, &unsorted), component]);
+
+    let first = spoken.is_asked(&[]);
+    let form = spoken.desk.form("auditor").expect("a form");
+    for part in [
+        "Round 2 of 3",
+        "Look again.",
+        &format!("`co verdict {URL} --round 2 --last`"),
+        &form.display().to_string(),
+    ] {
+        assert!(first.contains(part), "no {part} in {first}");
+    }
+    assert_eq!(spoken.is_asked(&[]), first);
+    let more = r#""findings": [{"where": "build/approvals.toml:2", "text": "It shuts.", "severity": "low", "trigger": "realistic", "fix": "small", "rule": "none"}, "#;
+    spoken.edits(r#""findings": ["#, more);
+    spoken.edits(r#""finding": 1"#, r#""finding": 2"#);
+    let last = spoken.is_asked(&["--round", "2"]);
+    assert!(
+        last.contains("Round 3 of 3") && last.contains("Sort them."),
+        "{last}"
+    );
+    assert_eq!(spoken.is_asked(&["--round", "2"]), last);
+
+    let refused = spoken.hands_in(&["--round", "3"]).0;
+    let refused = refused.expect_err("nothing is sorted").to_string();
+    assert!(refused.contains("have no `mend`"), "{refused}");
+    let again = format!("`co verdict {URL} --round 3 --last`");
+    assert!(refused.contains(&again), "{refused}");
+    spoken.edits(
+        r#""severity": "low""#,
+        r#""severity": "low", "withdrawn": "it is shut before""#,
+    );
+    spoken.edits(
+        r#""severity": "medium""#,
+        r#""severity": "medium", "mend": "now""#,
+    );
+    let (handed, said) = spoken.hands_in(&["--round", "3"]);
+    assert_ne!(handed.expect("it is recorded"), Leaves::Round, "{said}");
+    let given = spoken.given().expect("a verdict");
+    let texts: Vec<&str> = given.findings.iter().map(|one| one.text.as_str()).collect();
+    assert_eq!(texts, ["It opens."]);
+    let rounds: Vec<(usize, usize)> = given
+        .rounds
+        .iter()
+        .map(|round| (round.found, round.withdrawn))
+        .collect();
+    assert_eq!(rounds, [(1, 0), (1, 0), (0, 1)]);
+    let worked = Worked {
+        steps: 2,
+        code: 1,
+        searched: 1,
+    };
+    assert_eq!(given.rounds[0].worked, Some(worked));
+
+    // Another verdict of the same reviewer is asked no round.
+    let form = spoken.desk.form("auditor").expect("a form");
+    let form = fs::read_to_string(form).expect("the form");
+    assert!(!form.contains("rounds"), "{form}");
+}
+
+/// Breaks: ask a round of a request whose files all have an importance that the settings skip; or none of one with another file,
+/// or of one whose files nobody lists.
+#[test]
+fn a_request_of_a_skipped_importance_alone_is_asked_no_round() {
+    for (files, is_asked) in [
+        (&["build/approvals.toml"][..], false),
+        (&["build/approvals.toml", "README.md"][..], true),
+        (&[][..], true),
+    ] {
+        let mut spoken = Spoken::new();
+        spoken.desk.github.add(URL, HEAD, files);
+        spoken.asks_rounds();
+        let table = spoken.desk.build.join("reviews.toml");
+        let asked = fs::read_to_string(&table).expect("the settings");
+        let skips = format!("skip_rounds = [\"gate\"]\n{asked}");
+        fs::write(&table, skips).expect("the settings");
+        spoken.fills(&FOUND);
+        let (handed, said) = spoken.hands_in(&[]);
+        let left = handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        assert_eq!(left == Leaves::Round, is_asked, "{said}");
+        assert_eq!(spoken.given().is_none(), is_asked, "{said}");
+    }
+}
+
+impl Spoken {
+    /// The auditor said yes to `url`, another member of its role found something there, and the auditor gave a verdict since.
+    fn overlooks(&self, url: &str) -> String {
+        let gives = |member: &str, url: &str, given: Verdict| {
+            let given = Verdict {
+                subject: subject(url).into(),
+                ..given
+            };
+            let folder = &self.desk.case.folder;
+            let given =
+                folder.append(&self.desk.case.task, &session(member), given.into(), None);
+            given.expect("a verdict");
+        };
+        let yes = || verdict_of("security-auditor", Decision::Approve);
+        gives("local_auditor", url, yes());
+        let no = Verdict {
+            name: "ada".to_owned(),
+            findings: vec![found()],
+            ..verdict_of("security-auditor", Decision::Changes)
+        };
+        gives("local_security-auditor", url, no);
+        gives("local_auditor", &format!("{url}0"), yes());
+        format!("you said yes to {url}, and ada found there: drops the row.")
+    }
+
+    /// What the auditor said of its earlier reviews, in its order.
+    fn judged(&self) -> Vec<MetEnd> {
+        let store = self.desk.case.folder.store();
+        let task = store.load(&self.desk.case.task).expect("the task");
+        let judged = task.events.iter().filter_map(|event| match &event.body {
+            Body::ReviewsJudged(judged) => Some(judged.met.clone()),
+            _ => None,
+        });
+        judged.flatten().collect()
+    }
+}
+
+/// Break: take the answer about a miss for one about another, which has its number since a later verdict.
+#[test]
+fn an_answer_about_a_miss_goes_with_the_next_verdict_on_another_request() {
+    let spoken = Spoken::new();
+    let first = spoken.overlooks("https://github.com/ada/shop/pull/21");
+    spoken.asks_rounds();
+    spoken.fills(&[
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""passed":null"#, r#""passed":true"#),
+        (r#""components": []"#, HELD),
+    ]);
+    let once = "1=once the race shows only under load";
+    assert!(spoken.is_asked(&["--met", once]).contains(once));
+
+    let said = MetSaid::Once("the race shows only under load".to_owned());
+    let met = vec![MetEnd {
+        what: first,
+        said: said.clone(),
+    }];
+    let judged: Body = ReviewsJudged { met }.into();
+    let folder = &spoken.desk.case.folder;
+    let task = &spoken.desk.case.task;
+    let judged = folder.append(task, &session("local_auditor"), judged, None);
+    judged.expect("an answer");
+    let second = spoken.overlooks("https://github.com/ada/shop/pull/22");
+    let refused = spoken.hands_in(&["--round", "2"]).0;
+    let refused = refused.expect_err("nobody spoke of it").to_string();
+    assert!(refused.contains(&format!("\n1. {second}")), "{refused}");
+    assert!(!refused.contains("under load"), "{refused}");
+    assert!(spoken.given().is_none());
+
+    let (handed, said_there) = spoken.hands_in(&["--round", "2", "--met", once]);
+    handed.unwrap_or_else(|e| panic!("{e}\n{said_there}"));
+    let last = spoken.judged().pop();
+    assert_eq!(last, Some(MetEnd { what: second, said }));
+}
+
+/// Breaks: say that the words of a refused approve are not kept, and keep them; or lose with them what the line fills in.
+#[test]
+fn a_refused_approve_in_one_call_keeps_nothing_that_it_says_beside_the_form() {
+    let why = "it says who may merge";
+    for words in [["--checks", "not-critical"], ["--critical", why]] {
+        let spoken = Spoken::new();
+        spoken.overlooks("https://github.com/ada/shop/pull/21");
+        spoken.fills(&[(r#""components": []"#, HELD)]);
+        let line = [&["approve", "--sha", HEAD][..], &words].concat();
+        let refused = spoken.hands_in(&line).0;
+        let refused = refused.expect_err("an answer is owed").to_string();
+        assert!(refused.contains("is not kept: say it again"), "{refused}");
+        assert!(!refused.contains("from before"), "{refused}");
+        let form = spoken.desk.form("auditor").expect("a form");
+        let form = fs::read_to_string(form).expect("the form");
+        assert!(form.contains(r#""decision": "approve""#), "{form}");
+        assert!(form.contains(r#""passed":null"#), "{form}");
+        assert!(form.contains(r#""critical": null"#), "{form}");
+
+        let met = ["--met", "1=once the race shows only under load"];
+        let (handed, said) = spoken.hands_in(&[&line[..], &met].concat());
+        handed.unwrap_or_else(|e| panic!("{words:?}: {e}\n{said}"));
+    }
+}
+
+/// Breaks: record of the words beside the form those of the last call alone; ask for them once more; lose one that no file asks
+/// for by a second take; take two answers about one thing for two; or ask who found nothing to sort it.
+#[test]
+fn what_an_earlier_round_said_beside_the_form_is_recorded_with_the_last() {
+    let spoken = Spoken::new();
+    let what = spoken.overlooks("https://github.com/ada/shop/pull/21");
+    spoken.asks_rounds();
+    spoken.fills(&[
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""components": []"#, HELD),
+    ]);
+    let once = "1=once the race shows only under load";
+    let first = spoken.is_asked(&[
+        "--checks",
+        "not-critical,build",
+        "--met",
+        "1=once nobody could have seen it",
+        "--clone",
+        "/tmp/a-clone",
+    ]);
+    for held in [
+        "`--checks not-critical,build`",
+        "`--met \"1=once nobody could have seen it\"`",
+        "`--clone /tmp/a-clone`",
+    ] {
+        assert!(first.contains(held), "no {held} in {first}");
+    }
+    spoken.desk.form("auditor").expect("the form once more");
+    // A call that names no round is asked the open one again, and what it says stays too.
+    let again = spoken.is_asked(&["--met", once]);
+    assert!(
+        again.contains(once) && !again.contains("nobody could"),
+        "{again}"
+    );
+    assert!(again.contains("not-critical,build"), "{again}");
+
+    let (handed, said) = spoken.hands_in(&["--round", "2"]);
+    let left = handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+    assert_ne!(left, Leaves::Round, "{said}");
+    let given = spoken.given().expect("a verdict");
+    assert_eq!(given.checks, ["not-critical", "build"]);
+    assert_eq!(given.rounds.len(), 2);
+    let said = MetSaid::Once("the race shows only under load".to_owned());
+    assert_eq!(spoken.judged(), [MetEnd { what, said }]);
+}
+
+/// Break: lose why a request is critical between two rounds, or keep it beside the check that passed since.
+#[test]
+fn why_a_request_is_critical_stays_until_its_check_passes() {
+    let why = "it says who may merge";
+    for (more, checks) in [
+        (&[][..], &[][..]),
+        (&["--checks", "not-critical"], &["not-critical"]),
+    ] {
+        let spoken = Spoken::new();
+        spoken.asks_rounds();
+        spoken.fills(&[
+            (r#""decision": """#, r#""decision": "approve""#),
+            (r#""passed":null"#, r#""passed":false"#),
+            (r#""components": []"#, HELD),
+        ]);
+        let first = spoken.is_asked(&["--critical", why]);
+        let held = format!("`--critical \"{why}\"`");
+        assert!(first.contains(&held), "{first}");
+        let (handed, said) = spoken.hands_in(&[&["--round", "2"], more].concat());
+        handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        assert_eq!(spoken.given().expect("a verdict").checks, checks);
+        let sent = spoken.desk.sent.0.lock().expect("the messages");
+        let is_told = sent.iter().any(|told| told.text.contains(why));
+        assert_eq!(is_told, checks.is_empty(), "{sent:?}");
+    }
+}
+
+/// Breaks: say of who was given a commit that they read a later one, where a file changed between the two or nobody knows; refuse
+/// it where none did; drop a check that the reviewer named, take it for said of the new commit, or for one that `--critical`
+/// answers.
+#[test]
+fn an_approve_after_a_push_waits_until_the_change_was_printed() {
+    const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let door = FileDiff {
+        filename: "src/door.rs".to_owned(),
+        status: "modified".to_owned(),
+        previous_filename: None,
+        blob: None,
+        patch: None,
+        changes: 1,
+    };
+    for changed in [Some(vec![]), Some(vec![door]), None] {
+        let is_same = changed.as_ref().is_some_and(Vec::is_empty);
+        let is_known = changed.is_some();
+        let mut spoken = Spoken::new();
+        spoken.fills(&[
+            (r#""decision": """#, r#""decision": "approve""#),
+            (r#""components": []"#, HELD),
+        ]);
+        let refused = |spoken: &Spoken, words: &[&str]| {
+            let (handed, said) = spoken.hands_in(words);
+            handed.expect_err(&said).to_string()
+        };
+        let github = &mut spoken.desk.github;
+        github.add(URL, NEXT, &["build/approvals.toml"]);
+        if let Some(files) = changed {
+            let compared = Compare {
+                files,
+                merge_base: HEAD.to_owned(),
+            };
+            let pair = (HEAD.to_owned(), NEXT.to_owned());
+            github.compares.insert(pair, compared);
+        }
+
+        let moved = refused(&spoken, &["--checks", "not-critical,build"]);
+        assert!(moved.contains("went on from"), "{moved}");
+        let bare = refused(&spoken, &["approve"]);
+        let take = format!("`co pr take {URL}` writes `read`");
+        assert!(bare.contains(&take), "{bare}");
+        let line = format!(
+            "co verdict {URL} approve --last --sha {NEXT} --checks not-critical,build"
+        );
+        assert_eq!(bare.contains(&line), is_same, "{bare}");
+        let critical = [
+            "approve",
+            "--sha",
+            NEXT,
+            "--critical",
+            "it says who may merge",
+        ];
+        let critical = refused(&spoken, &critical);
+        assert!(
+            critical.contains(".checks[1].passed: is empty"),
+            "{critical}"
+        );
+        let words = ["approve", "--sha", NEXT, "--checks", "not-critical,build"];
+        if !is_same {
+            let unread = refused(&spoken, &words);
+            assert!(unread.contains("the findings.read: "), "{unread}");
+            assert!(spoken.given().is_none(), "nobody read the new commit");
+            // As `co pr take` writes it.
+            spoken.edits(r#""read": """#, r#""read": "whole""#);
+        }
+        if !is_known {
+            // Any file may have changed, so the lines that show a component are asked again.
+            spoken.edits(r#""shown":[]"#, r#""shown":["build/approvals.toml:1"]"#);
+        }
+        let (handed, said) = spoken.hands_in(&words);
+        handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        let given = spoken.given().expect("a verdict");
+        assert_eq!(given.read, Some(Scope::Whole));
+        assert_eq!(given.checks, ["not-critical", "build"]);
+    }
+}
+
+/// Breaks: hold two words on one decision, and no later call can choose; keep one that names no decision; keep a wrong word of a
+/// call whose verdict was refused, and the corrected call is refused for it too; or not say where one of an earlier call stands.
+#[test]
+fn a_later_call_says_right_what_an_earlier_one_said_wrong() {
+    let spoken = Spoken::new();
+    spoken.asks_rounds();
+    spoken.fills(&[
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""components": []"#, HELD),
+    ]);
+    let refused = |words: &[&str]| {
+        let (handed, said) = spoken.hands_in(words);
+        handed.expect_err(&said).to_string()
+    };
+    let misspelt = refused(&["--checks", "covers:P-x"]);
+    assert!(misspelt.contains("name one decision id"), "{misspelt}");
+    let first = spoken.is_asked(&["--checks", "not-critical,covers:P-0001"]);
+    assert!(!first.contains("P-x"), "{first}");
+    let other = spoken.is_asked(&["--checks", "not-covered:P-0001"]);
+    assert!(
+        other.contains("`--checks not-critical,not-covered:P-0001`"),
+        "{other}"
+    );
+    let both = "covers:P-0001,not-covered:P-0001";
+    let both = refused(&["--round", "2", "--checks", both]);
+    assert!(both.contains("say one of the two"), "{both}");
+    assert!(
+        both.contains("is not kept: say it again")
+            && both.contains("holds `--checks not-critical,not-covered:P-0001`"),
+        "{both}"
+    );
+    let (handed, said) = spoken.hands_in(&["--round", "2", "--checks", "covers:P-0001"]);
+    handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+    let given = spoken.given().expect("a verdict");
+    assert_eq!(given.checks, ["not-critical", "covers:P-0001"]);
+}
+
+/// Breaks: leave a check passed that a later `--critical` answers for; or hold a `changes` up for the reason of an earlier round.
+#[test]
+fn a_reason_goes_with_the_approve_alone() {
+    let why = "it says who may merge";
+    for finds in [false, true] {
+        let spoken = Spoken::new();
+        spoken.asks_rounds();
+        spoken.fills(&[
+            (r#""decision": """#, r#""decision": "approve""#),
+            (r#""components": []"#, HELD),
+        ]);
+        spoken.is_asked(&["--checks", "not-critical"]);
+        let asked = spoken.is_asked(&["--critical", why]);
+        assert!(!asked.contains("not-critical"), "{asked}");
+        if finds {
+            let [_, (blank, found), _] = FOUND;
+            spoken.edits(r#""decision": "approve""#, r#""decision": "changes""#);
+            spoken.edits(blank, found);
+            let sort = spoken.is_asked(&["--round", "2"]);
+            assert!(sort.contains("Sort them."), "{sort}");
+        }
+        let round = if finds { "3" } else { "2" };
+        let (handed, said) = spoken.hands_in(&["--round", round]);
+        handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        let decision = spoken.given().expect("a verdict").decision;
+        assert_eq!(decision == Decision::Changes, finds);
+    }
+}
+
+/// Break: let a round take out what the one before found, and nobody knows that it was there.
+#[test]
+fn a_round_takes_no_finding_out() {
+    let spoken = Spoken::new();
+    spoken.asks_rounds();
+    spoken.fills(&FOUND);
+    spoken.is_asked(&[]);
+    let (there, elsewhere) = (
+        r#""where": "build/approvals.toml:1""#,
+        r#""where": "build/approvals.toml:7""#,
+    );
+    spoken.edits(there, elsewhere);
+    let refused = spoken.hands_in(&["--round", "2"]).0;
+    let refused = refused.expect_err("one is gone").to_string();
+    assert!(
+        refused.contains(r#"the finding at "build/approvals.toml:1" is gone"#),
+        "{refused}"
+    );
+    spoken.edits(elsewhere, there);
+    let asked = spoken.is_asked(&["--round", "2"]);
+    assert!(asked.contains("Round 3 of 3"), "{asked}");
+}
 
 /// Breaks: leave a reviewer that takes a finding back without a form; write one for who gave no verdict at the head; or record
 /// anything by the call that writes it.
@@ -1500,7 +1993,7 @@ fn a_changes_that_is_refused_is_offered_no_approve() {
         .replace(r#""read": """#, r#""read": "whole""#)
         .replace(
             r#""findings": []"#,
-            r#""findings": [{"where": "src/none.rs:1", "text": "It opens.", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#,
+            r#""findings": [{"where": "src/none.rs:1", "text": "It opens.", "severity": "medium", "mend": "now", "trigger": "realistic", "fix": "small", "rule": "none"}]"#,
         )
         .replace(
             r#""components": []"#,

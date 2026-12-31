@@ -149,6 +149,8 @@ enum Comes {
     Own(Out),
     /// This one, of which this machine has a failed build: its checks go on.
     Checks(Out),
+    /// Nothing, since the program of this commit, the newest one, is the same.
+    Same(Sha),
     /// Nothing.
     Nothing,
 }
@@ -230,6 +232,14 @@ impl Way<'_> {
                 out.print(format_args!("the checks of {version} go on\n"))?;
                 return Ok(End::Newest);
             }
+            Comes::Same(newest) => {
+                out.print(format_args!(
+                    "passed over {newest}: since {} only tests and workflows changed, so the program is the same. The next \
+                     commit that changes more brings it along\n",
+                    stands.named
+                ))?;
+                return Ok(End::Newest);
+            }
             Comes::Nothing => {
                 let named = &stands.named;
                 out.print(format_args!("nothing newer than {named} is out\n"))?;
@@ -294,7 +304,7 @@ impl Way<'_> {
         drop(lock);
         Ok(match comes {
             Comes::Own(next) => Some((stands.named, next)),
-            Comes::Out(_) | Comes::Checks(_) | Comes::Nothing => None,
+            Comes::Out(_) | Comes::Checks(_) | Comes::Same(_) | Comes::Nothing => None,
         })
     }
 
@@ -741,6 +751,7 @@ impl Way<'_> {
     /// The newest version after `named` that is out or that this machine built, else what it builds itself; nothing where a
     /// version that was left is newer than all others. One that this machine built comes while its checks go on, and never
     /// once they failed. While those of one go on whose build failed, nothing else comes. One whose request was closed is left from then on.
+    /// None comes of a commit that [`Way::same_program`] tells.
     fn newest(
         &self,
         (named, checked): (&Commit, &OnMain<'_>),
@@ -756,9 +767,14 @@ impl Way<'_> {
             self.update
                 .github
                 .merged(&named.repo, tip.as_str(), Some(&named.rev));
-        let merged = merged.map_err(Refusal::of)?;
+        let mut merged = merged.map_err(Refusal::of)?;
         if merged.is_empty() {
             return Ok(Comes::Nothing);
+        }
+        let same = self.same_program(named, &tip)?;
+        merged.retain(|landed| !same.contains(&landed.commit));
+        if merged.is_empty() {
+            return Ok(Comes::Same(tip));
         }
         let unproven = self.unproven()?;
         let mut without = Vec::new();
@@ -832,6 +848,39 @@ impl Way<'_> {
             }),
             None => Comes::Nothing,
         })
+    }
+
+    /// The commits after `named`, up to `tip`, whose program is that of `named`: those before the first one that changes a
+    /// file outside `.github/` and the `tests/` of a crate.
+    fn same_program(&self, named: &Commit, tip: &Sha) -> Result<BTreeSet<Sha>, Refusal> {
+        let history = self.history(named)?;
+        // A moved file counts at both its places.
+        let told = GitIn::of(&history, self.update.env).git(&[
+            "log",
+            "--reverse",
+            "--first-parent",
+            "--diff-merges=first-parent",
+            "--no-renames",
+            "--name-only",
+            "--format=%x00%H",
+            &format!("{}..{tip}", named.rev),
+        ])?;
+        let is_beside = |path: &str| {
+            let in_crate = path.strip_prefix("crates/");
+            let in_crate = in_crate.and_then(|below| below.split_once('/'));
+            path.starts_with(".github/")
+                || in_crate.is_some_and(|(_, file)| file.starts_with("tests/"))
+        };
+        let mut same = BTreeSet::new();
+        for commit in told.split('\0').skip(1) {
+            let mut lines = commit.lines().filter(|line| !line.is_empty());
+            let rev = lines.next().unwrap_or_default();
+            if !lines.all(is_beside) {
+                break;
+            }
+            same.insert(rev.parse().map_err(Refusal::of)?);
+        }
+        Ok(same)
     }
 
     /// That somebody closed the request that this machine opened for `version`, made of `commit`. Refused where GitHub does

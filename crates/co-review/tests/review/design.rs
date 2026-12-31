@@ -96,6 +96,7 @@ fn link(url: &str, files: &[&str], draft: bool) -> Outcome<Link> {
         files: named(files),
         default: None,
         pushed: None,
+        coworkers: false,
         from: LinkedFrom {
             branch: Some("design".to_owned()),
             head: Some(commit_id(HEAD)),

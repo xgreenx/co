@@ -233,7 +233,8 @@ impl Link {
                 Some(Link::PullRequest(pr.clone()))
             }
             Act::ApproveRun { run, .. } => Some(Link::Run(run.clone())),
-            Act::StartWorkflow { .. }
+            Act::Comment { .. }
+            | Act::StartWorkflow { .. }
             | Act::Rerun { .. }
             | Act::Cancel { .. }
             | Act::PublishRelease { .. } => None,

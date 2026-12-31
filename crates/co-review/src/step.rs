@@ -16,8 +16,11 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    ReviewEnded,
+    ReviewOwed,
     RouteName,
     Routed,
+    Sha,
     StepTaken,
     TEAM_LEAD,
 };
@@ -41,6 +44,8 @@ use co_store::{
     },
 };
 
+use indexmap::IndexSet;
+
 use crate::company::{
     Company,
     CompanyError,
@@ -56,7 +61,11 @@ pub const STOPPED: &str = "stopped:";
 /// The state of each of a task's linked PRs on GitHub. A PR without one settles nothing and holds its task's
 /// merge step.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Seen(HashMap<ChangeName, PrState>);
+pub struct Seen {
+    states: HashMap<ChangeName, PrState>,
+    /// The last commit of each, where GitHub told it.
+    heads: HashMap<PullRequestRef, Sha>,
+}
 
 impl Seen {
     /// GitHub's word on some of `task`'s linked PRs, over the settles the task
@@ -70,19 +79,55 @@ impl Seen {
             .iter()
             .map(|(pr, settled)| (pr.clone(), settled.body.state));
         let read = states.into_iter().map(|(pr, state)| (pr.name(), state));
-        Seen(recorded.chain(read).collect())
+        Seen {
+            states: recorded.chain(read).collect(),
+            ..Seen::default()
+        }
+    }
+
+    /// The same, where `pr` stands at `head`: a coworker's that merged or closed there is reviewed to its end.
+    #[must_use]
+    pub fn at(mut self, pr: &PullRequestRef, head: &Sha) -> Seen {
+        self.heads.insert(pr.clone(), head.clone());
+        self
     }
 
     /// The end of one change of `task`, over what the task records for the others.
     pub(crate) fn named(task: &Task, end: (ChangeName, PrState)) -> Seen {
         let mut seen = Seen::reported(task, []);
-        seen.0.extend([end]);
+        seen.states.extend([end]);
         seen
     }
 
     /// The PR's state, when GitHub gave one.
     fn state(&self, pr: &ChangeName) -> Option<PrState> {
-        self.0.get(pr).copied()
+        self.states.get(pr).copied()
+    }
+
+    /// The next line that `task` lacks for `pr`, as GitHub shows it: that it merged, closed or opened again. Before the end of a
+    /// coworker's comes that its review goes on, so that no reader finds the one without the other.
+    pub(crate) fn lacks(&self, task: &Task, pr: &ChangeName) -> Option<Body> {
+        let state = self.state(pr)?;
+        if state == task.recorded_state(pr) {
+            return None;
+        }
+        // Without its last commit nobody could tell when its review is over.
+        let head = |link: &PullRequestRef| {
+            let ends = state != PrState::Open && !task.settled.contains_key(link);
+            let goes_on = ends && task.is_coworkers(link) && task.goes_on(link).is_none();
+            self.heads.get(link).filter(|_| goes_on).cloned()
+        };
+        if let Some(link) = pr.pull_request()
+            && let Some(head) = head(link)
+        {
+            let url = link.clone();
+            return Some(ReviewOwed { url, head }.into());
+        }
+        let settled = PrSettled {
+            url: pr.clone().into(),
+            state,
+        };
+        Some(settled.into())
     }
 
     /// Whether the PR is merged or closed on GitHub.
@@ -202,7 +247,7 @@ impl Company<'_> {
                     return Err(Refusal::new(format!("open questions: {}", open.join(", "))).into());
                 }
                 if !note.starts_with(STOPPED)
-                    && let Some(left) = StillLeft::of(&task, &*write.plan(task_id)?)
+                    && let Some(left) = self.still_left(write, &task)?
                 {
                     return Err(Refusal::new(format!("{task_id} stays open: {left}")).into());
                 }
@@ -234,9 +279,10 @@ impl Company<'_> {
 /// The findings that merged requests left open, which keep a task open.
 #[derive(Debug, thiserror::Error)]
 enum StillLeft {
-    /// These merged requests left some that no row holds yet.
+    /// These merged requests left some that no row holds yet, and that nobody would find once the task is closed.
     #[error(
-        "the reviews of {} left findings open, and co's daemon has yet to write them into the plan as rows",
+        "the reviews of {} left findings open, and co's daemon has yet to write them into a plan as rows: those for later \
+         within a day",
         Self::listed(.0)
     )]
     Unwritten(Vec<ChangeName>),
@@ -250,16 +296,20 @@ enum StillLeft {
 }
 
 impl StillLeft {
-    /// What keeps `task`, whose plan is `plan`, open; none where nothing does.
-    fn of(task: &Task, plan: &Plan) -> Option<StillLeft> {
-        let unwritten = task.left_open();
-        if !unwritten.is_empty() {
-            return Some(StillLeft::Unwritten(unwritten));
-        }
-        let held = task.events.iter().filter_map(|event| match &event.body {
-            Body::Leftover(left) => Some(&left.row),
-            _ => None,
+    /// What keeps `task`, whose plan is `plan`, open; none where nothing does. Where a task of the settings `gathers` what is
+    /// for later, those findings that say so themselves are read from a closed task too.
+    fn of(task: &Task, plan: &Plan, gathers: bool) -> Option<StillLeft> {
+        let later = task.left_for_later(gathers).into_iter().filter(|left| {
+            !gathers || left.findings.iter().any(|one| one.tags.mend.is_none())
         });
+        let unwritten = task.left_for_now().into_iter().chain(later);
+        let unwritten: IndexSet<ChangeName> = unwritten.map(|left| left.change).collect();
+        if !unwritten.is_empty() {
+            return Some(StillLeft::Unwritten(unwritten.into_iter().collect()));
+        }
+        // The row of another task is that one's to end.
+        let held = task.held_in_rows().filter(|held| held.task.is_none());
+        let held = held.map(|held| &held.row);
         let open = held.filter(|id| plan.of_id(id).any(|row| !row.ended()));
         let open: Vec<String> = open.cloned().collect();
         (!open.is_empty()).then_some(StillLeft::Rows(open))
@@ -272,6 +322,16 @@ impl StillLeft {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The findings of its merged requests that keep `task` open; none where none does.
+    fn still_left(
+        &self,
+        write: &Write<'_>,
+        task: &Task,
+    ) -> Result<Option<StillLeft>, CompanyError> {
+        let gathers = self.build.later_task()?.is_some();
+        Ok(StillLeft::of(task, &*write.plan(&task.id)?, gathers))
+    }
+
     /// The questions asked in the task.
     fn asked(&self, task_id: &str) -> Result<TaskQuestions, Refusal> {
         let task = task_id.parse()?;
@@ -288,6 +348,36 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 }
 
 impl Company<'_> {
+    /// Ends the review of `task`'s `pr`, a coworker's that merged or closed before, and takes the steps that this decides. Nothing
+    /// is written where the task went on since it was read as `task`: whoever looked at it looks again.
+    pub fn ends_review(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+    ) -> Result<(), CompanyError> {
+        let Some(head) = task.goes_on(pr) else {
+            return Ok(());
+        };
+        self.store.write(|write| {
+            let now = write.load(&task.id)?;
+            if now.events.len() != task.events.len() || now.goes_on(pr) != Some(head) {
+                return Ok(());
+            }
+            let ended = ReviewEnded {
+                url: pr.clone(),
+                head: head.clone(),
+            };
+            let writer = Writer {
+                session: &self.session,
+                routing: &self.config.routing,
+                carry: &mut NoCarry,
+            };
+            write.append(&task.id, ended.into(), writer, None)?;
+            self.advanced(write, &task.id, &Seen::reported(&now, []))?;
+            Ok(())
+        })
+    }
+
     /// Takes, as this session, each step the task's events already decided, with an `auto:` note; with `seen`, each
     /// linked PR merged or closed on GitHub is recorded settled, and a settled one open again reopened
     /// (`decided`). Any session may take these steps; a manager's `co step` still moves the task.
@@ -323,10 +413,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(task)
     }
 
+    /// Whether `task` does nothing but review what coworkers opened.
+    fn reviews_alone(
+        &self,
+        write: &Write<'_>,
+        task: &Task,
+    ) -> Result<bool, CompanyError> {
+        let is_theirs =
+            !task.prs.is_empty() && task.prs.keys().all(|pr| task.is_coworkers(pr));
+        Ok(is_theirs && write.plan(&task.id)?.rows().is_empty())
+    }
+
     /// The next event the task's own events call for, or none. A linked PR moves intake and triage to execution, on the
     /// direct route when none was written, once the route's agreements are in; a PR linked at knowledge or learning
-    /// moves the task back to execution. Every PR it links or joined merged or closed, one of them merged, with no row of
-    /// `plan.md` open, moves execution through knowledge, whose updates the merged PRs carry, to learning; at learning,
+    /// moves the task back to execution. Every PR it links or joined merged or closed, one of them merged, with no review that goes on and no row of
+    /// `plan.md` open, moves execution through knowledge (so does the close of each in a task without a row whose PRs are all coworkers'), whose updates the merged PRs carry, to learning; at learning,
     /// with no open blocker and no open question, the task records who has not said yet what they learned
     /// and closes. A standing task stays at execution.
     fn decided(
@@ -343,14 +444,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let carrying: Vec<&ChangeName> =
             prs.iter().copied().chain(task.joined()).collect();
         for &url in &carrying {
-            if let Some(state) = seen.state(url)
-                && state != task.recorded_state(url)
-            {
-                let settled = PrSettled {
-                    url: url.clone().into(),
-                    state,
-                };
-                return Ok(Some(settled.into()));
+            if let Some(lacks) = seen.lacks(task, url) {
+                return Ok(Some(lacks));
             }
         }
         let taken = |step: Step, why: &str| {
@@ -395,8 +490,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
             Step::Execution | Step::Knowledge | Step::Learning if task.standing => None,
             Step::Execution | Step::Knowledge
-                if !merged.is_empty()
-                    && carrying.iter().all(|url| seen.settles(url))
+                if (!merged.is_empty() || self.reviews_alone(write, task)?)
+                    && carrying
+                        .iter()
+                        .all(|url| seen.settles(url) && task.goes_on(*url).is_none())
                     && write.plan(&task.id)?.open_rows().is_empty() =>
             {
                 let next = if step == Step::Execution {
@@ -404,12 +501,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 } else {
                     Step::Learning
                 };
-                taken(next, &format!("{} merged", named(&merged)))
+                let ended = match merged.is_empty() {
+                    true => format!("{} closed", named(&carrying)),
+                    false => format!("{} merged", named(&merged)),
+                };
+                taken(next, &ended)
             }
             // The one wait for the daemon under the store's lock: only here is it known that the task would close.
             Step::Learning
                 if task.open_blockers().is_empty()
-                    && StillLeft::of(task, &*write.plan(&task.id)?).is_none() =>
+                    && self.still_left(write, task)?.is_none() =>
             {
                 let Some(questions) = self.all_ended(&task.id) else {
                     return Ok(None);

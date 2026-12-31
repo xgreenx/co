@@ -24,6 +24,7 @@ use co_core::{
     Groups as _,
     Leftover,
     MANAGER,
+    Mend,
     Message,
     NamesChange,
     PullRequestRef,
@@ -469,6 +470,8 @@ pub struct OpenFinding<'t> {
     pub raised: Raised,
     /// How severe its reviewer calls it.
     pub severity: Severity,
+    /// What becomes of it: [`Mend::Now`] or [`Mend::Later`].
+    pub mend: Mend,
     /// The verdict that raised it.
     pub verdict: &'t Verdict,
     /// The act that speaks in that verdict.
@@ -987,7 +990,8 @@ impl Task {
         }
     }
 
-    /// The findings on a PR that say how severe they are and that no later verdict judged and no row of the plan holds.
+    /// The findings on a PR that say how severe they are and that no later verdict judged and no row of a plan holds, without
+    /// those that their reviewer leaves as they are.
     pub fn open_findings(&self, pr: &impl NamesChange) -> Vec<OpenFinding<'_>> {
         let mut open: Vec<OpenFinding<'_>> = Vec::new();
         for entry in self.thread(&pr.subject()) {
@@ -1002,7 +1006,9 @@ impl Task {
                     .all(|judged| judged.raised != one.raised)
             });
             for (number, tags) in (1..).zip(&verdict.findings) {
-                if let Some(severity) = tags.severity {
+                if let (Some(severity), Some(mend)) = (tags.severity, tags.mends())
+                    && mend != Mend::Leave
+                {
                     let raised = Raised {
                         by: self.member_id(&entry.event.session).to_owned(),
                         at: entry.event.at,
@@ -1011,6 +1017,7 @@ impl Task {
                     open.push(OpenFinding {
                         raised,
                         severity,
+                        mend,
                         verdict,
                         act: entry.act,
                         tags,
@@ -1048,7 +1055,7 @@ impl Task {
     }
 
     /// The change whose merge brings `change`: the one it went into, and so on, else itself.
-    fn merges_with(&self, change: ChangeName) -> ChangeName {
+    pub(crate) fn merges_with(&self, change: ChangeName) -> ChangeName {
         let mut passed = vec![change];
         while let Some(into) = passed.last().and_then(|last| self.went_into.get(last)) {
             if passed.iter().any(|had| self.is_one(had, into)) {
@@ -1059,44 +1066,12 @@ impl Task {
         passed.swap_remove(passed.len() - 1)
     }
 
-    /// The merged changes of the task that left a finding open, in the order of their first verdict with one; one that went
-    /// into another counts as that one.
-    pub fn left_open(&self) -> Vec<ChangeName> {
-        let is_kept = |tags: &Tags| tags.severity.is_some();
-        let mut changes: IndexSet<ChangeName> = IndexSet::new();
-        for given in self.verdicts() {
-            if given.body.findings.iter().any(is_kept)
-                && let Some(change) = given.body.subject.of(self).first().change()
-            {
-                let change = self.merges_with(change);
-                if self.merged(&change) {
-                    changes.insert(change);
-                }
-            }
-        }
-        changes.retain(|change| !self.kept_findings(change).is_empty());
-        changes.into_iter().collect()
-    }
-
-    /// The lines that say which findings a row of the plan holds, in order: a row that took more later has several.
+    /// The lines that say which findings a row of a plan holds, in order: a row that took more later has several.
     pub fn held_in_rows(&self) -> impl Iterator<Item = &Leftover> {
         let events = self.held.iter().filter_map(|&at| self.events.get(at));
         events.filter_map(|event| match &event.body {
             Body::Leftover(held) => Some(&**held),
             _ => None,
-        })
-    }
-
-    /// Whether a medium or a high finding is among those that `held` names.
-    pub fn is_serious(&self, held: &Leftover) -> bool {
-        self.verdicts().any(|given| {
-            let by = self.member_id(given.session);
-            (1..).zip(&given.body.findings).any(|(number, tags)| {
-                tags.severity > Some(Severity::Low)
-                    && held.findings.iter().any(|one| {
-                        one.by == by && one.at == given.at && one.finding == number
-                    })
-            })
         })
     }
 
@@ -1762,7 +1737,7 @@ impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
 
 impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
     /// What a PR waits for at its latest head in the thread; none for a PR the task does not link, or that is merged or
-    /// closed.
+    /// closed and whose review does not go on.
     ///
     /// The author, until its self-review is recorded there; a PR someone outside the company opened has none, so its
     /// turn starts with the reviewers, and the member that linked it acts as its author. Then the members bound to each
@@ -1777,7 +1752,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
     /// gave none, a standing `changes` is the author's once every position has a verdict, and else the manager merges.
     pub fn turn(&mut self, pr: &impl NamesChange) -> Result<Option<Turn>, C::Error> {
         let task = self.task;
-        if task.settled.contains_key(pr) {
+        if !task.is_reviewed_on(pr) {
             return Ok(None);
         }
         let Some(author) = task.prs.get(pr).map(String::as_str) else {
@@ -1945,6 +1920,24 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
         let approves = own.is_some_and(|own| own.decision == Decision::Approve);
         Ok(self.task.starts_with_its_author(pr) && own.is_none()
             || needed.is_authors_too() && !approves)
+    }
+
+    /// Whether each review that `pr` needs at `sha` is in, the team lead's too. Not so while nobody knows which it needs.
+    pub fn is_reviewed(
+        &mut self,
+        pr: &impl NamesChange,
+        sha: &Sha,
+    ) -> Result<bool, C::Error> {
+        let (task, subject) = (self.task, pr.subject());
+        let recorded = task.required_at(&subject, &task.thread(&subject), Some(sha));
+        let facts = self.needs.facts(task, &pr.name(), sha);
+        let needed = task.needed(pr, recorded, facts);
+        if !needed.is_known() {
+            return Ok(false);
+        }
+        let ballots = self.reviews(pr, Some(sha))?;
+        let is_in = |group: &Group| ballots.values().any(|one| one.role.meets(group));
+        Ok(needed.of_others().iter().all(is_in))
     }
 
     /// The seats a PR's author waits on at its latest head before it pushes again: the silent ones, and the

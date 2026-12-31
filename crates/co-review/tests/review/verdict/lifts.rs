@@ -203,9 +203,7 @@ fn a_review_that_still_asks_for_changes_stands_in_the_place_of_the_lifted_one() 
         &Doc::of("approve", &[]).lifting("dry-peer", &lifted),
     )?;
     assert!(
-        refused.contains(
-            "open finding(s) of a medium or high severity: medium 2 of dry-peer"
-        ),
+        refused.contains("open finding(s) to be mended now: medium 2 of dry-peer"),
         "{refused}"
     );
     bench.gives(
@@ -542,7 +540,7 @@ fn whoever_reads_the_change_sees_the_findings_it_may_judge() -> Outcome {
     };
     clone.typed("peer", &clone.heads[4], asked)?;
     let listed = "dry-peer asks for changes as developer; a review that judges each of these ends that: \
-                  \"lifts\": [{\"by\": \"dry-peer\", \"given\": \"2026-12-17T10:00:00+00:00\", \"prior\": […]}]\n1. medium, a.txt:3: drops the row.\n";
+                  \"lifts\": [{\"by\": \"dry-peer\", \"given\": \"2026-12-17T10:00:00+00:00\", \"prior\": […]}]\n1. medium, now, a.txt:3: drops the row.\n";
     let shown = clone.diff("dev-8", false, None)?;
     assert!(shown.contains(listed), "{shown}");
     for other in ["peer", "developer", "security-auditor"] {
@@ -589,7 +587,7 @@ fn whoever_reads_the_change_sees_what_another_approve_left_open() -> Outcome {
     clone.typed("peer", &clone.heads[4], approves)?;
     let shown = clone.diff("dev-8", false, None)?;
     assert!(
-        shown.contains("dry-peer left small findings open as developer"),
+        shown.contains("dry-peer left findings for later open as developer"),
         "{shown}"
     );
     Ok(())

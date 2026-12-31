@@ -121,6 +121,7 @@ fn weighed(answers: &[(i32, &'static str)]) -> Weighed {
         number: 1,
         name: "a".to_owned().into(),
         earlier: false,
+        in_mail: false,
         content: FileContent::Read(bytes.to_vec().into()),
     };
     let mut files = vec![given(b"a log")];

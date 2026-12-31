@@ -1,17 +1,21 @@
-//! The pull requests that request the owner's review and no open task links. The standing review task's team lead is
+//! The pull requests that no open task links. One that a person opened gets a review task by itself, where the settings say so. Of one
+//! that requests the owner's review the standing review task's team lead is
 //! told of each request at each head no task reviewed since, once: at a webhook event naming it, and from one search of
 //! GitHub as the daemon starts, for what no webhook said while none ran. The watcher's own log, read once, says what
 //! was told, so a restart repeats nothing.
 
-use crate::hook::{
-    linked::{
-        Linked,
-        Since as _,
+use crate::{
+    hook::{
+        linked::{
+            Linked,
+            Since as _,
+        },
+        logged::{
+            Logged,
+            Untold,
+        },
     },
-    logged::{
-        Logged,
-        Untold,
-    },
+    theirs::TheirRequests,
 };
 use co_core::{
     At,
@@ -33,7 +37,10 @@ use co_messages::{
 };
 use co_store::settings::Settings;
 use std::{
-    collections::HashSet,
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
     sync::Arc,
 };
 
@@ -43,12 +50,14 @@ pub struct Reviews {
     pub task: Live<Option<String>>,
     /// The accounts whose repositories are read.
     pub owners: Vec<String>,
+    /// What makes the tasks of those that people opened, whether or not they ask for a review.
+    pub theirs: TheirRequests,
 }
 
 impl Reviews {
-    /// Whether `pr` is on one of the accounts.
+    /// Whether `pr` is on one of the accounts, or may make a task by itself.
     fn covers(&self, pr: &PullRequestRef) -> bool {
-        self.owners.iter().any(|account| pr.repo.is_of(account))
+        self.owners.iter().any(|account| pr.repo.is_of(account)) || self.theirs.covers(pr)
     }
 
     /// How the notice of the request `asked` of `pr` at `sha` opens, whatever the rest says: one of that opening
@@ -101,30 +110,36 @@ impl<G: GitHub> Requests<G> {
         }
     }
 
-    /// Searches GitHub for the open PRs that request the owner's review, and tells through `log` each no open task
-    /// links; nothing where the company names no login of theirs. Once it ended it searches no more; one whose search, read or notice failed runs again at the next event.
+    /// Searches GitHub for the open PRs that request the owner's review, where the company names a login of theirs, and for those
+    /// of people that make a task by themselves; it takes each that no open task links as [`Requests::tell`] does. Once it ended it searches no more; one whose search, read or notice failed runs again at the next event.
     pub(crate) fn search(&mut self, log: &mut Logged) {
         if self.searched || self.reviews.task.now().is_none() {
             return;
         }
-        let Some(asked) = REVIEW_REQUESTED.as_deref() else {
-            self.searched = true;
-            return;
-        };
         let owners: Vec<&str> = self.reviews.owners.iter().map(String::as_str).collect();
-        let hits = match self.github.search(SearchKind::Prs, &owners, &[asked]) {
-            Ok(hits) => hits,
+        let asked = REVIEW_REQUESTED.as_deref();
+        let asked =
+            asked.map(|asked| self.github.search(SearchKind::Prs, &owners, &[asked]));
+        let hits = match asked.transpose() {
+            Ok(hits) => hits.unwrap_or_default(),
             Err(e) => {
                 tracing::warn!(error = %e, "co watch.github: the PRs requesting the owner's review were not searched");
                 return;
             }
         };
-        let prs: Vec<PullRequestRef> =
-            hits.iter().filter_map(|hit| hit.url.parse().ok()).collect();
-        self.searched = self.tell(log, &prs).is_ok();
+        let missed = self.reviews.theirs.missed(&*self.github);
+        let missed = missed.inspect_err(|e| {
+            tracing::warn!(error = %e, "co watch.github: the PRs of people were not searched");
+        });
+        let is_whole = missed.is_ok();
+        let asked = hits.iter().filter_map(|hit| hit.url.parse().ok());
+        let prs: BTreeSet<PullRequestRef> =
+            asked.chain(missed.unwrap_or_default()).collect();
+        let prs = Vec::from_iter(prs);
+        self.searched = self.tell(log, &prs).is_ok() && is_whole;
     }
 
-    /// Tells the review task's team lead, or the managers at work while nobody of that task is, through `log` of each of
+    /// Makes the task of each of `prs` that a person opened and that makes one by itself. Of any other tells the review task's team lead, or the managers at work while nobody of that task is, through `log` of each of
     /// `prs` that requests the owner's review, unless an open task links it, a task, a closed one too, holds a verdict at
     /// its head later than the request, or the request was told at that head: one read of GitHub for them all, none when
     /// every one is linked. Untold when a read or a notice failed.
@@ -183,7 +198,16 @@ impl<G: GitHub> Requests<G> {
             let mut verdicts = judged.iter().filter(|(judged, _, _)| judged == pr);
             verdicts.any(|(_, head, at)| head == sha && Some(*at) > asked.at)
         };
+        let mut untold = Ok(());
         for (pr, head) in &heads {
+            match self.reviews.theirs.takes(pr, head) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(url = %pr, error = %e, "co watch.github: a PR of a person got no task");
+                    untold = Err(Untold);
+                }
+            }
             let Some(asked) = head
                 .asks_owner()
                 .filter(|asked| !reviewed(pr, &head.sha, asked))
@@ -203,6 +227,6 @@ impl<G: GitHub> Requests<G> {
             tracing::warn!(%unread, "co watch.github: some unlinked PRs were not read");
             return Err(Untold);
         }
-        Ok(())
+        untold
     }
 }

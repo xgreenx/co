@@ -52,7 +52,6 @@ use co_review::{
         Look,
     },
     reading::{
-        CodeBy,
         Head,
         Patches,
         Printed,
@@ -115,8 +114,6 @@ pub(crate) struct Reader<'c> {
     pub(crate) leads: bool,
     /// Up to which step callers stand whole, where they asked for a level.
     pub(crate) callers: Option<WholeSteps>,
-    /// What prints the code to them that the review leaves out.
-    pub(crate) by: CodeBy,
     /// The daemon's copy that holds the commit under review; none where that lacks it.
     pub(crate) copy: Option<&'c Path>,
 }
@@ -126,12 +123,11 @@ impl<'c> Reader<'c> {
     pub(crate) fn of(
         role: Option<&RoleKey>,
         callers: Option<WholeSteps>,
-        (by, copy): (CodeBy, Option<&'c Path>),
+        copy: Option<&'c Path>,
     ) -> Reader<'c> {
         Reader {
             leads: role.is_some_and(|role| *role == TEAM_LEAD),
             callers,
-            by,
             copy,
         }
     }
@@ -264,7 +260,6 @@ impl Asked {
             clone,
             commit: head,
             pr,
-            by: reader.by,
             copy: reader.copy,
         };
         let about = told.about();

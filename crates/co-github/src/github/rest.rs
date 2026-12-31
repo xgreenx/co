@@ -28,6 +28,7 @@ use crate::github::{
         Post,
     },
     pull_request::{
+        AtLine,
         Compare,
         FileDiff,
         GitHubReview,
@@ -304,6 +305,11 @@ impl From<Comment> for Note {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Inline {
     pull_request_review_id: Option<u64>,
+    /// Its number, and that of the one that it answers.
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(default)]
+    in_reply_to_id: Option<u64>,
     path: String,
     /// None once a push took the line away, and for a comment on the whole file.
     line: Option<u64>,
@@ -316,11 +322,14 @@ impl From<Inline> for Spoken {
     fn from(inline: Inline) -> Self {
         let place = match inline.line {
             Some(line) => format!("{}:{line}", inline.path),
-            None => inline.path,
+            None => inline.path.clone(),
         };
+        let path = inline.path;
+        let thread = inline.in_reply_to_id.or(inline.id);
         let note = Note::from(inline.comment);
         Spoken {
             review: inline.pull_request_review_id,
+            at_line: thread.map(|thread| AtLine { path, thread }),
             note: Note {
                 text: format!("{place}: {}", note.text),
                 ..note

@@ -558,6 +558,7 @@ fn a_question_at_an_approve_waits_for_the_approve_and_is_answered_at_its_head() 
                   question = [{ name = \"claim\", text = \"Is each claim true?\", card = \"cards/developer.md:9\" }]\n";
     let found = Found {
         place: "src/net.rs:1",
+        mend: "now",
         ..SMALL
     };
     let mut case = Case::picks()?;

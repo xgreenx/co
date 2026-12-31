@@ -70,10 +70,15 @@ use co_messages::{
     },
     members::KeptStaff,
     messages::{
+        WatcherNotice,
         record::{
             ByItself,
             MergeLine,
+            Parked,
             Record,
+            Sent,
+            Until,
+            Wake,
         },
         room::{
             Part,
@@ -186,6 +191,7 @@ fn lacking(text: &str, lacks: &[(Mover, &str)]) -> Awaits {
         fault: (*why).to_owned(),
         unoffered: false,
         approve: *why == APPROVE,
+        answers: 0,
     };
     Awaits {
         text: text.to_owned(),
@@ -1379,6 +1385,64 @@ fn a_request_is_judged_before_anybody_asks_once_it_is_ready_or_reviewed() {
     }
 }
 
+/// Break: take a merge line that rang its reader once for heard, though the reader put it off until the merge itself.
+#[test]
+fn a_merge_that_its_reader_put_off_until_it_happened_is_told_once_it_can_be_made() {
+    let desk = Desk::open();
+    let mut told = LacksTold::default();
+    desk.hears(&mut told, lacking("", &[]));
+    let by_hand = || Awaits {
+        silent: false,
+        ..lacking("", &[(Mover::Merger, "a note asks something")])
+    };
+    assert_eq!(desk.hears(&mut told, by_hand()), []);
+
+    let (id, at) = (
+        "M-900001".parse().expect("a message"),
+        NOW.parse::<Timestamp>().expect("a time").into(),
+    );
+    let ask = WatcherNotice {
+        address: "local_team-lead".to_owned(),
+        to: vec!["local_team-lead".to_owned()],
+        text: "Merge it.".to_owned(),
+        at,
+        wake: Wake::Now,
+    };
+    let ask = Sent {
+        sender: "local_developer".to_owned(),
+        notice: false,
+        ..ask.sent(id)
+    };
+    let line = MergeLine {
+        id,
+        by: "local_developer".to_owned(),
+        pr: pull(URL),
+        sha: HEAD.to_owned(),
+        tested_on: None,
+        unnamed: None,
+        by_itself: None,
+        what: None,
+    };
+    let parked = Parked {
+        id,
+        by: "local_team-lead".to_owned(),
+        at,
+        until: Until::Settled(pull(URL)),
+        reason: "its checks run".to_owned(),
+    };
+    let records = vec![
+        Record::Sent(ask),
+        Record::MergeLine(line),
+        Record::Parked(parked),
+    ];
+    desk.room.add(records).expect("the records");
+    let [(_, text)] = &desk.hears(&mut told, by_hand())[..] else {
+        panic!("one message");
+    };
+    assert!(text.contains("`co pr merge"), "{text}");
+    assert_eq!(desk.hears(&mut told, by_hand()), []);
+}
+
 /// Breaks: give a team lead the command for a merge that the settings leave to a manager; tell the managers what an offer
 /// tells them; or tell them of a line that rang them itself.
 #[test]
@@ -1483,7 +1547,11 @@ fn what_a_request_lacks_of_its_reviews_is_told_by_its_approves_alone() {
     let of = |role: &str| Mover::Reviewers(vec![vec![role.to_owned()]]);
     let lacks = |missing: Missing| {
         let head = Some(commit_id(HEAD));
-        ReviewsJudged::Lacks(LacksReviews { head, missing })
+        ReviewsJudged::Lacks(LacksReviews {
+            head,
+            missing,
+            answers: 0,
+        })
     };
     assert_eq!(reviews(&[(any.clone(), APPROVE)]), lacks(Missing::Any));
     assert_eq!(
@@ -1495,4 +1563,20 @@ fn what_a_request_lacks_of_its_reviews_is_told_by_its_approves_alone() {
     assert_eq!(reviews(&twice), architect);
     let beside = [(any, APPROVE), (of("architect"), APPROVE)];
     assert_eq!(reviews(&beside), architect);
+
+    // Whether an approve lacks, or the judgement of answers alone.
+    let answers = |lacks: [usize; 2]| {
+        let desk = Desk::open();
+        let mut said = lacking("first", &twice);
+        for (lack, answers) in said.lacks.iter_mut().zip(lacks) {
+            lack.answers = answers;
+        }
+        desk.says.send(Ok(said)).expect("the judge listens");
+        desk.told();
+        match desk.looks.lacks().remove(&pull(URL)) {
+            Some(ReviewsJudged::Lacks(lacks)) => lacks.answers,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!([answers([2, 1]), answers([2, 0])], [3, 0]);
 }

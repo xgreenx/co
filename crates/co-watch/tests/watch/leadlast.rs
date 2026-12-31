@@ -181,6 +181,8 @@ impl Asks {
             findings: vec![Tags {
                 place: "src/count.rs:12".into(),
                 severity: None,
+                mend: None,
+                goes_out: None,
                 trigger: Trigger::Realistic,
                 fix: Fix::Small,
                 rule: "RC-01".into(),
@@ -263,6 +265,8 @@ fn at(sha: &str, state: PrState) -> FakeGitHub {
     github.add(URL, sha, &[]);
     let head = Head {
         sha: commit_id(sha),
+        title: "Keys that turn".to_owned(),
+        ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
         additions: 10,
         deletions: 2,
         files: 3,

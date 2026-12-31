@@ -21,6 +21,7 @@ mod hold;
 mod join;
 mod judged_by;
 pub(crate) mod land;
+mod latest;
 mod leave;
 mod link;
 mod look;
@@ -31,7 +32,9 @@ mod plan;
 mod point;
 mod propose;
 mod push;
+pub(crate) mod reply;
 mod resolve;
+mod rounds;
 mod route;
 mod says;
 pub(crate) mod seat;
@@ -41,6 +44,7 @@ mod step;
 mod summary;
 mod tag;
 mod take;
+pub mod theirs;
 mod unassign;
 mod unhold;
 mod verdict;
@@ -167,6 +171,7 @@ pub use join::{
     Reached,
 };
 pub use land::LandArgs;
+pub use latest::WordsArgs;
 pub use leave::LeaveArgs;
 pub use link::LinkArgs;
 pub use look::LookArgs;
@@ -180,6 +185,12 @@ pub use push::{
     Landing,
     PushArgs,
     Pushing,
+};
+pub use reply::{
+    Replies,
+    ReplyArgs,
+    ReplyAsk,
+    ReplyRoute,
 };
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
@@ -198,6 +209,12 @@ pub use step::StepArgs;
 pub use summary::SummaryArgs;
 pub use tag::TagArgs;
 pub use take::TakeArgs;
+pub use theirs::{
+    LetsIn,
+    TheirsArgs,
+    TheirsAsk,
+    TheirsRoute,
+};
 pub use unassign::UnassignArgs;
 pub use unhold::UnholdArgs;
 pub use verdict::{
@@ -310,6 +327,9 @@ handed! {
         First(FirstArgs),
         Apart(ApartArgs),
         Says(SaysArgs),
+        Words(WordsArgs),
+        Reply(ReplyArgs),
+        Theirs(TheirsArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
         HandUp(HandUpArgs),
@@ -944,6 +964,9 @@ impl Post<'_, '_> {
                 .out
                 .print(format_args!("{id}: {} holds this text\n", file.name()))?,
             false => self.out.print(&diff)?,
+        }
+        if let Some(takes_over) = planned.takes_over() {
+            self.out.print(format_args!("{id}: {takes_over}\n"))?;
         }
         let noted = planned.noted_free();
         if !noted.is_empty() {

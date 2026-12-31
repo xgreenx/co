@@ -23,7 +23,6 @@ use co_core::{
     Created,
     Decision,
     Event,
-    Fix,
     Joined,
     Judged,
     Leftover,
@@ -42,7 +41,6 @@ use co_core::{
     StepTaken,
     TEAM_LEAD,
     Tags,
-    Trigger,
     Unassigned,
     Verdict,
     VerdictAct,
@@ -58,6 +56,7 @@ use co_fixtures::{
     tasks::{
         TaskFolder,
         commit_id,
+        found,
         pull,
         subject,
     },
@@ -180,6 +179,7 @@ impl On<'_> {
             back: Vec::new(),
             act: None,
             taken: None,
+            rounds: Vec::new(),
         }
     }
 }
@@ -384,6 +384,7 @@ impl Case {
             back: Vec::new(),
             act: None,
             taken: None,
+            rounds: Vec::new(),
         }
     }
 
@@ -1446,18 +1447,6 @@ fn the_turn_stays_at_the_head_while_older_commits_are_spoken_of() {
     );
 }
 
-/// A finding a typed review names.
-fn found() -> Tags {
-    Tags {
-        place: "a.txt:3".into(),
-        severity: None,
-        trigger: Trigger::Realistic,
-        fix: Fix::Small,
-        rule: "none".into(),
-        text: "drops the row.".into(),
-    }
-}
-
 /// Break: drop the member or the role filter in `Task::verdicts_of`, and another member's or position's verdict is
 /// listed; reverse it, and the order is newest first.
 #[test]
@@ -1559,6 +1548,7 @@ fn a_finding_is_open_until_a_verdict_or_a_row_names_it() {
     assert_eq!(open(&mut case), [1, 3]);
     let row = Leftover {
         url: ChangeName::from(pull(URL)).into(),
+        task: None,
         row: "Small9".to_owned(),
         findings: vec![raised[0].clone()],
     };

@@ -316,6 +316,8 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
             Tags {
                 place: "src/a.rs:12".into(),
                 severity: None,
+                mend: None,
+                goes_out: None,
                 trigger: Trigger::Realistic,
                 fix: Fix::Small,
                 rule: "D-122".into(),
@@ -324,6 +326,8 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
             Tags {
                 place: "src/b.rs:3".into(),
                 severity: None,
+                mend: None,
+                goes_out: None,
                 trigger: Trigger::Crafted,
                 fix: Fix::Costly,
                 rule: "none".into(),

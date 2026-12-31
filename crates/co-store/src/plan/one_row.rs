@@ -120,6 +120,15 @@ impl Plan {
         }
     }
 
+    /// Those of `names` that no row of it has.
+    pub fn free_ids(
+        &self,
+        names: impl Iterator<Item = String>,
+    ) -> impl Iterator<Item = String> {
+        let rows = self.rows();
+        names.filter(move |name| rows.iter().all(|row| row.id() != name))
+    }
+
     /// The text with an empty column `shares` more in the table of the row `id`; as it is where the table has one.
     pub fn with_shares(&self, id: &str) -> Result<String, RowError> {
         let row = self.one_row(id)?;

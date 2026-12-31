@@ -15,6 +15,7 @@ use super::{
     OpenAsk,
 };
 use crate::messages::{
+    inbox::Mail,
     record::{
         MergeLine,
         Merged,
@@ -28,6 +29,22 @@ use crate::messages::{
 use co_core::At;
 
 impl Mailroom {
+    /// Whether an open merge line for `pr` is parked until `pr` itself merges: whoever was asked for the merge hears of
+    /// it no more before it happened.
+    pub fn is_merge_parked(&self, pr: &PullRequestRef) -> bool {
+        let until = Until::Settled(pr.clone());
+        let Some(parked) = self.index.waiting.get(&until) else {
+            return false;
+        };
+        self.merge_lines(pr).any(|line| {
+            let ask = self.index.latest(line.id);
+            parked.iter().any(|address| {
+                let inbox = self.index.inboxes.get(address);
+                Mail(inbox.into_iter().collect()).parked(ask) == Some(&until)
+            })
+        })
+    }
+
     /// Whether an answer to `id` is logged, or to the ask a hand passed it on as: a park until one would wait for
     /// nothing.
     pub fn answered(&self, id: MessageId) -> bool {

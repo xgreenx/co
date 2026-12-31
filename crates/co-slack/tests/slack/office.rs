@@ -15,6 +15,7 @@ use co_core::{
     Build,
     ChatMessage,
     Config,
+    attached::FileKind,
 };
 use co_reader::{
     Ask,
@@ -205,6 +206,8 @@ pub struct Office {
     /// What was said before each question, as the model got it.
     threads: Mutex<Vec<Vec<Earlier>>>,
     did: Mutex<Vec<Did>>,
+    /// What the files of each message that was sorted seemed to be.
+    kinds: Mutex<Vec<Vec<FileKind>>>,
     /// How often somebody looked through files.
     looks: Mutex<u32>,
     /// The messages of each question which are forgotten.
@@ -240,6 +243,7 @@ impl Office {
             read: Mutex::default(),
             threads: Mutex::default(),
             did: Mutex::default(),
+            kinds: Mutex::default(),
             looks: Mutex::default(),
             forgot: Mutex::default(),
         }
@@ -258,6 +262,11 @@ impl Office {
     /// What was said before each question that the model answered.
     pub fn threads(&self) -> Vec<Vec<Earlier>> {
         self.threads.lock().expect("the threads").clone()
+    }
+
+    /// What the files of each message that was sorted seemed to be.
+    pub fn kinds(&self) -> Vec<Vec<FileKind>> {
+        self.kinds.lock().expect("the kinds").clone()
     }
 
     /// How often somebody looked through files.
@@ -349,6 +358,8 @@ impl Mind for &Office {
         self.note(Did::Sorted {
             in_task: written.in_task,
         });
+        let mut kinds = self.kinds.lock().expect("the kinds");
+        kinds.push(written.files.to_vec());
         Ok(self.ask)
     }
 

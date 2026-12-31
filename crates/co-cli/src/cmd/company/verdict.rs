@@ -25,12 +25,14 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
+    ReviewRound,
     Ruling,
     Sha,
     ShortSha,
     Subject,
     TEAM_LEAD,
     TaskId,
+    WordAnswered,
     company::{
         OWNER,
         places,
@@ -82,6 +84,7 @@ use co_review::{
     form::{
         Answers,
         Approves,
+        Beside,
         DraftWords,
     },
     handed::Others,
@@ -242,7 +245,8 @@ pub(crate) struct Said {
     pub body_file: Option<BodyFile>,
     /// A review as typed fields, a JSON file: its decision, findings, components and judgement of the earlier findings
     /// that are open yet, at the live head. A fault of the change is a finding with its `severity`: `high`, `medium` or
-    /// `low`. An approve leaves only those of `low` open, and they become a row of the task at the merge.
+    /// `low`, and its `mend`: `now`, `later` or `leave`. An approve leaves none open that is mended now; those for later go into
+    /// rows after the merge.
     #[arg(long)]
     pub findings: Option<PathBuf>,
     /// With --findings reading `since`: a clone of the PR's repository holding the head of your own last verdict, where co
@@ -260,6 +264,10 @@ pub(crate) struct Said {
     /// `1=once <why it was a single case>`.
     #[arg(long = "met", value_name = "number=note|fault what|once why")]
     pub met: Vec<MetAnswer>,
+    /// The number of the round that the form hands in, for a review that is asked in rounds: `co verdict <link>` answers with
+    /// the question of the next one, which names this call.
+    #[arg(long, value_name = "n")]
+    pub round: Option<usize>,
 }
 
 /// What a verdict leaves to its giver.
@@ -269,6 +277,8 @@ pub enum Leaves {
     Nothing,
     /// What was printed asks for more.
     More,
+    /// Nothing is recorded yet: the question of the review's next round was printed.
+    Round,
 }
 
 impl Command for VerdictArgs {
@@ -348,12 +358,12 @@ pub enum Judged {
 }
 
 impl Judged {
-    /// Records the verdict as the session of `ctx`, whose command is `checked`, reading GitHub.
+    /// Records the verdict as the session of `ctx`, whose command is `checked`, reading GitHub, and answers what it leaves.
     pub(crate) fn on_github<C>(
         self,
         ctx: &mut Context<'_>,
         checked: &Checked<C>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Leaves, Refusal> {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let reads = VerdictReads {
@@ -362,10 +372,10 @@ impl Judged {
             source: Source::github(place.build().fetches_as()),
         };
         let leaves = self.record(place, place.store(checked)?, reads, &mut *ctx.out)?;
-        if leaves == Leaves::More {
+        if leaves != Leaves::Nothing {
             place.leaves_more();
         }
-        Ok(())
+        Ok(leaves)
     }
 
     /// Records the verdict through `store` as `place`'s session, and prints then what the member's earlier reviews missed,
@@ -382,6 +392,9 @@ impl Judged {
             Judged::Form(form) => form.record(place, store, reads, out)?,
             Judged::Anew(anew) => return Err(anew.written(place, store, &reads)),
         };
+        if leaves == Leaves::Round {
+            return Ok(leaves);
+        }
         // The verdict is recorded: a question that can't be read holds nothing up.
         let Ok(overlooked) = place.acting(store)?.overlooked() else {
             return Ok(leaves);
@@ -412,6 +425,11 @@ impl VerdictArgs {
             (&judges, &subject),
             (Judges::Form(_), Some(Second::Decision(Decision::Approve)))
         );
+        if said.round.is_some() && !matches!(judges, Judges::Form(_)) {
+            return Err(Refusal::new(
+                "--round goes with the form of a review: `co verdict <link> --round <n>`",
+            ));
+        }
         if !is_line && answers.is_some() {
             return Err(Refusal::new(
                 "--answers goes with `co verdict <link> approve`: any other review says it in its form or its findings",
@@ -424,6 +442,8 @@ impl VerdictArgs {
                     subject,
                     typed: said.typed()?,
                     has_thread: false,
+                    rounds: Vec::new(),
+                    answers: Vec::new(),
                     said,
                 })))
             }
@@ -515,6 +535,16 @@ pub struct VerdictReads<'g, G> {
 }
 
 impl Said {
+    /// What it says beside a form.
+    pub(crate) fn beside(&self) -> Beside<'_> {
+        Beside {
+            checks: &self.checks.0,
+            critical: self.critical.as_deref(),
+            met: &self.met,
+            clone: self.clone.as_deref(),
+        }
+    }
+
     /// The review of the file that `--findings` names.
     fn typed(&self) -> Result<Option<Findings>, Refusal> {
         let read = self.findings.as_deref().map(Findings::load).transpose();
@@ -560,6 +590,10 @@ pub struct Given {
     pub(crate) typed: Option<Findings>,
     /// Whether its giver has the thread, with what others ask to change.
     pub(crate) has_thread: bool,
+    /// The rounds of the review.
+    pub(crate) rounds: Vec<ReviewRound>,
+    /// Its answers to the words of the coworker who opened the request.
+    pub(crate) answers: Vec<WordAnswered>,
     pub(crate) said: Said,
 }
 
@@ -968,8 +1002,10 @@ impl Given {
             typed: typed.as_ref(),
             words: &words,
             judged: &[],
+            answers: &self.answers,
             clone,
             taken,
+            rounds: &self.rounds,
             reading: &reading,
             tasks: None,
         };

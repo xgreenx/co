@@ -238,7 +238,9 @@ impl Fixed<'_> {
     /// What GitHub says of `act` now.
     fn found(&self, act: &Act) -> Result<Found, FixedError> {
         match act {
-            Act::Merge { .. } | Act::Approve { .. } => Err(FixedError::PullRequest),
+            Act::Merge { .. } | Act::Approve { .. } | Act::Comment { .. } => {
+                Err(FixedError::PullRequest)
+            }
             Act::StartWorkflow {
                 repo,
                 workflow,

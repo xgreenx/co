@@ -117,6 +117,7 @@ use co_messages::{
 use co_session::conversation::Reads;
 use co_store::{
     action::Action,
+    assignments::Room,
     exchanges::Exchanges,
     log::LogRow as _,
     roster::{
@@ -1234,7 +1235,7 @@ fn the_ringer_finds_the_folder_of_a_chat_that_was_exchanged() -> Result<(), Box<
             next: vec![Next {
                 session: DEV.to_owned(),
                 action: "developer/work/T-0001/Menu".parse()?,
-                apart: false,
+                room: Room::Any,
                 read: Vec::new(),
             }],
         },

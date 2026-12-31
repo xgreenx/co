@@ -47,9 +47,11 @@ use co_core::{
     MANAGER,
     MergesWithoutOwner,
     Never,
+    PrCoworkers,
     PrDecided,
     PrJoined,
     PrLinked,
+    PrOutside,
     PrRow,
     PrSettled,
     PrState,
@@ -227,6 +229,7 @@ use co_watch::{
         WorkerReads,
     },
     mergelooks::HearsComplete,
+    theirs::TheirRequests,
     watched::WatchedRows,
 };
 use jiff::SignedDuration;
@@ -239,6 +242,7 @@ use tempfile::TempDir;
 use crate::{
     covers::Asks,
     duties::Desk,
+    theirs::Opens,
 };
 
 /// How long a test waits for the worker's next notice.
@@ -498,30 +502,32 @@ impl TaskSettles for Recording {
     fn settled(
         &self,
         task: &Task,
-        states: &[(&PullRequestRef, PrState)],
+        (pr, _): (&PullRequestRef, &Sha),
+        state: PrState,
     ) -> Result<(), Refusal> {
-        for &(pr, state) in states {
-            let settled = PrSettled {
-                url: pr.clone().into(),
-                state,
-            };
-            let writer = Writer {
-                session: &session(WATCHER),
-                routing: &self.routing,
-                carry: &mut NoCarry,
-            };
-            let body = Body::from(settled);
-            let appended = self.store.append(
-                &task.id,
-                |_| Ok::<_, LoadError>(body.clone()),
-                writer,
-                None,
-            );
-            appended.map_err(|e| Refusal::new(e.to_string()))?;
-            let sent = self.recorded.send((task.id.clone(), pr.to_string(), state));
-            sent.map_err(|e| Refusal::new(e.to_string()))?;
-        }
-        Ok(())
+        let settled = PrSettled {
+            url: pr.clone().into(),
+            state,
+        };
+        let writer = Writer {
+            session: &session(WATCHER),
+            routing: &self.routing,
+            carry: &mut NoCarry,
+        };
+        let body = Body::from(settled);
+        let appended = self.store.append(
+            &task.id,
+            |_| Ok::<_, LoadError>(body.clone()),
+            writer,
+            None,
+        );
+        appended.map_err(|e| Refusal::new(e.to_string()))?;
+        let sent = self.recorded.send((task.id.clone(), pr.to_string(), state));
+        sent.map_err(|e| Refusal::new(e.to_string()))
+    }
+
+    fn reviewed(&self, _: &Task, pr: &PullRequestRef) -> Result<(), Refusal> {
+        Err(Refusal::new(format!("nobody ends the review of {pr} here")))
     }
 }
 
@@ -631,6 +637,18 @@ impl Worker {
             reviews: Some(Reviews {
                 task: on.reviewing.clone(),
                 owners: vec![OWNER_LOGIN.to_owned(), "elsewhere".to_owned()],
+                theirs: TheirRequests {
+                    opens: Arc::new(Opens(Arc::clone(&on.store))),
+                    staff: Arc::clone(&staff),
+                    room: Opens::room(on.home.path()),
+                    settings: Settings::from(SettingsSet {
+                        build: on.build.clone(),
+                        config: Config::load(&Build::compiled())
+                            .expect("the build's tables"),
+                        limits: on.limits.clone(),
+                    }),
+                    standing: on.reviewing.clone(),
+                },
             }),
             reports: Some(Reports {
                 watched: on.issues.clone(),
@@ -1298,6 +1316,8 @@ fn asking_at(at: Option<&str>) -> Head {
 fn asking() -> Head {
     Head {
         sha: commit_id(HEAD),
+        title: "Keys that turn".to_owned(),
+        ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
         additions: 10,
         deletions: 2,
         files: 3,
@@ -3217,6 +3237,67 @@ fn a_starts_search_that_failed_runs_again_at_the_next_event() {
     assert_eq!(watched.next(), watched.reviewed());
 }
 
+/// Breaks: ask the lead to hand on a request that a person opened, or make its task only where it asks the owner; or make a second
+/// one at the next event.
+#[test]
+fn a_persons_request_gets_its_task_at_its_event_and_no_lead_hears_of_it() {
+    let nobody_asked = Head {
+        asked: Vec::new(),
+        ..asking()
+    };
+    let github = FakeGitHub {
+        settled: [(URL.to_owned(), settlement(PrState::Open))].into(),
+        ..heads([(pr(12), nobody_asked), (pr(13), asking())])
+    };
+    let mut watched = Watched::reviewing(github);
+    let build = Opens::settings(watched.folder.suite().root(), "ada");
+    watched.ground.build = build;
+    let worker = Worker::start(
+        &watched.ground,
+        watched.folder.routing(),
+        false,
+        Arc::new(NoParks),
+    );
+    for number in [12, 12, 13] {
+        worker.event(Kind::PullRequest, Some(number));
+    }
+    worker.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(worker.next(), watched.reviewed(), "no lead hears of them");
+    let listing = watched.ground.store.tasks().expect("the tasks");
+    let links = |url: &str| {
+        let url = pull(url);
+        listing
+            .iter()
+            .filter(|task| task.prs.contains_key(&url))
+            .count()
+    };
+    assert_eq!([links(&pr(12)), links(&pr(13))], [1, 1]);
+}
+
+/// Break: end the start's search where GitHub refuses that of the people's requests, and a request for the owner's review tells nobody.
+#[test]
+fn a_refused_search_of_the_peoples_requests_keeps_back_no_review_request() {
+    let older = Head {
+        ready_since: "2026-12-01T10:00:00+00:00".parse().expect("a time"),
+        ..asking()
+    };
+    let github = FakeGitHub {
+        unsearched: ["--draft=false --sort=updated".to_owned()].into(),
+        settled: [(URL.to_owned(), settlement(PrState::Open))].into(),
+        ..finding([12], heads([(pr(12), older)]))
+    };
+    let mut watched = Watched::reviewing(heads([]));
+    watched.ground.build = Opens::settings(watched.folder.suite().root(), "ada");
+    watched.ground.github = Arc::new(github);
+    let worker = Worker::start(
+        &watched.ground,
+        watched.folder.routing(),
+        false,
+        Arc::new(NoParks),
+    );
+    assert_eq!(worker.next(), watched.requested(HEAD));
+}
+
 /// Break: drop the lead's lookup in the open tasks, and a request reaches a task that is closed.
 #[test]
 fn a_review_task_that_is_not_open_is_told_of_nothing() {
@@ -3450,6 +3531,47 @@ fn a_member_s_comment_reaches_the_reviewers_who_judged_the_newest_commit() {
     assert_eq!(again.next(), (review.to_string(), given.1, Wake::Ride));
 }
 
+/// Breaks: tell whoever linked a coworker's request of the words there, whose answer is its team lead's; keep them from its reviewers; or
+/// drop what the owner writes there, which nobody is asked to answer.
+#[test]
+fn a_coworker_s_comment_reaches_its_reviewers_and_not_who_linked_the_request() {
+    let judged = |folder: &TaskFolder, task: &Task| {
+        let url: PullRequestRef = URL.parse().unwrap();
+        let outside = PrOutside {
+            url: url.clone(),
+            author: "bo".to_owned(),
+        };
+        for body in [outside.into(), PrCoworkers { url }.into()] {
+            folder
+                .append(&task.id, &session("co-watch"), body, None)
+                .unwrap();
+        }
+        folder.approve(&task.id, "local_architect", HEAD);
+    };
+    let github = FakeGitHub {
+        conversations: conversation(vec![comment("bo", 50)]),
+        ..open_at(HEAD)
+    };
+    let watched = Watched::with(github, false, judged);
+    let review =
+        Action::review("architect", URL.parse::<PullRequestRef>().unwrap().into());
+    let read = [(review.to_string(), review.clone())];
+    watched.ground.places.lock().whole().extend(read);
+
+    watched.event(Kind::IssueComment, Some(9));
+
+    let told = watched.commented("bo", 50).1;
+    assert_eq!(watched.next(), (review.to_string(), told, Wake::Ride));
+
+    let owners = comment(OWNER_LOGIN, 51);
+    watched.ground.github.say(URL, owners);
+    watched.event(Kind::IssueComment, Some(9));
+    let told = watched.commented(OWNER_LOGIN, 51).1;
+    let hears = watched.next();
+    assert_eq!(hears.1, told);
+    assert_ne!(hears.0, review.to_string());
+}
+
 /// Break: log what a person wrote as it stands, and a key that they pasted outlasts its page.
 #[test]
 fn a_credential_in_a_comment_reaches_no_log() {
@@ -3478,6 +3600,7 @@ fn a_credential_in_a_comment_reaches_no_log() {
 fn a_review_is_told_with_its_words_at_single_lines() {
     let line = |review: u64, text: &str| Spoken {
         review: Some(review),
+        at_line: None,
         note: Note {
             url: format!("{URL}#discussion_r{review}"),
             text: text.to_owned(),
@@ -4013,6 +4136,7 @@ fn comments_too_long_for_one_notice_come_in_several() {
 fn a_review_too_long_for_one_notice_comes_in_several() {
     let lines = [2, 3].map(|minute| Spoken {
         review: Some(7),
+        at_line: None,
         note: Note {
             url: format!("{URL}#discussion_r{minute}"),
             text: long("Why? "),
@@ -4857,7 +4981,8 @@ fn a_review_request_whose_lead_is_off_goes_to_the_manager() {
     assert_eq!(watched.next(), ("local_manager".to_owned(), text, wake));
 }
 
-/// Break: tell nobody of the request while the review task's lead and manager rest, though another manager works.
+/// Breaks: tell nobody of the request while the review task's lead and manager rest, though another manager works; or where a task of its
+/// own could not be made for it.
 #[test]
 fn a_review_request_whose_task_rests_whole_goes_to_the_manager_at_work() {
     let folder = TaskFolder::open();
@@ -4878,12 +5003,24 @@ fn a_review_request_whose_task_rests_whole_goes_to_the_manager_at_work() {
         reviewing: Some(task.clone()),
         ..Wiring::default()
     };
-    let watched = Watched::over(folder, task, heads([(pr(12), asking())]), wiring);
-
-    watched.event(Kind::PullRequest, Some(12));
-
+    let github = FakeGitHub {
+        settled: [(URL.to_owned(), settlement(PrState::Open))].into(),
+        ..heads([(pr(12), asking())])
+    };
+    let mut watched = Watched::over(folder, task, github, wiring);
     let (_, text, wake) = watched.requested(HEAD);
-    assert_eq!(watched.next(), ("local_second".to_owned(), text, wake));
+    let to_second = ("local_second".to_owned(), text, wake);
+
+    // Its task would need a lead.
+    watched.ground.build = Opens::settings(watched.folder.suite().root(), "ada");
+    let worker = Worker::start(
+        &watched.ground,
+        watched.folder.routing(),
+        false,
+        Arc::new(NoParks),
+    );
+    worker.event(Kind::PullRequest, Some(12));
+    assert_eq!(worker.next(), to_second);
 }
 
 /// Break: pass by the lead who rests as one who is at work, and the notice waits unread.

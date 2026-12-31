@@ -266,8 +266,8 @@ impl Company<'_, Store> {
             callers: &NoCallers,
             linted: None,
         };
-        if let Some(why) = self.unjudged(github, asked)? {
-            return Err(no(why));
+        if let Some(waits) = self.unjudged(github, asked)? {
+            return Err(no(waits.why));
         }
         if let Some(unfitting) = self.unfitting(github, asked)?.into_iter().next() {
             return Err(no(unfitting.why));

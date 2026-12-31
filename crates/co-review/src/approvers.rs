@@ -168,8 +168,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             callers: &NoCallers,
             linted: None,
         };
-        if let Some(why) = self.unjudged(github, at)? {
-            return Ok(Some(Lack::Review(format!("{why}."))));
+        if let Some(waits) = self.unjudged(github, at)? {
+            return Ok(Some(Lack::Review(format!("{}.", waits.why))));
         }
         let unfitting = self.unfitting(github, at)?.into_iter().next();
         Ok(unfitting.map(|unfitting| Lack::Review(format!("{}.", unfitting.why))))

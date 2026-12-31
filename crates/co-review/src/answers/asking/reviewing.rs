@@ -335,7 +335,7 @@ impl Company<'_, Store> {
     /// recorded as asked, and the traces of the change that `callers` tells: its verdict then answers them at the first
     /// try. Before them, who uses the names of the change outside the code, and the calls it reads in place of an author
     /// outside the staff. None where nothing is left of these, for its author, for who has no role in its task, and once
-    /// the request is merged or closed.
+    /// the request is merged or closed and its review does not go on.
     pub fn ask_reader(
         &self,
         github: &impl GitHub,
@@ -347,14 +347,14 @@ impl Company<'_, Store> {
         let Some(questions) = questions else {
             return Ok(None);
         };
-        if pr.state != PrState::Open {
-            return Ok(None);
-        }
         let task = match self.reviewer(&pr.reference, on_behalf) {
             Ok(reviewer) => reviewer.task,
             Err(CompanyError::Refused(_)) => return Ok(None),
             Err(other) => return Err(other),
         };
+        if pr.state != PrState::Open && task.goes_on(&pr.reference).is_none() {
+            return Ok(None);
+        }
         let reads_calls =
             questions.calls.is_some() && task.outside.contains_key(&pr.reference);
         if !questions.asks_reviewers() && questions.uses().is_none() && !reads_calls {
@@ -415,7 +415,8 @@ impl Company<'_, Store> {
                 .map(str::to_owned)
                 .collect();
             let required = self.config.required(&pr.repo, &files, GateName::Merge, &[]);
-            if asker.role.as_str() != judge_of(&required, &self.config.roles) {
+            let tagged = asker.task.tagged_groups(pr);
+            if asker.role.as_str() != judge_of(&required, &tagged, &self.config.roles) {
                 return Ok(String::new());
             }
         }

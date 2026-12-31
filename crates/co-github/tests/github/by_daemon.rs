@@ -269,6 +269,8 @@ fn full() -> FakeGitHub {
         url(),
         Head {
             sha: sha(HEAD),
+            title: "Keys that turn".to_owned(),
+            ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
             additions: 3,
             deletions: 2,
             files: 1,
@@ -346,6 +348,7 @@ fn full() -> FakeGitHub {
         .insert(url(), vec![note()]);
     let spoken = Spoken {
         review: Some(9),
+        at_line: None,
         note: note(),
     };
     github.inline.insert(url(), vec![spoken]);

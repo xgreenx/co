@@ -26,6 +26,8 @@ use co_core::{
     Home,
     Left,
     Live,
+    PrCoworkers,
+    PrOutside,
     PrRow,
     PrSettled,
     PrState,
@@ -71,6 +73,7 @@ use co_fixtures::{
         TaskFolder,
         URL,
         commit_id,
+        found,
         linked,
         pull,
         session,
@@ -126,6 +129,12 @@ use co_watch::{
         CallNews,
         Calls,
         Looked as CallsLooked,
+    },
+    coworkers::{
+        self,
+        CoworkerNews,
+        Coworkers,
+        Replying,
     },
     crowded::Crowded,
     duty::{
@@ -204,6 +213,7 @@ use crate::{
         Sizes,
     },
     covers::Asks,
+    coworkers::Ends,
     crowded::{
         self,
         Judge,
@@ -226,8 +236,16 @@ const OPEN_REQUESTS: &str = "open-requests";
 struct Unwritten;
 
 impl WritesLeftover for Unwritten {
-    fn write(&self, _: &TaskId, _: &ChangeName) -> Result<Vec<String>, Refusal> {
+    fn due(&self) -> Result<Vec<TaskId>, Refusal> {
         Ok(Vec::new())
+    }
+
+    fn write_later(&self, _: &TaskId) -> Result<Vec<String>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    fn write(&self, _: &TaskId, _: &ChangeName) -> Result<Option<String>, Refusal> {
+        Ok(None)
     }
 }
 
@@ -324,6 +342,8 @@ impl Tells for FakeGitHub {
         let head_at = sha.clone();
         let head = Head {
             sha,
+            title: "Keys that turn".to_owned(),
+            ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
             additions: 1,
             deletions: 1,
             files: 1,
@@ -564,6 +584,7 @@ impl Company {
     fn leftover(&self) -> LeftoverDuty<Unwritten> {
         LeftoverDuty {
             staff: self.staff(),
+            settings: settings(StaffLimits::default()),
             sends: self.desk.duties.sends.clone(),
             writer: Unwritten,
             tried: Vec::new(),
@@ -702,6 +723,52 @@ impl Company {
             settings: settings(StaffLimits::default()),
             ours: Default::default(),
             hidden: Default::default(),
+            strangers: Default::default(),
+        }
+    }
+
+    /// A coworker opened each request, and its reviewer asks for one change there.
+    fn of_coworkers(&self) {
+        let written = &self.desk.tasks;
+        let tasks = written.store().reading().tasks().unwrap();
+        let links = tasks
+            .iter()
+            .flat_map(|task| task.linked_prs().map(move |url| (&task.id, url)));
+        for (task, url) in links {
+            let outside = PrOutside {
+                url: url.clone(),
+                author: "bo".to_owned(),
+            };
+            let theirs = PrCoworkers { url: url.clone() };
+            let changes = Verdict {
+                subject: Subject::from(url).into(),
+                findings: vec![found()],
+                ..verdict_of("developer", Decision::Changes)
+            };
+            let bodies: [Body; 3] = [outside.into(), theirs.into(), changes.into()];
+            for body in bodies {
+                written.append(task, &session(MEMBER), body, None).unwrap();
+            }
+        }
+    }
+
+    fn coworkers(&self) -> Coworkers<FakeGitHub> {
+        let set = settings(StaffLimits::default());
+        Coworkers {
+            staff: self.staff(),
+            sends: self.desk.duties.sends.clone(),
+            github: Arc::clone(&self.github),
+            replying: Arc::new(Replying {
+                store: Arc::clone(&self.desk.store),
+                acting: Some(Arc::clone(&self.github) as Arc<_>),
+                settings: set.clone(),
+            }),
+            build: set.now().build.clone(),
+            carry: self.desk.carry(&self.github),
+            turns: none_carried(),
+            records: Arc::new(Ends(Arc::clone(&self.desk.store))),
+            news: CoworkerNews::of(Arc::clone(&self.desk.room)),
+            looked: coworkers::Looked::default(),
         }
     }
 
@@ -1051,6 +1118,18 @@ fn the_rounds_duty_asks_for_all_requests_at_once() {
         company.turns(company.round_tells())
     });
     line(RoundTells::<Hands>::NAME).holds_costs(&few, &many);
+}
+
+/// Breaks: ask for the head of each request by a call of its own; read a task once more for each of its looks; or read what people wrote
+/// again though nothing happened.
+#[test]
+fn the_coworkers_duty_reads_a_request_again_only_once_something_happened() {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, Requests::Asked);
+        company.of_coworkers();
+        company.turns(company.coworkers())
+    });
+    line(Coworkers::<FakeGitHub>::NAME).holds_costs(&few, &many);
 }
 
 #[test]

@@ -26,17 +26,20 @@ use serde::{
 };
 
 use crate::{
+    at::At,
     company::{
         self,
         OWNER_WORD,
         main_ref,
     },
     git_dir::GitDir,
+    globs::Globs,
     heard::{
         Seen,
         heard,
     },
     home::Home,
+    ids::TaskId,
     process::{
         Command,
         CommandRunner,
@@ -54,6 +57,7 @@ use crate::{
         MANAGER,
         RoleNames,
     },
+    row_id::DecisionId,
     subject::Repo,
 };
 
@@ -480,6 +484,44 @@ impl Build {
         Ok((!task.is_empty()).then_some(task))
     }
 
+    /// The standing task whose plan takes the rows of the findings that reviews left for later, as `reviews.toml` names it;
+    /// none where each goes into the task of its request.
+    pub fn later_task(&self) -> Result<Option<TaskId>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().later)
+    }
+
+    /// The questions that a reviewer in `role` answers one after the other once its review is handed in, each a round of its
+    /// own, as `reviews.toml` lists them: those that name the role, else those that name none. Empty without any.
+    pub fn review_rounds(&self, role: &str) -> Result<Vec<AskedRound>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        let rounds = reviews.unwrap_or_default().round;
+        let has_own = rounds.iter().any(|round| round.is_of(role));
+        let asked = rounds.into_iter().filter(|round| match has_own {
+            true => round.is_of(role),
+            false => round.roles.is_empty(),
+        });
+        Ok(asked.collect())
+    }
+
+    /// What stays with us of the reviews of coworkers' requests by a decision of the owner, as `reviews.toml` lists it.
+    pub fn kept_back(&self) -> Result<Vec<ClosedPaths>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().kept_back)
+    }
+
+    /// Whose requests make a review task by themselves, as `reviews.toml` says; none where nobody's do.
+    pub fn theirs(&self) -> Result<Option<Theirs>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().theirs)
+    }
+
+    /// The importances of `routing.toml` whose paths need none of those questions, as `reviews.toml` lists them.
+    pub fn skipped_rounds(&self) -> Result<Vec<String>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().skip_rounds)
+    }
+
     /// How long the printed text of a review is, as `reviews.toml` sets it.
     pub fn review_length(&self) -> Result<ReviewLength, ConfigError> {
         let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
@@ -857,7 +899,7 @@ impl Config {
     }
 }
 
-/// `reviews.toml`: the roles that review and the standing review task.
+/// `reviews.toml`: the roles that review, and the standing tasks of the reviews and of what they left for later.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Reviews {
@@ -865,8 +907,77 @@ struct Reviews {
     roles: Vec<String>,
     #[serde(default)]
     task: String,
+    /// The task whose plan takes the rows of what reviews left for later; the one of the request where none is named.
+    #[serde(default)]
+    later: Option<TaskId>,
     #[serde(default)]
     printed: ReviewLength,
+    #[serde(default)]
+    round: Vec<AskedRound>,
+    /// The importances of `routing.toml` whose paths need none of these rounds.
+    #[serde(default)]
+    skip_rounds: Vec<String>,
+    #[serde(default)]
+    kept_back: Vec<ClosedPaths>,
+    #[serde(default)]
+    theirs: Option<Theirs>,
+}
+
+/// The requests of people that make a review task by themselves, as `reviews.toml` says under `[theirs]`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Theirs {
+    /// The accounts on GitHub in whose repositories they do.
+    pub organisations: Vec<String>,
+    /// From when on: one that was ready for review before makes none by itself.
+    pub since: At,
+}
+
+impl Theirs {
+    /// Whether a request of `repo` may make one.
+    pub fn covers(&self, repo: &Repo) -> bool {
+        self.organisations.iter().any(|account| repo.is_of(account))
+    }
+}
+
+/// What no coworker reads on a request before the owner says so, as `reviews.toml` lists it under `[[kept_back]]`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClosedPaths {
+    /// The repository.
+    pub repo: Repo,
+    /// The files whose findings stay with us.
+    pub paths: Globs,
+    /// The owner's decision that closes them.
+    pub decision: DecisionId,
+}
+
+/// One more round of a review, as `reviews.toml` lists it under `[[round]]`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskedRound {
+    /// What its reviewer is asked.
+    pub text: String,
+    /// What the review has to hold for it, and it comes after the rounds that need nothing; none for one of these.
+    #[serde(default)]
+    pub needs: Option<RoundNeeds>,
+    /// The roles that it is for; empty for each one without a round of its own.
+    #[serde(default)]
+    roles: Vec<String>,
+}
+
+/// What a round of a review is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoundNeeds {
+    /// The findings: without one there is nothing to ask.
+    Findings,
+}
+
+impl AskedRound {
+    fn is_of(&self, role: &str) -> bool {
+        self.roles.iter().any(|one| one == role)
+    }
 }
 
 /// How long the text of a review is that one member reads, as `reviews.toml` sets it under `[printed]`.

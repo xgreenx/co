@@ -38,6 +38,8 @@ fn no(name: &str, role: &str, trigger: Trigger) -> Verdict {
         findings: vec![Tags {
             place: "src/a.rs:12".into(),
             severity: None,
+            mend: None,
+            goes_out: None,
             trigger,
             fix: Fix::Small,
             rule: "none".into(),

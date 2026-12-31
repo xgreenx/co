@@ -83,6 +83,8 @@ const OWNERS: &str = "https://github.com/acme/site/pull/7";
 fn open() -> Head {
     Head {
         sha: commit_id(HEAD),
+        title: "Keys that turn".to_owned(),
+        ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
         additions: 10,
         deletions: 2,
         files: 3,

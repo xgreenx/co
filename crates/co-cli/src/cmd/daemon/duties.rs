@@ -13,6 +13,7 @@ mod closed_places;
 mod conflicts;
 mod content_seats;
 mod costs;
+mod coworkers;
 mod crowded;
 mod days;
 mod deploys;
@@ -37,7 +38,7 @@ mod leadless;
 mod left_approvals;
 mod left_free;
 mod left_rows;
-mod leftover;
+pub(crate) mod leftover;
 mod lint_gaps;
 mod lints;
 mod lock_gaps;
@@ -241,6 +242,10 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.app_approvals(),
     },
     Timed {
+        names: &["coworkers"],
+        start: |starting| starting.coworkers(),
+    },
+    Timed {
         names: &["left-approvals"],
         start: |starting| starting.left_approvals(),
     },
@@ -253,7 +258,7 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.left_rows(),
     },
     Timed {
-        names: &["leftover"],
+        names: &["left-findings"],
         start: |starting| starting.leftover(),
     },
     Timed {

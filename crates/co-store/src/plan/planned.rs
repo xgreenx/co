@@ -1,4 +1,6 @@
-//! A task's plan as `co plan` last wrote it, which each other write of the file starts from.
+//! A task's plan as `co` last wrote it, which each other write of the file starts from.
+
+use std::fmt;
 
 use co_core::{
     Refusal,
@@ -17,12 +19,33 @@ use crate::{
 /// So many rows a refusal names at most.
 const NAMED: usize = 5;
 
-/// A task's `plan.md` as `co plan` last wrote it. A take or an unassign writes the whole file as co's plan, and the
-/// push gate's authors come from it, so either writes only while the file reads exactly so.
+/// What of a plan reads otherwise than `co plan` last wrote it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edited {
+    /// The ids of the rows; none where only the text around them does.
+    rows: Vec<String>,
+}
+
+impl fmt::Display for Edited {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.rows.is_empty() {
+            return f.write_str("the text");
+        }
+        let named = &self.rows[..self.rows.len().min(NAMED)];
+        write!(f, "rows {}", named.join(", "))?;
+        match self.rows.len() - named.len() {
+            0 => Ok(()),
+            more => write!(f, " and {more} more"),
+        }
+    }
+}
+
+/// A task's `plan.md` as `co plan` last wrote it, or as the task began. A take or an unassign writes the whole
+/// file as co's plan, and the push gate's authors come from it, so either writes only while the file reads exactly so.
 pub struct LastPlanned<'a> {
     /// The task.
     task_id: &'a str,
-    /// The text `co plan` last wrote; empty when it wrote none.
+    /// The text `co plan` last wrote, or else the template that the task began with; empty where there was none.
     text: String,
 }
 
@@ -38,26 +61,46 @@ impl<'a> LastPlanned<'a> {
         })
     }
 
+    /// Whether `held` is the text that was written.
+    pub fn is(&self, held: &str) -> bool {
+        held == self.text
+    }
+
+    /// The text that was written.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// What of `held` reads otherwise than the text that was written; none where nothing does.
+    pub fn edited(&self, held: &str) -> Option<Edited> {
+        (!self.is(held)).then(|| Edited {
+            rows: Plan::from(held).differing(&Plan::from(self.text.as_str())),
+        })
+    }
+
+    /// What of the edit that left `held` stands in `after` too, which is written over it.
+    pub fn taken_over(&self, held: &str, after: &str) -> Option<Edited> {
+        let mut edited = self.edited(held)?;
+        if edited.rows.is_empty() {
+            return (held == after).then_some(edited);
+        }
+        let kept = self.edited(after)?.rows;
+        edited.rows.retain(|row| kept.contains(row));
+        (!edited.rows.is_empty()).then_some(edited)
+    }
+
     /// Why a write over `held` is refused: rows, or else the header, read otherwise than `co plan` last wrote them.
     pub fn refusal(&self, held: &str) -> Option<Refusal> {
-        if held == self.text {
-            return None;
-        }
-        let changed = Plan::from(held).differing(&Plan::from(self.text.as_str()));
-        let more = match changed.len().saturating_sub(NAMED) {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
-        Some(Refusal::new(match changed.is_empty() {
+        let edited = self.edited(held)?;
+        Some(Refusal::new(match edited.rows.is_empty() {
             false => format!(
-                "rows {}{more} of {}'s plan.md read otherwise than `co plan` last wrote them: ask the {:#} to write \
+                "{edited} of {}'s plan.md read otherwise than `co plan` last wrote them: ask the {:#} to write \
                  them with co plan.",
-                changed[..changed.len().min(NAMED)].join(", "),
                 self.task_id,
                 called(TEAM_LEAD)
             ),
             true => format!(
-                "the text of {}'s plan.md reads otherwise than `co plan` last wrote it: ask the {:#} to write it \
+                "{edited} of {}'s plan.md reads otherwise than `co plan` last wrote it: ask the {:#} to write it \
                  with co plan.",
                 self.task_id,
                 called(TEAM_LEAD)

@@ -18,7 +18,7 @@ use serde::{
 use crate::{
     book::Noted,
     call::SlackSelf,
-    files::Entry,
+    files::Listed,
     link::SlackLink,
     place::SlackPlace,
     record::{
@@ -149,7 +149,7 @@ pub(crate) struct Event {
     bot_profile: Option<IgnoredAny>,
     app_id: Option<IgnoredAny>,
     #[serde(default)]
-    pub(crate) files: Vec<Entry>,
+    pub(crate) files: Vec<Known<Listed>>,
     #[serde(default)]
     attachments: Vec<Known<Attachment>>,
     #[serde(default)]
@@ -161,13 +161,20 @@ pub(crate) struct Event {
 /// A part of a message that Slack documents loosely: one of another form counts for nothing.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Known<T> {
+pub(crate) enum Known<T> {
     Read(T),
     Other(IgnoredAny),
 }
 
 impl<T> Known<T> {
     fn read(&self) -> Option<&T> {
+        match self {
+            Known::Read(part) => Some(part),
+            Known::Other(IgnoredAny) => None,
+        }
+    }
+
+    pub(crate) fn into_read(self) -> Option<T> {
         match self {
             Known::Read(part) => Some(part),
             Known::Other(IgnoredAny) => None,

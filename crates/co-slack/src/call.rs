@@ -54,6 +54,8 @@ const FILE_TIMEOUT: Duration = Duration::from_secs(40);
 const FILE: &str = "a file";
 /// The most bytes of one answer.
 const LONGEST: u64 = 8 * 1024 * 1024;
+/// curl's exit code where an answer is larger than `max-filesize`.
+const TOO_LARGE: i32 = 63;
 /// What curl writes after the answer's body, on a line of its own: the status, and how long a refused caller waits.
 const ENDING: &str = "\\n%{http_code} %header{retry-after}";
 /// How long to wait where Slack names no time.
@@ -213,6 +215,12 @@ pub enum SlackCallError {
         method: &'static str,
         /// What curl said, or the status.
         said: String,
+    },
+    /// It has more bytes than were asked for.
+    #[error("{method}: more came than was asked for")]
+    Larger {
+        /// Slack's method.
+        method: &'static str,
     },
     /// Too many calls.
     #[error("{method}: Slack takes the next call after {} s", .after.as_secs())]
@@ -504,6 +512,9 @@ impl Slack {
         let done = System::default()
             .run(&command)
             .map_err(|source| SlackCallError::Curl { method, source })?;
+        if done.code == Some(TOO_LARGE) {
+            return Err(SlackCallError::Larger { method });
+        }
         if !done.succeeded() {
             let said = String::from_utf8_lossy(&done.stderr).trim().to_owned();
             return Err(SlackCallError::Unreached { method, said });

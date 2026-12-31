@@ -43,6 +43,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
+    ReviewOwed,
     Ruling,
     Sha,
     StaffLimits,
@@ -83,6 +84,7 @@ use co_fixtures::{
         TaskFolder,
         URL,
         commit_id,
+        linked,
         pull,
         session,
         takes,
@@ -3580,7 +3582,7 @@ fn the_events_of_one_act_are_answered_by_one_look() {
 /// The requests under review are told once a look has read them, a draft's left out, and whether the company opened each.
 /// The heads of the linked ones are told with a draft's.
 /// Breaks: leave the draft out of the linked heads; tell none before the first look as if no request were open; take a stranger's for ours;
-/// leave out one from a fork; or take one from there for ours, since we opened it.
+/// leave out one from a fork; take one from there for ours, since we opened it; or leave out the head of one that merged and is reviewed on.
 #[test]
 fn the_requests_under_review_are_not_known_before_the_first_look() {
     let desk = Desk::open();
@@ -3658,7 +3660,24 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
     };
     assert_eq!(look(stranger), Some(vec![theirs.clone()]));
     standings.hear(&event(Kind::PullRequest));
+    let other = URL.replace("/pull/9", "/pull/31");
+    let owed = ReviewOwed {
+        url: pull(&other),
+        head: commit_id("e"),
+    };
+    let settled = PrSettled {
+        url: pull(&other).into(),
+        state: PrState::Merged,
+    };
+    for body in [linked(&other), owed.into(), settled.into()] {
+        let manager = session("local_manager");
+        desk.folder
+            .append("T-0001", &manager, body, None)
+            .expect("an event");
+    }
     assert_eq!(look(forked), Some(vec![theirs]));
+    let heads = standings.told().linked_heads();
+    assert_eq!(heads.get(&pull(&other)), Some(&commit_id("e")));
 }
 
 /// The merge table and the list of a request's files read GitHub once between them, also after a push the reviews are not
