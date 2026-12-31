@@ -29,7 +29,7 @@ impl Company<'_> {
         &self,
         (session, conversation): (&str, &str),
         research: &Action,
-        goes: impl FnOnce() -> Result<bool, Refusal>,
+        goes: impl Fn() -> Result<bool, Refusal>,
     ) -> Result<(), CompanyError> {
         self.store.write(|write| {
             let roster: Roster = Roster::of(write)?;

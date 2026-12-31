@@ -167,7 +167,7 @@ fn a_question_taken_on_beside_other_work_is_not_what_a_conversation_was_begun_fo
         conversation: "c-1".to_owned(),
         empty: true,
     }))?;
-    let co = desk.co("dev-one");
+    let mut co = desk.co("dev-one");
     co.take(desk.id(), "A")?;
     co.given_to("c-1", [row.clone()])?;
     desk.write_as("dev-two", takes("A"))?;
