@@ -68,6 +68,8 @@ pub struct SlackFile {
     /// None for a file that lies outside Slack, or whose place Slack doesn't name.
     place: Option<Place>,
     mail: Option<Mail>,
+    /// Whether it lay inside an e-mail.
+    in_mail: bool,
 }
 
 impl fmt::Debug for SlackFile {
@@ -123,6 +125,7 @@ impl From<MailAttachment> for SlackFile {
             mimetype: attachment.mimetype,
             size: attachment.size,
             place: attachment.slack_file_id.map(Place::Id),
+            in_mail: true,
             ..SlackFile::default()
         }
     }
@@ -238,7 +241,10 @@ impl Listed {
         let inside = attachments.unwrap_or_default().into_iter();
         let inside = inside.map(|one| {
             let read = one.into_read();
-            read.map(SlackFile::from).unwrap_or_default()
+            read.map(SlackFile::from).unwrap_or_else(|| SlackFile {
+                in_mail: true,
+                ..SlackFile::default()
+            })
         });
         let mail = self.mail();
         let file = SlackFile {
@@ -247,6 +253,7 @@ impl Listed {
             mimetype: self.mimetype,
             size: self.size,
             mail,
+            in_mail: false,
         };
         [file].into_iter().chain(inside).collect()
     }
@@ -357,6 +364,7 @@ impl Slack {
                 number,
                 name: file.name(),
                 earlier,
+                in_mail: file.in_mail,
                 content,
             };
             (is_theirs && file.mail().is_none(), given)

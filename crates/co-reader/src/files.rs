@@ -4,6 +4,7 @@ use std::{
     borrow::Cow,
     fmt,
     iter,
+    ops,
     str,
 };
 
@@ -278,6 +279,9 @@ pub struct GivenFile {
     pub name: FileName,
     /// Whether it came with something said before the message.
     pub earlier: bool,
+    /// Whether it lay inside an e-mail that came there: whoever posted that only forwarded it.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub in_mail: bool,
     /// What there is of it.
     pub content: FileContent,
 }
@@ -337,9 +341,11 @@ impl GivenFile {
         Listed {
             file: self.number,
             name: &self.name,
-            came_with: match self.earlier {
-                true => "the thread",
-                false => "the question",
+            came_with: match (self.in_mail, self.earlier) {
+                (true, true) => "an e-mail in the thread",
+                (true, false) => "an e-mail beside the question",
+                (false, true) => "the thread",
+                (false, false) => "the question",
             },
             state: match (&self.content, self.kind()) {
                 (FileContent::Left(why), _) => format!("not read: {why}"),
@@ -376,9 +382,11 @@ impl FilesTold<'_> {
 
 impl fmt::Display for FilesTold<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let place = |file: &GivenFile| match file.earlier {
-            true => ", from before in this thread",
-            false => "",
+        let place = |file: &GivenFile| match (file.in_mail, file.earlier) {
+            (true, true) => ", inside an e-mail from before in this thread",
+            (true, false) => ", inside an e-mail",
+            (false, true) => ", from before in this thread",
+            (false, false) => "",
         };
         let read = self.0.iter().filter_map(|file| {
             let kind = file.kind()?;

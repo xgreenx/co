@@ -563,26 +563,33 @@ impl<G: GitHub> Coworkers<G> {
         let closed = self.build.kept_back()?;
         let (mut goes, mut stays, mut words, mut back) = (0, Vec::new(), Vec::new(), 0);
         for one in owed {
-            match &one.about {
-                About::Finding(tags) => match one.kept(&pr.repo, &closed) {
-                    Some(why) => {
-                        let role = one.role.as_ref().map(|role| called(role.as_str()));
-                        let role = role.map(|role| role.to_string()).unwrap_or_default();
-                        let OwedItem::Finding(raised) = &one.item else {
-                            continue;
-                        };
-                        stays.push(format!(
-                            "- {role} {}, `{}`: {why}",
-                            raised.finding, tags.place
-                        ));
-                    }
-                    None => goes += 1,
-                },
-                About::StillOpen(_) => goes += 1,
-                About::TakenBack(..) => back += 1,
-                About::Word(word) => {
+            let (tags, raised, is) = match (&one.about, &one.item) {
+                (About::Word(word), _) => {
                     words.push(format!("* {}, {}", word.note.author, word.note.url));
+                    continue;
                 }
+                (About::Finding(tags), OwedItem::Finding(raised)) => (tags, raised, ""),
+                (About::StillOpen(tags, _), OwedItem::StillOpen { raised, .. }) => {
+                    (tags, raised, ", still open")
+                }
+                (About::TakenBack(tags, _), OwedItem::TakenBack(raised)) => {
+                    (tags, raised, ", no longer asked for")
+                }
+                (About::Finding(_) | About::StillOpen(..) | About::TakenBack(..), _) => {
+                    continue;
+                }
+            };
+            match (one.kept(&pr.repo, &closed), &one.about) {
+                (Some(why), _) => {
+                    let role = one.role.as_ref().map(|role| called(role.as_str()));
+                    let role = role.map(|role| role.to_string()).unwrap_or_default();
+                    stays.push(format!(
+                        "- {role} {}, `{}`{is}: {why}",
+                        raised.finding, tags.place
+                    ));
+                }
+                (None, About::TakenBack(..)) => back += 1,
+                (None, _) => goes += 1,
             }
         }
         let approves = match open.is_over {

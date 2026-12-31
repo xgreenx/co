@@ -382,6 +382,42 @@ fn nothing_ends_and_nobody_is_asked_while_a_comment_is_not_found_yet() {
     assert!(watched.duty.next(now).unwrap() <= now + Duration::from_secs(60));
 }
 
+/// Breaks: ask nobody for one that its author heard of off the request; or put into the ask its words, or into the count of what goes
+/// out one that stays with us.
+#[test]
+fn a_finding_told_off_the_request_that_was_not_mended_is_named_by_its_place() {
+    let kept = || OwedEnd::Kept("told in a call".to_owned());
+    let posted = || OwedEnd::Sent(format!("{URL}#issuecomment-9"));
+    for (goes_out, end, why) in [
+        (GoesOut::Yes, kept(), "it stayed off the request before"),
+        (GoesOut::Keys, kept(), "`keys`"),
+        (GoesOut::Keys, posted(), "`keys`"),
+    ] {
+        let mut watched = Watched::with(Vec::new());
+        watched.finds(&[("The key stands in the log.", goes_out)]);
+        let ends = |end: OwedEnd| {
+            let item = watched.task().owed(&pull(URL), &[]).remove(0).item;
+            let url = pull(URL);
+            watched.writes(LEAD, OwedEnded { url, item, end });
+        };
+        ends(end);
+        let open = Verdict {
+            sha: Some(PUSHED.parse().unwrap()),
+            ..verdict_of("security-auditor", Decision::Changes)
+        };
+        watched.writes("local_security-auditor", open);
+        let ask = watched.ask(watched.after(16));
+        assert!(ask.contains("Findings to read: 0."), "{ask}");
+        let line = format!("- security-auditor 1, `a.txt:3`, still open: {why}");
+        assert!(ask.contains(&line), "{ask}");
+        assert!(!ask.contains("The key stands"), "{ask}");
+        let item = watched.task().owed(&pull(URL), &[]).remove(0).item;
+        let (url, end) = (pull(URL), kept());
+        watched.writes(LEAD, OwedEnded { url, item, end });
+        assert!(watched.task().owed(&pull(URL), &[]).is_empty());
+    }
+}
+
 /// Break: pass over a finding that its reviewer found not mended, and its author waits for us while we wait for them.
 #[test]
 fn a_finding_that_was_not_mended_is_told_again() {

@@ -397,6 +397,8 @@ impl Anew {
 pub struct HandIn {
     path: PathBuf,
     form: ReviewForm,
+    /// The form as it was before the command said anything.
+    before: ReviewForm,
     /// What the command adds to it.
     pub(crate) said: Said,
 }
@@ -410,10 +412,16 @@ impl HandIn {
     ) -> Result<HandIn, Refusal> {
         let path = forms.path(pr);
         let form = ReviewForm::of(&path, pr)?;
-        Ok(HandIn { path, form, said })
+        Ok(HandIn {
+            path,
+            before: form.clone(),
+            form,
+            said,
+        })
     }
 
-    /// The same, with what `line` says written into its file first: a refusal, a draft and a push leave it there.
+    /// The same, with what `line` says written into its file first. A draft and a push leave all of it there; a
+    /// verdict that is refused leaves what fills in the form, and takes out what is said beside it.
     pub(crate) fn approving(
         forms: &Forms<'_>,
         pr: &PullRequestRef,
@@ -468,9 +476,14 @@ impl HandIn {
         let HandIn {
             path,
             mut form,
+            mut before,
             said,
         } = self;
-        let before = form.clone();
+        if form.has_met() || !said.met.is_empty() {
+            let given = place.acting(store)?.verdicts_given()?;
+            form.numbers_met_by(given);
+            before.numbers_met_by(given);
+        }
         let beside = said.beside();
         let is_said = !beside.is_empty();
         if is_said {
@@ -578,6 +591,8 @@ impl HandIn {
         // The reason of an earlier call goes with an approve alone.
         let critical = critical
             .filter(|_| said.critical.is_some() || decision != Some(Decision::Changes));
+        let mut as_before = form.clone();
+        as_before.takes_beside_of(before);
         let verdict = Given {
             id: form.task,
             subject: Subject::PullRequest(form.request),
@@ -608,7 +623,7 @@ impl HandIn {
             }
             false => "",
         };
-        let held = before.beside();
+        let held = as_before.beside();
         let held = match held.is_empty() {
             true => String::new(),
             false => format!(
@@ -624,7 +639,7 @@ impl HandIn {
             Ok(leaves) => leaves,
             Err(why) => {
                 if is_said {
-                    before.write(&path)?;
+                    as_before.write(&path)?;
                 }
                 return Err(why.and(Refusal::new(mend)));
             }

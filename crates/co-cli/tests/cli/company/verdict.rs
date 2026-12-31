@@ -9,7 +9,10 @@ use std::{
 use co_core::{
     Config,
     Decision,
+    MetEnd,
+    MetSaid,
     PrDecided,
+    ReviewsJudged,
     Scope,
     StaffLimits,
     Verdict,
@@ -26,7 +29,12 @@ use co_fixtures::{
         hired,
         rest,
     },
-    tasks::Stopped,
+    tasks::{
+        Stopped,
+        found,
+        subject,
+        verdict_of,
+    },
 };
 use co_github::{
     Activity,
@@ -1400,12 +1408,15 @@ impl Spoken {
         said
     }
 
-    /// The last verdict of the auditor.
+    /// The last verdict of the auditor on PR 9.
     pub(super) fn given(&self) -> Option<Verdict> {
         let store = self.desk.case.folder.store();
         let task = store.load(&self.desk.case.task).expect("the task");
         let mut verdicts = task.verdicts().rev();
-        let own = verdicts.find(|given| given.session == "local_auditor");
+        let own = verdicts.find(|given| {
+            let on = given.body.subject.of(&task).link();
+            given.session == "local_auditor" && on == Some(&pull(URL))
+        });
         own.map(|given| given.body.clone())
     }
 }
@@ -1513,11 +1524,111 @@ fn a_request_of_a_skipped_importance_alone_is_asked_no_round() {
     }
 }
 
+impl Spoken {
+    /// The auditor said yes to `url`, another member of its role found something there, and the auditor gave a verdict since.
+    fn overlooks(&self, url: &str) -> String {
+        let gives = |member: &str, url: &str, given: Verdict| {
+            let given = Verdict {
+                subject: subject(url).into(),
+                ..given
+            };
+            let folder = &self.desk.case.folder;
+            let given =
+                folder.append(&self.desk.case.task, &session(member), given.into(), None);
+            given.expect("a verdict");
+        };
+        let yes = || verdict_of("security-auditor", Decision::Approve);
+        gives("local_auditor", url, yes());
+        let no = Verdict {
+            name: "ada".to_owned(),
+            findings: vec![found()],
+            ..verdict_of("security-auditor", Decision::Changes)
+        };
+        gives("local_security-auditor", url, no);
+        gives("local_auditor", &format!("{url}0"), yes());
+        format!("you said yes to {url}, and ada found there: drops the row.")
+    }
+
+    /// What the auditor said of its earlier reviews, in its order.
+    fn judged(&self) -> Vec<MetEnd> {
+        let store = self.desk.case.folder.store();
+        let task = store.load(&self.desk.case.task).expect("the task");
+        let judged = task.events.iter().filter_map(|event| match &event.body {
+            Body::ReviewsJudged(judged) => Some(judged.met.clone()),
+            _ => None,
+        });
+        judged.flatten().collect()
+    }
+}
+
+/// Break: take the answer about a miss for one about another, which has its number since a later verdict.
+#[test]
+fn an_answer_about_a_miss_goes_with_the_next_verdict_on_another_request() {
+    let spoken = Spoken::new();
+    let first = spoken.overlooks("https://github.com/ada/shop/pull/21");
+    spoken.asks_rounds();
+    spoken.fills(&[
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""passed":null"#, r#""passed":true"#),
+        (r#""components": []"#, HELD),
+    ]);
+    let once = "1=once the race shows only under load";
+    assert!(spoken.is_asked(&["--met", once]).contains(once));
+
+    let said = MetSaid::Once("the race shows only under load".to_owned());
+    let met = vec![MetEnd {
+        what: first,
+        said: said.clone(),
+    }];
+    let judged: Body = ReviewsJudged { met }.into();
+    let folder = &spoken.desk.case.folder;
+    let task = &spoken.desk.case.task;
+    let judged = folder.append(task, &session("local_auditor"), judged, None);
+    judged.expect("an answer");
+    let second = spoken.overlooks("https://github.com/ada/shop/pull/22");
+    let refused = spoken.hands_in(&["--round", "2"]).0;
+    let refused = refused.expect_err("nobody spoke of it").to_string();
+    assert!(refused.contains(&format!("\n1. {second}")), "{refused}");
+    assert!(!refused.contains("under load"), "{refused}");
+    assert!(spoken.given().is_none());
+
+    let (handed, said_there) = spoken.hands_in(&["--round", "2", "--met", once]);
+    handed.unwrap_or_else(|e| panic!("{e}\n{said_there}"));
+    let last = spoken.judged().pop();
+    assert_eq!(last, Some(MetEnd { what: second, said }));
+}
+
+/// Breaks: say that the words of a refused approve are not kept, and keep them; or lose with them what the line fills in.
+#[test]
+fn a_refused_approve_in_one_call_keeps_nothing_that_it_says_beside_the_form() {
+    let why = "it says who may merge";
+    for words in [["--checks", "not-critical"], ["--critical", why]] {
+        let spoken = Spoken::new();
+        spoken.overlooks("https://github.com/ada/shop/pull/21");
+        spoken.fills(&[(r#""components": []"#, HELD)]);
+        let line = [&["approve", "--sha", HEAD][..], &words].concat();
+        let refused = spoken.hands_in(&line).0;
+        let refused = refused.expect_err("an answer is owed").to_string();
+        assert!(refused.contains("is not kept: say it again"), "{refused}");
+        assert!(!refused.contains("from before"), "{refused}");
+        let form = spoken.desk.form("auditor").expect("a form");
+        let form = fs::read_to_string(form).expect("the form");
+        assert!(form.contains(r#""decision": "approve""#), "{form}");
+        assert!(form.contains(r#""passed":null"#), "{form}");
+        assert!(form.contains(r#""critical": null"#), "{form}");
+
+        let met = ["--met", "1=once the race shows only under load"];
+        let (handed, said) = spoken.hands_in(&[&line[..], &met].concat());
+        handed.unwrap_or_else(|e| panic!("{words:?}: {e}\n{said}"));
+    }
+}
+
 /// Breaks: record of the words beside the form those of the last call alone; ask for them once more; lose one that no file asks
 /// for by a second take; take two answers about one thing for two; or ask who found nothing to sort it.
 #[test]
 fn what_an_earlier_round_said_beside_the_form_is_recorded_with_the_last() {
     let spoken = Spoken::new();
+    let what = spoken.overlooks("https://github.com/ada/shop/pull/21");
     spoken.asks_rounds();
     spoken.fills(&[
         (r#""decision": """#, r#""decision": "approve""#),
@@ -1554,6 +1665,8 @@ fn what_an_earlier_round_said_beside_the_form_is_recorded_with_the_last() {
     let given = spoken.given().expect("a verdict");
     assert_eq!(given.checks, ["not-critical", "build"]);
     assert_eq!(given.rounds.len(), 2);
+    let said = MetSaid::Once("the race shows only under load".to_owned());
+    assert_eq!(spoken.judged(), [MetEnd { what, said }]);
 }
 
 /// Break: lose why a request is critical between two rounds, or keep it beside the check that passed since.

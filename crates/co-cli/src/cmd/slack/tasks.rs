@@ -51,6 +51,7 @@ use co_slack::{
     ForgottenTalkRoute,
     HandRoute,
     Handover,
+    ManagerReads,
     NEWS_WAIT,
     News,
     NewsId,
@@ -125,9 +126,14 @@ struct Letter {
 }
 
 impl Letter {
-    /// It with `files`, which its text lists.
-    fn with<'f>(self, files: impl IntoIterator<Item = &'f Posted>) -> Letter {
-        let files = files.into_iter().filter_map(Posted::attached).collect();
+    /// It with those of `files`, which its text lists, that whoever `reads` so gets.
+    fn with<'f>(
+        self,
+        files: impl IntoIterator<Item = &'f Posted>,
+        reads: ManagerReads,
+    ) -> Letter {
+        let shown = files.into_iter().filter(|file| file.is_shown(reads));
+        let files = shown.filter_map(Posted::attached).collect();
         Letter { files, ..self }
     }
 }
@@ -183,11 +189,18 @@ impl ChatTasks {
         }
     }
 
-    /// `files`, which `by` posted, as a message lists them.
-    fn listing<'l>(&'l self, files: &'l [Posted], by: &'l str) -> Listing<'l> {
+    /// `files`, which `by` posted with the message `id`, as whoever `reads` so has them listed.
+    fn listing<'l>(
+        &'l self,
+        files: &'l [Posted],
+        (by, id): (&'l str, ChatTaskId),
+        reads: ManagerReads,
+    ) -> Listing<'l> {
         Listing {
             files,
             by,
+            id,
+            reads,
             words: &self.words,
         }
     }
@@ -371,9 +384,10 @@ impl ChatTasks {
         let text = format!(
             "{from}, {right}, asks a question in {place}, {id}:\n{}{}{before}\n{frame}",
             said.words,
-            self.listing(&said.files, &from)
+            self.listing(&said.files, (&from, id), settings.manager_reads)
         );
-        Ok(vec![self.to_managers(text, true)?.with(&said.files)])
+        let letter = self.to_managers(text, true)?;
+        Ok(vec![letter.with(&said.files, settings.manager_reads)])
     }
 
     /// Takes the asks of the tasks and the questions `ended` off the lists of whoever holds them.
@@ -414,7 +428,9 @@ impl ChatTasks {
             .unwrap_or_default();
         let settings = self.settings.now()?.value;
         let before = Self::before(given, &from, &settings);
-        let files = format!("{}{before}", self.listing(&given.files, &from));
+        let reads = settings.manager_reads;
+        let files = self.listing(&given.files, (&from, given.id), reads);
+        let files = format!("{files}{before}");
         let letters = match &given.answer {
             Handover::Added { id: Some(task) } => {
                 let there = opened
@@ -453,7 +469,9 @@ impl ChatTasks {
             | Handover::TooLong { .. } => Vec::new(),
         };
         let letters = letters.into_iter();
-        Ok(letters.map(|letter| letter.with(&given.files)).collect())
+        Ok(letters
+            .map(|letter| letter.with(&given.files, reads))
+            .collect())
     }
 
     /// What was said before `given`, which `from` wrote, as its message quotes it.
@@ -472,16 +490,18 @@ impl ChatTasks {
         }
     }
 
-    /// What was said before the message `id`, all that is kept of it, for somebody who `reads` so.
+    /// What was said before the message `id`, all that is kept of it, for somebody who `reads` so. Whoever reads everybody's words
+    /// has its files listed too: the manager's message leaves some of them out.
     pub fn thread(&self, id: ChatTaskId, reads: Reads) -> Result<String, Refusal> {
         let handed = self.file.read()?;
         let given = handed.given().iter().find(|given| given.id == id);
         let asked = handed.asked().iter().find(|question| question.id == id);
-        let (person, context) = match (given, asked) {
-            (Some(given), _) => (&given.from, Some(&given.context)),
+        let (person, context, files) = match (given, asked) {
+            (Some(given), _) => (&given.from, Some(&given.context), &given.files[..]),
             (None, Some(question)) => {
                 let said = question.said.as_ref();
-                (&question.by.person, said.map(|said| &said.context))
+                let files = said.map_or(&[][..], |said| &said.files);
+                (&question.by.person, said.map(|said| &said.context), files)
             }
             (None, None) => {
                 return Err(Refusal::new(format!("nobody wrote {id} in a chat.")))
@@ -497,7 +517,11 @@ impl ChatTasks {
             reads,
             most: None,
         });
-        let text = shown.map_or_else(String::new, |shown| shown.to_string());
+        let mut text = shown.map_or_else(String::new, |shown| shown.to_string());
+        if reads == Reads::All {
+            let listing = self.listing(files, (&from, id), ManagerReads::Everybody);
+            text += &listing.to_string();
+        }
         match text.trim_start() {
             "" => Err(Refusal::new(format!(
                 "nothing is kept of what was said before {id}."
@@ -515,15 +539,16 @@ impl ChatTasks {
             ChatWords::to_string,
         );
         let settings = self.settings.now()?.value;
+        let reads = settings.manager_reads;
         let mut added = format!(
             "{}{}",
-            self.listing(&given.files, &from),
+            self.listing(&given.files, (&from, id), reads),
             Self::before(given, &from, &settings)
         );
         for more in handed.added_to(given) {
             if let Some(words) = &more.words {
                 let from = self.name(&more.from)?;
-                let files = self.listing(&more.files, &from);
+                let files = self.listing(&more.files, (&from, more.id), reads);
                 let before = Self::before(more, &from, &settings);
                 added += &format!("\n{from} adds:\n{words}{files}{before}");
             }
@@ -536,7 +561,7 @@ impl ChatTasks {
         );
         let added = handed.added_to(given).flat_map(|more| &more.files);
         let files = given.files.iter().chain(added);
-        Ok(self.to_managers(text, true)?.with(files))
+        Ok(self.to_managers(text, true)?.with(files, reads))
     }
 
     /// The messages of `cancel`: whoever leads the open task ends what the message gave, and one that is not open yet has

@@ -814,6 +814,14 @@ fn a_mail_beside_a_task_is_not_its_askers() {
     assert_eq!(numbers, [2, 3]);
     let inside = came.handed()[0].name.to_string();
     assert_eq!(inside, "inside an e-mail: in.png");
+    let in_mail: Vec<bool> = came.handed().iter().map(|file| file.in_mail).collect();
+    assert_eq!(in_mail, [true, false]);
+    let told = "I read file 2, a picture, inside an e-mail.";
+    assert!(
+        came.said.iter().any(|said| said.contains(told)),
+        "{:?}",
+        came.said
+    );
     let did = came.office.did();
     let context = did.iter().find_map(|did| match did {
         Did::Handed(task) => Some(&task.context),

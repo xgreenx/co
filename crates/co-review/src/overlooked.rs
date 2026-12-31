@@ -210,6 +210,21 @@ impl Company<'_> {
         Ok(Overlooked(Asked::of(owed, &[])?))
     }
 
+    /// How many verdicts this session's member gave, on whichever task. With each one [`Company::judge_reviews`] numbers anew
+    /// what its reviews missed.
+    pub fn verdicts_given(&self) -> Result<usize, CompanyError> {
+        let directory = Directory::load(self.store)?;
+        let own = directory.member(&self.session).unwrap_or(&self.session.id);
+        let tasks = self.store.tasks()?.tasks;
+        let given = tasks.iter().map(|task| {
+            let own = task
+                .verdicts()
+                .filter(|given| task.member_id(given.session) == own);
+            own.count()
+        });
+        Ok(given.sum())
+    }
+
     /// Records in `task_id` what this session's member says of what its reviews had missed by its last verdict, before
     /// its next one. Refused while it has not said it of each. Where it owes nothing, the answers are those of a command
     /// sent again, and nothing is written. The tasks as they were read for it come back.

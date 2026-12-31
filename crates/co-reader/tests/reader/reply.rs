@@ -345,6 +345,7 @@ fn file(number: u32, name: &str, content: FileContent) -> GivenFile {
         number,
         name: name.to_owned().into(),
         earlier: false,
+        in_mail: false,
         content,
     }
 }

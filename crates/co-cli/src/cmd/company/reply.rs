@@ -201,7 +201,7 @@ impl Replies {
         let let_out: Vec<OwedItem> = let_out.iter().filter(is_unsaid).cloned().collect();
         let goes = task.owed(&reply.url, &[]).into_iter();
         let goes = goes.filter_map(|one| match one.about {
-            About::Finding(tags) | About::StillOpen(tags)
+            About::Finding(tags) | About::StillOpen(tags, _)
                 if reply.items.contains(&one.item) =>
             {
                 Some(tags)

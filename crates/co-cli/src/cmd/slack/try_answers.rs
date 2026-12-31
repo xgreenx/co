@@ -236,6 +236,7 @@ impl Beside<'_> {
                 number,
                 name: name.to_string_lossy().into_owned().into(),
                 earlier: false,
+                in_mail: false,
                 content,
             })
         });
