@@ -509,10 +509,11 @@ impl CallBoard {
         Some(taken.filter(|(_, one)| !one.seats.is_empty()).collect())
     }
 
-    /// Whether the chat of `member`, who has a seat since `since`, came to its conversation after that; told once of each.
+    /// Whether the chat of `member`, who has a seat since `since`, came to its conversation in that second or after it; told once
+    /// of each.
     fn arrived(&self, roster: &Roster, member: &str, since: At) -> bool {
         let running = roster.running.get(member).map(|running| running.since);
-        let Some(began) = running.filter(|began| *began > since) else {
+        let Some(began) = running.filter(|began| *began >= since) else {
             return false;
         };
         let mut came = self.came.lock().whole();
@@ -1152,7 +1153,7 @@ impl SeatTakes {
         Ok(chats.map_err(Refusal::of)?.contains(member))
     }
 
-    /// Whether the chat of `member`, who has a seat since `since`, came to its conversation after that; told once of each.
+    /// The same as [`CallBoard::arrived`], by the staff as it stands now.
     fn arrived(&self, member: &str, since: At) -> bool {
         let staff = self.staff.members_now().inspect_err(|error| {
             tracing::warn!(%error, member, "whether a chat came to its review is not known");

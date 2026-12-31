@@ -1774,6 +1774,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         {
             // Any other open seat is only taken.
             late.extend(had);
+            // The pass may have looked for minutes: a conversation that began meanwhile is older than the seat.
+            call.at = self.sends.clock.now().into();
             let action = round.action(vacant, &to);
             // Whose chat is kept, or goes to another review, would hear nothing of it.
             if round.is_opened(vacant, &to) && self.looked.idle.remove(&to) {
