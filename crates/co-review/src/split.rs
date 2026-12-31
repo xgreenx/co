@@ -51,6 +51,7 @@ use crate::{
     },
     plan::{
         HandFile,
+        PastCo,
         Rewrite,
     },
 };
@@ -472,6 +473,15 @@ pub struct Unanswered {
     /// The one it would have made.
     text: String,
     why: String,
+    /// What an edit past `co` left in the plan, which the write is judged for too.
+    past: PastCo,
+}
+
+impl Unanswered {
+    /// The same of a write over a plan in which an edit left `past`.
+    pub(crate) fn after(self, past: PastCo) -> Unanswered {
+        Unanswered { past, ..self }
+    }
 }
 
 /// A planner's answer as a file gives it.
@@ -557,6 +567,7 @@ impl Rewrite<'_> {
             held: held.to_owned(),
             text: text.to_owned(),
             why,
+            past: PastCo::default(),
         }
     }
 }
@@ -615,7 +626,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return error;
         };
         let asks = self.asks_split(&lacks.task, &lacks.rows, (&lacks.held, &lacks.text));
-        Refusal::new(format!("{}.\n{asks}", lacks.why)).into()
+        let refusal = Refusal::new(format!("{}.\n{asks}", lacks.why));
+        lacks.past.beside(refusal).into()
     }
 }
 

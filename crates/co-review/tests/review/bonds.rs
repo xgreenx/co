@@ -467,3 +467,23 @@ fn a_row_adds_no_column_to_a_plan_that_was_edited_by_hand() -> Outcome {
     assert_eq!(desk.file("plan.md"), edited);
     Ok(())
 }
+
+/// Break: ask what a row shares that was added by hand, without a word of that.
+#[test]
+fn a_question_on_what_a_row_shares_says_that_it_was_added_by_hand() -> Outcome {
+    let desk = Desk::committed()?.with_second_repo()?;
+    let writes = |file: HandFile, text: &str| {
+        desk.co("manager").plan(&desk.rewrite(file, text, None))
+    };
+    writes(HandFile::Spec, SPEC)?;
+    let stream = ("Stream", REPO, "Talk");
+    writes(HandFile::Plan, &unshared(&[stream]))?;
+    let edited = unshared(&[stream, ("Marks", SECOND_REPO, "Talk")]);
+    fs::write(desk.path("plan.md"), &edited)?;
+    let refused = writes(HandFile::Plan, &edited).refused();
+    assert!(refused.contains("- `Marks` says nothing"), "{refused}");
+    let past =
+        "edited past `co plan`, and this write is judged for that too: rows Marks.";
+    assert!(refused.contains(past), "{refused}");
+    Ok(())
+}

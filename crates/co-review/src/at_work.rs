@@ -250,11 +250,13 @@ impl Company<'_> {
             ))
         };
         let refused: Vec<String> = handed.iter().filter_map(refused).collect();
-        Ok((!refused.is_empty()).then(|| {
-            Refusal::new(format!(
-                "a piece goes to a member who has nothing to write, and this gives {}",
-                refused.join("\nand ")
-            ))
-        }))
+        if refused.is_empty() {
+            return Ok(None);
+        }
+        let refusal = Refusal::new(format!(
+            "a piece goes to a member who has nothing to write, and this gives {}",
+            refused.join("\nand ")
+        ));
+        Ok(Some(self.past_co(rewrite)?.beside(refusal)))
     }
 }
