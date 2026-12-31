@@ -54,6 +54,10 @@ use crate::{
         hook::{
             call::ToolCall,
             lines::Lines,
+            long::{
+                Answered,
+                Roomy,
+            },
             post::{
                 Conversation,
                 GAP,
@@ -76,8 +80,6 @@ use crate::{
 
 /// The fewest signs of lines without their numbers that tell where they stand: a few braces stand in every file.
 const SIGNS: usize = 12;
-/// The most files that one answer is looked for in.
-const FILES: usize = 24;
 /// The file in the home's cache with a line for each look that took too long.
 const LATE: &str = "co/plain/late.jsonl";
 /// How long a look that takes too long has to end once told.
@@ -97,7 +99,7 @@ pub struct BesideHook {
 }
 
 /// Claude Code's hook input, the fields that tell what a plain command showed, and to whom.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct PlainInput {
     session_id: String,
     tool_use_id: ToolUseId,
@@ -162,7 +164,7 @@ impl ShowsCode for ToolCall {
                 Some((commit, path)) => (Some(commit), path),
                 None => (None, word),
             };
-            if is_file(path) && files.len() < FILES {
+            if is_file(path) {
                 commits.insert(commit);
                 files.insert(path.to_owned());
             }
@@ -398,12 +400,7 @@ impl BesideHook {
         let names = call.searched();
         let (commit, mut files) = call.names_files();
         let answer = call.showed();
-        for hit in call.hit_files() {
-            if files.len() == FILES {
-                break;
-            }
-            files.insert(hit.to_owned());
-        }
+        files.extend(call.hit_files().map(str::to_owned));
         let indexed = Indexed::at(&folder, commit.as_deref(), &ctx.company, |_| None)?;
         let Some(indexed) = indexed else {
             return Ok(None);
@@ -431,6 +428,23 @@ impl BesideHook {
     }
 }
 
+/// What a look tells.
+enum Told {
+    /// The whole functions.
+    Code(String),
+    /// A name that was searched for, which `co code` knows.
+    Name(String),
+    /// It took longer than it may.
+    Late,
+    Nothing,
+}
+
+impl Told {
+    /// What the conversation reads of a late look, so that it takes no silence for functions that stand whole.
+    const LATE: &str = "The whole functions of which that shows a part were not found in time: `co code <file>:<line>`, \
+                        typed in the clone, prints one.";
+}
+
 /// A look that took longer than it may, as a line of [`LATE`].
 #[derive(Debug, Serialize)]
 struct Late {
@@ -452,33 +466,56 @@ impl HookAdditions<'_> {
         table.ok()?.plain_code()
     }
 
-    /// Adds what `look` finds for the call that the hook's input `text` tells of, within the room left after `added`: the whole
-    /// functions, else the line that names `co code` where the call searched for a name of the index. Nothing where that takes
-    /// longer than it may, which is written down.
+    /// Adds what `look` finds for the call of the hook's input `text`, of which the conversation reads what `seen` holds: the
+    /// whole functions, behind the output where `roomy` has more room than the hook's own text has after `added`; the answer is
+    /// that output then. Else the line that names `co code`, where the call searched for a name of the index. One that
+    /// takes longer than it may is written down, and a line says so.
     pub(crate) fn add_beside(
         &self,
         look: &PlainCode,
-        text: &str,
+        (text, seen): (&str, &ToolCall),
+        roomy: Option<Roomy>,
         added: &mut Vec<String>,
-    ) {
+    ) -> Option<Answered> {
         let mut room = HookRoom::hook();
         room.take(&added.join(GAP));
         room.take(GAP);
-        match self.beside(text, room, look) {
-            Ok(beside) => added.extend(beside),
-            Err(error) => {
+        let roomy = roomy.filter(|roomy| roomy.room().left() > room.left());
+        let most = roomy.as_ref().map_or(room, Roomy::room);
+        let told = self
+            .beside((text, seen), most, look)
+            .unwrap_or_else(|error| {
                 tracing::debug!(%error, "co hook: no whole function is told");
+                Told::Nothing
+            });
+        match (told, roomy) {
+            (Told::Code(code), Some(roomy)) => return roomy.with(&code),
+            (Told::Code(code), None) => added.push(code),
+            (Told::Name(name), _) => {
+                let lines = Lines::of(self.home);
+                added.extend(
+                    lines.tells_code(self.conversation, &name, |line| room.take(line)),
+                );
             }
+            (Told::Late, _) => {
+                let fits = room.take(Told::LATE);
+                added.extend(fits.then(|| Told::LATE.to_owned()));
+            }
+            (Told::Nothing, _) => {}
         }
+        None
     }
 
-    /// What `co hook beside` says of the input `text`, noted as read; none where it says nothing.
+    /// What `co hook beside` says of the input `text` with the call `seen`, within `room`, noted as read.
     fn beside(
         &self,
-        text: &str,
+        (text, seen): (&str, &ToolCall),
         mut room: HookRoom,
         look: &PlainCode,
-    ) -> Result<Option<String>, Refusal> {
+    ) -> Result<Told, Refusal> {
+        let mut input: PlainInput = serde_json::from_str(text).map_err(Refusal::of)?;
+        input.call = seen.clone();
+        let text = serde_json::to_string(&input).map_err(Refusal::of)?;
         let program = env::current_exe().map_err(Refusal::of)?;
         let most = room.left().to_string();
         let mut asked = vec![program.display().to_string()];
@@ -503,10 +540,11 @@ impl HookAdditions<'_> {
             };
             let noted = Kept(&self.home.cache(LATE)).append(&late);
             noted.map_err(Refusal::of)?;
+            return Ok(Told::Late);
         }
         let done = done.and_then(|done| done.checked()).map_err(Refusal::of)?;
         if done.stdout.is_empty() {
-            return Ok(None);
+            return Ok(Told::Nothing);
         }
         let Beside {
             read,
@@ -518,7 +556,6 @@ impl HookAdditions<'_> {
         let is_shown = !told.is_empty() && room.take(told);
         // What the answer showed is read in any case, what is added only where it has room.
         let marks = read.into_iter().chain(shown.filter(|_| is_shown));
-        let input: PlainInput = serde_json::from_str(text).map_err(Refusal::of)?;
         let transcript = input.transcript_path.map(fs::metadata);
         if let Some(Ok(transcript)) = transcript {
             let length = transcript.len();
@@ -528,11 +565,8 @@ impl HookAdditions<'_> {
             }
         }
         if is_shown {
-            return Ok(Some(told.to_owned()));
+            return Ok(Told::Code(told.to_owned()));
         }
-        let lines = Lines::of(self.home);
-        Ok(knows.and_then(|name| {
-            lines.tells_code(self.conversation, &name, |line| room.take(line))
-        }))
+        Ok(knows.map_or(Told::Nothing, Told::Name))
     }
 }

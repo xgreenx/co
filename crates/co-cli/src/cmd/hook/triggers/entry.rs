@@ -18,6 +18,7 @@ use crate::cmd::hook::{
         ToolInput,
         ToolResponse,
     },
+    long::Roomy,
     triggers::{
         called::Call,
         event::Event,
@@ -260,7 +261,7 @@ impl Used {
                 tool_name: self.name,
                 tool_input: self.input.given,
                 tool_response: output.map(|output| ToolResponse {
-                    stdout: Some(output),
+                    stdout: Some(Roomy::without(output)),
                     ..ToolResponse::default()
                 }),
                 error,
