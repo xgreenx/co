@@ -331,8 +331,14 @@ impl fmt::Display for Code<'_> {
     }
 }
 
-/// The text that a take gave, with what is written down once a chat holds it.
-struct Gave(Option<Keeps>);
+/// The text that a take gave.
+#[derive(Default)]
+struct Gave {
+    /// What is written down once a chat holds it.
+    keeps: Option<Keeps>,
+    /// The commit under review; none for a change that `co code` reads by no repository's name.
+    head: Option<Sha>,
+}
 
 /// What a take prints for a chat.
 pub(crate) struct Prints {
@@ -340,6 +346,8 @@ pub(crate) struct Prints {
     pub(crate) calls: Vec<ShownCall>,
     /// What is written down once the chat holds them.
     pub(crate) keeps: Option<Keeps>,
+    /// The commit of the pull request that they are about.
+    pub(crate) head: Option<Sha>,
 }
 
 impl Written {
@@ -469,7 +477,7 @@ impl SeatArgs {
         let said = format!("{said}\n{owed}").trim_end().to_owned();
         let ChangeName::PullRequest(pr) = &change else {
             out.print(format_args!("{said}\n"))?;
-            return Ok(Some(Gave(None)));
+            return Ok(Some(Gave::default()));
         };
         // The seat is taken: without a text or a form its review is given all the same.
         let printed = Printed::of(place.env());
@@ -531,7 +539,10 @@ impl SeatArgs {
             out.print(format_args!(
                 "{said}\n{facts}The change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
             ))?;
-            return Ok(Some(Gave(None)));
+            return Ok(Some(Gave {
+                keeps: None,
+                head: Some(head),
+            }));
         }
         // A conversation without an earlier look has nothing that a change since its member's verdict could rest on.
         let anew = earlier.kept.is_some() && earlier.look.is_none();
@@ -574,7 +585,10 @@ impl SeatArgs {
         let text = text.ending(&form.behind(pr, &code)?, printed);
         text.write(&folder).map_err(Refusal::of)?;
         let length = place.build().review_length()?;
-        let mut gave = given.is_some().then_some(Gave(None));
+        let mut gave = given.is_some().then(|| Gave {
+            keeps: None,
+            head: Some(head.clone()),
+        });
         if let Some((_, look, rests)) = given {
             let look = Look {
                 parts: forms.marks(pr, length).map_err(Refusal::of)?,
@@ -582,7 +596,12 @@ impl SeatArgs {
             };
             let keeps = earlier.keeps(look, rests);
             match by {
-                Reads::Chat(_) => gave = Some(Gave(keeps)),
+                Reads::Chat(_) => {
+                    gave = Some(Gave {
+                        keeps,
+                        head: Some(head.clone()),
+                    });
+                }
                 Reads::Member { .. } => {
                     // Without it the next take prints the whole.
                     if let Some(Err(error)) = keeps.map(|keeps| keeps.write()) {
@@ -611,10 +630,11 @@ impl SeatArgs {
         let mut out = Vec::new();
         let by = Reads::Chat(copies);
         let gave = SeatArgs::tells((place, store), &mut out, (taken, owed), by)?;
-        let Some(Gave(keeps)) = gave else {
+        let Some(Gave { keeps, head }) = gave else {
             return Ok(Prints {
                 calls: Vec::new(),
                 keeps: None,
+                head: None,
             });
         };
         let shown = |command: String, out: Vec<u8>| {
@@ -623,7 +643,7 @@ impl SeatArgs {
         };
         let mut calls = vec![shown(command.clone(), out)?];
         let ChangeName::PullRequest(pr) = &change else {
-            return Ok(Prints { calls, keeps });
+            return Ok(Prints { calls, keeps, head });
         };
         let forms = Forms::of(place, store, None)?;
         let length = place.build().review_length()?;
@@ -633,7 +653,7 @@ impl SeatArgs {
             forms.prints(&mut out, pr, (number, length))?;
             calls.push(shown(format!("{command} --part {number}"), out)?);
         }
-        Ok(Prints { calls, keeps })
+        Ok(Prints { calls, keeps, head })
     }
 }
 

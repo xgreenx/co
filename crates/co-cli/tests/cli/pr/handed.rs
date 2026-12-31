@@ -955,7 +955,8 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
                 action: Some(action.clone()),
                 moves: false,
             };
-            let calls = reader.takes(came, taken, &[])?.calls;
+            let Opened { calls, marks, .. } = reader.takes(came, taken, &[])?;
+            assert_eq!(marks.head, Some(head.parse()?));
             let printed = calls.iter().map(|call| call.printed.as_str()).collect();
             let line = format!(
                 "Code is searched and read with `co code --at {REPO}@{head} <name, file:lines or 'text'>…`"
