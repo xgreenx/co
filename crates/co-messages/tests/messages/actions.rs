@@ -702,7 +702,7 @@ fn a_message_where_nobody_will_read_it_is_refused_with_whom_to_write_to() {
 
 /// Breaks: refuse a question where nobody works on it yet; ring somebody at other work for it; keep it from who comes to it;
 /// let one wait for a role that nobody has, or whose chats never change their conversation; or tell its sender of nobody who
-/// comes, of who asks itself, or of somebody for a notice, which has nobody come.
+/// comes, of who asks there, or of somebody for a notice alone, which has nobody come.
 #[test]
 fn a_question_waits_for_its_role_in_a_place_of_its_own() {
     let desk = desk();
@@ -715,7 +715,10 @@ fn a_question_waits_for_its_role_in_a_place_of_its_own() {
     assert_eq!(comes(&sent), ["me", "other"]);
     let own = desk.to(ME, RESEARCH, words()).expect("a question of one");
     assert_eq!(comes(&own), ["other"]);
-    let notice = desk.to(LEAD, RESEARCH, Kind::Notice).expect("a notice");
+    let beside = desk.to(LEAD, RESEARCH, words()).expect("the same again");
+    assert_eq!(comes(&beside), ["other"], "who asked before does not come");
+    let alone = "developer/research/T-0001/Till";
+    let notice = desk.to(LEAD, alone, Kind::Notice).expect("a notice");
     assert_eq!(comes(&notice), [""; 0]);
     assert_eq!(desk.unread(ME), []);
     let waits = |desk: &Desk| desk.room.read(Mailroom::unrun_research);

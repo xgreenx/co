@@ -394,7 +394,8 @@ pub struct SentTo {
     /// The members of the role it was sent to whose limits kept it from them; of a research all of its role, where each is at rest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passed_over: Vec<PassedOver>,
-    /// Of an ask at a research that nobody works on, the members at work of whom the first who is free goes on with it.
+    /// At a research where a question waits and that nobody works on, the members at work of whom the first who is free goes on
+    /// with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comes: Vec<MemberName>,
     /// The open question whose ask it answers. A message ends no question, so it stays open.

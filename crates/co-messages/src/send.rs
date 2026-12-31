@@ -273,13 +273,12 @@ impl Sending {
         })
     }
 
-    /// Who could come to a question of `sender` at `action`, a research; nobody for any other action. Who asks answers it only
-    /// where nobody else could. Refused where nobody ever could: the staff has none of that role, or the settings `set` have none
-    /// of their chats change its conversation.
+    /// Who could come to a question at `action`, a research; nobody for any other action. Refused where nobody ever could: the
+    /// staff has none of that role, or the settings `set` have none of their chats change its conversation.
     fn comers(
         &self,
         reach: &Reach,
-        (sender, action): (&str, &Action),
+        action: &Action,
         set: &SettingsSet,
     ) -> Result<Comers, Refusal> {
         let mut comers = Comers::default();
@@ -315,10 +314,26 @@ impl Sending {
         if !comers.awake.is_empty() {
             comers.asleep.clear();
         }
-        if comers.awake.len() > 1 {
-            comers.awake.retain(|member| member != sender);
-        }
         Ok(comers)
+    }
+
+    /// Those of `awake` of whom the first free one goes on with the research that `sent` lies at; none where somebody works on it
+    /// or no question waits there. Who asks there answers only where nobody else could.
+    fn coming(&self, sent: &Sent, mut awake: Vec<String>) -> Vec<CompanySession> {
+        let Some(action) = sent.action().filter(|_| !awake.is_empty()) else {
+            return Vec::new();
+        };
+        let mut waiting = self.room.read(Mailroom::unrun_research).into_iter();
+        let Some(asked) = waiting.find(|one| one.action == action) else {
+            return Vec::new();
+        };
+        if awake.iter().any(|member| !asked.askers.contains(member)) {
+            awake.retain(|member| !asked.askers.contains(member));
+        }
+        awake
+            .iter()
+            .filter_map(|member| member.parse().ok())
+            .collect()
     }
 
     /// Logs `ask` from the asking member, resolving `resolves` for it. That ask is read under the mailroom's lock, so
@@ -378,8 +393,8 @@ impl Sending {
             Some(session) => (ask.address, vec![session]),
             None if let Some(typed) = typed => {
                 let action = self.open_action(asking, typed)?;
+                comers = self.comers(&reach, &action, &set)?;
                 let member = asking.member.as_str();
-                comers = self.comers(&reach, (member, &action), &set)?;
                 if self
                     .room
                     .read(|mailroom| mailroom.is_run_by(&action, member))
@@ -415,11 +430,6 @@ impl Sending {
             Kind::Ask(_) | Kind::Answer | Kind::Notice | Kind::Offer => None,
         };
         let Comers { awake, asleep } = comers;
-        // A notice alone has nobody come.
-        let comes = match ask.kind {
-            Kind::Ask(_) => Reach::sessions(&awake)?,
-            Kind::Answer | Kind::Notice | Kind::Prompt | Kind::Offer => Vec::new(),
-        };
         let asked = merge.as_ref().map(|merge| merge.pr.clone());
         let files = resolves
             .as_mut()
@@ -584,10 +594,7 @@ impl Sending {
                 .or(Some(at))
         };
         let unopened = self.unopened(&sent, &sessions);
-        let comes = match sessions.is_empty() {
-            true => comes,
-            false => Vec::new(),
-        };
+        let comes = self.coming(&sent, awake);
         let comes = comes.iter().map(|one| reach.directory.name_of(one));
         let comes = comes.collect();
         let to = sessions

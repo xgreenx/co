@@ -720,7 +720,7 @@ pub struct CalledSends {
     pub board: CallBoard,
     /// Has the duty look again: an ask for a verdict may open a seat.
     pub news: CallNews,
-    /// Rings for an ask at a research that nobody works on: a free chat goes on with it.
+    /// Rings where a question waits at a research that nobody works on: a free chat goes on with it.
     pub offers: Bell,
 }
 
