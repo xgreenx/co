@@ -837,6 +837,7 @@ pub(crate) fn moved_at(url: &str) -> GitHubEvent {
         branch: None,
         workflow: None,
         base: None,
+        draft: None,
     }
 }
 

@@ -15,6 +15,7 @@ use co_fixtures::github::{
 };
 use co_github::{
     Answers,
+    Base,
     Carry,
     Ci,
     Gh,
@@ -92,6 +93,7 @@ impl Asked {
             branch: None,
             workflow: None,
             base: None,
+            draft: None,
             head: Some(HEAD.parse().expect("a sha")),
             outside: None,
             going,
@@ -367,22 +369,37 @@ fn a_request_that_ends_or_is_ready_has_no_checks_read_again() {
     }
 }
 
-/// Something done beside a request that is no draft, as a label or another text, has its checks read again only where it
-/// names another head.
-/// Breaks: read them at each label; or believe those of the head before a push whose event was lost.
+/// Something done beside a request, as a label or another text, has its checks read again only where it names another head,
+/// another base or the other draft state.
+/// Breaks: read them at each label, or at each of a draft; or believe what was read before a push, a changed base or a return
+/// to draft whose event was lost.
 #[test]
 fn what_is_done_beside_a_request_moves_no_check_of_its_head() {
     let pr: PullRequestRef = PR.parse().expect("a PR link");
     let other = "f".repeat(40);
-    for (head, reads) in [(HEAD, 1), (other.as_str(), 2)] {
-        let runs = runs_that_ended();
+    let into = |branch: &str| Base {
+        branch: branch.to_owned(),
+        tip: other.parse().expect("a sha"),
+    };
+    for (held, head, base, draft, reads) in [
+        (false, HEAD, "main", false, 1),
+        (true, HEAD, "main", true, 1),
+        (false, &other, "main", false, 2),
+        (false, HEAD, "next", false, 2),
+        (false, HEAD, "main", true, 2),
+        (true, HEAD, "main", false, 2),
+    ] {
+        let runs = runs_that_ended()
+            .replace(r#""isDraft": false"#, &format!(r#""isDraft": {held}"#));
         let asked = Asked::of(&[runs.as_str(); 2].map(Answer::ok));
         assert_eq!(asked.reads_at(0), 1);
         asked.checks.hear(&GitHubEvent {
             change: Some(PrChange::Aside),
+            base: Some(into(base)),
+            draft: Some(draft),
             ..GitHubEvent::merged(&pr, &head.parse().expect("a sha"))
         });
-        assert_eq!(asked.reads_at(1), reads, "{head}");
+        assert_eq!(asked.reads_at(1), reads, "{held}: {head}, {base}, {draft}");
     }
 }
 

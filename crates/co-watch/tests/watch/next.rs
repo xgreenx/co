@@ -8,6 +8,7 @@ use std::{
     },
     convert::Infallible,
     fs,
+    mem,
     slice,
     sync::{
         Arc,
@@ -92,6 +93,7 @@ use co_github::{
     Act,
     Activity,
     Answers,
+    Base,
     ByPr,
     Carry,
     CheckStands,
@@ -415,6 +417,7 @@ fn event(kind: Kind) -> GitHubEvent {
         branch: None,
         workflow: None,
         base: None,
+        draft: None,
     }
 }
 
@@ -3471,9 +3474,9 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
     assert_eq!(files(), Some(vec!["b.rs".to_owned()]));
 }
 
-/// Something done beside a request, as a label or another text, moves nothing that is held of it at the head it names.
-/// Breaks: ask at each label; or pass over one that names another head, as the push before it may be lost, or a changed
-/// title, base or merge by itself.
+/// Something done beside a request, as a label or another text, moves nothing that is held of it as the event names it.
+/// Breaks: ask at each label; or pass over one that names another head, another base or a draft, as the event before it may
+/// be lost, or a changed title, base or merge by itself.
 #[test]
 fn what_is_done_beside_a_request_asks_nothing_of_it() {
     let round = Round::of(ci(HEAD, RollupState::Success, &[]));
@@ -3483,18 +3486,62 @@ fn what_is_done_beside_a_request_asks_nothing_of_it() {
         round.asks(Duration::from_secs(second), ["merge_states", "looks"])
     };
     assert_eq!(asks(), [0, 1], "the first look");
-    for (head, change, asked) in [
-        (HEAD, PrChange::Aside, [0, 0]),
-        (MERGED, PrChange::Aside, [0, 1]),
-        (HEAD, PrChange::Edited, [0, 1]),
+    for (head, base, draft, change, asked) in [
+        (HEAD, "main", false, PrChange::Aside, [0, 0]),
+        (MERGED, "main", false, PrChange::Aside, [0, 1]),
+        (HEAD, "next", false, PrChange::Aside, [0, 1]),
+        (HEAD, "main", true, PrChange::Aside, [0, 1]),
+        (HEAD, "main", false, PrChange::Edited, [0, 1]),
     ] {
         round.hears(GitHubEvent {
             head: Some(commit_id(head)),
             change: Some(change),
+            base: Some(Base {
+                branch: base.to_owned(),
+                tip: commit_id(MERGED),
+            }),
+            draft: Some(draft),
             ..event(Kind::PullRequest)
         });
-        assert_eq!(asks(), asked, "{change:?} at {head}");
+        assert_eq!(asks(), asked, "{change:?} at {head}, {base}, {draft}");
     }
+}
+
+/// The event of a push was lost, and the list of its repository, read for another request, shows the new head while the
+/// request itself is held at the old one. Break: take the request for known at a head that the list alone has.
+#[test]
+fn a_label_at_a_head_that_the_list_alone_has_mends_a_lost_push() {
+    let mut round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let pr = pull(URL);
+    let asks = |round: &Round, second| round.asks(Duration::from_secs(second), ["looks"]);
+    assert_eq!(asks(&round, 1), [1], "the first look");
+    let mut lists = github(ci(HEAD, RollupState::Success, &[]));
+    let pushed = OpenPull {
+        pr: pr.clone(),
+        title: String::new(),
+        body: String::new(),
+        draft: false,
+        opened: Stopped.now().into(),
+        branch: "t9".to_owned(),
+        base: "main".to_owned(),
+        fork: false,
+        ours: true,
+        lines: 1,
+        files: Vec::new(),
+        commits: vec![commit_id(MERGED)],
+    };
+    lists.open_in.insert(pr.repo.to_string(), vec![pushed]);
+    let own = mem::replace(&mut round.looks.github, Arc::new(lists));
+    round.standings.work_goes_on_in([pr.repo].into());
+    round.standings.list_open(&round.looks);
+    round.looks.github = own;
+
+    round.hears(GitHubEvent {
+        head: Some(commit_id(MERGED)),
+        change: Some(PrChange::Aside),
+        ..event(Kind::PullRequest)
+    });
+    assert_eq!(asks(&round, 2), [1]);
 }
 
 /// GitHub tells of one act by several events, and one look answers them all. Break: begin it at the first of them.

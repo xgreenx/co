@@ -223,6 +223,7 @@ impl Approving {
             branch: None,
             workflow: None,
             base: None,
+            draft: None,
         });
     }
 

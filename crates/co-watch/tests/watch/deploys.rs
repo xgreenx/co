@@ -265,6 +265,7 @@ pub(crate) fn event(kind: Kind, repo: &str, head: &str) -> GitHubEvent {
         branch: None,
         workflow: None,
         base: None,
+        draft: None,
     }
 }
 

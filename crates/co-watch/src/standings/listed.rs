@@ -12,7 +12,6 @@ use std::{
 use co_core::{
     PullRequestRef,
     Repo,
-    Sha,
 };
 use co_github::{
     GitHub,
@@ -21,9 +20,12 @@ use co_github::{
 use co_ledger::Projects;
 use jiff::Timestamp;
 
-use crate::callersindex::{
-    ReviewBase,
-    UnderReview,
+use crate::{
+    callersindex::{
+        ReviewBase,
+        UnderReview,
+    },
+    event::GitHubEvent,
 };
 
 use super::{
@@ -115,10 +117,16 @@ impl Listed {
         owners.chain(repos.map(|(repo, of)| (repo.to_string(), of.fault.as_deref())))
     }
 
-    /// Whether it tells of `pr` at `head`.
-    pub(crate) fn has(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+    /// Whether it tells of `pr` as `event` names it.
+    pub(crate) fn has(&self, pr: &PullRequestRef, event: &GitHubEvent) -> bool {
         let mut open = self.of(&pr.repo).iter();
-        open.any(|one| one.name.pull_request() == Some(pr) && one.head == *head)
+        open.any(|one| {
+            let is_found = match &one.base {
+                ReviewBase::Branch(base) => event.finds_as(&one.head, base, one.draft),
+                ReviewBase::Commit(_) => false,
+            };
+            one.name.pull_request() == Some(pr) && is_found
+        })
     }
 
     /// Those that GitHub did not give.

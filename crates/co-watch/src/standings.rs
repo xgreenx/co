@@ -768,12 +768,14 @@ impl Told {
         &self.carried
     }
 
-    /// The request beside which `event` did something, where it is known at the head that the event names.
+    /// The request beside which `event` did something, where it is known as the event names it: by its own checks, and by the
+    /// list of its repository only where none are told, as that may be newer than they are.
     fn aside(&self, event: &GitHubEvent) -> Option<PullRequestRef> {
-        let (pr, head) = (event.request()?, event.head.as_ref()?);
-        let known = self.of(&pr).and_then(|standing| standing.ci.as_ref());
-        let is_known =
-            known.is_some_and(|ci| ci.head == *head) || self.listed.has(&pr, head);
+        let pr = event.request()?;
+        let is_known = match self.of(&pr).and_then(|standing| standing.ci.as_ref()) {
+            Some(ci) => event.finds_as(&ci.head, &ci.base, ci.draft),
+            None => self.listed.has(&pr, event),
+        };
         (event.change == Some(PrChange::Aside) && is_known).then_some(pr)
     }
 

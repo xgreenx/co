@@ -1024,6 +1024,7 @@ fn an_event_asks_only_about_the_request_at_its_commit() {
             branch: None,
             workflow: None,
             base: None,
+            draft: None,
         });
         let again = company.look(&first.0, &moved);
         [first.1, again.1]

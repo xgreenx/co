@@ -2,7 +2,7 @@
 //! moves it, it is [`PERIOD`] old, or [`STANDS`] where GitHub announces its next change, or the head's wait for its first
 //! workflow ends. While checks run, the first red one moves it, and after that the end of a suite; once all have ended,
 //! any event of a check does, as a rerun starts. A request that ends, or is a draft no more, moves nothing at the same
-//! head. A workflow's run moves nothing: its suite tells of its end, and its checks of its start.
+//! head and base. A workflow's run moves nothing: its suite tells of its end, and its checks of its start.
 
 use crate::{
     event::{
@@ -160,12 +160,10 @@ impl Kept {
             // Its end, or that it is a draft no more, changes no check. Closed, it may have got another head untold.
             Kind::PullRequest => match event.change {
                 Some(PrChange::State | PrChange::Ready) => {
-                    event.head.as_ref() != Some(&ci.head)
+                    !event.finds(&ci.head, &ci.base)
                 }
-                // Before it the event of a push may have been lost, which the head shows, or that of a draft made ready.
-                Some(PrChange::Aside) => {
-                    ci.draft || event.head.as_ref() != Some(&ci.head)
-                }
+                // Before it the event of a push, of another base or of the draft state may have been lost.
+                Some(PrChange::Aside) => !event.finds_as(&ci.head, &ci.base, ci.draft),
                 Some(PrChange::Pushed | PrChange::Edited) | None => true,
             },
             _ if event.head.as_ref().is_some_and(|head| *head != ci.head) => true,

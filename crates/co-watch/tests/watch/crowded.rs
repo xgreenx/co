@@ -563,6 +563,7 @@ pub(crate) fn event(kind: Kind, change: Option<PrChange>) -> GitHubEvent {
         branch: None,
         workflow: None,
         base: None,
+        draft: None,
     }
 }
 

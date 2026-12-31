@@ -384,6 +384,7 @@ impl Desk {
             branch: None,
             workflow: None,
             base: None,
+            draft: None,
         });
     }
 
