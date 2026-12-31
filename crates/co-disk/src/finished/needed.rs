@@ -2,6 +2,7 @@
 
 use std::{
     cell::LazyCell,
+    collections::BTreeSet,
     fs,
     io,
     path::Path,
@@ -40,11 +41,14 @@ impl Checkout {
 }
 
 impl Finished<'_> {
-    /// What the clones below the members' folders borrow, read once it is asked for.
+    /// What the repositories borrow that stand beside the members' folders or in them, read once it is asked for: a folder
+    /// beside them, which the settings do not name, may borrow too.
     pub(crate) fn lent(&self) -> Borrowed<'_> {
         LazyCell::new(Box::new(|| {
             let clones = self.disk.rules.clones.iter();
-            Lent::below(clones.map(|beside| self.disk.home.join(beside)))
+            let around: BTreeSet<&Path> =
+                clones.filter_map(|beside| beside.parent()).collect();
+            Lent::below(around.into_iter().map(|top| self.disk.home.join(top)))
                 .map_err(|why| format!("we can't tell which clones borrow: {why}"))
         }))
     }

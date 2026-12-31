@@ -468,14 +468,15 @@ fn a_branch_made_during_the_round_keeps_the_clone() {
     assert_eq!(shop.goes(TRIED), [CLONE]);
 }
 
-/// Breaks: delete the objects that another clone reads, one deeper in a folder or a bare one too; or keep a clone for one that
-/// goes with it.
+/// Breaks: delete the objects that another clone reads, one deeper in a folder, a bare one or one beside the members' folders
+/// too; or keep a clone for one that goes with it.
 #[test]
 fn a_clone_from_which_another_borrows_stays() {
     for (borrower, kind) in [
         ("../borrower", "--no-bare"),
         ("../notes/deep/borrower", "--no-bare"),
         ("../borrower.git", "--bare"),
+        ("../../manager/review/borrower", "--no-bare"),
     ] {
         let shop = Shop::new(PrState::Merged);
         assert_eq!(shop.goes(LEFT), [TREE]);
