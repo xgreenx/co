@@ -40,6 +40,8 @@ use co_store::{
     roster::{
         Change,
         Except,
+        Rest,
+        RestEnd,
     },
 };
 use co_watch::{
@@ -125,6 +127,27 @@ impl Desk {
             stops: None,
         };
         self.roster(lifted, "lifted");
+    }
+
+    /// The member `name` is put to rest at `clock`.
+    fn rests(&self, clock: &str, name: &str) {
+        let rest = Rest {
+            at: Desk::moment(clock),
+            name: name.to_owned(),
+            by: CHEF.to_owned(),
+            why: "a test".to_owned(),
+            size: None,
+        };
+        self.roster(Change::Rest(rest), "rest");
+    }
+
+    fn ends_rest(&self, clock: &str, name: &str) {
+        let end = RestEnd {
+            at: Desk::moment(clock),
+            name: name.to_owned(),
+            by: CHEF.to_owned(),
+        };
+        self.roster(Change::RestEnd(end), "rest");
     }
 
     /// What a pass at `clock` asked the cook, where one point has 15 minutes and three have 40.
@@ -554,4 +577,56 @@ fn the_question_about_rows_taken_together_lies_at_the_first() {
     let sent = desk.sends("10:40").into_iter();
     let to: Vec<_> = sent.flat_map(|(to, ..)| to).collect();
     assert_eq!(to, [oven]);
+}
+
+/// Breaks: ask a member at rest about its row; leave the question from before the rest open, or tell the lead that nobody answered
+/// it; ask it no more once the rest ended; or count the rest as time used, also one that came and went between two passes.
+#[test]
+fn a_member_at_rest_is_asked_nothing_and_its_rest_is_no_time_used() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    desk.rests("10:05", "cook");
+    desk.ends_rest("10:15", "cook");
+    assert_eq!(desk.asks("10:29"), [""; 0]);
+    assert_eq!(
+        desk.asks("10:30").len(),
+        1,
+        "half of its time without the rest"
+    );
+    assert_eq!(desk.asks("10:50").len(), 1, "all of it");
+    assert_eq!(desk.open(COOK), 1);
+    desk.rests("10:55", "cook");
+    assert_eq!(desk.sends("11:05"), []);
+    assert_eq!(desk.open(COOK), 0, "the question is taken back");
+    assert_eq!(desk.sends("13:00"), []);
+    desk.ends_rest("13:00", "cook");
+    let again = desk.asks("13:05");
+    assert!(
+        matches!(&again[..], [one] if one.contains("50 min used of 40 min")),
+        "{again:?}"
+    );
+}
+
+/// Breaks: ask a lead at rest about the asks in its hands; count its rest for their time; or ask again of one that it was asked
+/// about before the rest.
+#[test]
+fn a_lead_at_rest_is_asked_of_no_ask() {
+    let desk = Desk::kitchen(&[]);
+    desk.hire(CHEF, "chef", "team-lead");
+    desk.hands(CHEF, "10:00", "M-200101");
+    assert_eq!(desk.asks_of(CHEF, "10:15").len(), 1);
+    let second = desk.hands(CHEF, "10:20", "M-200102");
+    desk.rests("10:30", "chef");
+    assert_eq!(desk.sends("11:30"), []);
+    desk.ends_rest("11:30", "chef");
+    assert_eq!(desk.sends("11:34"), []);
+    let asked = desk.asks_of(CHEF, "11:35");
+    let [asked] = &asked[..] else {
+        panic!("{asked:?}");
+    };
+    assert!(
+        asked.contains(&format!("- {second} from baker, 15 min with you")),
+        "{asked}"
+    );
+    assert!(!asked.contains("M-200101"), "{asked}");
 }

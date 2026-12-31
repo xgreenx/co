@@ -1,6 +1,10 @@
 //! Members put to rest: `co` offers them no work until somebody ends their rest.
 
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    ops::Range,
+};
 
 use co_core::{
     At,
@@ -60,6 +64,22 @@ impl Roster {
     /// The rest that the member `name` was put to; none while it takes work.
     pub fn rest_of(&self, name: &str) -> Option<&Rest> {
         self.rests.get(name)
+    }
+
+    /// The sessions of the members put to rest.
+    pub(crate) fn resting(&self) -> BTreeSet<String> {
+        let members = self.members().iter();
+        let resting = members.filter(|member| self.rest_of(&member.name).is_some());
+        resting.map(|member| member.session.clone()).collect()
+    }
+
+    /// When the member `name` was at rest; a rest that stands has no end yet.
+    pub fn rest_times(&self, name: &str) -> Vec<Range<Timestamp>> {
+        let ended = self.ended_rests.get(name).into_iter().flatten().cloned();
+        let stands = self
+            .rest_of(name)
+            .map(|rest| rest.at.into()..Timestamp::MAX);
+        ended.chain(stands).collect()
     }
 
     /// The line at `now` by which `by` puts the member `name` to rest: one at rest stays there since the same moment, so an ask

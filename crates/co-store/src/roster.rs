@@ -8,7 +8,10 @@ use std::{
     },
     fmt,
     mem,
-    ops::Not,
+    ops::{
+        Not,
+        Range,
+    },
     str::FromStr,
     time::SystemTime,
 };
@@ -606,6 +609,8 @@ pub struct Roster {
     pub fired: BTreeSet<String>,
     /// The members put to rest, by name.
     rests: BTreeMap<String, Rest>,
+    /// The rests that ended, by the member's name.
+    ended_rests: BTreeMap<String, Vec<Range<Timestamp>>>,
     /// The hold that stands, as the owner said it last.
     pub hold: Option<Hold>,
     /// The newest holds that no lift has ended.
@@ -797,7 +802,10 @@ impl Roster {
                 self.rests.insert(rest.name.clone(), rest);
             }
             Change::RestEnd(end) => {
-                self.rests.remove(&end.name);
+                if let Some(rest) = self.rests.remove(&end.name) {
+                    let ended = rest.at.into()..end.at.into();
+                    self.ended_rests.entry(end.name).or_default().push(ended);
+                }
             }
             Change::Agreed(agreed) => {
                 let round = (agreed.research.clone(), agreed.round);
@@ -1103,13 +1111,9 @@ impl Roster {
             .iter()
             .filter(|member| limits.off(&member.name).is_some());
         let gone = self.fired.iter().chain(off.map(|member| &member.session));
-        let resting = self
-            .members
-            .iter()
-            .filter(|member| self.rest_of(&member.name).is_some());
         Absent {
             gone: gone.cloned().collect(),
-            resting: resting.map(|member| member.session.clone()).collect(),
+            resting: self.resting(),
         }
     }
 
