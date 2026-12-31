@@ -692,6 +692,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-licences"
+version = "0.1.0"
+dependencies = [
+ "cargo_metadata",
+ "indexmap",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "co-lints"
 version = "0.1.0"
 dependencies = [
@@ -1051,12 +1063,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-stranger"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "rustix",
+ "shlex",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "co-sys"
 version = "0.1.0"
 dependencies = [
  "libc",
  "rustix",
  "tempfile",
+]
+
+[[package]]
+name = "co-trial"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
