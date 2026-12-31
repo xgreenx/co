@@ -111,8 +111,8 @@ use crate::{
 /// runs.toml has members hear which branch to begin on. Its merge answers its line. It stops on what the repo's people wrote
 /// since the last approval, a reviewer's changes and a failed or running check, until --read names the moment it
 /// printed: what came since stops it again. It stops at a note `changes/*.do.md` that the change brings into co's
-/// repository, until --done says what was prepared for it or who does what: a version stops at each note that nobody
-/// answered. It stops always at a moved head, a conflict, a person's changes request,
+/// repository or alters there, until --done says what was prepared for it or who does what: a version stops at each note
+/// that nobody answered. It stops always at a moved head, a conflict, a person's changes request,
 /// a base that is not the default branch, while that file or build/routing.toml does not read there, or for a change
 /// it leaves to the owner unless --decision names the owner's recorded yes, while a member holds it or a request
 /// that its description links and its head joins, and for every PR while the owner's stop of all work stands. It
@@ -148,8 +148,8 @@ pub struct MergeArgs {
     /// the newest run that tells is red, where the branch's row in build/runs.toml says `stops_merges`.
     #[arg(long, value_name = "WHAT IS RED")]
     mends: Option<String>,
-    /// What you prepared for the note `changes/*.do.md` that this PR brings into co's repository, or who does what once the
-    /// version serves, for one PR a call. Without it the merge stops and prints the note.
+    /// What you prepared for the note `changes/*.do.md` that this PR brings into co's repository or alters there, or who does what
+    /// once the version serves, for one PR a call. Without it the merge stops and prints the note.
     #[arg(long, value_name = "WHAT YOU DID")]
     done: Option<String>,
 }

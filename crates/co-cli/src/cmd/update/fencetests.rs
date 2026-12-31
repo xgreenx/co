@@ -73,15 +73,14 @@ impl Way<'_> {
         };
         let file = Way::fence_tests_end(&self.update.builds);
         let unkept = |e| Refusal::new(format!("{}: {e}", file.display()));
-        let ran = match LastCall::read(&file).map_err(unkept)? {
-            Some(LastCall {
-                end: End::Ran { commit, .. },
-                ..
-            }) => Some(commit),
-            _ => None,
+        let last = LastCall::read(&file).map_err(unkept)?.map(|last| last.end);
+        let (ran, waits) = match last {
+            Some(End::Ran { commit, .. }) => (Some(commit), None),
+            Some(End::GaveWay { since }) => (None, Some(since)),
+            Some(End::NotRun { .. }) | None => (None, None),
         };
         let mut found = None;
-        let end = match self.tested(ran.as_ref(), &mut found, out) {
+        let end = match self.tested((ran.as_ref(), waits), &mut found, out) {
             Ok(None) => return Ok(()),
             Ok(Some(end)) => end,
             Err(why) => {
@@ -100,10 +99,10 @@ impl Way<'_> {
     }
 
     /// What came of the tests, at the commit `found`; none where no change touches them since they `ran`, whatever came of
-    /// them then, or where the build of a version goes first.
+    /// them then. They have given way to the builds of versions since `waits`, where the call before did.
     fn tested(
         &self,
-        ran: Option<&Sha>,
+        (ran, waits): (Option<&Sha>, Option<Timestamp>),
         found: &mut Option<Sha>,
         out: &mut dyn Write,
     ) -> Result<Option<End>, Refusal> {
@@ -125,7 +124,8 @@ impl Way<'_> {
         let newer = |than: &Commit| Ok(self.passed_since(than)?.map(apart));
         let results = self.builds.tests(&mut wanted, &newer);
         if matches!(results, Err(Unbuilt::GivesWay)) {
-            return Ok(None);
+            let since = waits.unwrap_or_else(Timestamp::now);
+            return Ok(Some(End::GaveWay { since }));
         }
         let commit = wanted.commit.rev;
         *found = Some(commit.clone());

@@ -16,6 +16,7 @@ use std::{
             AtomicUsize,
             Ordering,
         },
+        mpsc,
     },
     time::{
         Duration,
@@ -3302,11 +3303,12 @@ fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
         }
         standings.list_open(&looks);
         let calls = github.take_calls();
-        if let Some(lists) = calls.get("open_pulls") {
+        if let Some(lists) = calls.get("open_heads") {
+            assert_eq!(lists.calls, 1, "one question for all of them");
             whys.lock().expect("no panic").push(lists.whys.clone());
         }
-        ["open_pulls", "repositories"]
-            .map(|name| calls.get(name).map_or(0, |called| called.calls))
+        ["open_heads", "repositories"]
+            .map(|name| calls.get(name).map_or(0, |called| called.items))
     };
     let is_told = |head: &str| {
         let told = UnderReview {
@@ -3350,6 +3352,12 @@ fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
     standings.hear(&pushed);
     assert_eq!(asked(Some(MERGED), None), [1, 0]);
     is_told(MERGED);
+    standings.hear(&GitHubEvent {
+        head: Some(commit_id(MERGED)),
+        change: Some(PrChange::Aside),
+        ..pushed.clone()
+    });
+    assert_eq!(asked(Some(MERGED), None), [0, 0], "it is listed so");
 
     desk.folder.clock().pass(Duration::from_secs(5 * 60));
     let [_, accounts] = asked(Some(MERGED), owned());
@@ -3387,16 +3395,15 @@ fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
         .map(|whys| whys.iter().map(String::as_str).collect())
         .collect();
     let (unread, moved) = ("not read yet", "another request");
-    let lost = "events may be lost";
     let asked_again = [
         vec![unread],
         vec![moved],
         vec![moved],
-        vec![lost, unread],
+        vec!["not read yet and events may be lost"],
         vec![unread],
         vec![moved],
         vec![moved],
-        vec!["a look that failed", lost],
+        vec!["a look that failed and events may be lost"],
     ];
     assert_eq!(whys, asked_again);
 }
@@ -3462,6 +3469,65 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
     assert_eq!(files(), None, "another head");
     standings.list(&pushed, &kept, standings.changes());
     assert_eq!(files(), Some(vec!["b.rs".to_owned()]));
+}
+
+/// Something done beside a request, as a label or another text, moves nothing that is held of it at the head it names.
+/// Breaks: ask at each label; or pass over one that names another head, as the push before it may be lost, or a changed
+/// title, base or merge by itself.
+#[test]
+fn what_is_done_beside_a_request_asks_nothing_of_it() {
+    let round = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let mut second = 0;
+    let mut asks = || {
+        second += 1;
+        round.asks(Duration::from_secs(second), ["merge_states", "looks"])
+    };
+    assert_eq!(asks(), [0, 1], "the first look");
+    for (head, change, asked) in [
+        (HEAD, PrChange::Aside, [0, 0]),
+        (MERGED, PrChange::Aside, [0, 1]),
+        (HEAD, PrChange::Edited, [0, 1]),
+    ] {
+        round.hears(GitHubEvent {
+            head: Some(commit_id(head)),
+            change: Some(change),
+            ..event(Kind::PullRequest)
+        });
+        assert_eq!(asks(), asked, "{change:?} at {head}");
+    }
+}
+
+/// GitHub tells of one act by several events, and one look answers them all. Break: begin it at the first of them.
+#[test]
+fn the_events_of_one_act_are_answered_by_one_look() {
+    let Round {
+        standings,
+        github,
+        looks,
+        desk,
+        _known: known,
+        ..
+    } = Round::of(ci(HEAD, RollupState::Success, &[]));
+    let (looked, ended) = mpsc::channel();
+    let follows = Arc::clone(&standings).follow(looks, move || {
+        let _ = looked.send(());
+    });
+    follows.expect("a thread");
+    let long = Duration::from_secs(30);
+    ended.recv_timeout(long).expect("the first look");
+    github.take_calls();
+    for change in [PrChange::Pushed, PrChange::Edited, PrChange::Edited] {
+        standings.hear(&GitHubEvent {
+            head: Some(commit_id(HEAD)),
+            change: Some(change),
+            ..event(Kind::PullRequest)
+        });
+        let early = ended.recv_timeout(Duration::from_secs(1));
+        assert!(early.is_err(), "a look between two events");
+    }
+    ended.recv_timeout(long).expect("the look they call for");
+    assert_eq!(github.take_calls()["looks"].calls, 1);
+    drop((desk, known));
 }
 
 /// The requests under review are told once a look has read them, a draft's left out, and whether the company opened each.

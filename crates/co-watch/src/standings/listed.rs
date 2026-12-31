@@ -12,10 +12,11 @@ use std::{
 use co_core::{
     PullRequestRef,
     Repo,
+    Sha,
 };
 use co_github::{
     GitHub,
-    OpenPull,
+    OpenHead,
 };
 use co_ledger::Projects;
 use jiff::Timestamp;
@@ -66,18 +67,18 @@ struct OfRepo {
 }
 
 impl UnderReview {
-    /// One that GitHub's list alone tells of, which does not say who opened it; none for one without a commit.
-    fn listed(pull: OpenPull) -> Option<UnderReview> {
-        Some(UnderReview {
-            name: pull.pr.into(),
-            head: pull.commits.last()?.clone(),
-            base: ReviewBase::Branch(pull.base),
+    /// One that GitHub's list alone tells of, which does not say who opened it.
+    fn listed(open: OpenHead) -> UnderReview {
+        UnderReview {
+            name: open.pr.into(),
+            head: open.head,
+            base: ReviewBase::Branch(open.base),
             ours: false,
             branch: None,
             below: None,
-            draft: pull.draft,
+            draft: open.draft,
             pushed: None,
-        })
+        }
     }
 }
 
@@ -112,6 +113,12 @@ impl Listed {
         let owners = owners.map(|(owner, of)| (owner.clone(), of.fault.as_deref()));
         let repos = self.open.iter().flatten();
         owners.chain(repos.map(|(repo, of)| (repo.to_string(), of.fault.as_deref())))
+    }
+
+    /// Whether it tells of `pr` at `head`.
+    pub(crate) fn has(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        let mut open = self.of(&pr.repo).iter();
+        open.any(|one| one.name.pull_request() == Some(pr) && one.head == *head)
     }
 
     /// Those that GitHub did not give.
@@ -186,7 +193,7 @@ impl Listed {
         repos
     }
 
-    /// Asks `github` at `now` for each repository of `projects` and of `worked` whose list does not stand, by `follows` as
+    /// Asks `github` at `now`, once for all, for each repository of `projects` and of `worked` whose list does not stand, by `follows` as
     /// [`super::Outside::follows`] has it, and gives whether that told anything new, as that a repository has no request, or
     /// that a list reads no more. What it told before stays where it does not answer, and is asked for again after [`PERIOD`]
     /// or a change.
@@ -205,6 +212,8 @@ impl Listed {
         let had = kept.len();
         kept.retain(|repo, _| repos.contains(repo));
         let mut is_new = is_first || kept.len() < had;
+        let mut due = Vec::new();
+        let mut whys = Vec::new();
         for repo in repos {
             let unread = !kept.contains_key(&repo);
             is_new |= unread;
@@ -216,16 +225,24 @@ impl Listed {
             if stands {
                 continue;
             }
-            let why = match of.asked {
+            whys.push(match of.asked {
                 None if unread => Why::Unread,
                 None => Why::Others,
                 Some(_) if of.failed => Why::Owed,
                 Some(_) => Why::Lost,
-            };
-            match Whys::from_iter([why]).ask(|| github.open_pulls(&repo)) {
-                Ok(pulls) => {
+            });
+            due.push(repo);
+        }
+        let told = match due.is_empty() {
+            true => BTreeMap::new(),
+            false => Whys::from_iter(whys).ask(|| github.open_heads(&due)),
+        };
+        for (repo, told) in told {
+            let of = kept.entry(repo.clone()).or_default();
+            match told {
+                Ok(heads) => {
                     let mut open: Vec<UnderReview> =
-                        pulls.into_iter().filter_map(UnderReview::listed).collect();
+                        heads.into_iter().map(UnderReview::listed).collect();
                     open.sort_by(|one, other| one.name.cmp(&other.name));
                     is_new |= open != of.open;
                     *of = OfRepo {

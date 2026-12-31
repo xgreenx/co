@@ -88,6 +88,7 @@ use crate::github::{
         MergeState,
         Merged,
         Note,
+        OpenHead,
         OpenPull,
         Opened,
         PostId,
@@ -328,6 +329,9 @@ pub trait GitHub: Sync {
     fn repositories(&self, owner: &str) -> Result<Vec<Repo>>;
     /// The open pull requests of `repo`, up to a hundred, the one that changed last first.
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>>;
+    /// The heads of the open pull requests of each of `repos`, up to a hundred of each, or why GitHub did not tell them: one
+    /// question for all repositories of an account.
+    fn open_heads(&self, repos: &[Repo]) -> BTreeMap<Repo, Result<Vec<OpenHead>>>;
     /// The annotations of a check run.
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>>;
     /// The text of each file of `paths` at a ref, by its path; None where the ref's commit has no such file.

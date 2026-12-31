@@ -17,6 +17,27 @@ const FILES: [&str; 2] = ["config.toml", "config"];
 /// The beginnings of the variables by which the system's loader takes in a library.
 const LOADERS: [&str; 2] = ["DYLD_", "LD_"];
 
+/// The keys at the top of cargo's settings that start nothing in a light command and are not read here. A key that is neither
+/// among them nor in [`Settings`] is refused, as a later cargo may start a program by it.
+const HARMLESS: [&str; 16] = [
+    "build",
+    "cache",
+    "cargo-new",
+    "doc",
+    "future-incompat-report",
+    "http",
+    "install",
+    "net",
+    "patch",
+    "paths",
+    "profile",
+    "resolver",
+    "source",
+    "target",
+    "term",
+    "unstable",
+];
+
 /// What one file of cargo's settings says of programs and libraries. The toolchain's variables go before the wrappers,
 /// the compiler and the flags that it names.
 #[derive(Debug, Default, Deserialize)]
@@ -29,6 +50,8 @@ struct Settings {
     host: Option<IgnoredAny>,
     env: BTreeMap<String, IgnoredAny>,
     alias: BTreeMap<String, IgnoredAny>,
+    #[serde(flatten)]
+    others: BTreeMap<String, IgnoredAny>,
 }
 
 /// What they say of a registry.
@@ -74,6 +97,12 @@ impl Settings {
         };
         whole.or_else(registry).or_else(library).or_else(alias)
     }
+
+    /// The first key at the top that is neither read here nor [`HARMLESS`].
+    fn unknown(&self) -> Option<&str> {
+        let mut others = self.others.keys().map(String::as_str);
+        others.find(|key| !HARMLESS.contains(key))
+    }
 }
 
 /// The folder where cargo starts.
@@ -102,6 +131,12 @@ impl Checkout for Path {
             if let Some(key) = settings.starts(words) {
                 return Err(unread(format!(
                     "`{key}` has cargo start more than the toolchain, and a light command starts that alone: leave it out"
+                )));
+            }
+            if let Some(key) = settings.unknown() {
+                return Err(unread(format!(
+                    "co does not know whether `{key}` has cargo start more than the toolchain, and a light command starts \
+                     that alone: leave it out"
                 )));
             }
         }

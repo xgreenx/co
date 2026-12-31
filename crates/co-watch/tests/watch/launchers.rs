@@ -43,6 +43,8 @@ struct Launchd {
     ada: Mutex<Has>,
     /// Whether it loads no job.
     is_closed: Mutex<bool>,
+    /// Whether it unloads no job.
+    holds: Mutex<bool>,
     calls: Mutex<Vec<String>>,
 }
 
@@ -83,6 +85,7 @@ impl CommandRunner for Launchd {
                 };
                 said = format!("{last} = {{\n\tpath = /agents/ada.plist\n{state}\n}}\n");
             }
+            ("bootout", _) if *self.holds.lock().expect("whether") => code = 5,
             ("bootout", _) => self.set(Has::Nothing),
             ("bootstrap", _) if *self.is_closed.lock().expect("whether") => code = 5,
             ("bootstrap", _) => self.set(Has::Runs),
@@ -104,7 +107,7 @@ impl CommandRunner for Launchd {
 }
 
 /// Breaks: unload a launcher that runs, or one before its file is written down; load one that a person unloaded; forget one
-/// that did not load; or tell of it at each pass.
+/// that did not load; tell of it at each pass; or tell a person to load one that launchd still has.
 #[test]
 fn a_launcher_that_launchd_refuses_to_start_is_loaded_anew() {
     let folder = TempDir::new().expect("a folder");
@@ -114,6 +117,7 @@ fn a_launcher_that_launchd_refuses_to_start_is_loaded_anew() {
     let launchd = Arc::new(Launchd {
         ada: Mutex::new(Has::Runs),
         is_closed: Mutex::default(),
+        holds: Mutex::default(),
         calls: Mutex::default(),
     });
     let mut duty = Launchers {
@@ -151,9 +155,18 @@ fn a_launcher_that_launchd_refuses_to_start_is_loaded_anew() {
     let (texts, noted, _) = pass();
     assert_eq!((texts.len(), noted), (1, 1));
     assert!(texts[0].contains("'/agents/ada.plist'"), "{}", texts[0]);
+    assert!(!texts[0].contains("bootout"), "{}", texts[0]);
     assert_eq!(pass(), (Vec::new(), 1, false));
     launchd.calls();
     launchd.close(false);
     assert_eq!(pass(), quiet());
     assert_eq!(launchd.calls(), ["bootstrap ada"]);
+
+    launchd.set(Has::Refuses);
+    *launchd.holds.lock().expect("whether") = true;
+    pass();
+    let (texts, ..) = pass();
+    let unload = texts[0].find("`launchctl bootout gui/$(id -u)/");
+    let load = texts[0].find("`launchctl bootstrap gui/$(id -u)");
+    assert!(unload.is_some() && unload < load, "{}", texts[0]);
 }

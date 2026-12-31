@@ -192,6 +192,31 @@ fn a_call_that_ran_no_tests_is_tried_later_and_told_at_the_second() {
     assert_eq!(case.after(not_run()).1.len(), 1);
 }
 
+/// Breaks: try again at once, or only at the next news or hour; tell of the first call that gave way, or of each after three
+/// hours; or say nothing.
+#[test]
+fn tests_that_give_way_for_hours_are_tried_again_and_told_once() {
+    let mut case = Case::open();
+    case.pass();
+    let since = Timestamp::from_second(1).expect("a time");
+    let hour = 60 * 60;
+    for (ended, tells) in [(1, 0), (hour, 0), (4 * hour, 1), (5 * hour, 0)] {
+        case.ended = ended;
+        let (started, told) = case.after(End::GaveWay { since });
+        assert!(!started, "{ended}");
+        assert_eq!(told.len(), tells, "{ended}: {told:?}");
+        let next = case.duty.every(Timestamp::UNIX_EPOCH);
+        assert_eq!(next.as_secs(), 10 * 60, "{ended}");
+        // News between them, or the ten minutes.
+        assert_eq!(case.pass(), (true, vec![]));
+        assert_eq!(case.duty.every(Timestamp::UNIX_EPOCH).as_secs(), 60 * 60);
+    }
+    // The next that give way are counted anew.
+    case.after(ran('a', &[]));
+    let since = Timestamp::from_second(case.ended).expect("a time");
+    assert_eq!(case.after(End::GaveWay { since }).1, []);
+}
+
 /// A commit may have landed while the last one's tests ran. Break: wait an hour for it.
 #[test]
 fn a_run_is_followed_by_a_look_for_the_next_commit() {

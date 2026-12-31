@@ -77,6 +77,7 @@ use co_github::{
     MergeStatus,
     Merged,
     Note,
+    OpenHead,
     OpenPull,
     Opened,
     PR_FILES,
@@ -1671,6 +1672,33 @@ impl GitHub for FakeGitHub {
         Ok(now
             .or_else(|| self.open_in.get(&repo).cloned())
             .unwrap_or_default())
+    }
+
+    fn open_heads(
+        &self,
+        repos: &[RepoName],
+    ) -> BTreeMap<RepoName, Result<Vec<OpenHead>>> {
+        self.called("open_heads", repos.len());
+        let told = repos.iter().map(|repo| {
+            if self.paused.contains(repo.owner()) {
+                return (repo.clone(), Err(Self::used_up()));
+            }
+            if self.hidden.contains(repo) {
+                let none = Self::none(format!("no repository {repo}"));
+                return (repo.clone(), Err(none));
+            }
+            let open = self.open_in.get(&repo.to_string());
+            let heads = open.into_iter().flatten().filter_map(|one| {
+                Some(OpenHead {
+                    pr: one.pr.clone(),
+                    head: one.commits.last()?.clone(),
+                    base: one.base.clone(),
+                    draft: one.draft,
+                })
+            });
+            (repo.clone(), Ok(heads.collect()))
+        });
+        told.collect()
     }
 
     fn newest(&self, repo: &RepoName) -> Result<Vec<Headline>> {

@@ -74,6 +74,10 @@ enum Action {
     ReadyForReview,
     /// A pull request was made a draft again.
     ConvertedToDraft,
+    /// A pull request was set to merge by itself.
+    AutoMergeEnabled,
+    /// It was set to do so no more.
+    AutoMergeDisabled,
     /// Any other, such as `created`.
     #[serde(other)]
     Other,
@@ -85,7 +89,9 @@ impl From<Action> for PrChange {
             Action::Closed | Action::Reopened => PrChange::State,
             Action::Synchronize => PrChange::Pushed,
             Action::ReadyForReview => PrChange::Ready,
-            Action::ConvertedToDraft => PrChange::Edited,
+            Action::ConvertedToDraft
+            | Action::AutoMergeEnabled
+            | Action::AutoMergeDisabled => PrChange::Edited,
             Action::Completed | Action::Other => PrChange::Aside,
         }
     }

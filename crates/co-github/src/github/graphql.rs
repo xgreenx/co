@@ -28,6 +28,7 @@ mod merged;
 mod merged_below;
 mod newest;
 mod open;
+mod open_heads;
 mod paths;
 mod release;
 mod repositories;
@@ -71,6 +72,7 @@ pub(crate) use open::{
     OPEN,
     OpenRaw,
 };
+pub(crate) use open_heads::OpenHeadsRaw;
 pub(crate) use paths::PathsRaw;
 pub(crate) use release::{
     RELEASE,

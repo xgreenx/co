@@ -7,6 +7,7 @@ use std::{
         HashMap,
     },
     mem,
+    sync::Arc,
     thread,
 };
 
@@ -47,6 +48,7 @@ use crate::github::{
         NeverStarted,
         Nodes,
         Oid,
+        OpenHeadsRaw,
         Unstarted,
     },
     pause::{
@@ -58,7 +60,10 @@ use crate::github::{
         Run,
         Tool,
     },
-    pull_request::Carrier,
+    pull_request::{
+        Carrier,
+        OpenHead,
+    },
     rate::Rate,
     reader::{
         AppLogin,
@@ -408,6 +413,99 @@ impl Api {
             found.insert(pr.clone(), refused.is_none().then_some(read));
         }
         Ok(found)
+    }
+
+    /// The heads of the open pull requests of each of `repos`, or why they are not told. Who is asked goes as in
+    /// [`Api::pull_requests`].
+    pub(crate) fn open_heads(
+        &self,
+        repos: &[Repo],
+    ) -> BTreeMap<Repo, Result<Vec<OpenHead>>> {
+        let mut told = BTreeMap::new();
+        let mut left = Vec::new();
+        let mut accounts: BTreeMap<&str, Vec<&Repo>> = BTreeMap::new();
+        for repo in repos {
+            accounts.entry(repo.owner()).or_default().push(repo);
+        }
+        let failed = |batch: &[&Repo], error: GitHubError| {
+            let error = Arc::new(error);
+            let kept = |repo: &&Repo| {
+                let error = GitHubError::Kept(Arc::clone(&error));
+                (Repo::clone(repo), Err(error))
+            };
+            batch.iter().map(kept).collect::<Vec<_>>()
+        };
+        for (account, repos) in accounts {
+            let Some(app) = self.app(account) else {
+                left.extend(repos);
+                continue;
+            };
+            for batch in repos.chunks(OpenHeadsRaw::BATCH) {
+                let read = match self.open_heads_of(batch, Some(&app)) {
+                    Ok(read) => read,
+                    Err(error) if error.hidden() || (self.reserve && error.limited()) => {
+                        BTreeMap::new()
+                    }
+                    Err(error) => {
+                        told.extend(failed(batch, error));
+                        continue;
+                    }
+                };
+                left.extend(batch.iter().filter(|repo| !read.contains_key(**repo)));
+                told.extend(read.into_iter().map(|(repo, open)| (repo, Ok(open))));
+            }
+        }
+        for batch in left.chunks(OpenHeadsRaw::BATCH) {
+            match self.open_heads_of(batch, None) {
+                Ok(mut read) => told.extend(batch.iter().map(|&repo| {
+                    let open = read.remove(repo);
+                    let open = open
+                        .ok_or_else(|| GitHubError::Unreadable { repo: repo.clone() });
+                    (repo.clone(), open)
+                })),
+                Err(error) => told.extend(failed(batch, error)),
+            }
+        }
+        told
+    }
+
+    /// The same of `batch` by one query, one aliased `repository` each, asked as `app` or on the login `gh` holds. One that it
+    /// does not show, or refuses a part of, is left out.
+    fn open_heads_of(
+        &self,
+        batch: &[&Repo],
+        app: Option<&AppLogin>,
+    ) -> Result<BTreeMap<Repo, Vec<OpenHead>>> {
+        let alias = |at: usize| format!("r{at}");
+        let fields = batch.iter().enumerate().map(|(at, repo)| {
+            format!(
+                "{}: repository(owner: {}, name: {}) {{ ...{} }}",
+                alias(at),
+                literal(repo.owner()),
+                literal(repo.name()),
+                OpenHeadsRaw::NAME
+            )
+        });
+        let fields: Vec<String> = fields.collect();
+        let query = format!("{}query {{ {} }}", OpenHeadsRaw::TEXT, fields.join(" "));
+        let mut told: Told<BTreeMap<String, Option<OpenHeadsRaw>>> =
+            self.answer(&query, &[], app)?;
+        let mut open = BTreeMap::new();
+        for (at, &repo) in batch.iter().enumerate() {
+            let alias = alias(at);
+            let refused = told
+                .errors
+                .iter()
+                .find(|error| error.refuses_a_part_of(&alias));
+            if let Some(refused) = refused {
+                tracing::warn!(%repo, error = %refused.message, "GitHub refused a part of the list of open requests");
+                continue;
+            }
+            if let Some(raw) = told.data.remove(&alias).flatten() {
+                open.insert(repo.clone(), raw.of(repo));
+            }
+        }
+        Ok(open)
     }
 
     /// `out`, which `what` printed, read as JSON.
