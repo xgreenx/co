@@ -11,6 +11,7 @@ use std::{
         Path,
         PathBuf,
     },
+    slice,
 };
 
 use co_callers::MOST_TEXT;
@@ -21,6 +22,10 @@ use co_core::{
     Sha,
 };
 use co_run::LentRepo;
+use regex_syntax::ast::{
+    Ast,
+    parse::Parser,
+};
 
 /// Whose files are read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +81,79 @@ impl Hit {
             text: text.to_owned(),
         };
         Some((hit, rest))
+    }
+}
+
+/// What is looked for in the files of a tree.
+#[derive(Clone, Copy)]
+pub(crate) enum Sought<'w> {
+    /// Any of these texts, sign for sign.
+    Texts(&'w [&'w str]),
+    /// One of those that a text names with a `|` between them.
+    Choice(Choice<'w>),
+}
+
+/// A text such as `a|b` or `a\|b`, read as `git grep` reads it.
+#[derive(Clone, Copy)]
+pub(crate) struct Choice<'w> {
+    word: &'w str,
+    /// The switch by which git reads its `|` as a choice.
+    form: &'static str,
+}
+
+impl<'w> Choice<'w> {
+    /// None without a `|`, and where nothing stands at a side of one, as in `a || b` and `map(|one| one)`: such a choice is on
+    /// every line.
+    pub(crate) fn of(word: &'w str) -> Option<Choice<'w>> {
+        let (form, has_empty) = if word.contains(r"\|") {
+            let is_empty = |side: &str| {
+                side.trim().is_empty() || side.ends_with(r"\(") || side.starts_with(r"\)")
+            };
+            ("-G", word.split(r"\|").any(is_empty))
+        } else if word.contains('|') {
+            // Git judges one that does not read here. By `-E` it finds no `\b` on a Mac, and says nothing of it.
+            let read = Parser::new().parse(word);
+            ("-P", read.is_ok_and(|read| read.has_empty_side()))
+        } else {
+            return None;
+        };
+        (!has_empty).then_some(Choice { word, form })
+    }
+}
+
+/// A pattern whose choices are looked at.
+trait Choices {
+    /// Whether nothing stands at a side of one of its `|`.
+    fn has_empty_side(&self) -> bool;
+}
+
+impl Choices for Ast {
+    fn has_empty_side(&self) -> bool {
+        match self {
+            Ast::Alternation(of) => {
+                let mut sides = of.asts.iter();
+                sides.any(|side| matches!(side, Ast::Empty(_)) || side.has_empty_side())
+            }
+            Ast::Concat(of) => of.asts.iter().any(Ast::has_empty_side),
+            Ast::Group(of) => of.ast.has_empty_side(),
+            Ast::Repetition(of) => of.ast.has_empty_side(),
+            _ => false,
+        }
+    }
+}
+
+/// The lines that hold what was sought.
+#[derive(Default)]
+pub(crate) struct Lines {
+    pub(crate) hits: Vec<Hit>,
+    /// Git's words where it could not read the choice.
+    pub(crate) unread: Option<String>,
+}
+
+impl Lines {
+    fn add(&mut self, more: Lines) {
+        self.hits.extend(more.hits);
+        self.unread = self.unread.take().or(more.unread);
     }
 }
 
@@ -197,11 +275,14 @@ impl<'t> Source<'t> {
         Ok(None)
     }
 
-    fn may_read(&self, file: &str) -> Result<bool, Refusal> {
+    /// Whether `file` is one with code, by its name.
+    pub(crate) fn is_code(&self, file: &str) -> bool {
         let end = Path::new(file).extension().and_then(|end| end.to_str());
-        if *self.tree != Tree::Folder
-            || end.is_some_and(|end| self.languages.contains(end))
-        {
+        end.is_some_and(|end| self.languages.contains(end))
+    }
+
+    fn may_read(&self, file: &str) -> Result<bool, Refusal> {
+        if *self.tree != Tree::Folder || self.is_code(file) {
             return Ok(true);
         }
         let literal = format!(":(literal){file}");
@@ -328,12 +409,12 @@ impl<'t> Source<'t> {
         ends.map(|end| format!("*.{end}")).collect()
     }
 
-    /// The lines that hold one of `words` as it is written, by file and line, of the files `within` where these are some.
+    /// The lines that hold what is `sought`, by file and line, of the files `within` where these are some.
     pub(crate) fn search(
         &self,
-        words: &[&str],
+        sought: Sought<'_>,
         within: Option<&Within>,
-    ) -> Result<Vec<Hit>, Refusal> {
+    ) -> Result<Lines, Refusal> {
         if let Some(Within {
             files, untracked, ..
         }) = within
@@ -342,44 +423,49 @@ impl<'t> Source<'t> {
             let named = |files: &mut dyn Iterator<Item = &String>| -> Vec<String> {
                 files.map(|file| format!(":(literal){file}")).collect()
             };
-            let mut hits = Vec::new();
+            let mut lines = Lines::default();
             for files in named(&mut files.difference(untracked)).chunks(NAMED) {
-                hits.extend(match self.tree {
+                lines.add(match self.tree {
                     Tree::Commit(at) => {
-                        self.grep(words, &[at.as_str()], files, Some(at))?
+                        self.grep(sought, &[at.as_str()], files, Some(at))?
                     }
-                    Tree::Folder => self.grep(words, &[], files, None)?,
+                    Tree::Folder => self.grep(sought, &[], files, None)?,
                 });
             }
             for files in named(&mut untracked.iter()).chunks(NAMED) {
-                hits.extend(self.grep(words, &["--untracked"], files, None)?);
+                lines.add(self.grep(sought, &["--untracked"], files, None)?);
             }
             // A name also means all below a folder that has it now.
-            hits.retain(|hit| files.contains(&hit.file));
-            return Ok(hits);
+            lines.hits.retain(|hit| files.contains(&hit.file));
+            return Ok(lines);
         }
         let code = self.code();
         let others: Vec<String> =
             code.iter().map(|end| format!(":(exclude){end}")).collect();
-        let mut hits = match self.tree {
-            Tree::Commit(at) => self.grep(words, &[at.as_str()], &[], Some(at))?,
-            Tree::Folder => self.grep(words, &[], &others, None)?,
+        let mut lines = match self.tree {
+            Tree::Commit(at) => self.grep(sought, &[at.as_str()], &[], Some(at))?,
+            Tree::Folder => self.grep(sought, &[], &others, None)?,
         };
         if *self.tree == Tree::Folder && !code.is_empty() {
-            hits.extend(self.grep(words, &["--untracked"], &code, None)?);
+            lines.add(self.grep(sought, &["--untracked"], &code, None)?);
         }
+        let hits = &mut lines.hits;
         hits.sort_by(|one, other| (&one.file, one.line).cmp(&(&other.file, other.line)));
-        Ok(hits)
+        Ok(lines)
     }
 
     fn grep(
         &self,
-        words: &[&str],
+        sought: Sought<'_>,
         of: &[&str],
         paths: &[String],
         at: Option<&Sha>,
-    ) -> Result<Vec<Hit>, Refusal> {
-        let mut asked = vec!["grep", "-z", "-n", "-I", "-F", "--no-color"];
+    ) -> Result<Lines, Refusal> {
+        let (form, words) = match &sought {
+            Sought::Texts(words) => ("-F", *words),
+            Sought::Choice(Choice { word, form }) => (*form, slice::from_ref(word)),
+        };
+        let mut asked = vec!["grep", "-z", "-n", "-I", form, "--no-color"];
         asked.extend(words.iter().flat_map(|word| ["-e", word]));
         asked.extend(of);
         asked.push("--");
@@ -387,7 +473,17 @@ impl<'t> Source<'t> {
         let done = self.lent.git(&asked).map_err(Refusal::of)?;
         // It exits 1 where no line holds any of them.
         if done.code == Some(1) && done.stderr.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Lines::default());
+        }
+        let refused = String::from_utf8_lossy(&done.stderr);
+        // So it begins of a pattern that does not read, such as one with an open bracket.
+        if let Sought::Choice(_) = sought
+            && let Some(why) = refused.trim().strip_prefix("fatal: -e option, ")
+        {
+            return Ok(Lines {
+                unread: Some(why.to_owned()),
+                ..Lines::default()
+            });
         }
         let done = done.checked().map_err(Refusal::of)?;
         let told = String::from_utf8_lossy(&done.stdout);
@@ -397,7 +493,7 @@ impl<'t> Source<'t> {
             hits.push(hit);
             rest = behind;
         }
-        Ok(hits)
+        Ok(Lines { hits, unread: None })
     }
 
     /// `path` without `.` and `..`; none where it leads out of the folder that it begins in, or is that.
