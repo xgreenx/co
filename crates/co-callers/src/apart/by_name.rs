@@ -42,6 +42,9 @@ use std::{
     path::Path,
 };
 
+/// The folders of a package that hold its code.
+const PARTS: [&str; 4] = ["src", "tests", "examples", "benches"];
+
 /// An item of an index, as a list names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
@@ -142,16 +145,42 @@ impl Item {
         })
     }
 
+    /// Its name without what it takes, which stands there where a contract has several of one name.
+    fn bare(&self) -> &str {
+        let bare = self
+            .name
+            .strip_suffix(')')
+            .and_then(|name| name.split_once('('));
+        bare.map_or(&*self.name, |(bare, _)| bare)
+    }
+
+    /// Its name, and that without what it takes.
+    fn names(&self) -> [&str; 2] {
+        [&self.name, self.bare()]
+    }
+
     /// Whether `name` is its whole name or the last parts of it.
     fn is_named(&self, name: &str) -> bool {
-        let before = self.name.strip_suffix(name);
-        before.is_some_and(|before| before.is_empty() || before.ends_with("::"))
+        let mut before = self
+            .names()
+            .into_iter()
+            .filter_map(|own| own.strip_suffix(name));
+        before.any(|before| before.is_empty() || before.ends_with("::"))
+    }
+
+    /// Whether code writes the package that it stands in as `name`, by the package's folder.
+    fn is_of_package(&self, name: &str) -> bool {
+        let folders = self.at.file.split('/');
+        let mut pairs = folders.clone().zip(folders.skip(1));
+        pairs.any(|(folder, part)| {
+            PARTS.contains(&part) && folder.replace('-', "_") == name.replace('-', "_")
+        })
     }
 }
 
 impl Index {
     /// What `word` means in `files`, or in all where these are none: a file by its path or the end of that, a line of one as
-    /// `<file>:<line>`, or a name by its last parts.
+    /// `<file>:<line>`, or a name by its last parts, which may begin with `crate` or with its package.
     pub fn meant(&self, word: &str, files: Option<&BTreeSet<String>>) -> Meant {
         let word = word.trim_start_matches("./");
         if word.is_empty() {
@@ -171,14 +200,24 @@ impl Index {
             }
             (None, _) => {}
         }
-        let named = (0..).zip(&self.items);
-        let named =
-            named.filter(|(_, item)| item.is_within(files) && item.is_named(word));
+        let named = self.named(word, |item| item.is_within(files));
+        // A name in the index begins below its package.
+        let below = word.split_once("::").filter(|_| named.is_empty());
+        let (word, named) = match below {
+            Some((of, below)) => {
+                let is_there = |item: &Item| {
+                    item.is_within(files) && (of == "crate" || item.is_of_package(of))
+                };
+                (below, self.named(below, is_there))
+            }
+            None => (word, named),
+        };
+        let named = named.into_iter();
         let mut named: Vec<(usize, Listed)> = named
             .map(|(number, item)| {
                 // A test's helper, or a program of the tests, may have the name of what it tests.
                 let serves_tests = item.test || item.at.file.is_test();
-                let rank = match (serves_tests, item.name == word) {
+                let rank = match (serves_tests, item.names().contains(&word)) {
                     (false, true) => 0,
                     (false, false) => 1,
                     (true, _) => 2,
@@ -196,6 +235,14 @@ impl Index {
             (1, Some(one)) => Meant::One(one, named.collect()),
             (_, first) => Meant::Several(first.into_iter().chain(named).collect()),
         }
+    }
+
+    /// The items called `name` of which `is_meant` holds, each with its number.
+    fn named(&self, name: &str, is_meant: impl Fn(&Item) -> bool) -> Vec<(u32, &Item)> {
+        let items = (0..).zip(&self.items);
+        items
+            .filter(|(_, item)| !name.is_empty() && item.is_named(name) && is_meant(item))
+            .collect()
     }
 
     /// The files with code, those `within` where these are some, whose paths are `word` or end with it.
@@ -443,7 +490,7 @@ impl Hunks<'_> {
         let Some(hunk) = self.parts.iter().find(|hunk| hunk.old.contains(&line)) else {
             return Some(self.line(line));
         };
-        let last = item.name.rsplit("::").next().unwrap_or_default();
+        let last = item.bare().rsplit("::").next().unwrap_or_default();
         let is_sign = |c: char| c.is_alphanumeric() || c == '_';
         let mut came = hunk.new.clone().zip(&hunk.added);
         let named = came
