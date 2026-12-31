@@ -1054,12 +1054,16 @@ impl Given {
         };
         let change = task.first_name(&self.subject).change();
         // First, so that nobody who reads that it is recorded and no further misses them.
+        let mut leaves = Leaves::Nothing;
         if let Some(change) = change.as_ref().filter(|_| !self.has_thread) {
-            out.print(Others::on(&task, change, voice, &recorded.body.role))?;
+            let others = Others::on(&task, change, voice, &recorded.body.role);
+            if !others.is_empty() {
+                leaves = Leaves::More;
+            }
+            out.print(others)?;
         }
         out.print(Recorded(&task, recorded.body))?;
         out.print(&weighed.said)?;
-        let mut leaves = Leaves::Nothing;
         if let Some(word) = unsaid {
             leaves = Leaves::More;
             out.print(format_args!(

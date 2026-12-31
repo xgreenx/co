@@ -992,12 +992,21 @@ fn why_a_request_is_critical_goes_to_the_managers_while_its_leads_rest()
     Ok(())
 }
 
-/// Breaks: print what others ask to change below what was recorded; print it to the author too; hold the approve back.
+/// Breaks: print what others ask to change below what was recorded; print it to the author too; hold the approve back; or say
+/// that nothing is left, and `--last` ends the turn before its writer answers.
 #[test]
 fn what_others_ask_to_change_stands_above_the_approve_that_is_recorded() {
     let desk = Desk::new();
     desk.judge("team-lead", &["changes", "--note", "it drops the row"]);
-    let said = desk.judge("peer", &["approve"]);
+    let mut out = Vec::new();
+    let words = [URL, "approve", "--sha", HEAD];
+    let leaves = desk.verdict_into(&mut out, "peer", &words);
+    assert_eq!(
+        leaves.expect("recorded"),
+        Leaves::More,
+        "it is asked whether it stands"
+    );
+    let said = String::from_utf8(out).expect("text");
     let (above, below) = said
         .split_once("recorded: developer approve")
         .expect("the approve is recorded");
