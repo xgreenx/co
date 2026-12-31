@@ -56,6 +56,12 @@ asks() {
 reading="{\"commit\":\"$commit\",\"words\":[]}"
 said=$(asks '{"run":{"words":["cargo","test"],"row":null}}') || fails "the tests: $said"
 [[ $said == *"1 passed"* ]] || fails "the tests: $said"
+row='{"env":{"KIND":"own"},"made":[{"from":["src"],"run":"echo \"made by $KIND\" > target/note"}]}'
+for made in 1 0; do
+  said=$(asks "{\"run\":{\"words\":[\"cat\",\"target/note\"],\"row\":$row}}") || fails "a run by a row: $said"
+  [[ $said == *$'\nmade by own' ]] || fails "a run by a row: $said"
+  [ "$(grep -c '^== echo' <<< "$said")" = "$made" ] || fails "it was made another time than it was due: $said"
+done
 asks "{\"give\":$reading}" > "$own/none" && fails "an answer that nobody made"
 [ ! -s "$own/none" ] || fails "what stands in the place of an answer"
 SECONDS=0
