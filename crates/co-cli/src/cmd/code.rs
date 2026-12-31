@@ -912,10 +912,14 @@ pub(crate) struct Plain<'p> {
 }
 
 /// What is told beside the answer of a plain command.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Beside {
-    /// The marks of the looks that hold what its reader has with the answer and the text.
-    pub(crate) marks: Vec<String>,
+    /// The mark of the look that holds what its reader has with the answer.
+    pub(crate) read: Option<String>,
+    /// That of the look with what they have with the text.
+    pub(crate) shown: Option<String>,
+    /// A name that was searched for and that the index holds.
+    pub(crate) knows: Option<String>,
     /// The text; empty where nothing is new.
     pub(crate) text: String,
 }
@@ -930,6 +934,13 @@ impl Indexed {
         let (lent, _) = lent.borrows_of(&self.folder).map_err(Refusal::of)?;
         let of = (&self.tree, &*self.folder);
         Ok(Source::of(of, lent, self.index.languages()))
+    }
+
+    /// The first of `names` that its index holds.
+    pub(crate) fn knows(&self, names: &[String]) -> Option<String> {
+        let mut names = names.iter();
+        let known = names.find(|name| self.meant(name, None) != Meant::Nothing);
+        known.cloned()
     }
 
     /// The files that `paths` name, as somebody types them in the folder `from`, each with its text: those with code alone.
@@ -1041,16 +1052,19 @@ impl Indexed {
             }
         );
         let room = room.saturating_sub(begins.len() + told.len());
+        // They leave half of the room to code.
+        let lists = List::within(lists, room / 2);
         let of_lists: usize = lists.iter().map(|list| list.text().len()).sum();
         let printed = Printed::said(None);
         let code = ByName::of(&items, level, (printed, 0), |files| source.texts(files))?
             .beside(&read, room.saturating_sub(of_lists));
         let of_read = CodeLook::of_read(&self.repo, call, &read);
-        let mut marks = Vec::new();
-        if !read.is_empty() {
-            of_read.write(&reader.looks).map_err(Refusal::of)?;
-            marks.push(of_read.mark.clone());
-        }
+        of_read.write(&reader.looks).map_err(Refusal::of)?;
+        let beside = Beside {
+            read: Some(of_read.mark.clone()),
+            knows: self.knows(names),
+            ..Beside::default()
+        };
         let runner = SteadyGit::default();
         let mut above = self.above(reader, &code.files().collect(), &runner)?;
         above.add_code(of_read);
@@ -1058,16 +1072,16 @@ impl Indexed {
         let lists = lists.into_iter().filter(|list| above.lacks(list));
         let lists = of_items.lists(&above, lists.collect());
         if told.is_empty() && lists.is_empty() && of_items.text.is_empty() {
-            return Ok(Beside {
-                marks,
-                text: String::new(),
-            });
+            return Ok(beside);
         }
         let text = format!("{begins}{told}{lists}{}", of_items.text);
         let look = of_items.look((&self.repo, &text), &code);
         look.write(&reader.looks).map_err(Refusal::of)?;
-        marks.push(look.mark);
-        Ok(Beside { marks, text })
+        Ok(Beside {
+            shown: Some(look.mark),
+            text,
+            ..beside
+        })
     }
 
     /// What `reader` has of `files`.

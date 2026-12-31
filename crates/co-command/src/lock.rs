@@ -34,6 +34,7 @@ use co_core::{
     IfThere as _,
     OfPath as _,
     Replace as _,
+    SANDBOX,
 };
 use co_store::hooks::ReplaceAs as _;
 use regex::{
@@ -814,21 +815,16 @@ impl Lock {
         RegexSet::new(paths.map(|path| path.unremovable(home))).map(Unremovable)
     }
 
-    /// The closed place that `folder`, by its path without links, lies in, or that begins in it. It looks at no name in the
-    /// folder, so one at any depth may lie there all the same: [`Lock::closes`] looks for those.
-    pub fn closes_by_path(&self, folder: &Path, home: &Path) -> Option<&LockedPath> {
-        let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
-        let whole = lower(folder);
-        // What is not there yet may come.
-        self.places.iter().find(|place| {
-            place.holds(folder, home) || lower(&place.split(home).0).starts_with(&whole)
-        })
-    }
-
     /// The closed place that `folder`, by its path without links, lies in or holds; none where it is clear of all. It goes
     /// through the names in the folder and follows no link: where one leads is closed by its own path.
     pub fn closes(&self, folder: &Path, home: &Path) -> io::Result<Option<&LockedPath>> {
-        if let Some(place) = self.closes_by_path(folder, home) {
+        let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        let whole = lower(folder);
+        let holds = |place: &&LockedPath| {
+            // What is not there yet may come.
+            place.holds(folder, home) || lower(&place.split(home).0).starts_with(&whole)
+        };
+        if let Some(place) = self.places.iter().find(holds) {
             return Ok(Some(place));
         }
         let mut folders = vec![folder.to_owned()];
@@ -1047,6 +1043,9 @@ const STOOD: &str = "stood";
 /// The file that switches the lock off while it stands.
 const SWITCH: &str = "off";
 
+/// The file of the whole lock's profile.
+const PROFILE: &str = "profile.sb";
+
 /// The signs, each a file that the profiles below it close: a line runs under that lock already where it does not read.
 /// The whole lock closes both, the reading one its own alone, so a member's line in a reader's is locked whole.
 const SIGNS: [&str; 2] = ["sign", "sign-read"];
@@ -1086,6 +1085,20 @@ impl LockFolder {
         self.folder.join("run")
     }
 
+    /// The words that start `argv` under the whole lock, whoever asks: `argv` itself where this process runs under it already, as
+    /// the sign then does not read. A lock whose files are not laid is an error.
+    pub fn holding(&self, argv: Vec<String>) -> io::Result<Vec<String>> {
+        match fs::read(self.folder.join(SIGNS[0])) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(argv),
+            Err(error) => Err(error),
+            Ok(_) => {
+                let profile = self.folder.join(PROFILE).display().to_string();
+                let lead = [SANDBOX.to_owned(), "-f".to_owned(), profile];
+                Ok(lead.into_iter().chain(argv).collect())
+            }
+        }
+    }
+
     /// Each file co lays there for `lock`: its name, its text and its mode.
     fn files(&self, lock: &Lock) -> [(&'static str, String, u32); 5] {
         // Neither a name nor a path can hold a quote.
@@ -1103,7 +1116,7 @@ impl LockFolder {
             .replace("@OWN_VARS@\n", &own.collect::<String>())
             .replace("@VARS@\n", &vars.collect::<String>());
         [
-            ("profile.sb", self.profile(lock), 0o600),
+            (PROFILE, self.profile(lock), 0o600),
             ("profile-read.sb", self.reading(lock), 0o600),
             (SIGNS[0], "read outside the lock alone\n".to_owned(), 0o600),
             (SIGNS[1], "read outside the lock alone\n".to_owned(), 0o600),

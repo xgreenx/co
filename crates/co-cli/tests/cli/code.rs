@@ -57,6 +57,9 @@ use crate::{
     settings::settings,
 };
 
+#[cfg(target_os = "macos")]
+mod sandbox;
+
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 const MAIN: &str = "/// Starts.
@@ -1860,10 +1863,10 @@ fn functions_without_room_are_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: look into a folder that the system's lock closes to the command, whose answer says that it read there; or leave
-/// something behind where a look is cut off.
+/// Breaks: look outside the system's lock where the settings have one and its files are missing; or leave something behind where a
+/// look is cut off.
 #[test]
-fn a_closed_clone_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
+fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
     let world = World::adding()?;
     let plain = Plain::of(&world);
     let left = || -> Outcome<usize> {
@@ -1875,11 +1878,46 @@ fn a_closed_clone_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
     }
     assert_eq!(left()?, 0);
     let world = World::adding()?;
-    let shell = world.folder.path().join("company/build/shell.toml");
-    let lock = "[lock]\non = true\nwho = { all-but = [] }\nplaces = [\"~/station\"]\n";
-    fs::write(shell, lock)?;
-    let told = Plain::of(&world).adds("sed -n 3,7p src/main.rs", &cut(3..8))?;
+    let lock = "[lock]\non = true\nwho = { all-but = [] }\nplaces = [\"~/elsewhere\"]\n";
+    fs::write(world.folder.path().join("company/build/shell.toml"), lock)?;
+    let plain = Plain::of(&world);
+    let told = plain.adds("sed -n 3,7p src/main.rs", &cut(3..8))?;
     assert_eq!(told, "");
+    Ok(())
+}
+
+/// Breaks: let the places of two names that stand at many take all the room, so that nothing is told.
+#[test]
+fn names_of_many_places_leave_each_other_room() -> Outcome {
+    let world = World::adding()?;
+    let name = |nth: usize| format!("part_{nth}::{}", ["make_it", "take_it"][nth % 2]);
+    let names: Vec<String> = (0..110).map(name).collect();
+    let line = "y".repeat(300);
+    let code = names.iter().map(|name| {
+        let last = name.rsplit("::").next().unwrap_or_default();
+        format!("fn {last}() {{\n    // {line}\n}}\n")
+    });
+    fs::write(world.clone.join("src/main.rs"), code.collect::<String>())?;
+    let head = world.clone.commit_all("two names");
+    let world = World { head, ..world };
+    let items = (0..).zip(&names).map(|(nth, name)| {
+        let line = nth * 3 + 1;
+        Of(
+            name,
+            "src/main.rs",
+            [line, line, line + 2],
+            false,
+            false,
+            &[],
+        )
+    });
+    world.keeps(&items.collect::<Vec<_>>())?;
+    let search = "grep -rn 'fn make_it\\|fn take_it' src";
+    let told = Plain::of(&world).adds(search, "src/main.rs:1:fn make_it() {")?;
+    for part in ["ends with `make_it`", "ends with `take_it`", "// yyy"] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    assert!(told.encode_utf16().count() <= 10_000, "{}", told.len());
     Ok(())
 }
 
@@ -1963,9 +2001,19 @@ fn without_the_switch_or_past_its_time_nothing_is_added() -> Outcome {
         assert_eq!(told, "", "{settings}");
         assert_eq!(late.exists(), is_late, "{settings}");
     }
-    // The line that names `co code` stands where no function does.
-    let told = plain.adds("grep -rn 'fn start' src", "src/main.rs:2:fn start() {")?;
-    assert!(told.contains("`co code start`"), "{told}");
+    // The line that names `co code` stands where no function does: without the look, and where it finds no line of the clone.
+    for (settings, answer) in [
+        ("", "src/main.rs:2:fn start() {"),
+        (
+            "[plain_code]\nwithin = \"5s\"\n",
+            "docs/none.md:2:how to start",
+        ),
+    ] {
+        let world = World::adding()?;
+        world.switches(settings)?;
+        let told = Plain::of(&world).adds("grep -rn 'fn start' src", answer)?;
+        assert!(told.contains("`co code start`"), "{settings}: {told}");
+    }
     Ok(())
 }
 

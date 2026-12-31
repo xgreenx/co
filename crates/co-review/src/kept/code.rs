@@ -78,6 +78,27 @@ impl List {
         text
     }
 
+    /// `lists` with as many of their lines as `room` bytes take, the same share for each; what one leaves goes to the next.
+    pub fn within(lists: Vec<List>, mut room: usize) -> Vec<List> {
+        let mut to_come = lists.len();
+        let cut = lists.into_iter().map(|mut list| {
+            let share = room / to_come.max(1);
+            to_come = to_come.saturating_sub(1);
+            let mut left =
+                share.saturating_sub(list.head.len() + List::more(list.count).len());
+            let fits = list.lines.iter().take_while(|line| {
+                let rest = left.checked_sub(line.len());
+                left = rest.unwrap_or_default();
+                rest.is_some()
+            });
+            let fits = fits.count();
+            list.lines.truncate(fits);
+            room = room.saturating_sub(list.text().len());
+            list
+        });
+        cut.collect()
+    }
+
     /// The line that says how many `count` have none.
     pub(crate) fn more(count: usize) -> String {
         format!("- {count} more\n")

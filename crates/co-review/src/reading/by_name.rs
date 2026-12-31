@@ -389,7 +389,7 @@ impl<'a> ByName<'a> {
             if asked.stands {
                 // It stands below its own name, and needs no other head.
                 item.extend(group.told(texts, shown, &[]).into_iter().skip(1));
-            } else {
+            } else if self.plain.is_none() {
                 let is_long = asked.size > self.room;
                 item.extend(
                     group

@@ -758,6 +758,10 @@ impl PostHook {
                     call: input.call(),
                 };
                 additions.add_lines(&refused, call.as_ref(), &mut added);
+                let look = call.as_ref().and_then(|call| additions.look(call));
+                if look.is_none() {
+                    additions.add_code(call.as_ref(), input.cwd.as_deref(), &mut added);
+                }
                 if let Some(call) = &call {
                     additions.add_piece(call, &mut added);
                 }
@@ -838,10 +842,8 @@ impl PostHook {
                     additions.add_note(&steps, &mut added);
                 }
                 // Last, so that it takes no message its room.
-                if let Some(call) = call.as_ref().filter(|_| !ends && !is_left)
-                    && !additions.add_beside(call, text, &mut added)
-                {
-                    additions.add_code(Some(call), input.cwd.as_deref(), &mut added);
+                if let Some(look) = look.filter(|_| !ends && !is_left) {
+                    additions.add_beside(&look, text, &mut added);
                 }
             }
             Err(skipped) => {

@@ -23,11 +23,11 @@ use std::{
 };
 
 use clap::Args;
+use co_command::lock::LockFolder;
 use co_core::{
     Command,
     CommandRunner as _,
     Env,
-    GitDir,
     HookRoom,
     Refusal,
     RunError,
@@ -53,6 +53,7 @@ use crate::{
         },
         hook::{
             call::ToolCall,
+            lines::Lines,
             post::{
                 Conversation,
                 GAP,
@@ -369,22 +370,6 @@ impl BesideHook {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// Whether the system's lock closes the clone of `folder`, or a place in it, to a member's commands. What it closes at any
-    /// depth, such as a key by its name, is no code that an index holds. This process runs
-    /// outside the lock, and the answer of a command proves nothing, as the command writes it.
-    fn is_closed(&self, ctx: &Context<'_>, folder: &Path) -> Result<bool, Refusal> {
-        let shell = ShellToml::of(ctx.company.build()).map_err(Refusal::of)?;
-        let Some(lock) = shell.lock.filter(|lock| lock.on) else {
-            return Ok(false);
-        };
-        let clone = GitDir::of(folder);
-        let clone = clone.as_ref().map_or(folder, GitDir::checkout);
-        let real = clone.canonicalize().map_err(Refusal::of)?;
-        let home = ctx.company.home()?.path();
-        let home = home.canonicalize().map_err(Refusal::of)?;
-        Ok(lock.closes_by_path(&real, &home).is_some())
-    }
-
     fn beside(
         &self,
         ctx: &Context<'_>,
@@ -410,9 +395,6 @@ impl BesideHook {
             true => folder,
             false => folder.parent().map(Path::to_owned).unwrap_or_default(),
         };
-        if self.is_closed(ctx, &folder)? {
-            return Ok(None);
-        }
         let names = call.searched();
         let (commit, mut files) = call.names_files();
         let answer = call.showed();
@@ -432,7 +414,10 @@ impl BesideHook {
         let read = shown_in(answer, &texts);
         // Nothing is looked for in a clone of which the answer shows no line.
         if read.is_empty() {
-            return Ok(None);
+            return Ok(Some(Beside {
+                knows: indexed.knows(&names),
+                ..Beside::default()
+            }));
         }
         let plain = Plain {
             call: id,
@@ -455,36 +440,34 @@ struct Late {
 }
 
 impl HookAdditions<'_> {
-    /// Adds the whole functions of which `call` showed a part, the hook's input being `text`, within the room left after `added`,
-    /// and says whether it did. It does not where the settings do not switch it on, where nothing is known, or where that takes
-    /// longer than they allow, which is written down.
-    pub(crate) fn add_beside(
-        &self,
-        call: &ToolCall,
-        text: &str,
-        added: &mut Vec<String>,
-    ) -> bool {
+    /// The look for the whole functions of which `call` showed a part; none where the settings do not switch it on, or where the
+    /// call shows no code.
+    pub(crate) fn look(&self, call: &ToolCall) -> Option<PlainCode> {
         if !call.may_show_code() {
-            return false;
+            return None;
         }
         let table = Table::of(self.company.build()).inspect_err(
             |error| tracing::warn!(%error, "co hook: the trigger rules did not read"),
         );
-        let Some(look) = table.ok().and_then(Table::plain_code) else {
-            return false;
-        };
+        table.ok()?.plain_code()
+    }
+
+    /// Adds what `look` finds for the call that the hook's input `text` tells of, within the room left after `added`: the whole
+    /// functions, else the line that names `co code` where the call searched for a name of the index. Nothing where that takes
+    /// longer than it may, which is written down.
+    pub(crate) fn add_beside(
+        &self,
+        look: &PlainCode,
+        text: &str,
+        added: &mut Vec<String>,
+    ) {
         let mut room = HookRoom::hook();
         room.take(&added.join(GAP));
         room.take(GAP);
-        match self.beside(text, room, &look) {
-            Ok(beside) => {
-                let is_told = beside.is_some();
-                added.extend(beside);
-                is_told
-            }
+        match self.beside(text, room, look) {
+            Ok(beside) => added.extend(beside),
             Err(error) => {
                 tracing::debug!(%error, "co hook: no whole function is told");
-                false
             }
         }
     }
@@ -501,6 +484,13 @@ impl HookAdditions<'_> {
         let mut asked = vec![program.display().to_string()];
         asked.extend(["hook", "beside", "--room", &most].map(str::to_owned));
         asked.extend(look.callers.then(|| "--callers".to_owned()));
+        // A hook runs outside the system's lock, and a member's command writes its answer and the clone alike: links, a git
+        // folder elsewhere, borrowed objects. So the look reads what such a command may read, and no more.
+        let shell = ShellToml::of(self.company.build()).map_err(Refusal::of)?;
+        if shell.lock.is_some_and(|lock| lock.on) {
+            let lock = LockFolder::of(self.home).map_err(Refusal::of)?;
+            asked = lock.holding(asked).map_err(Refusal::of)?;
+        }
         // One that is ended leaves its folders behind: they go with this one.
         let folder = tempfile::tempdir().map_err(Refusal::of)?;
         let env = Env::current().with_folder_of_temporary_files(folder.path());
@@ -518,13 +508,16 @@ impl HookAdditions<'_> {
         if done.stdout.is_empty() {
             return Ok(None);
         }
-        let Beside { marks, text: told } =
-            serde_json::from_slice(&done.stdout).map_err(Refusal::of)?;
+        let Beside {
+            read,
+            shown,
+            text: told,
+            knows,
+        } = serde_json::from_slice(&done.stdout).map_err(Refusal::of)?;
         let told = told.trim_end();
-        // What is not shown is not noted as read.
-        if !room.take(told) {
-            return Ok(None);
-        }
+        let is_shown = !told.is_empty() && room.take(told);
+        // What the answer showed is read in any case, what is added only where it has room.
+        let marks = read.into_iter().chain(shown.filter(|_| is_shown));
         let input: PlainInput = serde_json::from_str(text).map_err(Refusal::of)?;
         let transcript = input.transcript_path.map(fs::metadata);
         if let Some(Ok(transcript)) = transcript {
@@ -534,6 +527,12 @@ impl HookAdditions<'_> {
                 seen.add(&SeenPart { mark, length }).map_err(Refusal::of)?;
             }
         }
-        Ok((!told.is_empty()).then(|| told.to_owned()))
+        if is_shown {
+            return Ok(Some(told.to_owned()));
+        }
+        let lines = Lines::of(self.home);
+        Ok(knows.and_then(|name| {
+            lines.tells_code(self.conversation, &name, |line| room.take(line))
+        }))
     }
 }
