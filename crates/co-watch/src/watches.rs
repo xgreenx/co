@@ -350,6 +350,9 @@ impl<R> Watches<R> {
             self.sends.take_back(&before.text)?;
         }
         self.finds_called(stands);
+        // Nobody reads what is for one who left the staff: the role is called anew.
+        let directory = self.sends.staff.reach()?.directory;
+        stands.heard.retain(|to| directory.left(to).is_none());
         if tell.notice {
             let heard = mem::take(&mut stands.heard);
             // A record of before says nothing of who heard it.
@@ -383,16 +386,21 @@ impl<R> Watches<R> {
         Ok(tells)
     }
 
-    /// The alarm `text` for `role`: to each member at work that heard one since all was well, else to the role.
+    /// The alarm `text` for `role`: to each member of it at work that heard one since all was well, else to the role.
     fn calls(
         &self,
         stands: &mut Stands,
         role: &str,
         text: &str,
     ) -> Result<Vec<Tell>, NoticeError> {
-        let reach = self.sends.staff.reach()?;
+        let directory = self.sends.staff.reach()?.directory;
+        let mut holders = directory.holders(role);
+        // A word for a role of workers that names no piece of work goes to a lead.
+        if ![MANAGER, TEAM_LEAD].contains(&role) {
+            holders.extend(directory.holders(TEAM_LEAD));
+        }
         let is_there = |to: &&String| {
-            *to != role && !Action::is_named(to) && reach.directory.resting(to).is_none()
+            holders.contains(&to.as_str()) && directory.resting(to).is_none()
         };
         let members = stands.heard.iter().filter(is_there);
         let alarms: Vec<Tell> =

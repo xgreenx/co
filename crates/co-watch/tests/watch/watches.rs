@@ -550,3 +550,44 @@ fn a_lead_at_work_hears_the_alarm_that_follows_one_of_a_lead_at_rest() {
     assert!(!alarm.notice && alarm.to != first, "{alarm:#?}");
     assert!(word.notice && word.to == first, "{word:#?}");
 }
+
+/// Break: go on by the lead who heard the alarm and left the staff since, and each word that follows goes to whichever lead is free.
+#[test]
+fn another_lead_goes_on_with_the_alarm_of_one_who_left() {
+    let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{TEAM_LEAD:?}")));
+    for name in ["local_ann", "local_ben", "local_cat"] {
+        bench.desk.hire(name, name, TEAM_LEAD);
+    }
+    let first = bench.sent_at(0, "no answer").remove(0).to;
+    let left = Change::Fired {
+        at: "2026-12-08T12:00:00+00:00".parse().expect("a moment"),
+        name: first[0].clone(),
+    };
+    bench.desk.roster(left, "staff fire");
+    let next = bench.sent_at(1, "no disk");
+    let [alarm] = &next[..] else {
+        panic!("one for the lead who goes on, not {next:#?}")
+    };
+    assert!(!alarm.notice && alarm.to != first, "{alarm:#?}");
+    assert!(!alarm.text.contains("can't be reached"), "{alarm:#?}");
+    for (minute, text) in [(2, "no network"), (3, "")] {
+        let sent = bench.sent_at(minute, text);
+        let to: Vec<_> = sent.iter().map(|one| &one.to).collect();
+        assert_eq!(to, [&alarm.to], "{text}");
+    }
+}
+
+/// Break: send the next alarm to who heard the last one alone, though the watch tells somebody else by now.
+#[test]
+fn an_alarm_goes_to_the_new_address_of_its_watch() {
+    let mut bench = Bench::new(&SITE.replace("\"manager\"", &format!("{TEAM_LEAD:?}")));
+    assert_eq!(addresses(&bench.sent_at(0, "no answer")), [TEAM_LEAD]);
+    SITE.clone_into(&mut bench.rows);
+    let next = bench.sent_at(1, "no disk");
+    assert_eq!(addresses(&next), [MANAGER, LEAD]);
+    assert!(!next[0].notice && next[1].notice, "{next:#?}");
+    let over = bench.sent_at(2, "");
+    let mut over = addresses(&over);
+    over.sort_unstable();
+    assert_eq!(over, [LEAD, MANAGER]);
+}
