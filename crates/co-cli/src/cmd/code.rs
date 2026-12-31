@@ -641,7 +641,11 @@ impl Indexed {
         company: &Company<'_>,
     ) -> Result<Sha, Refusal> {
         // A commit shares itself with itself, and GitHub writes that by its full id.
-        let why = match company.github()?.merge_base(repo, short, short) {
+        let named = company.github().and_then(|github| {
+            let named = github.merge_base(repo, short, short);
+            named.map_err(Refusal::of)
+        });
+        let why = match named {
             // A branch may have such a name too.
             Ok(commit) if commit.as_str().starts_with(&short.to_ascii_lowercase()) => {
                 return Ok(commit);

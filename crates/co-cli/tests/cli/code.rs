@@ -1626,6 +1626,8 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     )?;
     let newer = world.clone.commit_all("another");
     let elsewhere = world.folder.path();
+    // `gh` is started from the company's checkout.
+    elsewhere.join("company").init("main");
     let tools = elsewhere.join("tools");
     fs::create_dir(&tools)?;
     let (short, branch) = (&newer[..9], "0".repeat(8));
