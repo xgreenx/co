@@ -1,13 +1,10 @@
 //! `co finish`: a row that ends, what it asks and what it frees.
 
 use super::*;
-use co_store::{
-    action::Action,
-    roster::{
-        Answers,
-        Began,
-        Holds,
-    },
+use co_store::roster::{
+    Answers,
+    Began,
+    Holds,
 };
 use std::io;
 
