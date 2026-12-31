@@ -427,7 +427,7 @@ impl Indexed {
             Some(_) => Tree::Commit(head.clone()),
             None => Tree::Folder,
         };
-        Indexed::read((&here, None), (head, tree), company, own)
+        Ok(Indexed::read((&here, None), (head, tree), company, own)?)
     }
 
     /// That of `commit` of `repo`, from the daemon's copy or the clone of it that holds `folder`, whichever has it. Where both lack
