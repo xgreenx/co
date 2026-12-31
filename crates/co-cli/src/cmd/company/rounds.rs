@@ -79,14 +79,9 @@ impl fmt::Display for Question<'_> {
     }
 }
 
-/// What a member does in its conversation.
-pub(crate) trait Works {
-    /// What it did there from `since` on; none where that does not read, logged.
-    fn worked(&self, since: Timestamp) -> Option<Worked>;
-}
-
-impl Works for crate::Company<'_> {
-    fn worked(&self, since: Timestamp) -> Option<Worked> {
+impl crate::Company<'_> {
+    /// What its member did in its conversation from `since` on; none where that does not read, logged.
+    pub(crate) fn worked(&self, since: Timestamp) -> Option<Worked> {
         let conversation = Conversation::of_env(self.env())?;
         let id = conversation.as_str().parse().ok()?;
         let projects = self.home().ok()?.claude_projects();

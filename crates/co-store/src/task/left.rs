@@ -67,6 +67,15 @@ pub struct MergedFinding<'t> {
 }
 
 impl Task {
+    /// How later lines name the finding of this number in the review `given`.
+    fn raised(&self, given: &Given<'_>, finding: usize) -> Raised {
+        Raised {
+            by: self.member_id(given.session).to_owned(),
+            at: given.at,
+            finding,
+        }
+    }
+
     /// The reviews of its merged changes, in the order given.
     pub fn merged_reviews(&self) -> Vec<MergedReview<'_>> {
         let reviews = self.verdicts().filter_map(|given| {
@@ -96,11 +105,7 @@ impl Task {
         let findings = reviews.iter().map(|MergedReview { given, .. }| {
             let numbered = (1..).zip(&given.body.findings);
             let found = numbered.filter_map(|(finding, tags)| {
-                let raised = Raised {
-                    by: self.member_id(given.session).to_owned(),
-                    at: given.at,
-                    finding,
-                };
+                let raised = self.raised(given, finding);
                 Some(MergedFinding {
                     tags,
                     mend: tags.mends()?,
@@ -132,11 +137,7 @@ impl Task {
             // To fold the thread of each change whose findings stand in rows takes long.
             let held = self.left_over.get(&change);
             let is_held = |finding: usize| {
-                let raised = Raised {
-                    by: self.member_id(given.session).to_owned(),
-                    at: given.at,
-                    finding,
-                };
+                let raised = self.raised(&given, finding);
                 held.is_some_and(|held| held.contains(&raised))
             };
             if self.merged(&change) && !counted.all(|(number, _)| is_held(number)) {
