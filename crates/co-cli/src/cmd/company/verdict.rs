@@ -1137,7 +1137,11 @@ impl Given {
             .as_ref()
             .is_some_and(|live| self.said.sha.as_ref() == Some(&live.head));
         if at_head && let Some(pr) = pr {
-            let asked = Asked { task: &task, pr };
+            let asked = Asked {
+                task: &task,
+                pr,
+                hears: written.hears(),
+            };
             Post::landed(
                 post.answer(&asked, task.member_id(recorded.session), recorded.body),
                 format!("the answer to the ask for a review of {pr}"),
@@ -1274,15 +1278,24 @@ impl Written<'_> {
         Ok(Leaves::Nothing)
     }
 
-    /// Says when the PR's developer, or who hears in its place, hears of the `changes` just recorded; nothing after that
-    /// one's own, nor on a PR merged or closed.
-    fn later(&self, out: &mut dyn Write) -> Result<(), Refusal> {
-        let writer = self.task.verdicts().next_back();
-        let writer = writer.map(|given| self.task.member_id(given.session));
+    /// Who hears of the `changes` just recorded at the end of the round: the PR's developer, or who hears in its place. None
+    /// after that one's own, after another verdict or one beside the seats, nor on a PR merged or closed.
+    fn hears(&self) -> Option<&str> {
+        let given = self.task.verdicts().next_back()?;
+        if given.body.decision != Decision::Changes
+            || given.body.beside.is_some()
+            || self.task.settled.contains_key(self.change)
+        {
+            return None;
+        }
+        let writer = self.task.member_id(given.session);
         let hears = self.task.hears_of(self.change, self.gone);
-        if let Some(to) = hears.filter(|to| {
-            Some(*to) != writer && !self.task.settled.contains_key(self.change)
-        }) {
+        hears.filter(|to| *to != writer)
+    }
+
+    /// Says when whoever hears of the `changes` just recorded does.
+    fn later(&self, out: &mut dyn Write) -> Result<(), Refusal> {
+        if let Some(to) = self.hears() {
             out.print(format_args!(
                 "{} hears of your changes by itself: once every seat has its verdict, or {} minutes after the first \
                  changes at this commit, and {} minutes after yours at the earliest\n",
