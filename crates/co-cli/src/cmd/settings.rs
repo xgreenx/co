@@ -969,7 +969,7 @@ impl Setting {
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(Guide::all(build)?),
             Setting::Research => drop(ResearchToml::of(build)?),
-            Setting::Reviews => drop(build.review_task()?),
+            Setting::Reviews => build.check_reviews(&Config::load(build)?.routing)?,
             Setting::SecondLook => drop(SecondLook::of(build)?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(WatchedRows::of(build)?),

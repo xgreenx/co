@@ -20,3 +20,5 @@ outline = false
 # `needs = "findings"` makes it a question about the findings, such as to sort them: it comes after those without the key, and a
 # review that found nothing is not asked it.
 # `roles` makes it a question of these roles alone, which are then asked none of the others. Without any, a review is one round.
+# `skip_rounds = ["deployability"]`, above the first table, names importances of routing.toml: a request of which each file has one
+# of them is asked none of these questions.

@@ -139,7 +139,11 @@ impl Company<'_, Store> {
         let form = known.form(id, (pr, head), on_behalf, clone);
         let mut form = form.map_err(Refusal::of)?;
         let is_first = !wrote && task.verdicts_of(pr, voice, role).is_empty();
-        if is_first && !self.build.review_rounds(role.as_str())?.is_empty() {
+        let routing = &self.config.routing;
+        if is_first
+            && !self.build.review_rounds(role.as_str())?.is_empty()
+            && !self.build.skips_rounds(routing, &pr.repo, files)?
+        {
             form.rounds = Some(Rounds::begun(self.store.now()));
         }
         Ok(form)

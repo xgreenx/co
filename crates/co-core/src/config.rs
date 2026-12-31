@@ -501,6 +501,30 @@ impl Build {
         Ok(asked.collect())
     }
 
+    /// Whether a review of a change of `files` in `repo` is asked none of those questions: `routing` gives each file an
+    /// importance that `skip_rounds` of `reviews.toml` names. Where no file is listed it is asked them.
+    pub fn skips_rounds(
+        &self,
+        routing: &Routing,
+        repo: &Repo,
+        files: &[String],
+    ) -> Result<bool, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        let skipped = reviews.unwrap_or_default().skip_rounds;
+        let is_skipped = |file: &String| routing.gives(repo.as_str(), file, &skipped);
+        Ok(!files.is_empty() && files.iter().all(is_skipped))
+    }
+
+    /// Refused where `reviews.toml` does not read, or names an importance that `routing` lacks.
+    pub fn check_reviews(&self, routing: &Routing) -> Result<(), ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        ConfigError::unless_known(
+            "importance in skip_rounds of reviews.toml",
+            &reviews.unwrap_or_default().skip_rounds,
+            routing.importance.keys(),
+        )
+    }
+
     /// How long the printed text of a review is, as `reviews.toml` sets it.
     pub fn review_length(&self) -> Result<ReviewLength, ConfigError> {
         let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
@@ -893,6 +917,9 @@ struct Reviews {
     printed: ReviewLength,
     #[serde(default)]
     round: Vec<AskedRound>,
+    /// The importances of `routing.toml` whose paths need none of these rounds.
+    #[serde(default)]
+    skip_rounds: Vec<String>,
 }
 
 /// One more round of a review, as `reviews.toml` lists it under `[[round]]`.

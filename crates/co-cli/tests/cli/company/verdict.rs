@@ -1489,6 +1489,28 @@ fn a_review_that_is_asked_in_rounds_is_recorded_with_the_last_one() {
     assert!(!form.contains("rounds"), "{form}");
 }
 
+/// Breaks: ask a round of a request whose files all have an importance that the settings skip; or none of one with another file.
+#[test]
+fn a_request_of_a_skipped_importance_alone_is_asked_no_round() {
+    for (files, is_asked) in [
+        (&["build/approvals.toml"][..], false),
+        (&["build/approvals.toml", "README.md"][..], true),
+    ] {
+        let mut spoken = Spoken::new();
+        spoken.desk.github.add(URL, HEAD, files);
+        spoken.asks_rounds();
+        let table = spoken.desk.build.join("reviews.toml");
+        let asked = fs::read_to_string(&table).expect("the settings");
+        let skips = format!("skip_rounds = [\"gate\"]\n{asked}");
+        fs::write(&table, skips).expect("the settings");
+        spoken.fills(&FOUND);
+        let (handed, said) = spoken.hands_in(&[]);
+        let left = handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        assert_eq!(left == Leaves::Round, is_asked, "{said}");
+        assert_eq!(spoken.given().is_none(), is_asked, "{said}");
+    }
+}
+
 /// Breaks: record of the words beside the form those of the last call alone; ask for them once more; lose one that no file asks
 /// for by a second take; take two answers about one thing for two; or ask who found nothing to sort it.
 #[test]
