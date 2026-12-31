@@ -25,6 +25,7 @@ use std::{
     },
     process::{
         self,
+        Child,
         Command,
         Stdio,
     },
@@ -639,36 +640,43 @@ fn a_start_reads_no_plan_more_often_than_its_line_says() {
     assert!(!many.contains_key("guard-runs"), "it adds no run");
 }
 
+/// A child in a process group of its own, all of which ends with this. Nothing waits for the child before, so its number stays
+/// that of the group.
+struct Group(Child);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        // Where the test passed, all of it is gone already.
+        let _ = kill_process_group(RawPid::from_child(&self.0), Signal::KILL);
+        let _ = self.0.wait();
+    }
+}
+
 /// A test that is killed drops nothing that it started. Breaks: follow nothing; or hear the end and go on.
 #[test]
 fn a_rehearsal_ends_once_what_started_it_was_killed() {
     let lab = Lab::open();
     let program = lab.program();
     let rehearses = lab.rehearses(&program, lab.home.path());
-    // The daemon alone holds the pipe of its errors, so the end of that is its own.
-    let mut starter = Command::new("/bin/sh")
-        .args(["-c", "\"$@\" & exec 2>&-; wait", "sh"])
+    // The daemon alone holds the pipe of its errors, so the end of that is its own. The shell reads until this test ends.
+    let starter = Command::new("/bin/sh")
+        .args(["-c", "\"$@\" & exec 2>&-; read -r _", "sh"])
         .arg(rehearses.get_program())
         .args(rehearses.get_args())
         .current_dir(lab.main())
         .env("HOME", lab.home.path())
         .env("RUST_LOG", "info")
         .process_group(0)
+        .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("what starts it");
-    let said = Said::of(starter.stderr.take().expect("its errors"));
+    let mut starter = Group(starter);
+    let said = Said::of(starter.0.stderr.take().expect("its errors"));
     said.until("co daemon: serving on ", DEADLINE)
         .expect("it serves");
 
-    starter.kill().expect("a kill");
-    starter.wait().expect("its end");
+    starter.0.kill().expect("a kill");
 
-    let ended = said.rest(DEADLINE);
-    if ended.is_none() {
-        // It is still there, so the group's number is its own.
-        kill_process_group(RawPid::from_child(&starter), Signal::KILL)
-            .expect("nothing stays");
-    }
-    assert!(ended.is_some(), "the daemon runs on");
+    assert!(said.rest(DEADLINE).is_some(), "the daemon runs on");
 }

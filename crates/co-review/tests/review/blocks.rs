@@ -217,6 +217,14 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
         "b = 1\n",
     );
     is_whole(
+        "one.py",
+        "a = 1\n",
+        "try:\n    one()\nexcept* Two:\n    pass\n",
+        "b = 1\n",
+    );
+    let globs = "case $a in\nb)\n  c\n  ;;\ndone*)\n  d\n  ;;\nesac\n";
+    assert_eq!(around("run.sh", globs, 5), Some(5..8));
+    is_whole(
         "one.js",
         "a()\n",
         "function one() {\n  a(/[/`]\\/\"/, 4 / 2)\n  return `\n}\n// two\n`\n}\n",
@@ -283,6 +291,21 @@ fn a_sign_that_nothing_closes_begins_nothing() {
         is_whole(file, open, "one {\n  two\n}\n", "three\n");
     }
     is_whole("one.md", "```\none\n\n", "two\n", "\nthree\n");
+}
+
+/// Breaks: take a quote, a tick or a bracket of a pattern in a `${…}` for one of the code there; or take a `/` that divides for the
+/// beginning of a pattern.
+#[test]
+fn a_pattern_in_a_hole_of_a_template_begins_no_text() {
+    for hole in [
+        r#"<a b="${c.replace(/"/g, "&quot;")}">"#,
+        "${c.replace(/'/g, '')} it's",
+        "${c.split(/[/}`]\\//)}",
+        "${a / b} ${'c'} / ${d}",
+    ] {
+        let text = format!("function one() {{\n  return `${{two}}\n}}\n{hole}`\n}}\n");
+        is_whole("one.ts", "a()\n", &text, "b()\n");
+    }
 }
 
 /// Break: keep silent where a block may end too early, as nothing closes what a line of it opens, or where a part stands for all of
@@ -358,6 +381,7 @@ fn many_texts_and_signs_take_no_longer_each() {
     for (file, text) in [
         ("one.js", format!("a = \"{}", "\\\"".repeat(40_000))),
         ("one.js", "=/[".repeat(40_000)),
+        ("one.js", format!("`${{{}", "=/[".repeat(40_000))),
         ("one.js", "a(\"b\", /c/);".repeat(40_000)),
         ("one.rs", "a(\"b\");\n".repeat(40_000)),
         ("run.sh", each(&|nth| format!("a <<A{nth}\n"))),

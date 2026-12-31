@@ -134,6 +134,8 @@ impl Span {
     /// The bytes of a template behind the tick that opens it.
     fn template_len(inner: &str) -> Option<usize> {
         let mut open = vec![Within::Text];
+        // Up to where nothing closes a pattern, by an earlier one of that line.
+        let mut failed = 0;
         let mut signs = inner.char_indices().peekable();
         while let Some((at, sign)) = signs.next() {
             match (open.last_mut()?, sign) {
@@ -160,11 +162,48 @@ impl Span {
                     let end = at + len.unwrap_or_default();
                     while signs.next_if(|(at, _)| *at < end).is_some() {}
                 }
+                (Within::Hole(_), '/')
+                    if at >= failed
+                        && inner.get(..at).is_some_and(Span::begins_pattern) =>
+                {
+                    let rest = inner.get(at..)?;
+                    if let Some(len) = Span::pattern_len(rest) {
+                        while signs.next_if(|(next, _)| *next < at + len).is_some() {}
+                    } else {
+                        failed = at + rest.find('\n').unwrap_or(rest.len());
+                    }
+                }
                 (Within::Hole(depth), '{') => *depth += 1,
                 (Within::Hole(0), '}') => {
                     open.pop();
                 }
                 (Within::Hole(depth), '}') => *depth -= 1,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Whether a `/` behind `before` begins a pattern of a script: behind a value it divides.
+    fn begins_pattern(before: &str) -> bool {
+        let before = before.trim_end();
+        let begins = |sign| "(,=:[!&|?{;>".contains(sign);
+        before.is_empty() || before.ends_with(begins) || before.ends_with("return")
+    }
+
+    /// The bytes of the pattern that the `/` at the beginning of `rest` begins, where one on its line closes it.
+    fn pattern_len(rest: &str) -> Option<usize> {
+        let mut is_choice = false;
+        let mut signs = rest.char_indices().skip(1);
+        while let Some((at, sign)) = signs.next() {
+            match sign {
+                '\n' => return None,
+                '\\' => {
+                    signs.next().filter(|(_, sign)| *sign != '\n')?;
+                }
+                '[' => is_choice = true,
+                ']' => is_choice = false,
+                '/' if !is_choice => return Some(at + 1),
                 _ => {}
             }
         }
@@ -400,7 +439,12 @@ impl Syntax {
         let end = line.find(|sign| !is_word(sign)).unwrap_or(line.len());
         let (word, behind) = line.split_at(end);
         // Of a name such as `done=0` it is the beginning alone.
-        let is_whole = |sign: char| sign.is_whitespace() || "(){;:|&<>".contains(sign);
+        let is_whole = |sign: char| {
+            sign.is_whitespace()
+                || "(){;:|&<>".contains(sign)
+                // As in `except*` of Python. In a shell it makes a pattern of the word.
+                || sign == '*' && !self.is_shell
+        };
         !word.is_empty()
             && self.joins.contains(&word)
             && behind.chars().next().is_none_or(is_whole)
@@ -579,32 +623,19 @@ impl<'t> Scan<'t> {
 
     /// The bytes of a pattern such as `/["'`]/`, whose signs begin no text.
     fn pattern(&mut self) -> Option<usize> {
-        let inner = self.rest().strip_prefix('/')?;
-        if !self.syntax.has_patterns || self.has_failed("/") {
-            return None;
-        }
-        let before = self.text.get(..self.at)?.trim_end();
-        // Behind a value a `/` divides.
-        let begins = |sign| "(,=:[!&|?{;>".contains(sign);
-        if !before.is_empty() && !before.ends_with(begins) && !before.ends_with("return")
+        let rest = self.rest();
+        if !rest.starts_with('/')
+            || !self.syntax.has_patterns
+            || self.has_failed("/")
+            || !Span::begins_pattern(self.text.get(..self.at)?)
         {
             return None;
         }
-        let mut is_choice = false;
-        let mut signs = inner.char_indices().take_while(|(_, sign)| *sign != '\n');
-        while let Some((at, sign)) = signs.next() {
-            match sign {
-                '\\' => {
-                    signs.next();
-                }
-                '[' => is_choice = true,
-                ']' => is_choice = false,
-                '/' if !is_choice => return Some(at + 2),
-                _ => {}
-            }
+        let len = Span::pattern_len(rest);
+        if len.is_none() {
+            self.fails("/");
         }
-        self.fails("/");
-        None
+        len
     }
 
     /// The bytes of a text of SQL between two signs such as `$$` or `$body$`.

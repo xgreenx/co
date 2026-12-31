@@ -1,6 +1,9 @@
 //! `co findings known`: what the reviews of merged requests left, printed for whoever runs it.
 
-use std::process::ExitCode;
+use std::{
+    process::ExitCode,
+    time::Duration,
+};
 
 use clap::{
     Args,
@@ -22,11 +25,11 @@ use crate::{
     Checked,
     Command,
     Context,
-    cmd::msg::{
-        ANSWER,
-        Print as _,
-    },
+    cmd::msg::Print as _,
 };
+
+/// How long `--row` waits: past the daemon's reads of GitHub, one repository and one reviewed commit after another.
+const ANSWER: Duration = Duration::from_secs(120);
 
 /// `co findings`.
 #[derive(Debug, Args)]
@@ -54,7 +57,7 @@ struct KnownArgs {
     /// request was sent back, and what each round of a review found and took.
     #[arg(long)]
     weeks: bool,
-    /// Write those that wait into rows now, one for each repository, in place of when the oldest merge is a day old. A team lead
+    /// Write those that wait into rows now, one for each repository, in place of when the oldest one waited a day. A team lead
     /// or the manager does it.
     #[arg(long, conflicts_with_all = ["since", "weeks"])]
     row: bool,

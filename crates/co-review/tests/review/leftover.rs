@@ -344,10 +344,10 @@ fn what_several_reviewers_say_of_one_place_is_one_point() -> Outcome {
     Ok(())
 }
 
-/// Breaks: bring a place again that a finished row mended; leave one out whose row is open still, or that no row held; write a
-/// row for nothing; or leave out without a word.
+/// Breaks: bring again what a finished row held in the same words; leave one out whose row is open still, or that no row held;
+/// write a row for nothing; or leave out without a word.
 #[test]
-fn what_a_finished_row_mended_stays_out() -> Outcome {
+fn what_a_finished_row_held_stays_out() -> Outcome {
     let late = || {
         vec![
             finding(Severity::Low, "src/gate.rs:3"),
@@ -364,12 +364,13 @@ fn what_a_finished_row_mended_stays_out() -> Outcome {
             desk.row_done("Later1")?;
         }
         desk.also_leaves("team-lead", "team-lead", late())?;
+        desk.hours_later(48)?;
         assert_eq!(desk.due()?, ["Later2"]);
         let line = desk.row_line("Later2");
         assert!(line.contains("At `src/lock.rs:9`"), "{line}");
         assert_eq!(line.contains("At `src/gate.rs:3`"), !is_done, "{line}");
         let out = format!(
-            "Left out, since {}/Later1 mended these places: `src/gate.rs:3` by dry-team-lead in {ONE}.",
+            "Left out, since {}/Later1 held the same of these places: `src/gate.rs:3` by dry-team-lead in {ONE}.",
             desk.task
         );
         assert_eq!(line.contains(&out), is_done, "{line}");
@@ -383,12 +384,62 @@ fn what_a_finished_row_mended_stays_out() -> Outcome {
     desk.row_done("Later1")?;
     let same = vec![finding(Severity::Low, "src/gate.rs:3")];
     desk.also_leaves("team-lead", "team-lead", same)?;
+    desk.hours_later(48)?;
     let plan = desk.file("plan.md");
     let mut manager = desk.co("manager");
     let rows = manager.leave_for_later(desk.id(), Which::Due, &FakeGitHub::new())?;
     assert_eq!(rows, [""; 0]);
     assert_eq!(desk.file("plan.md"), plan);
     assert_eq!(desk.co("manager").later_due()?, [], "Later1 holds it");
+    Ok(())
+}
+
+/// Breaks: drop another finding of a place that a finished row mended; or bring it without the name of that row, or with that of
+/// one that is open still.
+#[test]
+fn another_finding_of_a_mended_place_goes_into_a_row() -> Outcome {
+    for is_done in [true, false] {
+        let mut desk = desk("")?;
+        desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+        desk.merges()?;
+        desk.next_day()?;
+        assert_eq!(desk.due()?, ["Later1"]);
+        if is_done {
+            desk.row_done("Later1")?;
+        }
+        let other = Tags {
+            text: "it opens twice.".to_owned(),
+            ..finding(Severity::Low, "src/gate.rs:3")
+        };
+        desk.also_leaves("team-lead", "team-lead", vec![other])?;
+        desk.hours_later(48)?;
+        assert_eq!(desk.due()?, ["Later2"]);
+        let line = desk.row_line("Later2");
+        assert!(
+            line.contains("(1) it opens twice. At `src/gate.rs:3`"),
+            "{line}"
+        );
+        let names = format!(
+            "{}/Later1, which is done, held another finding of this place",
+            desk.task
+        );
+        assert_eq!(line.contains(&names), is_done, "{line}");
+    }
+    Ok(())
+}
+
+/// Breaks: count the day of a review that came after the merge from the merge; or have it wait behind one that waited its day.
+#[test]
+fn a_review_after_the_merge_waits_a_day_of_its_own() -> Outcome {
+    let mut desk = desk("")?;
+    desk.merges()?;
+    desk.hours_later(30)?;
+    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    assert_eq!(desk.due()?, [""; 0], "it was told just now");
+    desk.hours_later(53)?;
+    assert_eq!(desk.due()?, [""; 0], "it waited 23 hours");
+    desk.hours_later(54)?;
+    assert_eq!(desk.due()?, ["Later1"]);
     Ok(())
 }
 

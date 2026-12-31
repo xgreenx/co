@@ -3,9 +3,10 @@
 //! this runs.
 //!
 //! What was to be mended before the merge, over which a person merged, makes a row of the request's own task at once, first in
-//! its order. What the reviews left for later waits where it is stored until the oldest of a repository merged [`WAITS`] ago. One
+//! its order. What the reviews left for later waits where it is stored until the oldest of a repository waited [`WAITS`]. One
 //! row then takes all that waits there, into the task that `later` of `reviews.toml` names, else into the request's own. What
-//! several reviewers of a request told of one place is one point of it, and what a finished row mended there stays out.
+//! several reviewers of a request told of one place is one point of it. What a finished row held there in the same words stays
+//! out, and another finding of such a place names that row.
 
 use std::{
     cmp::Reverse,
@@ -90,7 +91,7 @@ use crate::{
     },
 };
 
-/// How long after its merge a finding for later waits for its row, which takes all that came meanwhile.
+/// How long a finding for later waits for its row, which takes all that came meanwhile.
 const WAITS: SignedDuration = SignedDuration::from_hours(24);
 /// How GitHub names the newest commit of the main branch.
 const NEWEST: &str = "HEAD";
@@ -134,6 +135,11 @@ impl<'t> Found<'t> {
             merged,
             one,
         })
+    }
+
+    /// Since when it waits for a row: its merge, or its review where that came after it.
+    fn since(&self) -> At {
+        self.merged.max(self.one.raised.at)
     }
 
     /// How its request is named in a row: its link, or its number where it shows none.
@@ -184,8 +190,8 @@ impl<'h, 't> Point<'h, 't> {
         iter::once(self.first).chain(self.others.iter().copied())
     }
 
-    /// All that was told, who found it and where, on one line.
-    fn says(&self, moved: &Moved) -> String {
+    /// All that was told, who found it and where, on one line, with the finished row that `mended` names for the place.
+    fn says(&self, moved: &Moved, mended: &Mended<'_>) -> String {
         let (first, request) = (self.first, self.first.request());
         let mut says = match self.others.is_empty() {
             true => format!("{} in {request}.", first.says()),
@@ -208,6 +214,11 @@ impl<'h, 't> Point<'h, 't> {
             says.push_str(
                 " This line changed since the review: look whether it is mended.",
             );
+        }
+        if let Some(row) = mended.row_at(first) {
+            says.push_str(&format!(
+                " {row}, which is done, held another finding of this place: look whether this one is mended too."
+            ));
         }
         says
     }
@@ -277,8 +288,8 @@ impl Moved {
     }
 }
 
-/// The finished rows that held a finding, by its place in its request.
-struct Mended<'t>(HashMap<PlaceIn<'t>, Subtask>);
+/// What finished rows held, each finding with its row, by its place in its request.
+struct Mended<'t>(HashMap<PlaceIn<'t>, Vec<(Subtask, Found<'t>)>>);
 
 impl<'t> Mended<'t> {
     /// Those that held one at a place that a finding of `rows` names too.
@@ -294,20 +305,25 @@ impl<'t> Mended<'t> {
         });
         let held = reviews.flat_map(|(task, review)| {
             let MergedReview {
-                change, findings, ..
+                change,
+                merged,
+                findings,
+                ..
             } = review;
-            findings.into_iter().filter_map(move |one| {
-                let at = (change.clone(), one.tags.place.trim());
-                Some((task, at, one.held?))
-            })
+            let left = LeftBy {
+                change,
+                merged,
+                findings,
+            };
+            Found::of(task, left).filter_map(|found| Some((found.one.held?, found)))
         });
         let mut plans = BTreeMap::new();
-        let mut mended = HashMap::new();
-        for (task, at, held) in held.filter(|(_, at, _)| waits.contains(at)) {
+        let mut mended: HashMap<PlaceIn<'t>, Vec<(Subtask, Found<'t>)>> = HashMap::new();
+        for (held, found) in held.filter(|(_, found)| waits.contains(&found.at())) {
             let row = Subtask {
                 task: match &held.task {
                     Some(task) => task.clone(),
-                    None => task.id.parse().map_err(Refusal::of)?,
+                    None => found.task.id.parse().map_err(Refusal::of)?,
                 },
                 row: held.row.clone(),
             };
@@ -316,17 +332,30 @@ impl<'t> Mended<'t> {
                 Entry::Vacant(new) => new.insert(write.plan(row.task.as_str())?),
             };
             if plan.of_id(&row.row).any(|row| row.done()) {
-                mended.insert(at, row);
+                mended.entry(found.at()).or_default().push((row, found));
             }
         }
         Ok(Mended(mended))
     }
 
-    /// Takes those that such a row mended out of `holds`, by the row.
+    /// The last finished row that held a finding of the place of `found`.
+    fn row_at(&self, found: &Found<'t>) -> Option<&Subtask> {
+        let (row, _) = self.0.get(&found.at())?.last()?;
+        Some(row)
+    }
+
+    /// The finished row that held what `found` says of its place, in the same words.
+    fn row_of(&self, found: &Found<'t>) -> Option<&Subtask> {
+        let mut held = self.0.get(&found.at())?.iter();
+        let (row, _) = held.find(|(_, held)| held.text() == found.text())?;
+        Some(row)
+    }
+
+    /// Takes those that such a row held in the same words out of `holds`, by the row.
     fn out_of(&self, holds: &mut Holds<'t>) -> Vec<(Subtask, Holds<'t>)> {
         let mut out: Vec<(Subtask, Holds<'t>)> = Vec::new();
         for found in mem::take(&mut holds.findings) {
-            let Some(row) = self.0.get(&found.at()) else {
+            let Some(row) = self.row_of(&found) else {
                 holds.findings.push(found);
                 continue;
             };
@@ -477,18 +506,18 @@ impl<'t> Holds<'t> {
         })
     }
 
-    /// The row `id` for those that the reviews left for later, of which `moved` have another line now. It names those that
-    /// `out` leaves to the rows that mended their places.
+    /// The row `id` for those that the reviews left for later, of which `moved` have another line now, and `mended` tells the
+    /// finished rows of their places. It names those that `out` leaves to the rows that held them.
     fn later(
         &self,
         id: String,
-        moved: &Moved,
+        (moved, mended): (&Moved, &Mended<'t>),
         out: &[(Subtask, Holds<'t>)],
     ) -> Result<NewRow, Refusal> {
         let points = self.by_place();
         let findings = (1..)
             .zip(&points)
-            .map(|(number, point)| format!("({number}) {}", point.says(moved)));
+            .map(|(number, point)| format!("({number}) {}", point.says(moved, mended)));
         let mut findings: Vec<String> = findings.collect();
         findings.extend(out.iter().map(|(row, held)| {
             let each = held.findings.iter().map(|found| {
@@ -497,7 +526,7 @@ impl<'t> Holds<'t> {
             });
             let each: Vec<String> = each.collect();
             format!(
-                "Left out, since {row} mended these places: {}.",
+                "Left out, since {row} held the same of these places: {}.",
                 each.join(", ")
             )
         }));
@@ -557,7 +586,7 @@ impl<'t> Holds<'t> {
 /// Which findings for later go into rows.
 #[derive(Clone, Copy, Debug)]
 pub enum Which<'r> {
-    /// Those of each repository whose oldest one waited a day.
+    /// Those of each repository whose oldest one waited a day, since its merge or a later review.
     Due,
     /// All that wait on this repository, or on each where none is named.
     All(Option<&'r Repo>),
@@ -570,7 +599,7 @@ impl Which<'_> {
             Which::Due => waiting
                 .findings
                 .first()
-                .is_some_and(|oldest| now.duration_since(oldest.merged.into()) >= WAITS),
+                .is_some_and(|oldest| now.duration_since(oldest.since().into()) >= WAITS),
             Which::All(only) => only.is_none_or(|only| *only == waiting.repo),
         }
     }
@@ -597,7 +626,7 @@ impl<'t> Later<'t> {
             }
         }
         for waiting in later.values_mut().flat_map(BTreeMap::values_mut) {
-            waiting.sort_by_key(|found| found.merged);
+            waiting.sort_by_key(Found::since);
         }
         Ok(Later(later))
     }
@@ -702,8 +731,8 @@ impl Company<'_> {
         Ok(due.collect())
     }
 
-    /// Writes rows of `which` findings for later into the plan of `target`, each whole, and leaves what a finished row mended
-    /// to that one. `github` tells whose line changed since. Answers the rows.
+    /// Writes rows of `which` findings for later into the plan of `target`, each whole, and leaves what a finished row held
+    /// in the same words to that one. `github` tells whose line changed since. Answers the rows.
     pub fn leave_for_later(
         &mut self,
         target: &TaskId,
@@ -738,7 +767,7 @@ impl Company<'_> {
             let out: Vec<Vec<(Subtask, Holds<'_>)>> =
                 rows.iter_mut().map(|holds| mended.out_of(holds)).collect();
             for (row, held) in out.iter().flatten() {
-                tracing::info!(%row, findings = held.findings.len(), "co: this row mended the places of findings for later");
+                tracing::info!(%row, findings = held.findings.len(), "co: this row held the same findings for later");
                 for (task, line) in held.lines(row) {
                     self.append(write, &task, line.into(), None)?;
                 }
@@ -761,7 +790,7 @@ impl Company<'_> {
             let new = rows
                 .iter()
                 .zip(ids)
-                .map(|((holds, out), id)| holds.later(id, &moved, out));
+                .map(|((holds, out), id)| holds.later(id, (&moved, &mended), out));
             let new: Vec<NewRow> = new.collect::<Result<_, _>>()?;
             // One replacement: the next would find rows that no landed plan holds.
             self.replaces_plan(write, target, |plan| {
