@@ -52,10 +52,11 @@ pub struct GitHubEvent {
     /// The file of the workflow a run is of, such as `ci.yml`; none for any other event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
-    /// What the pull request merges into, as its own event names it; none for any other event.
+    /// What the pull request merges into, as each event with the pull request in its body names it: its own, a review's
+    /// or an inline comment's; none for any other event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<Base>,
-    /// Whether the pull request is a draft, as its own event names it; none for any other event.
+    /// Whether the pull request is a draft, as the same events as for `base` name it; none for any other event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<bool>,
 }
