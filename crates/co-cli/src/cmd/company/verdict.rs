@@ -1079,16 +1079,20 @@ impl Given {
         let head = at.map(|(_, head)| head);
         let now = match pr.zip(at) {
             Some((pr, (sha, head))) => {
-                let listing = store.tasks()?;
-                let links = listing.iter().filter(|task| task.prs.contains_key(pr));
                 let table = &config.approvals.merge;
+                // The other tasks that link it are read only where this one lets its author stand for them.
+                let own = table.on_own_checks(&pr.repo, &task.id) && {
+                    let listing = store.tasks()?;
+                    let links = listing.iter().filter(|task| task.prs.contains_key(pr));
+                    OwnChecks::<()>::allowed(table, pr, links)
+                };
                 Some(FactsAt {
                     sha,
                     facts: Facts {
                         config,
                         repo: &pr.repo,
                         paths: Some(&head.files),
-                        own: OwnChecks::<()>::allowed(table, pr, links),
+                        own,
                         is_merged: false,
                     },
                 })
