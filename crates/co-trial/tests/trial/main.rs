@@ -286,7 +286,33 @@ fn a_setting_that_does_not_read_is_refused() -> Outcome {
         let (code, said) = world.co_trial(&["versions", "versions"])?;
         assert_eq!(code, Some(1), "{setting}");
         assert!(said.starts_with("::error::trial.toml"), "{said}");
+        assert_eq!(said.lines().count(), 1, "{said}");
         assert!(!Path::new(&world.at("versions")).exists());
     }
+    Ok(())
+}
+
+/// GitHub takes one line for an annotation, and reads `%25`, `%0D` and `%0A` in it as the signs they stand for.
+#[test]
+fn an_annotation_holds_every_line_of_its_reason() -> Outcome {
+    let world = World::new("brings =", "tools/next.txt", "tools/moved.txt")?;
+    let why = world.project().expect_err("no value").to_string();
+    assert!(why.trim_end().contains('\n'), "{why}");
+    let (_, said) = world.co_trial(&["try", "versions"])?;
+    assert_eq!(
+        said,
+        format!("::error::{}\n", why.trim_end().replace('\n', "%0A"))
+    );
+
+    let then = r#""Of 100%:\r\nbring a version live.""#;
+    let setting = SETTING.replace("\"Bring a version live first.\"", then);
+    let world = World::new(&setting, "tools/next.txt", "tools/moved.txt")?;
+    world.does("exit 3")?;
+    world.versions()?;
+    let (_, said) = world.co_trial(&["try", "versions"])?;
+    assert!(
+        said.ends_with("Of 100%25:%0D%0Abring a version live.\n"),
+        "{said}"
+    );
     Ok(())
 }

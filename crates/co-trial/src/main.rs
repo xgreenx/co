@@ -46,9 +46,20 @@ fn main() -> ExitCode {
     }
 }
 
+/// `text` as GitHub reads it in an annotation, which is one line.
+fn in_a_line(text: &str) -> String {
+    text.trim_end()
+        .replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+}
+
 /// The lines for the job, and its end.
 fn told(ended: Result<(String, ExitCode), Refused>) -> (String, ExitCode) {
-    ended.unwrap_or_else(|why| (format!("::error::{why}\n"), ExitCode::FAILURE))
+    ended.unwrap_or_else(|why| {
+        let why = in_a_line(&why.to_string());
+        (format!("::error::{why}\n"), ExitCode::FAILURE)
+    })
 }
 
 fn untried() -> (String, ExitCode) {
@@ -83,10 +94,9 @@ fn tries(folder: &Path) -> Result<(String, ExitCode), Refused> {
             (line.to_owned(), ExitCode::SUCCESS)
         }
         Tried::Refused(then) => {
-            let line = format!(
-                "::error::A version that may serve would refuse this change. {then}"
-            );
-            (format!("{}\n", line.trim_end()), ExitCode::FAILURE)
+            let why =
+                format!("A version that may serve would refuse this change. {then}");
+            (format!("::error::{}\n", in_a_line(&why)), ExitCode::FAILURE)
         }
     })
 }

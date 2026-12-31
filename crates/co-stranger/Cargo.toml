@@ -24,6 +24,8 @@ bench = false
 co-core.workspace = true
 rustix.workspace = true
 shlex.workspace = true
+# signal-hook: an interrupted proof still ends its daemon and removes its folders.
+signal-hook.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 
