@@ -89,6 +89,8 @@ pub struct Blocks<'t> {
     above: Vec<Option<usize>>,
     /// Of each line the nearest one above it that is neither blank nor a note, for the same.
     full: Vec<Option<usize>>,
+    /// Of each line the first one from it on that is no note, for the same.
+    below: Vec<Option<usize>>,
     /// The blocks that were looked at, by the lines that open them: all their lines, and these with the notes that stand on them.
     opened: RefCell<BTreeMap<usize, [Range<usize>; 2]>>,
 }
@@ -105,9 +107,18 @@ impl<'t> Blocks<'t> {
             sizes: Sizes::of(text),
             above: Vec::new(),
             full: Vec::new(),
+            below: Vec::new(),
             opened: RefCell::default(),
         };
         if blocks.shape == Some(Shape::Indent) {
+            let mut below = None;
+            blocks.below = vec![None; blocks.lines.len()];
+            for at in (0..blocks.lines.len()).rev() {
+                if !blocks.is_note(at) {
+                    below = Some(at);
+                }
+                blocks.below[at] = below;
+            }
             let mut full = None;
             for at in 0..blocks.lines.len() {
                 blocks.full.push(full);
@@ -217,10 +228,10 @@ impl<'t> Blocks<'t> {
     /// The blocks that hold the line, the innermost first; none where it stands at the top and opens nothing.
     fn enclosing(&self, at: usize) -> Vec<Range<usize>> {
         // A note belongs to what it stands above.
-        let below = (at..self.lines.len()).find(|at| !self.is_note(*at));
+        let below = self.below.get(at).copied().flatten();
         let from = below.filter(|below| !self.is_blank(*below)).unwrap_or(at);
         let mut found = Vec::new();
-        if !self.closes(from) && !self.is_note(from) {
+        if !self.closes(from) && !self.is_note(from) && !self.is_blank(from) {
             let [own, whole] = self.opened(from);
             found.extend((own.len() > 1).then_some(whole));
         }

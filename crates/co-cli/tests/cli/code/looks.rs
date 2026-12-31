@@ -557,6 +557,46 @@ fn a_history_tells_what_a_merge_brought_by_itself() -> Outcome {
     Ok(())
 }
 
+/// Breaks: go on with an older file at a merge that brought a file which is like it, and lose what was changed on that side; or pass
+/// over a merge of three sides that brought something by itself.
+#[test]
+fn a_history_keeps_to_its_file_at_a_merge() -> Outcome {
+    let world = World::new()?;
+    let git = |args: &[&str]| world.clone.run(args);
+    let same = "The same.\n".repeat(20);
+    world.commits(("a.txt", &same), "Make a")?;
+    git(&["checkout", "-q", "-b", "side"]);
+    let copy = format!("{same}b\n");
+    world.commits(("b.txt", &copy), "Make b")?;
+    world.commits(("b.txt", &format!("{copy}more\n")), "Edit b")?;
+    git(&["checkout", "-q", "main"]);
+    world.commits(("a.txt", &format!("{same}a\n")), "Edit a")?;
+    git(&["merge", "-q", "--no-edit", "side"]);
+    world.commits(("b.txt", &format!("{copy}more\nlast\n")), "End b")?;
+    let told = world.code(&["--history", "b.txt"])?.stdout;
+    for commit in [": Make b\n", ": Edit b\n", ": End b\n"] {
+        assert_eq!(told.matches(commit).count(), 1, "{commit}: {told}");
+    }
+
+    let base = git(&["rev-parse", "HEAD"]);
+    for side in ["one", "two"] {
+        git(&["checkout", "-q", "-b", side, base.trim()]);
+        world.commits((side, "A side.\n"), side)?;
+    }
+    git(&["checkout", "-q", "main"]);
+    git(&["merge", "-q", "--no-commit", "one", "two"]);
+    world.commits(
+        ("b.txt", &format!("{copy}more\nlast\nof nobody\n")),
+        "Three",
+    )?;
+    for what in ["b.txt", "of nobody"] {
+        let told = world.code(&["--history", what])?.stdout;
+        let own = ": Three\n  b.txt:\n    +of nobody\n";
+        assert!(told.contains(own), "{what}: {told}");
+    }
+    Ok(())
+}
+
 /// Breaks: let the words of a commit end it, or begin what it changed; hide one by them; or print a first line of any length.
 #[test]
 fn no_words_of_a_commit_forge_its_history() -> Outcome {

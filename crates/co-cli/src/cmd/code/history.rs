@@ -132,6 +132,8 @@ impl Form {
 struct Log<'l> {
     source: &'l Source<'l>,
     form: &'l Form,
+    /// The commit up to which it is asked.
+    at: &'l Sha,
     /// Its words, with [`Log::SWITCHES`] behind the third.
     asked: &'l [&'l str],
     /// The text that is looked for, where it is one.
@@ -168,6 +170,9 @@ impl Log<'_> {
     /// The first `needs` commits or more, all where there are fewer, and of the merges those that differ from what git makes of
     /// their sides: they brought something by themselves, or threw away what a side brought.
     fn with_merges(&self, needs: usize) -> Result<Vec<Commit>, Refusal> {
+        if self.holds.is_none() {
+            return self.merged(self.followed(needs)?);
+        }
         let first = needs.saturating_add(BESIDE);
         let (mut commits, is_whole) = self.sides(first, needs)?;
         if !is_whole {
@@ -184,7 +189,10 @@ impl Log<'_> {
         // Git tells a merge once for each side.
         commits.retain(|one| told.insert(one.id.clone()));
         let is_all = commits.len() < most;
-        let mut own = commits.iter().enumerate().filter(|(_, one)| !one.is_merge);
+        let mut own = commits
+            .iter()
+            .enumerate()
+            .filter(|(_, one)| !one.is_merge());
         // Each of these is told, whatever the merges between them are.
         let last = needs.checked_sub(1).and_then(|nth| own.nth(nth));
         let last = last.map(|(at, _)| at);
@@ -194,53 +202,107 @@ impl Log<'_> {
         Ok((commits, is_all || last.is_some()))
     }
 
+    /// The first `needs` commits that changed a file under its names, and each merge between them that differs there from one of
+    /// its sides. At a merge that is compared with a side git would follow another file, one that is like this and older.
+    fn followed(&self, needs: usize) -> Result<Vec<Commit>, Refusal> {
+        let mut own = self.first(&[], needs)?;
+        let is_all = own.len() < needs;
+        let form = self.form.switch();
+        let mut asked = Log::begins(&form);
+        asked.extend(["--full-history", self.at.as_str(), "--"]);
+        asked.extend(self.paths());
+        let files = Log::files(&own);
+        asked.extend(files.iter().map(String::as_str));
+        let mut ordered = Vec::new();
+        for one in self.reads(&asked)? {
+            if own.is_empty() && !is_all {
+                break;
+            }
+            if one.is_merge() {
+                ordered.push(one);
+            } else if let Some(at) = own.iter().position(|own| own.id == one.id) {
+                ordered.push(own.remove(at));
+            }
+        }
+        ordered.extend(own);
+        Ok(ordered)
+    }
+
+    /// The paths that it asks for.
+    fn paths(&self) -> &[&str] {
+        let at = self.asked.iter().position(|word| *word == "--");
+        at.map_or(&[], |at| &self.asked[at + 1..])
+    }
+
+    /// The files that `commits` changed, as git reads them: one had other names in older commits.
+    fn files(commits: &[Commit]) -> BTreeSet<String> {
+        let changes = commits.iter().flat_map(|one| &one.changes);
+        let changes = changes.filter(|change| !change.file.is_empty());
+        changes.map(|change| tree::literal(&change.file)).collect()
+    }
+
     /// `commits` with what each merge changed by itself, without the merges that changed nothing so.
     fn merged(&self, commits: Vec<Commit>) -> Result<Vec<Commit>, Refusal> {
-        let merges = commits.iter().filter(|one| one.is_merge);
-        let merges: Vec<&str> = merges.map(|one| one.id.as_str()).collect();
-        if merges.is_empty() {
-            return Ok(commits);
-        }
-        // A file had other names in older commits.
-        let files = commits.iter().flat_map(|one| &one.changes);
-        let files = files.filter(|change| !change.file.is_empty());
-        let files: BTreeSet<String> =
-            files.map(|change| tree::literal(&change.file)).collect();
-        let (log, rest) = self.asked.split_at(Self::SWITCHES);
-        let paths = rest.iter().position(|word| *word == "--");
-        let paths = paths.map_or(&[][..], |at| &rest[at + 1..]);
-        let form = self.form.switch();
-        let mut asked = log.to_vec();
-        asked.extend(["--no-walk=unsorted", "--no-color", "--no-ext-diff"]);
-        asked.extend([&*form, "--diff-merges=remerge", "-p", "-U0"]);
-        asked.extend(&merges);
-        asked.push("--");
-        match self.holds {
-            Some(_) => asked.extend(paths),
-            None => asked.extend(
-                paths
-                    .iter()
-                    .copied()
-                    .chain(files.iter().map(String::as_str)),
-            ),
-        }
-        let own = self.reads(&asked)?.into_iter();
-        let mut own: BTreeMap<Sha, Vec<Change>> =
-            own.map(|one| (one.id, one.changes)).collect();
+        let files = Log::files(&commits);
+        // Git makes no merge of more than two sides again: of these it tells what no side has.
+        let mut own = self.own(
+            "--diff-merges=remerge",
+            &files,
+            (&commits, |sides| sides == 2),
+        )?;
+        own.extend(self.own("--cc", &files, (&commits, |sides| sides > 2))?);
         let told = commits.into_iter().filter_map(|mut one| {
-            if one.is_merge {
+            if one.is_merge() {
                 one.changes = own.remove(&one.id).unwrap_or_default();
             }
-            (!one.is_merge || !one.changes.is_empty()).then_some(one)
+            (!one.is_merge() || !one.changes.is_empty()).then_some(one)
         });
         Ok(told.collect())
+    }
+
+    /// What each merge of `commits` changed by itself in `files`, as git tells it by `switch`, of those with as many `sides`.
+    fn own(
+        &self,
+        switch: &str,
+        files: &BTreeSet<String>,
+        (commits, has): (&[Commit], impl Fn(usize) -> bool),
+    ) -> Result<BTreeMap<Sha, Vec<Change>>, Refusal> {
+        let merges = commits.iter().filter(|one| has(one.sides));
+        let merges: Vec<&str> = merges.map(|one| one.id.as_str()).collect();
+        if merges.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let form = self.form.switch();
+        let mut asked = Log::begins(&form);
+        asked.extend(["--no-walk=unsorted", switch, "-p", "-U0"]);
+        asked.extend(merges);
+        asked.push("--");
+        asked.extend(self.paths());
+        if self.holds.is_none() {
+            asked.extend(files.iter().map(String::as_str));
+        }
+        let own = self.reads(&asked)?.into_iter();
+        Ok(own.map(|one| (one.id, one.changes)).collect())
+    }
+
+    /// The words with which each question about commits in this `form` begins.
+    fn begins(form: &str) -> Vec<&str> {
+        vec![
+            "-c",
+            "core.quotePath=false",
+            "log",
+            "--no-color",
+            "--no-ext-diff",
+            form,
+        ]
     }
 }
 
 /// A commit of a history.
 struct Commit {
     id: Sha,
-    is_merge: bool,
+    /// How many commits it goes on from: a merge has several.
+    sides: usize,
     date: String,
     message: String,
     changes: Vec<Change>,
@@ -436,14 +498,7 @@ impl Indexed {
         let lines;
         let place;
         let searched;
-        let mut asked = vec![
-            "-c",
-            "core.quotePath=false",
-            "log",
-            "--no-color",
-            "--no-ext-diff",
-            &switch,
-        ];
+        let mut asked = Log::begins(&switch);
         match subject {
             Subject::Lines(file, of) => {
                 lines = format!(
@@ -487,6 +542,7 @@ impl Indexed {
         let log = Log {
             source,
             form: &form,
+            at,
             asked: &asked,
             holds: matches!(subject, Subject::Text).then_some(*what),
         };
@@ -520,7 +576,7 @@ impl Indexed {
         }
         let next = |nth: usize, commit: &Commit| {
             format!(
-                "Older ones: `{}` goes on with {}.\n",
+                "Older ones: `{}` goes on with {}.{lacks}\n",
                 self.goes_on(question, skip + nth),
                 commit.id.short_sha()
             )
@@ -603,6 +659,10 @@ impl Indexed {
 }
 
 impl Commit {
+    fn is_merge(&self) -> bool {
+        self.sides > 1
+    }
+
     /// The one that `told` holds, as [`Form`] has git write it up to the word that `ends` its message, with what it changed: of a
     /// text that is looked for the lines that `holds` it.
     fn read(told: &str, ends: &str, holds: Option<&str>) -> Option<Commit> {
@@ -619,7 +679,7 @@ impl Commit {
         }
         Some(Commit {
             id: id.parse().ok()?,
-            is_merge: parents.contains(' '),
+            sides: parents.split_whitespace().count(),
             date: date.to_owned(),
             message: message.trim().to_owned(),
             changes,
@@ -645,7 +705,7 @@ impl Commit {
             )
             .ok();
         }
-        if self.is_merge && self.changes.is_empty() {
+        if self.is_merge() && self.changes.is_empty() {
             writeln!(
                 told,
                 "    [a merge, which differs there from each of its sides: `{git} show {id}`]"

@@ -206,7 +206,9 @@ fn many_lines_of_a_long_file_take_no_longer_each() {
         let block = blocks.around(40_003).expect("a block");
         assert_eq!(block.lines, 40_002..40_004, "{name}");
         assert_eq!(block.of, Some(1..40_004), "{name}");
-        assert_eq!(blocks.around(80_000), None, "{name}");
+        for line in 40_100..80_000 {
+            assert_eq!(blocks.around(line), None, "{name}");
+        }
     }
     let took = begins.elapsed();
     assert!(took < Duration::from_secs(5), "{took:?}");
