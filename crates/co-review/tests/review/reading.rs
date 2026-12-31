@@ -1054,6 +1054,16 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
         "{text}"
     );
 
+    // Its hunks name no command there, so the first lines do.
+    let beside = head.beside(patches, None, room(most - 2500), Some(&held))?;
+    assert!(
+        beside
+            .too_long
+            .contains("For each `co code <file>:<line>` prints"),
+        "{}",
+        beside.too_long
+    );
+
     let none = told(plain.len() - 1)?;
     assert_eq!(count(&none), [3, 3, 3, 0], "{none}");
     assert!(!none.contains("in part:"), "{none}");

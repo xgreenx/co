@@ -878,7 +878,7 @@ impl Head<'_> {
         };
         let changed = OfFile::all(&diff);
         let own = room.with(&diff);
-        let too_long = self.too_long(&cut, own, room);
+        let too_long = self.too_long(&cut, own, room, held.is_some());
         let mut shown = Shown::of(&changed);
         let free = most.saturating_sub(own + named_size);
         let InLines {
@@ -1088,7 +1088,14 @@ impl Head<'_> {
 
     /// What the first lines say of the length: that something of the change is `cut` for it, and that the change and its other
     /// texts, `own` bytes, are more than a review may take; empty where neither is so.
-    fn too_long(&self, cut: &[(&str, usize)], own: usize, room: Room) -> String {
+    /// Whoever `knows` an earlier look reads new lines alone, whose heads name no command.
+    fn too_long(
+        &self,
+        cut: &[(&str, usize)],
+        own: usize,
+        room: Room,
+        knows: bool,
+    ) -> String {
         let most = room.length.bytes();
         let tokens = |bytes| room.length.tokens_in(bytes);
         let mut told = String::new();
@@ -1107,9 +1114,13 @@ impl Head<'_> {
         } else if pieces > 0 {
             let _ = write!(
                 told,
-                "For the length of a review {pieces} changed places in {} files stand here by their changed lines alone. The head \
-                 of each names the command that prints its functions whole, typed in a clone of {} at {}.\n\n",
+                "For the length of a review {pieces} changed places in {} files stand here by their changed lines alone. {} \
+                 prints its functions whole, typed in a clone of {} at {}.\n\n",
                 cut.len(),
+                match knows {
+                    true => "For each `co code <file>:<line>`",
+                    false => "The command in the head of each",
+                },
                 self.pr.repo,
                 self.commit
             );
