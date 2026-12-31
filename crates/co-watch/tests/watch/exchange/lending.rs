@@ -413,6 +413,21 @@ fn who_takes_the_row_meanwhile_waits_for_its_conversation() -> Outcome {
     Ok(())
 }
 
+/// Break: leave a stored conversation to a chat that goes on in it and is at work still, and its cache ends without a summary.
+#[test]
+fn a_conversation_that_a_busy_chat_goes_on_in_is_summed_up_elsewhere() -> Outcome {
+    let mut case = Case::left()?;
+    case.next(WORKER.action)?;
+    case.set(|state| {
+        state.keeps = Some("a turn runs in it".to_owned());
+        state.kept = Some(WORKER.session);
+    });
+    let tells = case.pass(LATE)?;
+    let told: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
+    assert_eq!(told, [READER.session]);
+    Ok(())
+}
+
 /// Break: take a member at rest for a free one, whom no message wakes: the conversation lies in its chat until its cache is over.
 #[test]
 fn a_member_at_rest_gets_no_conversation() -> Outcome {

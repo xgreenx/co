@@ -86,6 +86,7 @@ use super::{
         Left,
         Messages,
         PACE,
+        Passes as _,
         Sandbox,
         Seats,
     },
@@ -381,7 +382,7 @@ impl Tries for Trial {
                 None
             }
         };
-        fs::remove_dir_all(&folder).map_err(at)?;
+        folder.goes();
         passed.ok_or_else(|| {
             Refusal::new(
                 "not tried: the records that the version before left. Their duties run in a sandbox, and none starts \

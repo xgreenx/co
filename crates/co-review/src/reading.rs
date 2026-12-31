@@ -71,6 +71,7 @@ mod by_name;
 
 pub use by_name::{
     ByName,
+    Level,
     ToldCode,
     Wanted,
 };
@@ -857,9 +858,10 @@ impl Head<'_> {
         let mut shown = Shown::of(&changed);
         let users = reaches.map(Group::users).unwrap_or_default();
         let free = most.saturating_sub(own + NAMED - small);
-        let mut unnamed: usize =
-            users.iter().map(|group| group.unnamed(free / LINES)).sum();
-        let users = Group::all_in_lines(&users, free / LINES);
+        let InLines {
+            told: users,
+            mut unnamed,
+        } = Group::all_in_lines(&users, free / LINES);
         // The index knows the callers in generated files too, which `diff` leaves out.
         let patched = Patched::of(&changed);
         let changed_callers = |shown: bool| {
@@ -877,7 +879,7 @@ impl Head<'_> {
         let in_change = Group::changed_callers(IN_CHANGE, &in_change);
         let changed_callers: Vec<Group<'_>> =
             not_shown.into_iter().chain(in_change).collect();
-        let changed_callers = Group::all_in_lines(&changed_callers, free / LINES);
+        let changed_callers = Group::all_in_lines(&changed_callers, free / LINES).told;
         let complete = |with_near| {
             let left = free / LINES;
             reaches.and_then(|reaches| Head::complete(reaches, &patched, with_near, left))
@@ -904,10 +906,11 @@ impl Head<'_> {
         let first = near.filter(|size| size + frames <= left);
         let first = first.unwrap_or(lines.min(lines_left));
         let left_places = left.saturating_sub(first + frames);
-        let places = Group::all_in_lines(further.iter().copied(), left_places);
+        let places = Group::all_in_lines(further.iter().copied(), left_places).told;
         let told: usize = places.iter().map(|one| one.text.len()).sum();
         let left_code = left.saturating_sub(told);
         let (whole, short) = shown.whole(groups, &texts, (left_code, lines_left));
+        let (whole, short) = (Group::joined(whole), Group::joined(short));
         // It is the first of its groups, so the lines of no other take its room.
         let near = short.iter().find(is_near);
         let near_place = further.iter().copied().find(is_near);
@@ -944,7 +947,7 @@ impl Head<'_> {
         // Each takes from the lines what those before it show, in the order of the text.
         let of = |section: Section, shown: &mut Shown| -> Vec<String> {
             let groups = whole.iter().filter(|group| group.section == section);
-            let told = groups.flat_map(|group| group.told(&texts, shown));
+            let told = groups.flat_map(|group| group.told(&texts, shown, &short));
             told.collect()
         };
         let called = of(Section::Called, &mut shown);
@@ -985,7 +988,7 @@ impl Head<'_> {
                 self.pr
             )
             .into());
-            lines.extend(Group::all_in_lines(&short, lines_left));
+            lines.extend(Group::all_in_lines(&short, lines_left).told);
         }
         if let (WholeSteps::UpTo(last), false) = (steps, further.is_empty()) {
             let names = further.iter().flat_map(|group| &group.pieces);
@@ -1122,7 +1125,8 @@ impl Head<'_> {
     fn alone(&self, known: Option<&Reaches>) -> String {
         let names = known.into_iter().flat_map(|reaches| &reaches.changed);
         format!(
-            "The change stands here without the code around it: {}, prints a function whole, with its callers and its types.\n\n",
+            "The change stands here without the code around it: {}, prints a function whole with the places that call it, and \
+             `--around` adds the callers whole, its types and its tests.\n\n",
             self.code_of(names.map(|one| one.name.as_str()))
         )
     }
@@ -1265,8 +1269,10 @@ impl<'h> Shown<'h> {
         adds.then_some(code)
     }
 
-    /// Those of `groups` that stand whole within `left` bytes, and the others, whose lines take `lines_left` of them. What
-    /// has no room leaves it to those behind it, but nothing of a step up stands whole above one that does not.
+    /// What of `groups` stands whole within `left` bytes, and the others, whose lines take `lines_left` of them. What has no
+    /// room leaves it to those behind it. A step up stands whole or not at all, and nothing of one above a step that does not:
+    /// its reader is told that all callers of a name are here. Of any other group each piece is taken by itself, in the order
+    /// that the index has it.
     fn whole<'g>(
         &self,
         groups: Vec<Group<'g>>,
@@ -1276,18 +1282,39 @@ impl<'h> Shown<'h> {
         let mut lines: usize = groups.iter().map(Group::size_of_lines).sum();
         let mut taken = 0;
         let mut is_cut = false;
-        groups.into_iter().partition(|group| {
-            let others = lines - group.size_of_lines();
-            let with = taken + self.size(group, texts);
-            let fits = with + others.min(lines_left) <= left;
-            let whole = fits && !(is_cut && group.step.is_some());
-            if whole {
-                (lines, taken) = (others, with);
-            } else {
-                is_cut |= group.step.is_some();
+        let (mut whole, mut short) = (Vec::new(), Vec::new());
+        for group in groups {
+            let head = group.head().len();
+            let is_step = group.step.is_some();
+            let parts = match is_step {
+                true => vec![group],
+                false => group.split().collect(),
+            };
+            // The head stands once over those that stand whole, and once over the lines of the others.
+            let (mut own_head, mut has_short) = (head, false);
+            for part in parts {
+                let own = part.head().len();
+                let of_lines = part.size_of_lines();
+                let others = match is_step {
+                    true => lines - of_lines,
+                    false => lines - (of_lines - own),
+                };
+                let with = taken + own_head + self.size(&part, texts) - own;
+                let fits = with + others.min(lines_left) <= left;
+                if fits && !(is_cut && is_step) {
+                    (lines, taken, own_head) = (others, with, 0);
+                    whole.push(part);
+                } else {
+                    is_cut |= is_step;
+                    has_short = true;
+                    short.push(part);
+                }
             }
-            whole
-        })
+            if !has_short && !is_step {
+                lines -= head;
+            }
+        }
+        (whole, short)
     }
 
     /// The bytes that the code of `group` takes behind the change, with its heads.
@@ -1405,6 +1432,15 @@ impl OfStep {
     }
 }
 
+/// Groups as they stand by lines.
+#[derive(Default)]
+struct InLines<'a> {
+    /// Their heads and lines.
+    told: Vec<Text<'a>>,
+    /// How many pieces have no line, since there is no room.
+    unnamed: usize,
+}
+
 /// What stands beside a change for one reason: all of it with its code, or each by a line.
 #[derive(Clone, Debug)]
 struct Group<'a> {
@@ -1466,6 +1502,11 @@ impl<'a> Group<'a> {
         groups.extend(steps);
         groups.extend([
             Group::named(
+                Section::Called,
+                "What the other lines of the changed functions use",
+                called(false),
+            ),
+            Group::named(
                 Section::Types,
                 "Types that the other lines of the changed functions name",
                 types(false),
@@ -1484,13 +1525,38 @@ impl<'a> Group<'a> {
                 ..Group::named(Section::Above, &title, &step.types)
             }
         }));
-        groups.push(Group::named(
-            Section::Called,
-            "What the other lines of the changed functions use",
-            called(false),
-        ));
         groups.retain(|group| !group.pieces.is_empty());
         groups
+    }
+
+    /// A group for each of its pieces.
+    fn split(self) -> impl Iterator<Item = Group<'a>> {
+        let Group {
+            section,
+            title,
+            step,
+            pieces,
+        } = self;
+        pieces.into_iter().map(move |piece| Group {
+            section,
+            title: title.clone(),
+            step,
+            pieces: vec![piece],
+        })
+    }
+
+    /// `groups` with those of one title that follow one another as one.
+    fn joined(groups: Vec<Group<'a>>) -> Vec<Group<'a>> {
+        let mut joined: Vec<Group<'a>> = Vec::new();
+        for mut group in groups {
+            match joined.last_mut() {
+                Some(last) if last.title == group.title => {
+                    last.pieces.append(&mut mem::take(&mut group.pieces));
+                }
+                _ => joined.push(group),
+            }
+        }
+        joined
     }
 
     /// Whether it stands further up than `callers` takes.
@@ -1547,11 +1613,12 @@ impl<'a> Group<'a> {
     }
 
     /// Each piece with its code, which `shown` tells of the lines that stand before. Of one whose reader has all of it
-    /// nothing is told, and nothing of a group of such.
+    /// nothing is told, and nothing of a group of such. The head says how many pieces of the same title are `short`.
     fn told(
         &self,
         texts: &BTreeMap<String, String>,
         shown: &mut Shown<'_>,
+        short: &[Group<'_>],
     ) -> Vec<String> {
         let mut told = Vec::new();
         for piece in &self.pieces {
@@ -1581,7 +1648,19 @@ impl<'a> Group<'a> {
             });
         }
         if !told.is_empty() {
-            told.insert(0, self.head());
+            let others = short.iter().find(|other| other.title == self.title);
+            told.insert(
+                0,
+                match others.map(|others| others.pieces.len()) {
+                    Some(others) => format!(
+                        "\n### {}: {} of {}, the others by a line below\n",
+                        self.title,
+                        self.pieces.len(),
+                        self.pieces.len() + others
+                    ),
+                    None => self.head(),
+                },
+            );
         }
         told
     }
@@ -1590,27 +1669,29 @@ impl<'a> Group<'a> {
     fn all_in_lines<'g>(
         groups: impl IntoIterator<Item = &'g Group<'a>>,
         mut left: usize,
-    ) -> Vec<Text<'a>>
+    ) -> InLines<'a>
     where
         'a: 'g,
     {
-        let each = groups.into_iter().flat_map(|group| {
-            let told = group.in_lines(left);
+        let mut all = InLines::default();
+        for group in groups {
+            let InLines { told, unnamed } = group.in_lines(left);
             left = left.saturating_sub(told.iter().map(|one| one.text.len()).sum());
-            told
-        });
-        each.collect()
+            all.told.extend(told);
+            all.unnamed += unnamed;
+        }
+        all
     }
 
     /// A line for each piece, and how many further ones there are where they would take more than `left` bytes.
-    fn in_lines(&self, left: usize) -> Vec<Text<'a>> {
+    fn in_lines(&self, left: usize) -> InLines<'a> {
         let mut told = vec![Text::from(self.head())];
         told.extend(self.lines(left));
-        let more = self.unnamed(left);
-        if more > 0 {
-            told.push(List::more(more).into());
+        let unnamed = self.unnamed(left);
+        if unnamed > 0 {
+            told.push(List::more(unnamed).into());
         }
-        told
+        InLines { told, unnamed }
     }
 
     /// A line for each piece, as many as `left` bytes take.

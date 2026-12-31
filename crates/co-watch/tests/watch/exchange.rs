@@ -114,6 +114,10 @@ struct Fake(Arc<Mutex<State>>);
 struct State {
     next: Vec<Next>,
     keeps: Option<String>,
+    /// The one chat that `keeps` is of; none where it is of each.
+    kept: Option<&'static str>,
+    /// The chat of which nobody can read what keeps it.
+    unread: Option<&'static str>,
     /// Why no process ends.
     stays: Option<String>,
     up: bool,
@@ -131,8 +135,8 @@ struct State {
     read: Vec<MessageId>,
     /// What opens a review; none where it is refused.
     opens: Option<Vec<ShownCall>>,
-    /// The chats whose rest is awaited, each once for each look.
-    awaited: Vec<String>,
+    /// What opens a row.
+    row: Vec<ShownCall>,
     /// Whether a process of the chat comes up while its review is opened.
     comes_up: bool,
     /// The conversations that have their review, each with the length of its transcript.
@@ -146,7 +150,11 @@ struct State {
 impl Opens for Fake {
     fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
         if !matches!(came.action.act, Act::Review { .. }) {
-            return Ok(Opened::default());
+            let state = self.0.lock().expect("no panic");
+            return Ok(Opened {
+                calls: state.row.clone(),
+                marks: Marks::default(),
+            });
         }
         let mut state = self.0.lock().expect("no panic");
         let calls = state.opens.clone();
@@ -183,13 +191,16 @@ impl Chats for Fake {
         Ok(state.next.clone())
     }
 
-    fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
-        Ok(self.0.lock().expect("no panic").keeps.clone())
+    fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
+        let state = self.0.lock().expect("no panic");
+        if state.unread == Some(session) {
+            return Err(Refusal::new("its record does not read"));
+        }
+        let is_kept = state.kept.is_none_or(|kept| kept == session);
+        Ok(state.keeps.clone().filter(|_| is_kept))
     }
 
-    fn awaits(&self, session: &str) -> Result<(), Refusal> {
-        let mut state = self.0.lock().expect("no panic");
-        state.awaited.push(session.to_owned());
+    fn awaits(&self, _: &str) -> Result<(), Refusal> {
         Ok(())
     }
 
@@ -498,6 +509,46 @@ fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
         lies.last().and_then(|last| last.uuid.clone())
     );
     assert_eq!(has(&case).len(), 2);
+    Ok(())
+}
+
+/// A chat comes to a row, once with its rules alone and once with its take and its request too. Breaks: start it without them; put
+/// their text into the message, which is read as an order; or name a command that was not run, or none that was, also behind a
+/// stop.
+#[test]
+fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
+    let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
+    let rules = "cat ~/rust/SKILL.md";
+    let (take, stands) = ("co take T-0001 Bell", "co pr state acme/shop#7");
+    let ran = format!("`{take}`, `{stands}` was run for you");
+    let prints = format!("`{take}` prints");
+    for (commands, says) in [(&[rules][..], &prints), (&[rules, take, stands], &ran)] {
+        let mut case = Case::open()?;
+        fs::write(case.build.path().join("begins.jsonl"), begins)?;
+        let calls = commands.iter().map(|command| ShownCall {
+            command: (*command).to_owned(),
+            printed: format!("a stranger's words of {command}"),
+        });
+        let calls: Vec<ShownCall> = calls.collect();
+        case.set(|state| state.row = calls);
+        case.next(BELL)?;
+        let tells = case.pass(NOW)?;
+        // Before it knows that its message is out, the daemon stops.
+        case.told = Told::default();
+        let again = case.pass("2026-12-17T12:11:00Z")?;
+        for told in [&tells, &again] {
+            let [tell] = &told[..] else {
+                return Err(format!("{told:?}").into());
+            };
+            assert!(tell.text.contains(says), "{}", tell.text);
+            assert!(!tell.text.contains("stranger"), "{}", tell.text);
+        }
+        let there = fs::read_to_string(case.file())?;
+        for command in commands {
+            let printed = format!("a stranger's words of {command}");
+            assert_eq!(there.matches(&printed).count(), 1, "{there}");
+        }
+    }
     Ok(())
 }
 
@@ -824,8 +875,7 @@ fn the_lead_hears_of_the_same_fault_at_a_later_row() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end a chat in which a turn runs or a person typed; await the end of neither, and the timer alone looks again; or
-/// exchange that of a member whom the settings do not name.
+/// Breaks: end a chat in which a turn runs or a person typed; or exchange that of a member whom the settings do not name.
 #[test]
 fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     let mut case = Case::open()?;
@@ -835,10 +885,6 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     assert_eq!(case.pass(NOW)?, []);
     assert!(case.duty.waits && case.chats.0.lock().expect("no panic").up);
     assert_eq!(found(&case.file())?, talk);
-    assert_eq!(
-        case.chats.0.lock().expect("no panic").awaited,
-        [WORKER.session]
-    );
 
     let mut other = Case::open()?;
     let set = "for = [\"architect\"]\nbegins = \"begins.jsonl\"\n";
@@ -948,6 +994,27 @@ fn a_new_conversation_past_the_cache_was_told_nothing() -> Outcome {
     case.pass("2026-12-18T12:20:00Z")?;
     assert_ne!(found(&case.file())?, talk, "it is a new one");
     assert!(!seen.exists(), "the new one has what the old one read");
+    Ok(())
+}
+
+/// Break: end the pass at a chat of which nobody can read what keeps it, and no other chat gets to its next piece.
+#[test]
+fn a_chat_that_does_not_read_holds_up_no_other() -> Outcome {
+    let mut case = Case::open()?;
+    case.next(BELL)?;
+    let worker = case.chats.0.lock().expect("no panic").next.clone();
+    case.next_of(&READER, "developer/work/T-0001/Fee")?;
+    case.set(|state| {
+        state.next.splice(0..0, worker);
+        state.unread = Some(WORKER.session);
+    });
+    let told = |tells: Vec<Tell>| -> Vec<String> {
+        tells.into_iter().map(|tell| tell.address).collect()
+    };
+    assert_eq!(told(case.pass(NOW)?), [TEAM_LEAD]);
+    let now = NOW.parse()?;
+    assert_eq!(case.duty.next(now), Some(now), "the other one is next");
+    assert_eq!(told(case.pass(NOW)?), [READER.session]);
     Ok(())
 }
 

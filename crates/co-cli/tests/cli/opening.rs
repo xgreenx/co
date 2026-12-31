@@ -23,25 +23,67 @@ use co_cli::cmd::daemon::opening::{
     WithRules,
 };
 use co_core::{
+    At,
+    Body,
     Build,
     ChangeName,
+    Config,
+    Decision,
     Env,
     Home,
+    PrRow,
     Refusal,
-    daemon::Caller,
+    TakeSaid,
+    Taken,
+    daemon::{
+        Caller,
+        Request,
+        Route as _,
+    },
+};
+use co_fixtures::tasks::{
+    URL,
+    linked,
+    pull,
+    session,
+    takes,
+    verdict_of,
+};
+use co_ledger::decisions::{
+    Draft,
+    Ends,
+    Ledger,
+    Level,
+    Reach,
 };
 use co_messages::{
-    answer::Identify,
-    envelope::Asking,
-    messages::record::{
-        Record,
-        Sent,
+    answer::{
+        Answer as _,
+        Identify,
     },
-    msg::runs::Runs,
+    envelope::Asking,
+    messages::{
+        left_open::Owed,
+        record::{
+            Record,
+            Sent,
+        },
+    },
+    msg::runs::{
+        OwedAtRoute,
+        Runs,
+    },
+};
+use co_review::state::{
+    Remembered,
+    StateRoute,
 };
 use co_session::shown::ShownCall;
 use co_store::{
-    action::Action,
+    action::{
+        Action,
+        NamedAction,
+    },
     roster::{
         Began,
         Change,
@@ -57,6 +99,7 @@ use co_watch::conversations::exchange::{
     Opened,
     Opens,
 };
+use serde::de::IgnoredAny;
 
 use crate::{
     exchanged::{
@@ -67,6 +110,10 @@ use crate::{
         RUNS,
     },
     hearing::Company,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
 };
 
 /// The author of the change that is reviewed.
@@ -131,6 +178,11 @@ impl Case {
     /// The daemon's own opener over the case, whose member has the seat of the review of `change`.
     fn opener(&self, change: &ChangeName) -> Outcome<TakesReviews> {
         self.has_seats_of(change, PEER, &[TOOK.parse()?])?;
+        self.opens()
+    }
+
+    /// The daemon's own opener over the case.
+    fn opens(&self) -> Outcome<TakesReviews> {
         let seats = self.seat_takes()?;
         let build = Build::at(self.folder.suite().root().join("settings"));
         let env = [("HOME", self.home.path()), ("CO_STORE", self.folder.root())];
@@ -151,6 +203,40 @@ impl Case {
             },
             seat: OwnSeat::default(),
         })
+    }
+}
+
+impl Case {
+    /// The same opener, whose commands hear from the mailroom what waits at an action.
+    pub(crate) fn opens_with_asks(&self) -> Outcome<TakesReviews> {
+        let opener = self.opens()?;
+        let (runs, seat) = (opener.runs.clone(), opener.seat.clone());
+        let named = WithOwnSeat {
+            seat,
+            others: Arc::new(Nobody),
+        };
+        let pid = process::id().cast_signed();
+        let own = Caller {
+            pid,
+            pid_version: Process(pid).version().ok_or("this process runs")?,
+        };
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
+        stand_in.serve(move |asked: Request<NamedAction>| {
+            if asked.route != OwedAtRoute::NAME {
+                return Answer::refused("nobody knows");
+            }
+            let owed = named
+                .asking(&own)
+                .and_then(|asking| runs.answer(&asking, asked.ask));
+            match owed {
+                Ok(owed) => Answer::of(&owed),
+                Err(why) => Answer::refused(&why.to_string()),
+            }
+        });
+        Ok(opener)
     }
 }
 
@@ -239,6 +325,148 @@ fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
     Ok(())
 }
 
+impl Case {
+    /// The member's rows `Page` and `Wire` are one piece, whose request a peer found a fault in and the owner decided
+    /// something for; a daemon knows where that request stands where it `keeps` it, and that an ask waits there.
+    fn piece_waits(&self, keeps: bool) -> Outcome {
+        self.has_two_rows()?;
+        let (dev, peer) = (session(DEV), session(PEER));
+        let Body::Taken(took) = takes("Wire") else {
+            return Err("a take".into());
+        };
+        let said = TakeSaid {
+            joins: Some("Page".to_owned()),
+            ..TakeSaid::default()
+        };
+        let joins = Taken { said, ..*took };
+        self.folder.append(&self.task, &dev, joins.into(), None)?;
+        self.folder.append(&self.task, &dev, linked(URL), None)?;
+        let of = PrRow {
+            url: pull(URL).into(),
+            row: "Page".to_owned(),
+            beside: vec!["Wire".to_owned()],
+        };
+        self.folder.append(&self.task, &dev, of.into(), None)?;
+        self.folder.append(
+            &self.task,
+            &peer,
+            Body::from(verdict_of("developer", Decision::Changes)),
+            None,
+        )?;
+        let at: At = "2026-12-30T22:35:00+00:00".parse()?;
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
+        stand_in.serve(
+            move |asked: Request<IgnoredAny>| match asked.route.as_str() {
+                StateRoute::NAME => Answer::of(&keeps.then(|| Remembered {
+                    text: "checks: failed: `ci`\n".to_owned(),
+                    next: None,
+                    at,
+                    head: None,
+                })),
+                OwedAtRoute::NAME => Answer::of(&[Owed {
+                    id: "M-0007".parse().expect("an id"),
+                    from: "dry-peer".to_owned(),
+                    text: "Is the page wide?".to_owned(),
+                }]),
+                _ => Answer::refused("nobody knows"),
+            },
+        );
+        Ok(())
+    }
+}
+
+impl Case {
+    /// The owner decided `settles` for `row`.
+    pub(crate) fn decides(&self, settles: &str, row: &str) -> Outcome {
+        let level = Level::Task {
+            task: self.task.parse()?,
+            rows: [row.parse()?].into(),
+        };
+        let draft = Draft {
+            said: "2026-12-17".parse()?,
+            words: settles.to_owned(),
+            settles: settles.to_owned(),
+            task: Some(self.task.clone()),
+            source: "chat:1".parse()?,
+            supersedes: None,
+            reach: Some(Reach::of(level, Ends::Task)?),
+            word: None,
+            keeps: None,
+            wanted: None,
+        };
+        let store = self.folder.store();
+        let approvals = Config::load(&Build::compiled())?.approvals;
+        let checked = draft.checked(&approvals, store)?;
+        let (_, line) = Ledger::of(store)?.add(checked, BEGAN.parse()?)?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
+        Ok(())
+    }
+}
+
+/// A chat comes to a row that waited, with another one of its request. Breaks: leave out what its member read and did not answer,
+/// the finding that stands, what was decided for the row, its other row, or how its checks ended; ask GitHub for a request
+/// that the daemon does not keep, or say that this one was run; or write anything down before the chat holds it.
+#[test]
+fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
+    for keeps in [true, false] {
+        let case = Case::open()?;
+        case.piece_waits(keeps)?;
+        case.decides("the page is blue", "Page")?;
+        let opener = case.opener(&"C-0001".parse()?)?;
+        let action: Action = format!("developer/work/{}/Page", case.task).parse()?;
+        let staff = || case.folder.store().read_log("staff");
+        let before = (staff()?, case.room.read(|mailroom| mailroom.next_id()));
+        let opened = opener.opens(action.comes())?;
+        let after = (staff()?, case.room.read(|mailroom| mailroom.next_id()));
+        assert_eq!(after, before, "nothing is written yet");
+        let printed = &opened.calls[0].printed;
+        for part in [
+            "Is the page wide?",
+            "asks for changes",
+            "the page is blue",
+            "With it you took Wire",
+            URL,
+        ] {
+            assert!(printed.contains(part), "{part}: {printed}");
+        }
+        let commands: Vec<&str> = opened
+            .calls
+            .iter()
+            .map(|call| call.command.as_str())
+            .collect();
+        let (take, state) = (
+            format!("co take {} Page", case.task),
+            format!("co pr state {URL}"),
+        );
+        let ran = [take.as_str(), state.as_str()];
+        assert_eq!(commands, ran[..if keeps { 2 } else { 1 }]);
+        if keeps {
+            let stands = &opened.calls[1].printed;
+            assert!(stands.contains("checks: failed: `ci`"), "{stands}");
+        }
+        opener.lands(action.comes(), &opened.laid())?;
+        let other: Action = format!("developer/work/{}/Wire", case.task).parse()?;
+        assert!(case.roster()?.known_to(DEV, RUNS).contains(&other));
+    }
+    Ok(())
+}
+
+/// Break: open a row that its member gave back meanwhile, or one that goes on in another conversation.
+#[test]
+fn a_row_that_is_not_there_is_not_opened() -> Outcome {
+    let case = Case::open()?;
+    case.has_two_rows()?;
+    let opener = case.opener(&"C-0001".parse()?)?;
+    for row in ["Wire", "Roof"] {
+        let action: Action = format!("developer/work/{}/{row}", case.task).parse()?;
+        assert_eq!(opener.opens(action.comes())?.calls, [], "{row}");
+    }
+    Ok(())
+}
+
 /// Break: lay a review into a conversation that knows other work, though its chat goes on with it in another one.
 #[test]
 fn a_review_that_goes_on_elsewhere_is_not_opened() -> Outcome {
@@ -288,6 +516,7 @@ impl Laid for Opened {
         LaidCalls {
             marks: self.marks.clone(),
             length: 1,
+            commands: Vec::new(),
         }
     }
 }

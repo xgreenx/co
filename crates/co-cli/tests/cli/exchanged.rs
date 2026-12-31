@@ -608,7 +608,7 @@ fn a_member_hears_what_keeps_its_chat_where_that_is_exchanged() -> Outcome {
 
 impl Case {
     /// The member has the rows `Page` and `Wire`, and its chat was given the first.
-    fn has_two_rows(&self) -> Outcome {
+    pub(crate) fn has_two_rows(&self) -> Outcome {
         let row = |row: &str| {
             format!(
                 "| **{row}. it** | dry-developer (took; was free (developer)) | open |\n"
@@ -822,6 +822,24 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
         let is_kept = chats.keeps(DEV)?.is_some();
         assert_eq!(is_kept, status == "busy", "{status}");
     }
+    Ok(())
+}
+
+/// Break: read the records again to await them, and the end of a turn between the two reads waits for the timer.
+#[test]
+fn the_end_of_the_turn_that_keeps_a_chat_rings_with_no_second_look() -> Outcome {
+    let case = Case::open()?;
+    let (bell, rung) = Bell::hung();
+    let mut news = rung.taken().ok_or("a bell")?;
+    let records = SessionRecords(Home::at(case.home.path()).claude_sessions());
+    let chats = LiveChats {
+        stirs: Stirs::of(records, bell)?,
+        ..case.chats()
+    };
+    case.records(process::id(), (DEV, RUNS), "busy")?;
+    assert!(chats.keeps(DEV)?.is_some());
+    case.records(process::id(), (DEV, RUNS), "idle")?;
+    news.wait()?;
     Ok(())
 }
 

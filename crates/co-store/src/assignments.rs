@@ -42,6 +42,7 @@ use crate::{
         Task,
         Tasks,
     },
+    worked_on::WorkedOn,
 };
 
 /// A piece of work that a member has.
@@ -162,8 +163,11 @@ impl Assignments {
             let names: Vec<&ChangeName> =
                 names.iter().filter_map(|name| name.act.change()).collect();
             let has = HasSeat { wrote, took: *took };
-            let (kept_by, goes) =
-                has.place(roster, &seat.session, (&names, &seat.action));
+            let (kept_by, goes) = has.place(
+                (roster, &listing.tasks),
+                &seat.session,
+                (&names, &seat.action),
+            );
             let held = Assignment {
                 kept_by: kept_by.clone(),
                 goes: goes.filter(|_| chats.contains(&seat.session)),
@@ -268,11 +272,12 @@ impl HasSeat {
     /// The review `action` of the change that has `names`, by the name under which a conversation was given it, and how the chat of
     /// `member` gets to it: it needs a conversation that knows the review, or for who wrote a part of the change one that knows
     /// nothing else. One that knows nothing yet does for a review that no stored one knows, but for who wrote a part: only the
-    /// daemon's word tells that theirs was begun for the review. A conversation that began since the seat was taken last is the
-    /// one that the chat came to, or that its member chose.
+    /// daemon's word tells that theirs was begun for the review. One that was given nothing knows the rows that its member
+    /// worked on there, as `tasks` tell. A conversation that began since the seat was taken last is the one that the chat came
+    /// to, or that its member chose.
     fn place<'a>(
         &self,
-        roster: &'a Roster,
+        (roster, tasks): (&'a Roster, &[Arc<Task>]),
         member: &str,
         (names, action): (&[&ChangeName], &'a Action),
     ) -> (&'a Action, Option<Goes>) {
@@ -299,9 +304,14 @@ impl HasSeat {
             false => given.into_iter().find(is_it),
         };
         let kept_by = known.or(given).unwrap_or(action);
-        let is_new = !self.wrote && all.is_empty() && !roster.is_stored(kept_by);
-        let is_before = running.is_some_and(|running| running.since < self.took);
-        let goes = !knows && !is_new && is_before;
+        let before = running.filter(|running| running.since < self.took);
+        let is_new = |running| {
+            !self.wrote
+                && all.is_empty()
+                && !roster.is_stored(kept_by)
+                && WorkedOn::since(tasks, member, running).rows.is_empty()
+        };
+        let goes = !knows && before.is_some_and(|running| !is_new(running));
         (kept_by, goes.then_some(Goes::Itself { apart: self.wrote }))
     }
 }

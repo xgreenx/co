@@ -1,0 +1,127 @@
+//! What cargo compiled of the packages of the checkout itself. Cargo names a package anew where one that it uses changes, and
+//! leaves what it compiled by the name before.
+
+use crate::fenced::Written as _;
+use co_sys::OwnFolder as _;
+use serde::Deserialize;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::SystemTime,
+};
+
+/// The last build of a folder, with nothing of it running.
+#[derive(Clone, Copy, Debug)]
+pub struct LastBuild<'b> {
+    /// The folder that cargo compiled to, by its path without links.
+    pub target: &'b Path,
+    /// What cargo told of it, by `--message-format=json`.
+    pub told: &'b [u8],
+}
+
+/// A line of what cargo tells of a part of a package.
+#[derive(Deserialize)]
+struct Part {
+    package_id: String,
+    #[serde(default)]
+    filenames: Vec<PathBuf>,
+    /// The folder that its build script wrote to.
+    out_dir: Option<PathBuf>,
+    target: Option<Named>,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
+/// What the build took of a package.
+#[derive(Default)]
+struct Took {
+    /// The name of its folder.
+    folder: Option<String>,
+    /// The folders in that, one for each part.
+    parts: BTreeSet<String>,
+    /// Its programs, which cargo tells of by the copies beside all folders.
+    programs: BTreeSet<String>,
+}
+
+impl LastBuild<'_> {
+    /// Removes what builds before it compiled of the checkout's packages, and all incremental files. What is compiled of
+    /// packages from elsewhere stays.
+    pub fn stays_alone(&self) -> io::Result<()> {
+        let debug = self.target.join("debug");
+        let build = debug.join("build");
+        // The code that was compiled writes there too, and a link of its would lead out of the folder.
+        if !build.exists() || build.canonicalize()? != build {
+            return Ok(());
+        }
+        debug.join("incremental").leave()?;
+        for took in self.took(&build).into_values() {
+            let Some(package) = took.folder else {
+                continue;
+            };
+            let package = build.join(package);
+            let mut stays = took.parts;
+            for program in &took.programs {
+                stays.extend(LastBuild::newest(&package, program)?);
+            }
+            let stays: Vec<&str> = stays.iter().map(String::as_str).collect();
+            package.keep_only(&stays)?;
+        }
+        Ok(())
+    }
+
+    /// What it took of each package of the checkout, from the folder `build`.
+    fn took(&self, build: &Path) -> BTreeMap<String, Took> {
+        let mut all: BTreeMap<String, Took> = BTreeMap::new();
+        for line in self.told.split(|byte| *byte == b'\n') {
+            let Ok(part) = serde_json::from_slice::<Part>(line) else {
+                continue;
+            };
+            if !part.package_id.contains("path+file:") {
+                continue;
+            }
+            let took = all.entry(part.package_id).or_default();
+            for path in part.filenames.iter().chain(&part.out_dir) {
+                let below = path.strip_prefix(build).ok().and_then(Path::to_str);
+                let mut names = below.into_iter().flat_map(|below| below.split('/'));
+                match (names.next(), names.next(), &part.target) {
+                    (Some(package), Some(name), _) => {
+                        took.folder = Some(package.to_owned());
+                        took.parts.insert(name.to_owned());
+                    }
+                    (_, _, Some(target)) => {
+                        took.programs.insert(target.name.clone());
+                    }
+                    (_, _, None) => {}
+                }
+            }
+        }
+        all
+    }
+
+    /// The folder in `package` of the `program` that was compiled last.
+    fn newest(package: &Path, program: &str) -> io::Result<Option<String>> {
+        let mut newest: Option<(SystemTime, String)> = None;
+        for one in fs::read_dir(package)? {
+            let one = one?;
+            let marks = one.path().join("fingerprint");
+            if !marks.join(format!("bin-{program}")).exists() {
+                continue;
+            }
+            let compiled = marks.join("invoked.timestamp").metadata()?.modified()?;
+            let name = one.file_name().to_string_lossy().into_owned();
+            newest = newest.max(Some((compiled, name)));
+        }
+        Ok(newest.map(|(_, name)| name))
+    }
+}
