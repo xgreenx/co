@@ -40,6 +40,7 @@ use co_review::{
         mark,
     },
     reading::{
+        CodeBy,
         Head,
         Printed,
         Reading,
@@ -147,6 +148,7 @@ impl Case {
             clone: &clone,
             commit: head,
             pr: &self.pr,
+            by: CodeBy::Index,
         };
         let room = Room {
             length: ReviewLength::default(),

@@ -628,7 +628,7 @@ pub struct CallersIndex<G> {
     pub state: PathBuf,
     /// The folder of the members' own files, where commands hand over what they point at.
     pub members: PathBuf,
-    /// The copies that tell what a request changes. Nobody else fetches into them.
+    /// The copies that tell what a request changes. Whoever opens a review adds its commits to them.
     pub mirrors: Mirrors,
     /// The copies that a name is looked for in, of the newest commit alone. Nobody else fetches into them.
     pub beside: Mirrors,
@@ -1519,9 +1519,12 @@ impl<G: GitHub> Watched<'_, G> {
         Shelf::of(&self.duty.state, self.repo)
     }
 
-    /// The copy that tells what a request of the repository changes.
+    /// The copy that tells what a request of the repository changes. The head of each open one stays in it: its reviewer reads
+    /// there.
     fn copy(&self) -> Mirror<'_> {
-        self.duty.mirrors.of(self.repo)
+        let open = self.duty.reviewed.under_review(self.repo);
+        let heads = open.unwrap_or_default().into_iter().map(|one| one.head);
+        self.duty.mirrors.of(self.repo).keeping(heads)
     }
 
     /// Brings the newest of `bases` and the heads of `requests` into `copy`, and lets the others go: a request's by its

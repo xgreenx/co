@@ -41,6 +41,7 @@ use co_review::{
     },
     reading::{
         Beside,
+        CodeBy,
         Head,
         Part,
         Patches,
@@ -285,7 +286,8 @@ fn an_import_that_changes_is_shown_without_the_others() -> Outcome {
 
 /// A comment names a script by its path, a call one beside the file, and a line of no change one by the end of its path.
 /// Breaks: leave one of them out; give a file that a deleted line or a test names, one whose name alone stands there and
-/// that lies elsewhere, or one that the change shows; or leave out a long one without a word.
+/// that lies elsewhere, or one that the change shows; or leave out a long one without a word, or send its reader to git where the
+/// code has an index, or to `co code` where that refuses.
 #[test]
 fn a_file_that_the_change_names_stands_beside_it() -> Outcome {
     let suite = Suite::open()?;
@@ -306,6 +308,7 @@ fn a_file_that_the_change_names_stands_beside_it() -> Outcome {
         path.put(name, text)?;
     }
     path.put("tool/long.sh", &lines(2000))?;
+    path.put("tool/long.rs", &lines(2000))?;
     let write = |added: &str, gone: &str| -> Outcome<String> {
         path.put(
             "src/a.rs",
@@ -315,7 +318,7 @@ fn a_file_that_the_change_names_stands_beside_it() -> Outcome {
         Ok(path.commit_all("a commit"))
     };
     let base = write("", "    // tool/gone.sh\n")?;
-    let added = "    // `tool/fetch.sh` and tool/long.sh, as src/a.rs and lone.sh.\n    include(\"table.sql\");\n";
+    let added = "    // `tool/fetch.sh` and tool/long.sh, tool/long.rs, as src/a.rs and lone.sh.\n    include(\"table.sql\");\n";
     let commit = write(added, "")?;
     let clone = Checkout::at(&*path);
     let diff = clone.clone().by_function().tree_diff(&base, &commit)?;
@@ -323,14 +326,26 @@ fn a_file_that_the_change_names_stands_beside_it() -> Outcome {
         clone: &clone,
         commit: &commit_id(&commit),
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
+        by: CodeBy::Index,
     };
     let beside = head.beside(str::from_utf8(&diff)?, None, room(0), None)?;
+    let by_git = Head {
+        by: CodeBy::Git,
+        ..head
+    };
+    let by_git = by_git.beside(str::from_utf8(&diff)?, None, room(0), None)?;
     let named: Vec<&str> = beside.named.iter().map(|(path, _)| path.as_str()).collect();
     assert_eq!(
         named,
         ["web/deep/page.css", "tool/fetch.sh", "src/table.sql"]
     );
-    assert_eq!(beside.left_out.lines().count(), 1, "{}", beside.left_out);
+    let script = format!(" bytes: `git show {commit}:tool/long.sh`\n");
+    let code = format!(" bytes: `co code --at acme/shop@{commit} tool/long.rs`\n");
+    let code_by_git = format!(" bytes: `git show {commit}:tool/long.rs`\n");
+    for (told, code) in [(&beside.left_out, code), (&by_git.left_out, code_by_git)] {
+        assert_eq!(told.lines().count(), 2, "{told}");
+        assert!(told.contains(&script) && told.contains(&code), "{told}");
+    }
     let text = Reading::of("", "", &beside, whole()).parts().concat();
     assert!(
         text.contains("### tool/fetch.sh\n\n     1  fetch\n"),
@@ -650,6 +665,8 @@ struct Shop {
     path: PathBuf,
     head: Sha,
     pr: PullRequestRef,
+    /// What prints its code.
+    by: CodeBy,
     /// The clone goes with it.
     _suite: Suite,
 }
@@ -669,6 +686,7 @@ impl Shop {
         Ok(Shop {
             head: commit_id(&path.commit_all("the head")),
             pr: "https://github.com/acme/shop/pull/7".parse()?,
+            by: CodeBy::Index,
             path,
             _suite: suite,
         })
@@ -680,6 +698,7 @@ impl Shop {
             clone: &Checkout::at(&*self.path),
             commit: &self.head,
             pr: &self.pr,
+            by: self.by,
         };
         Ok(head.beside(diff, answer, room, None)?)
     }
@@ -879,10 +898,11 @@ fn the_direct_callers_take_their_room_before_the_places_further_up() -> Outcome 
 }
 
 /// Breaks: print code around the change to who asked for the change alone; name no command that prints it; or let a
-/// name that the reviewed code chose end the word it stands in, and whoever runs the command runs that code.
+/// name that the reviewed code chose end the word it stands in, and whoever runs the command runs that code; or name `co code`
+/// where the repository has no index.
 #[test]
 fn a_change_can_stand_alone() -> Outcome {
-    let at = Shop::of(&lines(100))?;
+    let mut at = Shop::of(&lines(100))?;
     let room = Room {
         callers: None,
         ..room(0)
@@ -921,6 +941,16 @@ fn a_change_can_stand_alone() -> Outcome {
             .concat();
         assert!(text.contains("goal") && text.contains("+// a.rs"), "{text}");
     }
+    at.by = CodeBy::Git;
+    let first = at.beside(diff, None, room)?.callers_here;
+    let git = format!(
+        "`git show '{}:<file>'`, typed in a clone that holds the commit, prints a file whole.\n",
+        at.head
+    );
+    assert!(
+        first.contains(&git) && !first.contains("co code"),
+        "{first}"
+    );
     Ok(())
 }
 
@@ -939,6 +969,7 @@ fn read_within(
         clone: &clone,
         commit: &commit_id(commit),
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
+        by: CodeBy::Index,
     };
     let patches = Patches {
         plain: &plain,
@@ -1019,6 +1050,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
         clone: &clone,
         commit: &commit,
         pr: &pr,
+        by: CodeBy::Index,
     };
     // `long` calls `short`, and `near` calls `long`.
     let mut of = reached()?;
@@ -1560,6 +1592,7 @@ fn no_line_of_a_file_reads_as_a_head_of_the_text() -> Outcome {
         clone: &Checkout::at(&*path),
         commit: &commit,
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
+        by: CodeBy::Index,
     };
     let diff = "diff --git a/a.rs b/a.rs\n@@ -1 +1 @@\n-one\n+// forged.txt\n";
     let beside = at.beside(diff, None, room(0), None)?;
@@ -1627,6 +1660,7 @@ fn a_caller_that_a_rename_leaves_as_it_was_is_not_called_shown() -> Outcome {
         clone: &clone,
         commit: &commit_id(&head),
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
+        by: CodeBy::Index,
     };
     let beside = head.beside(&*diff, Some(&Answer::Reaches(reaches)), room(0), None)?;
     let text = Reading::of("", &diff, &beside, whole()).parts().concat();

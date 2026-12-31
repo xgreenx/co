@@ -1522,7 +1522,7 @@ impl Shelf {
         runner: &dyn CommandRunner,
     ) -> Result<bool, ShelfError> {
         for shelf in iter::once(self.clone()).chain(self.older()?) {
-            if shelf.last_indexed(clone, commit, runner)?.is_some() {
+            if shelf.last_with_callers(clone, commit, runner)?.is_some() {
                 return Ok(true);
             }
         }

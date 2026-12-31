@@ -7,7 +7,10 @@ use std::{
 
 use co_core::TestPath as _;
 
-use super::OfFile;
+use super::{
+    Head,
+    OfFile,
+};
 use crate::kept::Chunk;
 
 /// The same change twice, as git writes it.
@@ -175,7 +178,11 @@ impl<'d> Placed<'d> {
 
 impl<'d> InPieces<'d> {
     /// By both patches of a file. None where they do not show the same change piece by piece, or are not read line by line.
-    fn of(plain: &OfFile<'d>, whole: &OfFile<'d>, code: &str) -> Option<InPieces<'d>> {
+    fn of(
+        plain: &OfFile<'d>,
+        whole: &OfFile<'d>,
+        head: &Head<'_>,
+    ) -> Option<InPieces<'d>> {
         plain.lines()?;
         let (short, behind) = Placed::all(plain.text);
         let (long, _) = Placed::all(whole.text);
@@ -200,7 +207,7 @@ impl<'d> InPieces<'d> {
                 of_one.push(one);
                 if let Some(end) = end {
                     let own = mem::take(&mut of_one);
-                    pieces.push(Piece::of((plain.path, code), &chunk, start..end, &own));
+                    pieces.push(Piece::of((plain.path, head), &chunk, start..end, &own));
                     start = end;
                 }
             }
@@ -215,9 +222,10 @@ impl<'d> InPieces<'d> {
 }
 
 impl Piece {
-    /// The `lines` of `chunk` in the file at `path`, whose changed lines stand in the chunks `plain`. `code` prints a place.
+    /// The `lines` of `chunk` in the file at `path`, whose changed lines stand in the chunks `plain`. `at` names what prints a
+    /// place.
     fn of(
-        (path, code): (&str, &str),
+        (path, at): (&str, &Head<'_>),
         chunk: &Placed<'_>,
         lines: Range<usize>,
         plain: &[Placed<'_>],
@@ -229,14 +237,10 @@ impl Piece {
         let plain = plain.iter().map(|one| {
             let head = one.head.trim_end_matches('\n');
             let lines = one.lines.concat();
-            // The change named the file, so the shell gets the place as one word.
-            let place = one.changes().map(|lines| format!("{path}:{lines}"));
-            let place = place.filter(|_| !is_same);
-            match place.as_deref().map(shlex::try_quote) {
-                Some(Ok(place)) => {
-                    format!("{head} … in part: `{code} {place}`\n{lines}")
-                }
-                Some(Err(_)) | None => format!("{head}\n{lines}"),
+            let place = one.changes().filter(|_| !is_same);
+            match place.and_then(|place| at.prints(path, Some(&place))) {
+                Some(command) => format!("{head} … in part: `{command}`\n{lines}"),
+                None => format!("{head}\n{lines}"),
             }
         });
         let plain: String = plain.collect();
@@ -269,14 +273,15 @@ enum Mixable<'d> {
 }
 
 impl<'d> Mixed<'d> {
-    /// With no function whole that can stand by its changed lines, whose heads name `code`, the command that prints a place.
-    pub(crate) fn of(patches: Patches<'d>, code: &str) -> Mixed<'d> {
+    /// With no function whole that can stand by its changed lines, whose heads name the command of `head` that prints a
+    /// place.
+    pub(crate) fn of(patches: Patches<'d>, head: &Head<'_>) -> Mixed<'d> {
         let (plain, whole) = (OfFile::all(patches.plain), OfFile::all(patches.whole));
         let is_same = plain.len() == whole.len();
         let mut whole = whole.iter();
         let files = plain.iter().map(|file| {
             let whole = whole.next().filter(|one| is_same && one.path == file.path);
-            match whole.and_then(|whole| InPieces::of(file, whole, code)) {
+            match whole.and_then(|whole| InPieces::of(file, whole, head)) {
                 Some(pieces) => Mixable::Pieces(pieces),
                 None => Mixable::Plain {
                     path: file.path,
