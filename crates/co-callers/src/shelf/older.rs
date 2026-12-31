@@ -195,13 +195,13 @@ impl Shelf {
 
     /// Lets go of the indexes that this program can't read, and of each older one but those of `needed`, once it has read
     /// main's newest commit, `newest`. Before that the last one of each commit stays too, as far as there is room. That of a
-    /// `reviewed` head stays until this program has its own.
+    /// `reviewed` head stays until this program has its own: these are the answer.
     pub(crate) fn drop_older(
         &self,
         needed: &Needed,
         reviewed: &BTreeSet<&Sha>,
         newest: Option<&Sha>,
-    ) -> Result<(), ShelfError> {
+    ) -> Result<BTreeMap<Sha, Kept>, ShelfError> {
         let main_is_read = match newest {
             Some(newest) => self.is_read(newest)?,
             None => true,
@@ -222,13 +222,14 @@ impl Shelf {
         }
         readings.sort_unstable_by(|one, other| other.cmp(one));
         let mut commits = BTreeSet::new();
-        let mut last = BTreeMap::new();
+        let (mut last, mut judged) = (BTreeMap::new(), BTreeMap::new());
         for (kept, commit) in readings {
             let is_last = commits.insert(commit.clone());
             if needed.older.contains(&kept.path) {
                 continue;
             }
             if is_last && reviewed.contains(&commit) && !self.holds(&commit)? {
+                judged.insert(commit, kept);
                 continue;
             }
             if is_last && !main_is_read {
@@ -239,6 +240,7 @@ impl Shelf {
                     .map_err(failed(&kept.path))?;
             }
         }
-        last.make_room(&BTreeSet::new(), MOST)
+        last.make_room(&BTreeSet::new(), MOST)?;
+        Ok(judged)
     }
 }

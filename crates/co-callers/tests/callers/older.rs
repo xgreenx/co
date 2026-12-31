@@ -267,7 +267,8 @@ fn the_index_of_a_reviewed_head_stays_without_its_request() {
     assert!(!own.exists() && !case.folder().join("strangers/7").exists());
 }
 
-/// Breaks: let the indexes of reviewed heads take any room, and a busy repository fills the disk; or let the newest go first.
+/// Breaks: let the indexes of reviewed heads take any room, those of an older maker too, and a busy repository fills the disk; or
+/// let the newest go first.
 #[test]
 fn the_indexes_of_reviewed_heads_have_a_room_of_their_own() {
     let case = Case::new();
@@ -296,6 +297,16 @@ fn the_indexes_of_reviewed_heads_have_a_room_of_their_own() {
     let newer = fs::File::options().write(true).open(&files[1]);
     newer.expect("a file").set_len(700 << 20).expect("grown");
     assert_eq!(stay(), [false, true], "the oldest goes");
+
+    // Those of an older maker are in the same room.
+    case.folder().update("before");
+    case.keep(&case.main);
+    case.keep(&case.base);
+    let own = fs::File::options().write(true).open(index_of(&case.base));
+    own.expect("a file").set_len(400 << 20).expect("grown");
+    stay();
+    assert_eq!(case.older("before"), BTreeSet::new());
+    assert!(case.shelf.holds(&case.base).expect("a look"));
 }
 
 /// Writes `text` to `file`, packed as an index is.

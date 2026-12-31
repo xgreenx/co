@@ -990,15 +990,17 @@ impl Shelf {
         self.keep_strangers(strangers, reviewed, &mut needed)?;
         let reviewed: BTreeSet<&Sha> = reviewed.values().flatten().collect();
         let newest = self.main()?;
-        self.drop_older(&needed, &reviewed, newest.as_ref())?;
+        let older = self.drop_older(&needed, &reviewed, newest.as_ref())?;
         let mut needed = needed.all;
         needed.extend(newest);
-        let (judged, kept): (BTreeMap<Sha, Kept>, BTreeMap<Sha, Kept>) = self
+        let (mut judged, kept): (BTreeMap<Sha, Kept>, BTreeMap<Sha, Kept>) = self
             .kept(&self.ending())?
             .into_iter()
             .partition(|(commit, _)| {
                 reviewed.contains(commit) && !needed.contains(commit)
             });
+        // No commit has both.
+        judged.extend(older);
         judged.make_room_since(None, &needed, MOST_OF_REVIEWED)?;
         kept.make_room(&needed, MOST)?;
         self.kept(TESTS)?.make_room(&needed, MOST_OF_TESTS)?;
