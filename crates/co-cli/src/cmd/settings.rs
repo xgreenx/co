@@ -125,6 +125,7 @@ use co_watch::{
         Unreleased,
     },
     watched::WatchedRows,
+    watches::Watch,
     weekly::WeeklyRuns,
 };
 use co_web::{
@@ -599,6 +600,8 @@ pub enum Setting {
     Version,
     /// The tool servers of a woken member.
     Wake,
+    /// What the daemon watches by programs of the company's.
+    Watches,
 }
 
 /// When `co daemon` reads a change of a setting. Another service reads each at its start alone.
@@ -615,7 +618,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 48] = [
+    pub const ALL: [Setting; 49] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -664,6 +667,7 @@ impl Setting {
         Setting::Unreleased,
         Setting::Version,
         Setting::Wake,
+        Setting::Watches,
     ];
 
     /// Its file in `build/`.
@@ -717,6 +721,7 @@ impl Setting {
             Setting::Unreleased => Unreleased::FILE,
             Setting::Version => "version.toml",
             Setting::Wake => "wake.toml",
+            Setting::Watches => "watches.toml",
         }
     }
 
@@ -769,7 +774,8 @@ impl Setting {
             | Setting::Runs
             | Setting::SecondLook
             | Setting::Times
-            | Setting::Version => Read::AsItRuns,
+            | Setting::Version
+            | Setting::Watches => Read::AsItRuns,
             Setting::Acts => Read::AtTheStart,
         }
     }
@@ -858,6 +864,7 @@ impl Setting {
             | Setting::Scopes
             | Setting::Shape
             | Setting::Sizes
+            | Setting::Watches
             | Setting::Tests
             | Setting::Times
             | Setting::Unreleased
@@ -930,6 +937,7 @@ impl Setting {
             Setting::Budget => drop(Budget::of(build)?),
             Setting::Buttons => drop(Buttons::of(build)?),
             Setting::Checks => drop(Check::all(build)?),
+            Setting::Watches => drop(Watch::all(build)?),
             Setting::Consents => Consent::check(build, &Config::load(build)?.routing)?,
             Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),

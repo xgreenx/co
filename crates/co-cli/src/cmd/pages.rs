@@ -24,7 +24,6 @@ use co_core::{
         ask,
     },
 };
-use co_github::Carried;
 use co_ledger::{
     Projects,
     Reminders,
@@ -66,6 +65,7 @@ use co_store::{
     task::{
         TaskFile,
         Tasks as _,
+        TellsTurns,
     },
 };
 use co_watch::stages::StageReads;
@@ -155,7 +155,7 @@ pub struct ToldRequests<'a> {
     /// How each was judged.
     pub movers: &'a dyn Movers,
     /// Which verdicts of earlier commits count.
-    pub carried: Arc<dyn AsRef<Carried>>,
+    pub carried: Arc<dyn TellsTurns>,
 }
 
 impl Pages<'_> {
@@ -199,7 +199,7 @@ impl Pages<'_> {
         });
         let judged = self.requests.as_ref().map(|told| Judged {
             movers: told.movers,
-            carried: (*told.carried).as_ref(),
+            carried: &*told.carried,
             now: store.now().into(),
         });
         let page = Page::of(

@@ -1330,6 +1330,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "callers of",
                 "callers tests",
                 "callers traces",
+                "callers unsorted acme/station starts.toml --importance gate",
                 "callers uses",
                 "callers keep /tmp/index.scip 0123456789abcdef0123456789abcdef01234567",
                 "callers make /tmp/kept 0123456789abcdef0123456789abcdef01234567 /tmp/index.json",

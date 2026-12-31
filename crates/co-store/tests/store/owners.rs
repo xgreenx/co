@@ -80,6 +80,7 @@ use co_store::{
         Roster,
     },
     task::{
+        ByThread,
         MergeState,
         Merger,
         Merges,
@@ -315,7 +316,7 @@ impl Around {
             questions: &self.questions,
             now: AT.parse().expect("a moment"),
         };
-        task.turns(carry).next_owners(&moves)
+        task.turns(carry).by(&ByThread).next_owners(&moves)
     }
 }
 

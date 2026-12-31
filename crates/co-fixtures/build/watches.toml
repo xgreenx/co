@@ -1,0 +1,20 @@
+# What the daemon watches by programs of your own, and who hears an alarm. It runs each `run`, the name of a program in
+# `build/checks/`, with its `args`, in the main checkout, at its pace `every` ("1m", "1h"), with HOME, PATH and the locale
+# for its environment.
+#
+# - A program prints how things stand, and nothing while all is well. What it prints is told once to `to`, as
+#   `co msg send` addresses it, and once more when it prints something else or nothing. So it prints no figure that moves at
+#   each reading: "over 80 %", not "83 %". What it prints has 4,000 characters at most.
+# - One that prints a standing at all times, such as a version, tells each change of it, and its first reading.
+# - `times`, 1 where it is left out, is how many readings in a row have to differ from what is told before that is told.
+# - A program that fails, or takes over 30 seconds, has not read, and what it watched stands as it was. Once it failed for
+#   `patience`, an hour where it is left out, that is told, and once more when it reads again.
+#
+# [[watch]]
+# name = "site"
+# run = "answers"
+# args = ["https://example.com/status"]
+# every = "1m"
+# times = 2
+# patience = "3m"
+# to = "manager"

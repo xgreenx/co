@@ -1413,14 +1413,14 @@ fn a_push_s_reviews_count_on_the_request_of_its_branch_at_that_commit() -> Outco
 }
 
 /// Breaks: go by the groups that a verdict records, of which one on a push has none, and the request lacks an approve
-/// though all were given; or take the push's approves for all that its files need.
+/// though all were given; take the push's approves for all that its files need; or take a list cut short for all of them.
 #[test]
 fn a_request_lacks_the_reviews_alone_that_its_push_had_not() -> Outcome {
     let mut github = github(LEFT, &[]);
     github
         .files
         .insert(OTHER.to_owned(), vec![WORKFLOW.to_owned()]);
-    let lacks = |given: &[&str]| -> Outcome<Option<String>> {
+    let lacks = |github: &FakeGitHub, given: &[&str]| -> Outcome<Option<String>> {
         let given: Vec<_> = given
             .iter()
             .map(|role| (*role, Decision::Approve))
@@ -1432,15 +1432,21 @@ fn a_request_lacks_the_reviews_alone_that_its_push_had_not() -> Outcome {
             ..verdict_of("developer", Decision::Approve)
         };
         desk.write_as("peer", peer)?;
-        desk.linked_after(Pr::on(OTHER, "feature", &[WORKFLOW])?, &github)?;
+        desk.linked_after(Pr::on(OTHER, "feature", &[WORKFLOW])?, github)?;
         let mut co = desk.co("team-lead");
-        Ok(co.lacks_at(&github, &pull(OTHER), &commit_id(HEAD))?)
+        Ok(co.lacks_at(github, &pull(OTHER), &commit_id(HEAD))?)
     };
-    assert_eq!(lacks(&["security-auditor", "team-lead"])?, None);
+    assert_eq!(lacks(&github, &["security-auditor", "team-lead"])?, None);
     assert_eq!(
-        lacks(&["team-lead"])?.as_deref(),
+        lacks(&github, &["team-lead"])?.as_deref(),
         Some("no approval of its newest version by security-auditor")
     );
+
+    // GitHub lists no more than so many files, and the auditor's may be one that it left out.
+    let many = (0..3001).map(|n| format!("src/{n}.rs")).collect();
+    github.files.insert(OTHER.to_owned(), many);
+    let unknown = lacks(&github, &["team-lead"])?;
+    assert!(unknown.is_some(), "its files are not all known");
     Ok(())
 }
 

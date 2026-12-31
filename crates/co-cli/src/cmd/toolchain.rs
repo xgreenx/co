@@ -119,6 +119,9 @@ pub enum ToolchainError {
     },
 }
 
+/// The folder of the compilers in that of the update.
+pub(crate) const TOOLCHAINS: &str = "toolchains";
+
 /// The compilers in a folder that this program alone writes, each in a folder of its version's name.
 #[derive(Clone, Debug)]
 pub struct OwnToolchains {
@@ -144,7 +147,7 @@ impl OwnToolchains {
     /// own compiler serves.
     pub fn of(builds: &Path) -> Option<OwnToolchains> {
         cfg!(all(target_os = "macos", target_arch = "aarch64")).then(|| OwnToolchains {
-            folder: builds.join("toolchains"),
+            folder: builds.join(TOOLCHAINS),
             compiler: Compiler::SERVES,
             archives: Archive::parts(Compiler::SERVES),
         })

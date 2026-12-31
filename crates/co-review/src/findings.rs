@@ -267,6 +267,15 @@ impl<'a> Place<'a> {
             })
     }
 
+    /// The path before each `:line` of it.
+    fn paths(self) -> impl Iterator<Item = &'a str> {
+        self.0.split(Self::separates).filter_map(|word| {
+            let (path, line) = word.split_once(':')?;
+            let is_line = line.starts_with(|c: char| c.is_ascii_digit());
+            (is_line && !path.is_empty()).then_some(path)
+        })
+    }
+
     /// Its first word before a `:line`.
     pub(crate) fn word(&self) -> Option<&'a str> {
         let word = self
@@ -815,6 +824,15 @@ impl Findings {
     /// The globs of the files whose change after it brings the request back to its reviewer; none where it names none.
     pub(crate) fn back(&self) -> Option<&[String]> {
         self.back.as_ref().map(Back::globs)
+    }
+
+    /// Whether `text` names a file that a finding stands at.
+    pub fn stand_at(&self, text: &str) -> bool {
+        let mut paths = self
+            .findings
+            .iter()
+            .flat_map(|finding| Place(&finding.place.0).paths());
+        paths.any(|path| Place(text).names(path).is_some())
     }
 
     /// Each finding as the verdict's event keeps it, in the order the thread numbers them.

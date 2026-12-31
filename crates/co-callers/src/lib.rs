@@ -24,6 +24,7 @@ mod compiled;
 mod contracts;
 mod copy;
 mod counted;
+mod descent;
 mod doors;
 mod facts;
 mod fence;
@@ -93,6 +94,10 @@ pub use compiled::{
     Whose,
 };
 pub use contracts::Switched;
+pub use descent::{
+    NoDescent,
+    Starts,
+};
 pub use fence::{
     Bounds,
     FenceError,

@@ -131,10 +131,9 @@ impl Common<'_> {
         }
     }
 
-    /// Which verdicts of earlier commits count, as they stand at each ask.
+    /// Which verdicts of earlier commits count and which reviews the open requests need, as they stand at each ask.
     pub(crate) fn tells_carried(&self) -> Box<TellsCarried> {
-        let requests = Arc::clone(&self.standings);
-        Box::new(move || requests.told())
+        self.standings.turns(&self.daemon.settings)
     }
 
     /// What carries out the owner's words and sends them to who reads them; `wakes` tells what tends to them.

@@ -208,7 +208,7 @@ fn what_was_added_behind_an_output_counts_and_the_output_does_not() {
     ] {
         assert_eq!(Added::of(&output), Some(added), "{output}");
         let rest = output.replace(&behind, "").replace(behind.trim_start(), "");
-        assert_eq!(Added::without(output.clone()), rest);
+        assert_eq!(Added::without(output.clone(), |line| line), rest);
 
         let folder = Transcripts::new();
         let transcript = folder.recorded(&[ANSWER]);
@@ -224,6 +224,6 @@ fn what_was_added_behind_an_output_counts_and_the_output_does_not() {
         &format!("a row of a log: {}", behind.trim_start()),
     ] {
         assert_eq!(Added::of(output), None, "{output}");
-        assert_eq!(Added::without(output.to_owned()), output);
+        assert_eq!(Added::without(output.to_owned(), |line| line), output);
     }
 }

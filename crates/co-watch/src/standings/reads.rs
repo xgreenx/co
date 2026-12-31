@@ -24,6 +24,7 @@ use crate::{
         news::CountNews,
     },
     tried::{
+        PATIENCE,
         Tried,
         TryKey,
     },
@@ -61,12 +62,14 @@ impl Duty for RequestReads {
             key: TryKey::only("requests"),
             what: "the read of how the open requests stand".to_owned(),
             to: TEAM_LEAD.to_owned(),
+            patience: PATIENCE,
             failed: told.fault.clone(),
         });
         let listed = told.listed.reads().map(|(name, fault)| Tried {
             what: format!("what GitHub lists of {name}"),
             key: TryKey::of("list", name),
             to: TEAM_LEAD.to_owned(),
+            patience: PATIENCE,
             failed: fault.map(str::to_owned),
         });
         let mut tried: Vec<Tried> = looked.into_iter().chain(listed).collect();

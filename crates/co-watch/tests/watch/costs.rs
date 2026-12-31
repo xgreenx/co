@@ -575,7 +575,7 @@ impl Company {
         let config = Config::load(&Build::compiled()).unwrap();
         let outside = Outside {
             store: self.desk.store.reading(),
-            merge: &config.approvals.merge,
+            config: &config,
             github: &*self.github,
             files: &KeptFiles::default(),
             checks: &|prs| self.github.checks(prs),
@@ -599,6 +599,7 @@ impl Company {
             carry: self.desk.carry(&self.github),
             github: Arc::clone(&self.github),
             settings: configured(config, StaffLimits::default()),
+            turns: none_carried(),
             looked: Looked::default(),
         }
     }
@@ -610,6 +611,7 @@ impl Company {
             room: Arc::clone(&self.desk.room),
             carry: self.desk.carry(&self.github),
             settings: settings(StaffLimits::default()),
+            turns: none_carried(),
             looked: rounds::Looked::default(),
         }
     }
@@ -621,6 +623,7 @@ impl Company {
             settings: settings(StaffLimits::default()),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
+            turns: none_carried(),
             unread: false,
         }
     }

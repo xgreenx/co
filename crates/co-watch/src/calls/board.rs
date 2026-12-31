@@ -137,7 +137,10 @@ use crate::{
     },
     event::GitHubEvent,
     hook::Kind as EventKind,
-    prs::Hears,
+    prs::{
+        Hears,
+        HearsSettings,
+    },
     unseated::Missing,
 };
 
@@ -1446,6 +1449,12 @@ impl CallNews {
     /// What was named since the last look.
     pub(crate) fn take(&self) -> Named {
         mem::take(&mut *self.named.lock().whole())
+    }
+}
+
+impl HearsSettings for CallNews {
+    fn settings_moved(&self) {
+        self.all();
     }
 }
 

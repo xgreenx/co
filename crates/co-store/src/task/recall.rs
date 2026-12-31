@@ -178,7 +178,7 @@ impl<'t> Recalls<'_, 't> {
     }
 }
 
-impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
+impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
     /// Each reviewer of `pr` whose last verdict was given before `sha`, with why it reads the request again; without one
     /// of whom GitHub does not show what changed since. `until` as in [`Turns::ballots`].
     pub fn looks(

@@ -54,6 +54,7 @@ use co_store::{
         Write,
     },
     task::{
+        ByThread,
         Listing,
         Named as _,
         SinceSize,
@@ -528,7 +529,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Ok(task) = self.store.as_ref().load(task_id) else {
             return;
         };
-        let mut turns = task.turns(self.carry.as_mut());
+        let mut turns = task.turns(self.carry.as_mut()).by(&ByThread);
         // Each is asked though the other failed, or the write would ask it under the lock.
         let read = [
             turns.turn(pr).map(drop),

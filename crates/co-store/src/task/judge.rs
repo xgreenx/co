@@ -153,7 +153,7 @@ impl Said {
     }
 }
 
-impl<C: Carries + ?Sized> Turns<'_, '_, C> {
+impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
     /// What counts at `sha` of `pr`: the checks that the last review of each role says there, where it approves of what the
     /// request changes there and of nothing less, and the reason of the first of `tasks`, open or closed, that links it and
     /// asks the owner about its merge.
@@ -480,6 +480,8 @@ pub struct FilesAt {
     head: Option<Sha>,
     at: Timestamp,
     files: Option<Vec<FileDiff>>,
+    /// The paths of `files`.
+    paths: Option<Vec<String>>,
 }
 
 impl FilesAt {
@@ -494,15 +496,8 @@ impl FilesAt {
     }
 
     /// The path of each, and the old path of each that was renamed; none where GitHub may have cut the list short.
-    pub fn paths(&self) -> Option<Vec<String>> {
-        let files = self.files.as_ref()?;
-        Some(
-            files
-                .iter()
-                .flat_map(FileDiff::paths)
-                .map(str::to_owned)
-                .collect(),
-        )
+    pub fn paths(&self) -> Option<&[String]> {
+        self.paths.as_deref()
     }
 }
 
@@ -520,8 +515,10 @@ impl KeptFiles {
         if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_ref() == head) {
             return Ok(Arc::clone(listed));
         }
+        let files = github.whole_files(pr)?;
         let listed = Arc::new(FilesAt {
-            files: github.whole_files(pr)?,
+            paths: files.as_deref().map(FileDiff::all_paths),
+            files,
             head: head.cloned(),
             at: now,
         });

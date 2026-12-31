@@ -75,6 +75,7 @@ use co_store::{
         Writers,
     },
     task::{
+        ByThread,
         NoCarry,
         Task,
         Tasks as _,
@@ -547,9 +548,13 @@ impl QueueArgs {
                     .build()
                     .limits()
                     .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
-                let queue =
-                    Queue::read(company.reader()?, &limits, &mut NoCarry, &|_| false)
-                        .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
+                let queue = Queue::read(
+                    company.reader()?,
+                    &limits,
+                    (&mut NoCarry, &ByThread),
+                    &|_| false,
+                )
+                .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
                 Ok(Queued {
                     queue,
                     behind: None,

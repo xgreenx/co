@@ -295,6 +295,7 @@ impl Common<'_> {
                     waiting: self.waiting.clone(),
                     store: Arc::clone(store.reading()),
                     build: self.daemon.build.clone(),
+                    settings: self.daemon.settings.clone(),
                 },
                 room: self.room.clone(),
                 identify: self.identify.clone(),

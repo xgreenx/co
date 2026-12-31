@@ -1514,6 +1514,21 @@ impl Shelf {
         Ok(last.map(|last| self.read(&last)).transpose()?.flatten())
     }
 
+    /// Whether [`Shelf::nearest_index`] finds one, by the notes alone: no index is read.
+    pub fn has_nearest(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<bool, ShelfError> {
+        for shelf in iter::once(self.clone()).chain(self.older()?) {
+            if shelf.last_indexed(clone, commit, runner)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The same by an older maker, as long as this one has read none.
     pub fn nearest_index(
         &self,
@@ -1524,6 +1539,26 @@ impl Shelf {
         for shelf in iter::once(self.clone()).chain(self.older()?) {
             if let Some(index) = shelf.last_index(clone, commit, runner)? {
                 return Ok(Some(index));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The first of `commits` whose index names callers, by whichever maker, with the time at which it was written.
+    pub fn first_with_callers(
+        &self,
+        commits: impl IntoIterator<Item = Sha>,
+    ) -> Result<Option<(Index, SystemTime)>, ShelfError> {
+        let shelves: Vec<_> = iter::once(self.clone()).chain(self.older()?).collect();
+        for commit in commits {
+            for shelf in &shelves {
+                let note = shelf.note(&commit)?;
+                if note.is_some_and(|note| note.names_callers())
+                    && let Some(kept) = Kept::at(shelf.path(&commit))?
+                    && let Some(index) = shelf.read(&commit)?
+                {
+                    return Ok(Some((index, kept.written)));
+                }
             }
         }
         Ok(None)

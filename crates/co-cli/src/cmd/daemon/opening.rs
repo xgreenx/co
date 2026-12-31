@@ -20,6 +20,7 @@ use co_core::{
     Whole as _,
     daemon::Caller,
 };
+use co_github::Mirrors;
 use co_messages::{
     answer::{
         Answer as _,
@@ -168,6 +169,8 @@ pub struct Reader {
     pub build: Build,
     /// The environment of the daemon.
     pub env: Env,
+    /// The copies in which readers open the code under review.
+    pub copies: Mirrors,
 }
 
 impl Reader {
@@ -184,13 +187,14 @@ impl Reader {
         };
         let env = self.env_of(came);
         let place = self.place(&env, came);
-        let Prints { calls, keeps } =
-            SeatArgs::opened((&place, &self.store), (taken, &owed))?;
+        let Prints { calls, keeps, head } =
+            SeatArgs::opened((&place, &self.store), (taken, &owed), &self.copies)?;
         let parts = calls.iter().flat_map(|call| SeenPart::marks(&call.printed));
         let look = keeps.map(|keeps| serde_json::to_string(&keeps));
         let marks = Marks {
             parts: parts.collect(),
             look: look.transpose().map_err(Refusal::of)?,
+            head,
             ..Marks::default()
         };
         Ok(Opened {

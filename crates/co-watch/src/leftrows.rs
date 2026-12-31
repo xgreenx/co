@@ -41,6 +41,7 @@ use crate::{
         Tell,
     },
     tried::{
+        PATIENCE,
         Tried,
         TryKey,
     },
@@ -149,6 +150,7 @@ impl Duty for LeftRows {
                     TaskFile::Plan
                 ),
                 to: task.lead.clone(),
+                patience: PATIENCE,
                 failed: plan.as_ref().err().map(ToString::to_string),
             });
             let plan = match plan {

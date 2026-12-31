@@ -1276,6 +1276,18 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
     }
 }
 
+/// Breaks: take any path rule for one that gives the importance asked for, or a rule of another repository.
+#[test]
+fn a_file_has_the_importances_that_the_path_rules_give_it() {
+    let routing = config().routing;
+    let gives = |repo: &str, file: &str, importance: &str| {
+        routing.gives(repo, file, &[importance.to_owned()])
+    };
+    assert!(gives("Acme/App", "src/keys/seed.rs", "gate"));
+    assert!(!gives("acme/app", "src/keys/seed.rs", "design"));
+    assert!(!gives("acme/site", "src/keys/seed.rs", "gate"));
+}
+
 /// Break: pass over the path rules in `Config::check`, or name one importance for each of its rules.
 #[test]
 fn a_path_rule_names_an_importance_there_is() {

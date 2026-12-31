@@ -15,6 +15,7 @@ publish = false
 [workspace.dependencies]
 co-adapters = { path = "crates/co-adapters" }
 co-callers = { path = "crates/co-callers" }
+co-changes = { path = "crates/co-changes" }
 co-command = { path = "crates/co-command" }
 co-core = { path = "crates/co-core" }
 co-disk = { path = "crates/co-disk" }

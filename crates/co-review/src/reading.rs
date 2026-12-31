@@ -35,6 +35,7 @@ use co_callers::{
     Reaches,
 };
 use co_core::{
+    CodeAt,
     Env,
     PullRequestRef,
     Refusal,
@@ -867,7 +868,7 @@ impl Head<'_> {
         let users = reaches.map(|reaches| Group::users(reaches, room.length));
         let users = users.unwrap_or_default();
         let named_size = NAMED - small;
-        let mut mixed = Mixed::of(patches);
+        let mut mixed = Mixed::of(patches, &self.code());
         let marked = mixed.text();
         let shown = Shown::of(&OfFile::all(&marked));
         let free = most.saturating_sub(room.with(&marked) + named_size);
@@ -1124,17 +1125,15 @@ impl Head<'_> {
         if pieces > 0 && own > most {
             told += "Its functions stand here by their changed lines alone.\n\n";
         } else if pieces > 0 {
+            let command = match knows {
+                true => format!("For each `{} <file>:<line>`", self.code()),
+                false => "The command in the head of each".to_owned(),
+            };
             let _ = write!(
                 told,
-                "For the length of a review {pieces} changed places in {} files stand here by their changed lines alone. {} \
-                 prints its functions whole, typed in a clone of {} at {}.\n\n",
-                cut.len(),
-                match knows {
-                    true => "For each `co code <file>:<line>`",
-                    false => "The command in the head of each",
-                },
-                self.pr.repo,
-                self.commit
+                "For the length of a review {pieces} changed places in {} files stand here by their changed lines alone. \
+                 {command} prints its functions whole, typed in any folder.\n\n",
+                cut.len()
             );
         }
         told
@@ -1196,8 +1195,17 @@ impl Head<'_> {
         ))
     }
 
-    /// The command that prints the code of the first of `names`, ready to run, and where: it reads the commit of the clone that it
-    /// is typed in. The reviewed code chose them, so the shell gets
+    /// The command that prints code of the commit, before its names and places: it needs no clone. Another commit may begin with
+    /// the same signs, so it has the full id.
+    fn code(&self) -> String {
+        CodeAt {
+            repo: &self.pr.repo,
+            commit: self.commit,
+        }
+        .command()
+    }
+
+    /// The command that prints the code of the first of `names`, ready to run. The reviewed code chose them, so the shell gets
     /// each as one word; one that can't be a word is left out.
     fn code_of<'n>(&self, names: impl Iterator<Item = &'n str>) -> String {
         let names = names.filter_map(|name| shlex::try_quote(name).ok());
@@ -1206,10 +1214,7 @@ impl Head<'_> {
             true => "<name>".to_owned(),
             false => names.join(" "),
         };
-        format!(
-            "`co code {names}`, typed in a clone of {} at {}",
-            self.pr.repo, self.commit
-        )
+        format!("`{} {names}`, typed in any folder", self.code())
     }
 
     /// That nothing of the code around the change stands here, and what prints it for the names that `known` has.

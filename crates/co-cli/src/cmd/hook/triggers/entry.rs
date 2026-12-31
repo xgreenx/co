@@ -21,6 +21,7 @@ use crate::cmd::hook::{
         ToolInput,
         ToolResponse,
     },
+    plain::Line,
     triggers::{
         called::Call,
         event::Event,
@@ -263,7 +264,9 @@ impl Used {
                 tool_name: self.name,
                 tool_input: self.input.given,
                 tool_response: output.map(|output| ToolResponse {
-                    stdout: Some(Added::without(output)),
+                    stdout: Some(Added::without(output, |line| {
+                        Line::numbered(line).map_or(line, |(_, said)| said)
+                    })),
                     ..ToolResponse::default()
                 }),
                 error,

@@ -132,6 +132,7 @@ use co_watch::{
         RunsTold,
     },
     tried::{
+        PATIENCE,
         Tried,
         TryKey,
     },
@@ -378,6 +379,34 @@ impl Staff for Exchanging {
     }
 }
 
+/// The staff, which reads no longer once the mailroom holds `most` messages.
+struct Unread {
+    staff: Arc<KeptStaff>,
+    room: Arc<Room>,
+    most: u64,
+}
+
+impl Staff for Unread {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        match self.room.read(|mailroom| mailroom.seq()).0 < self.most {
+            true => self.staff.reach(),
+            false => Err(Refusal::new("the staff does not read")),
+        }
+    }
+
+    fn exchanged(&self, set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
+        self.staff.exchanged(set)
+    }
+
+    fn key(&self, typed: NamedAction) -> Result<Option<Action>, Refusal> {
+        self.staff.key(typed)
+    }
+
+    fn told(&self, action: &Action, set: &SettingsSet) -> Result<Told, Refusal> {
+        self.staff.told(action, set)
+    }
+}
+
 /// The staffed task's store, a mailroom, the state folder and the duties over them.
 pub(crate) struct Desk {
     pub(crate) tasks: TaskFolder,
@@ -572,10 +601,23 @@ impl Desk {
 
     /// The duties, where the chats of `members` change their conversation.
     pub(crate) fn exchanging(&self, members: &[&'static str]) -> Duties {
-        let staff = Exchanging {
+        self.over_staff(Arc::new(Exchanging {
             staff: Arc::clone(&self.staff),
             members: members.to_vec(),
-        };
+        }))
+    }
+
+    /// The duties, of which `messages` go out from now on, and no other: the staff does not read then.
+    fn failing_after(&self, messages: u64) -> Duties {
+        self.over_staff(Arc::new(Unread {
+            staff: Arc::clone(&self.staff),
+            room: Arc::clone(&self.room),
+            most: self.started + self.messages() + messages,
+        }))
+    }
+
+    /// The duties over `staff`.
+    fn over_staff(&self, staff: Arc<dyn Staff>) -> Duties {
         let Duties {
             store,
             sends,
@@ -585,7 +627,7 @@ impl Desk {
         Duties {
             store: Arc::clone(store),
             sends: WatcherSends {
-                staff: Arc::new(staff),
+                staff,
                 ..sends.clone()
             },
             records: records.clone(),
@@ -739,10 +781,9 @@ fn the_daily_line_waits_until_its_next_time() {
 fn a_turn_whose_second_post_fails_sends_the_first_once() {
     let desk = Desk::new();
     let mut script = Script {
-        tells: vec![("team-lead", "first"), ("no-such-role", "second")],
+        tells: vec![("manager", "first"), ("manager", "second")],
     };
-    assert_eq!(desk.duties.turn(&mut script), Passed::Failed);
-    script.tells[1].0 = "manager";
+    assert_eq!(desk.failing_after(1).turn(&mut script), Passed::Failed);
     assert_eq!(desk.texts(desk.duties.turn(&mut script)), vec!["second"]);
     assert_eq!(desk.messages(), 2, "the first went out once");
     assert_eq!(desk.duties.turn(&mut script), Passed::Told(Vec::new()));
@@ -751,6 +792,31 @@ fn a_turn_whose_second_post_fails_sends_the_first_once() {
         (record.told, record.posted),
         (ScriptTold { told: true }, Vec::new())
     );
+}
+
+/// Three messages, the middle one to an address that nobody has: each goes out once, that one to a team lead. Breaks: end the
+/// turn at it, and the last is never told; or save nothing, and the first is told at each turn.
+#[test]
+fn an_address_that_nobody_has_holds_up_no_other_message() {
+    let desk = Desk::new();
+    let mut script = Script {
+        tells: vec![
+            ("manager", "first"),
+            ("no-such-role", "second"),
+            ("manager", "third"),
+        ],
+    };
+    let told = desk.texts(desk.duties.turn(&mut script));
+    let [first, second, third] = told.as_slice() else {
+        panic!("three messages, not {told:#?}");
+    };
+    assert_eq!((&**first, &**third), ("first", "third"));
+    assert!(
+        second.starts_with("**no-such-role can't be reached")
+            && second.ends_with("second"),
+        "{second}"
+    );
+    assert_eq!(desk.duties.turn(&mut script), Passed::Told(Vec::new()));
 }
 
 /// A company that has hired nobody yet: a duty's word waits without a warning, however long, and goes out at the first
@@ -781,20 +847,19 @@ fn a_duty_s_word_waits_until_somebody_is_hired() {
 fn turns_that_fail_twice_keep_every_post() {
     let desk = Desk::new();
     let mut script = Script {
-        tells: vec![("team-lead", "first"), ("no-such-role", "last")],
+        tells: vec![("manager", "first"), ("manager", "last")],
     };
-    assert_eq!(desk.duties.turn(&mut script), Passed::Failed);
-    script.tells.insert(0, ("team-lead", "news"));
-    assert_eq!(desk.duties.turn(&mut script), Passed::Failed);
+    assert_eq!(desk.failing_after(1).turn(&mut script), Passed::Failed);
+    script.tells.insert(0, ("manager", "news"));
+    assert_eq!(desk.failing_after(1).turn(&mut script), Passed::Failed);
     let posted = desk
         .record::<ScriptTold>("script")
         .expect("the record")
         .posted;
     assert_eq!(
         posted,
-        [Out::of("team-lead", "news"), Out::of("team-lead", "first")]
+        [Out::of("manager", "news"), Out::of("manager", "first")]
     );
-    script.tells[2].0 = "manager";
     assert_eq!(desk.texts(desk.duties.turn(&mut script)), vec!["last"]);
     assert_eq!(desk.messages(), 3, "first, news and last, each once");
 }
@@ -892,6 +957,7 @@ fn an_address_that_cannot_be_reached_makes_no_other_hear_twice() {
         key: TryKey::of("thing", what),
         what: what.to_owned(),
         to: to.to_owned(),
+        patience: PATIENCE,
         failed: Some("no answer".to_owned()),
     };
     let mut trying = Trying(vec![
@@ -941,21 +1007,19 @@ fn under_the_owner_s_hold_no_turn_runs_and_the_first_after_the_lift_tells() {
 }
 
 /// A message that does not go out leaves the record as it was, so the next turn tells the news again.
-/// Break: save the record before the posts, and the alert is never told.
+/// Break: save the record before the posts, and the second alert is never told.
 #[test]
 fn a_message_that_does_not_go_out_leaves_the_record_so_the_next_turn_tells_again() {
-    let desk = Desk::with(&ALERTS.replace("to = \"team-lead\"", "to = \"no-such-role\""));
-    desk.clusters
-        .fire("acme-production", vec![RawAlert::of("a1")]);
-    assert_eq!(desk.alerts_turn(), Passed::Failed);
-    assert!(desk.record::<AlertsTold>("alerts").is_none());
+    let desk = Desk::new();
+    let alerts = ["a1", "a2"].map(RawAlert::of).to_vec();
+    desk.clusters.fire("acme-production", alerts);
+    let failing = desk.failing_after(1);
+    assert_eq!(failing.turn(&mut desk.alerts()), Passed::Failed);
+    let record = desk.record::<AlertsTold>("alerts").expect("what went out");
+    assert_eq!(record.told, AlertsTold::default());
 
-    let mut alerts = SiteAlerts {
-        source: Arc::new(source(ALERTS).unwrap()),
-        kube: desk.clusters.clone(),
-        tried: Vec::new(),
-    };
-    assert_eq!(desk.texts(desk.duties.turn(&mut alerts)), vec![fires()]);
+    assert_eq!(desk.texts(desk.alerts_turn()), vec![fires()]);
+    assert_eq!(desk.messages(), 2, "each alert once");
 }
 
 /// Break: keep the checks' record under the name an older co reads as times alone, and none of its checks runs after a way

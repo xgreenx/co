@@ -29,11 +29,13 @@ use co_core::{
     At,
     Build,
     ChangeName,
+    CodeAt,
     CompanyRoles,
     Home,
     HookRoom,
     Refusal,
     Replace as _,
+    Sha,
     TEAM_LEAD,
     daemon::StoreId,
 };
@@ -212,6 +214,9 @@ pub struct Marks {
     pub look: Option<String>,
     /// When the conversation began, for a chat that came there for a review that it took before.
     pub arrived: Option<At>,
+    /// The commit of the pull request whose review they print; none where `co code` can't read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<Sha>,
 }
 
 /// Calls that a transcript holds.
@@ -1451,10 +1456,16 @@ impl<C: Chats> Exchange<C> {
                     ChangeName::PullRequest(_) => "pr",
                     ChangeName::Number(_) => "change",
                 };
+                let head = opened.and_then(|laid| laid.marks.head.as_ref());
+                let code = change.pull_request().zip(head).map(|(pr, commit)| {
+                    let repo = &pr.repo;
+                    format!("{} ", CodeAt { repo, commit })
+                });
+                let code = code.unwrap_or_default();
                 match !ran.is_empty() {
                     true => format!(
                         "`co {kind} take {change}` was run for you, with each of its parts: all that it prints stands above, so \
-                         run none of it again. Review it now, and hand it in by the form that the last part names"
+                         run none of it again. {code}Review it now, and hand it in by the form that the last part names"
                     ),
                     false => format!(
                         "`co {kind} take {change}` prints what you read of it and how your review is handed in"

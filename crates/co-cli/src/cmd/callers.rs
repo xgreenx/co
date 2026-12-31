@@ -111,6 +111,7 @@ mod followed;
 mod lints;
 mod tests;
 mod traces;
+mod unsorted;
 mod uses;
 
 use answers::Answers;
@@ -122,6 +123,7 @@ use followed::{
 use lints::LintsArgs;
 use tests::TestsArgs;
 pub(crate) use traces::TracesArgs;
+use unsorted::UnsortedArgs;
 use uses::{
     Neighbours,
     UsesArgs,
@@ -145,6 +147,10 @@ pub enum CallersArgs {
     /// Print the tests that a change can affect, how many of how many first, and why where that is all of them. What a test
     /// has another machine or a container run is not known.
     Tests(TestsArgs),
+    /// Print the files that a repository's main branch reaches from the entry points of a list and that nobody sorted: no rule
+    /// of routing.toml gives them one of the importances named, and no list carries them. Only files in a folder `src` are
+    /// told, at the root of the repository or below it.
+    Unsorted(UnsortedArgs),
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
     /// answers where the daemon has none.
     Keep(KeepArgs),
@@ -753,6 +759,7 @@ impl Command for CallersArgs {
             CallersArgs::Uses(uses) => uses.text(ctx)?,
             CallersArgs::Lints(lints) => lints.text(ctx)?,
             CallersArgs::Tests(tests) => tests.text(ctx)?,
+            CallersArgs::Unsorted(unsorted) => unsorted.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
             CallersArgs::Make(make) => return Ok(make.run()),
         };
