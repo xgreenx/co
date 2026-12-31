@@ -98,10 +98,12 @@ The middle number grows when a company has to do something: a settings file, a c
   workspace again. Where Slack then shows another `xoxb-` token, type it in with `co slack key`. Without the right the application
   says that a file did not load.
 - **Restart the daemon before the application:** a daemon of an earlier version refuses a task or a question that has files.
-- **From 0.11.0 or an earlier version, take this one by hand:** its `co update` tries this one by `co msg ring`, which is
-  gone, and refuses it. Download the program from its release, move it over `bin/co-current`, and run
-  `bin/co-current settings lay` and `bin/co-current settings lay --hooks`. From a state of `main`, take one whose trial
-  asks a daemon to ring first, and this one after it.
+- **From 0.11.0 or an earlier version, take this one by `co update`, not by `co version`:** the trial of `co version` there
+  starts `co msg ring`, which is gone, and refuses this version; `co update` runs no trial. Where `build/co/Cargo.toml` names
+  your version, name this one there, merge that and run `bin/co update`. Without that file, download the program from its
+  release and take the steps by hand that README.md names under "A newer version". Then run `bin/co update`: it starts the
+  daemon and the other jobs anew, which run the old program until then. A state of `main` whose trial asks a daemon to ring
+  takes this one by `co version` too.
 - **While a ringer of the version before still ends, the daemon waits for its lock** and rings within seconds after. The managers
   hear of it where that takes more than a minute.
 - **Keep the new folder of the acts' locks from your members' commands before you take this version:** where `kept` of
