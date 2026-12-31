@@ -12,6 +12,7 @@
 //! `hook settings` prints the settings that call them, and `hook clones` git's settings for the clones of the
 //! repositories strangers read.
 
+mod bare;
 pub mod call;
 pub mod compact;
 pub mod failed;

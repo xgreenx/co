@@ -3,6 +3,7 @@
 mod tree;
 
 use std::{
+    borrow::Cow,
     cmp::Reverse,
     collections::{
         BTreeMap,
@@ -50,6 +51,7 @@ use co_review::{
     },
     reading::{
         ByName,
+        Level,
         Printed,
         Wanted,
     },
@@ -64,6 +66,7 @@ use self::tree::{
     Hit,
     Source,
     Tree,
+    Within,
 };
 use crate::{
     Checked,
@@ -94,8 +97,18 @@ const LISTED: usize = 60;
 const OUTLINE: usize = 400;
 /// The most others of a name that stand beside the one that is printed.
 const OTHERS: usize = 8;
-/// The most bytes of code in no item that stand whole around a line of it: about 150 lines.
+/// The most bytes of code that stand whole around a line of it, where it is in no item or at the end of the lines asked for:
+/// about 150 lines.
 const NEW: usize = 6_000;
+/// The most bytes that one name or one text takes that stands in several places: all of their code, else a line for each.
+const SEVERAL: usize = 8_000;
+/// The most signs of a line that holds a text.
+const LINE: usize = 240;
+/// The bytes of a block of lines beside its code: its heads, and what says that it is cut.
+const FRAME: usize = 1_000;
+
+/// What stands behind code that is told without all that is around it.
+const MORE: &str = "\n`--callers 1` prints the callers whole, and `--around` adds the types, the tests and what it calls.\n";
 
 /// What stands before code of which some is left out.
 const SPARED: &str = "\nCode that stands in this conversation above is only named here, as `still the same as above`, and of a list \
@@ -108,14 +121,21 @@ const SPARED: &str = "\nCode that stands in this conversation above is only name
 pub struct CodeArgs {
     /// A name by its last parts, such as `start` or `Duties::start`; a file, whose outline is printed; a line of one, as
     /// `src/duty.rs:40`; lines of one, as `src/duty.rs:40-90`; or any other text, as it is written. Several at once share the
-    /// room of one output. A name and a single line bring what stands around their code, lines and a text the whole functions
-    /// that hold them alone.
+    /// room of one output. A name and a single line bring the places that call it. A name or a text of several places brings the
+    /// whole functions where these are short, else a line for each place.
     #[arg(required = true, value_name = "NAME")]
     names: Vec<String>,
+    /// Look for the names and texts there alone: in a file, by its path or the end of that, in a folder, or in what a pattern
+    /// such as `crates/*/src` matches. It may stand several times.
+    #[arg(long = "in", value_name = "path")]
+    places: Vec<String>,
     /// Up to which step up the call stack callers stand whole: 0 for none, 1 for the direct ones, and so on, or `all`. A line
-    /// tells where each one above calls. Default: what the settings say of a review.
+    /// tells where each one of the next step calls. Default: 0, and with `--around` what the settings say of a review.
     #[arg(long, value_name = "steps")]
     callers: Option<WholeSteps>,
+    /// Print too what stands around the code: the types that it names, its tests, what it calls, and who calls its callers.
+    #[arg(long)]
+    around: bool,
     /// Read the code of this commit, branch or tag of the clone, and not the folder.
     #[arg(long, value_name = "commit")]
     at: Option<String>,
@@ -333,18 +353,19 @@ impl Indexed {
         }))
     }
 
-    /// What `word` means there; its path may begin with that of the clone.
-    pub(crate) fn meant(&self, word: &str) -> Meant {
+    /// What `word` means there, in the files `within` where these are some; its path may begin with that of the clone.
+    pub(crate) fn meant(&self, word: &str, within: Option<&Within>) -> Meant {
+        let files = within.map(|within| &within.files);
         let below = Path::new(word).strip_prefix(&self.folder).ok();
         let word = below.and_then(Path::to_str).unwrap_or(word);
-        let meant = self.index.meant(word);
+        let meant = self.index.meant(word, files);
         // Of lines the index knows one alone: of several files with that name none is meant.
         if meant == Meant::Nothing
             && let Some((file, lines)) = word.rsplit_once(':')
             && Asked::of(lines).is_some()
-            && let files @ Meant::Files(_) = self.index.meant(file)
+            && let found @ Meant::Files(_) = self.index.meant(file, files)
         {
-            return files;
+            return found;
         }
         meant
     }
@@ -369,33 +390,42 @@ impl Indexed {
         told
     }
 
-    /// That it holds no `word`, which stands as text on so many `lines`.
-    fn lacks(&self, word: &str, lines: usize) -> String {
+    /// That it holds no `word` in the files `within`, where these are some, and that it stands there as text on so many `lines`.
+    fn lacks(&self, word: &str, lines: usize, within: Option<&Within>) -> String {
         let index = self.index.commit().short_sha();
+        let place = within.map(Within::told).unwrap_or_default();
+        let elsewhere = within.map(|_| match self.meant(word, None) {
+            Meant::One(_, others) => others.len() + 1,
+            Meant::Several(all) => all.len(),
+            Meant::File(..) | Meant::Files(_) | Meant::Nothing => 0,
+        });
+        let holds = match elsewhere {
+            Some(count) if count > 0 => format!(
+                "\nNone has the name `{word}`{place}, and {count} elsewhere: `{}`.",
+                self.command(&[word])
+            ),
+            _ => format!("\nThe index of {index} holds no `{word}`{place}."),
+        };
         match lines {
             0 => format!(
-                "\nThe index of {index} holds no `{word}`, and no line holds that text sign for sign: `a|b` is no choice of two \
-                 here. A file that git does not track is searched only where it is code.\n"
+                "{holds} No line{place} holds that text sign for sign: `a|b` is no choice of two here. A file that git does not \
+                 track is searched only where it is code.\n"
             ),
-            1 => format!(
-                "\nThe index of {index} holds no `{word}`. One line holds that text:\n"
-            ),
-            lines => {
-                format!(
-                    "\nThe index of {index} holds no `{word}`. {lines} lines hold that text:\n"
-                )
-            }
+            1 => format!("{holds} One line{place} holds that text:\n"),
+            lines => format!("{holds} {lines} lines{place} hold that text:\n"),
         }
     }
 
-    /// The command that prints what `place` names there by itself.
-    fn again(&self, place: &str) -> String {
-        // Whoever wrote the code chose the path, and a reader types this line.
-        let place = shlex::try_quote(place).unwrap_or_else(|_| "<file>:<line>".into());
-        match &self.tree {
-            Tree::Folder => format!("co code {place}"),
-            Tree::Commit(at) => format!("co code --at {} {place}", at.short_sha()),
+    /// The command that prints what `words` ask for there.
+    fn command(&self, words: &[&str]) -> String {
+        let mut command = "co code".to_owned();
+        if let Tree::Commit(at) = &self.tree {
+            write!(command, " --at {}", at.short_sha()).ok();
         }
+        for word in words {
+            write!(command, " {}", quoted(word)).ok();
+        }
+        command
     }
 
     /// `item` with what stands `around` it.
@@ -403,18 +433,18 @@ impl Indexed {
         Wanted {
             head: format!("\n## `{}`, {}\n", item.name, item.what),
             around,
-            again: self.again(&format!("{}:{}", item.at.file, item.at.line)),
+            command: self.command(&[]),
+            place: quoted(&format!("{}:{}", item.at.file, item.at.line)),
         }
     }
 
-    /// Whole what stands on the `lines` of `file`, with nothing around it, by its first line. An item of more than `room` bytes
-    /// leaves its place to the lines asked for. Of lines in no item only these stand, or where `widens` all between the item
-    /// before and the one behind, so that a function newer than the index is whole.
+    /// Whole what stands on the `lines` of `file`, with nothing around it, by its first line. Of a line in no item the block
+    /// stands that it opens, else all between the item before and the one behind, so that a function newer than the index is
+    /// whole.
     fn on(
         &self,
         source: &mut Source<'_>,
         (file, lines): (&str, &BTreeSet<u32>),
-        (room, widens): (usize, bool),
     ) -> Result<Vec<Wanted>, Refusal> {
         let Some(text) = source.text(file)? else {
             return Ok(Vec::new());
@@ -424,58 +454,89 @@ impl Indexed {
         let there = lines.iter().copied().filter(|line| text.has(*line));
         let OnLines { items, bare } = self.index.on(file, there);
         let mut found: Vec<(u32, Wanted)> = Vec::new();
-        let mut plain: BTreeSet<(u32, u32)> = BTreeSet::new();
         for item in &items {
             let around = self.index.alone(item);
-            let body = around
-                .reaches
-                .changed
-                .first()
-                .map_or(0..0, |own| own.body.clone());
-            if text.size(&body) <= room {
-                found.push((body.start, self.wanted(item, around)));
-            } else {
-                let mut asked = lines.range(body).copied();
-                let first = asked.next();
-                let last = asked.next_back().or(first);
-                plain.extend(first.zip(last).map(|(first, last)| (first, last + 1)));
-            }
+            let own = around.reaches.changed.first();
+            let start = own.map_or(0, |own| own.body.start);
+            found.push((start, self.wanted(item, around)));
         }
-        for lines in bare {
-            if !widens {
-                plain.extend(text.trimmed(lines));
-                continue;
-            }
-            for line in lines {
-                let around = self.index.between(file, line);
-                let around = around.and_then(|around| text.trimmed(around));
-                let around = around.filter(|(from, to)| text.size(&(*from..*to)) <= NEW);
-                plain.insert(around.unwrap_or((line, line + 1)));
-            }
+        let mut plain: BTreeSet<(u32, u32)> = BTreeSet::new();
+        for line in bare.into_iter().flatten() {
+            // A line such as `impl Kept {` is in no item, and what it opens holds some.
+            let around = text.opened(line).or_else(|| {
+                let around = self.index.between(file, line)?;
+                text.trimmed(around)
+            });
+            let around = around.filter(|(from, to)| text.size(&(*from..*to)) <= NEW);
+            plain.insert(around.unwrap_or((line, line + 1)));
         }
-        found.extend(plain.into_iter().map(|(from, to)| {
-            let place = match to - from {
-                1 => format!("{file}:{from}"),
-                _ => format!("{file}:{from}-{}", to - 1),
-            };
-            let wanted = Wanted {
-                head: format!("\n## {}\n", place.escape_debug()),
-                around: self.index.lines_alone(file, from..to),
-                again: self.again(&place),
-            };
-            (from, wanted)
-        }));
+        let plain = plain.into_iter();
+        found.extend(plain.map(|(from, to)| (from, self.lines(file, from..to))));
         found.sort_by_key(|(from, _)| *from);
         Ok(found.into_iter().map(|(_, wanted)| wanted).collect())
     }
 
-    /// What the place `word` names, a file or lines of one that the index does not tell by itself; none where it is no such.
+    /// The `lines` of `file` as they stand, whatever they hold.
+    fn lines(&self, file: &str, lines: Range<u32>) -> Wanted {
+        let place = Asked::written(file, &lines);
+        Wanted {
+            head: format!("\n## {}\n", place.escape_debug()),
+            command: self.command(&[]),
+            place: quoted(&place),
+            around: self.index.lines_alone(file, lines),
+        }
+    }
+
+    /// The `lines` of `file` as one block. A short function at an end of them is whole. Those past `room` bytes are left out,
+    /// and the text says which command prints them.
+    fn block(
+        &self,
+        source: &mut Source<'_>,
+        (file, lines): (&str, Range<u32>),
+        room: usize,
+    ) -> Result<(String, Vec<Wanted>), Refusal> {
+        let text = source.text(file)?.unwrap_or_default();
+        let text: Vec<&str> = text.lines().collect();
+        let text = Text(&text);
+        let Some((mut from, mut to)) = text.trimmed(lines) else {
+            return Ok((String::new(), Vec::new()));
+        };
+        for item in self.index.on(file, [from, to - 1]).items {
+            let whole = self.index.alone(&item).reaches.changed;
+            let whole = whole.into_iter().map(|own| own.body);
+            for body in whole.filter(|body| text.size(body) <= NEW) {
+                (from, to) = (from.min(body.start), to.max(body.end));
+            }
+        }
+        let mut size = 0;
+        let fits = (from..to).take_while(|line| {
+            size += text.size(&(*line..line + 1));
+            size <= room
+        });
+        // One line that is longer than all of the room is told as such.
+        let end = fits.last().map_or(from + 1, |last| last + 1);
+        let mut told = String::new();
+        if end < to {
+            let rest = Asked::written(file, &(end..to));
+            let command = self.command(&[&rest]);
+            writeln!(
+                told,
+                "\n{} lines are left out: `{command}` prints them.",
+                to - end
+            )
+            .ok();
+        }
+        Ok((told, vec![self.lines(file, from..end)]))
+    }
+
+    /// What the place `word` names, a file or lines of one that the index does not tell by itself, within `room` bytes; none where
+    /// it is no such. One that is not `within` is refused.
     fn at_place(
         &self,
         source: &mut Source<'_>,
-        word: &str,
+        (word, within): (&str, Option<&Within>),
         room: usize,
-    ) -> Result<Option<Vec<Wanted>>, Refusal> {
+    ) -> Result<Option<(String, Vec<Wanted>)>, Refusal> {
         let (path, asked) = match word.rsplit_once(':') {
             Some((path, lines)) => match Asked::of(lines) {
                 Some(asked) => (path, asked),
@@ -483,11 +544,10 @@ impl Indexed {
             },
             None => (word, Asked::File),
         };
-        let file = match self.meant(path) {
+        let file = match self.meant(path, None) {
             Meant::File(file, _) => Some(file),
             _ => {
-                let from = env::current_dir()
-                    .map_err(|error| Refusal::new(format!("co code: {error}")))?;
+                let from = here()?;
                 let below = Path::new(path).strip_prefix(&self.folder);
                 let (path, from) = match below.ok().and_then(Path::to_str) {
                     Some(below) => (below, &self.folder),
@@ -499,69 +559,127 @@ impl Indexed {
         let Some(file) = file else {
             return Ok(None);
         };
-        let (lines, widens) = match asked {
-            Asked::File => (1..u32::MAX, false),
-            Asked::Line(line) => (line..line + 1, true),
-            Asked::Lines(lines) => (lines, false),
-        };
-        let count = source.text(&file)?.map_or(0, |text| text.lines().count());
-        let end = u32::try_from(count).unwrap_or(u32::MAX - 1) + 1;
-        let lines: BTreeSet<u32> = (lines.start..lines.end.min(end)).collect();
-        self.on(source, (&file, &lines), (room, widens)).map(Some)
+        if let Some(within) = within.filter(|within| !within.files.contains(&file)) {
+            return Err(Refusal::new(format!(
+                "co code: {file} does not lie{}",
+                within.told()
+            )));
+        }
+        match asked {
+            Asked::File => self.block(source, (&file, 1..u32::MAX), room),
+            Asked::Lines(lines) => self.block(source, (&file, lines), room),
+            Asked::Line(line) => {
+                let found = self.on(source, (&file, &BTreeSet::from([line])))?;
+                Ok((String::new(), found))
+            }
+        }
+        .map(Some)
     }
 
-    /// Whole what holds the text `word` on one of its `hits`.
+    /// What holds the text `word` on one of its `hits`: whole where all of it takes `room` bytes at most, else these lines.
     fn holding(
         &self,
         source: &mut Source<'_>,
         (word, hits): (&str, &[Hit]),
-        room: usize,
+        (within, room): (Option<&Within>, usize),
     ) -> Result<(String, Vec<Wanted>), Refusal> {
-        let mut files: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
+        let mut files: BTreeMap<&str, BTreeMap<u32, &str>> = BTreeMap::new();
         for hit in hits.iter().filter(|hit| hit.text.contains(word)) {
-            files.entry(&hit.file).or_default().insert(hit.line);
+            let lines = files.entry(&hit.file).or_default();
+            lines.insert(hit.line, &hit.text);
         }
-        let mut told = self.lacks(word, files.values().map(BTreeSet::len).sum());
-        let mut found = Vec::new();
-        let files: Vec<(&str, BTreeSet<u32>)> = files.into_iter().collect();
-        let mut left = files.len();
-        // One question to git reads the files of many places.
-        for some in files.chunks(LISTED) {
-            source.texts(some.iter().map(|(file, _)| *file).collect())?;
-            for (file, lines) in some {
-                if found.len() < LISTED {
-                    found.extend(self.on(source, (file, lines), (room, true))?);
-                    left -= 1;
+        let count = files.values().map(BTreeMap::len).sum();
+        let mut told = self.lacks(word, count, within);
+        if count <= LISTED {
+            source.texts(files.keys().copied().collect())?;
+            let mut found = Vec::new();
+            for (file, lines) in &files {
+                let lines = lines.keys().copied().collect();
+                found.extend(self.on(source, (file, &lines))?);
+            }
+            if self.size(source, &found)? <= room {
+                return Ok((told, found));
+            }
+        }
+        told += &self.each(word, &files, room);
+        Ok((told, Vec::new()))
+    }
+
+    /// The lines of `files` that hold `word`, each with the item that it stands in, as many as `left` bytes take.
+    fn each(
+        &self,
+        word: &str,
+        files: &BTreeMap<&str, BTreeMap<u32, &str>>,
+        mut left: usize,
+    ) -> String {
+        let mut told = String::new();
+        let mut unnamed: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
+        for (file, lines) in files {
+            let mut is_begun = false;
+            for (line, text) in lines {
+                // What has no line leaves none to those behind it.
+                if !unnamed.is_empty() {
+                    unnamed.entry(file).or_default().push(*line);
+                    continue;
+                }
+                let text: String = text.chars().take(LINE).collect();
+                let holds = self.index.on(file, [*line]).items;
+                let holds = holds.first().map(|item| format!("  (in `{}`)", item.name));
+                let mut one = format!("{line:>6}  {text}{}\n", holds.unwrap_or_default());
+                if !is_begun {
+                    one.insert_str(0, &format!("- {}\n", file.escape_debug()));
+                }
+                match left.checked_sub(one.len()) {
+                    Some(rest) => {
+                        (left, is_begun) = (rest, true);
+                        told += &one;
+                    }
+                    None => unnamed.entry(file).or_default().push(*line),
                 }
             }
-            if found.len() >= LISTED {
-                break;
-            }
         }
-        let files = left;
-        let others = found.split_off(found.len().min(OTHERS));
-        if !others.is_empty() {
-            writeln!(told, "The first {OTHERS} places stand whole. The others:").ok();
-        }
-        for other in others.iter().take(LISTED) {
-            writeln!(told, "- `{}`", other.again).ok();
-        }
-        let left = others.len().saturating_sub(LISTED);
-        if left + files > 0 {
+        if let Some((file, lines)) = unnamed.first_key_value() {
+            let is_begun = files.get(file).is_some_and(|all| all.len() > lines.len());
+            let ends = lines.first().zip(lines.last());
+            let command = match ends.filter(|_| is_begun) {
+                // By the word the same first ones would come again.
+                Some((first, last)) => {
+                    self.command(&[&Asked::written(file, &(*first..last + 1))])
+                }
+                None => self.command(&["--in", file, "--", word]),
+            };
+            let count: usize = unnamed.values().map(Vec::len).sum();
             writeln!(
                 told,
-                "- {left} more in these files, and {files} files more. A longer text finds fewer."
+                "- {count} more lines, files with such: {}. `{command}` goes on with the first of these.",
+                unnamed.len(),
             )
             .ok();
         }
-        Ok((told, found))
+        told
     }
 
-    /// What `names` mean, each with its code and callers whole up to the step `callers`, as far as `reader` lacks it.
+    /// The bytes that the code of `all` takes in an answer.
+    fn size(&self, source: &mut Source<'_>, all: &[Wanted]) -> Result<usize, Refusal> {
+        let own = || all.iter().flat_map(|one| &one.around.reaches.changed);
+        let texts = source.texts(own().map(|own| &*own.at.file).collect())?;
+        let texts: BTreeMap<&str, Vec<&str>> = texts
+            .iter()
+            .map(|(file, text)| (&**file, text.lines().collect()))
+            .collect();
+        let size = own().map(|own| {
+            let text = texts.get(&*own.at.file).map_or(&[][..], Vec::as_slice);
+            Text(text).size(&own.body)
+        });
+        Ok(size.sum())
+    }
+
+    /// What `names` mean in the files that `places` hold, each with its code and as much around it as `level` says, as far as
+    /// `reader` lacks it.
     fn told(
         &self,
-        names: &[String],
-        (callers, printed): (WholeSteps, Printed),
+        (names, places): (&[String], &[String]),
+        (level, printed): (Level, Printed),
         reader: Option<&Reader>,
     ) -> Result<Told, Refusal> {
         let mut told = self.begins();
@@ -569,23 +687,29 @@ impl Indexed {
         let mut named: Vec<Listed> = Vec::new();
         let mut lists: Vec<List> = Vec::new();
         let mut is_found = false;
-        let room = printed.part();
         let runner = SteadyGit::default();
         let lent = || LentRepo::empty(&runner, GIT)?.borrows_of(&self.folder);
         let (borrowed, _) = lent().map_err(Refusal::of)?;
         let of = (&self.tree, &*self.folder);
         let mut source = Source::of(of, borrowed, self.index.languages());
+        let within = source.within(places, &here()?)?;
+        let within = within.as_ref();
+        let place = within.map(Within::told).unwrap_or_default();
+        let room = ByName::room(level, printed);
+        // Blocks of lines share it: what one takes, the next ones lack.
+        let mut left = room.saturating_sub(FRAME);
         let mut texts: Vec<&str> = Vec::new();
         for word in names {
-            let meant = self.meant(word);
+            let meant = self.meant(word, within);
             is_found |= meant != Meant::Nothing;
             match meant {
                 Meant::One(item, others) => {
                     if !others.is_empty() {
-                        let head = format!("\nOthers whose names end with `{word}`:\n");
+                        let title =
+                            format!("Others whose names end with `{word}`{place}");
                         lists.push(List {
-                            title: format!("Others whose names end with `{word}`"),
-                            head,
+                            head: format!("\n{title}:\n"),
+                            title,
                             count: others.len(),
                             lines: others.listed(OTHERS),
                         });
@@ -596,10 +720,10 @@ impl Indexed {
                     }
                 }
                 Meant::Several(all) => {
-                    if let Some(whole) = self.few(&mut source, &all, room)? {
+                    if let Some(whole) = self.few(&mut source, &all)? {
                         writeln!(
                             told,
-                            "\n{} have a name that ends with `{word}`. Each stands here without what is around it.",
+                            "\n{} have a name that ends with `{word}`{place}. Each stands here without what is around it.",
                             all.len()
                         )
                         .ok();
@@ -607,11 +731,12 @@ impl Indexed {
                         continue;
                     }
                     let head = format!(
-                        "\n{} have a name that ends with `{word}`: ask for one by more of its name, or by its file and line.\n",
+                        "\n{} have a name that ends with `{word}`{place}: ask for one by more of its name, by its file and line, or \
+                         with `--in <file or folder>`.\n",
                         all.len()
                     );
                     lists.push(List {
-                        title: format!("What has a name that ends with `{word}`"),
+                        title: format!("What has a name that ends with `{word}`{place}"),
                         head,
                         count: all.len(),
                         lines: all.listed(LISTED),
@@ -621,9 +746,19 @@ impl Indexed {
                     let lines = holds.iter().take(OUTLINE).map(|item| {
                         format!("{:>6}  `{}`, {}\n", item.at.line, item.name, item.what)
                     });
+                    let below = holds.get(OUTLINE).zip(holds.last());
+                    let below = below.map(|(first, last)| {
+                        let lines = first.at.line..last.at.line + 1;
+                        let place = Asked::written(&file, &lines);
+                        format!(
+                            ", the first {OUTLINE} here, and `{}` prints the others",
+                            self.command(&[&place])
+                        )
+                    });
+                    let below = below.unwrap_or_default();
                     lists.push(List {
                         title: format!("What {file} holds"),
-                        head: format!("\n{file} holds {}:\n", holds.len()),
+                        head: format!("\n{file} holds {}{below}:\n", holds.len()),
                         count: holds.len(),
                         lines: lines.collect(),
                     });
@@ -631,18 +766,26 @@ impl Indexed {
                 Meant::Files(files) => {
                     let lines = files.iter().take(LISTED);
                     lists.push(List {
-                        title: format!("Files that end with `{word}`"),
+                        title: format!("Files that end with `{word}`{place}"),
                         head: format!("\n{} files end with `{word}`:\n", files.len()),
                         count: files.len(),
                         lines: lines.map(|file| format!("- {file}\n")).collect(),
                     });
                 }
-                Meant::Nothing => match self.at_place(&mut source, word, room)? {
-                    Some(found) if found.is_empty() => {
+                Meant::Nothing => match self.at_place(
+                    &mut source,
+                    (word, within),
+                    // With next to none left it is told that it has no room beside the others.
+                    if left > FRAME { left } else { room },
+                )? {
+                    Some((_, found)) if found.is_empty() => {
                         writeln!(told, "\n`{word}`: no code stands there.").ok();
                     }
-                    Some(found) => {
+                    Some((rest, found)) => {
                         is_found = true;
+                        told += &rest;
+                        let size = self.size(&mut source, &found)? + FRAME;
+                        left = left.saturating_sub(size);
                         items.extend(found);
                     }
                     None => texts.push(word),
@@ -650,11 +793,13 @@ impl Indexed {
             }
         }
         if !texts.is_empty() {
-            let hits = source.search(&texts)?;
+            let hits = source.search(&texts, within)?;
+            let room = SEVERAL.min(room / texts.len());
             for word in texts {
-                let (head, found) = self.holding(&mut source, (word, &hits), room)?;
+                let (head, found) =
+                    self.holding(&mut source, (word, &hits), (within, room))?;
                 told += &head;
-                is_found |= !found.is_empty();
+                is_found |= hits.iter().any(|hit| hit.text.contains(word));
                 items.extend(found);
             }
         }
@@ -668,7 +813,7 @@ impl Indexed {
         }
         let taken =
             told.len() + lists.iter().map(|list| list.text().len()).sum::<usize>();
-        let code = ByName::of(&items, callers, (printed, taken), |files| {
+        let code = ByName::of(&items, level, (printed, taken + MORE.len()), |files| {
             source.texts(files)
         })?;
         let above = match reader {
@@ -694,6 +839,9 @@ impl Indexed {
         }
         told += &lists;
         told += &of_items.text;
+        if !level.around && !named.is_empty() {
+            told += MORE;
+        }
         let look = has_look.then(|| of_items.look((&self.repo, &told), &code));
         Ok(Told {
             text: told,
@@ -704,28 +852,38 @@ impl Indexed {
 }
 
 impl Indexed {
-    /// The code of each of `all` with nothing around it; none where they are many or longer than `room` bytes together.
+    /// The code of each of `all` with nothing around it; none where it is longer than [`SEVERAL`] bytes together.
     fn few(
         &self,
         source: &mut Source<'_>,
         all: &[Listed],
-        room: usize,
     ) -> Result<Option<Vec<Wanted>>, Refusal> {
-        if all.len() > OTHERS {
+        if all.len() > LISTED {
             return Ok(None);
         }
-        let texts = source.texts(all.iter().map(|item| &*item.at.file).collect())?;
-        let mut size = 0;
-        let mut few = Vec::new();
-        for item in all {
-            let around = self.index.alone(item);
-            let text = texts.get(&item.at.file).map_or("", String::as_str);
-            let text: Vec<&str> = text.lines().collect();
-            let bodies = around.reaches.changed.iter().map(|own| &own.body);
-            size += bodies.map(|body| Text(&text).size(body)).sum::<usize>();
-            few.push(self.wanted(item, around));
-        }
-        Ok((size <= room).then_some(few))
+        let few = all
+            .iter()
+            .map(|item| self.wanted(item, self.index.alone(item)));
+        let few: Vec<Wanted> = few.collect();
+        Ok((self.size(source, &few)? <= SEVERAL).then_some(few))
+    }
+}
+
+/// `word` as a shell reads it: whoever wrote the code chose a path, and a reader types the line.
+fn quoted(word: &str) -> String {
+    let quoted = shlex::try_quote(word);
+    quoted.map_or_else(|_| "<name>".to_owned(), Cow::into_owned)
+}
+
+/// The folder that the command is typed in.
+fn here() -> Result<PathBuf, Refusal> {
+    env::current_dir().map_err(|error| Refusal::new(format!("co code: {error}")))
+}
+
+impl Within {
+    /// The places, as a sentence names them behind what it looks for.
+    fn told(&self) -> String {
+        format!(" in `{}`", self.places.join("`, `"))
     }
 }
 
@@ -752,6 +910,14 @@ impl Asked {
         let lines = first.parse().ok()?..last.parse::<u32>().ok()?.checked_add(1)?;
         (!lines.is_empty()).then_some(Asked::Lines(lines))
     }
+
+    /// The `lines` of `file` as somebody asks for them.
+    fn written(file: &str, lines: &Range<u32>) -> String {
+        match lines.len() {
+            1 => format!("{file}:{}", lines.start),
+            _ => format!("{file}:{}-{}", lines.start, lines.end - 1),
+        }
+    }
 }
 
 /// The lines of a file, counted from 1.
@@ -772,6 +938,20 @@ impl Text<'_> {
     fn size(&self, lines: &Range<u32>) -> usize {
         let lines = lines.clone().map_while(|line| self.line(line));
         lines.map(|line| line.len() + 9).sum()
+    }
+
+    /// The block that `line` opens with a brace, up to the line that closes it; none where it opens none.
+    fn opened(&self, line: u32) -> Option<(u32, u32)> {
+        let first = self.line(line)?.trim_end();
+        let indent = first.len() - first.trim_start().len();
+        let close = first
+            .ends_with('{')
+            .then(|| first.get(..indent))??
+            .to_owned()
+            + "}";
+        let mut below = (line + 1..).map_while(|line| Some((line, self.line(line)?)));
+        let (last, _) = below.find(|(_, text)| text.trim_end() == close)?;
+        Some((line, last + 1))
     }
 
     /// The first of `lines` and the one behind the last, without blank ones at both ends; none where all are blank.
@@ -816,8 +996,7 @@ impl Command for CodeArgs {
         ctx: &mut Context<'_>,
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let folder = env::current_dir()
-            .map_err(|error| Refusal::new(format!("co code: {error}")))?;
+        let folder = here()?;
         let own = |here: &Here| here.own(ctx).ok();
         let Some(indexed) = Indexed::at(&folder, self.at.as_deref(), &ctx.company, own)?
         else {
@@ -830,7 +1009,12 @@ impl Command for CodeArgs {
         let printed = Printed::of(ctx.company.env());
         let callers = match self.callers {
             Some(callers) => callers,
-            None => ctx.company.build().review_length()?.callers_whole(),
+            None if self.around => ctx.company.build().review_length()?.callers_whole(),
+            None => WholeSteps::UpTo(0),
+        };
+        let level = Level {
+            callers,
+            around: self.around,
         };
         let reader = Reader::of(&ctx.company)?;
         let spared = reader.as_ref().filter(|_| !self.whole);
@@ -838,7 +1022,7 @@ impl Command for CodeArgs {
             text,
             is_found,
             look,
-        } = indexed.told(&self.names, (callers, printed), spared)?;
+        } = indexed.told((&self.names, &self.places), (level, printed), spared)?;
         match reader {
             Some(Reader { looks, .. }) => {
                 if let Some(Err(error)) = look.map(|look| look.write(&looks)) {
