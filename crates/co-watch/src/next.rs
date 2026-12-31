@@ -1145,7 +1145,7 @@ struct Around<'s> {
 
 impl Around<'_> {
     /// The open rows of `tasks` that `member` took, that no request is for and that wait for nothing, by the answers of
-    /// `questions`; then those that wait for their member's question to the owner alone.
+    /// `questions`; then those, with a request or without, that wait for their member's question to the owner alone.
     fn own(
         &self,
         tasks: &[Arc<Task>],
@@ -1158,43 +1158,48 @@ impl Around<'_> {
         };
         let has_none =
             |task: &Task, row: &str| task.requests_of(row, Of::Any).next().is_none();
+        let may_rest = |task: &Task, row: &str| {
+            task.points_changed().any(|(changed, ..)| changed == row)
+        };
         // The plans are read only where one may be open: an ended row's take stands in the log too.
-        let has_unbegun = |task: &&Arc<Task>| {
+        let may_name = |task: &&Arc<Task>| {
             let mut takes = task.row_takes.iter();
             task.open()
-                && takes
-                    .any(|(row, take)| take.name == member.name && has_none(task, row))
+                && takes.any(|(row, take)| {
+                    take.name == member.name
+                        && (has_none(task, row) || may_rest(task, row))
+                })
         };
-        let unbegun: Vec<&Arc<Task>> = tasks.iter().filter(has_unbegun).collect();
-        if unbegun.is_empty() {
+        let named: Vec<&Arc<Task>> = tasks.iter().filter(may_name).collect();
+        if named.is_empty() {
             return Ok((own, resting));
         }
         let waits = RowWaits::of(tasks, |id| self.store.plan(id), questions)?;
-        for task in unbegun {
+        for task in named {
             let Ok(id) = task.id.parse::<TaskId>() else {
                 continue;
             };
-            let rows = waits.rows(&task.id).iter().filter(|row| {
-                row.open()
-                    && task.is_taken_by(row, &member.name)
-                    && has_none(task, row.id())
-            });
+            let rows = waits
+                .rows(&task.id)
+                .iter()
+                .filter(|row| row.open() && task.is_taken_by(row, &member.name));
             for row in rows {
                 let wait = waits.wait(&task.id, row);
                 let rests = waits.rests(&task.id, row);
+                let is_unbegun = has_none(task, row.id());
                 let row = Subtask {
                     task: id.clone(),
                     row: row.id().to_owned(),
                 };
                 match wait {
-                    None => own.push(row),
+                    None if is_unbegun => own.push(row),
                     Some(wait) if Some(&wait) == rests.as_ref() => {
                         resting.push(Resting {
                             row,
                             wait: wait.to_string(),
                         })
                     }
-                    Some(_) => {}
+                    _ => {}
                 }
             }
         }

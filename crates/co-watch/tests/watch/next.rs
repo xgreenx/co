@@ -1051,8 +1051,8 @@ fn a_member_sees_the_rows_that_they_took_and_did_not_begin() {
     assert_eq!(next("team-lead").own, []);
 }
 
-/// Breaks: leave out a row that waits for its member's own question to the owner, or say that nothing waits; name it to another
-/// member; or name it so while it is held for something else too.
+/// Breaks: leave out a row that waits for its member's own question to the owner, also one with a request, or say that nothing
+/// waits; name it to another member; or name it so while it is held for something else too.
 #[test]
 fn a_member_sees_the_rows_whose_question_they_did_not_put() {
     let desk = Desk::open();
@@ -1077,6 +1077,15 @@ fn a_member_sees_the_rows_whose_question_they_did_not_put() {
     }
     let next = |key: &str| desk.next(key, None, &mut NoCarry).expect("the moves");
     let own = next("developer");
+    desk.write(
+        "developer",
+        PrRow {
+            url: pull(URL).into(),
+            row: "Files".to_owned(),
+            beside: Vec::new(),
+        },
+    );
+    assert_eq!(next("developer").resting, own.resting);
     let line = format!(
         "yours: {0}/Files is held until the owner is asked about P-0001.1: `co point {0} Files \"P-0001.1=<answer>\"`\n",
         desk.task
