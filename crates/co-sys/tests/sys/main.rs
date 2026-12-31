@@ -7,6 +7,7 @@ mod file_lock;
 #[cfg(target_os = "macos")]
 mod macos {
     mod background;
+    mod cloned;
     mod notifications;
     mod thread;
 }

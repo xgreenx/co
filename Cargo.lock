@@ -543,6 +543,7 @@ dependencies = [
  "nix",
  "percent-encoding",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sha1",
@@ -1090,7 +1091,10 @@ dependencies = [
 name = "co-sys"
 version = "0.1.0"
 dependencies = [
+ "co-sys",
  "libc",
+ "objc2-core-foundation",
+ "objc2-disk-arbitration",
  "rustix",
  "tempfile",
 ]
@@ -2313,6 +2317,16 @@ dependencies = [
  "bitflags",
  "dispatch2",
  "objc2",
+]
+
+[[package]]
+name = "objc2-disk-arbitration"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee6933800935dccff2b811f1c5b804eb9b3d3347face044712188624bf547b45"
+dependencies = [
+ "libc",
+ "objc2-core-foundation",
 ]
 
 [[package]]

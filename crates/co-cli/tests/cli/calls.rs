@@ -1,8 +1,8 @@
 //! The daemon's door to the other machine: for whom it starts a call, and which.
 
 use std::{
+    env,
     error::Error,
-    fs,
     io::{
         self,
         Read as _,
@@ -195,18 +195,32 @@ fn a_run_s_own_process_hears_whether_the_program_came() -> Outcome {
 #[test]
 fn another_program_gets_no_call() -> Outcome {
     let door = door()?;
-    let asks = "import socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.connect(sys.argv[1])\ntry:\n s.sendall(b'run\\n' + b'5e' * 20)\n print(s.recv(100))\nexcept OSError: print(b'')";
-    let program = fs::canonicalize("/usr/bin/python3")?;
-    let out = Command::new(program)
-        .args(["-I", "-c", asks])
-        .arg(door.path().join("door"))
+    // The door knows its callers by the folder of their program, and that of these tests is its own.
+    let elsewhere = tempfile::tempdir()?;
+    let program = elsewhere.path().join("another");
+    program.copy_of(&env::current_exe()?)?;
+    let asks = Command::new(program)
+        .args(["--exact", "calls::another_program", "--ignored"])
+        .env(DOOR, door.path().join("door"))
         .output()?;
-    assert_eq!(
-        String::from_utf8(out.stdout)?,
-        "b''\n",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let said = String::from_utf8(asks.stdout)?;
+    assert!(said.contains("1 passed"), "{said}");
+    Ok(())
+}
+
+/// The door that [`another_program`] asks at.
+const DOOR: &str = "CO_CALLS_DOOR";
+
+#[test]
+#[ignore = "a program that is no co, which the test of the door starts"]
+fn another_program() -> Outcome {
+    let mut door = UnixStream::connect(env::var(DOOR)?)?;
+    let mut heard = Vec::new();
+    // The door may close before it read a word. A `co` that starts nonetheless reads a line, and then answers.
+    let _ = door
+        .write_all(format!("run\n{}\n", "5e".repeat(20)).as_bytes())
+        .and_then(|()| door.read_to_end(&mut heard));
+    assert_eq!(String::from_utf8_lossy(&heard), "");
     Ok(())
 }
 

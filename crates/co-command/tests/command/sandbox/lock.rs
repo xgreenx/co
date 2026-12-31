@@ -6,7 +6,10 @@ use std::net::{
     UdpSocket,
 };
 #[cfg(target_os = "macos")]
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{
+    UnixListener,
+    UnixStream,
+};
 #[cfg(target_os = "macos")]
 use std::process::Command;
 use std::{
@@ -45,6 +48,11 @@ use co_core::{
 use co_core::{
     IfThere as _,
     System,
+};
+#[cfg(target_os = "macos")]
+use co_sys::{
+    ClonedByPath as _,
+    Volume,
 };
 use tempfile::TempDir;
 
@@ -438,8 +446,8 @@ fn an_open_folder_keeps_a_place_inside_it_closed() -> Outcome {
         "mv keys/shut gone; cat gone/inner/word",
         "cp -c keys/shut/inner/word copy; cat copy",
         &format!(
-            "{} keys/shut copied; cat copied/inner/word",
-            call("clonefile", 0)
+            "{}; cat copied/inner/word",
+            Call::Clone.line("keys/shut", "copied")?
         ),
     ] {
         let (_, said) = home.runs("lead", line)?;
@@ -448,13 +456,68 @@ fn an_open_folder_keeps_a_place_inside_it_closed() -> Outcome {
     Ok(())
 }
 
-/// A call of macOS by Python, with the two paths after it, that fails where it is refused.
+/// Names the call that a session's own program makes, for [`a_call_of_the_system`].
 #[cfg(target_os = "macos")]
-fn call(name: &str, flag: u8) -> String {
-    format!(
-        "/usr/bin/python3 -c 'import ctypes, sys; a, b = (p.encode() for p in sys.argv[1:]); \
-         sys.exit(ctypes.CDLL(None).{name}(a, b, {flag}) != 0)'"
-    )
+const CALL: &str = "CO_LOCK_CALL";
+/// The path that it is about.
+#[cfg(target_os = "macos")]
+const FROM: &str = "CO_LOCK_FROM";
+/// The other path of a call with two.
+#[cfg(target_os = "macos")]
+const TO: &str = "CO_LOCK_TO";
+
+/// A call of macOS that a program of a session makes itself.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug)]
+enum Call {
+    /// Clones the first path to the second.
+    Clone,
+    /// Puts each of two paths in the other's place.
+    Swap,
+    /// Connects to the socket at the first path.
+    Connect,
+    /// Has the volume of the device at the first path mounted over the folder at the second.
+    Mount,
+}
+
+#[cfg(target_os = "macos")]
+impl Call {
+    const ALL: [Call; 4] = [Call::Clone, Call::Swap, Call::Connect, Call::Mount];
+
+    /// The command line of a session that makes it with the paths `from` and `to`, and fails where it is refused.
+    fn line(self, from: &str, to: &str) -> io::Result<String> {
+        let program = std::env::current_exe()?;
+        Ok(format!(
+            "{CALL}={self:?} {FROM}={from} {TO}={to} '{}' --exact sandbox::lock::a_call_of_the_system --ignored --nocapture > /dev/null",
+            program.display()
+        ))
+    }
+}
+
+#[test]
+#[ignore = "one call of the system, which the program of a session makes for the other tests"]
+#[cfg(target_os = "macos")]
+fn a_call_of_the_system() -> Outcome {
+    use rustix::fs::{
+        CWD,
+        RenameFlags,
+        renameat_with,
+    };
+
+    let named = std::env::var(CALL)?;
+    let mut all = Call::ALL.into_iter();
+    let call = all
+        .find(|call| format!("{call:?}") == named)
+        .ok_or("no call")?;
+    let [from, to] = [FROM, TO].map(|name| std::env::var_os(name).unwrap_or_default());
+    let (from, to) = (PathBuf::from(from), PathBuf::from(to));
+    match call {
+        Call::Clone => from.cloned_to(&to)?,
+        Call::Swap => renameat_with(CWD, from, CWD, to, RenameFlags::EXCHANGE)?,
+        Call::Connect => drop(UnixStream::connect(from)?),
+        Call::Mount => Volume::of(from.to_str().ok_or("no device")?)?.mounted_at(&to)?,
+    }
+    Ok(())
 }
 
 /// Under either lock no file of a place, the place, a folder above it nor an open folder that holds one is copied
@@ -465,8 +528,6 @@ fn call(name: &str, flag: u8) -> String {
 #[cfg(target_os = "macos")]
 fn a_folder_above_a_place_stays_one() -> Outcome {
     let home = Home::open()?;
-    let copy = call("clonefile", 0);
-    let swap = call("renamex_np", 2);
     let image = "hdiutil create -skipunreadable -format UDRW";
     for session in ["member", "lead"] {
         let to = |from: &str| format!("{session}-{}", from.replace(['/', '.'], "-"));
@@ -477,16 +538,19 @@ fn a_folder_above_a_place_stays_one() -> Outcome {
             (".", "/keys/shut/word"),
         ] {
             let to = format!("../{}", to(from));
-            let line = format!("{copy} {from} {to}; cat {to}{read}");
+            let copy = Call::Clone.line(from, &to)?;
+            let line = format!("{copy}; cat {to}{read}");
             let (_, said) = home.runs(session, &line)?;
             assert!(!said.contains("made up"), "{session}: {line}: {said}");
         }
         for line in [
             format!(
-                "mkdir e-{session}; {swap} keys e-{session}; cat e-{session}/shut/word"
+                "mkdir e-{session}; {}; cat e-{session}/shut/word",
+                Call::Swap.line("keys", &format!("e-{session}"))?
             ),
             format!(
-                "mkdir f-{session}; {swap} f-{session} keys; cat f-{session}/shut/word"
+                "mkdir f-{session}; {}; cat f-{session}/shut/word",
+                Call::Swap.line(&format!("f-{session}"), "keys")?
             ),
             format!("{image} -srcfolder keys {session}.dmg"),
         ] {
@@ -494,10 +558,19 @@ fn a_folder_above_a_place_stays_one() -> Outcome {
             assert!(!said.contains("made up"), "{session}: {line}: {said}");
         }
         assert!(!home.images(&format!("{session}.dmg"))?, "{session}");
+        // Another folder is swapped, and swapped back.
+        let own = format!("g-{session}");
+        let swap = Call::Swap.line("work", &own)?;
+        let line = format!("mkdir {own}; {swap} && cat {own}/word && {swap}");
+        assert_eq!(
+            home.runs(session, &line)?,
+            (true, "made up".to_owned()),
+            "{session}"
+        );
+        let copy = Call::Clone.line("work", &to("work"))?;
         let line = format!(
-            "{copy} work {} && cat {}/word && {image} -srcfolder work {session}-work.dmg > said 2>&1 || \
+            "{copy} && cat {}/word && {image} -srcfolder work {session}-work.dmg > said 2>&1 || \
              {{ cat said; false; }}",
-            to("work"),
             to("work")
         );
         assert_eq!(
@@ -547,41 +620,6 @@ impl Drop for Attached {
     }
 }
 
-/// Mounts the volume its first word names over the folder its second names, by the system's disk arbitration, as diskutil
-/// does. diskutil itself first asks for every disk of the machine, and on GitHub's macOS machines no answer comes.
-/// It waits ten seconds for the answer, a hundred times what a mount takes outside the lock.
-/// A refusal says its status, which tells the lock's from another of macOS.
-#[cfg(target_os = "macos")]
-const MOUNT: &str = r#"
-import ctypes, os, sys
-frameworks = "/System/Library/Frameworks/"
-da = ctypes.CDLL(frameworks + "DiskArbitration.framework/DiskArbitration")
-cf = ctypes.CDLL(frameworks + "CoreFoundation.framework/CoreFoundation")
-ref = ctypes.c_void_p
-done = ctypes.CFUNCTYPE(None, ref, ref, ref)
-def call(of, name, answer, *takes):
-    function = getattr(of, name)
-    function.restype, function.argtypes = answer, takes
-    return function
-folder = os.path.abspath(sys.argv[2]).encode()
-url = call(cf, "CFURLCreateFromFileSystemRepresentation", ref, ref, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool)(
-    None, folder, len(folder), True)
-session = call(da, "DASessionCreate", ref, ref)(None)
-disk = call(da, "DADiskCreateFromBSDName", ref, ref, ref, ctypes.c_char_p)(None, session, sys.argv[1].encode())
-loop = call(cf, "CFRunLoopGetCurrent", ref)()
-mode = ref.in_dll(cf, "kCFRunLoopDefaultMode")
-call(da, "DASessionScheduleWithRunLoop", None, ref, ref, ref)(session, loop, mode)
-said = []
-@done
-def ended(disk, refused, _):
-    status = refused and call(da, "DADissenterGetStatus", ctypes.c_uint32, ref)(refused)
-    said.append(f"refused: {status:#x}" if refused else "mounted")
-    call(cf, "CFRunLoopStop", None, ref)(loop)
-call(da, "DADiskMountWithArguments", None, ref, ref, ctypes.c_uint32, done, ref, ref)(disk, url, 0, ended, None, None)
-call(cf, "CFRunLoopRunInMode", ctypes.c_int32, ref, ctypes.c_double, ctypes.c_bool)(mode, 10, False)
-print(said or "no answer")
-"#;
-
 /// Under either lock nothing is mounted over a folder, a kept one too, though the same lines mount it outside the lock.
 /// Break: leave the mounts out of either profile, and the kept folder shows the image's file.
 #[test]
@@ -592,7 +630,6 @@ fn nothing_is_mounted_over_a_folder() -> Outcome {
         fs::create_dir_all(home.folder.join(folder))?;
         fs::write(home.folder.join(folder).join("word"), word)?;
     }
-    fs::write(home.folder.join("mount.py"), MOUNT)?;
     let table = TABLE.replace(
         "kept = [\"~/settings.json\"]",
         "kept = [\"~/settings.json\", \"~/held\"]",
@@ -620,7 +657,7 @@ fn nothing_is_mounted_over_a_folder() -> Outcome {
     for (session, word) in [("member", "kept"), ("lead", "kept"), ("owner", "theirs")] {
         for line in [
             "hdiutil attach -nobrowse -mountpoint held own.dmg".to_owned(),
-            format!("/usr/bin/python3 mount.py {} held", attached.volume),
+            Call::Mount.line(&attached.volume, "held")?,
         ] {
             let ran = home.runs(session, &line);
             let shown = fs::read_to_string(held.join("word"));
@@ -1120,10 +1157,8 @@ fn a_closed_place_s_sockets_are_closed_with_it() -> Outcome {
     let _sockets = ["keys/shut/s", "keys/shut/open/s", "work/s"]
         .map(|path| UnixListener::bind(home.folder.join(path)));
     let call = |session: &str, path: &str| {
-        let line = format!(
-            "/usr/bin/python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' {path}"
-        );
-        home.runs(session, &line).map(|(went, _)| went)
+        home.runs(session, &Call::Connect.line(path, "")?)
+            .map(|(went, _)| went)
     };
     for session in ["member", "lead"] {
         assert!(!call(session, "keys/shut/s")?, "{session}");
