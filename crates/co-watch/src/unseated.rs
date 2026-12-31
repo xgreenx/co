@@ -241,8 +241,7 @@ impl Unseated {
     }
 
     /// What the lead of a request reads that lacked the approves of `groups` at `head` for `alone`, or the judgement by them of so
-    /// many `answers`. Leads give theirs without a
-    /// seat, and no message waits for one at a review.
+    /// many `answers`. Leads give theirs without a seat, and no message waits for one at a review.
     fn asks(
         pr: &PullRequestRef,
         (groups, head, answers): (&[Group], Option<&Sha>, usize),
