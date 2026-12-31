@@ -249,7 +249,7 @@ impl Piece {
 }
 
 /// A change in its pieces.
-pub(super) struct Mixed<'d> {
+pub(crate) struct Mixed<'d> {
     files: Vec<Mixable<'d>>,
 }
 
@@ -267,7 +267,7 @@ enum Mixable<'d> {
 
 impl<'d> Mixed<'d> {
     /// With no function whole that can stand by its changed lines.
-    pub(super) fn of(patches: Patches<'d>) -> Mixed<'d> {
+    pub(crate) fn of(patches: Patches<'d>) -> Mixed<'d> {
         let (plain, whole) = (OfFile::all(patches.plain), OfFile::all(patches.whole));
         let is_same = plain.len() == whole.len();
         let mut whole = whole.iter();
@@ -289,7 +289,7 @@ impl<'d> Mixed<'d> {
 
     /// Takes as many pieces whole as `left` bytes hold: code before tests, and of each the one that grows least first, so that
     /// the most stand whole.
-    pub(super) fn fill(&mut self, mut left: usize) {
+    pub(crate) fn fill(&mut self, mut left: usize) {
         let files = self.files.iter_mut().filter_map(|file| match file {
             Mixable::Pieces(file) => Some(file),
             Mixable::Plain { .. } => None,
@@ -309,7 +309,7 @@ impl<'d> Mixed<'d> {
     }
 
     /// The files of which something stands by its changed lines alone, each with how many pieces do.
-    pub(super) fn cut(&self) -> Vec<(&'d str, usize)> {
+    pub(crate) fn cut(&self) -> Vec<(&'d str, usize)> {
         let cut = self.files.iter().map(|file| match file {
             Mixable::Pieces(file) => {
                 let cut = file.pieces.iter().filter(|piece| !piece.is_whole);
@@ -321,7 +321,7 @@ impl<'d> Mixed<'d> {
     }
 
     /// Its patches.
-    pub(super) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let mut text = String::new();
         for file in &self.files {
             match file {

@@ -578,6 +578,7 @@ fn reached() -> Outcome<Reaches> {
         ],
         users: vec![namer("reader", 91, &["Kept"])],
         by_type: vec![namer("holder", 95, &["Lock::drop"])],
+        heads: Vec::new(),
         outline: Vec::new(),
         other_users: Vec::new(),
         gaps: vec!["the tests did not compile".to_owned()],
@@ -978,7 +979,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     of.changed[0].callers = vec![long.clone()];
     of.changed[1].name = "long".to_owned();
     of.changed[1].at = long.step.at.clone();
-    of.changed[1].body = long.step.body.clone();
+    of.changed[1].body = long.step.body;
     of.changed[1].callers = vec![near.clone()];
     of.steps = vec![Upward {
         callers: vec![Namer {
@@ -1360,7 +1361,8 @@ fn the_length_of_a_review_stands_in_the_settings() -> Outcome {
 fn the_outline_and_the_other_user_are_each_set_on() -> Outcome {
     let at = Shop::of(&lines(100))?;
     let answer = Answer::Reaches(Reaches {
-        outline: vec![named("the head of the file", 1), named("beside", 34)],
+        heads: vec![named("the head of the file", 1)],
+        outline: vec![named("beside", 34)],
         other_users: vec![namer("elsewhere", 44, &["used"])],
         ..reached()?
     });

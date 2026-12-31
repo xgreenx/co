@@ -1638,8 +1638,7 @@ impl<'a> Group<'a> {
     /// The heads of the changed files and the other users of what the change calls, as far as `asked` has them; none of them
     /// is empty.
     fn further(reaches: &'a Reaches, asked: ReviewLength) -> Vec<Group<'a>> {
-        let heads = reaches.outline.iter().filter(|one| one.is_head());
-        let heads = heads.filter(|_| asked.outline());
+        let heads = reaches.heads.iter().filter(|_| asked.outline());
         let mut groups = vec![Group::named(
             Section::Further,
             "Heads of the changed files",
@@ -1671,8 +1670,7 @@ impl<'a> Group<'a> {
             step: None,
             pieces: namers.iter().map(Piece::namer).collect(),
         });
-        let others = reaches.outline.iter().filter(|one| !one.is_head());
-        let others = others.filter(|_| asked.outline());
+        let others = reaches.outline.iter().filter(|_| asked.outline());
         let others =
             Group::named(Section::Lines, "What else the changed files hold", others);
         let told = groups.into_iter().chain([others]);

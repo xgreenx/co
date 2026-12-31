@@ -94,6 +94,7 @@ impl Index {
         });
         let (numbers, named): (Vec<u32>, Vec<Named>) = graph.named().unzip();
         let mut types = TypesTold::of(graph, &named, &numbers);
+        let (heads, outline) = graph.outline();
         let called = numbers.iter().zip(&named);
         let called = called.filter(|(_, one)| one.added && !one.is_type);
         let called: Vec<u32> = called.map(|(number, _)| *number).collect();
@@ -105,7 +106,8 @@ impl Index {
             steps: above.steps(&mut types),
             users: above.users(),
             by_type: above.by_type(),
-            outline: graph.outline(),
+            heads,
+            outline,
             other_users: above.other_users(&called),
             gaps: graph.gaps(),
         }

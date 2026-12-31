@@ -78,8 +78,9 @@ pub struct Reaches {
     /// What names the type of a changed function that another repository's trait runs, as a `drop`: it may run that one, and is
     /// not changed itself.
     pub by_type: Vec<Namer>,
-    /// What each changed file holds beside the changed names, by file and line, tests left out. First of each file stands what
-    /// comes before its first item, such as its imports.
+    /// What comes before the first item of each changed file, such as its imports.
+    pub heads: Vec<Named>,
+    /// The items that each changed file holds beside the changed ones, by file and line, tests left out.
     pub outline: Vec<Named>,
     /// For each function that an added line calls one more that uses it, the shortest, each once: none that the change alters
     /// or that calls what it changes.
@@ -288,16 +289,6 @@ pub struct Named {
     pub added: bool,
     /// Whether it is a type or a trait.
     pub is_type: bool,
-}
-
-impl Named {
-    /// The name of what comes before the first item of a file.
-    pub(crate) const HEAD: &str = "the head of the file";
-
-    /// Whether it is what comes before the first item of its file.
-    pub fn is_head(&self) -> bool {
-        self.name == Named::HEAD
-    }
 }
 
 /// One step up the call stack.
