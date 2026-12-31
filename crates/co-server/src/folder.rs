@@ -10,6 +10,7 @@ use std::{
 
 use co_core::{
     IfThere as _,
+    MachineFolder,
     Refuses,
     Replace as _,
 };
@@ -19,8 +20,13 @@ use crate::host::{
     Login,
 };
 
-/// What the machine is called in `known_hosts`, whatever its address.
-pub(crate) const HOST: &str = "build-server";
+const ADDRESS: &str = MachineFolder::ADDRESS;
+const RUN_KEY: &str = MachineFolder::RUN_KEY;
+const KNOWN_HOSTS: &str = MachineFolder::KNOWN_HOSTS;
+/// The file beside [`RUN_KEY`] that `ssh-keygen` writes.
+const PUBLIC_KEY: &str = "run-key.pub";
+/// The file that says who set the machine up.
+const LOGIN: &str = "login";
 
 /// The folder. Runs go to the machine while its `address` stands, so that is written last, once the machine lacks nothing.
 /// Another machine is set up in a folder of its own below this one.
@@ -43,6 +49,11 @@ impl ServerFolder {
         ServerFolder(path.into())
     }
 
+    /// Its files that runs read too.
+    pub(crate) fn opens(&self) -> MachineFolder<'_> {
+        MachineFolder(&self.0)
+    }
+
     fn file(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
@@ -63,10 +74,10 @@ impl ServerFolder {
     /// Who set the machine up; none before the first time.
     pub fn login(&self) -> Result<Option<Login>, FolderError> {
         let wrong = |error| FolderError {
-            path: self.file("login"),
+            path: self.file(LOGIN),
             why: io::Error::other(error),
         };
-        let login = self.read("login")?;
+        let login = self.read(LOGIN)?;
         login
             .map(|text| text.trim().parse().map_err(wrong))
             .transpose()
@@ -74,7 +85,7 @@ impl ServerFolder {
 
     /// The key of the machine that was trusted last.
     pub fn host_key(&self) -> Result<Option<HostKey>, FolderError> {
-        let known = self.read("known_hosts")?;
+        let known = self.read(KNOWN_HOSTS)?;
         Ok(known.and_then(|text| text.lines().find_map(|line| line.parse().ok())))
     }
 
@@ -88,12 +99,12 @@ impl ServerFolder {
                 path: self.0.clone(),
                 why,
             })?;
-        self.write("known_hosts", &key.line(HOST))
+        self.write(KNOWN_HOSTS, &key.line(MachineFolder::HOST))
     }
 
     /// Keeps who sets the machine up, once it let them in.
     pub fn let_in(&self, login: &Login) -> Result<(), FolderError> {
-        self.write("login", &format!("{login}\n"))
+        self.write(LOGIN, &format!("{login}\n"))
     }
 
     /// The folder of a machine that is to take this one's place, while it is set up.
@@ -102,47 +113,42 @@ impl ServerFolder {
     }
 
     /// Puts the machine of `next` in the place of this one's. Runs that begin meanwhile find a host key that is not the old
-    /// machine's, and wait; the address comes last. The private key goes before the public one, so that a move that was cut
-    /// off between them leaves no pair in `next`, and another one is made.
+    /// machine's, and wait; the address comes last. Nothing reads the public key of the runs, so it goes along where it is
+    /// there: `ssh-keygen` may have been cut off before it wrote it.
     pub fn replace_by(&self, next: &ServerFolder) -> Result<(), FolderError> {
-        for name in ["known_hosts", "run-key", "run-key.pub", "login", "address"] {
-            let path = next.file(name);
-            fs::rename(&path, self.file(name))
-                .map_err(|why| FolderError { path, why })?;
+        for name in [KNOWN_HOSTS, RUN_KEY, PUBLIC_KEY, LOGIN, ADDRESS] {
+            let (path, own) = (next.file(name), self.file(name));
+            let moved = match name {
+                PUBLIC_KEY if !path.exists() => {
+                    fs::remove_file(&own).if_there().map(|_| ())
+                }
+                _ => fs::rename(&path, own),
+            };
+            moved.map_err(|why| FolderError { path, why })?;
         }
         Ok(())
     }
 
     /// Lets runs go to the machine of `login`.
     pub fn open(&self, login: &Login) -> Result<(), FolderError> {
-        self.write("address", &format!("{}\n", login.address))
+        self.write(ADDRESS, &format!("{}\n", login.address))
     }
 
     /// The machine that runs go to; none where all stay on this computer.
     pub fn address(&self) -> Result<Option<IpAddr>, FolderError> {
         let wrong = |error| FolderError {
-            path: self.file("address"),
+            path: self.file(ADDRESS),
             why: io::Error::other(error),
         };
-        let address = self.read("address")?;
+        let address = self.read(ADDRESS)?;
         address
             .map(|text| text.trim().parse().map_err(wrong))
             .transpose()
-    }
-
-    /// The private key that hands in runs.
-    pub(crate) fn run_key(&self) -> PathBuf {
-        self.file("run-key")
     }
 
     /// The key that signs in to set the machine up, where the folder holds one; else it is one of the account's own.
     pub fn setup_key(&self) -> Option<PathBuf> {
         let key = self.file("key");
         key.is_file().then_some(key)
-    }
-
-    /// The keys of the machines that are trusted.
-    pub(crate) fn known_hosts(&self) -> PathBuf {
-        self.file("known_hosts")
     }
 }

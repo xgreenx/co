@@ -334,7 +334,7 @@ fi
 "#;
 
 /// The jobs of this company that launchd may have, in the order they restart.
-const EVERY_JOB: [Job; 5] = [Job::Webhook, Job::Ring, Job::Page, Job::Slack, Job::Daemon];
+const EVERY_JOB: [Job; 4] = [Job::Webhook, Job::Page, Job::Slack, Job::Daemon];
 
 /// A stand-in for launchctl: it logs each call; every job but the one ABSENT names is loaded when LOADED is set, the job
 /// STALE names prints a stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so
@@ -3004,7 +3004,7 @@ fn a_machine_without_the_page_s_service_restarts_the_others_and_the_update_stand
     assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(
         checkout.kicks(),
-        [Job::Webhook, Job::Ring, Job::Slack, Job::Daemon].map(Kickstart::kickstart)
+        [Job::Webhook, Job::Slack, Job::Daemon].map(Kickstart::kickstart)
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
 }
@@ -3031,9 +3031,7 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
 fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     let checkout = Checkout::open();
     checkout.update(&[]);
-    for job in [Job::Webhook, Job::Slack] {
-        checkout.reading(job, &[]);
-    }
+    checkout.reading(Job::Slack, &[]);
     checkout.reading(Job::Page, &["build/page.toml"]);
     checkout.started(EVERY_JOB);
     checkout.limit("one");
@@ -3044,12 +3042,12 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(
         checkout.kicks(),
-        [Job::Ring, Job::Daemon].map(Kickstart::kickstart)
+        [Job::Webhook, Job::Daemon].map(Kickstart::kickstart)
     );
     assert!(
         ran.out.contains(&format!(
             "the settings {}, {} read changed",
-            Job::Ring,
+            Job::Webhook,
             Job::Daemon
         )),
         "{}",
@@ -3195,14 +3193,14 @@ fn a_job_without_notes_that_read_restarts_with_every_update() {
     let checkout = Checkout::open();
     checkout.update(&[]);
     fs::remove_file(checkout.bin.join(Job::Page.notes())).expect("the page's notes");
-    fs::write(checkout.bin.join(Job::Ring.notes()), "half a note")
-        .expect("the ringer's notes");
+    fs::write(checkout.bin.join(Job::Slack.notes()), "half a note")
+        .expect("the notes of Slack's application");
 
     checkout.update(&[("LOADED", "1")]);
 
     assert_eq!(
         checkout.kicks(),
-        [Job::Ring, Job::Page].map(Kickstart::kickstart)
+        [Job::Page, Job::Slack].map(Kickstart::kickstart)
     );
 }
 
@@ -3597,14 +3595,15 @@ fn only_the_files_the_services_read_once_restart_them() {
 fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
     let checkout = Checkout::open();
 
-    checkout.update(&[("LOADED", "1"), ("STALE", &Job::Ring.to_string())]);
+    checkout.update(&[("LOADED", "1"), ("STALE", &Job::Slack.to_string())]);
 
     let uid = getuid().as_raw();
     let launches = checkout.launches();
-    let job = Job::Ring.to_string();
-    let ring: Vec<&String> = launches.iter().filter(|line| line.contains(&job)).collect();
+    let job = Job::Slack.to_string();
+    let slack: Vec<&String> =
+        launches.iter().filter(|line| line.contains(&job)).collect();
     assert_eq!(
-        ring,
+        slack,
         [
             &format!("print gui/{uid}/{job}"),
             &format!("bootout gui/{uid}/{job}"),
@@ -3613,7 +3612,7 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
     );
     assert_eq!(
         checkout.kicks(),
-        [Job::Webhook, Job::Page, Job::Slack, Job::Daemon].map(Kickstart::kickstart),
+        [Job::Webhook, Job::Page, Job::Daemon].map(Kickstart::kickstart),
         "the other jobs are kickstarted"
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
@@ -3623,9 +3622,9 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
 #[test]
 fn a_job_an_update_left_unloaded_is_loaded_by_the_next() {
     let checkout = Checkout::open();
-    let job = Job::Ring.to_string();
+    let job = Job::Slack.to_string();
     checkout.update(&[("LOADED", "1"), ("STALE", &job), ("BOOTSTRAP_FAILS", "1")]);
-    assert_eq!(checkout.markers(), [".co-restart-ring".to_owned()].into());
+    assert_eq!(checkout.markers(), [".co-restart-slack".to_owned()].into());
     checkout.settle("two");
 
     checkout.update(&[]);
@@ -4594,14 +4593,14 @@ fn refuses_off_main() {
 fn every_job_keeps_a_marker_until_it_restarted() {
     let checkout = Checkout::open();
 
-    checkout.update(&[("LOADED", "1"), ("KICK_FAILS", &Job::Ring.to_string())]);
+    checkout.update(&[("LOADED", "1"), ("KICK_FAILS", &Job::Slack.to_string())]);
 
-    assert_eq!(checkout.markers(), [".co-restart-ring".to_owned()].into());
+    assert_eq!(checkout.markers(), [".co-restart-slack".to_owned()].into());
     checkout.update(&[]);
     assert_eq!(
         checkout.markers(),
         BTreeSet::new(),
-        "an unloaded ringer needs no restart"
+        "an unloaded job needs no restart"
     );
 }
 

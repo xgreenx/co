@@ -486,12 +486,6 @@ pub(crate) struct Call {
     /// Whether its reader asked for as long again.
     #[serde(default)]
     longer: bool,
-    /// When its reader last took it again, as a version wrote it that kept no seat in the staff log.
-    #[serde(default, skip_serializing)]
-    again: Option<At>,
-    /// Whether the staff log has who reads: a version that kept none there leaves it out.
-    #[serde(default)]
-    logged: bool,
     /// Who heard that the seat is open.
     #[serde(default)]
     heard: BTreeSet<String>,
@@ -1753,8 +1747,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             nobody: false,
             draft: round.calling == Calling::Designs,
             longer: false,
-            again: None,
-            logged: true,
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
             asked: None,
@@ -2041,8 +2033,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 group: group.clone(),
                 draft: round.calling == Calling::Designs,
                 longer,
-                again: None,
-                logged: true,
                 to: Some(to.clone()),
                 at: has.since,
                 text,
@@ -2081,55 +2071,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
 }
 
 impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
-    /// Writes to the staff log who reads by those calls of `told` on `open` that a version left which kept no seat there: the
-    /// log follows what was taken and given back under it.
-    fn brings(
-        &self,
-        told: &mut CallsTold,
-        open: &[Open],
-        roster: &Roster,
-    ) -> Result<(), PassError> {
-        let is_older = |call: &Call| !call.logged;
-        if !told.0.values().flatten().any(is_older) {
-            return Ok(());
-        }
-        let have = self.staff.seats(&self.settings.now())?;
-        let now = self.sends.clock.now().into();
-        let mut lines: Vec<Change> = Vec::new();
-        for one in open {
-            let calls = told.0.get(&one.change.to_string());
-            for call in calls.into_iter().flatten().filter(|call| is_older(call)) {
-                let act = one.act(call.draft, None);
-                let has = SeatOf::act(&act).and_then(|of| have.seat(&of, &call.group));
-                if let Some(has) =
-                    has.filter(|has| call.to.as_ref() != Some(&has.session))
-                {
-                    lines.extend(has.released(now, Why::Other).map(Change::from));
-                }
-                let Some(to) = &call.to else {
-                    continue;
-                };
-                let role = roster.by_session(to).map_or(to, |member| &member.role);
-                let took = [Some(call.at), call.again].into_iter().flatten();
-                lines.extend(took.map(|at| {
-                    Change::from(Assigned {
-                        at,
-                        action: Action {
-                            role: CompanyRoles::position_of(role).into(),
-                            act: act.clone(),
-                        },
-                        session: to.clone(),
-                        group: call.group.clone(),
-                    })
-                }));
-            }
-        }
-        self.store.write(|write| write.add_rows(&lines, "seats"))?;
-        let calls = told.0.values_mut().flatten();
-        calls.for_each(|call| call.logged = true);
-        Ok(())
-    }
-
     /// Those of `open` whose reader the logs name no more, though their task said nothing of it as they were read: a verdict came
     /// since, which the next pass counts.
     fn moved(
@@ -2292,7 +2233,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         // No seat is taken between the look at who has which and what the board shows.
         let board = self.board.clone();
         let turn = board.turn();
-        self.brings(told, &open, &members.roster)?;
         let have = self.staff.seats(&set)?;
         let moved = self.moved(&open, &have)?;
         // What the staff log hears of this pass, and the seats that it judged nothing of.

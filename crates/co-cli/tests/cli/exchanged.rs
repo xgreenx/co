@@ -520,7 +520,7 @@ fn a_chat_whose_member_is_being_woken_does_not_end() -> Outcome {
         ringer: Some(LiveRinger::default()),
         ..case.chats()
     };
-    assert!(unopened.end(DEV).is_err(), "an older ringer's may run");
+    assert!(unopened.end(DEV).is_err(), "another ringer's may run");
     Ok(())
 }
 

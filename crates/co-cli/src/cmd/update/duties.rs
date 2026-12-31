@@ -83,6 +83,7 @@ use co_store::{
     },
     store::ReadStore,
 };
+use co_sys::OwnFolder as _;
 use co_watch::{
     diskspace,
     duty::{
@@ -560,7 +561,7 @@ impl Copy {
     ) -> Result<Copy, Refusal> {
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         let unwound = Unwound::hold().map_err(at)?;
-        fs::remove_dir_all(folder).if_there().map_err(at)?;
+        folder.remove_own().map_err(at)?;
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -710,8 +711,8 @@ impl Copy {
         self.git(folder, &["init", "--quiet", "--initial-branch", branch])?;
         self.git(folder, &["config", "user.name", "rehearsal"])?;
         self.git(folder, &["config", "user.email", "rehearsal@localhost"])?;
-        // git packs a large copy in the background, and would still write there as the copy goes.
-        self.git(folder, &["config", "gc.auto", "0"])?;
+        // git's upkeep of a large copy runs in the background, and would still write there as the copy goes.
+        self.git(folder, &["config", "maintenance.auto", "false"])?;
         self.git(folder, &["add", "--all", "--", what])?;
         self.git(folder, &["commit", "--quiet", "--message", "copy"])
     }
@@ -908,7 +909,7 @@ pub(crate) trait Passes {
 
 impl Passes for Path {
     fn goes(&self) {
-        if let Err(error) = fs::remove_dir_all(self) {
+        if let Err(error) = self.remove_own() {
             tracing::warn!(folder = %self.display(), %error, "the folder of a trial that passed stays");
         }
     }
@@ -1143,7 +1144,7 @@ impl Duty for OldRehearsals {
             let entry = entry?;
             let laid = entry.metadata()?.modified()?;
             if now.duration_since(laid).is_ok_and(|age| age > KEPT) {
-                fs::remove_dir_all(entry.path())?;
+                entry.path().remove_own()?;
             }
         }
         Ok(Vec::new())

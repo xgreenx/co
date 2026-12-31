@@ -160,7 +160,6 @@ use cmd::{
         Desk,
         Msg,
         MsgArgs,
-        MsgCommand,
         outbox::Outbox,
     },
     names::NamesArgs,
@@ -807,7 +806,7 @@ impl Cli {
     /// and the questions on a request.
     pub fn is_read_on(&self) -> bool {
         match &self.command {
-            Area::Msg(MsgArgs::Msg(MsgCommand::Mail(msg))) => {
+            Area::Msg(MsgArgs::Msg(msg)) => {
                 matches!(**msg, Msg::Inbox(_))
             }
             Area::Company(CompanyArgs::Pr(pr)) => matches!(pr, PrArgs::Link(_)),
@@ -817,7 +816,7 @@ impl Cli {
 
     /// Whether the command lasts as long as what it waits for, starts or serves, so that its time tells nothing of co.
     pub fn waits(&self) -> bool {
-        if let Area::Msg(MsgArgs::Msg(MsgCommand::Mail(msg))) = &self.command {
+        if let Area::Msg(MsgArgs::Msg(msg)) = &self.command {
             return matches!(**msg, Msg::Wait(_));
         }
         matches!(
@@ -841,7 +840,6 @@ impl Cli {
                 | Area::Agent(_)
                 | Area::Research(ResearchCommand::Run { .. })
                 | Area::Watch(WatchArgs::Webhook)
-                | Area::Msg(MsgArgs::Msg(MsgCommand::Ring(_)))
         )
     }
 
