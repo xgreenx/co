@@ -272,38 +272,6 @@ fn a_role_with_rounds_of_its_own_is_asked_those_alone() {
     assert_eq!(asked("security-auditor"), ["Who gains?"]);
 }
 
-/// Breaks: skip the rounds of a change with one file of another importance or none, of a change whose files nobody lists, or
-/// where the settings name no importance; or take one that the routing table lacks.
-#[test]
-fn a_change_of_named_importances_alone_skips_the_rounds() {
-    let company = Rewritten::new();
-    let routing = config().routing;
-    let app: Repo = "acme/app".parse().expect("a repo");
-    let skips = |files: &[&str]| {
-        let files: Vec<String> = files.iter().map(|&file| file.to_owned()).collect();
-        let skips = company.build().skips_rounds(&routing, &app, &files);
-        skips.expect("reviews.toml reads")
-    };
-    let gate = "src/keys/seed.rs";
-    assert!(!skips(&[gate]));
-    company.rewrite(
-        "reviews.toml",
-        "\nroles = [",
-        "\nskip_rounds = [\"gate\"]\nroles = [",
-    );
-    assert!(skips(&[gate]));
-    assert!(!skips(&[gate, "README.md"]));
-    assert!(!skips(&[]));
-    company
-        .build()
-        .check_reviews(&routing)
-        .expect("it is known");
-    company.rewrite("reviews.toml", "[\"gate\"]", "[\"gaet\"]");
-    let refused = company.build().check_reviews(&routing);
-    let refused = refused.expect_err("no such importance").to_string();
-    assert!(refused.contains("gaet"), "{refused}");
-}
-
 /// `notes.toml` names the task whose plan takes the notes a program could take the place of.
 #[test]
 fn the_notes_task_reads() {

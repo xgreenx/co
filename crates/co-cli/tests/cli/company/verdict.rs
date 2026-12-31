@@ -1489,12 +1489,14 @@ fn a_review_that_is_asked_in_rounds_is_recorded_with_the_last_one() {
     assert!(!form.contains("rounds"), "{form}");
 }
 
-/// Breaks: ask a round of a request whose files all have an importance that the settings skip; or none of one with another file.
+/// Breaks: ask a round of a request whose files all have an importance that the settings skip; or none of one with another file,
+/// or of one whose files nobody lists.
 #[test]
 fn a_request_of_a_skipped_importance_alone_is_asked_no_round() {
     for (files, is_asked) in [
         (&["build/approvals.toml"][..], false),
         (&["build/approvals.toml", "README.md"][..], true),
+        (&[][..], true),
     ] {
         let mut spoken = Spoken::new();
         spoken.desk.github.add(URL, HEAD, files);

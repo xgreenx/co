@@ -3713,6 +3713,30 @@ fn a_repository_without_code_that_is_read_gets_nothing() -> Outcome {
     Ok(())
 }
 
+/// Break: take an importance that the routing table lacks, and the rounds that it was to skip are asked without a word.
+#[test]
+fn a_skipped_round_names_an_importance_that_is_there() -> Outcome {
+    let checkout = Checkout::open()?;
+    let build = Build::at(checkout.0.path().join("build"));
+    let routing = build.text("routing.toml")?;
+    let table = "[review.importance]\n";
+    assert!(routing.contains(table), "{routing}");
+    let named = routing.replace(table, &format!("{table}gate = [[\"developer\"]]\n"));
+    fs::write(build.path().join("routing.toml"), named)?;
+    let reads = |importance: &str| -> Result<Result<(), String>, Box<dyn Error>> {
+        let text = format!("skip_rounds = [\"{importance}\"]\n");
+        fs::write(build.path().join("reviews.toml"), text)?;
+        Ok(Setting::Reviews.read(&build).map_err(|e| e.to_string()))
+    };
+    assert_eq!(reads("gate")?, Ok(()));
+    let refused = reads("gaet")?.err().ok_or("it is taken")?;
+    assert!(
+        refused.contains("skip_rounds") && refused.contains("gaet"),
+        "{refused}"
+    );
+    Ok(())
+}
+
 /// Breaks: take a key that its file leaves out for one that is off, where the program takes it for on; for on, where a lint starts
 /// as off; miss a table that is left out; take a feature that only tells for one that is on, or ask its entry; take a file
 /// that is not there for one that asks entries, or its switches for off where the program starts with one on; or refuse an
