@@ -222,9 +222,25 @@ fn a_chat_whose_call_started_nothing_is_asked_last_until_its_process_begins_anew
     comes_and_goes(&ringer);
     bench.machine.running.lock().unwrap().remove(&81);
     bench.machine.runs(82, Some(ALSO_UP), NEWER);
-    bench.mail.owes("peer", &[("M-200003", false)]);
     bench.tick(&ringer);
-    assert_eq!(bench.passed()[3..], [bench.passes(ALSO_UP)], "it runs anew");
+    assert_eq!(bench.ring().lost, [], "it runs anew");
+}
+
+/// Break: ask the one last at work, of which nobody knows whether the app hears it.
+#[test]
+fn a_chat_whose_call_started_one_is_asked_before_those_not_tried_yet() {
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[UP]);
+    let ringer = bench.ringer();
+    bench.tick(&ringer);
+    bench.machine.runs(77, Some(PEER), CONVERSATION);
+    bench.tick(&ringer);
+    bench.machine.running.lock().unwrap().remove(&77);
+    drop(ringer);
+
+    bench.machine.runs(81, Some(ALSO_UP), NEWER);
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    bench.tick(&bench.ringer());
+    assert_eq!(bench.passed(), [UP, UP].map(|by| bench.passes(by)));
 }
 
 /// Break: count the last call as lost before all of its time is over.
@@ -243,31 +259,30 @@ fn a_chat_that_started_one_again_is_asked_first_again() {
     assert_eq!(bench.passed()[CALLS..], [bench.passes(ALSO_UP)]);
 }
 
-/// Breaks: ask the one last at work each time once a call was lost through every chat; or forget the order as the ringer starts
-/// again.
+/// Breaks: call three times through chats that all lost one; ask the one last at work each time; or forget the order as the
+/// ringer starts again.
 #[test]
-fn once_calls_were_lost_through_every_chat_each_is_asked_in_turn() {
+fn once_calls_were_lost_through_every_chat_one_is_asked_once_and_each_in_turn() {
     let up = [UP, ALSO_UP];
     let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &up);
     let ringer = bench.ringer();
     bench.calls_in_vain(&ringer);
     bench.tick(&ringer);
-    bench.machine.runs(77, Some(PEER), CONVERSATION);
-    bench.tick(&ringer);
-    bench.machine.running.lock().unwrap().remove(&77);
     drop(ringer);
 
-    let ringer = bench.ringer();
-    bench.mail.owes("peer", &[("M-200002", false)]);
-    for _ in 0..CALLS {
+    for (n, by) in [UP, ALSO_UP, UP].into_iter().enumerate() {
+        let ringer = bench.ringer();
+        bench.machine.runs(77, Some(PEER), CONVERSATION);
+        bench.tick(&ringer);
+        bench.machine.running.lock().unwrap().remove(&77);
+        bench.mail.owes("peer", &[(&format!("M-20001{n}"), false)]);
         assert_eq!(bench.tick(&ringer), []);
         bench.later(CALL_WAIT);
+        assert_eq!(bench.tick(&ringer), [], "it may start late");
+        assert_eq!(bench.passed()[CALLS + n..], [bench.passes(by)]);
+        bench.later(LAST_CALL_WAIT - CALL_WAIT);
+        assert_eq!(bench.tick(&ringer).len(), 1, "woken headless");
     }
-    assert_eq!(
-        bench.passed()[CALLS..],
-        [UP, ALSO_UP, UP].map(|by| bench.passes(by)),
-        "the last call before went through the other"
-    );
 }
 
 /// Breaks: wake the member as soon as the next call would be due; or tell the managers then.
