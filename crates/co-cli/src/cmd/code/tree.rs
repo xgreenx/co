@@ -107,7 +107,7 @@ impl Hit {
 pub(crate) enum Sought<'w> {
     /// Any of these texts, sign for sign.
     Texts(&'w [&'w str]),
-    /// The same of names whose code is told all the same, where their lines take more than may be held.
+    /// The same of names whose code is told all the same: where git does not read each file, the answer says why.
     Names(&'w [&'w str]),
     /// One of those that a text names with a `|` between them.
     Choice(Choice<'w>),
@@ -210,7 +210,7 @@ impl<'w> Choice<'w> {
 #[derive(Default)]
 pub(crate) struct Lines {
     pub(crate) hits: Vec<Hit>,
-    /// Why nothing is read, where a choice or names are not: git's words, or that the lines take more than may be held.
+    /// Why nothing is read, where a choice or names are not: git's words, or why it did not end well.
     pub(crate) unread: Option<String>,
 }
 
@@ -566,15 +566,18 @@ impl<'t> Source<'t> {
         asked.push("--");
         asked.extend(paths.iter().map(String::as_str));
         let is_choice = matches!(sought, Sought::Choice(_));
+        let is_names = matches!(sought, Sought::Names(_));
+        let unread = |why: String| {
+            Ok(Lines {
+                unread: Some(why),
+                ..Lines::default()
+            })
+        };
         let done = match self.lent.git(&asked) {
-            Err(error @ RunError::TooMuch { .. })
-                if !matches!(sought, Sought::Texts(_)) =>
-            {
-                return Ok(Lines {
-                    unread: Some(error.to_string()),
-                    ..Lines::default()
-                });
+            Err(error @ RunError::TooMuch { .. }) if is_choice => {
+                return unread(error.to_string());
             }
+            Err(error) if is_names => return unread(error.to_string()),
             done => done.map_err(Refusal::of)?,
         };
         // It exits 1 where no line holds any of them.
@@ -583,12 +586,16 @@ impl<'t> Source<'t> {
         }
         let refused = String::from_utf8_lossy(&done.stderr);
         if is_choice && Choice::UNREAD.is_in(&refused) {
-            return Ok(Lines {
-                unread: Some(refused.trim().to_owned()),
-                ..Lines::default()
-            });
+            return unread(refused.trim().to_owned());
         }
-        let done = done.checked().map_err(Refusal::of)?;
+        // Of a file whose text the clone lacks git says so there alone, and goes on with the others.
+        if is_names && let Some(why) = refused.lines().next() {
+            return unread(why.to_owned());
+        }
+        let done = match done.checked() {
+            Err(error) if is_names => return unread(error.to_string()),
+            done => done.map_err(Refusal::of)?,
+        };
         let told = String::from_utf8_lossy(&done.stdout);
         let mut rest = &*told;
         let mut hits = Vec::new();

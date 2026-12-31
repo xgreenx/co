@@ -1921,6 +1921,34 @@ fn the_other_lines_of_a_name_have_a_share_of_the_room() -> Outcome {
     Ok(())
 }
 
+/// The clone lacks the text of one file, as one that was made without the old texts does. Breaks: end the call there, though the
+/// code of the name is found; or count the lines of the other files as if they were all.
+#[test]
+fn a_name_is_told_where_git_lacks_the_text_of_a_file() -> Outcome {
+    let world = World::new()?;
+    fs::write(world.clone.join("notes.md"), "run stop\n")?;
+    fs::write(world.clone.join("more.md"), "stop it\n")?;
+    let head = world.clone.commit_all("notes");
+    let text = world.clone.run(&["rev-parse", &format!("{head}:notes.md")]);
+    let (folder, file) = text.split_at_checked(2).ok_or("an id")?;
+    fs::remove_file(world.clone.join(".git/objects").join(folder).join(file))?;
+    let world = World { head, ..world };
+    let calls = [(0, 3, "Named")];
+    world.keeps(&[
+        Of("start", "src/main.rs", [1, 2, 4], false, false, &[]),
+        Of("stop", "src/main.rs", [6, 6, 8], false, false, &calls),
+    ])?;
+    let stop = world.code(&["--at", "HEAD", "stop"])?;
+    assert_eq!(stop.code, Some(0), "{stop}");
+    assert!(stop.stdout.contains(STOP), "{stop}");
+    let caller = "- `start` src/main.rs:3: stop();\n";
+    assert!(stop.stdout.contains(caller), "{stop}");
+    let told = "\nWhich other lines hold `stop` is not told: error: ";
+    assert!(stop.stdout.contains(told), "{stop}");
+    assert!(!stop.stdout.contains("ther lines that hold"), "{stop}");
+    Ok(())
+}
+
 /// Break: let the many that implement a function of a trait take the room of who calls it.
 #[test]
 fn a_function_of_many_implementers_is_told_with_its_callers() -> Outcome {
