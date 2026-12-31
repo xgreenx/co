@@ -131,24 +131,6 @@ impl<'t> Script<'t> {
         around
     }
 
-    /// The lines of what is declared on `line`, counted from one: a member of a class, a type, an enum or a namespace by itself, and
-    /// anything else with the statement at the top that holds it.
-    pub fn declared(&self, line: usize) -> Option<Range<usize>> {
-        let (mut declared, mut next) = self.tops().on(line)?;
-        while let Some(node) = next.filter(Node::has_members) {
-            let mut parts = node.pieces();
-            parts.retain(|(_, part)| part.is_some_and(|part| part.kind() != "comment"));
-            let Some((lines, part)) = parts.on(line) else {
-                break;
-            };
-            if node.is_body() {
-                declared = lines;
-            }
-            next = part;
-        }
-        Some(declared)
-    }
-
     /// The statements at the top, and the comments: one that a statement follows on the next line gives its lines to that.
     fn tops(&self) -> Vec<Piece<'_>> {
         let mut tops: Vec<Piece<'_>> = Vec::new();
@@ -270,12 +252,6 @@ pub(crate) trait Stands<'t> {
     /// The same with their lines.
     fn pieces(&self) -> Vec<Piece<'t>>;
 
-    /// Whether what stands in it may be a member of a class, a type, an enum or a namespace.
-    fn has_members(&self) -> bool;
-
-    /// Whether its parts are such members.
-    fn is_body(&self) -> bool;
-
     /// Whether it is a function whose body holds statements.
     fn is_function(&self) -> bool;
 
@@ -299,34 +275,6 @@ impl<'t> Stands<'t> for Node<'t> {
     fn pieces(&self) -> Vec<Piece<'t>> {
         let parts = self.parts().into_iter();
         parts.map(|part| (part.lines(), Some(part))).collect()
-    }
-
-    fn has_members(&self) -> bool {
-        // The grammar has a namespace in an expression.
-        let around = [
-            "abstract_class_declaration",
-            "ambient_declaration",
-            "class_declaration",
-            "enum_declaration",
-            "export_statement",
-            "expression_statement",
-            "interface_declaration",
-            "internal_module",
-            "module",
-            "type_alias_declaration",
-        ];
-        self.is_body() || around.contains(&self.kind())
-    }
-
-    fn is_body(&self) -> bool {
-        let bodies = [
-            "class_body",
-            "enum_body",
-            "interface_body",
-            "object_type",
-            "statement_block",
-        ];
-        bodies.contains(&self.kind())
     }
 
     fn is_function(&self) -> bool {

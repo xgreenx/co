@@ -60,10 +60,13 @@ impl<'t> Outside<'t> {
         until(lines.end).saturating_sub(until(lines.start))
     }
 
-    /// The lines of what a script declares on `line`: a member of a class or a type by itself, else the whole statement at the top.
+    /// The whole statement at the top of a script that holds `line`.
     pub fn statement(&self, line: u32) -> Option<Range<u32>> {
-        let declared = self.script.as_ref()?.declared(usize::try_from(line).ok()?);
-        declared.map(numbered)
+        let script = self.script.as_ref()?;
+        let holders = script.around(&[usize::try_from(line).ok()?], |_| true);
+        match holders.into_iter().flatten().next()? {
+            Holder::Whole(lines) | Holder::Long(lines) => Some(numbered(lines)),
+        }
     }
 
     /// What stands around each of `lines` of a script: the statement at its top, or the largest part of a longer one that is no
