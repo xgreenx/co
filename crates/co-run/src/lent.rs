@@ -97,7 +97,7 @@ impl<'a> LentRepo<'a> {
         Ok(self)
     }
 
-    /// The text of each of the files `asked`, a commit and a path; none for one that is not here.
+    /// The text of each of the files `asked`, a commit and a path; none for one that is not here, or is a folder.
     pub fn texts(
         &self,
         asked: &[(&Sha, &str)],
@@ -110,7 +110,8 @@ impl<'a> LentRepo<'a> {
                 false => format!("{commit}:{path}\n"),
             });
         let words: String = words.collect();
-        let told = self.fed(&["cat-file", "--batch=%(objectsize)"], words)?;
+        let told =
+            self.fed(&["cat-file", "--batch=%(objecttype) %(objectsize)"], words)?;
         let told = told.checked()?.stdout;
         let mut rest = &told[..];
         let mut texts = Vec::new();
@@ -119,13 +120,17 @@ impl<'a> LentRepo<'a> {
             let (line, behind) = rest.split_at(end.ok_or(LentError::Untold)?);
             rest = &behind[1..];
             // Of one that it lacks it says `<name> missing`.
-            let size = String::from_utf8_lossy(line).parse::<usize>().ok();
-            let Some(size) = size else {
+            let line = String::from_utf8_lossy(line);
+            let object = line
+                .split_once(' ')
+                .and_then(|(kind, size)| Some((kind, size.parse::<usize>().ok()?)));
+            let Some((kind, size)) = object else {
                 texts.push(None);
                 continue;
             };
             let (text, behind) = rest.split_at_checked(size).ok_or(LentError::Untold)?;
-            texts.push(Some(String::from_utf8_lossy(text).into_owned()));
+            let is_file = kind == "blob";
+            texts.push(is_file.then(|| String::from_utf8_lossy(text).into_owned()));
             rest = behind.get(1..).ok_or(LentError::Untold)?;
         }
         Ok(texts)
