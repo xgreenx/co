@@ -444,10 +444,10 @@ fn a_question_on_the_split_names_a_row_that_was_added_by_hand() -> Outcome {
         })
     };
     writes(HandFile::Spec, SPEC, SplitAnswer::Missing)?;
-    let held = plan("Talk").replace("| Cart |", "| Cart: it bakes the bread |");
+    let held = plan("Talk").replace("| Cart |", "| Cart: the oven bakes bread, cakes and pastry before the shop opens in the morning |");
     let first = "first = \"Cart\"\nbeside = \"nothing\"\ntests = \"dev-1\"";
     writes(HandFile::Plan, &held, SplitAnswer::Given(first))?;
-    let row = "| Tray: it bakes the bread | free (developer) | any | 1 | Talk | open |\n";
+    let row = "| Tray: the oven bakes bread, cakes and pastry before the shop opens in the morning | free (developer) | any | 1 | Talk | open |\n";
     let edited = format!("{held}{row}");
     fs::write(desk.path("plan.md"), &edited)?;
     let silent = first.replace("nothing", "Tray");
