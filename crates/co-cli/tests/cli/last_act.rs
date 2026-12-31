@@ -203,7 +203,7 @@ impl Desk {
     fn says(&self, hook: &str, command: &str, agent: Option<&str>) -> Outcome<Said> {
         let agent = agent.map_or_else(String::new, |id| format!(r#""agent_id":"{id}","#));
         let input = format!(
-            r#"{{"session_id":"{CONVERSATION}",{agent}"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","duration_ms":{},"tool_input":{{"command":"{command}"}},"tool_response":{{"stdout":"{RUN}"}}}}"#,
+            r#"{{"session_id":"{CONVERSATION}","transcript_path":"/work/a.jsonl",{agent}"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_1","duration_ms":{},"tool_input":{{"command":"{command}"}},"tool_response":{{"stdout":"{RUN}"}}}}"#,
             TOOK.as_millis()
         );
         let said = self.runs(hook, &input)?;
@@ -394,9 +394,12 @@ fn a_rule_behind_the_output_of_the_last_act_is_read_first() -> Outcome {
     fs::write(rules.join("SKILL.md"), "- No `unwrap`.\n".repeat(1_000))?;
     Lines::of(&Home::at(desk.home.path())).renew(CONVERSATION, Some("developer"))?;
     let command = format!("cargo check && {LAST}");
-    for goes_on in [true, false] {
+    for ends in [None, Some(false)] {
         desk.went_through(Duration::ZERO)?;
-        assert_eq!(desk.goes_on(&command, None)?, goes_on);
+        let said = desk.says("post", &command, None)?;
+        assert_eq!(said.goes_on, ends);
+        let beside = said.hook_specific_output;
+        assert_eq!(beside.and_then(|said| said.additional_context), None);
     }
     Ok(())
 }
