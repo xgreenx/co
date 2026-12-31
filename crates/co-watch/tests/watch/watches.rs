@@ -642,6 +642,34 @@ fn nobody_hears_an_alarm_in_place_of_a_lead_who_is_off_since() {
     }
 }
 
+/// Break: tell an alarm that nobody read to the lead who heard the one before and is off since, and the managers get it
+/// though another lead is at work.
+#[test]
+fn another_lead_hears_an_unread_alarm_in_place_of_one_who_is_off_since() {
+    let mut bench = Bench::new(&SITE.replace("\"manager\"", &format!("{RESEARCH:?}")));
+    bench.desk.works(&[], &[]);
+    let leads = [(LEAD, "ann"), ("local_ben", "ben")];
+    for (lead, name) in leads {
+        bench.desk.hire(lead, name, TEAM_LEAD);
+    }
+    bench.sent_at(0, "no answer");
+    let first = bench.sent_at(3, "no answer").remove(0).to;
+    let [(_, off_since), (other, _)] = match first == [LEAD] {
+        true => leads,
+        false => [leads[1], leads[0]],
+    };
+    assert_eq!(
+        addresses(&bench.sent_at(4, "no disk")),
+        [RESEARCH, &first[0]]
+    );
+    let duties = Arc::get_mut(&mut bench.desk.duties).expect("the duties");
+    duties.sends.settings = settings(off(off_since));
+    let unread = bench.sent_at(7, "no disk");
+    let to: Vec<_> = unread.iter().flat_map(|one| &one.to).collect();
+    assert_eq!(to, [other], "{unread:#?}");
+    assert_eq!(addresses(&bench.sent_at(8, "")), [RESEARCH, other]);
+}
+
 /// Break: end the pass at a role that nobody has and co does not know, and no watch tells anything.
 #[test]
 fn a_lead_hears_each_change_of_an_alarm_for_a_role_that_nobody_has() {
