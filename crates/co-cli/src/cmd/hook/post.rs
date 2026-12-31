@@ -322,9 +322,10 @@ impl HookAdditions<'_> {
                 tracing::warn!("co hook: a long message had no room behind the output");
                 beside.behind.clear();
             }
-            let messages = (!beside.is_empty())
-                .then(|| lines.messages(self.conversation, &beside))
-                .unwrap_or_default();
+            let messages = match beside.is_empty() {
+                true => String::new(),
+                false => lines.messages(self.conversation, &beside),
+            };
             room.take(&format!("{messages}{GAP}"));
             let said = [messages.as_str(), behind.as_deref().unwrap_or_default()];
             let heard = lines.heard(

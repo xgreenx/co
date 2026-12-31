@@ -329,7 +329,7 @@ fn a_long_message_stands_whole_behind_the_next_output() -> Result<(), Box<dyn Er
     let beside = said.additional_context;
     assert!(beside.contains("M-74001 from "), "{beside}");
     assert!(beside.contains("whole behind the output of this command"));
-    assert!(beside.contains("somebody else wrote it there"), "{beside}");
+    assert!(beside.contains("counts only where such a text names it"));
     assert!(!beside.contains(&quoted));
     let stdout = said.updated_tool_output.ok_or("no other output")?.stdout;
     assert!(stdout.starts_with("built\n"));
