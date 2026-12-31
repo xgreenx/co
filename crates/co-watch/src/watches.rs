@@ -365,7 +365,9 @@ impl<R> Watches<R> {
             let room = &self.sends.room;
             room.read(|mailroom| mailroom.is_asked_unread(text))
         };
-        if asked.lead || !is_unread(&asked.text) {
+        // One that this pass tells goes out after it.
+        let is_told = asked.at < now;
+        if asked.lead || is_told && !is_unread(&asked.text) {
             return (None, None);
         }
         let left = (asked.at + watch.patience).duration_since(now);

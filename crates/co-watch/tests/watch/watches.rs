@@ -442,3 +442,15 @@ fn a_lead_hears_of_a_watch_for_a_research_that_cannot_read() {
     let to: Vec<&str> = duty.tried().iter().map(|one| &*one.to).collect();
     assert_eq!(to, [TEAM_LEAD]);
 }
+
+/// Break: look at an alarm again at the pace of its watch alone, and a lead of a slow one hears late that nobody read it.
+#[test]
+fn an_alarm_of_a_slow_watch_is_looked_at_again_after_its_patience() {
+    let rows = SITE.replace("\"manager\"", &format!("{RESEARCH:?}"));
+    let bench = Bench::new(&rows.replace("\"1m\"", "\"1h\""));
+    fs::write(bench.at("site"), "no answer").expect("the site");
+    let mut duty = bench.duty(System::default());
+    let told = duty.pass(&mut WatchesTold::default(), noon());
+    one(&told.expect("a pass"));
+    assert_eq!(duty.every(noon()), Duration::from_secs(180));
+}

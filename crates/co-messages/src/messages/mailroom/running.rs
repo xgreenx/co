@@ -30,7 +30,10 @@ use super::Mailroom;
 use crate::{
     messages::{
         WatcherNotice,
-        inbox::Inbox,
+        inbox::{
+            Ask,
+            Inbox,
+        },
         left_open::Owed,
         record::{
             Awaited,
@@ -511,26 +514,25 @@ impl Mailroom {
         own.or_else(there)
     }
 
-    /// The ids of the watcher's open asks that say `text`, wherever they lie, whether somebody works there or not.
-    pub(crate) fn asks_saying(&self, text: &str) -> BTreeSet<MessageId> {
+    /// The watcher's open asks that say `text`, wherever they lie, whether somebody works there or not.
+    fn open_saying(&self, text: &str) -> impl Iterator<Item = &Ask> {
         let open = self.index.inboxes.values().flat_map(Inbox::open);
-        open.map(|ask| &ask.sent)
-            .filter(|sent| sent.sender == WATCHER && sent.text == text)
-            .map(|sent| sent.id)
-            .collect()
+        open.filter(move |ask| ask.sent.sender == WATCHER && ask.sent.text == text)
     }
 
-    /// Whether an ask of the watcher's that says `text` is open, wherever it lies.
+    /// The ids of the watcher's open asks that say `text`.
+    pub(crate) fn asks_saying(&self, text: &str) -> BTreeSet<MessageId> {
+        self.open_saying(text).map(|ask| ask.sent.id).collect()
+    }
+
+    /// Whether an ask of the watcher's that says `text` is open.
     pub fn is_asked(&self, text: &str) -> bool {
-        !self.asks_saying(text).is_empty()
+        self.open_saying(text).next().is_some()
     }
 
-    /// Whether an ask of the watcher's that says `text` is open and nobody read it, wherever it lies.
+    /// Whether an ask of the watcher's that says `text` is open and nobody read it.
     pub fn is_asked_unread(&self, text: &str) -> bool {
-        let mut open = self.index.inboxes.values().flat_map(Inbox::open);
-        open.any(|ask| {
-            ask.read.is_none() && ask.sent.sender == WATCHER && ask.sent.text == text
-        })
+        self.open_saying(text).any(|ask| ask.read.is_none())
     }
 
     /// How a message to whoever has `asks`, which lie at `address`, is addressed: by the member, or by the action's key, as

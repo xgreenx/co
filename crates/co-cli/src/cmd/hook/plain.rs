@@ -29,7 +29,6 @@ use co_core::{
     CommandRunner as _,
     Env,
     HookRoom,
-    IfThere as _,
     Refusal,
     RunError,
     SteadyGit,
@@ -37,6 +36,7 @@ use co_core::{
     ToolUseId,
 };
 use co_review::kept::PlainRead;
+use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use serde::{
     Deserialize,
@@ -498,11 +498,7 @@ impl Drop for LookFolder {
     /// A program that was killed ends its last call to the system first, which may put a file there while the folder is removed.
     /// None can once it is gone.
     fn drop(&mut self) {
-        let removed = (0..REMOVALS).find_map(|_| {
-            let removed = fs::remove_dir_all(self.0.path()).if_there();
-            removed.ok()
-        });
-        if removed.is_none() {
+        if !(0..REMOVALS).any(|_| self.0.path().remove_own().is_ok()) {
             tracing::warn!(folder = %self.0.path().display(), "co hook: the folder of a look stays");
         }
     }
