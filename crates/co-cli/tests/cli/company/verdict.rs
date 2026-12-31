@@ -1655,6 +1655,41 @@ fn a_refused_approve_in_one_call_keeps_nothing_that_it_says_beside_the_form() {
     }
 }
 
+/// The answer about a miss is recorded ahead of the verdict. Break: have it said again, and it counts for another miss, which has
+/// its number by then.
+#[test]
+fn a_refused_verdict_says_that_its_answer_about_a_miss_is_recorded() {
+    let spoken = Spoken::new();
+    let missed: Vec<String> = (21..=24)
+        .map(|n| spoken.overlooks(&format!("https://github.com/ada/shop/pull/{n}")))
+        .collect();
+    spoken.fills(&[
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""components": []"#, HELD),
+    ]);
+    let once = |n: usize| format!("{n}=once the race shows only under load");
+    let (first, second, third) = (once(1), once(2), once(3));
+    let both = "not-critical,covers:P-0001,not-covered:P-0001";
+    let refused = spoken.hands_in(&[
+        "--checks", both, "--met", &first, "--met", &second, "--met", &third,
+    ]);
+    let refused = refused.0.expect_err("two words on one").to_string();
+    assert!(refused.contains("say one of the two"), "{refused}");
+    let says = "The answers by `--met` are recorded: say none of them again.";
+    assert!(refused.contains(says), "{refused}");
+    assert!(refused.contains("is not kept: say it again"), "{refused}");
+    assert!(!refused.contains("from before"), "{refused}");
+    assert_eq!(spoken.judged().len(), 3);
+
+    let right = ["--checks", "not-critical,covers:P-0001"];
+    let owed = spoken.hands_in(&right).0;
+    let owed = owed.expect_err("the fourth is open").to_string();
+    assert!(owed.contains(&format!("\n1. {}", missed[0])), "{owed}");
+    let (handed, said) = spoken.hands_in(&[&right[..], &["--met", &first]].concat());
+    handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+    assert_eq!(spoken.judged().len(), 4);
+}
+
 /// Breaks: record of the words beside the form those of the last call alone; ask for them once more; lose one that no file asks
 /// for by a second take; take two answers about one thing for two; or ask who found nothing to sort it.
 #[test]

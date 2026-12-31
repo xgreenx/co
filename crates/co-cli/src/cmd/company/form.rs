@@ -36,6 +36,7 @@ use co_review::{
     answers::ToReview,
     form::{
         Approves,
+        Beside,
         DraftWords,
         Filled,
         Form as _,
@@ -480,13 +481,19 @@ impl HandIn {
             mut before,
             said,
         } = self;
+        let numbered =
+            || -> Result<usize, Refusal> { Ok(place.acting(store)?.misses_numbered()?) };
+        let mut met_after = None;
         if form.has_met() || !said.met.is_empty() {
-            let times = place.acting(store)?.misses_numbered()?;
+            let times = numbered()?;
+            met_after = Some(times);
             form.numbers_met_by(times);
             before.numbers_met_by(times);
         }
         let beside = said.beside();
         let is_said = !beside.is_empty();
+        let says_met = !beside.met.is_empty();
+        let says_more = !Beside { met: &[], ..beside }.is_empty();
         if is_said {
             form.keeps(beside)?;
             form.write(&path)?;
@@ -618,31 +625,46 @@ impl HandIn {
                 now.head_sha
             ),
         };
-        let again = match is_said {
-            true => {
-                " What this call said beside the form is not kept: say it again, as it is right."
-            }
-            false => "",
-        };
-        let held = as_before.beside();
-        let held = match held.is_empty() {
-            true => String::new(),
-            false => format!(
-                " The form holds `{}`, from before: what is wrong of it, change there.",
-                held.join("`, `")
-            ),
-        };
-        let mend = format!(
-            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}{round} --last`{anew}.{again}{held}",
-            path.display()
-        );
         let leaves = match verdict.write(place, store, reads, out) {
             Ok(leaves) => leaves,
             Err(why) => {
+                // The answers about misses are recorded ahead of the verdict, and what is still open has other numbers then.
+                let has_met = met_after.is_some_and(|before| {
+                    let now = numbered().inspect_err(|error| {
+                        tracing::warn!(%error, "whether the answers by --met are recorded is not known");
+                    });
+                    now.is_ok_and(|now| {
+                        as_before.numbers_met_by(now);
+                        now != before
+                    })
+                });
                 if is_said {
                     as_before.write(&path)?;
                 }
-                return Err(why.and(Refusal::new(mend)));
+                let again = match says_more || (says_met && !has_met) {
+                    true => {
+                        " What this call said beside the form is not kept: say it again, as it is right."
+                    }
+                    false => "",
+                };
+                let met = match has_met {
+                    true => {
+                        " The answers by `--met` are recorded: say none of them again."
+                    }
+                    false => "",
+                };
+                let held = as_before.beside();
+                let held = match held.is_empty() {
+                    true => String::new(),
+                    false => format!(
+                        " The form holds `{}`, from before: what is wrong of it, change there.",
+                        held.join("`, `")
+                    ),
+                };
+                return Err(why.and(Refusal::new(format!(
+                    "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}{round} --last`{anew}.{again}{met}{held}",
+                    path.display()
+                ))));
             }
         };
         // The verdict is recorded, and a form that stays would hand it in twice.
