@@ -31,7 +31,6 @@ use co_core::{
     HookRoom,
     Refusal,
     RunError,
-    Sha,
     SteadyGit,
     System,
     ToolUseId,
@@ -131,7 +130,7 @@ trait ShowsCode {
 }
 
 /// Whether the end of `path` is that of a file, which no option and no number has.
-pub(super) fn is_file(path: &str) -> bool {
+pub(crate) fn is_file(path: &str) -> bool {
     let end = Path::new(path).extension().and_then(|end| end.to_str());
     end.is_some_and(|end| end.chars().all(|sign| sign.is_ascii_alphabetic()))
         && !path.contains(['$', '*', '{'])
@@ -183,7 +182,7 @@ impl ShowsCode for ToolCall {
 }
 
 /// A line of an answer, as `grep`, `grep -n`, `cat -n` or `sed` writes it.
-pub(super) struct Line<'l> {
+pub(crate) struct Line<'l> {
     /// The commit before the file, as `git grep` writes it.
     pub commit: Option<&'l str>,
     /// The file, where it names one.

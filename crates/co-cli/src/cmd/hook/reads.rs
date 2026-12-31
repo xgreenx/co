@@ -29,7 +29,7 @@ const SILENT: [&str; 2] = ["echo", "printf"];
 
 /// What a line reads, by its words.
 #[derive(Default)]
-pub(super) struct Named {
+pub(crate) struct Named {
     /// The commits, each as it stands there: one that the line does not tell has its `$` still.
     pub commits: BTreeSet<String>,
     /// The files that it reads at a commit.
@@ -63,7 +63,7 @@ fn spelled(commit: &str) -> String {
 
 impl Named {
     /// The `file` alone, as it stands in the folder.
-    pub(super) fn in_folder(file: &str) -> Named {
+    pub(crate) fn in_folder(file: &str) -> Named {
         Named {
             in_folder: BTreeSet::from([file.to_owned()]),
             ..Named::default()
@@ -71,7 +71,7 @@ impl Named {
     }
 
     /// What `valued` reads, whose answer has the `hits`.
-    pub(super) fn of(valued: &Valued, hits: &[Line<'_>]) -> Named {
+    pub(crate) fn of(valued: &Valued, hits: &[Line<'_>]) -> Named {
         let mut named = Named::default();
         for words in &valued.commands {
             let set = words.iter().take_while(|word| set_by(word).is_some());
@@ -153,7 +153,7 @@ impl Named {
 
     /// Takes the hashes that stand before the files of `hits`: one alone is what a name stands for whose value the line does not
     /// tell.
-    pub(super) fn takes_hashes(&mut self, hits: &[Line<'_>]) {
+    pub(crate) fn takes_hashes(&mut self, hits: &[Line<'_>]) {
         let hashes = hits.iter().filter_map(|hit| hit.commit);
         let hashes: BTreeSet<&str> = hashes
             .filter(|commit| commit.parse::<Sha>().is_ok())
@@ -166,12 +166,12 @@ impl Named {
     }
 
     /// Whether it names a file.
-    pub(super) fn has_files(&self) -> bool {
+    pub(crate) fn has_files(&self) -> bool {
         !(self.at_commit.is_empty() && self.in_folder.is_empty())
     }
 
     /// Whether a line of the answer that names its file alone is of a search at the commit.
-    pub(super) fn is_searched_at_commit(&self) -> bool {
+    pub(crate) fn is_searched_at_commit(&self) -> bool {
         self.searches_commit && !self.searches_folder
     }
 }
