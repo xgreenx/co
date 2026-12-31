@@ -68,8 +68,10 @@ use crate::duties::Desk;
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose every event is of 10:00.
 const TASK: &str = "T-0001";
 const AUTHOR: &str = "local_developer";
-/// A minute after the first `changes`, the last one before their round is over, and that moment.
-const SOON: &str = "2026-12-17T10:01:00Z";
+/// The last second in which a reviewer may take back its `changes` unheard, the moment after, the last second before their
+/// round is over, and that moment.
+const FRESH: &str = "2026-12-17T10:01:59Z";
+const SOON: &str = "2026-12-17T10:02:00Z";
 const LAST: &str = "2026-12-17T10:14:59Z";
 const OVER: &str = "2026-12-17T10:15:00Z";
 /// The request's next commit.
@@ -292,6 +294,28 @@ fn the_changes_name_the_summary_of_the_row() {
     assert_eq!(reviews.told(SOON), [(to, told)]);
 }
 
+/// Breaks: tell the last `changes` of a round at once, and the author mends what its reviewer takes back; tell them though they
+/// were taken back; or look again only once something else happens.
+#[test]
+fn a_reviewer_may_take_its_changes_back_before_the_author_hears() {
+    for taken_back in [true, false] {
+        let mut reviews = Reviews::new();
+        reviews.approve(&[DEVELOPER, ARCHITECT, AUDITOR, LEAD]);
+        reviews.changes(PEER);
+        assert_eq!(reviews.told(FRESH), []);
+        let soon = SOON.parse().unwrap();
+        assert_eq!(reviews.duty.next(FRESH.parse().unwrap()), Some(soon));
+        let told = match taken_back {
+            true => {
+                reviews.approve(&[PEER]);
+                vec![]
+            }
+            false => vec![reviews.whole(AUTHOR, "developer (dry-peer)")],
+        };
+        assert_eq!(reviews.told(SOON), told);
+    }
+}
+
 /// Break: end a round on `changes` alone, and those given first reach nobody once the last seat approves.
 #[test]
 fn the_approve_of_the_last_seat_ends_the_round() {
@@ -375,7 +399,7 @@ fn the_first_pass_passes_over_changes_of_the_days_before() {
     clock.set("2026-12-18T10:01:00Z".parse().unwrap());
     reviews.changes(ARCHITECT);
     let by = "architect (dry-architect)";
-    let told = reviews.told("2026-12-18T10:01:00Z");
+    let told = reviews.told("2026-12-18T10:03:00Z");
     assert_eq!(told, [reviews.whole(AUTHOR, by)]);
 }
 

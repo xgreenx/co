@@ -66,7 +66,7 @@ fn a_subagents_changes_is_one_event_and_its_developer_hears_of_it_by_itself() {
         format!(
             "recorded: team-lead (arch-58) changes on {URL} at {HEAD}\nthread: {}\n\
              local_developer (dry-developer) hears of your changes by itself: once every seat has its verdict, or 15 minutes \
-             after the first changes at this commit\n",
+             after the first changes at this commit, and 2 minutes after yours at the earliest\n",
             desk.thread().display()
         ),
         "nobody is left to notify"

@@ -260,6 +260,10 @@ pub struct SinceSize<'r> {
 /// How long the first `changes` at a commit wait for the seats that are still open.
 pub const ROUND: Duration = Duration::from_secs(15 * 60);
 
+/// How long the newest `changes` at a commit rest before the author hears of them: their reviewer reads the thread once they
+/// are recorded, and may take a finding back.
+pub const TAKE_BACK: Duration = Duration::from_secs(2 * 60);
+
 /// What came of a request that its reviewers sent back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandedOver {

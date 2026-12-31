@@ -1,7 +1,7 @@
 //! Rounds of review: the author of a change hears of the `changes` asked at a commit in one message, once the round there
 //! is over. It is over with a verdict of each seat, [`ROUND`] after the first `changes`, or with a newer commit; `changes`
-//! that come later are told at once. An author who is on the next piece by then keeps that, and whoever is free goes on with
-//! the request.
+//! that come later are told by themselves. But for a newer commit, the last of them rest for [`TAKE_BACK`] first. An author
+//! who is on the next piece by then keeps that, and whoever is free goes on with the request.
 //!
 //! The team lead's approve ends the `changes` given before it, so those are told to nobody.
 
@@ -54,6 +54,7 @@ use co_store::{
         Needs,
         Of,
         ROUND,
+        TAKE_BACK,
         Task,
         Turn,
         Turns,
@@ -360,13 +361,18 @@ impl Open {
                     .map(|entry| entry.event.at)
                     .chain(asked.iter().map(|(given, _)| given.at))
                     .min();
-                let over = first.map_or(now, |first| Timestamp::from(first) + ROUND);
+                let last = asked.iter().map(|(given, _)| given.at).max();
+                let after = |at: Option<At>, rest: Duration| {
+                    at.map_or(now, |at| Timestamp::from(at) + rest)
+                };
+                let settled = after(last, TAKE_BACK);
                 let seats = turns.unanswered(change)?;
-                if seats.is_empty() {
-                    tell(&mut round, head, asked, End::Whole);
-                    sent_back = true;
-                } else if over <= now {
-                    tell(&mut round, head, asked, End::Late(&seats));
+                let (over, end) = match seats.as_slice() {
+                    [] => (settled, End::Whole),
+                    seats => (settled.max(after(first, ROUND)), End::Late(seats)),
+                };
+                if over <= now {
+                    tell(&mut round, head, asked, end);
                     sent_back = true;
                 } else {
                     due = Some(over);
