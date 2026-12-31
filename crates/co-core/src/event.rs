@@ -264,6 +264,14 @@ impl Tags {
         Some(self.mend.unwrap_or(by_severity))
     }
 
+    /// The files that its place names.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        let words = self
+            .place
+            .split(|c: char| c.is_whitespace() || ",;()`'\"".contains(c));
+        words.map(|word| word.split_once(':').map_or(word, |(file, _)| file))
+    }
+
     /// The finding as a list shows it under its `number`: its severity, what its reviewer said becomes of it, its place and
     /// its text, a later line of the text indented under the first.
     pub fn listed(&self, number: usize) -> String {

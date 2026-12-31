@@ -723,6 +723,31 @@ impl Company {
         }
     }
 
+    /// A coworker opened each request, and its reviewer asks for one change there.
+    fn of_coworkers(&self) {
+        let written = &self.desk.tasks;
+        let tasks = written.store().reading().tasks().unwrap();
+        let links = tasks
+            .iter()
+            .flat_map(|task| task.linked_prs().map(move |url| (&task.id, url)));
+        for (task, url) in links {
+            let outside = PrOutside {
+                url: url.clone(),
+                author: "bo".to_owned(),
+            };
+            let theirs = PrCoworkers { url: url.clone() };
+            let changes = Verdict {
+                subject: Subject::from(url).into(),
+                findings: vec![found()],
+                ..verdict_of("developer", Decision::Changes)
+            };
+            let bodies: [Body; 3] = [outside.into(), theirs.into(), changes.into()];
+            for body in bodies {
+                written.append(task, &session(MEMBER), body, None).unwrap();
+            }
+        }
+    }
+
     fn coworkers(&self) -> Coworkers<FakeGitHub> {
         let set = settings(StaffLimits::default());
         Coworkers {
@@ -1096,28 +1121,7 @@ fn the_rounds_duty_asks_for_all_requests_at_once() {
 fn the_coworkers_duty_reads_a_request_again_only_once_something_happened() {
     let [few, many] = [FEW, MANY].map(|size| {
         let company = Company::of(size, Requests::Asked);
-        let tasks = company.desk.tasks.store().reading().tasks().unwrap();
-        for task in tasks.iter() {
-            for url in task.linked_prs().cloned() {
-                let outside = PrOutside {
-                    url: url.clone(),
-                    author: "bo".to_owned(),
-                };
-                let found = Verdict {
-                    subject: Subject::from(&url).into(),
-                    findings: vec![found()],
-                    ..verdict_of("developer", Decision::Changes)
-                };
-                let bodies: [Body; 3] =
-                    [outside.into(), PrCoworkers { url }.into(), found.into()];
-                for body in bodies {
-                    let written = &company.desk.tasks;
-                    written
-                        .append(&task.id, &session(MEMBER), body, None)
-                        .unwrap();
-                }
-            }
-        }
+        company.of_coworkers();
         company.turns(company.coworkers())
     });
     line(Coworkers::<FakeGitHub>::NAME).holds_costs(&few, &many);

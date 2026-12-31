@@ -103,7 +103,7 @@ struct Left {
 }
 
 /// What a reader has not yet, in the order in which it is printed.
-pub(super) struct Latest {
+pub(crate) struct Latest {
     told: Vec<Told>,
     left: Left,
     keeps: Keeps,
@@ -121,7 +121,7 @@ impl Latest {
 
     /// Of `pr`, for `reviewer`, whose review holds `findings`. What does not read is named: a verdict waits for no answer of
     /// GitHub's.
-    pub(super) fn of(
+    pub(crate) fn of(
         (place, store): (&crate::Company<'_>, &Store),
         github: &impl GitHub,
         (pr, reviewer): (&PullRequestRef, &Reviewer),
@@ -178,7 +178,7 @@ impl Latest {
     }
 
     /// What people of the repository wrote on `pr`, the newest where not all of it fits.
-    pub(super) fn words(
+    pub(crate) fn words(
         place: &crate::Company<'_>,
         github: &impl GitHub,
         pr: &PullRequestRef,
@@ -260,17 +260,17 @@ impl Latest {
     }
 
     /// Whether there is nothing to say.
-    pub(super) fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.told.is_empty() && self.unread.is_empty()
     }
 
     /// The first line of each: what is written down once the conversation has them.
-    pub(super) fn headings(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn headings(&self) -> impl Iterator<Item = &str> {
         self.told.iter().map(|one| one.heading.as_str())
     }
 
     /// Writes down that the conversation has them.
-    pub(super) fn is_told(&self) {
+    pub(crate) fn is_told(&self) {
         if let Some(seen) = &self.seen
             && let Err(error) = seen.told(self.headings())
         {
@@ -279,7 +279,7 @@ impl Latest {
     }
 
     /// What did not fit of the request at `link`, and what prints it.
-    pub(super) fn rest(&self, link: &str) -> String {
+    pub(crate) fn rest(&self, link: &str) -> String {
         let Left { words, entries } = self.left;
         match (self.keeps, &self.thread) {
             (Keeps::Oldest, Some(thread)) if words + entries > 0 => format!(
@@ -306,7 +306,7 @@ impl Latest {
     }
 
     /// Prints it to the reviewer of the request at `link`, whose verdict is recorded, and what that verdict leaves to it.
-    pub(super) fn behind_verdict(
+    pub(crate) fn behind_verdict(
         &self,
         link: &str,
         out: &mut dyn Write,
@@ -333,7 +333,7 @@ impl Latest {
     }
 
     /// The same for a reader of the request at `link` who goes on with it; empty where nothing is new.
-    pub(super) fn ahead(&self, link: &str) -> String {
+    pub(crate) fn ahead(&self, link: &str) -> String {
         let unread: String = self
             .unread
             .iter()

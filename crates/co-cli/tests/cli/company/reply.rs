@@ -275,7 +275,7 @@ fn a_coworker_reads_what_was_found_in_one_comment_that_a_lead_sends_once() -> Ou
     coworker
         .sends("team-lead", &ask)
         .expect_err("it is there already");
-    assert_eq!(coworker.posted(), [ask.reply.text.clone()]);
+    assert_eq!(coworker.posted(), [ask.reply.text.as_str()]);
     let task = coworker.task();
     let end = |item: &OwedItem| task.owed_end(&pull(URL), item).cloned();
     let sent = Some(OwedEnd::Sent(format!("{URL}#issuecomment-1001")));

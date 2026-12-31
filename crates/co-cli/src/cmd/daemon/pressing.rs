@@ -868,7 +868,7 @@ impl Daemon {
             return None;
         }
         let has_app = Acts::app_named(&self.build).unwrap_or_else(|error| {
-            tracing::error!(%error, "co daemon: nobody posts what coworkers are owed");
+            tracing::error!(%error, app = "unknown", "co daemon: nobody posts what coworkers are owed");
             false
         });
         if !has_app {
@@ -888,7 +888,7 @@ impl Daemon {
                 settings: self.settings.clone(),
             }),
             Err(error) => {
-                tracing::error!(%error, "co daemon: nobody posts what coworkers are owed");
+                tracing::error!(%error, replies = "unsent", "co daemon: nobody posts what coworkers are owed");
                 None
             }
         }

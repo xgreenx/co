@@ -25,9 +25,6 @@ use super::{
     Task,
 };
 
-/// What separates the paths that a finding's place names.
-const SEPARATORS: &str = ",;()`'\"";
-
 /// An item without an end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Owed {
@@ -72,14 +69,6 @@ impl fmt::Display for Kept {
     }
 }
 
-/// The files that the place of `tags` names.
-fn files(tags: &Tags) -> impl Iterator<Item = &str> {
-    let words = tags
-        .place
-        .split(|c: char| c.is_whitespace() || SEPARATORS.contains(c));
-    words.map(|word| word.split_once(':').map_or(word, |(file, _)| file))
-}
-
 impl Owed {
     /// Why it stays with us in the review of a request of `repo`, where `closed` lists what decisions close; none for one that
     /// goes out.
@@ -88,7 +77,7 @@ impl Owed {
             return None;
         };
         let of = |one: &&ClosedPaths| {
-            one.repo == *repo && files(tags).any(|file| one.paths.holds(file))
+            one.repo == *repo && tags.files().any(|file| one.paths.holds(file))
         };
         if let Some(closed) = closed.iter().find(of) {
             return Some(Kept::Closed(closed.decision));
@@ -204,7 +193,7 @@ impl Task {
             }
             let speaks_to = word.at_line.as_ref().and_then(|line| {
                 let mut newest = found.iter().rev();
-                newest.find(|one| files(one.tags).any(|file| file == line.path))
+                newest.find(|one| one.tags.files().any(|file| file == line.path))
             });
             owed.push(Owed {
                 item,

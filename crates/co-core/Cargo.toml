@@ -10,7 +10,7 @@ publish.workspace = true
 [package.metadata.co]
 layer = 0
 # The most lines its source may have, a full thousand: a change here builds every crate again.
-lines = 18000
+lines = 19000
 
 [lib]
 test = false

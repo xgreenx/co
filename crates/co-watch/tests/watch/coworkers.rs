@@ -308,7 +308,7 @@ fn a_comment_that_a_stop_left_open_is_looked_for_and_never_posted_again() {
         };
         watched.github.is_silent.store(true, Ordering::SeqCst);
         let replying = Arc::clone(&watched.duty.replying);
-        replying.post("T-0001", reply.clone()).unwrap_err();
+        replying.post("T-0001", reply).unwrap_err();
         watched.github.is_silent.store(false, Ordering::SeqCst);
         if !is_there {
             watched.github.comments.lock().whole().clear();
