@@ -369,11 +369,14 @@ impl Processes for Machine {
             .contains(&conversation.to_string())
     }
 
-    fn typed_since(&self, conversation: &SessionId, since: Timestamp) -> bool {
+    fn last_typed(
+        &self,
+        conversation: &SessionId,
+        since: Timestamp,
+    ) -> Option<Timestamp> {
         let typed = self.typed.lock().unwrap();
-        typed
-            .get(&conversation.to_string())
-            .is_some_and(|at| *at >= since)
+        let at = typed.get(&conversation.to_string()).copied();
+        at.filter(|at| *at >= since)
     }
 
     fn cuts(&self) -> Box<dyn Cuts + '_> {

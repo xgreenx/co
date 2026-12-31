@@ -161,7 +161,8 @@ pub enum Unstarted {
         /// The one that its member goes on in.
         runs: SessionId,
     },
-    /// The app hears none of the chats that run, as after it was away: a call through each of them was lost.
+    /// A call was lost through each chat that runs: the app hears none of them, as after it was away, or the chat itself does
+    /// not start.
     Unheard {
         /// How many processes of chats run.
         processes: usize,
@@ -1042,7 +1043,8 @@ impl fmt::Display for Uncalled<'_> {
             Some(Unstarted::Unheard { processes }) => write!(
                 f,
                 ", and no call through another chat started it: the app hears none of the {processes} chats whose processes \
-                 run, as after it was away. Write in one of them in the app, and the next calls go through that one."
+                 run, as after it was away, or this one does not start. Write in one of them in the app, and it is called \
+                 through that one at its next message. Where it still does not start, open it: what it shows is the reason."
             )?,
         }
         f.write_str(" Its messages wake it without a window until it runs again.")?;

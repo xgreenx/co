@@ -1,4 +1,4 @@
-- **After the app was away, a closed chat is started through one that the app hears:** a chat whose call started another one,
-  or in which a person typed since its own call was lost, is asked first. Where a call was lost through every chat that runs,
-  one is asked once in place of three times, and the managers read that the app hears none of them, how many they are and
-  what mends it.
+- **After the app was away, a closed chat is started through one that the app hears:** a chat whose call last started another
+  one is asked first, and once that call is lost, the one in which a person typed last. A chat whose calls were all lost
+  before gets them back then, once. Where a call was lost through every chat that runs, one is made in place of three, and
+  the managers read how many run and what mends it.

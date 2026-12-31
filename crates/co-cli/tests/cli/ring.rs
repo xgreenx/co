@@ -782,7 +782,7 @@ impl Said {
 
 /// Break: take a prompt of a plugin or of the app for a person's; or one from before.
 #[test]
-fn a_person_typed_in_a_conversation_since_their_last_prompt_in_it() {
+fn when_a_person_last_typed_in_a_conversation() {
     let (dir, _git, machine) = machine();
     let conversation: SessionId = CONVERSATION.parse().expect("a session id");
     let prompt = |n: u8, origin: &str| {
@@ -796,10 +796,19 @@ fn a_person_typed_in_a_conversation_since_their_last_prompt_in_it() {
         prompt(3, r#""promptSource":"sdk","#),
     ];
     transcript(dir.root(), &lines);
-    let since =
-        |at: &str| machine.typed_since(&conversation, at.parse().expect("a time"));
-    assert!(since("2026-12-17T10:01:00Z"));
-    assert!(!since("2026-12-17T10:01:01Z"));
+    let time = |at: &str| at.parse::<Timestamp>().expect("a time");
+    let typed = "2026-12-17T10:01:00Z";
+    for (since, last) in [
+        ("2026-12-17T09:00:00Z", Some(time(typed))),
+        (typed, Some(time(typed))),
+        ("2026-12-17T10:01:01Z", None),
+    ] {
+        assert_eq!(
+            machine.last_typed(&conversation, time(since)),
+            last,
+            "{since}"
+        );
+    }
 }
 
 /// Transcripts that do not list are told, for the member they are read for is then taken for one with no conversation.

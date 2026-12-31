@@ -24,6 +24,7 @@ use co_watch::ring::{
         CALLED_KEPT,
         CALLS,
         Called,
+        Heard,
         LAST_CALL_WAIT,
         Lost,
         Passer,
@@ -53,6 +54,8 @@ const UP: &str = "local_up";
 const ALSO_UP: &str = "local_also-up";
 /// A chat of the app that is no member's.
 const PRIVATE: &str = "local_private";
+/// The conversation of a chat that a person types in.
+const TYPED_IN: &str = "33333333-3333-4333-8333-333333333333";
 
 impl Bench {
     /// `peer`, whose chat last ran in [`CONVERSATION`] and has no process, with a message due, beside chats that run.
@@ -90,6 +93,13 @@ impl Bench {
     fn told_why(&self) -> Vec<Option<Unstarted>> {
         let told = self.notices.uncalled.lock().unwrap();
         told.iter().map(|ask| ask.why.clone()).collect()
+    }
+
+    /// A person typed in [`TYPED_IN`] so long after the bench started.
+    fn types(&self, after: SignedDuration) {
+        let at = Timestamp::from(Bench::now()) + after;
+        let mut typed = self.machine.typed.lock().unwrap();
+        typed.insert(TYPED_IN.to_owned(), at);
     }
 
     fn later(&self, by: SignedDuration) {
@@ -288,41 +298,120 @@ fn once_calls_were_lost_through_every_chat_one_is_asked_once_and_each_in_turn() 
     }
 }
 
-/// Breaks: leave a process marked in whose chat a person typed since; or take what was typed before the call for a sign.
+/// Breaks: give a chat no call back once the app hears one; take what was typed before a lost call for a sign; look for it
+/// only before a call; or give a chat that does not start its calls back without end.
 #[test]
-fn a_chat_that_a_person_typed_in_since_its_call_was_lost_is_asked_first() {
-    const TYPED_IN: &str = "33333333-3333-4333-8333-333333333333";
+fn a_chat_is_called_again_through_one_that_a_person_typed_in_since() {
     let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[ALSO_UP]);
     bench.machine.runs(70, Some(UP), TYPED_IN);
-    let types = |after: SignedDuration| {
-        let at = Timestamp::from(Bench::now()) + after;
-        let mut typed = bench.machine.typed.lock().unwrap();
-        typed.insert(TYPED_IN.to_owned(), at);
-    };
-    types(SignedDuration::from_secs(-1));
+    bench.types(SignedDuration::from_secs(-1));
     let ringer = bench.ringer();
     bench.calls_in_vain(&ringer);
-    assert_eq!(
-        bench.passed(),
-        [ALSO_UP, UP, ALSO_UP].map(|by| bench.passes(by))
-    );
     bench.tick(&ringer);
     let unheard = Unstarted::Unheard { processes: 2 };
     assert_eq!(bench.told_why(), [Some(unheard)]);
 
-    bench.machine.runs(77, Some(PEER), CONVERSATION);
-    bench.tick(&ringer);
-    bench.machine.running.lock().unwrap().remove(&77);
-    types(SignedDuration::from_hours(1));
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    assert_eq!(bench.tick(&ringer).len(), 1, "nobody typed since");
+    bench.types(SignedDuration::from_hours(1));
     bench.later(SignedDuration::from_hours(2));
     drop(ringer);
     let ringer = bench.ringer();
-    bench.mail.owes("peer", &[("M-200002", false)]);
-    bench.tick(&ringer);
+    bench.mail.owes("peer", &[("M-200003", false)]);
+    assert_eq!(bench.tick(&ringer), []);
     assert_eq!(bench.passed()[CALLS..], [bench.passes(UP)]);
+
+    for _ in 1..CALLS {
+        bench.later(CALL_WAIT);
+        assert_eq!(bench.tick(&ringer), [], "it has all its calls");
+    }
+    bench.later(LAST_CALL_WAIT);
+    // Typed since the last call through it: the notice no longer says that none is heard.
+    bench.types(SignedDuration::from_hours(3));
+    assert_eq!(bench.tick(&ringer).len(), 1);
+    assert_eq!(bench.told_why()[1..], [None]);
+    bench.mail.owes("peer", &[("M-200004", false)]);
+    assert_eq!(bench.tick(&ringer).len(), 1, "back once");
+    assert_eq!(bench.passed().len(), 2 * CALLS);
+}
+
+/// Break: look for a person's prompt only in the chats through which a call was lost, or only since that.
+#[test]
+fn a_chat_that_a_person_typed_in_is_asked_though_no_call_went_through_it() {
+    let mut staff = Bench::staff_of_peer();
+    staff.sessions.insert("third".into(), "local_third".into());
+    let up = [ALSO_UP, "local_third"];
+    let bench = Bench::chat_down(staff, Doorbell::default(), &up);
+    bench.machine.runs(70, Some(UP), TYPED_IN);
+    let by = Passer {
+        chat: member("local_third"),
+        pid: 81,
+    };
+    let mut state = bench.ring();
+    let at = Bench::now();
+    state.heard = Some(Heard { by, at });
+    bench.starts_from(&state);
+    bench.types(SignedDuration::from_secs(10));
+    bench.later(SignedDuration::from_mins(1));
+    let ringer = bench.ringer();
+    bench.tick(&ringer);
     bench.later(CALL_WAIT);
     bench.tick(&ringer);
-    assert_eq!(bench.passed().len(), CALLS + 2, "it gets its other calls");
+    assert_eq!(
+        bench.passed(),
+        ["local_third", UP].map(|by| bench.passes(by)),
+        "the one last at work was not typed in"
+    );
+}
+
+/// Break: keep one for heard that takes no call, and look for no other.
+#[test]
+fn a_heard_chat_that_does_not_listen_is_known_as_heard_no_longer() {
+    let deaf = Doorbell {
+        deaf: BTreeSet::from([ALSO_UP.to_owned()]),
+        ..Doorbell::default()
+    };
+    let bench = Bench::chat_down(Bench::staff_of_peer(), deaf, &[UP, ALSO_UP]);
+    let by = Passer {
+        chat: member(ALSO_UP),
+        pid: 81,
+    };
+    let mut state = bench.ring();
+    let at = Bench::now();
+    state.heard = Some(Heard { by: by.clone(), at });
+    bench.starts_from(&state);
+    bench.tick(&bench.ringer());
+    assert_eq!(bench.ring().lost, [Lost { by, at: Some(at) }]);
+}
+
+/// Break: ask the same one for each chat that is closed while the call before it is still out.
+#[test]
+fn chats_closed_at_once_are_called_through_different_ones_where_all_lost_a_call() {
+    let mut staff = Bench::staff_of_peer();
+    staff.sessions.insert("other".into(), "local_other".into());
+    let bench = Bench::chat_down(staff, Doorbell::default(), &[UP, ALSO_UP]);
+    let mut state = resumed(&[PEER, "local_other"]);
+    state.chats = state.resumed.clone();
+    state.lost = [(UP, 80), (ALSO_UP, 81)]
+        .map(|(chat, pid)| Lost {
+            by: Passer {
+                chat: member(chat),
+                pid,
+            },
+            at: Some(Bench::now()),
+        })
+        .into();
+    bench.starts_from(&state);
+    bench.mail.owes("other", &[("M-200002", false)]);
+    bench.tick(&bench.ringer());
+    let by: Vec<String> = bench.passed().into_iter().map(|(by, _)| by).collect();
+    assert_eq!(by, [UP, ALSO_UP]);
+    let called = bench.ring().called;
+    assert!(
+        called
+            .values()
+            .all(|called| called.tries == 1 && called.only)
+    );
 }
 
 /// Break: drop the processes that a state saved without the time of their calls holds, or refuse to read it.
@@ -364,6 +453,8 @@ fn a_chat_called_for_the_last_time_keeps_others_waiting_no_longer_than_any_call(
     let last = Called {
         at: Bench::now(),
         tries: CALLS,
+        only: false,
+        again: false,
         by: None,
         told: false,
     };
@@ -437,6 +528,8 @@ fn a_chat_that_holds_another_conversation_than_the_member_s_is_not_called() {
     let once = Called {
         at: Bench::now(),
         tries: 1,
+        only: false,
+        again: false,
         by: None,
         told: false,
     };

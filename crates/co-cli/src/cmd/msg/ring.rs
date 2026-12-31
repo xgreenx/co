@@ -421,16 +421,22 @@ impl Processes for Machine {
         })
     }
 
-    /// A transcript that does not read holds no person's prompt.
-    fn typed_since(&self, conversation: &SessionId, since: Timestamp) -> bool {
-        self.transcripts(conversation).into_iter().any(|path| {
+    fn last_typed(
+        &self,
+        conversation: &SessionId,
+        since: Timestamp,
+    ) -> Option<Timestamp> {
+        let files = self.transcripts(conversation).into_iter();
+        let turns = files.filter_map(|path| {
             Transcript::at(path.clone())
                 .turns(since, Timestamp::MAX)
                 .inspect_err(|error| {
                     tracing::warn!(path = %path.display(), %error, "co_cli::cmd::msg::ring: the transcript did not read");
                 })
-                .is_ok_and(|turns| turns.iter().any(|turn| turn.by == By::Person))
-        })
+                .ok()
+        });
+        let typed = turns.flatten().filter(|turn| turn.by == By::Person);
+        typed.map(|turn| turn.at).max()
     }
 
     /// A member counts as cut until its cuts read.

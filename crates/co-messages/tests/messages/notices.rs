@@ -595,7 +595,8 @@ fn uncalled_says_since_when_and_why_the_chat_does_not_start() {
         (
             Unstarted::Unheard { processes: 19 },
             "no call through another chat started it: the app hears none of the 19 chats whose processes run, as after it \
-             was away. Write in one of them in the app, and the next calls go through that one."
+             was away, or this one does not start. Write in one of them in the app, and it is called through that one at its \
+             next message. Where it still does not start, open it: what it shows is the reason."
                 .to_owned(),
         ),
     ];
