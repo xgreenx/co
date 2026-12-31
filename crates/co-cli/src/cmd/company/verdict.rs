@@ -1349,10 +1349,15 @@ impl Written<'_> {
                     tracing::warn!(%error, %change, "whose merge it is is not said");
                     None
                 });
+                let rows = task.rows_of(change, Of::Work);
+                let is_row =
+                    |at: &str| rows.iter().any(|row| at == format!("{}/{row}", task.id));
+                let reader = Post::reader(co, Rows { task, rows })?;
                 let text = ReviewsIn {
                     task,
                     change,
-                    to,
+                    // At a row the author reads it, or who goes on with the work.
+                    to: if is_row(&reader) { to } else { &reader },
                     owners: co.merge_owners(),
                     whose,
                     merges_here,
@@ -1363,8 +1368,8 @@ impl Written<'_> {
                     true => Kind::Prompt,
                     false => Kind::Notice,
                 };
-                let rows = task.rows_of(change, Of::Work);
-                post.tell_piece(co, Rows { task, rows }, text.to_string(), kind)
+                let me = task.member_id(&co.session.id);
+                post.tell_reader(me, &reader, text.to_string(), kind)
             }
             _ => Ok(()),
         }

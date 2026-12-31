@@ -4333,7 +4333,8 @@ fn the_lead_hears_once_when_the_last_review_of_a_branch_is_in() {
 }
 
 /// Breaks: go by the merge gate alone, and the lead is sent to a command that refuses them; look for the changed files at a pull
-/// request, which a branch has none of; or name a member to ask where the owner did not say yes.
+/// request, which a branch has none of; name a member to ask where the owner did not say yes; or tell the lead, who reads it, to
+/// ask themselves, as the author would have to.
 #[test]
 fn the_word_that_every_review_is_in_says_who_merges_by_the_table()
 -> Result<(), Box<dyn Error>> {
@@ -4341,7 +4342,7 @@ fn the_word_that_every_review_is_in_says_who_merges_by_the_table()
     let merger = "[gate.merge.merger]\n";
     assert!(table.contains(merger), "{table}");
     for (by, ending) in [
-        ("company", "merges it"),
+        ("company", "merges it."),
         ("manager", "merges it, for a manager of {id} alone. "),
         ("owner", "merges it once "),
     ] {
