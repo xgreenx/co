@@ -41,18 +41,17 @@ const PASSED_OVER: [&[&str]; 5] = [
 const SHOW_NOTHING: [&str; 8] =
     ["echo", "printf", "cd", "ls", "mkdir", "test", "[", "sleep"];
 
-/// Whether the shell may put `file`, a path from the clone's top, in the place of `wide`, which it may read in a folder of the
-/// clone, or behind a path that leads there. A `*` alone tells nothing: it may be a multiplication.
+/// Whether the shell may put `file`, a path from the clone's top, in the place of `wide`, which it may read in any folder of
+/// the clone, also behind a path that leads there: `./*.rs` and `$D/*.rs` may each be `src/main.rs`. A `*` alone tells nothing:
+/// it may be a multiplication.
 fn may_be(wide: &str, file: &str) -> bool {
-    let mut ways = vec![format!("**/{wide}")];
+    let mut ways = vec![wide];
     if wide.starts_with(['/', '~', '$', '.']) {
-        let behind = wide
-            .match_indices('/')
-            .filter_map(|(at, _)| wide.get(at + 1..));
-        ways.extend(behind.map(str::to_owned));
+        let behind = wide.match_indices('/');
+        ways.extend(behind.filter_map(|(at, _)| wide.get(at + 1..)));
     }
-    let ways = ways.into_iter().filter(|way| way != "*" && way != "**/*");
-    ways.map(|way| Globs::new(vec![way]))
+    let ways = ways.into_iter().filter(|way| *way != "*");
+    ways.map(|way| Globs::new(vec![format!("**/{way}")]))
         .any(|globs| globs.is_ok_and(|globs| globs.holds(file)))
 }
 

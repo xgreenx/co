@@ -2915,6 +2915,14 @@ fn a_commit_that_the_command_does_not_tell_brings_nothing() -> Outcome {
             lines,
         ),
         (
+            "git show HEAD:src/main.rs | head -0; cd src && cat ./*.rs",
+            lines,
+        ),
+        (
+            "D=$(git rev-parse --show-toplevel)/src; git show HEAD:src/main.rs | head -0; cat $D/*.rs",
+            lines,
+        ),
+        (
             "git show HEAD:src/main.rs | head -0; tail -q src/*.rs",
             lines,
         ),
