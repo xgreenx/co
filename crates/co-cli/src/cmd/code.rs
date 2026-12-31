@@ -1248,7 +1248,11 @@ impl Indexed {
             told, items, lists, ..
         } = found;
         let begins = format!(
-            "The whole functions of which that shows a part, by `co code`{}.\n",
+            "The whole functions of which that shows a part, by `co code{}`{}.\n",
+            match &self.tree {
+                Tree::Commit(at) => format!(" --at {}", at.short_sha()),
+                Tree::Folder => String::new(),
+            },
             match callers {
                 true => format!(
                     "; who calls whom is read at {}",
