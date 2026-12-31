@@ -46,7 +46,6 @@ use co_core::{
     Env,
     HOST_SESSION,
     Home,
-    IfThere as _,
     Refusal,
     StartsAlone as _,
     System,
@@ -68,7 +67,10 @@ use co_store::{
     },
     task::Tasks as _,
 };
-use co_sys::FileLock;
+use co_sys::{
+    FileLock,
+    OwnFolder as _,
+};
 use jiff::Timestamp;
 use rustix::process::{
     Pid,
@@ -353,7 +355,7 @@ impl Tries for Trial {
                 folder.display()
             )));
         };
-        fs::remove_dir_all(&folder).if_there().map_err(at)?;
+        folder.remove_own().map_err(at)?;
         let place = Place {
             unwound: Unwound::hold().map_err(at)?,
             claude: program.with_file_name("claude"),

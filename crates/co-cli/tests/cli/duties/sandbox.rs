@@ -3,6 +3,7 @@
 use std::{
     fs,
     net::TcpListener,
+    os::unix::fs::PermissionsExt as _,
     path::{
         Path,
         PathBuf,
@@ -183,12 +184,15 @@ fn a_rehearsal_serves_a_copy_and_says_what_it_found() {
         fs::read_to_string(copy.join("staff/events.jsonl")).expect("the copy's staff");
     assert!(staff.contains("\"lifted\""), "{staff}");
     assert_eq!(copy.run(&["config", "--local", "user.name"]), "rehearsal");
-    assert_eq!(copy.run(&["config", "--local", "gc.auto"]), "0");
+    assert_eq!(
+        copy.run(&["config", "--local", "maintenance.auto"]),
+        "false"
+    );
 }
 
 /// The daemon of this build goes through the request of the store's task, and GitHub's silence is the reason why no seat is
 /// open. Breaks: end before the duty's second turn, the first that knows the seats; take a daemon whose seats are never
-/// known for one that found nothing; or leave the copy lying.
+/// known for one that found nothing; leave the copy lying; or stop at one that stayed with a closed folder in it.
 #[test]
 fn a_version_goes_through_the_open_requests_of_the_store() {
     let company = Renamed::open().expect("a company");
@@ -207,6 +211,9 @@ fn a_version_goes_through_the_open_requests_of_the_store() {
     let folder = home.path().join("s");
     let (from, to) = (tasks.root().join(&task), store.path().join(&task));
     from.copy_into(&to).expect("the task");
+    let held = folder.join("held");
+    fs::create_dir_all(held.join("in")).expect("a folder");
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o500)).expect("it closes");
     let over = Company {
         home: &Home::at(home.path()),
         store: store.path(),

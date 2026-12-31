@@ -184,15 +184,30 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
 /// Break: refuse a version whose steps passed, for a folder that does not go.
 #[test]
 fn a_trial_that_passed_passes_where_its_folder_does_not_go() {
-    let holds = "mkdir -p \"$HOME/held/in\"; chmod 500 \"$HOME/held\"; exec \"${0%/*}/real/${0##*/}\" \"$@\"";
+    let holds = "chmod 500 \"$HOME/..\"; exec \"${0%/*}/real/${0##*/}\" \"$@\"";
     let tried = Tried::other(&[("daemon", holds)]);
 
     let ran = tried.run();
 
-    let held = tried.folder().join("held");
-    let stays = held.join("in").exists();
-    fs::set_permissions(&held, fs::Permissions::from_mode(0o700)).expect("its folder");
+    let stays = tried.folder().exists();
+    let above = tried.home.path().join(".cache");
+    fs::set_permissions(&above, fs::Permissions::from_mode(0o700)).expect("its folder");
     assert_eq!((ran, stays), (Ok(()), true));
+}
+
+/// Breaks: leave the folder of a trial that passed where the version closed a folder of it; or refuse a version for one that
+/// a trial before it left so.
+#[test]
+fn a_folder_that_a_tried_version_closed_goes() {
+    let closes = "mkdir -p \"$HOME/held/in\"; chmod 500 \"$HOME/held\"; exec \"${0%/*}/real/${0##*/}\" \"$@\"";
+    let tried = Tried::other(&[("daemon", closes)]);
+    let held = tried.folder().join("held");
+    fs::create_dir_all(held.join("in")).expect("a folder");
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o500)).expect("it closes");
+
+    let ran = tried.run();
+
+    assert_eq!((ran, tried.folder().exists()), (Ok(()), false));
 }
 
 /// Break: leave open which feature the trial's row builds, and no version passes in a company that asks about it.

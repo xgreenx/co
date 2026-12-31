@@ -4,6 +4,7 @@
 use std::{
     fs,
     io::ErrorKind,
+    os::unix::fs::PermissionsExt as _,
     time::{
         Duration,
         SystemTime,
@@ -224,12 +225,14 @@ fn a_daemon_at_rest_takes_at_most_a_twentieth_of_a_core() {
     assert_eq!(took(6).restless(rest), Some(Fault::Restless(6)));
 }
 
-/// Break: keep it for a day, or for ever.
+/// Break: keep it for a day, or for ever; or stop at a closed folder in it.
 #[test]
 fn the_folder_of_a_failed_rehearsal_goes_after_a_week() {
     let home = TempDir::new().expect("a home");
     let folder = home.path().join(".cache/duties/1");
-    fs::create_dir_all(folder.join("h")).expect("a folder");
+    let held = folder.join("h");
+    fs::create_dir_all(held.join("in")).expect("a folder");
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o500)).expect("it closes");
     let mut old = OldRehearsals::of(&Home::at(home.path()));
     let day = Duration::from_secs(24 * 60 * 60);
     let mut stands_after = |days: u32| {
