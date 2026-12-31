@@ -292,16 +292,23 @@ impl IdleChats {
                 && have.next(session).is_none()
                 && !roster.lent.contains_key(session)
         });
-        let mut can = BTreeSet::new();
-        for session in idle {
-            // One whose processes name another conversation, or none, is not exchanged.
-            let runs = self.processes.conversation(&session)?;
-            let running = roster.running.get(&session).map(|one| &one.conversation);
-            if runs.is_some() && runs.as_ref() == running {
-                can.insert(session);
-            }
-        }
-        Ok(can)
+        // One whose processes name another conversation, or none, is not exchanged.
+        idle.retain(|session| {
+            let runs = IdleChats::read(session, self.processes.conversation(session));
+            let running = roster.running.get(session).map(|one| &one.conversation);
+            runs.flatten()
+                .as_ref()
+                .is_some_and(|runs| Some(runs) == running)
+        });
+        Ok(idle)
+    }
+
+    /// What was `read` of the chat of `session`; none where that failed, which holds up no other chat.
+    fn read<T>(session: &str, read: Result<T, Refusal>) -> Option<T> {
+        read.inspect_err(|error| {
+            tracing::warn!(%error, session, "a chat does not read: no review is opened there");
+        })
+        .ok()
     }
 }
 
@@ -311,7 +318,11 @@ impl KnowsIdle for IdleChats {
         for session in self.unbusy(roster)? {
             // Awaited as they were judged: a turn may end between two reads.
             let live = self.processes.live(&session)?;
-            if self.processes.keeps_of(&session, &live)?.is_none() {
+            let keeps = self.processes.keeps_of(&session, &live);
+            let Some(keeps) = IdleChats::read(&session, keeps) else {
+                continue;
+            };
+            if keeps.is_none() {
                 idle.free.insert(session);
                 continue;
             }

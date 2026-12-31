@@ -1041,11 +1041,19 @@ impl SeatTakes {
     /// the turn is over. Whether it did.
     fn opens(&self, asking: &Asking) -> Result<bool, Refusal> {
         let member = asking.member.as_str();
-        let turn = self.board.turn();
         let waiting = self.sends.room.read(Mailroom::waited_at);
         let fits = |_: &ChangeName, seat: &OpenSeat| {
             !seat.waits && !seat.left.contains(member) && seat.is_opened()
         };
+        // Every take waits for the turn: what its member has in hand is read before.
+        let is_open = self
+            .board
+            .oldest(member, fits, &waiting, |_, _| ())
+            .is_some();
+        if !is_open || !self.idle.ends(&self.staff.members_now()?.roster, member)? {
+            return Ok(false);
+        }
+        let turn = self.board.turn();
         let open = self
             .board
             .oldest(member, fits, &waiting, |_, seat| seat.clone());
@@ -1056,7 +1064,7 @@ impl SeatTakes {
         let have = self
             .staff
             .assignments_of(&roster, &self.sends.settings.now())?;
-        if have.reads(member) || !self.idle.ends(&roster, member)? {
+        if have.reads(member) {
             return Ok(false);
         }
         let Some(act) = seat.act else {
