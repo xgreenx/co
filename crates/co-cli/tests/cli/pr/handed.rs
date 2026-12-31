@@ -802,9 +802,9 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
         again.contains(&format!("`co pr take {NEW} --part 1` prints it again")),
         "{again}"
     );
-    assert!(!again.contains("-one\n+two"), "{again}");
+    assert!(!again.contains("-one\n1+two"), "{again}");
     assert!(told.contains(&format!("head: {head}")), "{told}");
-    assert!(told.contains("-one\n+two"), "{told}");
+    assert!(told.contains("-one\n1+two"), "{told}");
     assert!(!told.contains("of-the-change"), "{told}");
     let (whole, review) = told.split_once('\n').ok_or("no line")?;
     let long = review.trim_end().chars().count();
@@ -823,7 +823,7 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
         case.co("peer", &words, &checkout.path())
     };
     let printed = part("1").out;
-    assert!(printed.contains("-one\n+two"), "{printed}");
+    assert!(printed.contains("-one\n1+two"), "{printed}");
     assert!(
         printed.contains("as you left it") && !printed.contains(r#""decision""#),
         "{printed}"
@@ -979,7 +979,10 @@ fn a_function_too_long_for_one_review_stands_by_its_changed_lines()
         case.gh(&head, &base);
         case.linked(NEW);
         let told = case.takes(&checkout.path());
-        assert!(told.contains("-    end(1);\n+    end(2);"), "{lines} lines");
+        assert!(
+            told.contains(&format!("-    end(1);\n{}+    end(2);", lines + 3)),
+            "{lines} lines"
+        );
         assert_eq!(told.contains(FAR), !is_cut, "{lines} lines");
         assert_eq!(
             told.contains("stand here by their changed lines alone"),
@@ -1133,7 +1136,7 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
     let head = push("second\n");
     let told = heard.takes(&checkout.path());
     assert!(told.contains("a part of it never stood whole"), "{told}");
-    assert!(told.contains("+first\n+0\n+second\n"), "{told}");
+    assert!(told.contains("1+first\n2+0\n3+second\n"), "{told}");
 
     heard.hears(&told)?;
     heard.goes_on(&format!(r#"{{"type":"user","text":{quoted}}}"#))?;
@@ -1155,7 +1158,7 @@ fn a_later_take_prints_what_is_new_to_its_conversation() -> Result<(), Box<dyn E
     let words = ["pr", "take", NEW, "--whole"];
     let told = heard.co(&words, &checkout.path()).out;
     assert!(!told.contains("your look at"), "{told}");
-    assert!(told.contains("+first\n+0\n+second\n+third\n"), "{told}");
+    assert!(told.contains("1+first\n2+0\n3+second\n4+third\n"), "{told}");
 
     // It was not read, so the look before it still counts.
     push("fourth\n");
@@ -1360,7 +1363,7 @@ fn a_new_conversation_gets_the_summary_and_the_whole_change() -> Result<(), Box<
     let anew = new.takes(&checkout.path());
     assert!(anew.contains("How far it was, developer/review/"), "{anew}");
     assert!(anew.contains(":\nThe lock is read.\n"), "{anew}");
-    assert!(anew.contains("-one\n+two"), "{anew}");
+    assert!(anew.contains("-one\n1+two"), "{anew}");
     assert!(!anew.contains("you read it at"), "{anew}");
 
     // Both are of one member, whose form the new one brought to this commit.
@@ -1587,7 +1590,7 @@ fn what_a_conversation_read_goes_with_it_into_another_chat() -> Result<(), Box<d
     peer.hears(&peer.takes(&checkout.path()))?;
     daemon.exchanges([&peer, &second], &row, "2126-12-17T12:00:00Z")?;
     let anew = peer.takes(&checkout.path());
-    assert!(anew.contains("-one\n+first\n"), "{anew}");
+    assert!(anew.contains("-one\n1+first\n"), "{anew}");
     assert!(!anew.contains("printed to you before"), "{anew}");
 
     let next = push("second\n");
@@ -1598,7 +1601,7 @@ fn what_a_conversation_read_goes_with_it_into_another_chat() -> Result<(), Box<d
     assert!(told.contains("     2 +second\n"), "{told}");
     assert!(!told.contains("first\n"), "{told}");
     let anew = peer.takes(&checkout.path());
-    assert!(anew.contains("+first\n+second\n"), "{anew}");
+    assert!(anew.contains("1+first\n2+second\n"), "{anew}");
 
     second.hears(&told)?;
     push("third\n");

@@ -5,6 +5,7 @@ A rented machine (Ubuntu 24.04) that runs builds and tests, each in a folder tha
 | Part | What it does |
 |---|---|
 | `co server run` | takes one order over ssh: the branch's folder, the files, the command in its fence, its log and its code |
+| `co server picked` | prints the names of the tests that a run keeps to, from the list of those it built; the script of a run asks it |
 | `install.sh` | builds that program there from the files of a commit; `co` sends the script along |
 
 ## A run

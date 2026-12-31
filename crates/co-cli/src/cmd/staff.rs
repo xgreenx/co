@@ -826,7 +826,16 @@ impl RestArgs {
         let before = store.reading().roster()?;
         let planned = [line(&before, company.now())?];
         let last_turns = LastTurn::before(&planned, &before, company)?;
-        let hands = daemon::ask::<HandsRoute>(company.daemon()?, &(), ANSWER)?;
+        let hands = company.daemon().and_then(|daemon| {
+            daemon::ask::<HandsRoute>(daemon, &(), ANSWER).map_err(Refusal::from)
+        });
+        let (hands, untold) = match hands {
+            // The rows say only whom to wake: the rest ends without them.
+            Err(error) if because.is_none() => {
+                (BTreeMap::new(), Some(BackAtWork::untold(name, &error)))
+            }
+            hands => (hands?, None),
+        };
         let back = BackAtWork::after(&planned, (&before, &hands), &me, company)?;
         let hand = before.member(name).filter(|_| because.is_some());
         let hand = hand.and_then(|member| hands.get(&member.session));
@@ -852,6 +861,7 @@ impl RestArgs {
         for back in &back {
             ctx.out.print(back.tell(company))?;
         }
+        ctx.out.print(untold.unwrap_or_default())?;
         Ok(ExitCode::SUCCESS)
     }
 }

@@ -663,7 +663,8 @@ impl Case {
     }
 }
 
-/// Breaks: refuse what a member at rest does, whose chat no take moves; or an act of a conversation that the staff log does not say
+/// Breaks: refuse what a member at rest does on a row, to which no take moves its chat; let it judge from there, though the chat
+/// comes to its review; or refuse an act of a conversation that the staff log does not say
 /// the chat runs.
 #[test]
 fn an_act_of_another_row_is_refused_only_where_its_take_moves_the_chat() -> Outcome {
@@ -682,6 +683,12 @@ fn an_act_of_another_row_is_refused_only_where_its_take_moves_the_chat() -> Outc
     let strange = case.strange("Wire")?.ok_or("it is another row")?;
     let why = "It goes on here all the same, since a member at rest keeps its chat.";
     assert!(strange.to_string().ends_with(why), "{strange}");
+    let peer = session("local_peer");
+    case.folder.append(&case.task, &peer, linked(URL), None)?;
+    let judges = ActOn::judges(pull(URL).into());
+    let review = case.asks::<StrangeRoute>(&judges)?.elsewhere();
+    let review = review.ok_or("a review is no row")?;
+    assert_eq!(review.stays, None, "it still ends its reviews: {review}");
 
     case.logs(Change::Began(Began {
         at: jiff::Timestamp::now().into(),

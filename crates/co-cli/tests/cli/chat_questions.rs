@@ -49,6 +49,7 @@ use co_core::{
         Route,
         Serves,
         Unanswered,
+        ask,
     },
 };
 use co_fixtures::tasks::{
@@ -736,12 +737,11 @@ fn a_question_goes_through_the_door_and_its_answer_comes_back() -> Outcome {
     assert_eq!((&news.question, &news.from), (&ask.message, &ask.by.person));
     let tasks = &desk.office.tasks;
     let messages = [message(8), ask.message.clone()];
-    assert!(!door.forgot_any(&messages).expect("an answer"));
+    assert_eq!(door.forgotten(&messages).expect("an answer"), []);
     let now = tasks.clock.now().into();
     tasks
         .file
         .change(|handed| handed.forget([unthreaded(ask.message.clone())], now))?;
-    assert!(door.forgot_any(&messages).expect("an answer"));
     let forgotten = door.forgotten(&messages).expect("an answer");
     assert_eq!(forgotten, [ask.message]);
     for (n, is_forgotten) in [(9, true), (1, false)] {
@@ -751,6 +751,23 @@ fn a_question_goes_through_the_door_and_its_answer_comes_back() -> Outcome {
         };
         assert_eq!(door.forgot_talk(&talk).expect("an answer"), is_forgotten);
     }
+    Ok(())
+}
+
+/// An application of an earlier version asks so. Break: answer by the first message alone, or whatever is forgotten.
+#[test]
+fn an_earlier_application_hears_whether_one_message_is_forgotten() -> Outcome {
+    let desk = Desk::open()?;
+    let through = Through(Arc::clone(&desk.office.tasks));
+    let messages = vec![message(8), message(1)];
+    let asked = || ask::<ForgottenRoute>(&through, &messages, Duration::from_secs(1));
+    assert!(!asked().expect("an answer"));
+    let tasks = &desk.office.tasks;
+    let now = tasks.clock.now().into();
+    tasks
+        .file
+        .change(|handed| handed.forget([unthreaded(message(1))], now))?;
+    assert!(asked().expect("an answer"));
     Ok(())
 }
 

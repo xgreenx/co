@@ -80,11 +80,7 @@ impl RowTimes {
                 let mut held = written
                     .map(|written| roster.held_times(task, written))
                     .unwrap_or_default();
-                let take = task.row_takes.get(row.row);
-                held.extend(
-                    take.into_iter()
-                        .flat_map(|take| roster.rest_times(&take.name)),
-                );
+                held.extend(roster.rests_on(task, row.row));
                 let beside = Beside {
                     turns: own.filter_map(|one| one.turn(row.merged)).collect(),
                     held,

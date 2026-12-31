@@ -729,7 +729,7 @@ impl Roster {
                 harness,
             } => {
                 self.fired.remove(&session);
-                self.rests.remove(&name);
+                self.ends_rest(&name, at);
                 self.names.insert(session.clone(), name.clone());
                 self.harnesses.insert(name.clone(), harness.clone());
                 let member = Member {
@@ -753,8 +753,8 @@ impl Roster {
                     member.persona = text;
                 }
             }
-            Change::Fired { name, .. } => {
-                self.rests.remove(&name);
+            Change::Fired { at, name } => {
+                self.ends_rest(&name, at);
                 if let Some(at) = self.members.iter().position(|m| m.name == name) {
                     let gone = self.members.remove(at);
                     self.leaves(gone.session);
@@ -801,12 +801,7 @@ impl Roster {
             Change::Rest(rest) => {
                 self.rests.insert(rest.name.clone(), rest);
             }
-            Change::RestEnd(end) => {
-                if let Some(rest) = self.rests.remove(&end.name) {
-                    let ended = rest.at.into()..end.at.into();
-                    self.ended_rests.entry(end.name).or_default().push(ended);
-                }
-            }
+            Change::RestEnd(end) => self.ends_rest(&end.name, end.at),
             Change::Agreed(agreed) => {
                 let round = (agreed.research.clone(), agreed.round);
                 self.agreed.insert(round, agreed);
