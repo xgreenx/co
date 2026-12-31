@@ -19,6 +19,7 @@ impl Starting<'_> {
             github: daemon.github(),
             carry: Arc::clone(&daemon.carry),
             settings: daemon.settings.clone(),
+            turns: self.common.tells_carried(),
             looked: Looked::default(),
         };
         self.start(leads)

@@ -20,6 +20,7 @@ use co_core::{
 use indexmap::IndexSet;
 
 use super::{
+    ByThread,
     Carries,
     Task,
 };
@@ -202,7 +203,8 @@ impl Page<'_> {
         ]);
         // The file changes with an event alone, so the time is that of the newest one.
         let newest = task.events.last().map(|event| event.at);
-        let mut turns = task.turns(carry);
+        // The file is as its newest event left it, and so is what each change needs.
+        let mut turns = task.turns(carry).by(&ByThread);
         for subject in subjects {
             let change = subject.change();
             let author = match change.as_ref().and_then(|change| task.prs.get(change)) {

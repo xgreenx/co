@@ -65,6 +65,7 @@ use co_store::{
     },
     task::{
         Asks,
+        ByThread,
         NoCarry,
         Of,
         Task,
@@ -139,7 +140,10 @@ impl OpensChanges for Desk {
 
     fn turn_of(&self, change: ChangeId) -> Outcome<Turn> {
         let task = self.now()?;
-        let turn = task.turns(&mut NoCarry).turn(&ChangeName::from(change))?;
+        let turn = task
+            .turns(&mut NoCarry)
+            .by(&ByThread)
+            .turn(&ChangeName::from(change))?;
         Ok(turn.ok_or("no turn")?)
     }
 

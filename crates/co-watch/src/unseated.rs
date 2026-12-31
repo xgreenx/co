@@ -45,6 +45,7 @@ use co_store::{
     settings::Settings,
     task::{
         Task,
+        TellsTurns,
         Turn,
     },
 };
@@ -119,9 +120,10 @@ impl LacksReviews {
     fn told(
         task: &Task,
         pr: &PullRequestRef,
-        (mut told, now): (AsTold<'_>, Timestamp),
+        (told, now): (&dyn TellsTurns, Timestamp),
     ) -> Option<LacksReviews> {
-        let Ok(turn) = task.turns(&mut told).turn(pr);
+        let mut carry = AsTold(told.as_ref());
+        let Ok(turn) = task.turns(&mut carry).by(told).turn(pr);
         let turn = turn?;
         let Some(Mover::Reviewers(groups)) = turn.mover(now.into()) else {
             return None;
@@ -216,7 +218,6 @@ impl Unseated {
     ) -> Result<Vec<Open>, PassError> {
         let limits = &self.settings.now().limits;
         let carried = (self.carried)();
-        let told = AsTold((*carried).as_ref());
         Ok(self.staff.read(|index, roster| {
             let gone = roster.gone(limits);
             let unsettled = index.unsettled().filter(|one| one.task.open());
@@ -224,7 +225,7 @@ impl Unseated {
                 let pr = one.pr()?;
                 let thread = match judged.contains_key(pr) {
                     true => None,
-                    false => LacksReviews::told(one.task, pr, (told, now)),
+                    false => LacksReviews::told(one.task, pr, (&*carried, now)),
                 };
                 Some(Open {
                     pr: pr.clone(),

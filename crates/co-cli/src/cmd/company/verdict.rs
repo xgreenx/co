@@ -103,6 +103,7 @@ use co_store::{
     },
     store::Store,
     task::{
+        ByThread,
         Carries,
         CarryError,
         Of,
@@ -1256,7 +1257,12 @@ impl Written<'_> {
     ) -> Result<(), Refusal> {
         let (task, change) = (self.task, self.change);
         match task.hears_of(change, self.gone) {
-            Some(to) if task.turns(co.carry.as_mut()).complete(change)? => {
+            Some(to)
+                if task
+                    .turns(co.carry.as_mut())
+                    .by(&ByThread)
+                    .complete(change)? =>
+            {
                 let opened = task.unshown(&change.subject());
                 let here = |repo: &Repo| places().iter().any(|place| place.repo == *repo);
                 let merges_here = opened.is_some_and(|opened| here(&opened.repo));
@@ -1340,7 +1346,8 @@ impl Written<'_> {
             out.print(format_args!("{}: no one to wake\n", settled.body.state))?;
             return Ok(());
         }
-        let Some(turn) = task.turns(carry).turn(pr)? else {
+        // The verdict just written names the reviews that the settings of now ask for.
+        let Some(turn) = task.turns(carry).by(&ByThread).turn(pr)? else {
             return Ok(());
         };
         if turn.is_complete() {

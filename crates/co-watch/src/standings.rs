@@ -32,7 +32,8 @@ use std::{
 };
 
 use co_core::{
-    MergeTable,
+    ChangeName,
+    Config,
     PrState,
     PullRequestRef,
     Repo,
@@ -67,7 +68,10 @@ use co_messages::{
     msg::requests::Stood,
 };
 use co_store::{
-    settings::Settings,
+    settings::{
+        Settings,
+        SettingsSet,
+    },
     store::{
         ReadStore,
         StoreError,
@@ -76,13 +80,17 @@ use co_store::{
         Ahead as _,
         Carries,
         ChangedPaths,
+        Facts,
         FilesAt,
         Judge,
         KeptFiles,
         Listing,
         MergeState,
         Merger,
+        Needed,
+        Needs,
         NoReviews,
+        OwnChecks,
         Said,
         Task,
         Tasks as _,
@@ -143,12 +151,17 @@ pub struct Told {
     folds: BTreeMap<String, Fold>,
     /// What GitHub lists of each repository, for the requests that no task links.
     listed: Listed,
+    /// Whether files were listed since the last look, by which a request may need other reviews.
+    relisted: bool,
 }
 
-/// What was read of an open task. It stands until the task, a request of it or the branch of its merge moves.
+/// What was read of an open task. It stands until the task, a request of it, the branch of its merge or the reviews that one
+/// needs move.
 #[derive(Clone, Debug)]
 struct Fold {
     read: Timestamp,
+    /// The reviews that each open request of it needed.
+    needed: ByPr<Needed>,
     at_merge: Vec<AtMerge>,
 }
 
@@ -427,7 +440,8 @@ impl Standing {
     /// yet, or GitHub did not tell all.
     pub fn files(&self) -> Option<Vec<String>> {
         let (ci, listed) = (self.ci.as_ref()?, self.listed.as_ref()?);
-        listed.paths().filter(|_| listed.head() == Some(&ci.head))
+        let paths = listed.paths().filter(|_| listed.head() == Some(&ci.head));
+        paths.map(<[String]>::to_vec)
     }
 
     /// Since when it stands as it does, and when the older part of it was read; none where a part is untold.
@@ -496,8 +510,8 @@ pub type Reader = dyn Fn(&[PullRequestRef]) -> ReadChecks + Send + Sync;
 pub struct Outside<'r> {
     /// The company's store.
     pub store: &'r ReadStore,
-    /// Who merges each repo's requests.
-    pub merge: &'r MergeTable,
+    /// Who merges each repo's requests, and which reviews each needs.
+    pub config: &'r Config,
     /// GitHub.
     pub github: &'r dyn GitHub,
     /// The files read of it before.
@@ -512,9 +526,60 @@ pub struct Outside<'r> {
     pub now: Timestamp,
 }
 
-impl AsRef<Carried> for Told {
+/// What was told of the open requests, read by the settings: whose turn each is.
+#[derive(Clone, Copy, Debug)]
+pub struct ToldBy<'t> {
+    told: &'t Told,
+    config: &'t Config,
+}
+
+impl<'t> ToldBy<'t> {
+    /// What was told, whatever the settings.
+    pub fn told(self) -> &'t Told {
+        self.told
+    }
+}
+
+impl AsRef<Carried> for ToldBy<'_> {
     fn as_ref(&self) -> &Carried {
-        &self.carried
+        &self.told.carried
+    }
+}
+
+impl Needs for ToldBy<'_> {
+    fn facts<'f>(
+        &'f self,
+        _: &Task,
+        change: &ChangeName,
+        sha: &Sha,
+    ) -> Option<Facts<'f>> {
+        self.told.facts(self.config, change, sha)
+    }
+}
+
+/// The same for who keeps it: what was told, and the settings that counted then.
+#[derive(Clone, Debug)]
+pub struct TurnsNow {
+    /// What was told.
+    pub told: Arc<Told>,
+    /// The settings.
+    pub set: Arc<SettingsSet>,
+}
+
+impl AsRef<Carried> for TurnsNow {
+    fn as_ref(&self) -> &Carried {
+        &self.told.carried
+    }
+}
+
+impl Needs for TurnsNow {
+    fn facts<'f>(
+        &'f self,
+        _: &Task,
+        change: &ChangeName,
+        sha: &Sha,
+    ) -> Option<Facts<'f>> {
+        self.told.facts(&self.set.config, change, sha)
     }
 }
 
@@ -653,6 +718,34 @@ impl Told {
             .any(|task| task.open() && task.prs.contains_key(pr))
     }
 
+    /// What is known of `change` where its files were listed at `sha`, by the settings `config`.
+    fn facts<'f>(
+        &'f self,
+        config: &'f Config,
+        change: &ChangeName,
+        sha: &Sha,
+    ) -> Option<Facts<'f>> {
+        let (pr, standing) = self.requests.get_key_value(change.pull_request()?)?;
+        let listed = standing.listed.as_ref()?;
+        if listed.head() != Some(sha) {
+            return None;
+        }
+        let tasks = self.tasks.iter().map(|task| &**task);
+        let links = tasks.filter(|task| task.prs.contains_key(pr));
+        Some(Facts {
+            config,
+            repo: &pr.repo,
+            paths: listed.paths(),
+            own: OwnChecks::<()>::allowed(&config.approvals.merge, pr, links),
+            is_merged: false,
+        })
+    }
+
+    /// Whose turn the open requests are, where the settings are `config`.
+    pub fn by<'t>(&'t self, config: &'t Config) -> ToldBy<'t> {
+        ToldBy { told: self, config }
+    }
+
     /// Which earlier verdicts count.
     pub fn carried(&self) -> &Carried {
         &self.carried
@@ -683,6 +776,7 @@ impl Told {
             || !self.behind.is_empty()
             || working
             || untold
+            || self.relisted
         {
             SOON
         } else {
@@ -796,6 +890,7 @@ impl Told {
             tasks: listing.tasks,
             folds,
             listed,
+            relisted: false,
         })
     }
 }
@@ -978,6 +1073,8 @@ impl<'l> Look<'l> {
         stale: &BTreeSet<&PullRequestRef>,
         checks: &ByPr<Ci>,
     ) -> Option<Why> {
+        // The files are those listed since the last look: this one lists none before it is done.
+        let now = self.last.by(self.outside.config);
         let head = |ci: &Ci| (ci.head.clone(), ci.draft);
         let same = |pr: &PullRequestRef| {
             let last = self.last.of(pr).and_then(|standing| standing.ci.as_ref());
@@ -989,6 +1086,10 @@ impl<'l> Look<'l> {
             }
             Look::moved(self.events(), |moved| moved.shifts(pr, checks.get(pr)))
                 .or_else(|| (!same(pr)).then_some(Why::Head))
+                .or_else(|| {
+                    let needed = task.needed_now(pr, &now);
+                    (fold.needed.get(pr) != Some(&needed)).then_some(Why::Needs)
+                })
         };
         let age = self.outside.now.duration_since(fold.read).unsigned_abs();
         let old = (age >= PERIOD).then_some(Why::Untold);
@@ -1005,8 +1106,11 @@ impl<'l> Look<'l> {
         recorder: &mut Recorder<'_, C>,
     ) -> Fold {
         let mut at_merge = Vec::new();
-        let mut turns = task.turns(recorder);
+        let mut needed = ByPr::new();
+        let now = self.last.by(self.outside.config);
+        let mut turns = task.turns(recorder).by(&now);
         for pr in task.unsettled_prs() {
+            needed.insert(pr.clone(), task.needed_now(pr, &now));
             if let Ok(Some(turn)) = turns.turn(pr)
                 && let Ok(said) = turns.said(pr, turn.sha.as_ref(), listing.iter())
                 && turn.is_complete()
@@ -1025,6 +1129,7 @@ impl<'l> Look<'l> {
         }
         Fold {
             read: self.outside.now,
+            needed,
             at_merge,
         }
     }
@@ -1208,7 +1313,7 @@ impl<'l> Look<'l> {
         };
         let github = self.outside.github;
         let judge = Judge {
-            table: self.outside.merge,
+            table: &self.outside.config.approvals.merge,
             github,
         };
         let mut merges = BTreeMap::new();
@@ -1396,7 +1501,7 @@ impl OpenRequests {
         let set = looks.settings.now();
         let outside = Outside {
             store: &looks.store,
-            merge: &set.config.approvals.merge,
+            config: &set.config,
             github: &*looks.github,
             files,
             checks: &*looks.checks,
@@ -1455,6 +1560,7 @@ impl OpenRequests {
             }
         }
         if read {
+            told.relisted = true;
             self.tell(told);
         }
     }

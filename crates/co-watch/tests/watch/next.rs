@@ -355,7 +355,7 @@ impl Desk {
     ) -> Told {
         let outside = Outside {
             store: self.folder.store(),
-            merge: &self.config.approvals.merge,
+            config: &self.config,
             github,
             files: &KeptFiles::default(),
             checks: &|prs| github.checks(prs),
@@ -374,7 +374,7 @@ impl Desk {
             store: self.folder.store(),
             staff: None,
             limits: &self.limits,
-            told,
+            told: told.map(|told| told.by(&self.config)),
             movers: None,
             conflicts: self.conflicts.as_ref(),
             holds: &|_| self.holds.clone(),
@@ -3516,6 +3516,8 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
 fn a_requests_files_are_read_once_whoever_asks() {
     let desk = Desk::open();
     desk.at_merge();
+    // Its files tell that a developer reviews it too.
+    desk.write("peer", verdict_of("developer", Decision::Approve));
     let kept = KeptFiles::default();
     let reads = |github: FakeGitHub| {
         let cache = TempDir::new().expect("a folder");

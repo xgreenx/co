@@ -23,6 +23,7 @@ use co_core::{
 };
 use co_fixtures::{
     github::FakeGitHub,
+    movers::none_carried,
     settings::settings,
     staff,
     tasks::{
@@ -124,6 +125,7 @@ impl Reviews {
             room: Arc::clone(&desk.room),
             carry: desk.carry(&Arc::new(github)),
             settings: settings(StaffLimits::default()),
+            turns: none_carried(),
             looked: Looked::default(),
         }
     }

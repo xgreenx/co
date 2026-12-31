@@ -125,6 +125,7 @@ use co_store::{
     task::{
         Asking,
         Cast,
+        Facts,
         KeptFiles,
         LinkedRequest,
         MissingError,
@@ -421,8 +422,9 @@ pub(crate) struct Live {
     /// Whether our App, the owner or a member opened it.
     ours: bool,
     stage: Stage,
-    /// The files it changes, both names of a renamed one; none for a change that no request shows.
-    files: Vec<String>,
+    /// The files it changes, both names of a renamed one; none where GitHub's list of them may be cut short, and for a change
+    /// that no request shows.
+    files: Option<Vec<String>>,
     read: Timestamp,
 }
 
@@ -433,7 +435,7 @@ impl Live {
             sha: opened.head.clone(),
             ours: true,
             stage: Stage::Ready,
-            files: Vec::new(),
+            files: None,
             read: now,
         }
     }
@@ -1205,9 +1207,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             }
             let stage = Stage::of(&head);
             let files = match paths.remove(&pr).flatten() {
-                Some(paths) => Ok(paths),
+                Some(paths) => Ok(Some(paths)),
                 None if stage == Stage::Ready => self.alone(&pr),
-                None => Ok(Vec::new()),
+                None => Ok(None),
             };
             let files = match files {
                 Ok(files) => files,
@@ -1232,15 +1234,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         }
     }
 
-    /// Every path `pr` changes, by a question of its own.
-    fn alone(&self, pr: &PullRequestRef) -> Result<Vec<String>, GitHubError> {
-        // A list cut short names no file for sure: the reviews every request needs stand then.
-        let files = self.github.whole_files(pr)?.unwrap_or_default();
-        Ok(files
-            .iter()
-            .flat_map(FileDiff::paths)
-            .map(str::to_owned)
-            .collect())
+    /// Every path `pr` changes, by a question of its own; none where the list may be cut short.
+    fn alone(&self, pr: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
+        let files = self.github.whole_files(pr)?;
+        Ok(files.as_deref().map(FileDiff::all_paths))
     }
 
     /// Has the next pass come at `then` at the latest: no event tells of it.
@@ -1260,16 +1257,15 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     ) -> Result<Reviews, MissingError> {
         let pr = &open.change;
         let thread = task.thread(&pr.subject());
-        let mut groups = match open.here {
-            // Its author's checkout alone told which files it changes.
-            Some(_) => task.required_at(&pr.subject(), &thread, Some(&live.sha)),
-            None => task.needs(config, (pr, &open.repo), &live.files),
+        let facts = Facts {
+            config,
+            repo: &open.repo,
+            paths: live.files.as_deref(),
+            own: open.own,
+            is_merged: false,
         };
-        if open.own {
-            let tags = task.tagged_groups(pr);
-            let every = config.whatever_it_changes(&open.repo, &live.files, &tags);
-            groups.retain(|group| !every.contains(&group));
-        }
+        let recorded = task.required_at(&pr.subject(), &thread, Some(&live.sha));
+        let mut groups = task.needed(pr, recorded, Some(facts)).of_others();
         if calling == Calling::Designs {
             groups.clone_from(&open.design);
         }

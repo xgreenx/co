@@ -78,6 +78,7 @@ impl Serves for Queues {
 
     fn serve(&self, (): ()) -> Result<Queued, QueueError> {
         let told = self.standings.told();
+        let set = self.settings.now();
         let draft = |pr: &PullRequestRef| {
             let ci = told.of(pr).and_then(|standing| standing.ci.as_ref());
             ci.is_some_and(|ci| ci.draft)
@@ -85,8 +86,8 @@ impl Serves for Queues {
         Ok(Queued {
             queue: Queue::read(
                 &self.store,
-                &self.settings.now().limits,
-                &mut told.carried(),
+                &set.limits,
+                (&mut told.carried(), &told.by(&set.config)),
                 &draft,
             )?,
             behind: Behind::of(&told, self.store.now()),

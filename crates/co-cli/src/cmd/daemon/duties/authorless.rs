@@ -14,6 +14,7 @@ impl Starting<'_> {
             staff: Arc::clone(staff),
             sends: self.duties.sends.clone(),
             settings: daemon.settings.clone(),
+            turns: self.common.tells_carried(),
             github: daemon.github(),
             known: daemon.known.clone(),
             unread: false,

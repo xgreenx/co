@@ -28,6 +28,7 @@ use co_fixtures::{
         Batch,
         FakeGitHub,
     },
+    movers::none_carried,
     pr,
     settings::{
         configured,
@@ -110,6 +111,7 @@ impl Asks {
             carry: desk.carry(&github),
             github,
             settings: settings(StaffLimits::default()),
+            turns: none_carried(),
             looked: Looked::default(),
         };
         Asks { desk, duty }

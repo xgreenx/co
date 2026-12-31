@@ -42,6 +42,7 @@ use co_messages::{
     },
 };
 use co_store::{
+    board::TellsCarried,
     called::called,
     index::Index,
     roster::Absent,
@@ -49,6 +50,8 @@ use co_store::{
     task::{
         Entry,
         HandedOver,
+        Needed,
+        Needs,
         Of,
         ROUND,
         Task,
@@ -102,6 +105,8 @@ pub struct RoundTells<H> {
     pub room: Arc<Room>,
     /// Which earlier verdicts count at a head.
     pub carry: Arc<KeptCarry>,
+    /// Which reviews each change needs now.
+    pub turns: Box<TellsCarried>,
     /// Who of the staff is gone.
     pub settings: Settings,
     /// What the passes before found.
@@ -111,11 +116,13 @@ pub struct RoundTells<H> {
 /// What was found of each open change with `changes`.
 type Seen = HashMap<ChangeName, Rests>;
 
-/// A change that had nothing more to tell: it rests while all three stand.
+/// A change that had nothing more to tell: it rests while all of these stand.
 #[derive(Debug)]
 struct Rests {
     /// How many events its task had.
     events: usize,
+    /// The reviews that it needed.
+    needed: Needed,
     /// When its round is over.
     due: Option<Timestamp>,
     /// What the pass left as told, which stands only once its messages are out.
@@ -199,6 +206,8 @@ struct Pass<'p, 'c> {
     since: Timestamp,
     now: Timestamp,
     carry: Carry<'c>,
+    /// Which reviews each change needs now.
+    needs: &'p dyn Needs,
 }
 
 /// An open change with `changes` in its thread.
@@ -239,7 +248,7 @@ impl Open {
         &self,
         sha: Option<&Sha>,
         to: &str,
-        turns: &mut Turns<'_, '_, Carry<'_>>,
+        turns: &mut Turns<'_, '_, Carry<'_>, &dyn Needs>,
     ) -> Result<Vec<(Given, String)>, CarryError> {
         let (task, change) = (&self.task, &self.change);
         let lead = turns.reviews(change, sha)?.get(task.judge(change)).copied();
@@ -315,9 +324,10 @@ impl Open {
             since,
             now,
             ref mut carry,
+            needs,
         } = *pass;
         let (task, change) = (&self.task, &self.change);
-        let mut turns = task.turns(carry);
+        let mut turns = task.turns(carry).by(needs);
         let (mut texts, mut due) = (Vec::new(), None);
         let mut sent_back = false;
         let thread = task.thread(&change.subject());
@@ -451,6 +461,7 @@ impl<H: HandsOver> Duty for RoundTells<H> {
         self.looked.again = None;
         let since = *told.since.get_or_insert(now - BEFORE);
         let kept = Arc::clone(&self.carry);
+        let needs = (self.turns)();
         let root = self.staff.root().to_owned();
         let mut pass = Pass {
             root: &root,
@@ -458,14 +469,17 @@ impl<H: HandsOver> Duty for RoundTells<H> {
             since,
             now,
             carry: kept.carry(),
+            needs: &*needs,
         };
         let mut moved = Vec::new();
         for one in open {
             let name = one.change.to_string();
             let round = before.remove(&name).unwrap_or_default();
             let events = one.task.events.len();
+            let needed = one.task.needed_now(&one.change, pass.needs);
             let rests = seen.remove(&one.change).filter(|rests| {
                 rests.events == events
+                    && rests.needed == needed
                     && rests.due.is_none_or(|due| due > now)
                     && rests.round == round
             });
@@ -473,7 +487,7 @@ impl<H: HandsOver> Duty for RoundTells<H> {
                 told.rounds.insert(name, round);
                 self.looked.seen.insert(one.change, rests);
             } else {
-                moved.push((one, name, round, events));
+                moved.push((one, name, round, (events, needed)));
             }
         }
         let prs = moved
@@ -481,7 +495,7 @@ impl<H: HandsOver> Duty for RoundTells<H> {
             .filter_map(|(one, ..)| one.change.pull_request());
         pass.carry.expect(&prs.collect::<Vec<_>>());
         let mut tells = Vec::new();
-        for (one, name, round, events) in moved {
+        for (one, name, round, (events, needed)) in moved {
             match one.look(round.clone(), &mut pass) {
                 Ok(mut found) => {
                     let texts = match found.sent_back {
@@ -509,6 +523,7 @@ impl<H: HandsOver> Duty for RoundTells<H> {
                     }));
                     let rests = Rests {
                         events,
+                        needed,
                         due: found.due,
                         round: found.round,
                     };

@@ -15,6 +15,7 @@ mod leaving;
 mod linked_request;
 mod missing;
 mod named;
+mod needed;
 mod owners;
 mod passed;
 mod pins;
@@ -171,6 +172,14 @@ pub use missing::{
     OwnChecks,
 };
 pub use named::Named;
+pub use needed::{
+    ByThread,
+    Facts,
+    FactsAt,
+    Needed,
+    Needs,
+    TellsTurns,
+};
 pub use owners::{
     Merger,
     Merges,

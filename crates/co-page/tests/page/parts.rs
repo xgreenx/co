@@ -231,7 +231,7 @@ fn an_approve_that_a_merge_of_the_base_carries_is_not_asked_again() {
                 merged: commit_id(HEAD),
                 reviewed: commit_id(OLD),
             };
-            Arc::new(Box::new(merge.recorded()))
+            Arc::new(merge.recorded())
         }),
         ..page.tasks()
     };

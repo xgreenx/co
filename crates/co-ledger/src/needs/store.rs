@@ -7,10 +7,7 @@ use co_core::{
     company::BOARD_ACCOUNTS,
     pattern,
 };
-use co_github::{
-    AsTold,
-    Carried,
-};
+use co_github::AsTold;
 use co_store::{
     roster::Roster,
     store::ReadStore,
@@ -18,6 +15,7 @@ use co_store::{
         Task,
         TaskFile,
         Tasks,
+        TellsTurns,
         Turn,
     },
 };
@@ -208,12 +206,16 @@ pub struct Approved {
 impl Approved {
     /// Every PR of the open `tasks` with its approvals in, oldest first, from the store and the verdicts that `carried`
     /// counts: one merged or closed on GitHub stays until the store hears of it.
-    pub fn listed(tasks: &[&Task], roster: &Roster, carried: &Carried) -> Vec<Approved> {
+    pub fn listed(
+        tasks: &[&Task],
+        roster: &Roster,
+        carried: &dyn TellsTurns,
+    ) -> Vec<Approved> {
         let mut listed = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
             for pr in task.linked_prs() {
-                let mut carry = AsTold(carried);
-                let mut turns = task.turns(&mut carry);
+                let mut carry = AsTold(carried.as_ref());
+                let mut turns = task.turns(&mut carry).by(carried);
                 let Ok(turn) = turns.turn(pr);
                 let Some(turn) = turn.filter(Turn::is_complete) else {
                     continue;

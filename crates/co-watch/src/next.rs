@@ -87,11 +87,13 @@ use co_store::{
         StoreError,
     },
     task::{
+        ByThread,
         Carries,
         MergeState,
         Merger,
         Merges,
         Moves,
+        Needs,
         Of,
         Step,
         Task,
@@ -116,6 +118,7 @@ use crate::{
         OpenRequests,
         PERIOD,
         Told,
+        ToldBy,
     },
 };
 
@@ -173,7 +176,7 @@ impl Answer<NextRoute> for Nexts {
             store: &self.store,
             staff: Some(&self.staff),
             limits: &set.limits,
-            told: Some(&told),
+            told: Some(told.by(&set.config)),
             movers: Some(&*self.movers),
             conflicts: conflicts.as_ref().ok(),
             holds: &|prs| self.holds.answer(asking, prs),
@@ -692,8 +695,8 @@ pub struct Reads<'r> {
     pub staff: Option<&'r KeptStaff>,
     /// What the members never take, which says who is off.
     pub limits: &'r StaffLimits,
-    /// What GitHub last told of the open requests.
-    pub told: Option<&'r Told>,
+    /// What GitHub last told of the open requests, with the settings that tell which reviews each needs.
+    pub told: Option<ToldBy<'r>>,
     /// Whose move each open request waits for; none where nobody judges them.
     pub movers: Option<&'r dyn Movers>,
     /// The requests that conflict with their base; none where the record of them did not read.
@@ -878,14 +881,14 @@ impl Next {
             .by_session(member)
             .is_some_and(|one| one.role == MANAGER)
             || open.iter().any(|task| task.managed_by(member));
-        let mut carry = reads.told.map(Told::carried);
+        let told = reads.told.map(ToldBy::told);
+        let mut carry = told.map(Told::carried);
+        let needs: &dyn Needs = reads.told.as_ref().map_or(&ByThread, |told| told);
         let gone = &around.gone;
-        let merging = Merging::read(reads, member, gone, &tasks, &mut carry);
+        let merging = Merging::read(reads, member, gone, &tasks, (&mut carry, needs));
         let mut next = Next {
             conflicts_unread: reads.conflicts.is_none(),
-            behind: reads
-                .told
-                .and_then(|told| Behind::of(told, reads.store.now())),
+            behind: told.and_then(|told| Behind::of(told, reads.store.now())),
             hold: around.roster.hold.as_ref().map(ToString::to_string),
             ..Next::default()
         };
@@ -911,7 +914,7 @@ impl Next {
                 questions: &questions,
                 now: reads.store.now().into(),
             };
-            let owners = task.turns(&mut carry).next_owners(&moves);
+            let owners = task.turns(&mut carry).by(needs).next_owners(&moves);
             let on = owners.on.get(member).into_iter().flatten();
             // What went on to whoever is free is no move of its author's.
             let is_theirs = |pr: &ChangeName| {
@@ -975,7 +978,7 @@ impl Next {
                 }));
             }
         }
-        if let Some(told) = reads.told {
+        if let Some(told) = told {
             next.read_ci(told);
         }
         // One line says it of all.
@@ -1267,7 +1270,7 @@ impl Merging {
         member: &str,
         gone: &Absent,
         tasks: &[Arc<Task>],
-        carry: &mut C,
+        (carry, needs): (&mut C, &dyn Needs),
     ) -> Merging {
         let mut merging = Merging::default();
         if let Some(movers) = reads.movers {
@@ -1277,13 +1280,13 @@ impl Merging {
                 .filter_map(|pr| Some((pr.clone(), movers.current(pr)?)));
             merging.movers.extend(judged);
         }
-        let Some(told) = reads.told else {
+        let Some(told) = reads.told.map(ToldBy::told) else {
             return merging;
         };
         let mut at_merge = Vec::new();
         for task in tasks.iter().map(|task| &**task).filter(|task| task.open()) {
             let managed = task.managed_by(member);
-            let mut turns = task.turns(carry);
+            let mut turns = task.turns(carry).by(needs);
             for pr in task.unsettled_prs() {
                 if !managed && task.developer(pr, gone) != Some(member)
                     || merging.movers.contains_key(pr)

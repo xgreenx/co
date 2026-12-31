@@ -93,6 +93,7 @@ use co_store::{
         Roster,
         Session,
     },
+    settings::Settings,
     stamp::UtcDay as _,
     store::{
         ReadStore,
@@ -852,6 +853,8 @@ pub struct KeptNeeds {
     pub store: Arc<ReadStore>,
     /// The build, which names the tasks that stay with their members.
     pub build: Build,
+    /// The settings, which tell the reviews that a request needs.
+    pub settings: Settings,
 }
 
 impl KeptNeeds {
@@ -872,7 +875,10 @@ impl KeptNeeds {
             Some(session) => staffed.shows(task, session),
             None => staffed.closed.named(task).is_none(),
         };
-        let needs = self.waiting.needs(&self.store)?.shown(shows);
+        let needs = self
+            .waiting
+            .needs(&self.store, &self.settings.now().config)?
+            .shown(shows);
         if form == NeedsForm::Text {
             return Ok(format!("{}{}", Listed(waits.as_deref()), needs.text()));
         }
