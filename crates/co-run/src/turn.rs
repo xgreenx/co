@@ -930,7 +930,7 @@ impl Turn {
             }
         };
         let build_named = copy.as_ref().and_then(|copy| {
-            let named = copy.names_build(&words, named.as_deref());
+            let named = copy.names_build((&what.folder, &words), named.as_deref());
             named
                 .inspect_err(|error| {
                     tracing::warn!(%error, "co run: whether it compiles anew is not known");
