@@ -1431,6 +1431,19 @@ pub struct OpenPull {
     pub commits: Vec<Sha>,
 }
 
+/// The head of an open pull request, as the list of its repository tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenHead {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// Its head commit.
+    pub head: Sha,
+    /// Its base branch.
+    pub base: String,
+    /// Whether it is a draft.
+    pub draft: bool,
+}
+
 /// An open or merged pull request in one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Headline {

@@ -74,6 +74,7 @@ use crate::github::{
         MergeState,
         Merged,
         Note,
+        OpenHead,
         OpenPull,
         Opened,
         PostId,
@@ -1041,6 +1042,11 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             |github| github.open_pulls(repo),
             || Ok(Read::OpenPulls { repo: repo.clone() }),
         )
+    }
+
+    // The daemon alone follows whole accounts, and it reads by itself.
+    fn open_heads(&self, repos: &[Repo]) -> BTreeMap<Repo, Result<Vec<OpenHead>>> {
+        self.app.open_heads(repos)
     }
 
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>> {

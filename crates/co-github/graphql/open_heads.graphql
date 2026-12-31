@@ -1,0 +1,12 @@
+# The open pull requests of a repository, the one that changed last first: its head, its base branch and whether it is a draft.
+# The daemon asks it for all repositories of an account in one query, one aliased `repository` each.
+fragment OpenHeads on Repository {
+  pullRequests(first: 100, states: [OPEN], orderBy: { field: UPDATED_AT, direction: DESC }) {
+    nodes {
+      number
+      headRefOid
+      baseRefName
+      isDraft
+    }
+  }
+}

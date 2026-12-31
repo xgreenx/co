@@ -134,6 +134,13 @@ pub(crate) const SOON: Duration = Duration::from_secs(15);
 /// The shortest time from the start of one look to the next, so that a burst of events is read once.
 const REST: Duration = Duration::from_secs(2);
 
+/// How long no event comes before a look begins that events call for: GitHub tells of one push or merge by several, and one
+/// question answers them all.
+const STILL: Duration = Duration::from_secs(3);
+
+/// The longest that a look waits for that.
+const GATHERS: Duration = Duration::from_secs(10);
+
 /// What GitHub last told of the open requests.
 #[derive(Clone, Debug, Default)]
 pub struct Told {
@@ -222,6 +229,12 @@ impl MovedRepos {
         ) {
             self.spoken.extend(request);
         }
+    }
+
+    /// Takes in that something was done beside `pr` at the head it is known at, as a label or another text: nothing told of it
+    /// says so, but whoever keeps its checks may have missed an event before this one.
+    fn hear_aside(&mut self, pr: PullRequestRef) {
+        self.named.insert(pr);
     }
 
     /// Has `pr` read once more, whatever GitHub told of it.
@@ -753,6 +766,15 @@ impl Told {
     /// Which earlier verdicts count.
     pub fn carried(&self) -> &Carried {
         &self.carried
+    }
+
+    /// The request beside which `event` did something, where it is known at the head that the event names.
+    fn aside(&self, event: &GitHubEvent) -> Option<PullRequestRef> {
+        let (pr, head) = (event.request()?, event.head.as_ref()?);
+        let known = self.of(&pr).and_then(|standing| standing.ci.as_ref());
+        let is_known =
+            known.is_some_and(|ci| ci.head == *head) || self.listed.has(&pr, head);
+        (event.change == Some(PrChange::Aside) && is_known).then_some(pr)
     }
 
     /// Whether `event` starts checks anew at a head where they had ended.
@@ -1488,9 +1510,27 @@ impl OpenRequests {
                         .wait(Instant::now() + self.told().rest(), |mailroom| {
                             (self.changes_in(mailroom) != seen).then_some(())
                         });
+                    self.gathers(seen);
                 }
             })?;
         Ok(())
+    }
+
+    /// Waits until the events that came after `seen` are over: none came for [`STILL`], [`GATHERS`] passed, or somebody asks
+    /// for a request.
+    fn gathers(&self, [mut heard, asked, ..]: [u64; 4]) {
+        let end = Instant::now() + GATHERS;
+        while self.heard.load(Ordering::SeqCst) != heard && Instant::now() < end {
+            heard = self.heard.load(Ordering::SeqCst);
+            let still = end.min(Instant::now() + STILL);
+            let moved = self.room.wait(still, |mailroom| {
+                let [now, asks, ..] = self.changes_in(mailroom);
+                (now != heard || asks != asked).then_some(asks)
+            });
+            if moved.is_some_and(|asks| asks != asked) {
+                return;
+            }
+        }
     }
 
     /// One look at GitHub, which takes the place of the last.
@@ -1652,7 +1692,10 @@ impl Hears for OpenRequests {
         if event.going && !self.told().restarted_by(event) {
             return;
         }
-        self.moved.lock().whole().hear(event);
+        match self.told().aside(event) {
+            Some(pr) => self.moved.lock().whole().hear_aside(pr),
+            None => self.moved.lock().whole().hear(event),
+        }
         self.heard.fetch_add(1, Ordering::SeqCst);
         self.room.wake();
     }

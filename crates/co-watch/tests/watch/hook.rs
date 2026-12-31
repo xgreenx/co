@@ -496,6 +496,8 @@ fn a_pull_request_s_event_says_what_it_did() {
             r#"edited", "changes": {"body": {"from": "a"}}, "a": ""#,
             PrChange::Aside,
         ),
+        ("auto_merge_enabled", PrChange::Edited),
+        ("auto_merge_disabled", PrChange::Edited),
         ("closed", PrChange::State),
         ("reopened", PrChange::State),
         ("synchronize", PrChange::Pushed),

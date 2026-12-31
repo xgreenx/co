@@ -125,6 +125,7 @@ use crate::{
             MergeState,
             Merged,
             Note,
+            OpenHead,
             OpenPull,
             Opened,
             PostId,
@@ -1013,6 +1014,10 @@ impl GitHub for Gh {
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {
         let found: OpenRaw = self.api.repository(repo, OPEN, &[])?;
         Ok(found.of(repo))
+    }
+
+    fn open_heads(&self, repos: &[Repo]) -> BTreeMap<Repo, Result<Vec<OpenHead>>> {
+        self.api.open_heads(repos)
     }
 
     // The App's token may not read a commit's statuses, which stand among its checks.

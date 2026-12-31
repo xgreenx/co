@@ -367,6 +367,25 @@ fn a_request_that_ends_or_is_ready_has_no_checks_read_again() {
     }
 }
 
+/// Something done beside a request that is no draft, as a label or another text, has its checks read again only where it
+/// names another head.
+/// Breaks: read them at each label; or believe those of the head before a push whose event was lost.
+#[test]
+fn what_is_done_beside_a_request_moves_no_check_of_its_head() {
+    let pr: PullRequestRef = PR.parse().expect("a PR link");
+    let other = "f".repeat(40);
+    for (head, reads) in [(HEAD, 1), (other.as_str(), 2)] {
+        let runs = runs_that_ended();
+        let asked = Asked::of(&[runs.as_str(); 2].map(Answer::ok));
+        assert_eq!(asked.reads_at(0), 1);
+        asked.checks.hear(&GitHubEvent {
+            change: Some(PrChange::Aside),
+            ..GitHubEvent::merged(&pr, &head.parse().expect("a sha"))
+        });
+        assert_eq!(asked.reads_at(1), reads, "{head}");
+    }
+}
+
 /// A request whose push and ready mark brought no event is known at its new head and as no draft once any later event of
 /// it comes, such as a label's.
 /// Break: have an event that changes neither its head nor its draft state keep the answer from before it.

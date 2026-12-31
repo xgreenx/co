@@ -3027,7 +3027,7 @@ fn an_open_request_is_read_wherever_somebody_works() {
         github.take_calls();
         shop.requests.list_open(&looks);
         let calls = github.take_calls();
-        calls.get("open_pulls").map_or(0, |called| called.calls)
+        calls.get("open_heads").map_or(0, |called| called.items)
     };
     let told = || {
         let open = shop.open.under_review(&ran);

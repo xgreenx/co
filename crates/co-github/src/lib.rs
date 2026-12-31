@@ -220,6 +220,7 @@ pub use github::{
         Merged,
         MergedAs,
         Note,
+        OpenHead,
         OpenPull,
         Opened,
         Outcome,
