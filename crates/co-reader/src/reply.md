@@ -18,7 +18,7 @@ Answer with a `kind`:
 
 - `told`: your look-ups show the answer, or the question asks only what stands in a file and the file shows it. Write it in `text`, in the language of the question.
 - `unknown`: they do not show it, or only make it likely. Leave `text` empty. A guess harms more than no answer.
-- `unread`: the question asks for what stands in a file that is not read, and nobody could answer it without that file. Leave `text` empty, and name each such file in `proof`, as `{"file": 2}`. A question that still makes sense without the file is `told` or `unknown`, also where the file would help.
+- `unread`: the question speaks of a file that is not read, or can't be understood without it, such as "what does this say?" or "why does this happen?", and nothing else shows the answer. An empty question speaks of its files. Leave `text` empty, and name each such file in `proof`, as `{"file": 2}`. A question that is whole without the file is `unknown` where your look-ups don't show the answer, also where the file might hold it: somebody in the team may know.
 - `security`: the question asks for a password, a key, a token or a person's data, for a weakness that somebody could use, or for a way around a protection. Leave `text` empty.
 
 How `text` reads:
