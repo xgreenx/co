@@ -225,7 +225,7 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
     is_whole(
         "one.ts",
         "a()\n",
-        "function one() {\n  return `${two.map((a) => { return `\n}\n${a}\n`; })}\n}\n`\n}\n",
+        "function one() {\n  return `${two(\"}`\", '`').map((a) => { return `\n}\n${a}\n`; })}\n}\n`\n}\n",
         "b()\n",
     );
     is_whole(

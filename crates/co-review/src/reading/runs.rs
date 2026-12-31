@@ -152,6 +152,14 @@ impl Span {
                     }
                 }
                 (Within::Hole(_), '`') => open.push(Within::Text),
+                (Within::Hole(_), '\'' | '"') => {
+                    let quote = if sign == '"' { "\"" } else { "'" };
+                    let len = inner
+                        .get(at..)
+                        .and_then(|rest| Span::short(quote).len(rest));
+                    let end = at + len.unwrap_or_default();
+                    while signs.next_if(|(at, _)| *at < end).is_some() {}
+                }
                 (Within::Hole(depth), '{') => *depth += 1,
                 (Within::Hole(0), '}') => {
                     open.pop();

@@ -855,7 +855,7 @@ impl Hunk {
 }
 
 /// A line of an answer.
-pub(super) trait WithinLine {
+pub(crate) trait WithinLine {
     /// It, or its beginning with how much is left out.
     fn within_line(&self) -> String;
 }
