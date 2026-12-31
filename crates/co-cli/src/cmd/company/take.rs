@@ -7,7 +7,12 @@ use std::{
     str::FromStr,
 };
 
-use clap::Args;
+use clap::{
+    ArgMatches,
+    Args,
+    FromArgMatches,
+    error::ErrorKind,
+};
 use co_core::{
     AnsweredPoint,
     Beginning as _,
@@ -125,6 +130,77 @@ impl FromStr for Named {
     }
 }
 
+/// The words that say what is taken.
+#[derive(Debug, Args)]
+struct TakeWords {
+    /// The task; or a research, `developer/research/T-0001/Menu`, whose waiting questions you answer in this conversation. Your
+    /// chat goes there by itself once nothing runs in its background.
+    id: Option<Named>,
+    /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
+    row: Vec<String>,
+}
+
+/// What they name.
+#[derive(Debug)]
+enum What {
+    /// Nothing: the free rows are listed.
+    Free,
+    /// A row of a task, by one word of its name or more.
+    Row(TaskId, Vec<String>),
+    /// A research where a question waits.
+    Research(Action),
+}
+
+impl TryFrom<TakeWords> for What {
+    type Error = clap::Error;
+
+    fn try_from(words: TakeWords) -> Result<Self, clap::Error> {
+        let TakeWords { id, row } = words;
+        match id {
+            None => Ok(What::Free),
+            Some(Named::Task(id)) if row.is_empty() => Err(clap::Error::raw(
+                ErrorKind::MissingRequiredArgument,
+                format!("name the row of {id} too; `co take` alone lists the free ones"),
+            )),
+            Some(Named::Task(id)) => Ok(What::Row(id, row)),
+            Some(Named::Research(research)) if row.is_empty() => {
+                Ok(What::Research(research))
+            }
+            Some(Named::Research(research)) => Err(clap::Error::raw(
+                ErrorKind::UnknownArgument,
+                format!(
+                    "{research} is taken by itself: leave out `{}`",
+                    row.join(" ")
+                ),
+            )),
+        }
+    }
+}
+
+impl FromArgMatches for What {
+    fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+        TakeWords::from_arg_matches(matches)?.try_into()
+    }
+
+    fn update_from_arg_matches(
+        &mut self,
+        matches: &ArgMatches,
+    ) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
+impl Args for What {
+    fn augment_args(command: clap::Command) -> clap::Command {
+        TakeWords::augment_args(command)
+    }
+
+    fn augment_args_for_update(command: clap::Command) -> clap::Command {
+        TakeWords::augment_args_for_update(command)
+    }
+}
+
 /// How many characters of the plan's line of a row before it a take prints.
 const BEFORE: usize = 900;
 
@@ -132,11 +208,8 @@ const BEFORE: usize = 900;
 /// you can take now. With one that you have, print again what its take said.
 #[derive(Debug, Args)]
 pub struct TakeArgs {
-    /// The task; or a research, `developer/research/T-0001/Menu`, whose waiting questions you answer in this conversation. Your
-    /// chat goes there by itself once nothing runs in its background.
-    id: Option<Named>,
-    /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
-    row: Vec<String>,
+    #[command(flatten)]
+    what: What,
     /// Another row to take with it, once for each. One that is gone meanwhile is left out.
     #[arg(long, requires = "row")]
     with: Vec<String>,
@@ -172,10 +245,10 @@ impl Command for TakeArgs {
 
     /// The rows it takes; the list of the free ones is about none.
     fn about(&self) -> Option<About> {
-        let Some(Named::Task(id)) = &self.id else {
+        let What::Row(id, row) = &self.what else {
             return None;
         };
-        let rows = self.row.first().into_iter().chain(&self.with);
+        let rows = row.first().into_iter().chain(&self.with);
         Some(About::default().rows(rows).within(id))
     }
 
@@ -185,8 +258,7 @@ impl Command for TakeArgs {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let TakeArgs {
-            id,
-            row,
+            what,
             with,
             alone,
             because,
@@ -198,19 +270,14 @@ impl Command for TakeArgs {
         } = self;
         let place = &ctx.company;
         let out = &mut *ctx.out;
-        let Some(id) = id else {
-            let free = ask::<FreeRoute>(place.daemon()?, &(), ANSWER)?;
-            out.print(format_args!("{free}\n"))?;
-            return Ok(ExitCode::SUCCESS);
-        };
-        let id = match id {
-            Named::Task(id) if row.is_empty() => {
-                return Err(Refusal::new(format!(
-                    "name the row of {id} too; `co take` alone lists the free ones"
-                )));
+        let (id, row) = match what {
+            What::Row(id, row) => (id, row),
+            What::Free => {
+                let free = ask::<FreeRoute>(place.daemon()?, &(), ANSWER)?;
+                out.print(format_args!("{free}\n"))?;
+                return Ok(ExitCode::SUCCESS);
             }
-            Named::Task(id) => id,
-            Named::Research(research) if row.is_empty() => {
+            What::Research(research) => {
                 ask::<TakeResearchRoute>(place.daemon()?, &research, ANSWER)?;
                 let owed = place.owed_at(&NamedAction::Key(research.clone()))?;
                 out.print(format_args!(
@@ -218,12 +285,6 @@ impl Command for TakeArgs {
                      answer each with `co msg send <who asks> --re <id>`.\n{owed}"
                 ))?;
                 return Ok(ExitCode::SUCCESS);
-            }
-            Named::Research(research) => {
-                return Err(Refusal::new(format!(
-                    "{research} is taken by itself: leave out `{}`",
-                    row.join(" ")
-                )));
             }
         };
         let store = place.store(&checked)?;

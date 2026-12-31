@@ -1172,7 +1172,7 @@ fn a_question_is_taken_on_by_the_name_of_its_research() {
         (&["take", &case.task], "name the row"),
     ] {
         let refused = case.co("dev-9", args, "");
-        assert_eq!(refused.code, Some(1), "{args:?}: {}", refused.out);
+        assert_eq!(refused.code, Some(2), "{args:?}: {}", refused.out);
         assert!(refused.err.contains(why), "{args:?}: {}", refused.err);
     }
     let asked = asked.lock().expect("the asks");
