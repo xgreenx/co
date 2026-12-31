@@ -188,31 +188,34 @@ fn is_sign(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// The first of `names` that is one item alone in the last index of the clone `here`, in the daemon's folder `state`; none past
-/// [`LOOK`], or where nothing reads, logged.
-fn one_item(here: Here, state: PathBuf, names: Vec<String>) -> Option<String> {
-    let (tells, told) = mpsc::channel();
-    thread::spawn(move || {
-        let look = || -> Result<Option<String>, Refusal> {
-            let index = Shelves::of(&here, &state, None).last()?;
-            let is_one = |index: &Index, name: &str| {
-                matches!(index.meant(name, None), Meant::One(..))
+impl Here {
+    /// The first of `names` that is one item alone in the last index of the clone, in the daemon's folder `state`; none past
+    /// [`LOOK`], or where nothing reads, logged.
+    fn one_item(self, state: PathBuf, names: Vec<String>) -> Option<String> {
+        let (tells, told) = mpsc::channel();
+        thread::spawn(move || {
+            let look = || -> Result<Option<String>, Refusal> {
+                let index = Shelves::of(&self, &state, None).last()?;
+                let is_one = |index: &Index, name: &str| {
+                    matches!(index.meant(name, None), Meant::One(..))
+                };
+                Ok(index.and_then(|index| {
+                    names.into_iter().find(|name| is_one(&index, name))
+                }))
             };
-            Ok(index
-                .and_then(|index| names.into_iter().find(|name| is_one(&index, name))))
-        };
-        // Past the time nobody listens.
-        drop(tells.send(look()));
-    });
-    match told.recv_timeout(LOOK) {
-        Ok(Ok(name)) => name,
-        Ok(Err(error)) => {
-            tracing::debug!(%error, "co hook: no index tells the searched names");
-            None
-        }
-        Err(error) => {
-            tracing::debug!(%error, "co hook: the searched names were not found in time");
-            None
+            // Past the time nobody listens.
+            drop(tells.send(look()));
+        });
+        match told.recv_timeout(LOOK) {
+            Ok(Ok(name)) => name,
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "co hook: no index tells the searched names");
+                None
+            }
+            Err(error) => {
+                tracing::debug!(%error, "co hook: the searched names were not found in time");
+                None
+            }
         }
     }
 }
@@ -244,7 +247,7 @@ impl Lines {
         }
         let folder = call.works_in(cwd, home)?;
         let here = Here::of(&folder, &company.records_home().ok()?).ok()?;
-        let Some(name) = one_item(here, company.state_dir().ok()?, names.clone()) else {
+        let Some(name) = here.one_item(company.state_dir().ok()?, names.clone()) else {
             for name in &names {
                 self.marks(conversation, &missed(name));
             }
