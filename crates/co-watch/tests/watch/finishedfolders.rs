@@ -47,6 +47,7 @@ use crate::duties::Desk;
 
 const TASK: &str = "T-0001";
 const DEVELOPER: &str = "local_developer";
+const LEAD: &str = "local_team-lead";
 const NOW: &str = "2026-12-18T00:00:00+00:00";
 const PULL: &str = "https://github.com/acme/engine/pull/7";
 
@@ -82,6 +83,8 @@ struct Case {
     rounds: Arc<Rounds>,
     folder: TempDir,
     runs: Runs,
+    /// The members whose chats change their conversation.
+    exchanged: Vec<&'static str>,
 }
 
 impl Case {
@@ -97,17 +100,20 @@ impl Case {
             rounds: Arc::default(),
             folder,
             runs,
+            exchanged: Vec::new(),
         }
     }
 
     fn turn(&self) -> Passed {
         self.desk.at(NOW);
-        self.desk.duties.turn(&mut FinishedFolders {
+        let duties = self.desk.exchanging(&self.exchanged);
+        duties.turn(&mut FinishedFolders {
             ends: Arc::clone(&self.rounds) as Arc<_>,
             github: Arc::new(FakeGitHub::default()),
             staff: Arc::clone(&self.desk.staff),
             store: Arc::clone(self.desk.store.reading()),
             runs: self.runs.clone(),
+            sends: duties.sends.clone(),
         })
     }
 
@@ -143,7 +149,7 @@ fn an_owner_is_asked_once_of_each_folder_in_one_message() {
         ("dry-developer", "work/dry-developer/engine", 5, lost),
         ("dry-gone", "work/dry-gone/engine", 6, lost),
     ]);
-    let text = "**Say of each of these folders of dry-developer whether it may go.** Its work is over, and what it holds is saved \
+    let text = "**Say of each of these folders of yours whether it may go.** Its work is over, and what it holds is saved \
                 nowhere else:\n\
                 - `work/dry-developer/numbers`, 2 MB: no repository on GitHub has it\n\
                 - `work/dry-developer/engine`, 2 MB: in no commit: brake.rs\n\
@@ -156,6 +162,30 @@ fn an_owner_is_asked_once_of_each_folder_in_one_message() {
 
     case.asks(&[("dry-developer", numbers.1, 9, None)]);
     assert_eq!(case.told().len(), 1);
+}
+
+/// Breaks: ask a lead of a worker's folder, which they can't judge; ask no lead of their own; or go on holding a folder as asked
+/// of whose owner reads no letters any more, and no list names it.
+#[test]
+fn a_lead_is_asked_of_their_own_folders_alone() {
+    let mut case = Case::new();
+    let numbers = ("dry-developer", "work/dry-developer/numbers", 4, None);
+    case.asks(&[numbers]);
+    assert_eq!(case.told().len(), 1);
+
+    case.exchanged = vec![DEVELOPER];
+    case.desk.works(&[], &[]);
+    let own = ("dry-team-lead", "work/dry-team-lead/notes", 5, None);
+    case.asks(&[numbers, own]);
+    let told = case.told();
+    let [(to, text)] = told.as_slice() else {
+        panic!("{told:?}")
+    };
+    assert_eq!(to, LEAD);
+    assert!(text.contains(own.1) && !text.contains(numbers.1), "{text}");
+    assert_eq!(case.told(), []);
+    let asked = case.rounds.told.lock().expect("one at a time").1.clone();
+    assert_eq!(asked, [(own.1.to_owned(), 5)].into());
 }
 
 /// Break: send a list that no message can hold.

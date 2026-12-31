@@ -22,12 +22,14 @@ impl Starting<'_> {
             return Ok(());
         }
         let runs = self.queue()?;
+        let sends = self.duties.sends.clone();
         self.start(FinishedFolders {
             ends: Arc::new(disk.clone()),
             github: daemon.github(),
             staff: Arc::clone(staff),
             store: Arc::clone(daemon.store.reading()),
             runs,
+            sends,
         })
     }
 }
