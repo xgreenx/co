@@ -85,8 +85,6 @@ const LATE: &str = "co/plain/late.jsonl";
 const FAILED: &str = "co/plain/failed.jsonl";
 /// How long a look that takes too long has to end once told.
 const GRACE: Duration = Duration::from_millis(100);
-/// The programs whose files are not of this machine, and `co`, which knows what it printed.
-const ELSEWHERE: [&str; 3] = ["ssh", "docker", "co"];
 
 /// `co hook beside`.
 #[derive(Debug, Args)]
@@ -137,16 +135,12 @@ pub(crate) fn is_file(path: &str) -> bool {
 
 impl ShowsCode for ToolCall {
     fn may_show_code(&self) -> bool {
-        let is_elsewhere = |word: &str| {
-            let program = word.rsplit('/').next().unwrap_or(word);
-            ELSEWHERE.contains(&program)
-        };
         !self.went_to_a_file()
             && match &*self.tool_name {
                 "Read" => true,
                 "Bash" | "Grep" => {
                     !self.showed().is_empty()
-                        && !self.tool_input.programs().any(is_elsewhere)
+                        && !self.tool_input.valued().is_passed_over()
                         && (self.hits().next().is_some() || self.names().has_files())
                 }
                 _ => false,
