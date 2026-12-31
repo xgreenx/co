@@ -350,13 +350,7 @@ impl<R> Watches<R> {
             self.sends.take_back(&before.text)?;
         }
         self.finds_called(stands);
-        // Nobody reads what is for one who left the staff, and the managers get what is for one who is off: the role is called
-        // anew.
-        let directory = self.sends.staff.reach()?.directory;
-        let limits = &self.sends.settings.now().limits;
-        stands.heard.retain(|to| {
-            directory.left(to).is_none() && limits.off(directory.label(to)).is_none()
-        });
+        self.forgets_gone(stands)?;
         if tell.notice {
             let heard = mem::take(&mut stands.heard);
             // A record of before says nothing of who heard it.
@@ -388,6 +382,17 @@ impl<R> Watches<R> {
             .collect();
         tells.extend(others);
         Ok(tells)
+    }
+
+    /// Takes out who left the staff, for whom nobody reads, and who is off, whose messages the managers get: the role is called
+    /// anew in their place.
+    fn forgets_gone(&self, stands: &mut Stands) -> Result<(), NoticeError> {
+        let directory = self.sends.staff.reach()?.directory;
+        let limits = &self.sends.settings.now().limits;
+        stands.heard.retain(|to| {
+            directory.left(to).is_none() && limits.off(directory.label(to)).is_none()
+        });
+        Ok(())
     }
 
     /// The alarm `text` for `role`: to each member of it at work that heard one since all was well, else to the role. Where
@@ -609,6 +614,7 @@ impl<R: CommandRunner + Send + Sync + 'static> Duty for Watches<R> {
             if let Some(asked) = &mut stands.asked {
                 let (text, left) = self.unread(watch, asked, now);
                 if let Some(text) = text {
+                    self.forgets_gone(stands)?;
                     tells.extend(self.calls(stands, TEAM_LEAD, &text)?);
                 }
                 next = left.map_or(next, |left| next.min(left));
