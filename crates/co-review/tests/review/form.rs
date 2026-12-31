@@ -425,7 +425,8 @@ fn an_answer_goes_to_no_other_trace_of_its_number() -> Outcome {
 }
 
 /// Breaks: take a review whose reviewer did not have a part of the change printed; name one part alone of three; ask for a
-/// part again that was printed; or let two calls that print at once take a mark from each other, or what the form says.
+/// part again that was printed; let two calls that print at once take a mark from each other, or what the form says; or have an
+/// approve after a push say that a change was read of which a part was never printed.
 #[test]
 fn a_form_names_each_part_of_the_change_that_was_not_printed() -> Outcome {
     let case = Case::by_role()?;
@@ -461,6 +462,23 @@ fn a_form_names_each_part_of_the_change_that_was_not_printed() -> Outcome {
     assert_eq!(fs::read_to_string(&path)?, written);
     text.write(&folder)?;
     assert_eq!(unread()?, all, "another text");
+
+    let says_read = || -> Outcome<bool> {
+        let old = ReviewForm::of(&path, &pull(URL))?;
+        let (fresh, to_answer) = case.form_asking("peer", &NoCallers)?;
+        let mut kept = fresh.keeping(old, &to_answer, Some(&files("src/other.rs")))?;
+        assert!(!kept.is_given(), "nobody read the new head yet");
+        kept.approves(&Approves {
+            sha: Some(case.head.clone()),
+            ..Approves::default()
+        })?;
+        Ok(kept.is_given())
+    };
+    assert!(!says_read()?, "no part was printed");
+    for number in 1..=3 {
+        Reading::prints(&folder, number)?;
+    }
+    assert!(says_read()?, "each part was printed");
     Ok(())
 }
 

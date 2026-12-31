@@ -259,7 +259,9 @@ impl ReviewForm {
         }
         edited(&mut self.checks, |_, check: &mut Check| {
             let passed = line.checks.contains(&check.check);
-            let says = passed || (line.critical.is_some() && check.passed.is_none());
+            // The reason stands for a check that a file asks for, and for no other word of the reviewer.
+            let is_left = check.passed.is_none() && !check.files.is_empty();
+            let says = passed || (line.critical.is_some() && is_left);
             if says {
                 check.passed = Some(passed);
             }

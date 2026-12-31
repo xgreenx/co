@@ -1560,7 +1560,7 @@ fn why_a_request_is_critical_stays_until_its_check_passes() {
 }
 
 /// Breaks: refuse the approve of who read the whole change before a push for what they read; take it without the commit; or
-/// drop a check that the reviewer named, or take it for said of the new commit.
+/// drop a check that the reviewer named, take it for said of the new commit, or for one that `--critical` answers.
 #[test]
 fn an_approve_after_a_push_says_what_its_reviewer_was_given() {
     const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -1591,6 +1591,18 @@ fn an_approve_after_a_push_says_what_its_reviewer_was_given() {
         "co verdict {URL} approve --last --sha {NEXT} --checks not-critical,build"
     );
     assert!(bare.contains(&line), "{bare}");
+    let critical = [
+        "approve",
+        "--sha",
+        NEXT,
+        "--critical",
+        "it says who may merge",
+    ];
+    let critical = refused(&spoken, &critical);
+    assert!(
+        critical.contains(".checks[1].passed: is empty"),
+        "{critical}"
+    );
     let words = ["approve", "--sha", NEXT, "--checks", "not-critical,build"];
     let (handed, said) = spoken.hands_in(&words);
     handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
