@@ -232,11 +232,9 @@ fn files_whose_last_commits_are_not_told_are_counted() -> Outcome {
     put("two\n")?;
     clone.path.put("new.txt", "new\n")?;
     let head = clone.path.commit_all("all of them");
-    let change = Change {
-        base: base.parse()?,
-        head: head.parse()?,
-        ..Change::try_from(&clone.pr())?
-    };
+    let mut change = Change::try_from(&clone.pr())?;
+    change.base = base.parse()?;
+    change.head = head.parse()?;
     let checkout = Checkout::at(&clone.path);
 
     let told = Whole::of(&change, &checkout)?.history(&checkout);
