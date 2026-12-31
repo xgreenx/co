@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use co_core::PullRequestRef;
 use co_messages::members::KeptStaff;
 use co_store::settings::Settings;
 use jiff::Timestamp;
@@ -64,6 +65,23 @@ impl<J: LooksAtMerges> Duty for FirstLooks<J> {
     ) -> Result<Vec<Tell>, PassError> {
         self.looks.judges_due()?;
         let limits = &self.settings.now().limits;
-        Ok(told.tells(self.looks.found(), &self.staff, limits)?)
+        let judge = self.looks.judge();
+        let joint = |pr: &PullRequestRef| judge.joint(pr);
+        let mut tells = told.tells(self.looks.found(), &joint, &self.staff, limits)?;
+        if tells.is_empty() {
+            return Ok(Vec::new());
+        }
+        // A merge takes the merge line away before the tasks hear of it, and nobody hands in what merged.
+        let prs: Vec<PullRequestRef> = tells.keys().cloned().collect();
+        match judge.ended(&prs) {
+            Ok(ended) => {
+                tells.retain(|pr, _| !ended.contains(pr));
+                told.forget(&ended);
+            }
+            Err(why) => {
+                tracing::warn!(%why, "co_watch::firstlooks: whether what is told of has ended is not known");
+            }
+        }
+        Ok(tells.into_values().flatten().collect())
     }
 }
