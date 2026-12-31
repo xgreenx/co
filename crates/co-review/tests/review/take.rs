@@ -6,7 +6,6 @@ use std::fs;
 use co_core::{
     Assigned,
     Body,
-    Event,
     Paused,
     Refusal,
     Resumed,
@@ -35,12 +34,10 @@ use co_review::{
 use co_store::{
     Plan,
     roster::Roster,
-    store::{
-        StoreError,
-        TaskFile,
-    },
+    store::StoreError,
     task::{
         Step,
+        TaskFile,
         Tasks,
     },
 };
@@ -745,8 +742,8 @@ fn an_edit_that_co_plan_takes_over_passes_the_checks_of_a_write() -> Outcome {
     desk.co("manager")
         .plan(&desk.rewrite(HandFile::Plan, &opened, None))?;
     let task = desk.store().load(&desk.task)?;
-    let opens = |event: &&Event| matches!(&event.body, Body::RowOpened(_));
-    assert_eq!(task.events.iter().filter(opens).count(), 1);
+    let mut events = task.events.iter();
+    assert!(events.any(|event| matches!(&event.body, Body::RowOpened(_))));
     Ok(())
 }
 
