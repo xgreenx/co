@@ -13,11 +13,13 @@ use std::{
 };
 
 use co_cli::cmd::slack::{
+    context::Reads,
     handed::Handed,
     members::{
         ForgetRoute,
         Members,
     },
+    merged::SETTINGS,
     posted::DOOR,
     tasks::TakesTasks,
 };
@@ -30,6 +32,7 @@ use co_core::{
         ask,
     },
 };
+use co_fixtures::github::Repo as _;
 use co_messages::{
     answer::Answer,
     server::Server,
@@ -62,6 +65,7 @@ use crate::{
         message,
         words,
     },
+    shelf::commits,
 };
 
 const LOG: &[u8] = b"The door is stuck.\n";
@@ -72,6 +76,7 @@ fn file(number: u32, bytes: &[u8]) -> GivenFile {
         number,
         name: format!("<!channel> {number}.log").into(),
         earlier: false,
+        in_mail: false,
         content: FileContent::Read(bytes.to_vec().into()),
     }
 }
@@ -149,6 +154,40 @@ fn a_task_s_message_says_where_its_files_lie_and_why_one_is_not_there() -> Outco
     );
     assert!(got[0].text.contains(&list), "{}", got[0].text);
     assert_eq!(got[0].files.len(), 1);
+    Ok(())
+}
+
+/// Whoever sent an e-mail wrote the files inside it, not who forwarded it. Breaks: hand the manager one that the settings keep from
+/// them, or its name; say that its asker posted it; or let nobody read it.
+#[test]
+fn a_file_inside_a_mail_reaches_the_manager_by_the_settings_alone() -> Outcome {
+    let inside = GivenFile {
+        in_mail: true,
+        ..file(2, OTHER)
+    };
+    let files = vec![file(1, LOG), inside];
+    for is_shown in [false, true] {
+        let office = Office::open()?;
+        if is_shown {
+            let main = office.folder.path().join("company");
+            let settings = fs::read_to_string(main.join(SETTINGS))?;
+            let settings = format!("manager_reads = \"everybody\"\n{settings}");
+            commits(&main, SETTINGS, &settings)?;
+            main.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        }
+        office.tasks.hand(&task(1, files.clone()))?;
+        let got = office.got(MANAGER)?;
+        let text = &got[0].text;
+        let said = "\n- File 2, inside an e-mail that Ada forwarded";
+        assert!(text.contains(said), "{text}");
+        assert_eq!(text.contains("2.log"), is_shown, "{text}");
+        assert_eq!(got[0].files.len(), 1 + usize::from(is_shown));
+        let id = "S-0001".parse()?;
+        let all = office.tasks.thread(id, Reads::All)?;
+        let lies = office.lies(OTHER)?;
+        assert!(all.contains(&lies[0].display().to_string()), "{all}");
+        assert!(office.tasks.thread(id, Reads::Allowed).is_err());
+    }
     Ok(())
 }
 

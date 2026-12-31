@@ -3,11 +3,13 @@
 
 use std::{
     fmt,
+    ops,
     path::PathBuf,
 };
 
 use co_core::{
     Approvals,
+    ChatTaskId,
     Refusal,
 };
 use co_messages::{
@@ -28,6 +30,7 @@ use co_reader::{
     GivenFile,
     LeftOut,
 };
+use co_slack::ManagerReads;
 use serde::{
     Deserialize,
     Serialize,
@@ -50,6 +53,9 @@ pub struct Posted {
     pub name: FileName,
     /// Whether it came with something said before the message.
     pub earlier: bool,
+    /// Whether it lay inside an e-mail that somebody forwarded.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub in_mail: bool,
     /// What there is of it.
     pub content: PostedContent,
 }
@@ -65,6 +71,11 @@ pub enum PostedContent {
 }
 
 impl Posted {
+    /// Whether the manager gets it where the settings say `reads`: what lay inside an e-mail is from whoever sent that.
+    pub fn is_shown(&self, reads: ManagerReads) -> bool {
+        !self.in_mail || reads == ManagerReads::Everybody
+    }
+
     /// The file as a message carries it; none where nothing of it is kept.
     pub fn attached(&self) -> Option<Attached> {
         match &self.content {
@@ -118,6 +129,7 @@ impl Keeps<'_> {
                 number: file.number,
                 name,
                 earlier: file.earlier,
+                in_mail: file.in_mail,
                 content,
             })
         });
@@ -152,6 +164,10 @@ pub struct Listing<'l> {
     pub files: &'l [Posted],
     /// Who posted them.
     pub by: &'l str,
+    /// The number of the message they came with.
+    pub id: ChatTaskId,
+    /// Whose words the reader gets.
+    pub reads: ManagerReads,
     /// Where the bytes lie.
     pub words: &'l Words,
 }
@@ -181,7 +197,19 @@ impl fmt::Display for Listing<'_> {
                 true => ", from before in the thread",
                 false => "",
             };
-            write!(f, "\n- File {}{earlier}", file.number)?;
+            write!(f, "\n- File {}", file.number)?;
+            if file.in_mail {
+                write!(f, ", inside an e-mail that {} forwarded", self.by)?;
+            }
+            f.write_str(earlier)?;
+            if !file.is_shown(self.reads) {
+                write!(
+                    f,
+                    ": not shown here. An assistant reads of it with `co slack thread {}`",
+                    self.id
+                )?;
+                continue;
+            }
             match &file.content {
                 PostedContent::Kept(stored) => {
                     let attached = stored.clone().named(file.name.clone());
