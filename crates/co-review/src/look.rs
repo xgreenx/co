@@ -15,6 +15,8 @@ use co_core::{
     TaskId,
 };
 use co_store::{
+    Joint,
+    order::Subtask,
     store::ReadStore,
     task::{
         Of,
@@ -79,6 +81,15 @@ pub struct Untold {
     rows: Vec<(String, Option<String>)>,
 }
 
+impl Untold {
+    /// What of it other members than the one named `own` have to say; none where that is nothing.
+    fn of_others(mut self, own: Option<&String>) -> Option<Untold> {
+        self.rows
+            .retain(|(_, by)| by.is_some() && by.as_ref() != own);
+        (!self.rows.is_empty()).then_some(self)
+    }
+}
+
 impl fmt::Display for Untold {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Untold { task, pr, rows } = self;
@@ -119,6 +130,39 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task: task.id.clone(),
             pr: pr.clone(),
             rows,
+        }))
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The rows of `pr` as its author has them beside those of others; none where no other member took an open one, or its
+    /// author has none.
+    pub fn joint(&self, pr: &PullRequestRef) -> Result<Option<Joint>, CompanyError> {
+        let listing = self.store.as_ref().tasks()?;
+        let Some(task) = listing.task_of(&pr.into()) else {
+            return Ok(None);
+        };
+        let author = task.prs.get(pr).and_then(|author| task.names.get(author));
+        let plan = self.store.as_ref().plan(&task.id)?;
+        let of_pr = task.rows_of(pr, Of::Work);
+        let rows = plan.open_rows();
+        let taken = rows
+            .iter()
+            .filter(|row| of_pr.iter().any(|id| id == row.id()))
+            .filter_map(|row| Some((row.id(), row.taker()?)));
+        let (own, others): (Vec<_>, Vec<_>) =
+            taken.partition(|(_, by)| author.is_some_and(|author| author == by));
+        let (Some((row, _)), false) = (own.first(), others.is_empty()) else {
+            return Ok(None);
+        };
+        let untold = self.untold_looks(task, pr)?;
+        let lacks = untold.and_then(|untold| untold.of_others(author));
+        Ok(Some(Joint {
+            own: Subtask {
+                task: task.id.parse().map_err(Refusal::of)?,
+                row: (*row).to_owned(),
+            },
+            filled: lacks.is_none() && self.asks_authors()?,
         }))
     }
 }
@@ -227,16 +271,11 @@ impl Company<'_> {
             return Ok(());
         }
         let task = self.store.load(task_id.as_str())?;
-        let Some(mut untold) = self.untold_looks(&task, pr)? else {
-            return Ok(());
-        };
         let own = task.names.get(task.member_id(&self.session.id));
-        untold
-            .rows
-            .retain(|(_, by)| by.is_some() && by.as_ref() != own);
-        match untold.rows.is_empty() {
-            true => Ok(()),
-            false => Err(Refusal::new(untold.to_string().trim_end()).into()),
+        let untold = self.untold_looks(&task, pr)?;
+        match untold.and_then(|untold| untold.of_others(own)) {
+            None => Ok(()),
+            Some(untold) => Err(Refusal::new(untold.to_string().trim_end()).into()),
         }
     }
 }
