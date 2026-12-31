@@ -56,6 +56,7 @@ impl ReviewForm {
                 let named = to_raw_value(&Check {
                     check: check.clone(),
                     files: Vec::new(),
+                    named: true,
                     passed: Some(true),
                 });
                 self.checks.push(named.map_err(FormError::Unwritten)?);

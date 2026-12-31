@@ -309,9 +309,12 @@ impl Refuses for FormError {}
 #[serde(deny_unknown_fields)]
 struct Check {
     check: String,
-    /// The files that ask for it, for who reads the form; none for one that its reviewer named.
+    /// The files that ask for it, for who reads the form.
     #[serde(default)]
     files: Vec<String>,
+    /// Whether its reviewer named it, and no file asks for it.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    named: bool,
     /// Whether it passed, which its reviewer says.
     passed: Option<bool>,
 }
@@ -328,7 +331,7 @@ impl Check {
     fn kept(blank: Vec<Box<RawValue>>, said: &[Box<RawValue>]) -> Vec<Box<RawValue>> {
         let name = |raw: &RawValue| raw.says::<CheckName>().map(|one| one.check);
         let named = said.iter().filter(|raw| {
-            let own = raw.says::<Check>().is_some_and(|one| one.files.is_empty());
+            let own = raw.says::<Check>().is_some_and(|one| one.named);
             own && !blank.iter().any(|blank| name(blank) == name(raw))
         });
         let named: Vec<Box<RawValue>> = named.cloned().collect();
@@ -349,7 +352,7 @@ impl Check {
         })?;
         said.retain(|raw| {
             let check: Option<Check> = raw.says();
-            check.is_some_and(|check| check.files.is_empty())
+            check.is_some_and(|check| check.named)
         });
         Ok(Check::kept(blank, &said))
     }
@@ -964,6 +967,7 @@ impl Known<'_> {
         raw(self.checks.iter().map(|(check, files)| Check {
             check: (*check).to_owned(),
             files: files.iter().map(|file| (*file).to_owned()).collect(),
+            named: false,
             passed: None,
         }))
     }
