@@ -1,1 +1,0 @@
-- **A pin of co may name a program that this machine built,** by `built = "here"` beside its SHA-256. Its trial, its merge and its install take that one kept file, and each compares it with the pin and with the record beside it. A program of a release needs GitHub's signed record as before.

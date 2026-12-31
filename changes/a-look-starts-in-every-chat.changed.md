@@ -1,1 +1,0 @@
-- **A plain read brings whole functions in a chat under the readers' lock too:** its look no longer starts a second lock below the first. A look that fails is noted with its reason in `~/.cache/co/plain/failed.jsonl`, and one takes no more than the time that its hook has left.

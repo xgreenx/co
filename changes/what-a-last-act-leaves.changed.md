@@ -1,2 +1,0 @@
-- **`co verdict --last` goes on where it asks its giver to write to the author,** as after a `changes` beside the seats: the turn no longer ends over that line.
-- **The end of a workflow's run reaches the member who started it,** also where the call that started it ended behind the turn's last act.
