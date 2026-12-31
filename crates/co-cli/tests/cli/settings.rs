@@ -3914,6 +3914,13 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
         ),
         ("questions.toml", "uses", ASKS, SwitchPosition::Off),
         ("questions.toml", "uses", &uses, SwitchPosition::On),
+        ("reviews.toml", "printed.outline", "", SwitchPosition::Off),
+        (
+            "reviews.toml",
+            "printed.outline",
+            "[printed]\noutline = true\n",
+            SwitchPosition::On,
+        ),
         ("disk.toml", "finished", DISK, SwitchPosition::Off),
         ("disk.toml", "finished", &names, SwitchPosition::Told),
         ("disk.toml", "finished", &deletes, SwitchPosition::On),

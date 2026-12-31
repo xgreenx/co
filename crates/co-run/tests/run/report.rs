@@ -83,6 +83,7 @@ impl Programs {
             branch: "work".to_owned(),
             hosted: None,
             runners: Runners::of(&Build::at(SAMPLE))?,
+            row: None,
             command: command.iter().map(|word| (*word).to_owned()).collect(),
         };
         let words = Report::of(&job.commit).command(sent, &job.runners);

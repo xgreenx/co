@@ -261,3 +261,11 @@ why = "nobody has measured whether its readers then need fewer steps"
 needs = "a comparison with and without it, then `callers = true` under `[plain_code]`"
 by = "team-lead"
 switch = { file = "triggers.toml", key = "plain_code.callers" }
+
+[[feature]]
+name = "the outline of a changed file"
+does = "adds to a review the head of each changed file and a line for each item that the change leaves as it is"
+why = "it takes room that the code around a change fills"
+needs = "reviews in which a reader looked for what else a changed file holds"
+by = "team-lead"
+switch = { file = "reviews.toml", key = "printed.outline" }

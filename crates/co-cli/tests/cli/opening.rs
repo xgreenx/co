@@ -367,6 +367,7 @@ impl Case {
                     next: None,
                     at,
                     head: None,
+                    facts: None,
                 })),
                 OwedAtRoute::NAME => Answer::of(&[
                     Owed {

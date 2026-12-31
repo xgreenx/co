@@ -1067,6 +1067,18 @@ fn what_a_changed_function_uses_is_told_with_its_lines() {
     assert_eq!(named(&[calls, ("    1;", "    4;")]), [guard()]);
 }
 
+/// Break: name a changed item in the outline of its file, or leave out one that the change leaves.
+#[test]
+fn the_rest_of_a_changed_file_is_told() {
+    let post = Post::new();
+    let head = post.change(&[("    1;", "    4;")]);
+    let reaches = post.reaches(&post.base, head);
+    let outline = reaches.outline.iter().map(|one| one.name.as_str());
+    let outline: Vec<&str> = outline.collect();
+    assert!(outline.contains(&"checked"), "{outline:?}");
+    assert!(!outline.contains(&"size"), "{outline:?}");
+}
+
 /// Breaks: leave out a step up the call stack, or name a function at two of them; tell what a caller calls that is not one
 /// step nearer; take who reads a constant for a caller; or leave that one out.
 #[test]

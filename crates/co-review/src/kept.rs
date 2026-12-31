@@ -268,27 +268,40 @@ pub(crate) struct Chunk {
 impl Chunk {
     /// Those of the `patch` of one file, and what stands behind the last one.
     pub(crate) fn all(patch: &str) -> (Vec<Chunk>, &str) {
-        let mut chunks: Vec<Chunk> = Vec::new();
+        let (chunks, behind) = Chunk::placed(patch);
+        (chunks.into_iter().map(|(chunk, _)| chunk).collect(), behind)
+    }
+
+    /// The same, each with the bytes of `patch` that it takes, its head included.
+    pub(crate) fn placed(patch: &str) -> (Vec<(Chunk, Range<usize>)>, &str) {
+        let mut chunks: Vec<(Chunk, Range<usize>)> = Vec::new();
         // How many lines of the last one are still to come: a line of code may look like a head.
         let mut left = (0, 0);
         let (mut at, mut end) = (0, patch.len());
         for line in patch.split_inclusive('\n') {
+            let start = at;
             at += line.len();
             let line = line.strip_suffix('\n').unwrap_or(line);
             let sign = line.chars().next();
             match (chunks.last_mut(), sign) {
-                (Some(chunk), Some(sign @ ('-' | '+' | ' '))) if left != (0, 0) => {
+                (Some((chunk, place)), Some(sign @ ('-' | '+' | ' ')))
+                    if left != (0, 0) =>
+                {
                     chunk.lines.push((sign, line[1..].to_owned()));
                     left.0 -= usize::from(sign != '+' && left.0 > 0);
                     left.1 -= usize::from(sign != '-' && left.1 > 0);
                     end = at;
+                    place.end = at;
                 }
                 // It says that the file has no end of line.
-                (Some(_), Some('\\')) if end + line.len() + 1 >= at => end = at,
+                (Some((_, place)), Some('\\')) if end + line.len() + 1 >= at => {
+                    end = at;
+                    place.end = at;
+                }
                 _ if left == (0, 0) => {
                     if let Some(chunk) = Chunk::head(line) {
                         left = (chunk.old.len(), chunk.new.len());
-                        chunks.push(chunk);
+                        chunks.push((chunk, start..at));
                         end = at;
                     }
                 }

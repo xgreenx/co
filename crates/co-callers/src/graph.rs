@@ -23,6 +23,7 @@ use co_core::SolidityPath as _;
 use std::{
     cmp::Reverse,
     collections::{
+        BTreeMap,
         BTreeSet,
         HashMap,
         HashSet,
@@ -313,6 +314,44 @@ impl Graph<'_> {
             }
         }
         by
+    }
+
+    /// The items of each changed file, by line.
+    fn by_file(&self) -> BTreeMap<&str, Vec<(u32, &Item)>> {
+        let mut files: BTreeMap<&str, Vec<(u32, &Item)>> = BTreeMap::new();
+        for (number, item) in (0..).zip(&self.index.items) {
+            let file = item.at.file.as_str();
+            if self.change.files.contains_key(file) {
+                files.entry(file).or_default().push((number, item));
+            }
+        }
+        for items in files.values_mut() {
+            items.sort_by_key(|(_, item)| (item.first, Reverse(item.last)));
+        }
+        files
+    }
+
+    /// What comes before the first item of each changed file, and what the file holds beside the changed names, tests left out.
+    pub(crate) fn outline(&self) -> (Vec<Named>, Vec<Named>) {
+        let files = self.by_file();
+        let heads = files.iter().filter_map(|(file, items)| {
+            let (_, item) = items.first().filter(|(_, item)| item.first > 1)?;
+            Some(Named {
+                name: "the head of the file".to_owned(),
+                at: Place {
+                    file: (*file).to_owned(),
+                    line: 1,
+                },
+                body: 1..item.first,
+                added: false,
+                is_type: false,
+            })
+        });
+        let others = files.values().flatten();
+        let others =
+            others.filter(|(number, item)| !item.test && !self.is_start(*number));
+        let others = others.map(|(number, item)| self.as_named(*number, item, false));
+        (heads.collect(), others.collect())
     }
 
     /// The item as something that lines beside the change name.

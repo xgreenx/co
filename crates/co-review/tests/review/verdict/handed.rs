@@ -164,7 +164,7 @@ fn the_files_that_the_row_does_not_own_are_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the row, how to see it live, the aim or the decisions of the row; leave those of a wider level uncounted, or list them, and they drown the rest; print a decision for another row or another repository of the
+/// Breaks: leave out the row, how to see it live, the aim, or the decisions of the row with the owner's words; leave those of a wider level uncounted, or list them, and they drown the rest; print a decision for another row or another repository of the
 /// task; or count the header
 /// of a file among its lines.
 #[test]
@@ -176,7 +176,7 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
         "Nobody enters the shop at night.",
         "row Lock: the lock holds one key. Two keys never fit Files: company: a.txt, b1.txt, shop/door, shop/*.md.",
         "how to see Lock live, in its builder's words: `shop lock --show`, which has to show: one key\n",
-        "the lock is brass",
+        "- P-0001: \"words of P-0001\" It settles: the lock is brass\n",
         "1 for all of T-0001 (`co decision list T-0001`)",
         &format!("1 for {REPO} (`co decision list --for {REPO}`)"),
         "1 for the company (`co decision list --for company`)",
@@ -193,6 +193,28 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
     ] {
         assert!(!before.contains(other), "{other}: {before}");
     }
+    Ok(())
+}
+
+/// Breaks: name a commit of the change itself, which tells what its author says of it; or a file that the base lacks.
+#[test]
+fn the_last_commits_of_a_file_are_those_before_the_change() -> Outcome {
+    let clone = Clone::open(100)?;
+    let change = Change::try_from(&clone.pr())?;
+    let checkout = Checkout::at(&clone.path);
+
+    let told = Whole::of(&change, &checkout)?.history(&checkout);
+
+    let (first, lines) = told.split_once('\n').ok_or("no line")?;
+    assert_eq!(first, "the last commits of its files before it:");
+    let lines: Vec<&str> = lines.lines().collect();
+    let [line] = lines[..] else {
+        return Err(told.into());
+    };
+    assert!(
+        line.starts_with("- a.txt: ") && line.ends_with(" base"),
+        "{told}"
+    );
     Ok(())
 }
 

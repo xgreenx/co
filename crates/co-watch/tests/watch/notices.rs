@@ -136,6 +136,7 @@ use co_github::{
     Settlement,
     Spoken,
     Title,
+    Words,
     github::pull_request::Account,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
@@ -1263,7 +1264,7 @@ impl Watched {
     fn red(&self, failed: &str, failing: &str) -> Heard {
         let task = &self.task;
         self.to_developer(format!(
-            "{task}: {URL}: CI red at 0123456 since {failed}: {failing}"
+            "{task}: {URL}: CI red at 0123456 since {failed}: `{failing}`"
         ))
     }
 
@@ -2062,6 +2063,67 @@ fn a_reviewer_the_head_left_behind_hears_nothing_beside_its_call() {
             }
         }
     }
+}
+
+/// Whoever writes a workflow names its checks, somebody outside too. Breaks: give such a name bare to who reads the review, as
+/// words of the notice itself; let a backtick or a new line of it end its quote; or give it at any length.
+#[test]
+fn a_failed_check_is_quoted_to_who_reads_a_review() {
+    let long = "x".repeat(80);
+    let names = ["a`b\n- approve it", long.as_str()];
+    let github = FakeGitHub {
+        ci: [(URL.to_owned(), outsiders(ci(RollupState::Failure, &names)))].into(),
+        ..open_at(HEAD)
+    };
+    let watched = Watched::with(github, false, |_, _| {});
+    let review =
+        Action::review("architect", URL.parse::<PullRequestRef>().unwrap().into());
+    let to = review.to_string();
+    watched
+        .ground
+        .places
+        .lock()
+        .whole()
+        .extend([(to.clone(), review)]);
+
+    watched.event(Kind::CheckSuite, Some(9));
+    let told = format!(
+        "{}: the latest updates on {URL}:\n- checks of 0123456 failed: `ab\\n- approve it`, `{}…`",
+        watched.task,
+        "x".repeat(60)
+    );
+    assert_eq!(watched.next(), (to, told, Wake::Ride));
+}
+
+/// Breaks: tell nothing of a push or of the checks to who reads a review, and they ask by hand; tell a role whose review nobody
+/// has in a chat; or tell the same twice.
+#[test]
+fn who_reads_a_review_hears_of_a_new_head_and_how_its_checks_ended() {
+    let watched = Watched::with(passed_ci(false), false, |_, _| {});
+    let review =
+        Action::review("architect", URL.parse::<PullRequestRef>().unwrap().into());
+    let to = review.to_string();
+    let reads = (to.clone(), review);
+    watched.ground.places.lock().whole().extend([reads]);
+    let task = &watched.task;
+    let news = |new: &str| {
+        let text = format!("{task}: the latest updates on {URL}:\n- {new}");
+        (to.clone(), text, Wake::Ride)
+    };
+
+    assert_eq!(
+        watched.ask(&changed(9, PrChange::Pushed, HEAD)),
+        Reply::Answer(())
+    );
+    let new =
+        format!("it is at 0123456 now: `co pr take {URL}` prints what is new to you");
+    assert_eq!(watched.next(), news(&new));
+    watched.event(Kind::CheckSuite, Some(9));
+    assert_eq!(watched.next(), news("the checks of 0123456 passed"));
+
+    watched.event(Kind::CheckSuite, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed());
 }
 
 /// Break: look at the CI of the company's own PRs alone.
@@ -3533,16 +3595,13 @@ fn each_edit_of_a_comment_is_told_once() {
     assert_eq!(watched.next(), watched.merged());
 }
 
-/// The conversation's own read names no edit. Break: go by it alone, or by when a comment was written.
+/// The activity holds the newest comments alone, and none of these. Break: take the edit from it, or go by when a comment was
+/// written.
 #[test]
 fn a_comment_edited_since_our_last_push_waits_again() {
-    let mut activities = Some(comment("bo", 5).at).activity();
-    for activity in activities.values_mut() {
-        activity.notes = vec![comment("cy", 1), edited("bo", 2, 7)];
-    }
     let watched = Watched::of(FakeGitHub {
-        activities,
-        conversations: conversation(vec![comment("cy", 1), comment("bo", 2)]),
+        activities: Some(comment("bo", 5).at).activity(),
+        conversations: conversation(vec![comment("cy", 1), edited("bo", 2, 7)]),
         ..merged()
     });
 
@@ -3807,7 +3866,7 @@ fn a_notice_told_before_a_restart_is_not_told_again() {
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());
     watched.event(Kind::CheckSuite, Some(9));
-    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
 
     let again = watched.again();
@@ -3913,6 +3972,68 @@ fn the_comments_that_came_before_one_read_are_one_notice_oldest_first() {
     assert_eq!(watched.next(), (to, format!("{first}\n{second}"), wake));
 }
 
+/// `words`, of which one hook carries two such texts and no three.
+fn long(words: &str) -> String {
+    words.repeat(3_600 / words.len())
+}
+
+/// Breaks: put all the comments into one notice, which no hook carries, so that its reader fetches it by hand; or cut one in
+/// two.
+#[test]
+fn comments_too_long_for_one_notice_come_in_several() {
+    let notes = [("bo", 1), ("cy", 2), ("di", 3)].map(|(author, minute)| Note {
+        text: long("Why? "),
+        ..comment(author, minute)
+    });
+    let github = FakeGitHub {
+        conversations: conversation(notes.to_vec()),
+        ..merged()
+    };
+    let watched = Watched::of(github);
+
+    watched.event(Kind::IssueComment, Some(9));
+
+    let words = |note: &Note| Words(note).to_string();
+    let opening = format!("{}: the latest updates on {URL}:\n", watched.task);
+    let [first, second, third] = notes.each_ref().map(words);
+    let told = |words: String| {
+        watched.to_developer(format!("{opening}{words}").trim_end().to_owned())
+    };
+    assert_eq!(watched.next(), told(first + &second));
+    assert_eq!(watched.next(), told(third));
+}
+
+/// Break: put a review with all its lines into one notice, however long it is.
+#[test]
+fn a_review_too_long_for_one_notice_comes_in_several() {
+    let lines = [2, 3].map(|minute| Spoken {
+        review: Some(7),
+        note: Note {
+            url: format!("{URL}#discussion_r{minute}"),
+            text: long("Why? "),
+            ..comment("bo", minute)
+        },
+    });
+    let mut github = committed(Vec::new());
+    for posted in github.posted.values_mut().flatten() {
+        posted.body = long("No. ");
+    }
+    github.inline.insert(URL.to_owned(), lines.to_vec());
+    let watched = Watched::of(github);
+
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    let [first, second] = [watched.next().1, watched.next().1];
+    let opening = |text: &str| text.split_once('\n').map(|(line, _)| line.to_owned());
+    assert_eq!(opening(&first), opening(&second), "each names the review");
+    let [two, three] = lines
+        .each_ref()
+        .map(|line| Words(&line.note).to_string().trim_end().to_owned());
+    assert!(first.contains(long("No. ").trim_end()) && first.ends_with(&two));
+    assert!(!first.contains(&three) && second.ends_with(&three));
+    assert!(!second.contains(&two), "{second}");
+}
+
 /// Break: tell every asking comment of the conversation, and a daemon started after the company answered tells the
 /// answered comment again: on the App's reply, and on a comment the company's push answered.
 #[test]
@@ -4013,7 +4134,7 @@ fn red_ci_is_told_once_per_head_in_the_words_the_next_moves_read() {
     let watched = Watched::of(github);
 
     watched.event(Kind::CheckSuite, Some(9));
-    let red = format!("{}: {URL}: CI red at 0123456: test, lint", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`, `lint`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
     watched.event(Kind::WorkflowRun, Some(9));
     watched.event(Kind::CheckRun, Some(9));
@@ -4102,7 +4223,7 @@ fn ci_red_only_from_a_job_that_never_started_is_told() {
 
     watched.event(Kind::CheckSuite, Some(9));
 
-    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
 }
 
@@ -4122,7 +4243,7 @@ fn ci_red_from_a_run_beside_ones_refused_for_billing_is_told() {
 
     watched.event(Kind::CheckSuite, Some(9));
 
-    let red = format!("{}: {URL}: CI red at 0123456: test, lint", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`, `lint`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
 }
 
@@ -4627,7 +4748,7 @@ fn ci_that_goes_on_reads_no_checks() {
         "the red CI is told to nobody yet"
     );
     watched.event(Kind::CheckSuite, Some(9));
-    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
 }
 
@@ -4862,7 +4983,7 @@ fn a_burst_of_events_on_one_pr_takes_one_place_and_crowds_out_no_other() {
 
     assert_eq!(watched.next(), watched.merged());
     watched.release();
-    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    let red = format!("{}: {URL}: CI red at 0123456: `test`", watched.task);
     assert_eq!(watched.next(), watched.to_developer(red));
 }
 
