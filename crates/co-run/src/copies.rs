@@ -438,11 +438,12 @@ impl Copy {
         Ok(self.building.room.has(copies)?)
     }
 
-    /// All that decides which packages of others the command of `words` compiles there: the lock file, the manifests and
-    /// cargo's settings, as git has them, the `toolchain` that was named and the settings of the queue.
+    /// All that decides which packages of others the command of `words` compiles in `folder` there: the lock file, the
+    /// manifests and cargo's settings, as git has them, the folder, which picks the workspace, the `toolchain` that was named
+    /// and the settings of the queue.
     pub(crate) fn names_build(
         &self,
-        words: &[String],
+        (folder, words): (&Path, &[String]),
         toolchain: Option<&str>,
     ) -> Result<String, CopyError> {
         let files = [
@@ -455,6 +456,7 @@ impl Copy {
         let mut all = Sha256::new();
         for part in [
             files,
+            folder.to_string_lossy().into_owned(),
             Builds::deciding(words).join("\0"),
             toolchain.unwrap_or_default().to_owned(),
             toml::to_string(&self.building.cargo)?,

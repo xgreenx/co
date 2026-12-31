@@ -522,14 +522,16 @@ fn a_commit_is_of_the_request_whose_head_it_is() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell nothing of packages that a build compiles again; tell of the first build, of one of another command, of
-/// other files that decide it, or of the packages of the repository itself; or hand on what no package is called, or what
-/// the programs say that were built.
+/// Breaks: tell nothing of packages that a build compiles again; tell of the first build, of one of another command, in
+/// another folder, of other files that decide it, or of the packages of the repository itself; or hand on what no package is
+/// called, or what the programs say that were built.
 #[test]
 fn a_build_that_compiles_the_packages_of_others_again_says_so() -> Outcome {
     let runs = OfLines::new()?;
     let clone = runs.queue.clone();
     fs::write(clone.join("Cargo.lock"), "one")?;
+    fs::create_dir(clone.join("part"))?;
+    fs::write(clone.join("part/code"), "one")?;
     let first: Sha = clone.commit_all("one").trim().parse()?;
     fs::write(clone.join("code"), "another")?;
     let second: Sha = clone.commit_all("two").trim().parse()?;
@@ -548,18 +550,21 @@ fn a_build_that_compiles_the_packages_of_others_again_says_so() -> Outcome {
     };
     let (own, other) = (script("own"), script("other"));
     let none: &[&str] = &[];
-    for (id, (commit, script, anew)) in (1..).zip([
-        (&first, &own, none),
-        (&second, &own, &["outside v1.0.0"]),
-        (&second, &other, none),
-        (&third, &own, none),
-        (&first, &own, &["outside v1.0.0"]),
+    for (id, (commit, folder, script, anew)) in (1..).zip([
+        (&first, "", &own, none),
+        (&second, "", &own, &["outside v1.0.0"]),
+        (&second, "part", &own, none),
+        (&second, "part", &own, &["outside v1.0.0"]),
+        (&second, "", &other, none),
+        (&third, "", &own, none),
+        (&first, "", &own, &["outside v1.0.0"]),
     ]) {
         let what = What {
             repo: Some("acme/tool".parse()?),
             commit: Some(commit.clone()),
             of_commit: true,
             line: Some(Line::Request(7)),
+            folder: folder.into(),
             lane: Lane::Short,
             ..runs.queue.what(&["sh", "-c", script])
         };
