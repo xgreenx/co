@@ -141,7 +141,7 @@ pub trait Chats: Send + 'static {
     /// duty looks again as soon as a turn or a process of the chat ends, also one that ended since this looked.
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal>;
 
-    /// Has the duty look again as soon as a turn or a process of the chat ends.
+    /// Has the duty look again as soon as a turn or a process of the chat ends. What ended before this call rings nothing.
     fn awaits(&self, session: &str) -> Result<(), Refusal>;
 
     /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.
@@ -949,6 +949,22 @@ impl<C: Chats> Exchange<C> {
         Ok(Some(one))
     }
 
+    /// The same. A chat that runs may name another conversation for a moment: it is awaited then, and looked at again after that,
+    /// since what it corrected before rings nothing.
+    fn begin_or_await(
+        &self,
+        roster: &Roster,
+        next: &Next,
+        now: Timestamp,
+    ) -> Result<Option<Move>, Refusal> {
+        let one = self.begin(roster, next, now)?;
+        if one.is_some() || !self.chats.runs(&next.session)? {
+            return Ok(one);
+        }
+        self.chats.awaits(&next.session)?;
+        self.begin(roster, next, now)
+    }
+
     /// Whether something keeps the chat of `session` as it is. The duty looks again as that ends.
     pub(crate) fn is_kept(&self, session: &str) -> Result<bool, Refusal> {
         let why = self.chats.keeps(session)?;
@@ -1480,16 +1496,14 @@ impl<C: Chats> Duty for Exchange<C> {
                 }
                 let one = match ended {
                     Some(one) => Some(one),
-                    None => self.begin(&roster, &next, now)?,
+                    None => self.begin_or_await(&roster, &next, now)?,
                 };
                 match one {
                     Some(one) => {
                         moves.insert(next.session, one);
                     }
-                    // Its process may name another conversation for a moment.
-                    None if self.chats.runs(&next.session)? => {
-                        self.chats.awaits(&next.session)?;
-                    }
+                    // It is awaited.
+                    None if self.chats.runs(&next.session)? => {}
                     None => asleep.push((next.session, next.action)),
                 }
             }
