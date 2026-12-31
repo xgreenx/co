@@ -1040,6 +1040,23 @@ fn the_head_of_an_open_request_stays_as_main_is_fetched() {
     assert!(held().contains(head.as_str()), "{}", held());
 }
 
+/// The open requests are not known, as after a start of the daemon. Break: read the commit that the copy kept under the old name
+/// for the newest one, until that name is asked for again.
+#[test]
+fn a_main_branch_that_was_renamed_is_read_by_its_new_name() {
+    let mut told = Told::new();
+    told.duty.reviewed = Arc::new(Unread(Some(told.desk.repo.clone())));
+    told.newest(0, 0);
+    told.origin.run(&["branch", "-m", "trunk", "next"]);
+    let second = Desk::merged(&told.origin, 4);
+    let old = told.duty.pass(&mut KeepsNothing, Desk::at(10));
+    assert!(old.is_err(), "the old name is gone");
+    told.duty
+        .mains
+        .keep(told.desk.repo.clone(), "next".to_owned(), Desk::at(20));
+    assert_eq!(told.newest(20, 20), second);
+}
+
 /// GitHub tells of no push to it. Break: take the events of other repositories for its own.
 #[test]
 fn the_main_branch_of_a_repository_on_this_computer_is_fetched_at_each_look() {
