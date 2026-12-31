@@ -559,6 +559,27 @@ fn a_change_is_blamed_only_for_what_it_takes_away() {
         let told = blamed.then(|| format!("- {broken}: a fault"));
         assert_eq!(fault, told, "{before} {read:?}");
     }
+    // The base read a file there for another package, and lacked the same part.
+    for (lacks, blamed) in [(true, false), (false, true)] {
+        let part = "The code below `tools/` was not read";
+        let index = |commit: &Sha, lacks: bool, files: &str| {
+            let ignored = match lacks {
+                true => format!(r#""{part}":"a fault""#),
+                false => String::new(),
+            };
+            let index = format!(
+                r#"{{"commit":"{commit}","items":[],"files":[{files}],"ignored":{{{ignored}}}}}"#
+            );
+            Index::read(index.as_bytes()).expect("an index")
+        };
+        let before = index(&base, lacks, r#""tools/src/lib.rs""#);
+        shelf.keep(&before, None).expect("kept");
+        shelf
+            .keep(&index(&head, true, ""), Some(&base))
+            .expect("kept");
+        let fault = shelf.fault(&head, None).expect("an answer");
+        assert_eq!(fault.is_some(), blamed, "{lacks}: {fault:?}");
+    }
     let many = ["One", "Two", "Three", "Four", "Five"]
         .map(|one| format!("The contracts in `src/{one}.sol` were not read"));
     keep(&base, &[], &[], None);

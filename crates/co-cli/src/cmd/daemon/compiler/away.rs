@@ -406,7 +406,7 @@ impl Compiles for AwayCompiler {
         self.own.keep_only(open);
     }
 
-    fn keep_runs_of(&self, repo: &Repo, open: &BTreeSet<u64>) {
-        self.own.keep_runs_of(repo, open);
+    fn keep_runs_of(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
+        self.own.keep_runs_of(open);
     }
 }
