@@ -639,9 +639,9 @@ fn a_file_inside_a_mail_that_slack_does_not_show_says_why() {
         Reply(200, "", text.leak())
     };
     for (reply, why) in [
-        (refused("not_visible"), LeftOut::Unoffered),
-        (refused("file_not_found"), LeftOut::Unoffered),
-        (refused("access_denied"), LeftOut::Unoffered),
+        (refused("not_visible"), LeftOut::Refused),
+        (refused("file_not_found"), LeftOut::Refused),
+        (refused("access_denied"), LeftOut::Refused),
         (refused("internal_error"), LeftOut::Unloaded),
         (Reply(500, "", ""), LeftOut::Unloaded),
         (Reply(429, "Retry-After: 9\r\n", ""), LeftOut::Unloaded),
@@ -662,9 +662,11 @@ fn a_file_inside_a_mail_that_slack_refuses_takes_a_place() {
     files.push(inside("F0FIFTH", PICTURE.len()));
     let slack = slack(&[(REPLIES, &[holding(&files)]), (INFO, &[refused])]);
     let came = on_a_mail(slack, Office::that_reads(Ask::Question));
-    let mut left = vec![FileContent::Left(LeftOut::Unoffered); 3];
+    let mut left = vec![FileContent::Left(LeftOut::Refused); 3];
     left.push(FileContent::Left(LeftOut::Many));
     assert_eq!(came.inside(), left);
+    let told = "I left out file 2: Slack refuses to show it to me.";
+    assert!(came.said[0].contains(told), "{:?}", came.said);
 }
 
 /// Break: ask Slack for each file that an e-mail names, also for those that there is no room for.

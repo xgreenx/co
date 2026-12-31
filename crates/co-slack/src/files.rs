@@ -410,7 +410,7 @@ impl Slack {
                 asked = self.place(id).map_err(|error| {
                     tracing::warn!(file = number, %error, "slack: a file was not shown");
                     match error.is_final() || error.is_places_own() {
-                        true => LeftOut::Unoffered,
+                        true => LeftOut::Refused,
                         false => LeftOut::Unloaded,
                     }
                 })?;
