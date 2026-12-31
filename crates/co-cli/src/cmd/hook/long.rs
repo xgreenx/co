@@ -159,7 +159,11 @@ impl Roomy {
         }
         let answered = cut.cloned().unwrap_or(input.tool_response);
         let printed = answered.printed()?;
-        let behind = answered.text(Answered::BEHIND).unwrap_or_default();
+        // One that does not read may have any length, so nothing is put before it.
+        let behind = match answered.0.contains_key(Answered::BEHIND) {
+            true => answered.text(Answered::BEHIND)?,
+            false => String::new(),
+        };
         let (begins, ends) = Roomy::FRAME;
         let taken =
             [&printed, &behind, begins, ends].map(|text| text.encode_utf16().count());
