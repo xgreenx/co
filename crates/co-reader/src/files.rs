@@ -176,8 +176,12 @@ pub enum LeftOut {
     Uncounted,
     /// Enough others are read.
     Many,
-    /// Slack did not hand it over whole.
+    /// Slack names no address that may be opened, or no size.
+    Unoffered,
+    /// Its download failed.
     Unloaded,
+    /// It came in another size than Slack said.
+    OtherSize,
     /// It opens with a password alone.
     Locked,
     /// It holds what looks like a credential.
@@ -205,7 +209,11 @@ impl fmt::Display for LeftOut {
                 "how much it holds could not be counted. Please try again later"
             }
             LeftOut::Many => "four are read at most",
-            LeftOut::Unloaded => "it did not load",
+            LeftOut::Unoffered => "Slack does not offer it for download",
+            LeftOut::Unloaded => "it did not load. Please try again later",
+            LeftOut::OtherSize => {
+                "it arrived in another size than Slack says. Please send it again"
+            }
             LeftOut::Locked => "it has a password",
             LeftOut::Credential => "it seems to show a credential",
             LeftOut::Unchecked => "it could not be checked for a credential",
