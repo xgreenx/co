@@ -1,6 +1,5 @@
-//! What merged requests left open: each finding that no review ended by the merge goes into its task's plan as a
-//! row. The log of the task says which findings stand in a row, so a pass after a restart writes none
-//! twice, and one that comes after its request merged goes into a row of its own.
+//! What merged requests left open: each finding that no review ended by the merge goes into its task's plan.
+//! The log of the task says which findings stand in a row, so a pass after a restart writes none twice.
 
 use std::{
     io,
@@ -42,13 +41,8 @@ const HEARS: &str = co_core::MANAGER;
 
 /// Writes the rows into the plans.
 pub trait WritesLeftover: Send + 'static {
-    /// Writes what the merged `change` of `task` left open into its plan, and answers the row's id; none where nothing is
-    /// left.
-    fn write(
-        &self,
-        task: &TaskId,
-        change: &ChangeName,
-    ) -> Result<Option<String>, Refusal>;
+    /// Writes what the merged `change` of `task` left open into its plan, and answers the ids of the rows that hold it.
+    fn write(&self, task: &TaskId, change: &ChangeName) -> Result<Vec<String>, Refusal>;
 }
 
 /// The duty: one pass at each change of a task.
@@ -87,10 +81,10 @@ impl<W: WritesLeftover> Duty for LeftoverDuty<W> {
                     .map_err(Refusal::of)
                     .and_then(|id| self.writer.write(&id, &change));
                 match &written {
-                    Ok(Some(row)) => {
-                        tracing::info!(task = %task.id, %change, row, "co_watch::leftover: its open findings are a row");
+                    Ok(rows) if rows.is_empty() => {}
+                    Ok(rows) => {
+                        tracing::info!(task = %task.id, %change, rows = rows.join(", "), "co_watch::leftover: its open findings are in the plan");
                     }
-                    Ok(None) => {}
                     Err(error) => {
                         tracing::warn!(task = %task.id, %change, %error, "co_watch::leftover: they are tried again at the next pass");
                     }

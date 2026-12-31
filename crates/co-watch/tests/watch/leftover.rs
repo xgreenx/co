@@ -51,18 +51,14 @@ struct Asked {
 }
 
 impl WritesLeftover for Asked {
-    fn write(
-        &self,
-        task: &TaskId,
-        change: &ChangeName,
-    ) -> Result<Option<String>, Refusal> {
+    fn write(&self, task: &TaskId, change: &ChangeName) -> Result<Vec<String>, Refusal> {
         self.changes
             .lock()
             .unwrap()
             .push(format!("{task} {change}"));
         match self.refuses {
             true => Err(Refusal::new("the plan is locked")),
-            false => Ok(Some("Left31".to_owned())),
+            false => Ok(vec!["Left31".to_owned()]),
         }
     }
 }
