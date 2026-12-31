@@ -261,9 +261,21 @@ ln -s ../build/company.toml /path/to/company/bin/co-current.toml
 ```
 A company whose program stands at `bin/co` moves it first, with its neighbours: `mv bin/co bin/co-current`, `mv bin/co.toml bin/co-current.toml` and, where it stands, `mv bin/co.acts bin/co-current.acts`. `settings lay` never writes over a program. The first `co update` puts its own link at `bin/co-current`; `bin/co-current.toml` may go then.
 
-**A newer version:** `bin/co update` in the company's folder takes the newest numbered release, checks its SHA-256 and, where `gh` is signed in, GitHub's signed record, and turns `bin/co-current` to it. A version that you try goes by its number, an older one too: `bin/co update --to <version>`. One that does not read the company's settings and tables is not taken, and the one that serves goes on. After each move `co` prints the full path of the program before, and that one leads back also where the new one does not start. 0.11.0 and the versions before it can't update themselves: from one of them go on with the program before, `/path/to/company/bin/co-<name> update`. After a merge git's hook runs `co update --keep`, which takes the new settings and leaves the version. A release has a program for a Mac with an Apple chip alone: on any other machine build the version and put it at `bin/co-current`.
+**A newer version:** `bin/co update` in the company's folder takes the newest numbered release, checks its SHA-256 and, where `gh` is signed in, GitHub's signed record, and turns `bin/co-current` to it. A version that you try goes by its number, an older one too: `bin/co update --to <version>`. One that does not read the company's settings and tables is not taken, and the one that serves goes on. After each move `co` prints the full path of the program before, and that one leads back also where the new one does not start. To come back from 0.11.0 or an older one, run the newer program by that path, `/path/to/company/bin/co-<name> update`: those can't take a newer version themselves. After a merge git's hook runs `co update --keep`, which takes the new settings and leaves the version. A release has a program for a Mac with an Apple chip alone: on any other machine build the version and put it at `bin/co-current`.
 
-A company that `co init` of 0.11.0 or an earlier one made does the first step by hand, since that program ends there with an error of git's. In `.gitignore`, write `/bin/co-*` and `/bin/.co-*` in place of `/bin/co-current*`. [Download](#download) the newest, move it over `bin/co-current`, and run `bin/co-current settings lay` and `bin/co-current settings lay --hooks`.
+**From 0.11.0 or an earlier version** the first step goes by hand: its `co update` tries a newer program by a command that is gone, and refuses it, or ends with an error of git's in a company that `co init` made.
+- Do what [the changelog](CHANGELOG.md) asks for before the update.
+- In `.gitignore`, write `/bin/co-*` and `/bin/.co-*` in place of `/bin/co-current*`, where that stands.
+- A company that names its version in `build/co/Cargo.toml` names the new one there first, on its main branch.
+- [Download](#download) the newest program and check it. Then, in the company's folder:
+```sh
+mv /path/to/co-aarch64-apple-darwin bin/co-current
+ln -sf ../build/company.toml bin/co-current.toml
+bin/co-current settings lay
+bin/co-current settings lay --hooks
+bin/co-current update
+```
+Move the program and don't copy it: `bin/co-current` may be a link, and a copy would write over the old program behind it. The last line starts the jobs of launchd anew; a daemon that runs in a terminal you start again yourself. Then commit what changed.
 
 **A version of the company's choice:** to have every change of the version reviewed like code, name it in `build/co/Cargo.toml`. `co update` then installs that one alone, once GitHub, by the login of `gh`, says that the checks of its commit passed. The commit and the SHA-256 stand on the release's page.
 ```toml
