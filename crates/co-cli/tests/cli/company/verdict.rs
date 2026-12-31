@@ -8,7 +8,9 @@ use std::{
 
 use co_core::{
     Config,
+    Decision,
     PrDecided,
+    Scope,
     StaffLimits,
     Verdict,
     Worked,
@@ -1378,8 +1380,7 @@ impl Spoken {
         let table = self.desk.build.join("reviews.toml");
         let sample = fs::read_to_string(&table).expect("the sample settings");
         fs::remove_file(&table).expect("the shipped settings");
-        let rounds =
-            "\n[[round]]\ntext = \"Look again.\"\n\n[[round]]\ntext = \"Sort them.\"\n";
+        let rounds = "\n[[round]]\ntext = \"Sort them.\"\nneeds = \"findings\"\n\n[[round]]\ntext = \"Look again.\"\n";
         fs::write(&table, sample + rounds).expect("the settings");
     }
 
@@ -1486,6 +1487,220 @@ fn a_review_that_is_asked_in_rounds_is_recorded_with_the_last_one() {
     let form = spoken.desk.form("auditor").expect("a form");
     let form = fs::read_to_string(form).expect("the form");
     assert!(!form.contains("rounds"), "{form}");
+}
+
+/// Breaks: record of the words beside the form those of the last call alone; ask for them once more; lose one that no file asks
+/// for by a second take; take two answers about one thing for two; or ask who found nothing to sort it.
+#[test]
+fn what_an_earlier_round_said_beside_the_form_is_recorded_with_the_last() {
+    let spoken = Spoken::new();
+    spoken.asks_rounds();
+    spoken.fills(&[
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""components": []"#, HELD),
+    ]);
+    let once = "1=once the race shows only under load";
+    let first = spoken.is_asked(&[
+        "--checks",
+        "not-critical,build",
+        "--met",
+        "1=once nobody could have seen it",
+        "--clone",
+        "/tmp/a-clone",
+    ]);
+    for held in [
+        "`--checks not-critical,build`",
+        "`--met \"1=once nobody could have seen it\"`",
+        "`--clone /tmp/a-clone`",
+    ] {
+        assert!(first.contains(held), "no {held} in {first}");
+    }
+    spoken.desk.form("auditor").expect("the form once more");
+    // A call that names no round is asked the open one again, and what it says stays too.
+    let again = spoken.is_asked(&["--met", once]);
+    assert!(
+        again.contains(once) && !again.contains("nobody could"),
+        "{again}"
+    );
+    assert!(again.contains("not-critical,build"), "{again}");
+
+    let (handed, said) = spoken.hands_in(&["--round", "2"]);
+    let left = handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+    assert_ne!(left, Leaves::Round, "{said}");
+    let given = spoken.given().expect("a verdict");
+    assert_eq!(given.checks, ["not-critical", "build"]);
+    assert_eq!(given.rounds.len(), 2);
+}
+
+/// Break: lose why a request is critical between two rounds, or keep it beside the check that passed since.
+#[test]
+fn why_a_request_is_critical_stays_until_its_check_passes() {
+    let why = "it says who may merge";
+    for (more, checks) in [
+        (&[][..], &[][..]),
+        (&["--checks", "not-critical"], &["not-critical"]),
+    ] {
+        let spoken = Spoken::new();
+        spoken.asks_rounds();
+        spoken.fills(&[
+            (r#""decision": """#, r#""decision": "approve""#),
+            (r#""passed":null"#, r#""passed":false"#),
+            (r#""components": []"#, HELD),
+        ]);
+        let first = spoken.is_asked(&["--critical", why]);
+        let held = format!("`--critical \"{why}\"`");
+        assert!(first.contains(&held), "{first}");
+        let (handed, said) = spoken.hands_in(&[&["--round", "2"], more].concat());
+        handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        assert_eq!(spoken.given().expect("a verdict").checks, checks);
+        let sent = spoken.desk.sent.0.lock().expect("the messages");
+        let is_told = sent.iter().any(|told| told.text.contains(why));
+        assert_eq!(is_told, checks.is_empty(), "{sent:?}");
+    }
+}
+
+/// Breaks: say of who was given a commit that they read a later one, where a file changed between the two or nobody knows; refuse
+/// it where none did; drop a check that the reviewer named, take it for said of the new commit, or for one that `--critical`
+/// answers.
+#[test]
+fn an_approve_after_a_push_waits_until_the_change_was_printed() {
+    const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let door = FileDiff {
+        filename: "src/door.rs".to_owned(),
+        status: "modified".to_owned(),
+        previous_filename: None,
+        blob: None,
+        patch: None,
+        changes: 1,
+    };
+    for changed in [Some(vec![]), Some(vec![door]), None] {
+        let is_same = changed.as_ref().is_some_and(Vec::is_empty);
+        let is_known = changed.is_some();
+        let mut spoken = Spoken::new();
+        spoken.fills(&[
+            (r#""decision": """#, r#""decision": "approve""#),
+            (r#""components": []"#, HELD),
+        ]);
+        let refused = |spoken: &Spoken, words: &[&str]| {
+            let (handed, said) = spoken.hands_in(words);
+            handed.expect_err(&said).to_string()
+        };
+        let github = &mut spoken.desk.github;
+        github.add(URL, NEXT, &["build/approvals.toml"]);
+        if let Some(files) = changed {
+            let compared = Compare {
+                files,
+                merge_base: HEAD.to_owned(),
+            };
+            let pair = (HEAD.to_owned(), NEXT.to_owned());
+            github.compares.insert(pair, compared);
+        }
+
+        let moved = refused(&spoken, &["--checks", "not-critical,build"]);
+        assert!(moved.contains("went on from"), "{moved}");
+        let bare = refused(&spoken, &["approve"]);
+        let take = format!("`co pr take {URL}` writes `read`");
+        assert!(bare.contains(&take), "{bare}");
+        let line = format!(
+            "co verdict {URL} approve --last --sha {NEXT} --checks not-critical,build"
+        );
+        assert_eq!(bare.contains(&line), is_same, "{bare}");
+        let critical = [
+            "approve",
+            "--sha",
+            NEXT,
+            "--critical",
+            "it says who may merge",
+        ];
+        let critical = refused(&spoken, &critical);
+        assert!(
+            critical.contains(".checks[1].passed: is empty"),
+            "{critical}"
+        );
+        let words = ["approve", "--sha", NEXT, "--checks", "not-critical,build"];
+        if !is_same {
+            let unread = refused(&spoken, &words);
+            assert!(unread.contains("the findings.read: "), "{unread}");
+            assert!(spoken.given().is_none(), "nobody read the new commit");
+            // As `co pr take` writes it.
+            spoken.edits(r#""read": """#, r#""read": "whole""#);
+        }
+        if !is_known {
+            // Any file may have changed, so the lines that show a component are asked again.
+            spoken.edits(r#""shown":[]"#, r#""shown":["build/approvals.toml:1"]"#);
+        }
+        let (handed, said) = spoken.hands_in(&words);
+        handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        let given = spoken.given().expect("a verdict");
+        assert_eq!(given.read, Some(Scope::Whole));
+        assert_eq!(given.checks, ["not-critical", "build"]);
+    }
+}
+
+/// Breaks: hold two words on one decision, and no later call can choose; keep one that names no decision; keep a wrong word of a
+/// call whose verdict was refused, and the corrected call is refused for it too; or not say where one of an earlier call stands.
+#[test]
+fn a_later_call_says_right_what_an_earlier_one_said_wrong() {
+    let spoken = Spoken::new();
+    spoken.asks_rounds();
+    spoken.fills(&[
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""components": []"#, HELD),
+    ]);
+    let refused = |words: &[&str]| {
+        let (handed, said) = spoken.hands_in(words);
+        handed.expect_err(&said).to_string()
+    };
+    let misspelt = refused(&["--checks", "covers:P-x"]);
+    assert!(misspelt.contains("name one decision id"), "{misspelt}");
+    let first = spoken.is_asked(&["--checks", "not-critical,covers:P-0001"]);
+    assert!(!first.contains("P-x"), "{first}");
+    let other = spoken.is_asked(&["--checks", "not-covered:P-0001"]);
+    assert!(
+        other.contains("`--checks not-critical,not-covered:P-0001`"),
+        "{other}"
+    );
+    let both = "covers:P-0001,not-covered:P-0001";
+    let both = refused(&["--round", "2", "--checks", both]);
+    assert!(both.contains("say one of the two"), "{both}");
+    assert!(
+        both.contains("is not kept: say it again")
+            && both.contains("holds `--checks not-critical,not-covered:P-0001`"),
+        "{both}"
+    );
+    let (handed, said) = spoken.hands_in(&["--round", "2", "--checks", "covers:P-0001"]);
+    handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+    let given = spoken.given().expect("a verdict");
+    assert_eq!(given.checks, ["not-critical", "covers:P-0001"]);
+}
+
+/// Breaks: leave a check passed that a later `--critical` answers for; or hold a `changes` up for the reason of an earlier round.
+#[test]
+fn a_reason_goes_with_the_approve_alone() {
+    let why = "it says who may merge";
+    for finds in [false, true] {
+        let spoken = Spoken::new();
+        spoken.asks_rounds();
+        spoken.fills(&[
+            (r#""decision": """#, r#""decision": "approve""#),
+            (r#""components": []"#, HELD),
+        ]);
+        spoken.is_asked(&["--checks", "not-critical"]);
+        let asked = spoken.is_asked(&["--critical", why]);
+        assert!(!asked.contains("not-critical"), "{asked}");
+        if finds {
+            let [_, (blank, found), _] = FOUND;
+            spoken.edits(r#""decision": "approve""#, r#""decision": "changes""#);
+            spoken.edits(blank, found);
+            let sort = spoken.is_asked(&["--round", "2"]);
+            assert!(sort.contains("Sort them."), "{sort}");
+        }
+        let round = if finds { "3" } else { "2" };
+        let (handed, said) = spoken.hands_in(&["--round", round]);
+        handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
+        let decision = spoken.given().expect("a verdict").decision;
+        assert_eq!(decision == Decision::Changes, finds);
+    }
 }
 
 /// Break: let a round take out what the one before found, and nobody knows that it was there.

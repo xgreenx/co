@@ -260,7 +260,8 @@ fn a_role_with_rounds_of_its_own_is_asked_those_alone() {
     let company = Rewritten::new();
     let asked = |role: &str| {
         let rounds = company.build().review_rounds(role);
-        rounds.expect("reviews.toml reads")
+        let rounds = rounds.expect("reviews.toml reads").into_iter();
+        rounds.map(|round| round.text).collect::<Vec<_>>()
     };
     assert_eq!(asked("developer"), [""; 0]);
     let more = "\nroles = [\"developer\", \"security-auditor\"]\n[[round]]\ntext = \"Again.\"\n\

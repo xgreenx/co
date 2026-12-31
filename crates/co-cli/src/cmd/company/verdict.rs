@@ -83,6 +83,7 @@ use co_review::{
     form::{
         Answers,
         Approves,
+        Beside,
         DraftWords,
     },
     handed::Others,
@@ -532,6 +533,16 @@ pub struct VerdictReads<'g, G> {
 }
 
 impl Said {
+    /// What it says beside a form.
+    pub(crate) fn beside(&self) -> Beside<'_> {
+        Beside {
+            checks: &self.checks.0,
+            critical: self.critical.as_deref(),
+            met: &self.met,
+            clone: self.clone.as_deref(),
+        }
+    }
+
     /// The review of the file that `--findings` names.
     fn typed(&self) -> Result<Option<Findings>, Refusal> {
         let read = self.findings.as_deref().map(Findings::load).transpose();

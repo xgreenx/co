@@ -490,7 +490,7 @@ impl Build {
 
     /// The questions that a reviewer in `role` answers one after the other once its review is handed in, each a round of its
     /// own, as `reviews.toml` lists them: those that name the role, else those that name none. Empty without any.
-    pub fn review_rounds(&self, role: &str) -> Result<Vec<String>, ConfigError> {
+    pub fn review_rounds(&self, role: &str) -> Result<Vec<AskedRound>, ConfigError> {
         let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
         let rounds = reviews.unwrap_or_default().round;
         let has_own = rounds.iter().any(|round| round.is_of(role));
@@ -498,7 +498,7 @@ impl Build {
             true => round.is_of(role),
             false => round.roles.is_empty(),
         });
-        Ok(asked.map(|round| round.text).collect())
+        Ok(asked.collect())
     }
 
     /// How long the printed text of a review is, as `reviews.toml` sets it.
@@ -896,14 +896,25 @@ struct Reviews {
 }
 
 /// One more round of a review, as `reviews.toml` lists it under `[[round]]`.
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AskedRound {
+pub struct AskedRound {
     /// What its reviewer is asked.
-    text: String,
+    pub text: String,
+    /// What the review has to hold for it, and it comes after the rounds that need nothing; none for one of these.
+    #[serde(default)]
+    pub needs: Option<RoundNeeds>,
     /// The roles that it is for; empty for each one without a round of its own.
     #[serde(default)]
     roles: Vec<String>,
+}
+
+/// What a round of a review is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoundNeeds {
+    /// The findings: without one there is nothing to ask.
+    Findings,
 }
 
 impl AskedRound {

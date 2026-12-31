@@ -626,7 +626,8 @@ impl Command for HandIn {
 impl HandIn {
     /// Records the verdict and takes the form away; then prints what stands on the request and the conversation lacks. A
     /// review that is asked in rounds records it with the last one: before that its form keeps the round, and the next question
-    /// is printed. Refused naming every gap of the form.
+    /// is printed. What the call says beside the form goes into it first, so that no later call has to say it again; a verdict
+    /// that is refused takes it out, so that the next call can say it right. Refused naming every gap of the form.
     pub(crate) fn record(
         self,
         place: &crate::Company<'_>,
@@ -639,6 +640,13 @@ impl HandIn {
             mut form,
             said,
         } = self;
+        let before = form.clone();
+        let beside = said.beside();
+        let is_said = !beside.is_empty();
+        if is_said {
+            form.keeps(beside)?;
+            form.write(&path)?;
+        }
         let pr = &form.request;
         let link = pr.to_string();
         let now = reads
@@ -680,7 +688,9 @@ impl HandIn {
         let questions = Questions {
             pr,
             form: &path,
-            texts: place.build().review_rounds(reviewer.role.as_str())?,
+            beside: form.beside(),
+            has_findings: form.has_findings(),
+            rounds: place.build().review_rounds(reviewer.role.as_str())?,
         };
         if let Some(open) = form.open_round().filter(|open| said.round != Some(*open))
             && let Some(question) = questions.opens(open)
@@ -702,8 +712,15 @@ impl HandIn {
                 format!("\nTo approve, say what is left in one call instead:\n{line}")
             });
             let line = line.unwrap_or_default();
+            let read = match form.is_given() {
+                true => String::new(),
+                false => format!(
+                    "\n`co pr take {}` writes `read` with the change that it prints.",
+                    form.request
+                ),
+            };
             Refusal::new(format!(
-                "no verdict is recorded: fill in what {} lacks, then `co verdict {}{} --last` again.\n{gaps}{line}",
+                "no verdict is recorded: fill in what {} lacks, then `co verdict {}{} --last` again.\n{gaps}{read}{line}",
                 path.display(),
                 form.request,
                 form.names_round()
@@ -727,13 +744,9 @@ impl HandIn {
         let latest =
             Latest::of((place, store), reads.github, (pr, &reviewer), &findings)?;
         let decision = form.decision();
-        // One that the line named stands in the form too.
-        let mut checks = checks;
-        for check in said.checks.0 {
-            if !checks.contains(&check) {
-                checks.push(check);
-            }
-        }
+        // The reason of an earlier call goes with an approve alone.
+        let critical = critical
+            .filter(|_| said.critical.is_some() || decision != Some(Decision::Changes));
         let verdict = Given {
             id: form.task,
             subject: Subject::PullRequest(form.request),
@@ -743,9 +756,9 @@ impl HandIn {
             said: Said {
                 sha: Some(form.head),
                 checks: Keys(checks),
-                critical: said.critical.or(critical),
-                clone: said.clone.or(form.clone),
-                met: [met, said.met].concat(),
+                critical,
+                clone: form.clone,
+                met,
                 ..said
             },
         };
@@ -757,13 +770,33 @@ impl HandIn {
                 now.head_sha
             ),
         };
+        let again = match is_said {
+            true => {
+                " What this call said beside the form is not kept: say it again, as it is right."
+            }
+            false => "",
+        };
+        let held = before.beside();
+        let held = match held.is_empty() {
+            true => String::new(),
+            false => format!(
+                " The form holds `{}`, from before: what is wrong of it, change there.",
+                held.join("`, `")
+            ),
+        };
         let mend = format!(
-            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}{round} --last`{anew}.",
+            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}{round} --last`{anew}.{again}{held}",
             path.display()
         );
-        let leaves = verdict
-            .write(place, store, reads, out)
-            .map_err(|why| why.and(Refusal::new(mend)))?;
+        let leaves = match verdict.write(place, store, reads, out) {
+            Ok(leaves) => leaves,
+            Err(why) => {
+                if is_said {
+                    before.write(&path)?;
+                }
+                return Err(why.and(Refusal::new(mend)));
+            }
+        };
         // The verdict is recorded, and a form that stays would hand it in twice.
         fs::remove_file(&path).if_there().map_err(|e| {
             Refusal::new(format!(

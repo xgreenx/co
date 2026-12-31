@@ -17,4 +17,6 @@ outline = false
 
 # Each `[[round]]` with a `text` is one more question to the first review of a request by its reviewer: `co verdict` answers
 # with it once the form is handed in, and records the verdict with the last one. A review typed by `--findings` is asked none.
+# `needs = "findings"` makes it a question about the findings, such as to sort them: it comes after those without the key, and a
+# review that found nothing is not asked it.
 # `roles` makes it a question of these roles alone, which are then asked none of the others. Without any, a review is one round.

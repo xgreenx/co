@@ -65,12 +65,14 @@ use crate::{
     reading::Reading,
 };
 
+mod beside;
 mod draft;
 mod line;
 mod request;
 mod rounds;
 mod writing;
 
+pub use beside::Beside;
 pub use draft::DraftWords;
 pub use line::{
     Answers,
@@ -199,6 +201,10 @@ pub struct ReviewForm {
     /// How far it is, for a review that is asked in rounds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rounds: Option<Rounds>,
+    /// How much of the change its reviewer was given at an earlier head, each part of it printed, where no push changed a file
+    /// since: an approve in one call at this one says the same of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gave: Option<Scope>,
     /// The parts of the change that its reviewer did not have printed yet, as the change lay beside it when it was read.
     #[serde(skip)]
     unread: BTreeSet<usize>,
@@ -307,6 +313,9 @@ struct Check {
     /// The files that ask for it, for who reads the form.
     #[serde(default)]
     files: Vec<String>,
+    /// Whether its reviewer named it, and no file asks for it.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    named: bool,
     /// Whether it passed, which its reviewer says.
     passed: Option<bool>,
 }
@@ -318,14 +327,35 @@ struct CheckName {
 }
 
 impl Check {
-    /// `blank`, the checks of which nobody said anything, each as `said` of the same head has it.
+    /// `blank`, the checks of which nobody said anything, each as `said` of the same head has it, and those that its reviewer
+    /// named besides.
     fn kept(blank: Vec<Box<RawValue>>, said: &[Box<RawValue>]) -> Vec<Box<RawValue>> {
         let name = |raw: &RawValue| raw.says::<CheckName>().map(|one| one.check);
+        let named = said.iter().filter(|raw| {
+            let own = raw.says::<Check>().is_some_and(|one| one.named);
+            own && !blank.iter().any(|blank| name(blank) == name(raw))
+        });
+        let named: Vec<Box<RawValue>> = named.cloned().collect();
         let kept = blank.into_iter().map(|blank| {
             let same = said.iter().find(|raw| name(raw) == name(&blank));
             same.cloned().unwrap_or(blank)
         });
-        kept.collect()
+        kept.chain(named).collect()
+    }
+
+    /// `blank`, the checks at another head than that of `said`, and those that its reviewer named there: each is asked again.
+    fn again(
+        blank: Vec<Box<RawValue>>,
+        mut said: Vec<Box<RawValue>>,
+    ) -> Result<Vec<Box<RawValue>>, serde_json::Error> {
+        edited(&mut said, |_, check: &mut Check| {
+            check.passed.take().is_some()
+        })?;
+        said.retain(|raw| {
+            let check: Option<Check> = raw.says();
+            check.is_some_and(|check| check.named)
+        });
+        Ok(Check::kept(blank, &said))
     }
 }
 
@@ -432,6 +462,14 @@ impl ReviewForm {
         to_answer: &ToAnswer,
         moved: Option<&Moved>,
     ) -> Result<ReviewForm, FormError> {
+        let gave = match moved {
+            // Where a file changed, or a part was not printed, nobody read the change as it is now.
+            Some(moved) if moved.is_none() && old.unread.is_empty() => {
+                old.review.read.says().or(old.gave)
+            }
+            Some(_) => None,
+            None => old.gave,
+        };
         let review = self.review.keeping(old.review, to_answer, moved);
         let mut review = review.map_err(FormError::Unwritten)?;
         // What the author answered since stands behind what was asked before.
@@ -441,7 +479,9 @@ impl ReviewForm {
         })
         .map_err(FormError::Unwritten)?;
         let checks = match moved {
-            Some(_) => self.checks,
+            Some(_) => {
+                Check::again(self.checks, old.checks).map_err(FormError::Unwritten)?
+            }
             None => Check::kept(self.checks, &old.checks),
         };
         // At another head the change is read from the first round on.
@@ -451,6 +491,7 @@ impl ReviewForm {
         };
         Ok(ReviewForm {
             rounds,
+            gave,
             checks,
             clone: old.clone.or(self.clone),
             critical: old.critical,
@@ -871,6 +912,11 @@ pub enum Moved {
 }
 
 impl Moved {
+    /// Whether it is known to have changed no file.
+    fn is_none(&self) -> bool {
+        matches!(self, Moved::Files(files) if files.is_empty())
+    }
+
     /// Whether it changed a file that `text` names.
     fn touches(&self, text: &str) -> bool {
         match self {
@@ -918,6 +964,7 @@ impl Known<'_> {
             critical: None,
             met: Vec::new(),
             rounds: None,
+            gave: None,
             unread: BTreeSet::new(),
             review: self.review()?,
         })
@@ -928,6 +975,7 @@ impl Known<'_> {
         raw(self.checks.iter().map(|(check, files)| Check {
             check: (*check).to_owned(),
             files: files.iter().map(|file| (*file).to_owned()).collect(),
+            named: false,
             passed: None,
         }))
     }

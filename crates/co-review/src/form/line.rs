@@ -228,6 +228,12 @@ impl ReviewForm {
                 self.head
             )));
         }
+        if line.sha.is_some()
+            && !self.is_given()
+            && let Some(gave) = self.gave
+        {
+            self.gives(gave)?;
+        }
         for one in says {
             self.takes(one)?;
         }
@@ -253,7 +259,9 @@ impl ReviewForm {
         }
         edited(&mut self.checks, |_, check: &mut Check| {
             let passed = line.checks.contains(&check.check);
-            let says = passed || (line.critical.is_some() && check.passed.is_none());
+            // The reason stands for a check that a file asks for, and for no other word of the reviewer.
+            let is_left = check.passed.is_none() && !check.named;
+            let says = passed || (line.critical.is_some() && is_left);
             if says {
                 check.passed = Some(passed);
             }

@@ -81,6 +81,11 @@ impl ReviewForm {
         self.rounds.as_ref().map(|rounds| rounds.ended.len() + 1)
     }
 
+    /// Whether it holds a finding that its reviewer did not take back.
+    pub fn has_findings(&self) -> bool {
+        self.review.findings.len() > self.review.taken_back()
+    }
+
     /// What names its open round in the call that hands it in; empty where that call needs no number.
     pub fn names_round(&self) -> String {
         let round = self.open_round().filter(|round| *round > 1);
