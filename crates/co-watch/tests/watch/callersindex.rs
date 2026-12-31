@@ -1931,10 +1931,11 @@ impl Yard {
 #[test]
 fn the_index_of_a_judged_head_outlives_its_request_for_a_while() {
     let mut yard = Yard::new();
-    let [judged, pushed, last] = [3, 4, 5].map(|n| yard.request(7, n));
-    for request in [&judged, &pushed, &last] {
-        yard.pass(0, slice::from_ref(request));
-    }
+    let [judged, pushed, last] = [3, 4, 5].map(|n| {
+        let request = yard.request(7, n);
+        yard.pass(0, slice::from_ref(&request));
+        request
+    });
     let judgements = Judgements {
         heads: [judged.head.clone()].into(),
         last: Desk::at(60).into(),
