@@ -12,15 +12,18 @@ use co_cli::cmd::company::{
 };
 use co_core::{
     Config,
+    Decision,
     OwedEnd,
     OwedEnded,
     OwedItem,
     PrCoworkers,
     PrOutside,
     StaffLimits,
+    Verdict,
     Whole as _,
     WordAnswered,
 };
+use co_fixtures::tasks::verdict_of;
 use co_github::{
     AtLine,
     Login,
@@ -481,6 +484,52 @@ fn a_draft_says_what_its_lead_left_out_and_has_not_read() -> Outcome {
         text.contains("\"answer\": \"Only once it is free.\""),
         "{text}"
     );
+    Ok(())
+}
+
+/// Its author was told in careful words of a finding that stays with us, and a push does not mend it. Breaks: write the reviewer's
+/// words into the draft; or send a comment that holds them, or the item.
+#[test]
+fn what_stays_with_us_is_in_no_draft_once_it_is_found_again() -> Outcome {
+    let coworker = Coworker::new();
+    coworker.is_reviewed();
+    for item in coworker.task().owed(&pull(URL), &[]) {
+        let ended = OwedEnded {
+            url: pull(URL),
+            item: item.item,
+            end: OwedEnd::Sent(format!("{URL}#issuecomment-5")),
+        };
+        coworker.spoken.desk.records([ended.into()]);
+    }
+    let open = Verdict {
+        sha: Some("c".repeat(40).parse()?),
+        ..verdict_of("security-auditor", Decision::Changes)
+    };
+    let desk = &coworker.spoken.desk;
+    let auditor = session("local_auditor");
+    desk.case
+        .folder
+        .append(&desk.case.task, &auditor, open.into(), None)?;
+
+    coworker.draft()?;
+    let text = fs::read_to_string(coworker.path())?;
+    assert!(
+        text.contains("Still open: The door opens to anyone who knocks."),
+        "{text}"
+    );
+    assert!(!text.contains("The key of the vault"), "{text}");
+    coworker.keeps_the_other();
+    let ask = ReplyAsk::of(&coworker.draft()?.0)?;
+    let mut with_words = ask.clone();
+    with_words.reply.text += "\nThe key of the vault stands in the log file.";
+    let mut with_item = ask.clone();
+    with_item.reply.items.push(ask.ends[0].item.clone());
+    for ask in [with_words, with_item] {
+        let refused = coworker.sends("team-lead", &ask).expect_err("it stays");
+        assert!(refused.to_string().contains("stays with us"), "{refused}");
+    }
+    coworker.sends("team-lead", &ask)?;
+    assert_eq!(coworker.owed(), 0);
     Ok(())
 }
 

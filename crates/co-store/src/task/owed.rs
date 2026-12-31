@@ -51,10 +51,19 @@ pub enum About {
     Finding(Tags),
     /// One that they were sent and that is no longer asked for, and why.
     TakenBack(Tags, String),
-    /// One that they were sent and that a later verdict found not mended.
-    StillOpen(Tags),
+    /// One that they were told of and that a later verdict found not mended.
+    StillOpen(Tags, Told),
     /// Their words.
     Word(Spoken),
+}
+
+/// How the author of a request was told of a finding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// They read it on the request.
+    There,
+    /// It stayed off the request, and its team lead said how they heard of it, or why not.
+    Apart,
 }
 
 /// Why an item stays with us.
@@ -64,6 +73,8 @@ pub enum Kept {
     Marked(GoesOut),
     /// A decision of the owner closes its file.
     Closed(DecisionId),
+    /// It stayed off the request before.
+    Apart,
     /// Its reviewer was not asked whether it goes out.
     Unsaid,
 }
@@ -73,6 +84,7 @@ impl fmt::Display for Kept {
         match self {
             Kept::Marked(why) => write!(f, "`{why}`"),
             Kept::Closed(decision) => write!(f, "{decision}"),
+            Kept::Apart => f.write_str("it stayed off the request before"),
             Kept::Unsaid => f.write_str("nobody said whether it goes out"),
         }
     }
@@ -82,7 +94,10 @@ impl Owed {
     /// Why it stays with us in the review of a request of `repo`, where `closed` lists what decisions close; none for one that
     /// goes out.
     pub fn kept(&self, repo: &Repo, closed: &[ClosedPaths]) -> Option<Kept> {
-        let About::Finding(tags) = &self.about else {
+        let (About::Finding(tags)
+        | About::StillOpen(tags, _)
+        | About::TakenBack(tags, _)) = &self.about
+        else {
             return None;
         };
         let of = |one: &&ClosedPaths| {
@@ -91,10 +106,12 @@ impl Owed {
         if let Some(closed) = closed.iter().find(of) {
             return Some(Kept::Closed(closed.decision));
         }
-        match tags.goes_out {
-            Some(GoesOut::Yes) => None,
-            Some(why) => Some(Kept::Marked(why)),
-            None => Some(Kept::Unsaid),
+        match (tags.goes_out, &self.about) {
+            (Some(why), _) if why != GoesOut::Yes => Some(Kept::Marked(why)),
+            (_, About::StillOpen(_, Told::Apart)) => Some(Kept::Apart),
+            // Its place alone was read there before.
+            (None, About::TakenBack(..)) | (Some(_), _) => None,
+            (None, _) => Some(Kept::Unsaid),
         }
     }
 
@@ -102,7 +119,7 @@ impl Owed {
     pub fn is_for_the_merge(&self) -> bool {
         match &self.about {
             About::Finding(tags) => tags.mends().is_none_or(|mend| mend == Mend::Now),
-            About::StillOpen(_) => true,
+            About::StillOpen(..) => true,
             About::TakenBack(..) | About::Word(_) => false,
         }
     }
@@ -177,27 +194,30 @@ impl Task {
         found
     }
 
-    /// When the author of `pr` was sent each item that they read there.
-    fn sent_on(&self, pr: &PullRequestRef) -> BTreeMap<&OwedItem, At> {
-        let sent = self.events.iter().filter_map(|event| match &event.body {
-            Body::OwedEnded(ended)
-                if ended.url == *pr && matches!(ended.end, OwedEnd::Sent(_)) =>
-            {
-                Some((&ended.item, event.at))
-            }
-            _ => None,
+    /// When and how the author of `pr` was told of each item.
+    fn told_on(&self, pr: &PullRequestRef) -> BTreeMap<&OwedItem, (At, Told)> {
+        let told = self.events.iter().filter_map(|event| {
+            let Body::OwedEnded(ended) = &event.body else {
+                return None;
+            };
+            let how = match ended.end {
+                OwedEnd::Sent(_) => Told::There,
+                OwedEnd::Kept(_) => Told::Apart,
+                OwedEnd::NeedsNone(_) => return None,
+            };
+            (ended.url == *pr).then_some((&ended.item, (event.at, how)))
         });
-        sent.collect()
+        told.collect()
     }
 
-    /// What the coworker who opened `pr` is still owed, where people `spoke` there: the findings, those they were sent and that are
+    /// What the coworker who opened `pr` is still owed, where people `spoke` there: the findings, those they were told of and that are
     /// not mended or no longer asked for, then the answers. Nothing for any other request.
     pub fn owed(&self, pr: &PullRequestRef, spoken: &[Spoken]) -> Vec<Owed> {
         if !self.is_coworkers(pr) {
             return Vec::new();
         }
         let found = self.found_on(pr);
-        let sent = self.sent_on(pr);
+        let told = self.told_on(pr);
         let is_open = |item: &OwedItem| self.owed_end(pr, item).is_none();
         let mut owed: Vec<Owed> = Vec::new();
         for one in &found {
@@ -213,14 +233,17 @@ impl Task {
                     continue;
                 }
                 None => {
-                    // One that was sent after that verdict told the author all of it.
-                    let judged = one.left_open.filter(|judged| {
-                        one.tags.mends().is_none_or(|mend| mend == Mend::Now)
-                            && sent.get(&item).is_some_and(|sent| sent <= judged)
-                    });
-                    let Some(judged) = judged else {
+                    let is_for_now =
+                        one.tags.mends().is_none_or(|mend| mend == Mend::Now);
+                    let (Some(judged), Some((at, how))) =
+                        (one.left_open.filter(|_| is_for_now), told.get(&item))
+                    else {
                         continue;
                     };
+                    // One that was told after that verdict told the author all of it.
+                    if *at > judged {
+                        continue;
+                    }
                     let item = OwedItem::StillOpen {
                         raised: one.raised.clone(),
                         judged,
@@ -229,7 +252,7 @@ impl Task {
                         owed.push(Owed {
                             item,
                             role: Some(one.role.clone()),
-                            about: About::StillOpen(one.tags.clone()),
+                            about: About::StillOpen(one.tags.clone(), *how),
                         });
                     }
                     continue;
@@ -273,18 +296,26 @@ impl Task {
         owed
     }
 
-    /// The findings on `pr` that stay with us, whether they have an end or not, where `closed` lists what decisions close.
+    /// What stays with us on `pr`, where `closed` lists what decisions close: the findings, whether they have an end or not, and
+    /// what is owed of one that was told before.
     pub fn withheld(&self, pr: &PullRequestRef, closed: &[ClosedPaths]) -> Vec<Owed> {
         let found = self.found_on(pr).into_iter().map(|one| Owed {
             item: OwedItem::Finding(one.raised),
             role: Some(one.role.clone()),
             about: About::Finding(one.tags.clone()),
         });
-        let stays = |one: &Owed| {
-            let was_sent = matches!(self.owed_end(pr, &one.item), Some(OwedEnd::Sent(_)));
-            !was_sent && one.kept(&pr.repo, closed).is_some()
+        let owed = self.owed(pr, &[]).into_iter();
+        let later = owed.filter(|one| !matches!(one.about, About::Finding(_)));
+        let stays = |one: &Owed| match one.kept(&pr.repo, closed) {
+            // A lead let it out.
+            Some(Kept::Unsaid) => {
+                !matches!(self.owed_end(pr, &one.item), Some(OwedEnd::Sent(_)))
+            }
+            // One that was sent all the same was told in other words.
+            Some(Kept::Marked(_) | Kept::Closed(_) | Kept::Apart) => true,
+            None => false,
         };
-        found.filter(stays).collect()
+        found.chain(later).filter(stays).collect()
     }
 
     /// The newest answer that a reviewer wrote to `item` of `pr`, a word of a coworker.

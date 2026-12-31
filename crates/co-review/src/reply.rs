@@ -128,7 +128,7 @@ impl EntryKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Stays {
-    /// Its reviewer or a decision says so: no lead lets it out.
+    /// Its reviewer or a decision says so, or it stayed off the request before: no lead lets it out.
     Closed,
     /// Its reviewer was not asked: the lead writes `yes` here where it may go out.
     Unsaid,
@@ -176,7 +176,7 @@ impl Entry {
                 };
                 (kind, tags.place.clone(), tags.text.clone())
             }
-            About::StillOpen(tags) => {
+            About::StillOpen(tags, _) => {
                 (EntryKind::Now, tags.place.clone(), tags.text.clone())
             }
             About::TakenBack(tags, _) => {
@@ -189,13 +189,13 @@ impl Entry {
             ),
         };
         let stays = owed.kept(&request.repo, closed).map(|why| match why {
-            Kept::Marked(_) | Kept::Closed(_) => Stays::Closed,
+            Kept::Marked(_) | Kept::Closed(_) | Kept::Apart => Stays::Closed,
             Kept::Unsaid => Stays::Unsaid,
         });
         let text = match &owed.about {
-            About::Finding(_) if stays == Some(Stays::Closed) => String::new(),
+            _ if stays == Some(Stays::Closed) => String::new(),
             About::Finding(tags) => tags.text.trim().to_owned(),
-            About::StillOpen(tags) => format!("Still open: {}", tags.text.trim()),
+            About::StillOpen(tags, _) => format!("Still open: {}", tags.text.trim()),
             About::TakenBack(_, why) => why.trim().to_owned(),
             About::Word(_) => {
                 let answer = task.word_answer(request, &owed.item);
@@ -451,7 +451,7 @@ impl ReplyForm {
 /// Why a comment for a coworker is not posted.
 #[derive(Debug)]
 pub struct Withheld<'w> {
-    /// The findings that stay with us, whatever end they have.
+    /// What stays with us, whatever end it has.
     pub stays: &'w [Owed],
     /// Those that the lead let out.
     pub let_out: &'w [OwedItem],
@@ -478,7 +478,10 @@ impl Withheld<'_> {
             if goes.contains(&one.item) {
                 return Some(1);
             }
-            let About::Finding(tags) = &one.about else {
+            let (About::Finding(tags)
+            | About::StillOpen(tags, _)
+            | About::TakenBack(tags, _)) = &one.about
+            else {
                 continue;
             };
             let lines = tags.text.lines().map(str::trim);
