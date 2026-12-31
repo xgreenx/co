@@ -20,6 +20,7 @@ use std::{
     },
     process::ExitCode,
     sync::LazyLock,
+    time::Duration,
 };
 
 use clap::Args;
@@ -34,7 +35,11 @@ use co_core::{
 };
 use jiff::SignedDuration;
 use regex::Regex;
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Deserializer,
+    de::Error as _,
+};
 use thiserror::Error;
 
 use crate::{
@@ -173,6 +178,34 @@ pub struct Table {
     /// The question after a long run; none is asked where it is missing.
     #[serde(default)]
     long_run: Option<LongRun>,
+    /// What belongs to the code that a plain command showed; nothing is told of it where this is missing.
+    #[serde(default)]
+    plain_code: Option<PlainCode>,
+}
+
+/// The look for what belongs to the code that a plain command showed.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlainCode {
+    /// How long it may take, [`PlainCode::MOST`] at most: the command's answer waits for it.
+    #[serde(deserialize_with = "PlainCode::within")]
+    pub(crate) within: Duration,
+    /// Whether the places that use a name which a search looked for are told too.
+    #[serde(default)]
+    pub(crate) callers: bool,
+}
+
+impl PlainCode {
+    /// Claude Code ends the hook after 10 s, and what it was to tell by then reaches nobody.
+    const MOST: Duration = Duration::from_secs(5);
+
+    fn within<'de, D: Deserializer<'de>>(written: D) -> Result<Duration, D::Error> {
+        let written = SignedDuration::deserialize(written)?;
+        let within = Duration::try_from(written).ok();
+        within
+            .filter(|within| !within.is_zero() && *within <= PlainCode::MOST)
+            .ok_or_else(|| D::Error::custom("a time above 0 s, and 5 s at most"))
+    }
 }
 
 /// The question to a member whose own command ran long in the background.
@@ -189,10 +222,18 @@ impl Switches for Table {
     fn switches(&self) -> Positions {
         let Table {
             long_run,
+            plain_code,
             tried: _,
             rule: _,
         } = self;
-        vec![("long_run".to_owned(), long_run.is_some().into())]
+        vec![
+            ("long_run".to_owned(), long_run.is_some().into()),
+            ("plain_code".to_owned(), plain_code.is_some().into()),
+            (
+                "plain_code.callers".to_owned(),
+                plain_code.as_ref().is_some_and(|look| look.callers).into(),
+            ),
+        ]
     }
 }
 
@@ -269,6 +310,11 @@ impl Table {
     /// Its question after a long run.
     pub(crate) fn long_run(self) -> Option<LongRun> {
         self.long_run
+    }
+
+    /// The look for what belongs to the code of a plain command; none where it is off.
+    pub(crate) fn plain_code(self) -> Option<PlainCode> {
+        self.plain_code
     }
 
     /// The rules a member of `role` reads: those for every role and those that name it. An unknown role reads the

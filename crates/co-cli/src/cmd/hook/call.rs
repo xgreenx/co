@@ -100,15 +100,21 @@ impl ToolInput {
 
     /// Those of [`ToolInput::typed`] that a command is given: all but the program that starts each one.
     pub(crate) fn arguments(&self) -> impl Iterator<Item = &str> {
+        self.commands().flat_map(|words| words.skip(1))
+    }
+
+    /// The program that starts each command of [`ToolInput::typed`].
+    pub(crate) fn programs(&self) -> impl Iterator<Item = &str> {
+        self.commands().filter_map(|mut words| words.next())
+    }
+
+    /// The words of each command of [`ToolInput::typed`].
+    fn commands(&self) -> impl Iterator<Item = impl Iterator<Item = &str>> {
         let commands = self
             .before_text()
             .into_iter()
             .flat_map(|line| line.split([';', '|', '&', '(', '`', '\n']));
-        commands.flat_map(|command| {
-            ToolInput::split(command)
-                .filter(|word| !word.is_empty())
-                .skip(1)
-        })
+        commands.map(|command| ToolInput::split(command).filter(|word| !word.is_empty()))
     }
 }
 
@@ -128,6 +134,13 @@ pub struct ToolResponse {
     /// The file that holds the output, when it is too long for the conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persisted_output_path: Option<String>,
+    /// What Read read.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub file: Option<ReadText>,
     /// The id of the command where it went to the background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_task_id: Option<String>,
@@ -138,6 +151,13 @@ pub struct ToolResponse {
         skip_serializing_if = "Option::is_none"
     )]
     pub task_id: Option<String>,
+}
+
+/// The text that Read answers with.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadText {
+    /// The lines that it read, without their numbers.
+    pub content: String,
 }
 
 /// The tools that write a file whole or in part.

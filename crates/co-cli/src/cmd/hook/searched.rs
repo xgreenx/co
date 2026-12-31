@@ -253,6 +253,20 @@ impl Lines {
             }
             return None;
         };
+        self.tells_code(conversation, &name, fits)
+    }
+
+    /// The line that names `co code` to who searched for `name`, which is one item of an index, where `conversation` does not know the
+    /// command. One that does not `fit` waits for a later search.
+    pub(crate) fn tells_code(
+        &self,
+        conversation: &Conversation,
+        name: &str,
+        fits: impl FnOnce(&str) -> bool,
+    ) -> Option<String> {
+        if self.is_marked(conversation, KNOWN) {
+            return None;
+        }
         let line = format!(
             "`co code {name}`, typed in the clone, prints it whole with the places that call it, in one call. `--in <file or \
              folder>` looks there alone, for a text too, and `--around` adds its types and its tests. It takes several names, \

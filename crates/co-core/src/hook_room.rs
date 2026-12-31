@@ -30,6 +30,11 @@ impl HookRoom {
         HookRoom(usize::MAX)
     }
 
+    /// How many units are left.
+    pub fn left(self) -> usize {
+        self.0
+    }
+
     /// Whether `text` fits, taking its room when it does.
     pub fn take(&mut self, text: &str) -> bool {
         let left = self.0.checked_sub(text.encode_utf16().count());
