@@ -1,5 +1,5 @@
-//! The block around a line in a file of which no index tells what it holds, by its indents, its blank lines and the heads of its
-//! tables.
+//! The block around a line in a file of which no index tells what it holds, by its indents, its blank lines, the heads of its
+//! tables and what runs over several lines whatever these say.
 
 use std::{
     cell::RefCell,
@@ -11,6 +11,12 @@ use std::{
 use super::{
     Outside,
     outside::Sizes,
+    runs::{
+        Kind,
+        Run,
+        Runs,
+        Syntax,
+    },
 };
 
 /// What tells where a block begins and where it ends.
@@ -40,8 +46,10 @@ const SQL: Signs = &["--", "/*", "*/"];
 const STYLE: Signs = &["/*", "*/"];
 
 /// The shape of the blocks in a file and the signs of its notes, by the end of its name.
-const SHAPES: [(&str, Shape, Signs); 23] = [
+const SHAPES: [(&str, Shape, Signs); 26] = [
+    ("cjs", Shape::Indent, SCRIPT),
     ("css", Shape::Indent, STYLE),
+    ("cts", Shape::Indent, SCRIPT),
     ("go", Shape::Indent, SLASHES),
     ("hcl", Shape::Indent, SETTINGS),
     ("js", Shape::Indent, SCRIPT),
@@ -50,6 +58,7 @@ const SHAPES: [(&str, Shape, Signs); 23] = [
     ("md", Shape::Prose, NONE),
     ("mjs", Shape::Indent, SCRIPT),
     ("move", Shape::Indent, RUST),
+    ("mts", Shape::Indent, SCRIPT),
     ("nr", Shape::Indent, RUST),
     ("proto", Shape::Indent, SLASHES),
     ("py", Shape::Indent, PYTHON),
@@ -76,6 +85,18 @@ pub struct Block {
     pub lines: Range<u32>,
     /// The outermost block that holds them, where it is longer than they are.
     pub of: Option<Range<u32>>,
+    /// The first line in it that opens something which nothing closes: it may end too early then.
+    pub unclosed: Option<u32>,
+}
+
+/// What a line opens, by lines counted from 0.
+#[derive(Clone)]
+struct Opened {
+    lines: Range<usize>,
+    /// These with the notes that stand on them.
+    whole: Range<usize>,
+    /// Whether the bracket at the end of its first line is closed, where one stands there.
+    is_closed: bool,
 }
 
 /// The lines of a file, for the blocks in it. Here they are counted from 0.
@@ -84,6 +105,11 @@ pub struct Blocks<'t> {
     notes: Signs,
     lines: Vec<&'t str>,
     sizes: Sizes,
+    syntax: Option<&'static Syntax>,
+    /// Of each line what it goes on with; none in a language that has nothing of the kind.
+    runs: Runs,
+    /// How deep each line stands: one within a text deeper than the line that begins it, for blocks by indents alone.
+    indents: Vec<usize>,
     /// Of each line the nearest one above it that stands less deep, or of one that closes a block no deeper; for blocks by
     /// indents alone.
     above: Vec<Option<usize>>,
@@ -91,8 +117,8 @@ pub struct Blocks<'t> {
     full: Vec<Option<usize>>,
     /// Of each line the first one from it on that is no note, for the same.
     below: Vec<Option<usize>>,
-    /// The blocks that were looked at, by the lines that open them: all their lines, and these with the notes that stand on them.
-    opened: RefCell<BTreeMap<usize, [Range<usize>; 2]>>,
+    /// The blocks that were looked at, by the lines that open them.
+    opened: RefCell<BTreeMap<usize, Opened>>,
 }
 
 impl<'t> Blocks<'t> {
@@ -100,11 +126,15 @@ impl<'t> Blocks<'t> {
     pub fn of(path: &str, text: &'t str) -> Blocks<'t> {
         let end = Path::new(path).extension().and_then(|end| end.to_str());
         let shape = SHAPES.iter().find(|(of, ..)| Some(*of) == end);
+        let syntax = end.and_then(Syntax::of);
         let mut blocks = Blocks {
             shape: shape.map(|(_, shape, _)| *shape),
             notes: shape.map_or(NONE, |(.., notes)| notes),
             lines: text.lines().collect(),
             sizes: Sizes::of(text),
+            syntax,
+            runs: syntax.map(|syntax| syntax.runs(text)).unwrap_or_default(),
+            indents: Vec::new(),
             above: Vec::new(),
             full: Vec::new(),
             below: Vec::new(),
@@ -118,6 +148,19 @@ impl<'t> Blocks<'t> {
                     below = Some(at);
                 }
                 blocks.below[at] = below;
+            }
+            for at in 0..blocks.lines.len() {
+                let indent = match blocks.run(at) {
+                    Some(Run {
+                        from,
+                        kind: kind @ (Kind::Text | Kind::Note),
+                    }) => blocks.indent(from) + usize::from(kind == Kind::Text),
+                    _ => {
+                        let line = blocks.line(at);
+                        line.len() - line.trim_start().len()
+                    }
+                };
+                blocks.indents.push(indent);
             }
             let mut full = None;
             for at in 0..blocks.lines.len() {
@@ -164,35 +207,74 @@ impl<'t> Blocks<'t> {
             Some(Shape::Prose) => vec![self.paragraph(at, true)],
             None => {
                 let near = self.sizes.near(line, 1..self.end(), NEAR);
+                let all = 1..self.end();
                 return Some(Block {
+                    of: (near != all).then_some(all),
                     lines: near,
-                    of: None,
+                    unclosed: None,
                 });
             }
         };
-        let all: Vec<Range<u32>> = all.into_iter().map(numbered).collect();
+        let mut all: Vec<Range<u32>> = all.into_iter().map(numbered).collect();
+        if all.is_empty() && self.runs.unclosed.contains(&at) {
+            all.push(numbered(at..at + 1));
+        }
         let fits = |block: &&Range<u32>| self.sizes.size(block) <= Outside::MOST;
         let lines = match all.iter().rev().find(fits) {
             Some(block) => block.clone(),
             None => self.sizes.near(line, all.first()?.clone(), Outside::MOST),
         };
-        let of = all.last().filter(|outermost| **outermost != lines);
+        let whole = all.last()?;
         Some(Block {
-            of: of.cloned(),
+            of: (*whole != lines).then(|| whole.clone()),
+            unclosed: self.unclosed(whole),
             lines,
         })
     }
 
-    /// The first of `lines` that is no note on the block below it.
-    pub fn head(&self, lines: &Range<u32>) -> &'t str {
+    /// The block that the line with the number `line` opens with a brace; none where it opens none.
+    pub fn opens(&self, line: u32) -> Option<Block> {
+        let at = usize::try_from(line).ok()?.checked_sub(1)?;
+        let is_head = self.shape == Some(Shape::Indent)
+            && !self.is_note(at)
+            && !self.is_within(at)
+            && self.line(at).trim_end().ends_with('{');
+        let lines = numbered(is_head.then(|| self.opened(at))?.lines);
+        let unclosed = self.unclosed(&lines);
+        // Where nothing closes its own brace it is not known how far it goes.
+        (unclosed != Some(line)).then_some(Block {
+            unclosed,
+            of: None,
+            lines,
+        })
+    }
+
+    /// The first line in the block `lines` that opens something which nothing closes.
+    fn unclosed(&self, lines: &Range<u32>) -> Option<u32> {
+        let at = |line: u32| usize::try_from(line).ok()?.checked_sub(1);
+        let mut signs = self.runs.unclosed.range(at(lines.start)?..at(lines.end)?);
+        let sign = signs.next().map(|at| numbered(*at..*at).start);
+        sign.or_else(|| {
+            let head = self.head_at(lines)?;
+            let opened = self.opened.borrow();
+            let is_open = opened.get(&head).is_some_and(|opened| !opened.is_closed);
+            is_open.then(|| numbered(head..head).start)
+        })
+    }
+
+    /// The first of `lines` that is no note on the block below it; none in a file whose blocks have no shape.
+    pub fn head(&self, lines: &Range<u32>) -> Option<&'t str> {
+        self.shape?;
+        self.head_at(lines).map(|at| self.line(at))
+    }
+
+    fn head_at(&self, lines: &Range<u32>) -> Option<usize> {
         let all = lines
             .clone()
             .filter_map(|line| usize::try_from(line).ok()?.checked_sub(1));
-        let head = all
-            .clone()
+        all.clone()
             .find(|at| !self.is_note(*at))
-            .or_else(|| all.min());
-        head.map(|at| self.line(at)).unwrap_or_default()
+            .or_else(|| all.min())
     }
 
     /// The number behind that of the last line.
@@ -206,23 +288,47 @@ impl<'t> Blocks<'t> {
 
     /// How deep the line stands.
     fn indent(&self, at: usize) -> usize {
-        let line = self.line(at);
-        line.len() - line.trim_start().len()
+        self.indents.get(at).copied().unwrap_or_default()
     }
 
+    /// What the line goes on with.
+    fn run(&self, at: usize) -> Option<Run> {
+        self.runs.lines.get(at).copied().flatten()
+    }
+
+    /// Whether it goes on with something that says by itself where it ends, and not by how deep its lines stand.
+    fn is_within(&self, at: usize) -> bool {
+        self.run(at).is_some_and(|run| run.kind != Kind::Body)
+    }
+
+    /// Whether it is blank, and stands within nothing.
     fn is_blank(&self, at: usize) -> bool {
-        self.line(at).trim().is_empty()
+        !self.is_within(at) && self.line(at).trim().is_empty()
     }
 
     /// Whether it says something of the line below it alone, as a comment or an attribute.
     fn is_note(&self, at: usize) -> bool {
+        if let Some(run) = self.run(at) {
+            return run.kind == Kind::Note;
+        }
         let line = self.line(at).trim_start();
         self.notes.iter().any(|sign| line.starts_with(sign))
     }
 
-    /// Whether it closes what a line above it opened.
+    /// Whether it closes what a line above it opened, or goes on with that at the same depth.
     fn closes(&self, at: usize) -> bool {
-        self.line(at).trim_start().starts_with(['}', ']', ')'])
+        if self.is_within(at) {
+            return false;
+        }
+        let line = self.line(at);
+        line.trim_start().starts_with(['}', ']', ')'])
+            || self.syntax.is_some_and(|syntax| {
+                let above = || self.less_deep(at, self.indent(at) + 1);
+                syntax.joins(line)
+                    || line.trim_start().starts_with('{')
+                        && above()
+                            .is_some_and(|above| syntax.is_body(line, self.line(above)))
+            })
     }
 
     /// The blocks that hold the line, the innermost first; none where it stands at the top and opens nothing.
@@ -232,15 +338,15 @@ impl<'t> Blocks<'t> {
         let from = below.filter(|below| !self.is_blank(*below)).unwrap_or(at);
         let mut found = Vec::new();
         if !self.closes(from) && !self.is_note(from) && !self.is_blank(from) {
-            let [own, whole] = self.opened(from);
-            found.extend((own.len() > 1).then_some(whole));
+            let own = self.opened(from);
+            found.extend((own.lines.len() > 1).then_some(own.whole));
         }
         let mut above = self.less_deep(from, self.depth(from));
         while let Some(head) = above {
             // One such as `) -> Kept {` opens nothing by itself: its block began further up at the same depth.
             if !self.closes(head) {
-                let [block, whole] = self.opened(head);
-                found.extend(block.contains(&at).then_some(whole));
+                let block = self.opened(head);
+                found.extend(block.lines.contains(&at).then_some(block.whole));
             }
             above = self.above.get(head).copied().flatten();
         }
@@ -248,14 +354,44 @@ impl<'t> Blocks<'t> {
     }
 
     /// What the line `head` opens: all below it that stands deeper, and the signs that close it.
-    /// The second range has the notes that stand on it too.
-    fn opened(&self, head: usize) -> [Range<usize>; 2] {
+    fn opened(&self, head: usize) -> Opened {
         let mut opened = self.opened.borrow_mut();
         let known = opened.entry(head).or_insert_with(|| {
-            let block = head..self.end_of(head);
-            [block.clone(), self.with_notes(block)]
+            let lines = head..self.end_of(head);
+            Opened {
+                whole: self.with_notes(lines.clone()),
+                is_closed: self.is_closed(&lines),
+                lines,
+            }
         });
         known.clone()
+    }
+
+    /// Whether the bracket at the end of the first of `lines` is closed in them, where one stands there.
+    fn is_closed(&self, lines: &Range<usize>) -> bool {
+        let (open, close) = match self.line(lines.start).trim_end().chars().next_back() {
+            Some('{') => ('{', '}'),
+            Some('[') => ('[', ']'),
+            Some('(') => ('(', ')'),
+            _ => return true,
+        };
+        let depth = self.indent(lines.start);
+        let mut left: usize = 1;
+        // The last line of a text may close it too.
+        (lines.start + 1..lines.end).any(|at| {
+            let line = self.line(at);
+            for sign in line.chars() {
+                if sign == open {
+                    left += 1;
+                } else if sign == close {
+                    left = left.saturating_sub(1);
+                }
+                if left == 0 {
+                    return true;
+                }
+            }
+            self.indent(at) <= depth && line.trim_start().starts_with(close)
+        })
     }
 
     /// The line behind the last one of what the line `head` opens.
@@ -290,7 +426,8 @@ impl<'t> Blocks<'t> {
 
     /// The table that holds the line, from its head to the next one's notes.
     fn table(&self, at: usize) -> Range<usize> {
-        let is_head = |at: &usize| self.line(*at).starts_with('[');
+        let is_head =
+            |at: &usize| self.run(*at).is_none() && self.line(*at).starts_with('[');
         let below = (at..self.lines.len()).find(|at| !self.is_note(*at));
         let from = below.filter(is_head).unwrap_or(at);
         let head = (0..=from).rev().find(is_head);
@@ -305,7 +442,8 @@ impl<'t> Blocks<'t> {
 
     /// The lines around the line up to a blank one; in prose also up to where an item, a row or a title begins.
     fn paragraph(&self, at: usize, is_prose: bool) -> Range<usize> {
-        let begins = |at: usize| is_prose && self.begins_one(at);
+        let begins =
+            |at: usize| is_prose && self.run(at).is_none() && self.begins_one(at);
         let mut start = at;
         while start > 0 && !begins(start) && !self.is_blank(start - 1) {
             start -= 1;

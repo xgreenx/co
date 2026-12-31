@@ -95,7 +95,10 @@ use serde::{
 };
 
 use self::{
-    history::Histories,
+    history::{
+        Histories,
+        WithinLine as _,
+    },
     tree::{
         Choice,
         Folder,
@@ -986,8 +989,12 @@ impl Indexed {
             found.push((start, self.wanted(item, around)));
         }
         let blocks = LazyCell::new(|| Blocks::of(file, &whole));
-        let mut plain: BTreeMap<(u32, u32), Option<Range<u32>>> =
-            loose.into_iter().map(|part| (part, None)).collect();
+        // Behind each part all of what it is one of, and the line in it that opens what nothing closes.
+        type Lacks = (Option<Range<u32>>, Option<u32>);
+        let mut plain: BTreeMap<(u32, u32), Lacks> = loose
+            .into_iter()
+            .map(|part| (part, Lacks::default()))
+            .collect();
         for line in bare {
             // What was found for a line before it may hold it: its text is read once for all of these.
             let mut before = plain.range(..=(line, u32::MAX));
@@ -996,39 +1003,56 @@ impl Indexed {
             }
             // A line such as `impl Kept {` is in no item, and what it opens holds some.
             let known = self.index.between(file, line).and_then(|between| {
-                let around = text.opened(line).or_else(|| text.trimmed(between));
-                around.filter(|(from, to)| text.size(&(*from..*to)) <= NEW)
+                let opens = blocks.opens(line);
+                let opens =
+                    opens.map(|one| ((one.lines.start, one.lines.end), one.unclosed));
+                let around =
+                    opens.or_else(|| text.trimmed(between).map(|part| (part, None)));
+                around.filter(|((from, to), _)| text.size(&(*from..*to)) <= NEW)
             });
-            let (part, of) = match known {
-                Some(part) => (part, None),
+            let (part, lacks) = match known {
+                Some((part, unclosed)) => (part, (None, unclosed)),
                 None => match blocks.around(line) {
-                    Some(Block { lines, of }) => ((lines.start, lines.end), of),
-                    None => ((line, line + 1), None),
+                    Some(Block {
+                        lines,
+                        of,
+                        unclosed,
+                    }) => ((lines.start, lines.end), (of, unclosed)),
+                    None => ((line, line + 1), Lacks::default()),
                 },
             };
-            plain.insert(part, of);
+            plain.insert(part, lacks);
         }
         // The lines near two places of a long block may be the same.
-        let mut parts: Vec<(Range<u32>, Option<Range<u32>>)> = Vec::new();
-        for ((from, to), of) in plain {
+        let mut parts: Vec<(Range<u32>, Lacks)> = Vec::new();
+        for ((from, to), (of, unclosed)) in plain {
             match parts.last_mut() {
-                Some((last, whole)) if from < last.end => {
+                Some((last, lacks)) if from < last.end => {
                     last.end = last.end.max(to);
-                    *whole = whole.take().or(of);
+                    lacks.0 = lacks.0.take().or(of);
+                    lacks.1 = lacks.1.or(unclosed);
                 }
-                _ => parts.push((from..to, of)),
+                _ => parts.push((from..to, (of, unclosed))),
             }
         }
-        for (lines, of) in parts {
+        for (lines, (of, unclosed)) in parts {
             let from = lines.start;
             let mut wanted = self.lines(file, lines.clone());
             if let Some(of) = of.filter(|of| *of != lines) {
                 let command = self.command(&[&Asked::written(file, &of)]);
+                let head = blocks.head(&of).unwrap_or(file);
                 writeln!(
                     wanted.head,
                     "A part of the {} lines of `{}`: `{command}` prints all.",
                     of.len(),
-                    blocks.head(&of).trim()
+                    head.trim().within_line()
+                )
+                .ok();
+            }
+            if let Some(line) = unclosed {
+                writeln!(
+                    wanted.head,
+                    "It may be cut: nothing closes what line {line} opens."
                 )
                 .ok();
             }
@@ -2225,20 +2249,6 @@ impl Text<'_> {
     fn size(&self, lines: &Range<u32>) -> usize {
         let lines = lines.clone().map_while(|line| self.line(line));
         lines.map(Printed::line).sum()
-    }
-
-    /// The block that `line` opens with a brace, up to the line that closes it; none where it opens none.
-    fn opened(&self, line: u32) -> Option<(u32, u32)> {
-        let first = self.line(line)?.trim_end();
-        let indent = first.len() - first.trim_start().len();
-        let close = first
-            .ends_with('{')
-            .then(|| first.get(..indent))??
-            .to_owned()
-            + "}";
-        let mut below = (line + 1..).map_while(|line| Some((line, self.line(line)?)));
-        let (last, _) = below.find(|(_, text)| text.trim_end() == close)?;
-        Some((line, last + 1))
     }
 
     /// The first of `lines` and the one behind the last, without blank ones at both ends; none where all are blank.
