@@ -610,3 +610,16 @@ fn the_managers_hear_each_change_of_an_alarm_once_while_nobody_else_can() {
         }
     }
 }
+
+/// Break: end the pass at a role that nobody has and co does not know, and no watch tells anything.
+#[test]
+fn a_lead_hears_each_change_of_an_alarm_for_a_role_that_nobody_has() {
+    let mut bench = Bench::new(SITE);
+    let roles = Build::compiled().path().join("roles.toml");
+    fs::copy(roles, bench.at("build/roles.toml")).expect("the roles");
+    bench.rows = SITE.replace("\"manager\"", "\"on-call\"");
+    for (minute, text) in (0..).zip(["no answer", "no disk", ""]) {
+        let sent = bench.sent_at(minute, text);
+        assert_eq!(addresses(&sent), [TEAM_LEAD], "{text:?}: {sent:#?}");
+    }
+}

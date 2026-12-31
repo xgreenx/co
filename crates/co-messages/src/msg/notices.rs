@@ -781,8 +781,9 @@ impl WatcherSends {
         };
         let reach = self.staff.reach()?;
         let limits = &self.settings.now().limits;
-        let (address, _) = WatcherSends::readers(&reach, &address, limits)?;
-        Ok(address == MANAGER)
+        // An address that nobody has is refused as the word goes out, where its sender finds another reader.
+        let readers = WatcherSends::readers(&reach, &address, limits);
+        Ok(readers.is_ok_and(|(address, _)| address == MANAGER))
     }
 
     /// The address that a word for `address` goes to, with its members: the managers' own where a role of co's has nobody, and
