@@ -259,7 +259,7 @@ fn no_other_request_makes_a_task_by_itself() {
         sha: commit_id(HEAD),
         base: commit_id(HEAD),
     };
-    let standing = reviews.theirs.standing.now().clone().unwrap();
+    let standing = reviews.theirs.standing.now().as_ref().clone().unwrap();
     reviews
         .folder
         .append(&standing, &session("local_manager"), Body::from(gone), None)
