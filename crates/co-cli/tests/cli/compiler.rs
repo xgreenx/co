@@ -1802,7 +1802,7 @@ fn the_table_says_how_each_repository_is_read() -> Outcome {
             target: None
         }
     );
-    let days = |days| SignedDuration::from_hours(24 * days);
+    let days = |days: i64| SignedDuration::from_hours(24 * days);
     assert_eq!(compiler.keeps_reviewed(), days(3));
     says("[keeps]\nreviewed_days = 5\n")?;
     assert_eq!(compiler.keeps_reviewed(), days(5));
