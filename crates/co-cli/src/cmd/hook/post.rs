@@ -113,6 +113,7 @@ use crate::{
                 SeenPart,
             },
             settings::SETTINGS,
+            triggers::PlainCode,
         },
         msg::Desk,
         staff::manager::{
@@ -691,6 +692,7 @@ impl PostHook {
     /// else what that would say is added. A part that fails adds nothing, with one line on standard
     /// error, so the hook never holds a prompt or a tool's result.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
+        let started = Instant::now();
         let mut added = Vec::new();
         let mut event = Event::default();
         let mut ends = false;
@@ -857,7 +859,8 @@ impl PostHook {
                     additions.add_note(&steps, &mut added);
                 }
                 // Last, so that it takes no message its room.
-                if let Some((look, reads)) = look.filter(|_| !ends && !is_left) {
+                if let Some((mut look, reads)) = look.filter(|_| !ends && !is_left) {
+                    look.within = PlainCode::left(look.within, started.elapsed());
                     let shown = Printed::of(ctx.company.env());
                     let roomy = Roomy::of(text, answered.as_ref(), shown);
                     let filled =
