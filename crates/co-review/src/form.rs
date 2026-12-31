@@ -205,6 +205,9 @@ pub struct ReviewForm {
     /// What the reviewer says of each thing that its earlier reviews missed.
     #[serde(default)]
     met: Vec<Box<RawValue>>,
+    /// How many verdicts the reviewer had given when it said that: each one numbers anew what its reviews missed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    met_after: Option<usize>,
     /// How far it is, for a review that is asked in rounds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rounds: Option<Rounds>,
@@ -532,6 +535,7 @@ impl ReviewForm {
             clone: old.clone.or(self.clone),
             critical: old.critical,
             met: old.met,
+            met_after: old.met_after,
             words: old.words,
             review,
             ..self
@@ -1040,6 +1044,7 @@ impl Known<'_> {
             checks: self.checks()?,
             critical: None,
             met: Vec::new(),
+            met_after: None,
             rounds: None,
             gave: None,
             unread: BTreeSet::new(),

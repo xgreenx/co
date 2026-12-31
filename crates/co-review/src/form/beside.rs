@@ -123,6 +123,37 @@ impl ReviewForm {
         Ok(())
     }
 
+    /// Whether it holds a word on what the reviewer's earlier reviews missed.
+    pub fn has_met(&self) -> bool {
+        !self.met.is_empty()
+    }
+
+    /// Lets go of the words on what earlier reviews missed that were said before the last of the `given` verdicts of the
+    /// reviewer: their numbers name places in the list of an earlier one.
+    pub fn numbers_met_by(&mut self, given: usize) {
+        if self.met_after != Some(given) {
+            self.met.clear();
+            self.met_after = Some(given);
+        }
+    }
+
+    /// Holds of all that a call may say beside it what `before` holds, and nothing else.
+    pub fn takes_beside_of(&mut self, before: ReviewForm) {
+        let ReviewForm {
+            checks,
+            critical,
+            met,
+            met_after,
+            clone,
+            ..
+        } = before;
+        self.checks = checks;
+        self.critical = critical;
+        self.met = met;
+        self.met_after = met_after;
+        self.clone = clone;
+    }
+
     /// What it holds of all that a call may say beside it, each as the call says it.
     pub fn beside(&self) -> Vec<String> {
         let passed = self.each_check().filter(|check| check.passed == Some(true));

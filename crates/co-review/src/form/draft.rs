@@ -78,6 +78,7 @@ impl DraftWords {
             checks: Vec::new(),
             critical: None,
             met: Vec::new(),
+            met_after: None,
             rounds: None,
             gave: None,
             unread: BTreeSet::new(),
