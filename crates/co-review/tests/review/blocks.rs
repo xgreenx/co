@@ -142,6 +142,133 @@ fn a_block_is_whole_by_the_shape_of_its_file() {
     }
 }
 
+/// The whole of `text` is one block for each of its lines, with another block on both sides of it.
+fn is_whole(file: &str, before: &str, text: &str, behind: &str) {
+    let first = u32::try_from(before.lines().count()).expect("a number") + 1;
+    let end = first + u32::try_from(text.lines().count()).expect("a number");
+    let all = format!("{before}{text}{behind}");
+    let blocks = Blocks::of(file, &all);
+    for line in first..end {
+        let block = blocks.around(line).expect("a block");
+        assert_eq!(block.lines, first..end, "{file}:{line} of\n{all}");
+        assert_eq!(block.of, None, "{file}:{line} of\n{all}");
+    }
+}
+
+/// Breaks: end a statement at a blank line in its body, its brackets, a text or a note; take a sign in a note or a text for one of
+/// the statement; or end one that holds others at the first of these.
+#[test]
+fn a_statement_of_sql_is_whole_across_its_blank_lines() {
+    let before = "SELECT 'it''s; $$';\n\n";
+    let behind = "\nSELECT 2;\n";
+    for text in [
+        "CREATE FUNCTION one() RETURNS int AS $$\nBEGIN\n  a := 1;\n\n  RETURN a;\nEND;\n$$ LANGUAGE plpgsql;\n",
+        "DO $body$\nBEGIN\n\n  PERFORM $$ a; $$;\n\nEND\n$body$;\n",
+        "-- Two.\nCREATE TABLE two (\n  id int,\n\n  -- it's a name; or none\n  name text\n);\n",
+        "INSERT INTO two VALUES (1, 'a;\n\nb');\n",
+        "SELECT 1 /* one;\n\ntwo */ + 1;\n",
+        "CREATE FUNCTION three() RETURNS int\nBEGIN ATOMIC\n  SELECT CASE WHEN true THEN 1 END;\n\n  SELECT 2;\nEND;\n",
+    ] {
+        is_whole("one.sql", before, text, behind);
+    }
+    is_whole("one.sql", "\\set it's\n\n", "SELECT 1\n\nFROM two\n", "");
+    // A column may have the name of a word that opens a body.
+    is_whole("one.sql", "", "CREATE TABLE four (begin int);\n", behind);
+}
+
+/// Breaks: end a block at a line of a text or a document that stands at the left edge, take such a line for a bracket, a note or
+/// the head of a table, or end one at a word that goes on with it.
+#[test]
+fn a_block_is_whole_across_what_stands_at_the_left_edge() {
+    let terraform = "resource \"a\" \"b\" {\n  policy = <<EOF\n{\n# it's\n\n}\nEOF\n  name = \"<<EOT\"\n}\n";
+    is_whole("main.tf", TERRAFORM, terraform, "locals {\n  a = 1\n}\n");
+    is_whole("main.tf", "", &terraform.replace("<<EOF", "<<-EOF"), "");
+    let shell = "pays() {\n  cat <<'END' | sed \"s/a/b/\"\n}\nit's\nEND\n  psql -c \"\nSELECT 1\n\" # it's\n}\n";
+    is_whole("run.sh", "set -e\n", shell, "echo $((1 << two))\n");
+    let looped = "for a in 1 2\ndo\n  if b; then\n    c\n  else\n    d\n  fi\ndone\n";
+    for line in [1, 2, 8] {
+        assert_eq!(around("run.sh", looped, line), Some(1..9), "{line}");
+    }
+    is_whole(
+        "one.py",
+        "a = 1\n",
+        "def one():\n    \"\"\"One.\n\n# two\n)\n\"\"\"\n    return 1\n",
+        "b = 1\n",
+    );
+    is_whole(
+        "one.py",
+        "a = 1\n",
+        "try:\n    one()\nexcept Two:\n    pass\nfinally:\n    end()\n",
+        "b = 1\n",
+    );
+    is_whole(
+        "one.js",
+        "a()\n",
+        "function one() {\n  return `\n}\n// two\n`\n}\n",
+        "b()\n",
+    );
+    is_whole(
+        "one.go",
+        "var a = 1\n",
+        "func one() string {\n\treturn `\n}\n`\n}\n",
+        "var b = 1\n",
+    );
+    is_whole(
+        "one.sol",
+        "uint a;\n",
+        "/*\none\n*/\nfunction one()\n  public\n{\n  a = 1;\n}\n",
+        "uint b;\n",
+    );
+    is_whole(
+        "one.rs",
+        "use one;\n",
+        "fn one<T>(a: T)\nwhere\n    T: Two,\n{\n    let quote = '\"';\n    let b = r#\"\n}\n\"\n\"#;\n}\n",
+        "use two;\n",
+    );
+    is_whole(
+        "one.toml",
+        "",
+        "[one]\ntwo = [\n[1, 2],\n\n[3],\n]\nthree = \"\"\"\n[four]\n\"\"\"\n",
+        "\n[five]\na = 1\n",
+    );
+    is_whole(
+        "one.md",
+        "One.\n\n",
+        "```sh\n# two\n\n- three\n```\n",
+        "\nFour.\n",
+    );
+}
+
+/// Break: take a sign that nothing closes for the beginning of a text, and the rest of the file belongs to one block.
+#[test]
+fn a_sign_that_nothing_closes_begins_nothing() {
+    for (file, open) in [
+        ("main.tf", "a = 1 # <<EOF\nb = <<EOF\n"),
+        ("run.sh", "echo it's\n"),
+        ("one.js", "a = /`/\n"),
+    ] {
+        is_whole(file, open, "one {\n  two\n}\n", "three\n");
+    }
+    is_whole("one.md", "```\none\n\n", "two\n", "\nthree\n");
+}
+
+/// Break: look for the end of a text from each sign that begins one, though none stands below.
+#[test]
+fn many_signs_that_nothing_closes_take_no_longer_each() {
+    let begins = Instant::now();
+    for (file, line) in [
+        ("main.tf", "a = <<EOF\n"),
+        ("one.sql", "SELECT $a$ || $b;\n"),
+        ("one.js", "/* a\n"),
+        ("one.toml", "a = [\n"),
+    ] {
+        let text = line.repeat(40_000);
+        assert!(Blocks::of(file, &text).around(39_999).is_some() || file != "one.sql");
+    }
+    let took = begins.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+}
+
 /// Breaks: print a block past the bound; pass over an inner one that has room; or hide that the lines are a part, and of what.
 #[test]
 fn of_a_block_above_the_bound_a_part_stands_that_names_it() {

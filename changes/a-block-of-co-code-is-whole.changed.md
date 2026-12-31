@@ -1,0 +1,3 @@
+- **`co code` prints the whole block around a line where it used to end early without a word:** an SQL function with a blank
+  line in its body, a Terraform resource with a `<<EOF` text at the left edge, and likewise a multi-line text in a script, a
+  shell loop's `done`, a `where` in Rust and a fenced part of a page.

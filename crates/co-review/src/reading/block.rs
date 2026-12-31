@@ -1,5 +1,5 @@
-//! The block around a line in a file of which no index tells what it holds, by its indents, its blank lines and the heads of its
-//! tables.
+//! The block around a line in a file of which no index tells what it holds, by its indents, its blank lines, the heads of its
+//! tables and what runs over several lines whatever these say.
 
 use std::{
     cell::RefCell,
@@ -11,6 +11,11 @@ use std::{
 use super::{
     Outside,
     outside::Sizes,
+    runs::{
+        Kind,
+        Run,
+        Syntax,
+    },
 };
 
 /// What tells where a block begins and where it ends.
@@ -84,6 +89,11 @@ pub struct Blocks<'t> {
     notes: Signs,
     lines: Vec<&'t str>,
     sizes: Sizes,
+    syntax: Option<&'static Syntax>,
+    /// Of each line what it goes on with; none in a language that has nothing of the kind.
+    runs: Vec<Option<Run>>,
+    /// How deep each line stands: one within a text deeper than the line that begins it, for blocks by indents alone.
+    indents: Vec<usize>,
     /// Of each line the nearest one above it that stands less deep, or of one that closes a block no deeper; for blocks by
     /// indents alone.
     above: Vec<Option<usize>>,
@@ -100,11 +110,15 @@ impl<'t> Blocks<'t> {
     pub fn of(path: &str, text: &'t str) -> Blocks<'t> {
         let end = Path::new(path).extension().and_then(|end| end.to_str());
         let shape = SHAPES.iter().find(|(of, ..)| Some(*of) == end);
+        let syntax = end.and_then(Syntax::of);
         let mut blocks = Blocks {
             shape: shape.map(|(_, shape, _)| *shape),
             notes: shape.map_or(NONE, |(.., notes)| notes),
             lines: text.lines().collect(),
             sizes: Sizes::of(text),
+            syntax,
+            runs: syntax.map(|syntax| syntax.runs(text)).unwrap_or_default(),
+            indents: Vec::new(),
             above: Vec::new(),
             full: Vec::new(),
             below: Vec::new(),
@@ -118,6 +132,18 @@ impl<'t> Blocks<'t> {
                     below = Some(at);
                 }
                 blocks.below[at] = below;
+            }
+            for at in 0..blocks.lines.len() {
+                let indent = match blocks.run(at) {
+                    Some(Run { from, kind }) => {
+                        blocks.indent(from) + usize::from(kind == Kind::Text)
+                    }
+                    None => {
+                        let line = blocks.line(at);
+                        line.len() - line.trim_start().len()
+                    }
+                };
+                blocks.indents.push(indent);
             }
             let mut full = None;
             for at in 0..blocks.lines.len() {
@@ -206,23 +232,42 @@ impl<'t> Blocks<'t> {
 
     /// How deep the line stands.
     fn indent(&self, at: usize) -> usize {
-        let line = self.line(at);
-        line.len() - line.trim_start().len()
+        self.indents.get(at).copied().unwrap_or_default()
     }
 
+    /// What the line goes on with.
+    fn run(&self, at: usize) -> Option<Run> {
+        self.runs.get(at).copied().flatten()
+    }
+
+    /// Whether it is blank, and stands within nothing.
     fn is_blank(&self, at: usize) -> bool {
-        self.line(at).trim().is_empty()
+        self.run(at).is_none() && self.line(at).trim().is_empty()
     }
 
     /// Whether it says something of the line below it alone, as a comment or an attribute.
     fn is_note(&self, at: usize) -> bool {
+        if let Some(run) = self.run(at) {
+            return run.kind == Kind::Note;
+        }
         let line = self.line(at).trim_start();
         self.notes.iter().any(|sign| line.starts_with(sign))
     }
 
-    /// Whether it closes what a line above it opened.
+    /// Whether it closes what a line above it opened, or goes on with that at the same depth.
     fn closes(&self, at: usize) -> bool {
-        self.line(at).trim_start().starts_with(['}', ']', ')'])
+        if self.run(at).is_some() {
+            return false;
+        }
+        let line = self.line(at);
+        line.trim_start().starts_with(['}', ']', ')'])
+            || self.syntax.is_some_and(|syntax| {
+                let above = || self.less_deep(at, self.indent(at) + 1);
+                syntax.joins(line)
+                    || line.trim_start().starts_with('{')
+                        && above()
+                            .is_some_and(|above| syntax.is_body(line, self.line(above)))
+            })
     }
 
     /// The blocks that hold the line, the innermost first; none where it stands at the top and opens nothing.
@@ -290,7 +335,8 @@ impl<'t> Blocks<'t> {
 
     /// The table that holds the line, from its head to the next one's notes.
     fn table(&self, at: usize) -> Range<usize> {
-        let is_head = |at: &usize| self.line(*at).starts_with('[');
+        let is_head =
+            |at: &usize| self.run(*at).is_none() && self.line(*at).starts_with('[');
         let below = (at..self.lines.len()).find(|at| !self.is_note(*at));
         let from = below.filter(is_head).unwrap_or(at);
         let head = (0..=from).rev().find(is_head);
@@ -305,7 +351,8 @@ impl<'t> Blocks<'t> {
 
     /// The lines around the line up to a blank one; in prose also up to where an item, a row or a title begins.
     fn paragraph(&self, at: usize, is_prose: bool) -> Range<usize> {
-        let begins = |at: usize| is_prose && self.begins_one(at);
+        let begins =
+            |at: usize| is_prose && self.run(at).is_none() && self.begins_one(at);
         let mut start = at;
         while start > 0 && !begins(start) && !self.is_blank(start - 1) {
             start -= 1;
