@@ -2,7 +2,6 @@
 
 use std::{
     fs,
-    mem,
     num::NonZeroUsize,
     path::PathBuf,
 };
@@ -96,10 +95,12 @@ fn room(taken: usize) -> Room {
 /// The patch of a file at `path` that adds lines which take `bytes` bytes at least as they are printed.
 fn patch(path: &str, bytes: usize) -> String {
     let line = "+    code();\n";
-    let mut size = 0;
     let sizes = (1..).map(|number: usize| number.to_string().len() + line.len());
-    let is_short = |own: &usize| mem::replace(&mut size, size + own) < bytes;
-    let count = sizes.take_while(is_short).count();
+    let ends = sizes.scan(0, |size, own| {
+        *size += own;
+        Some(*size)
+    });
+    let count = ends.take_while(|end| *end < bytes).count() + 1;
     let added = line.repeat(count);
     format!("diff --git a/{path} b/{path}\n@@ -0,0 +1,{count} @@\n{added}")
 }
@@ -1370,7 +1371,8 @@ fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
                 .contains("`co callers of https://github.com/acme/shop/pull/7 --names`"),
         "{told}"
     );
-    let told = shown(of.clone(), diff.len())?.callers_here;
+    // The change alone takes it, with the number of its one line.
+    let told = shown(of.clone(), diff.len() + "1".len())?.callers_here;
     // Neither the user of a changed type nor who may run the `drop` has a line.
     assert!(
         told.contains("the code of 2 direct callers; 4 that call or use"),

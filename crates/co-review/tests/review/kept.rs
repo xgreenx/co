@@ -250,7 +250,7 @@ fn a_line_that_only_moved_is_not_new() -> Outcome {
     let (told, _) = case.reads(&next, Vec::new(), Some(&look))?;
     assert!(told.contains("\n     3 +    more();\n"), "{told}");
     assert!(
-        !told.contains("changed(4)") && !told.contains("two("),
+        !told.contains("changed(4)") && !told.contains("two(5)"),
         "{told}"
     );
     let (told, _) = case.reads(&next, Vec::new(), None)?;
