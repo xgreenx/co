@@ -136,6 +136,7 @@ use co_github::{
     Settlement,
     Spoken,
     Title,
+    Words,
     github::pull_request::Account,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
@@ -3533,16 +3534,13 @@ fn each_edit_of_a_comment_is_told_once() {
     assert_eq!(watched.next(), watched.merged());
 }
 
-/// The conversation's own read names no edit. Break: go by it alone, or by when a comment was written.
+/// The activity holds the newest comments alone, and none of these. Break: take the edit from it, or go by when a comment was
+/// written.
 #[test]
 fn a_comment_edited_since_our_last_push_waits_again() {
-    let mut activities = Some(comment("bo", 5).at).activity();
-    for activity in activities.values_mut() {
-        activity.notes = vec![comment("cy", 1), edited("bo", 2, 7)];
-    }
     let watched = Watched::of(FakeGitHub {
-        activities,
-        conversations: conversation(vec![comment("cy", 1), comment("bo", 2)]),
+        activities: Some(comment("bo", 5).at).activity(),
+        conversations: conversation(vec![comment("cy", 1), edited("bo", 2, 7)]),
         ..merged()
     });
 
@@ -3911,6 +3909,68 @@ fn the_comments_that_came_before_one_read_are_one_notice_oldest_first() {
     let second = watched.commented("cy", 2).1;
     let (_, second) = second.split_once('\n').expect("its words");
     assert_eq!(watched.next(), (to, format!("{first}\n{second}"), wake));
+}
+
+/// `words`, of which one hook carries two such texts and no three.
+fn long(words: &str) -> String {
+    words.repeat(3_600 / words.len())
+}
+
+/// Breaks: put all the comments into one notice, which no hook carries, so that its reader fetches it by hand; or cut one in
+/// two.
+#[test]
+fn comments_too_long_for_one_notice_come_in_several() {
+    let notes = [("bo", 1), ("cy", 2), ("di", 3)].map(|(author, minute)| Note {
+        text: long("Why? "),
+        ..comment(author, minute)
+    });
+    let github = FakeGitHub {
+        conversations: conversation(notes.to_vec()),
+        ..merged()
+    };
+    let watched = Watched::of(github);
+
+    watched.event(Kind::IssueComment, Some(9));
+
+    let words = |note: &Note| Words(note).to_string();
+    let opening = format!("{}: the latest updates on {URL}:\n", watched.task);
+    let [first, second, third] = notes.each_ref().map(words);
+    let told = |words: String| {
+        watched.to_developer(format!("{opening}{words}").trim_end().to_owned())
+    };
+    assert_eq!(watched.next(), told(first + &second));
+    assert_eq!(watched.next(), told(third));
+}
+
+/// Break: put a review with all its lines into one notice, however long it is.
+#[test]
+fn a_review_too_long_for_one_notice_comes_in_several() {
+    let lines = [2, 3].map(|minute| Spoken {
+        review: Some(7),
+        note: Note {
+            url: format!("{URL}#discussion_r{minute}"),
+            text: long("Why? "),
+            ..comment("bo", minute)
+        },
+    });
+    let mut github = committed(Vec::new());
+    for posted in github.posted.values_mut().flatten() {
+        posted.body = long("No. ");
+    }
+    github.inline.insert(URL.to_owned(), lines.to_vec());
+    let watched = Watched::of(github);
+
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    let [first, second] = [watched.next().1, watched.next().1];
+    let opening = |text: &str| text.split_once('\n').map(|(line, _)| line.to_owned());
+    assert_eq!(opening(&first), opening(&second), "each names the review");
+    let [two, three] = lines
+        .each_ref()
+        .map(|line| Words(&line.note).to_string().trim_end().to_owned());
+    assert!(first.contains(&long("No. ").trim_end()) && first.ends_with(&two));
+    assert!(!first.contains(&three) && second.ends_with(&three));
+    assert!(!second.contains(&two), "{second}");
 }
 
 /// Break: tell every asking comment of the conversation, and a daemon started after the company answered tells the

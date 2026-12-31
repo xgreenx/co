@@ -272,10 +272,12 @@ impl From<Review> for GitHubReview {
     }
 }
 
-/// A comment on a PR's conversation.
+/// A comment on a PR's conversation, or what one on a line of its change shares with it.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Comment {
     created_at: Stamp,
+    /// The time of its last edit; of one never edited, when it was written.
+    updated_at: Stamp,
     html_url: String,
     #[serde(flatten)]
     written: Written,
@@ -285,12 +287,13 @@ impl From<Comment> for Note {
     fn from(comment: Comment) -> Self {
         let Written { writer, body } = comment.written;
         let body = body.unwrap_or_default();
+        let is_edited = comment.updated_at.0 > comment.created_at.0;
         Note::from(Post {
             says: !body.trim().is_empty(),
             association: writer.association(),
             author: writer.user,
             at: comment.created_at,
-            edited: None,
+            edited: is_edited.then_some(comment.updated_at),
             url: comment.html_url,
             body,
         })
@@ -304,7 +307,6 @@ pub(crate) struct Inline {
     path: String,
     /// None once a push took the line away, and for a comment on the whole file.
     line: Option<u64>,
-    updated_at: Stamp,
     #[serde(flatten)]
     comment: Comment,
 }
@@ -317,13 +319,10 @@ impl From<Inline> for Spoken {
             None => inline.path,
         };
         let note = Note::from(inline.comment);
-        // GitHub's list tells an edit by this alone.
-        let edited = Some(inline.updated_at.0).filter(|at| *at > note.at);
         Spoken {
             review: inline.pull_request_review_id,
             note: Note {
                 text: format!("{place}: {}", note.text),
-                edited,
                 ..note
             },
         }

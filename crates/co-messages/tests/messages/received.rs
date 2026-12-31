@@ -28,6 +28,7 @@ use co_messages::{
             Footer,
             Header,
             Shown,
+            TextRoom,
         },
     },
     question::Whom,
@@ -125,6 +126,50 @@ fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
         "{closing}"
     );
     assert!(shown(Sort::Ask).ends_with("\n> main"));
+}
+
+/// Break: count the room without the heading, a line's quote or the header line, and a notice that was cut to fit is named
+/// alone.
+#[test]
+fn a_text_that_fills_its_room_is_carried_whole() -> Result<(), Box<dyn Error>> {
+    let review = format!(
+        "architect/review/https://github.com/{0}/{0}/pull/1",
+        "a".repeat(39)
+    );
+    let (opening, line) = ("T-0001: what is new:", "  > why?");
+    let mut text = opening.to_owned();
+    let mut room = TextRoom::behind(opening);
+    while room.take(line) {
+        text.push('\n');
+        text.push_str(line);
+    }
+    let received = Received {
+        moved_from: Some("local_dev-a".to_owned()),
+        at: "2026-12-17T16:00:00+00:00".parse()?,
+        message: Message {
+            envelope: Envelope {
+                id: id("M-0001"),
+                sender: Sender::Watcher,
+                name: member_name("co-watch"),
+                to: vec!["local_dev".parse()?],
+                address: review.clone(),
+                kind: Sort::Notice,
+                acts: Vec::new(),
+                no_deadline: false,
+                re: None,
+                answer: false,
+                meeting: None,
+            },
+            text,
+        },
+        labels: vec![review],
+    };
+
+    let (shown, left) =
+        Shown::fitting(vec![received.clone()], HookRoom::hook(), HookRoom::hook());
+
+    assert_eq!((shown.whole, left), (vec![received], 0));
+    Ok(())
 }
 
 /// Break: print the sender's name alone, and its reader has no number to look up.
