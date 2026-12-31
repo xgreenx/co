@@ -1,9 +1,6 @@
 //! The files that stand beside messages: what Slack says of each, and its bytes.
 
-use std::{
-    collections::BTreeSet,
-    fmt,
-};
+use std::fmt;
 
 use co_core::{
     Approvals,
@@ -138,16 +135,6 @@ impl Files {
     /// All of them.
     pub(crate) fn all(&self) -> Vec<GivenFile> {
         self.0.iter().map(|(_, file)| file.clone()).collect()
-    }
-
-    /// Whether all that a question needs, the files `needed`, was left out for its size, and nothing that came with it was read.
-    pub(crate) fn are_too_big(&self, needed: &BTreeSet<u32>) -> bool {
-        self.0
-            .iter()
-            .all(|(_, file)| match needed.contains(&file.number) {
-                true => file.is_too_big(),
-                false => file.earlier || file.bytes().is_none(),
-            })
     }
 
     /// Those of whoever wrote the message.

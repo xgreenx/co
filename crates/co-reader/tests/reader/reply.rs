@@ -505,7 +505,7 @@ fn a_question_needs_a_file_only_where_that_was_left_out() {
         file(2, "b", FileContent::Left(LeftOut::Heavy)),
     ];
     for (proof, reply) in [
-        (r#"{"file":2}"#, Reply::Unread([2].into())),
+        (r#"{"file":2}"#, Reply::Unread),
         (r#"{"file":1}"#, Reply::Unknown),
         (r#"{"file":1},{"file":2}"#, Reply::Unknown),
         (r#"{"file":3}"#, Reply::Unknown),

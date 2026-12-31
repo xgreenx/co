@@ -99,8 +99,8 @@ pub enum Reply {
     Told(Leaving),
     /// No source shows the answer.
     Unknown,
-    /// The question asks for what stands in files that were not read, by their numbers: one at least.
-    Unread(BTreeSet<u32>),
+    /// The question asks for what stands in a file that was not read.
+    Unread,
     /// The question is one that nobody is answered here.
     Security,
 }
@@ -260,20 +260,16 @@ impl<'q> Asking<'q> {
             .any(|file| file.number == number && file.bytes().is_some())
     }
 
-    /// The reply to a question that needs the files `shown`; one without an answer where they are no files that were left out.
-    fn unread(&self, shown: &[Shown]) -> Reply {
-        let left = |shown: &Shown| match *shown {
+    /// Whether `shown` names files alone, one at least, each of which was left out.
+    fn needs_unread(&self, shown: &[Shown]) -> bool {
+        let is_left = |shown: &Shown| match *shown {
             Shown::File { file } => {
                 let mut given = self.files.iter();
-                let is_left = given.any(|of| of.number == file && of.bytes().is_none());
-                is_left.then_some(file)
+                given.any(|of| of.number == file && of.bytes().is_none())
             }
-            Shown::Line { .. } => None,
+            Shown::Line { .. } => false,
         };
-        let files: Option<BTreeSet<u32>> = shown.iter().map(left).collect();
-        files
-            .filter(|files| !files.is_empty())
-            .map_or(Reply::Unknown, Reply::Unread)
+        !shown.is_empty() && shown.iter().all(is_left)
     }
 
     /// `written` as a reply: `shelf` holds every line it names, a look-up showed it, each file it names was read, and the
@@ -286,8 +282,8 @@ impl<'q> Asking<'q> {
         spent: Tokens,
     ) -> Result<Replied, ReplyError> {
         let reply = match written.kind {
-            Kind::Unknown => Reply::Unknown,
-            Kind::Unread => self.unread(&written.proof),
+            Kind::Unread if self.needs_unread(&written.proof) => Reply::Unread,
+            Kind::Unknown | Kind::Unread => Reply::Unknown,
             Kind::Security => Reply::Security,
             Kind::Told => {
                 let place = |shown: &Shown| match *shown {

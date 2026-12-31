@@ -196,8 +196,8 @@ pub struct Office {
     pub forgotten: Vec<ChatMessage>,
     /// The numbers of the files that show a credential.
     pub credentials: Vec<u32>,
-    /// The numbers of the unread files that a question needs which no source answers.
-    pub needs: Vec<u32>,
+    /// Whether a question that no source answers needs a file that was not read.
+    pub needs_file: bool,
     /// The numbers of the files that cost too much to read.
     pub heavy: Vec<u32>,
     /// The files that each question came with, as the model got them.
@@ -233,7 +233,7 @@ impl Office {
             full: Mutex::default(),
             forgotten: Vec::new(),
             credentials: Vec::new(),
-            needs: Vec::new(),
+            needs_file: false,
             heavy: Vec::new(),
             read: Mutex::default(),
             threads: Mutex::default(),
@@ -358,9 +358,7 @@ impl Mind for &Office {
         Ok(Replied {
             reply: match self.knows {
                 true => Answer::Told(Leaving::from("At six.")),
-                false if !self.needs.is_empty() => {
-                    Answer::Unread(self.needs.iter().copied().collect())
-                }
+                false if self.needs_file => Answer::Unread,
                 false => Answer::Unknown,
             },
             spent: Default::default(),

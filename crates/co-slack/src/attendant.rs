@@ -110,7 +110,7 @@ const WHICH: &str =
 const NO_TASKS: &str =
     "I can answer questions here. Tasks come from the people named for that.";
 const UNKNOWN: &str = "I don't know that.";
-const TOO_BIG: &str = "I can't answer that without the file.";
+const NEEDS_FILE: &str = "I can't answer that without the file.";
 const SECURITY: &str =
     "I don't answer questions about how something could be broken into.";
 const UNREAD: &str = "I can't read messages right now. A message that begins with \"Task:\" still arrives as a task.";
@@ -832,10 +832,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             }
             Ok(Reply::Security) => Answered::Here(line(SECURITY)),
             // The team gets no such file either.
-            Ok(Reply::Unread(needed)) if files.are_too_big(&needed) => {
-                Answered::Here(line(TOO_BIG).with(&given))
-            }
-            Ok(Reply::Unknown | Reply::Unread(_)) => Answered::Nowhere { before, files },
+            Ok(Reply::Unread) => Answered::Here(line(NEEDS_FILE).with(&given)),
+            Ok(Reply::Unknown) => Answered::Nowhere { before, files },
             Err(error) => {
                 tracing::warn!(%error, "slack: a question has no answer");
                 Answered::Nowhere { before, files }

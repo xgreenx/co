@@ -292,49 +292,51 @@ fn a_file_that_costs_too_much_is_given_to_nobody() {
     }
 }
 
-/// What came of Ada's question with a heavy file and `others`, which no source answers.
-fn heavy_and(others: &[&str], needs: &[u32]) -> Came {
-    let names = ["heavy.png"].into_iter().chain(others.iter().copied());
-    let files: Vec<String> = names.map(|name| kept(name, PICTURE)).collect();
+/// What came of Ada's question with a heavy file, a zip archive and a picture that is read; no source answers it.
+fn with_files_left_out(needs_file: bool) -> Came {
+    let zip = b"PK\x03\x04 and more";
+    let files = [
+        kept("heavy.png", PICTURE),
+        kept("b.zip", zip),
+        kept("c.png", PICTURE),
+    ];
     let slack = slack(&[(REPLIES, &[thread("U0ADA", &files.join(","))])])
         .holding("heavy.png", PICTURE)
-        .holding("b.png", PICTURE);
+        .holding("b.zip", zip)
+        .holding("c.png", PICTURE);
     let mut office = Office::that_reads(Ask::Question);
     office.knows = false;
-    office.needs = needs.to_vec();
+    office.needs_file = needs_file;
     office.heavy = vec![1];
     Came::of(slack, office, &first("What does it say?"))
 }
 
 /// Break: ask the team, which gets no such file either.
 #[test]
-fn a_question_about_a_heavy_file_alone_is_asked_of_nobody() {
-    let came = heavy_and(&[], &[1]);
+fn a_question_that_needs_a_file_left_out_is_asked_of_nobody() {
+    let came = with_files_left_out(true);
     assert_eq!(came.office.did().last(), Some(&Did::Replied));
     let [said] = &came.said[..] else {
         panic!("{:?}", came.said)
     };
-    let told =
-        "I can't answer that without the file. I left out file 1: it holds too much";
-    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(said.starts_with(told), "{said}");
+    assert!(
+        said.starts_with("I can't answer that without the file."),
+        "{said}"
+    );
+    for told in [
+        "I left out file 1: it holds too much",
+        "I left out file 2: it is no picture",
+    ] {
+        assert!(said.contains(told), "{said}");
+    }
     assert!(!said.contains("team"), "{said}");
 }
 
-/// Break: go by the heavy file alone, and a question about the one that was read reaches nobody.
+/// Break: turn away each question that came with a file left out.
 #[test]
-fn a_question_with_a_heavy_file_and_one_that_was_read_goes_to_the_team() {
-    let came = heavy_and(&["b.png"], &[1]);
-    let read = FileContent::Read(PICTURE.to_vec().into());
-    assert_eq!(came.handed()[1].content, read);
-    assert!(came.said[0].contains("I asked the team"), "{:?}", came.said);
-}
-
-/// Break: turn away each question that came with a heavy file.
-#[test]
-fn a_question_that_stands_without_its_heavy_file_goes_to_the_team() {
-    let came = heavy_and(&[], &[]);
-    assert_eq!(came.handed()[0].content, FileContent::Left(LeftOut::Heavy));
+fn a_question_that_stands_without_a_file_left_out_goes_to_the_team() {
+    let came = with_files_left_out(false);
+    assert_eq!(came.handed().len(), 3);
     assert!(came.said[0].contains("I asked the team"), "{:?}", came.said);
 }
 
