@@ -339,7 +339,7 @@ fn whoever_goes_on_reads_where_the_author_s_work_stands() {
         )
     };
     let pushed = PushRef {
-        repo: repo.clone(),
+        repo,
         branch: "page".to_owned(),
     };
     let changed = ", with 1 changed and not committed";

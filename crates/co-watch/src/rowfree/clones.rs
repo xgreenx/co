@@ -230,28 +230,23 @@ impl<'r> Clones<'r> {
         repo: &Repo,
         head: &Sha,
     ) -> Result<Option<Place>, Refusal> {
-        let (mut at, mut after) = (Vec::new(), Vec::new());
-        for path in self.paths()?.clones {
-            let its =
-                GitDir::of(&path).and_then(|clone| clone.repository(places(), self.home));
-            if its.as_ref() != Some(repo) {
-                continue;
-            }
-            let stands = self.git(&path, &["rev-parse", "-q", "--verify", "HEAD"])?;
-            if stands.as_deref() == Some(head.as_str()) {
-                at.push(path);
-            } else if at.is_empty()
-                && self
-                    .git(
-                        &path,
-                        &["merge-base", "--is-ancestor", head.as_str(), "HEAD"],
-                    )?
-                    .is_some()
-            {
-                after.push(path);
+        let clones = self.paths()?.clones.into_iter().filter_map(|path| {
+            let git = GitDir::of(&path)?;
+            let its = git.repository(places(), self.home)?;
+            (its == *repo).then_some((path, git))
+        });
+        let (at, others): (Vec<_>, Vec<_>) =
+            clones.partition(|(_, git)| git.head().as_ref() == Some(head));
+        let mut holding: Vec<PathBuf> = at.into_iter().map(|(path, _)| path).collect();
+        if holding.is_empty() {
+            let within = ["merge-base", "--is-ancestor", head.as_str(), "HEAD"];
+            for (path, _) in others {
+                // Each is a repository of its own, which no one call of git asks.
+                if self.git(&path, &within)?.is_some() {
+                    holding.push(path);
+                }
             }
         }
-        let holding = if at.is_empty() { after } else { at };
         let worked = holding
             .into_iter()
             .map(|path| self.read(path, repo.clone()));
