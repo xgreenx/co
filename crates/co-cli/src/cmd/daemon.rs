@@ -52,6 +52,7 @@ pub mod serves;
 pub mod sessions;
 pub mod spent;
 pub mod staffed;
+mod starter;
 pub mod starts;
 pub mod states;
 pub mod taking;
@@ -314,6 +315,7 @@ use sessions::{
     AwsSessions,
     LastRead,
 };
+use starter::Starter;
 use tokens::Tokens;
 
 use crate::{
@@ -401,7 +403,8 @@ pub struct DaemonArgs {
     /// The store to serve, such as a copy for a test; the company's `.tasks` by default.
     #[arg(long)]
     tasks: Option<PathBuf>,
-    /// Runs the watcher's duties over that copy, under a HOME of its own: without GitHub, a model or a merge.
+    /// Runs the watcher's duties over that copy, under a HOME of its own: without GitHub, a model or a merge. It ends with
+    /// what started it.
     #[arg(long, requires = "tasks")]
     rehearse: bool,
     /// Rings and wakes the members of that copy, under a HOME of its own: for the trial of a version.
@@ -433,6 +436,10 @@ impl CliCommand for DaemonArgs {
         }
         let unwound = Unwound::hold()
             .map_err(|e| Refusal::new(format!("co daemon: the signals: {e}")))?;
+        let starter = (self.rehearse || self.rings)
+            .then(Starter::followed)
+            .transpose()
+            .map_err(|e| Refusal::new(format!("co daemon: what started it: {e}")))?;
         if self.tasks.is_none() {
             Job::Daemon.begin(ctx.company.build());
         }
@@ -477,6 +484,7 @@ impl CliCommand for DaemonArgs {
         let started = daemon.start_as(writer)?;
         tracing::info!("co daemon: serving on {}", started.socket.display());
         started.serve(&unwound)?;
+        drop(starter);
         Ok(unwound
             .exit_code()
             .and_then(|code| u8::try_from(code).ok())

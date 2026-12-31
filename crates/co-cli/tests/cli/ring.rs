@@ -761,7 +761,7 @@ impl Said {
     }
 
     /// All it says until its end; none when it goes on past `within`.
-    fn rest(&self, within: Duration) -> Option<String> {
+    pub(crate) fn rest(&self, within: Duration) -> Option<String> {
         let deadline = Instant::now() + within;
         let mut said = String::new();
         loop {

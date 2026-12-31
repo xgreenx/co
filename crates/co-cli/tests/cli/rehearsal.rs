@@ -11,10 +11,13 @@ use std::{
         BufRead as _,
         BufReader,
     },
-    os::unix::fs::{
-        MetadataExt as _,
-        PermissionsExt as _,
-        symlink,
+    os::unix::{
+        fs::{
+            MetadataExt as _,
+            PermissionsExt as _,
+            symlink,
+        },
+        process::CommandExt as _,
     },
     path::{
         Path,
@@ -93,12 +96,18 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
+use rustix::process::{
+    Pid as RawPid,
+    Signal,
+    kill_process_group,
+};
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
 use crate::{
     context::copy,
     ran::short_home,
+    ring::Said,
 };
 
 #[cfg(target_os = "macos")]
@@ -628,4 +637,38 @@ fn a_start_reads_no_plan_more_often_than_its_line_says() {
     assert!(!many.contains_key("disk-clean"), "it frees no disk");
     assert!(!many.contains_key("finished-folders"), "it ends no folder");
     assert!(!many.contains_key("guard-runs"), "it adds no run");
+}
+
+/// A test that is killed drops nothing that it started. Breaks: follow nothing; or hear the end and go on.
+#[test]
+fn a_rehearsal_ends_once_what_started_it_was_killed() {
+    let lab = Lab::open();
+    let program = lab.program();
+    let rehearses = lab.rehearses(&program, lab.home.path());
+    // The daemon alone holds the pipe of its errors, so the end of that is its own.
+    let mut starter = Command::new("/bin/sh")
+        .args(["-c", "\"$@\" & exec 2>&-; wait", "sh"])
+        .arg(rehearses.get_program())
+        .args(rehearses.get_args())
+        .current_dir(lab.main())
+        .env("HOME", lab.home.path())
+        .env("RUST_LOG", "info")
+        .process_group(0)
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("what starts it");
+    let said = Said::of(starter.stderr.take().expect("its errors"));
+    said.until("co daemon: serving on ", DEADLINE)
+        .expect("it serves");
+
+    starter.kill().expect("a kill");
+    starter.wait().expect("its end");
+
+    let ended = said.rest(DEADLINE);
+    if ended.is_none() {
+        // It is still there, so the group's number is its own.
+        kill_process_group(RawPid::from_child(&starter), Signal::KILL)
+            .expect("nothing stays");
+    }
+    assert!(ended.is_some(), "the daemon runs on");
 }
