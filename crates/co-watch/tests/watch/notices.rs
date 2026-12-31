@@ -3366,7 +3366,7 @@ fn a_member_s_comment_reaches_the_reviewers_who_judged_the_newest_commit() {
     let review = review("architect");
 
     watched.event(Kind::IssueComment, Some(9));
-    assert_eq!(watched.next(), (author.clone(), both, wake));
+    assert_eq!(watched.next(), (author, both, wake));
     assert_eq!(watched.next(), (review.to_string(), new, Wake::Ride));
     watched.event(Kind::IssueComment, Some(9));
 
