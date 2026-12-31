@@ -47,6 +47,7 @@ use co_session::{
     cuts,
     session::SessionId,
     transcript::Transcript,
+    turns::By,
 };
 use co_store::{
     roster::{
@@ -67,6 +68,7 @@ use co_watch::{
         Staffed,
     },
 };
+use jiff::Timestamp;
 use rustix::process::{
     Pid as RawPid,
     Signal,
@@ -417,6 +419,24 @@ impl Processes for Machine {
                 .flatten()
                 .is_some_and(|entry| entry.limited())
         })
+    }
+
+    fn last_typed(
+        &self,
+        conversation: &SessionId,
+        since: Timestamp,
+    ) -> Option<Timestamp> {
+        let files = self.transcripts(conversation).into_iter();
+        let turns = files.filter_map(|path| {
+            Transcript::at(path.clone())
+                .turns(since, Timestamp::MAX)
+                .inspect_err(|error| {
+                    tracing::warn!(path = %path.display(), %error, "co_cli::cmd::msg::ring: the transcript did not read");
+                })
+                .ok()
+        });
+        let typed = turns.flatten().filter(|turn| turn.by == By::Person);
+        typed.map(|turn| turn.at).max()
     }
 
     /// A member counts as cut until its cuts read.

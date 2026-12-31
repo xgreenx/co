@@ -76,7 +76,8 @@ use crate::state::{
 use calls::{
     Called,
     Down,
-    Passer,
+    Heard,
+    Lost,
 };
 
 pub mod calls;
@@ -153,6 +154,9 @@ pub trait Processes: Send + Sync {
     /// Whether `conversation`'s last turn ended on its plan's usage limit: its transcript's last assistant entry is
     /// an API error of kind `rate_limit`.
     fn limited(&self, conversation: &SessionId) -> bool;
+    /// When a person last typed in `conversation`, at `since` or later; none where nobody did, or it did not read.
+    fn last_typed(&self, conversation: &SessionId, since: Timestamp)
+    -> Option<Timestamp>;
     /// The members' cuts as they stand now, read once for the members a tick asks about.
     fn cuts(&self) -> Box<dyn Cuts + '_>;
 }
@@ -309,7 +313,10 @@ pub struct RingState {
     pub down: BTreeMap<CompanySession, Down>,
     /// The processes that run through which the last call started nothing, the one it was longest ago for first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub lost: Vec<Passer>,
+    pub lost: Vec<Lost>,
+    /// The process that the app was last seen to hear, also once it ended or a call through it was lost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard: Option<Heard>,
 }
 
 /// A wake not ended yet, as the ringer claimed it, and once its claude started, that process.
@@ -496,8 +503,12 @@ impl RingState {
     fn came_up(&mut self, member: &CompanySession) {
         self.down.remove(member);
         let called = self.called.remove(member);
-        if let Some(by) = called.and_then(|called| called.by) {
-            self.lost.retain(|one| *one != by);
+        if let Some(Called {
+            by: Some(by), at, ..
+        }) = called
+        {
+            self.lost.retain(|one| one.by != by);
+            self.heard = Some(Heard { by, at });
         }
     }
 
@@ -515,7 +526,7 @@ impl RingState {
         let live: Vec<&SessionRecord> =
             records.0.iter().filter(|record| alive(record)).collect();
         self.lost
-            .retain(|by| live.iter().any(|record| record.pid == Some(by.pid)));
+            .retain(|one| live.iter().any(|record| record.pid == Some(one.by.pid)));
         for record in live {
             let Some(member) = record.session().and_then(|session| session.parse().ok())
             else {
@@ -897,7 +908,7 @@ impl Ringer {
         } else {
             Vec::new()
         };
-        let uncalled = self.uncalled(&kept);
+        let uncalled = self.uncalled(&mut kept, &records, &*staff);
         if let Err(error) = kept.save() {
             for wake in &tick.wakes {
                 kept.forget(wake);

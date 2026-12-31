@@ -292,6 +292,8 @@ struct Machine {
     cuts_read: AtomicUsize,
     /// The conversations whose last turn ended on the plan's usage limit.
     limited: Mutex<BTreeSet<String>>,
+    /// When a person last typed in each conversation.
+    typed: Mutex<BTreeMap<String, Timestamp>>,
     /// The conversations whose transcript is gone.
     removed: BTreeSet<String>,
     /// What happens as a tick reads the cuts.
@@ -365,6 +367,16 @@ impl Processes for Machine {
             .lock()
             .unwrap()
             .contains(&conversation.to_string())
+    }
+
+    fn last_typed(
+        &self,
+        conversation: &SessionId,
+        since: Timestamp,
+    ) -> Option<Timestamp> {
+        let typed = self.typed.lock().unwrap();
+        let at = typed.get(&conversation.to_string()).copied();
+        at.filter(|at| *at >= since)
     }
 
     fn cuts(&self) -> Box<dyn Cuts + '_> {
