@@ -547,7 +547,8 @@ impl Runs {
                 level.push(at);
             }
             let mut before = "";
-            for word in code.split_whitespace() {
+            let words = code.split_whitespace();
+            for word in words.take_while(|word| !word.starts_with('#')) {
                 let is_first = before.is_empty()
                     || before.ends_with([';', '&', '|', '(', ')', '{'])
                     || ["do", "else", "then"].contains(&before);

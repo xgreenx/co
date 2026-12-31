@@ -299,7 +299,7 @@ fn a_command_in_a_text_of_a_script_has_texts_of_its_own() {
 #[test]
 fn a_case_is_whole_whose_patterns_stand_as_deep_as_it() {
     let flat = "case $a in\nb)\n c\n ;;\n*)\n d\n ;;\nesac\n";
-    let level = "case $a in\n# b\nb)\nc\n;;\nesac\n";
+    let level = "case $a in\n# b\nb) # then case\nc\n;;\nesac\n";
     let nested = "case $a in\nb)\ncase $c in\nd) e ;;\nesac\n;;\nf) g ;; esac\n";
     for text in [flat, level, nested] {
         is_whole("run.sh", "a\n", text, "b)\nd() {\n  e\n}\n");
