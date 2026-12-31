@@ -69,6 +69,7 @@ use co_store::{
         Approvals,
         Asks,
         ChangedPaths,
+        FactsAt,
         Judge,
         Listing,
         MissingError,
@@ -718,7 +719,16 @@ impl Approved {
             allowed: OwnChecks::<()>::allowed(&config.approvals.merge, pr, links),
             is_merged,
         };
-        let mut turns = task.turns(carry);
+        // What a merged one needed was written down.
+        let paths = match is_merged {
+            true => None,
+            false => files.paths(pr)?,
+        };
+        let now = FactsAt {
+            sha: head,
+            facts: own.facts(pr, paths.as_deref()),
+        };
+        let mut turns = task.turns(carry).by(&now);
         let missing = turns.missing(pr, head, &own)?;
         let author = task.self_reviewer(pr);
         let reviews = turns.reviews(pr, Some(head)).map_err(MissingError::Carry)?;

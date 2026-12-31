@@ -25,6 +25,7 @@ use indexmap::{
 use super::{
     Carries,
     MergeState,
+    Needs,
     Step,
     Turn,
     Turns,
@@ -199,7 +200,7 @@ impl Stop {
     }
 }
 
-impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
+impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
     /// Whose move the task waits on, from its events alone. An open blocker or blocking question to the owner holds it;
     /// another is its addressee's. Otherwise by step: intake and triage are the managers', or at triage the members whose route
     /// agreement is missing; discovery, planning and knowledge the team leads'; execution each open PR's turn, else

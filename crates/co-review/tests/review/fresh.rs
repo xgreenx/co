@@ -498,6 +498,46 @@ fn a_word_on_a_row_makes_no_conversation_the_one_of_that_row() -> Outcome {
     Ok(())
 }
 
+/// Dev-row takes row A, clears its chat in a review and goes straight back to A. Breaks: count the take from before the clear as
+/// work in the cleared conversation, and A goes on there while its own lies stored; or leave the cleared one where A has no other,
+/// or where dev-row worked on A since.
+#[test]
+fn a_chat_cleared_in_a_review_goes_back_to_the_stored_conversation_of_its_row() -> Outcome
+{
+    for (stored, worked_since, anew) in [
+        (true, false, true),
+        (false, false, false),
+        (true, true, false),
+    ] {
+        let mut desk = desk(ForWhom::Every(Every::All))?;
+        let taken = "dev-row (took; was free (developer))";
+        desk.plan(&[("A", taken, "any", "open")])?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        let start: Timestamp = LATER.parse()?;
+        desk.go_to(start);
+        desk.write_as("dev-row", takes("A"))?;
+        if stored {
+            desk.gives("dev-row", &["A"])?;
+        }
+        desk.begins("dev-row", "c-2", "2026-12-17T11:01:00+00:00", true)?;
+        desk.gives_actions("dev-row", vec!["developer/review/acme/shop#21".parse()?])?;
+        desk.begins("dev-row", "c-3", "2026-12-17T11:02:00+00:00", true)?;
+        desk.go_to(start + Duration::from_secs(180));
+        if worked_since {
+            let later = LookLater {
+                row: "A".to_owned(),
+                requests: BTreeSet::new().into(),
+                comes: "The second half.".to_owned(),
+            };
+            desk.write_as("dev-row", later)?;
+        }
+        let took = desk.co("dev-row").has_taken(desk.id(), "A")?;
+        let case = format!("stored: {stored}, worked since: {worked_since}");
+        assert_eq!(took.ok_or("it is taken")?.anew, anew, "{case}");
+    }
+    Ok(())
+}
+
 /// The daemon begins a conversation for the first row of a piece alone. Break: ask only whether it was given the row itself, and
 /// each row of the piece goes on in one of its own.
 #[test]

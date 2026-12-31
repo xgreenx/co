@@ -772,6 +772,7 @@ impl Daemon {
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
+        requests: &Arc<OpenRequests>,
     ) -> Result<MergeLooks<LiveLines>, StateError> {
         let judge = LiveLines {
             looks: self.looks(room, &self.github(), Arc::clone(staff) as _),
@@ -781,7 +782,7 @@ impl Daemon {
             self.home.state_dir(&self.id).join("merge-looks.json"),
             judge,
             Arc::clone(room),
-            Arc::clone(staff),
+            (Arc::clone(staff), requests.turns(&self.settings)),
             Arc::new(SystemClock),
         )
     }

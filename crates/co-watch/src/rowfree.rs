@@ -61,8 +61,7 @@ use co_store::{
     },
     roster::{
         Absent,
-        EndedHold,
-        Hold,
+        Roster,
     },
     store::ReadStore,
     task::{
@@ -209,14 +208,10 @@ struct Look {
     runs: RefCell<LastRuns>,
     /// When nobody worked.
     still: Still,
-    /// The owner's hold, while it stands.
-    hold: Option<Hold>,
-    /// The holds that were lifted.
-    ended_holds: Vec<EndedHold>,
+    /// The owner's holds and the members' rests.
+    roster: Arc<Roster>,
     /// When each member with a taken row could not work, by its name.
     members: BTreeMap<String, Still>,
-    /// The members put to rest, by name, each since when.
-    rests: BTreeMap<String, Timestamp>,
     now: Timestamp,
 }
 
@@ -266,11 +261,15 @@ impl<'l> Taken<'l> {
         let named = task.names.iter().find(|(_, name)| *name == by);
         let mut still = look.still.and(look.members.get(by));
         for ended in look
+            .roster
             .ended_holds
             .iter()
             .filter(|ended| ended.stops(task, row))
         {
             still.add(ended.began.into(), ended.ended.into());
+        }
+        for rest in look.roster.rest_times(by) {
+            still.add(rest.start, rest.end.min(look.now));
         }
         Some(Taken {
             look,
@@ -298,7 +297,8 @@ impl<'l> Taken<'l> {
                 .unsettled_pr_links()
                 .any(|(pr, by)| task.names_no_row(pr) && Some(by) == *session);
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if Some(asker.as_str()) == *session);
-        look.hold.as_ref().is_some_and(|hold| hold.stops(task, row))
+        let hold = look.roster.hold.as_ref();
+        hold.is_some_and(|hold| hold.stops(task, row))
             || request
             || task.merged_rows(None).contains_key(row.id())
             || look.waits.wait(&task.id, row).is_some()
@@ -451,19 +451,10 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
                 Some(OwnerCell::Took { by, .. }) => Some(by),
                 _ => None,
             });
-        let rests: BTreeMap<String, Timestamp> = staff
-            .iter()
-            .filter_map(|member| {
-                let rest = roster.rest_of(&member.name)?;
-                Some((member.name.clone(), rest.at.into()))
-            })
-            .collect();
         Ok(Look {
             still,
-            hold: roster.hold.clone(),
-            ended_holds: roster.ended_holds.clone(),
-            members: self.members(&takers.collect(), (&staff, &rests), told, now)?,
-            rests,
+            members: self.members(&takers.collect(), &staff, told, now)?,
+            roster,
             staff,
             waits,
             questions,
@@ -479,7 +470,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
     fn members(
         &self,
         takers: &BTreeSet<&str>,
-        (staff, rests): (&[StaffRow], &BTreeMap<String, Timestamp>),
+        staff: &[StaffRow],
         told: &RowfreeTold,
         now: Timestamp,
     ) -> Result<BTreeMap<String, Still>, PassError> {
@@ -489,10 +480,6 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             .iter()
             .filter(|member| takers.contains(member.name.as_str()))
         {
-            if let Some(since) = rests.get(&member.name) {
-                let still = members.entry(member.name.clone()).or_default();
-                still.add(*since, now);
-            }
             let stops = match member.state {
                 Presence::Stuck => true,
                 Presence::Idle => self.attendance.limited(member),
@@ -544,7 +531,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         if taker.state == Presence::Off {
             return over("is set to off");
         }
-        if taken.look.rests.contains_key(&taker.name) {
+        if taken.look.roster.rest_of(&taker.name).is_some() {
             // What it was asked before is taken back.
             return Ok(Found::Worked(asked));
         }

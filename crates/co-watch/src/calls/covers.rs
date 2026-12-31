@@ -126,7 +126,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let Some(pr) = open.change.pull_request() else {
             return Ok(Vec::new());
         };
-        let mut paths = live.files.iter();
+        let mut paths = live.files.iter().flatten();
         if (open.outside.is_some() && !live.ours)
             || open.asks_owner
             || !paths.any(|path| table.is_asked(&pr.repo, path))

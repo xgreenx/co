@@ -274,6 +274,20 @@ fn a_message_pattern_fires_on_a_message_a_hook_brought_and_on_one_a_command_prin
     );
 }
 
+/// Breaks: read the code that `co` put behind an output as the command's words, or lose what stands before or behind it.
+#[test]
+fn an_output_pattern_skips_what_co_put_behind_the_output() {
+    let output = "before\\n\\n[co adds the lines from here on, the command did not print them]\\nadded\\n[co's lines end here]\\nbehind";
+    for (word, fires) in [("before", true), ("added", false), ("behind", true)] {
+        let transcript = Transcript::default()
+            .call("a", "Bash", r#"{"command":"ls"}"#)
+            .result("a", output);
+        let rule = table(&format!("{{ output = \"{word}\" }}"));
+        let fired = transcript.fires(&rule, 0..usize::MAX);
+        assert_eq!(!fired.is_empty(), fires, "{word}: {fired:?}");
+    }
+}
+
 /// Break: let every rule that says a line speak at one result; both fire at the first.
 #[test]
 fn a_replay_says_one_line_a_result() {

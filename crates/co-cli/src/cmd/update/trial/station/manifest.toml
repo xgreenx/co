@@ -1,0 +1,11 @@
+[package]
+name = "station"
+description = "A program that a trial has `co` make an index of: it has a call, a build script and a package from git."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+co-shlex = { git = "https://github.com/xgreenx/co", rev = "b262e5ff38bd03b7f94cd2db487f7dd55ae00816" }
+
+[workspace]

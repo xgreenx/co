@@ -27,6 +27,7 @@ use std::{
 use co_core::{
     At,
     Clock,
+    Group,
     PullRequestRef,
     Refusal,
     Repo,
@@ -59,6 +60,7 @@ use co_store::{
     LastMover,
     Mover,
     Movers,
+    board::TellsCarried,
     task::Task,
 };
 use jiff::{
@@ -81,7 +83,10 @@ use crate::{
     },
     hook::Kind,
     offers::Subject,
-    prs::Hears,
+    prs::{
+        Hears,
+        HearsSettings,
+    },
     state::{
         StateError,
         StateFile,
@@ -182,6 +187,8 @@ struct Says {
     subject: Subject,
     /// The owner's stop that holds its merge.
     stop: Option<String>,
+    /// The reviews that it needs of others than its author.
+    needs: Vec<Group>,
 }
 
 /// What is kept of one request.
@@ -208,6 +215,8 @@ struct Looks<J> {
     judge: J,
     room: Arc<Room>,
     staff: Arc<KeptStaff>,
+    /// Which reviews each request needs now.
+    turns: Box<TellsCarried>,
     clock: Arc<dyn Clock + Send + Sync>,
     slots: Mutex<BTreeMap<PullRequestRef, Slot>>,
     /// The words of the last judgement of each open request. Those of the daemon before are old: what came since is not known.
@@ -227,12 +236,12 @@ struct Begun {
 }
 
 impl<J: LooksAtMerges> MergeLooks<J> {
-    /// Those of the daemon before, kept at `path`, and each new one by `judge`.
+    /// Those of the daemon before, kept at `path`, and each new one by `judge`; `turns` tells which reviews each needs.
     pub fn of(
         path: PathBuf,
         judge: J,
         room: Arc<Room>,
-        staff: Arc<KeptStaff>,
+        (staff, turns): (Arc<KeptStaff>, Box<TellsCarried>),
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> Result<MergeLooks<J>, StateError> {
         let words = StateFile::open_or_set_aside(path, |error| {
@@ -242,6 +251,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
             judge,
             room,
             staff,
+            turns,
             clock,
             slots: Mutex::default(),
             words: Mutex::new(words),
@@ -272,13 +282,19 @@ impl<J: LooksAtMerges> MergeLooks<J> {
 
     /// What the store and the log say of `pr` now.
     fn says(&self, pr: &PullRequestRef) -> Result<Says, Refusal> {
-        let stop = self.0.staff.read(|index, roster| {
+        let turns = (self.0.turns)();
+        let (stop, needs) = self.0.staff.read(|index, roster| {
             let stop = roster.hold_of_merge(index.tasks(), pr);
-            stop.map(ToString::to_string)
+            // One that several open tasks link has no turn.
+            let task = index.task_of(&pr.into()).ok().flatten();
+            let needed = task.map(|task| task.needed_now(pr, &*turns));
+            let needs = needed.map(|needed| needed.of_others());
+            (stop.map(ToString::to_string), needs.unwrap_or_default())
         })?;
         Ok(Says {
             subject: Subject::on(&self.0.room, &self.0.staff, pr)?,
             stop,
+            needs,
         })
     }
 
@@ -710,6 +726,13 @@ impl<J: LooksAtMerges> HearsLints for MergeLooks<J> {
         if let Some(slot) = self.slots().get_mut(pr) {
             slot.moves(Moved::Own);
         }
+        self.rings();
+    }
+}
+
+impl<J: LooksAtMerges> HearsSettings for MergeLooks<J> {
+    /// Has the duty judge anew each request that needs other reviews now.
+    fn settings_moved(&self) {
         self.rings();
     }
 }

@@ -14,7 +14,7 @@ use co_store::settings::{
     Settings,
     SettingsSet,
 };
-use co_watch::calls::CallNews;
+use co_watch::prs::HearsSettings;
 
 use super::parts::Parts;
 use crate::cmd::update::{
@@ -30,8 +30,8 @@ pub struct Taking {
     pub settings: Settings,
     /// What the parts with a file of their own go by.
     pub parts: Arc<Parts>,
-    /// Wakes the calls of reviewers: another route may ask for other reviews.
-    pub calls: CallNews,
+    /// What goes by them beside a read of its own: another route may ask for other reviews.
+    pub hearers: Vec<Arc<dyn HearsSettings>>,
 }
 
 impl Taking {
@@ -57,7 +57,9 @@ impl Taking {
             files = files.join(", "),
             "co daemon: goes by the settings as they stand now"
         );
-        self.calls.all();
+        for hearer in &self.hearers {
+            hearer.settings_moved();
+        }
         Ok(Took::These(files))
     }
 }

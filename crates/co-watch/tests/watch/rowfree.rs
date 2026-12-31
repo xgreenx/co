@@ -1187,3 +1187,33 @@ fn a_member_at_rest_is_asked_nothing_and_its_rest_counts_for_no_row() {
         "the four hours before its rest count"
     );
 }
+
+/// Break: add up a rest by the passes that find it alone, and what lies between two of them counts as quiet.
+#[test]
+fn a_rest_between_two_passes_counts_for_no_row() {
+    let case = Case::new();
+    let logs = |change: Change| {
+        let add =
+            |write: &mut Write<'_>| write.add_rows(slice::from_ref(&change), "staff");
+        case.desk.store.write(add).unwrap();
+    };
+    let at = |at: &str| at.parse::<Timestamp>().unwrap().into();
+    logs(Change::Rest(Rest {
+        at: at("2026-12-17T12:10:00Z"),
+        name: "dry-peer".to_owned(),
+        by: LEAD.to_owned(),
+        why: "a test".to_owned(),
+        size: None,
+    }));
+    logs(Change::RestEnd(RestEnd {
+        at: at("2026-12-17T12:40:00Z"),
+        name: "dry-peer".to_owned(),
+        by: LEAD.to_owned(),
+    }));
+    assert_eq!(case.told(), []);
+    assert_eq!(case.told_at("2026-12-17T14:29:00Z"), [], "a minute early");
+    assert_eq!(
+        case.told_at("2026-12-17T14:30:00Z"),
+        [(PEER.to_owned(), asks(AT))]
+    );
+}

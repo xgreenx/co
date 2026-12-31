@@ -78,7 +78,7 @@ impl Company {
                 own: build.clone(),
             })),
             build,
-            calls: CallNews::of(Arc::new(Room::opening())),
+            hearers: vec![Arc::new(CallNews::of(Arc::new(Room::opening())))],
         };
         Ok(Company { folder, taking })
     }

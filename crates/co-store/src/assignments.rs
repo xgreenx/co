@@ -81,6 +81,8 @@ pub struct Assignments {
     all: Vec<Assignment>,
     /// The sessions of those whose chats change their conversation.
     chats: BTreeSet<String>,
+    /// The sessions of those at rest, whose rows wait until it ends.
+    resting: BTreeSet<String>,
 }
 
 impl Assignments {
@@ -107,6 +109,7 @@ impl Assignments {
         Ok(Assignments {
             all,
             chats: chats.clone(),
+            resting: roster.resting(),
         })
     }
 
@@ -186,6 +189,7 @@ impl Assignments {
         Ok(Assignments {
             all: all.collect(),
             chats: chats.clone(),
+            resting: roster.resting(),
         })
     }
 
@@ -209,11 +213,14 @@ impl Assignments {
     }
 
     /// What the chat of `session` goes on with in another conversation than it runs. A row goes before any review: once another
-    /// conversation began, nothing tells that the row was to have its own. Of several the one that was taken last.
+    /// conversation began, nothing tells that the row was to have its own. Of several the one that was taken last. A member at rest
+    /// ends its reviews, and goes on with its rows once the rest is over.
     pub fn next(&self, session: &str) -> Option<&Assignment> {
         let own = self.iter().filter(|one| self.chats.contains(&one.session));
         let own = own.filter(|one| {
-            one.session == session && matches!(one.goes, Some(Goes::Itself { .. }))
+            one.session == session
+                && matches!(one.goes, Some(Goes::Itself { .. }))
+                && (one.group.is_some() || !self.resting.contains(session))
         });
         own.max_by_key(|one| (one.group.is_none(), one.took))
     }

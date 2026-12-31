@@ -383,6 +383,7 @@ impl<'d> Common<'d> {
         };
         let board = CallBoard::of(daemon.parts.waits.clone());
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
+        let merge_looks = daemon.merge_looks(&room, &staff, &standings)?;
         let open_changes = Arc::new(OpenChanges {
             requests: Arc::clone(&standings),
             staff: Arc::clone(&staff),
@@ -542,7 +543,7 @@ impl<'d> Common<'d> {
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
             approvals: ApprovalNews::of(Arc::clone(&room)),
-            merge_looks: daemon.merge_looks(&room, &staff)?,
+            merge_looks,
             calls,
             idle: Arc::new(idle),
             board,
