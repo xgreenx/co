@@ -214,7 +214,9 @@ impl Pages<'_> {
         )
         .map_err(|e| refused(&e))?;
         let projects = Projects::of(build).map_err(|e| refused(&e))?;
-        let decided = store.whole_task(task, &projects).map_err(|e| refused(&e))?;
+        let decided = store
+            .decided_for_task(task, &projects)
+            .map_err(|e| refused(&e))?;
         let split = match task.last_split() {
             Some(last) => {
                 let plan = store
@@ -272,7 +274,10 @@ impl Pages<'_> {
         if !looks.is_empty() {
             looks.insert_str(0, "Later looks at rows that ended:\n");
         }
-        Ok(format!("{page}{closed}{looks}{split}{}", decided.page()))
+        Ok(format!(
+            "{page}{closed}{looks}{split}{}",
+            decided.whole().page()
+        ))
     }
 
     /// The order `which`, each row with how far it is and what it shares. Of a sealed task it has the number and the stage

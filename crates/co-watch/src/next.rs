@@ -69,6 +69,7 @@ use co_store::{
     Mover,
     Movers,
     Row,
+    Waits as RowWaits,
     order::Subtask,
     raised::TaskQuestions,
     roster::{
@@ -93,7 +94,6 @@ use co_store::{
         Moves,
         Of,
         Step,
-        Take,
         Task,
         TaskFile,
         Tasks as _,
@@ -534,7 +534,7 @@ pub struct Next {
     /// Who has a message of its own and says no more to it, of the last while.
     #[serde(default)]
     pub taken: Vec<TakenBy>,
-    /// The open rows that it took and for which no request shows yet that they were begun.
+    /// The open rows that it took and can go on with now, and for which no request shows yet that they were begun.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub own: Vec<Subtask>,
     /// The rows that others took in the last while on the tasks it leads, or manages where nobody leads them.
@@ -889,8 +889,8 @@ impl Next {
             .filter_map(|task| task.id.parse().ok())
             .collect();
         let questions = (reads.questions)(ids)?;
+        next.own = around.own(&tasks, member, &questions)?;
         for task in &open {
-            next.own.extend(around.own(task, member)?);
             let rows = around.rows(task, member)?;
             let moves = Moves {
                 gone,
@@ -1129,31 +1129,48 @@ struct Around<'s> {
 }
 
 impl Around<'_> {
-    /// The open rows of `task` that `member` took and that no request is for.
-    fn own(&self, task: &Task, member: &str) -> Result<Vec<Subtask>, StoreError> {
-        let (Some(member), Ok(id)) =
-            (self.roster.by_session(member), task.id.parse::<TaskId>())
-        else {
+    /// The open rows of `tasks` that `member` took, that no request is for and that wait for nothing, by the answers of
+    /// `questions`.
+    fn own(
+        &self,
+        tasks: &[Arc<Task>],
+        member: &str,
+        questions: &TaskQuestions,
+    ) -> Result<Vec<Subtask>, StoreError> {
+        let Some(member) = self.roster.by_session(member) else {
             return Ok(Vec::new());
         };
-        // The plan is read only where one may be open: an ended row's take stands in the log too.
-        let mut takes = task.row_takes.iter();
-        let is_unbegun = |(row, take): (&String, &Take)| {
-            take.name == member.name && task.requests_of(row, Of::Any).next().is_none()
+        let has_none =
+            |task: &Task, row: &str| task.requests_of(row, Of::Any).next().is_none();
+        // The plans are read only where one may be open: an ended row's take stands in the log too.
+        let has_unbegun = |task: &&Arc<Task>| {
+            let mut takes = task.row_takes.iter();
+            task.open()
+                && takes
+                    .any(|(row, take)| take.name == member.name && has_none(task, row))
         };
-        if !takes.any(is_unbegun) {
+        let unbegun: Vec<&Arc<Task>> = tasks.iter().filter(has_unbegun).collect();
+        if unbegun.is_empty() {
             return Ok(Vec::new());
         }
-        let rows = self.store.plan(&task.id)?.open_rows();
-        let own = rows.iter().filter(|row| {
-            task.is_taken_by(row, &member.name)
-                && task.requests_of(row.id(), Of::Any).next().is_none()
-        });
-        let own = own.map(|row| Subtask {
-            task: id.clone(),
-            row: row.id().to_owned(),
-        });
-        Ok(own.collect())
+        let waits = RowWaits::of(tasks, |id| self.store.plan(id), questions)?;
+        let mut own = Vec::new();
+        for task in unbegun {
+            let Ok(id) = task.id.parse::<TaskId>() else {
+                continue;
+            };
+            let rows = waits.rows(&task.id).iter().filter(|row| {
+                row.open()
+                    && task.is_taken_by(row, &member.name)
+                    && has_none(task, row.id())
+                    && waits.wait(&task.id, row).is_none()
+            });
+            own.extend(rows.map(|row| Subtask {
+                task: id.clone(),
+                row: row.id().to_owned(),
+            }));
+        }
+        Ok(own)
     }
 
     /// The open rows of a task's plan at execution when `member` can receive the idle-rows move; none otherwise.

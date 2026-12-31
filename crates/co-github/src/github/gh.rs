@@ -133,6 +133,7 @@ use crate::{
             SearchHit,
             SearchKind,
             Settlement,
+            Spoken,
             Tips,
             WrittenBy,
         },
@@ -148,6 +149,7 @@ use crate::{
             Branch,
             BranchRule,
             Comment,
+            Inline,
             Listed,
             ListedIssue,
             MergeBase,
@@ -770,6 +772,14 @@ impl GitHub for Gh {
             pr.repo, pr.number
         ))?;
         Ok(comments.into_iter().map(Note::from).collect())
+    }
+
+    fn inline(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>> {
+        let inline: Vec<Inline> = self.api.holder().list(&format!(
+            "repos/{}/pulls/{}/comments?per_page=100",
+            pr.repo, pr.number
+        ))?;
+        Ok(inline.into_iter().map(Spoken::from).collect())
     }
 
     fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool> {

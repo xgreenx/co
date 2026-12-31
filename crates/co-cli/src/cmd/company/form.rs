@@ -1,6 +1,8 @@
 //! The form of a review: `co pr take` writes it, `co verdict <link>` hands it in.
 
 use std::{
+    collections::BTreeSet,
+    fmt,
     fs,
     io::Write,
     path::{
@@ -11,8 +13,11 @@ use std::{
 };
 
 use co_core::{
+    Beginning as _,
+    ChangeName,
     Decision,
     IfThere as _,
+    NamesChange as _,
     OfPath as _,
     PullRequestRef,
     Refusal,
@@ -26,6 +31,7 @@ use co_github::{
     GitHub,
     PullRequest,
     Source,
+    Words,
 };
 use co_messages::queue::{
     QueueCheck,
@@ -48,10 +54,12 @@ use co_review::{
         Reads,
     },
     reading::Reading,
+    verdict::Reviewer,
 };
 use co_store::{
     roster::Roster,
     store::Store,
+    task::Task,
 };
 
 use super::{
@@ -70,9 +78,15 @@ use crate::{
     Command,
     Context,
     about::About,
-    cmd::hook::{
-        post::Conversation,
-        seen::LOOKS,
+    cmd::{
+        hook::{
+            post::Conversation,
+            seen::{
+                LOOKS,
+                Seen,
+            },
+        },
+        msg::Print as _,
     },
 };
 
@@ -301,6 +315,144 @@ impl<'p> Forms<'p> {
     }
 }
 
+/// What a reviewer reads once its findings are written, one comment or one entry of the thread.
+struct Told {
+    /// Its first line, which no other one has.
+    heading: String,
+    text: String,
+}
+
+/// What stands on a request, its comments and its thread, that the conversation of its reviewer has not yet: as much as one
+/// output holds, oldest first.
+struct Latest {
+    comments: Vec<Told>,
+    entries: Vec<Told>,
+    /// How many more there are.
+    left: usize,
+    /// The file of the thread.
+    thread: PathBuf,
+    /// Where it is written down what the conversation has; none outside of one.
+    seen: Option<Seen>,
+    /// What did not read, a line each: its reader looks for itself.
+    unread: Vec<String>,
+}
+
+impl Latest {
+    /// The most characters of all that is printed at once: a command's longer output does not stand whole in a conversation.
+    const MOST: usize = 25_000;
+
+    /// Of `pr`, for `reviewer`. What does not read is named: a verdict waits for no answer of GitHub's.
+    fn of(
+        (place, store): (&crate::Company<'_>, &Store),
+        github: &impl GitHub,
+        (pr, reviewer): (&PullRequestRef, &Reviewer),
+    ) -> Result<Latest, Refusal> {
+        let mut unread = Vec::new();
+        let spoken = github.spoken(pr).unwrap_or_else(|error| {
+            unread.push(format!("What people wrote on {pr} does not read: {error}"));
+            Vec::new()
+        });
+        let approvals = &place.config()?.approvals;
+        let comments = spoken.into_iter().map(|one| {
+            let note = one.note.cleaned(|text| approvals.secret(text).is_some());
+            Told {
+                heading: note.heading(),
+                text: Words(&note).to_string(),
+            }
+        });
+        let mut comments: Vec<Told> = comments.collect();
+        let task = &reviewer.task;
+        let change = ChangeName::from(pr.clone());
+        let named = task
+            .first_name(&change.subject())
+            .change()
+            .unwrap_or(change);
+        let thread = store.root().join(&task.id).join(Task::thread_path(&named));
+        let mut entries = Vec::new();
+        // The author hears what is asked of it by message.
+        if !reviewer.is_author(pr) {
+            // It has no file before its first entry.
+            let file = fs::read_to_string(&thread).if_there();
+            let file = file.unwrap_or_else(|error| {
+                unread.push(format!("{} does not read: {error}", thread.display()));
+                None
+            });
+            let file = file.unwrap_or_default();
+            let texts = task.thread_texts(&pr.into(), &file).into_iter();
+            let others = texts.filter(|(entry, _)| {
+                task.voice(entry) != reviewer.voice() || *entry.role() != reviewer.role
+            });
+            entries.extend(others.map(|(_, text)| Told {
+                heading: text.lines().next().unwrap_or_default().to_owned(),
+                text: format!("{}\n\n", text.beginning(Latest::MOST)),
+            }));
+        }
+        let conversation = Conversation::of_env(place.env());
+        let seen = conversation.zip(place.home().ok());
+        let seen = seen.map(|(conversation, home)| Seen::of(home, &conversation));
+        if let Some(seen) = &seen {
+            let all = comments.iter().chain(&entries);
+            let all: Vec<String> = all.map(|one| one.heading.clone()).collect();
+            let has = seen.has(&all).unwrap_or_else(|error| {
+                tracing::warn!(%error, "what the conversation has of them is not known");
+                BTreeSet::new()
+            });
+            comments.retain(|one| !has.contains(&one.heading));
+            entries.retain(|one| !has.contains(&one.heading));
+        }
+        let all = comments.len() + entries.len();
+        let mut used = 0;
+        let mut fits = |one: &Told| {
+            let before = used;
+            used += one.text.chars().count();
+            // The first one stands alone where it is longer than all may be.
+            before == 0 || used <= Latest::MOST
+        };
+        let comments: Vec<Told> = comments.into_iter().take_while(&mut fits).collect();
+        let entries: Vec<Told> = entries.into_iter().take_while(&mut fits).collect();
+        Ok(Latest {
+            left: all - comments.len() - entries.len(),
+            comments,
+            entries,
+            thread,
+            seen,
+            unread,
+        })
+    }
+
+    /// Writes down that the conversation has what was printed; whether that is written, and there was any.
+    fn is_noted(&self) -> bool {
+        let mut new = self.comments.iter().chain(&self.entries).peekable();
+        let Some(seen) = self.seen.as_ref().filter(|_| new.peek().is_some()) else {
+            return false;
+        };
+        seen.told(new.map(|one| one.heading.as_str()))
+            .inspect_err(|error| {
+                tracing::warn!(%error, "what stands on the request is not noted as told")
+            })
+            .is_ok()
+    }
+}
+
+impl fmt::Display for Latest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for unread in &self.unread {
+            writeln!(f, "{unread}. Read it yourself: does your verdict stand?")?;
+        }
+        if !self.comments.is_empty() {
+            writeln!(f, "What people of the repository wrote on it:")?;
+            let mut comments = self.comments.iter();
+            comments.try_for_each(|one| f.write_str(&one.text))?;
+        }
+        if !self.entries.is_empty() {
+            writeln!(f, "Its thread, {}:", self.thread.display())?;
+            let mut entries = self.entries.iter();
+            entries.try_for_each(|one| f.write_str(&one.text))?;
+        }
+        Ok(())
+    }
+}
+
 /// A form handed in: the verdict that it holds is recorded.
 pub struct HandIn {
     path: PathBuf,
@@ -360,7 +512,8 @@ impl Command for HandIn {
 }
 
 impl HandIn {
-    /// Records the verdict and takes the form away. Refused naming every gap of the form.
+    /// Records the verdict and takes the form away. Refused naming every gap of the form. Where the conversation lacks something
+    /// that stands on the request, that is printed and nothing recorded.
     pub(crate) fn record(
         self,
         place: &crate::Company<'_>,
@@ -429,6 +582,27 @@ impl HandIn {
                 form.request
             ))
         })?;
+        let co = place.acting(store)?;
+        let reviewer = co.reviewer(pr, said.on_behalf.as_deref())?;
+        let latest = Latest::of((place, store), reads.github, (pr, &reviewer))?;
+        out.print(&latest)?;
+        let is_noted = latest.is_noted();
+        if latest.left > 0 {
+            let comes = match is_noted {
+                true => "the next call prints them".to_owned(),
+                false => format!("read them on {pr} and in {}", latest.thread.display()),
+            };
+            out.print(format_args!("{} more did not fit: {comes}.\n", latest.left))?;
+        }
+        // No refusal: of a failed command's output a conversation keeps the two ends alone.
+        if is_noted {
+            out.print(format_args!(
+                "No verdict is recorded yet: what stands above was not in this conversation. Your review stays in its form, {}. \
+                 Does it stand? Then give the same command again; else change the form first.\n",
+                path.display()
+            ))?;
+            return Ok(Leaves::More);
+        }
         let decision = form.decision();
         // One that the line named stands in the form too.
         let mut checks = checks;
@@ -441,6 +615,7 @@ impl HandIn {
             id: form.task,
             subject: Subject::PullRequest(form.request),
             typed: Some(findings),
+            has_thread: true,
             said: Said {
                 sha: Some(form.head),
                 checks: Keys(checks),

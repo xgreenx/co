@@ -2,10 +2,12 @@
 //! restarts too.
 
 use crate::hook::notices::Notify;
+use co_github::Note;
 use co_messages::{
     messages::record::Wake,
     msg::acted::Named,
 };
+use co_store::action::Action;
 use std::{
     collections::{
         BTreeSet,
@@ -66,6 +68,24 @@ impl Logged {
         Ok(!to.is_disjoint(&self.places(member, on)?))
     }
 
+    /// Those of `notes` on what `on` names whose words `member` was not told, each by its heading. Untold when the log did not read.
+    pub(crate) fn lacks(
+        &mut self,
+        member: &str,
+        on: &BTreeSet<Named>,
+        notes: &[Note],
+    ) -> Result<Vec<Note>, Untold> {
+        let mut places = self.places(member, on)?;
+        places.insert(member.to_owned());
+        let told = self.told()?;
+        let has = |note: &Note| {
+            let heading = note.heading();
+            told.iter()
+                .any(|(text, to)| !to.is_disjoint(&places) && text.contains(&heading))
+        };
+        Ok(notes.iter().filter(|note| !has(note)).cloned().collect())
+    }
+
     /// Where a text for `member` about what `on` names would go now. Untold when that did not read.
     fn places(
         &self,
@@ -76,6 +96,16 @@ impl Logged {
             tracing::warn!(%member, error = %e, "co watch.github: where a notice goes was not read");
             Untold
         })
+    }
+
+    /// Whether a text for `action` about what `on` names would lie there now, where somebody reads. Untold when that did not read.
+    pub(crate) fn lies_at(
+        &self,
+        action: &Action,
+        on: &BTreeSet<Named>,
+    ) -> Result<bool, Untold> {
+        let action = action.to_string();
+        Ok(self.places(&action, on)?.contains(&action))
     }
 
     /// Whether anybody would read `text` for `member`: nobody reads what is for one who left the staff. Untold when that did not

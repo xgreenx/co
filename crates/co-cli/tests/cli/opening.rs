@@ -31,6 +31,7 @@ use co_core::{
     Decision,
     Env,
     Home,
+    HookRoom,
     PrRow,
     Refusal,
     TakeSaid,
@@ -327,7 +328,8 @@ fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
 
 impl Case {
     /// The member's rows `Page` and `Wire` are one piece, whose request a peer found a fault in and the owner decided
-    /// something for; a daemon knows where that request stands where it `keeps` it, and that an ask waits there.
+    /// something for; a daemon knows where that request stands where it `keeps` it, and that two asks wait there, the first
+    /// longer than a hook's output.
     fn piece_waits(&self, keeps: bool) -> Outcome {
         self.has_two_rows()?;
         let (dev, peer) = (session(DEV), session(PEER));
@@ -366,11 +368,18 @@ impl Case {
                     at,
                     head: None,
                 })),
-                OwedAtRoute::NAME => Answer::of(&[Owed {
-                    id: "M-0007".parse().expect("an id"),
-                    from: "dry-peer".to_owned(),
-                    text: "Is the page wide?".to_owned(),
-                }]),
+                OwedAtRoute::NAME => Answer::of(&[
+                    Owed {
+                        id: "M-0006".parse().expect("an id"),
+                        from: "dry-peer".to_owned(),
+                        text: format!("{} Is it long?", "x".repeat(HookRoom::KEPT)),
+                    },
+                    Owed {
+                        id: "M-0007".parse().expect("an id"),
+                        from: "dry-peer".to_owned(),
+                        text: "Is the page wide?".to_owned(),
+                    },
+                ]),
                 _ => Answer::refused("nobody knows"),
             },
         );
@@ -407,8 +416,9 @@ impl Case {
 }
 
 /// A chat comes to a row that waited, with another one of its request. Breaks: leave out what its member read and did not answer,
-/// the finding that stands, what was decided for the row, its other row, or how its checks ended; ask GitHub for a request
-/// that the daemon does not keep, or say that this one was run; or write anything down before the chat holds it.
+/// however long, the finding that stands, what was decided for the row, its other row, or how its checks ended; ask GitHub for a
+/// request that the daemon does not keep, say that this one was run, or leave unsaid that it is still to run; or write anything
+/// down before the chat holds it.
 #[test]
 fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
     for keeps in [true, false] {
@@ -424,6 +434,7 @@ fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
         assert_eq!(after, before, "nothing is written yet");
         let printed = &opened.calls[0].printed;
         for part in [
+            "Is it long?",
             "Is the page wide?",
             "asks for changes",
             "the page is blue",
@@ -442,7 +453,9 @@ fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
             format!("co pr state {URL}"),
         );
         let ran = [take.as_str(), state.as_str()];
-        assert_eq!(commands, ran[..if keeps { 2 } else { 1 }]);
+        let known = if keeps { 2 } else { 1 };
+        assert_eq!(commands, ran[..known]);
+        assert_eq!(opened.left, ran[known..]);
         if keeps {
             let stands = &opened.calls[1].printed;
             assert!(stands.contains("checks: failed: `ci`"), "{stands}");
@@ -517,6 +530,7 @@ impl Laid for Opened {
             marks: self.marks.clone(),
             length: 1,
             commands: Vec::new(),
+            left: self.left.clone(),
         }
     }
 }

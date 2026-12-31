@@ -41,7 +41,7 @@ use crate::{
         Company,
         CompanyError,
     },
-    decided::WholeTask,
+    decided::DecidedIn,
     free::FreeRow,
     last_row::Board,
     untaken::OfferedRow,
@@ -134,8 +134,8 @@ pub struct Looking<'a> {
 pub struct NextPiece {
     /// The row with its task.
     pub free: FreeRow,
-    /// What the owner decided for the whole of its task.
-    pub decided: WholeTask,
+    /// What the owner decided for its task.
+    pub decided: DecidedIn,
     /// Why its member is free.
     pub rest: AtRest,
     /// The row, where its member has it already and its chat runs another conversation than the row's own.
@@ -174,7 +174,7 @@ impl fmt::Display for NextPiece {
             }
             None => write!(f, "{free}")?,
         }
-        write!(f, "\n{decided}")?;
+        write!(f, "\n{}", decided.whole())?;
         let go_on = elsewhere.as_ref().map_or_else(
             || "Go on with it now".to_owned(),
             |row| GoesBack(row).to_string(),
@@ -357,7 +357,7 @@ impl Company<'_> {
         let taken = free.row.taker().map(|_| free.subtask()).transpose()?;
         let elsewhere = self.elsewhere((member, &roster), taken)?.into_keys().next();
         let task = self.store.shared(&free.task)?;
-        let decided = self.decided_for_all(&task);
+        let decided = self.decided_for_task(&task);
         Ok(Some(NextPiece {
             free,
             decided,

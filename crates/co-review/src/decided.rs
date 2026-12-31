@@ -3,7 +3,6 @@
 use std::{
     collections::BTreeMap,
     fmt,
-    slice,
 };
 
 use co_core::{
@@ -43,6 +42,7 @@ use co_ledger::{
     },
 };
 use co_store::{
+    Row,
     log::LogRow as _,
     stamp::UtcDay as _,
     store::{
@@ -179,20 +179,12 @@ pub trait Holdings {
         projects: &Projects,
     ) -> Result<BTreeMap<String, usize>, CompanyError>;
 
-    /// What holds for the whole of `task`.
-    fn whole_task(
+    /// What holds for `task`: for the whole of it and for its rows by their names.
+    fn decided_for_task(
         &self,
         task: &Task,
         projects: &Projects,
-    ) -> Result<WholeTask, CompanyError>;
-
-    /// What holds for `row` of `task` by its name.
-    fn of_row(
-        &self,
-        task: &Task,
-        row: &RowName,
-        projects: &Projects,
-    ) -> Result<WholeTask, CompanyError>;
+    ) -> Result<DecidedIn, CompanyError>;
 
     /// What holds for `rows` of `task` and for the whole of it, a line each, and the command that prints them with what
     /// holds more widely.
@@ -222,39 +214,18 @@ impl Holdings for ReadStore {
         Ok(counts)
     }
 
-    fn whole_task(
+    fn decided_for_task(
         &self,
         task: &Task,
         projects: &Projects,
-    ) -> Result<WholeTask, CompanyError> {
-        let ledger = Ledger::of(self)?;
-        let moment = Moment::at(self, self.now().utc_day())
-            .knowing([(task.id.clone(), task.open())]);
-        Ok(WholeTask::of(
-            task,
-            &ledger.holding(task, projects, &moment),
-        ))
-    }
-
-    fn of_row(
-        &self,
-        task: &Task,
-        row: &RowName,
-        projects: &Projects,
-    ) -> Result<WholeTask, CompanyError> {
+    ) -> Result<DecidedIn, CompanyError> {
         let ledger = Ledger::of(self)?;
         let moment = Moment::at(self, self.now().utc_day())
             .knowing([(task.id.clone(), task.open())]);
         let holding = ledger.holding(task, projects, &moment);
-        let named = holding.for_rows(slice::from_ref(row)).filter(|held| {
-            matches!(held.reach.level(), Level::Task { rows, .. } if !rows.is_empty())
-        });
-        Ok(WholeTask {
+        Ok(DecidedIn {
             task: task.id.clone(),
-            row: Some(row.clone()),
-            decided: named
-                .map(|held| (held.decision.id, held.decision.settles.clone()))
-                .collect(),
+            own: holding.own.iter().map(Settled::from).collect(),
         })
     }
 
@@ -377,29 +348,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Some(lines))
     }
 
-    /// What the owner decided for the whole of `task`, as a member that begins one of its subtasks reads it; none, with a
-    /// warning, where that does not read: the work goes on.
-    pub fn decided_for_all(&self, task: &Task) -> WholeTask {
-        let whole = Projects::of(self.build)
+    /// What the owner decided for `task`, as a member that begins one of its subtasks reads it; none, with a warning, where that
+    /// does not read: the work goes on.
+    pub fn decided_for_task(&self, task: &Task) -> DecidedIn {
+        let decided = Projects::of(self.build)
             .map_err(CompanyError::from)
-            .and_then(|projects| self.store.as_ref().whole_task(task, &projects));
-        whole.unwrap_or_else(|error| {
+            .and_then(|projects| self.store.as_ref().decided_for_task(task, &projects));
+        decided.unwrap_or_else(|error| {
             tracing::warn!(task = task.id, %error, "co-review: what the owner decided for the task was not read");
-            WholeTask::default()
-        })
-    }
-
-    /// What the owner decided for `row` of `task` by its name, as whoever goes on with it reads it; none, with a warning, where
-    /// that does not read: the work goes on.
-    pub fn decided_for_row(&self, task: &Task, row: &str) -> WholeTask {
-        let of_row = || -> Result<WholeTask, CompanyError> {
-            let row: RowName = row.parse().map_err(Refusal::of)?;
-            let projects = Projects::of(self.build)?;
-            self.store.as_ref().of_row(task, &row, &projects)
-        };
-        of_row().unwrap_or_else(|error| {
-            tracing::warn!(task = task.id, row, %error, "co-review: what the owner decided for a row was not read");
-            WholeTask::default()
+            DecidedIn::default()
         })
     }
 
@@ -770,31 +727,72 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 }
 
-/// What the owner decided for the whole of a task, which holds for each of its subtasks, or for one of them by its name:
-/// whoever takes that one reads both.
+/// What the owner decided for one task, read once: whoever takes a subtask reads what holds for the whole of it and what holds
+/// for that one by its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct WholeTask {
+pub struct DecidedIn {
     task: String,
-    /// The subtask; none for the whole task.
-    row: Option<RowName>,
-    /// Each decision's id with what it settles, the oldest first.
-    decided: Vec<(DecisionId, String)>,
+    /// The oldest first.
+    own: Vec<Settled>,
 }
 
-impl WholeTask {
-    /// How many decisions a text that gives somebody work lists; more are counted, with the command that prints them.
-    const LISTED: usize = 8;
+/// What one decision for a task settles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Settled {
+    id: DecisionId,
+    settles: String,
+    /// The subtasks that it is for; none for the whole task.
+    rows: Vec<RowName>,
+}
 
-    fn of(task: &Task, holding: &Holding<'_>) -> WholeTask {
-        let whole = holding.for_rows(&[]).map(|held| held.decision);
-        WholeTask {
-            task: task.id.clone(),
-            row: None,
-            decided: whole
-                .map(|decision| (decision.id, decision.settles.clone()))
-                .collect(),
+impl From<&Held<'_>> for Settled {
+    fn from(held: &Held<'_>) -> Settled {
+        let rows = match held.reach.level() {
+            Level::Task { rows, .. } => rows.clone(),
+            Level::Repository(_) | Level::Project(_) | Level::Company => Vec::new(),
+        };
+        Settled {
+            id: held.decision.id,
+            settles: held.decision.settles.clone(),
+            rows,
         }
     }
+}
+
+impl DecidedIn {
+    /// What holds for the whole task.
+    pub fn whole(&self) -> Decided<'_> {
+        let whole = self.own.iter().filter(|one| one.rows.is_empty());
+        Decided {
+            task: &self.task,
+            row: None,
+            decided: whole.collect(),
+        }
+    }
+
+    /// What holds for the subtask `row` by its name.
+    pub fn for_row<'d>(&'d self, row: &'d Row) -> Decided<'d> {
+        let named = |one: &&Settled| one.rows.iter().any(|name| name.names(row));
+        Decided {
+            task: &self.task,
+            row: Some(row.id()),
+            decided: self.own.iter().filter(named).collect(),
+        }
+    }
+}
+
+/// The decisions for the whole of a task, or for one of its subtasks by its name.
+#[derive(Clone, Debug)]
+pub struct Decided<'d> {
+    task: &'d str,
+    /// The subtask; none for the whole task.
+    row: Option<&'d str>,
+    decided: Vec<&'d Settled>,
+}
+
+impl Decided<'_> {
+    /// How many decisions a text that gives somebody work lists; more are counted, with the command that prints them.
+    const LISTED: usize = 8;
 
     /// Every one of them, for the task's page; empty where there is none.
     pub fn page(&self) -> String {
@@ -808,22 +806,22 @@ impl WholeTask {
         let lines = self
             .decided
             .iter()
-            .map(|(id, settles)| format!("  {id}: {settles}\n"));
+            .map(|Settled { id, settles, .. }| format!("  {id}: {settles}\n"));
         lines.collect()
     }
 }
 
 /// What a member that begins one of the subtasks reads; empty where there is none.
-impl fmt::Display for WholeTask {
+impl fmt::Display for Decided<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let WholeTask { task, row, decided } = self;
+        let Decided { task, row, decided } = self;
         let (whom, list) = match row {
             Some(row) => (format!("{task}/{row}"), format!("{task} --row {row}")),
-            None => (format!("all of {task}"), task.clone()),
+            None => (format!("all of {task}"), (*task).to_owned()),
         };
         match decided.len() {
             0 => Ok(()),
-            1..=WholeTask::LISTED => {
+            1..=Decided::LISTED => {
                 write!(f, "{OWNER} decided for {whom}:\n{}", self.lines())
             }
             many => writeln!(

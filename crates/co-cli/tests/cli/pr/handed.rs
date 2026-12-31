@@ -1175,7 +1175,9 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     // Nothing was laid: the reader's own take and another one of the daemon print all of it.
     let own = heard.takes(&checkout.path());
     assert!(own.contains("+line 0 of it\n"), "{own}");
-    let Opened { calls: more, marks } = reader.takes(came(folder), taken.clone(), &[])?;
+    let Opened {
+        calls: more, marks, ..
+    } = reader.takes(came(folder), taken.clone(), &[])?;
     let again: String = more.iter().map(|call| call.printed.as_str()).collect();
     assert!(again.contains("+line 0 of it\n") && again.contains("+line 8999 of it\n"));
 
@@ -1185,6 +1187,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
         marks,
         length: fs::metadata(heard.transcript())?.len(),
         commands: Vec::new(),
+        left: Vec::new(),
     };
     reader.lands(came(folder), &laid)?;
     let own = heard.takes(&checkout.path());

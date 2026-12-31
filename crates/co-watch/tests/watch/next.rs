@@ -149,6 +149,7 @@ use co_messages::{
 };
 use co_store::{
     log::LogRow as _,
+    order::Subtask,
     raised::TaskQuestions,
     roster::{
         Change,
@@ -992,7 +993,7 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
 }
 
 /// Breaks: name a row that its member took to nobody, and it waits unseen once their chat goes on with another one; name it to
-/// another member, or once a request is for it; or say that nothing waits.
+/// another member, once a request is for it, or while it waits for another row or is held; or say that nothing waits.
 #[test]
 fn a_member_sees_the_rows_that_they_took_and_did_not_begin() {
     let desk = Desk::open();
@@ -1009,11 +1010,13 @@ fn a_member_sees_the_rows_that_they_took_and_did_not_begin() {
         .expect("the staff log");
     let owner = "dry-developer (took; was free (developer))";
     let plan = format!(
-        "| row | owner | state |\n|---|---|---|\n| **Talk. one** | {owner} | open |\n| **Files. two** | {owner} | open |\n"
+        "| row | owner | after | state |\n|---|---|---|---|\n| **Talk. one** | {owner} | | open |\n\
+         | **Files. two** | {owner} | | open |\n| **Roof. three** | {owner} | Files | open |\n\
+         | **Door. four** | {owner} | | held (until the wood is dry) |\n"
     );
     fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)
         .expect("the plan");
-    for row in ["Talk", "Files"] {
+    for row in ["Talk", "Files", "Roof", "Door"] {
         desk.write("developer", takes(row));
     }
     let of = PrRow {
@@ -1030,7 +1033,8 @@ fn a_member_sees_the_rows_that_they_took_and_did_not_begin() {
     );
     assert!(own.to_string().contains(&line), "{own}");
     assert!(!own.to_string().contains("nothing waits"), "{own}");
-    assert!(!own.to_string().contains("/Talk"), "{own}");
+    let files: Subtask = format!("{}/Files", desk.task).parse().expect("a row");
+    assert_eq!(own.own, [files]);
     assert_eq!(next("team-lead").own, []);
 }
 

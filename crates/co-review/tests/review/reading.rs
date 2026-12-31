@@ -905,8 +905,8 @@ fn a_change_too_long_with_its_functions_stands_as_its_plain_diff() -> Outcome {
     Ok(())
 }
 
-/// Breaks: go past the length of a review; leave out the near code before the far, or a caller before the types that
-/// unchanged lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
+/// Breaks: go past the length of a review; leave out the near code before the far, or a caller or a called function before the
+/// types that unchanged lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
 /// missing, or from where on; or cut the change itself.
 #[test]
 fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
@@ -927,7 +927,7 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     };
     let cases = [
         (70_000, [9, 6, 6, 6]),
-        (45_000, [9, 6, 3, 3]),
+        (45_000, [6, 6, 6, 3]),
         (32_000, [3, 6, 3, 3]),
         // The types of the far step would fit, but its callers do not.
         (28_000, [3, 6, 3, 0]),
@@ -977,6 +977,94 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     let added = |text: &str| text.matches("+    code();\n").count();
     assert_eq!(added(&text), added(&diff));
     assert!(text.contains(&beside.too_long));
+    Ok(())
+}
+
+/// Three functions that the change calls, the second of them ten times as long. Breaks: leave out all of them where one has no
+/// room; leave out the short one behind the long one; hide which one stands by a line; or
+/// head the others as if they were all.
+#[test]
+fn a_function_without_room_leaves_it_to_the_others() -> Outcome {
+    let long = |line: usize| format!("step({line});{}\n", "x".repeat(2000));
+    let at = Shop::of(&(0..100).map(long).collect::<String>())?;
+    let called = |name: &str, line| Named {
+        added: true,
+        ..named(name, line)
+    };
+    let answer = Answer::Reaches(Reaches {
+        named: vec![
+            called("short", 21),
+            Named {
+                body: 31..61,
+                ..called("long", 31)
+            },
+            called("behind", 71),
+        ],
+        steps: Vec::new(),
+        ..reached()?
+    });
+    let most = ReviewLength::default().bytes();
+    let beside = at.beside("", Some(&answer), room(most - 20_000))?;
+    let called = beside.called.concat();
+    assert!(
+        called.contains(
+            "### What the added lines call: 2 of 3, the others by a line below\n"
+        ),
+        "{called}"
+    );
+    assert_eq!(steps(&beside.called), [20, 21, 22, 70, 71, 72]);
+    let lines = beside.lines.concat();
+    assert!(
+        lines.contains("### What the added lines call: 1\n- `long` a.rs:31\n"),
+        "{lines}"
+    );
+    Ok(())
+}
+
+/// The change calls two hundred short functions, and four hundred callers stand two steps up. Breaks: reserve less for the
+/// direct caller than it is then asked for, so that places further up take the room of its code.
+#[test]
+fn places_further_up_leave_the_direct_caller_its_room() -> Outcome {
+    let long = |line: usize| format!("step({line});{}\n", "x".repeat(2000));
+    let at = Shop::of(&(0..100).map(long).collect::<String>())?;
+    let most = ReviewLength::default().bytes();
+    let of = reached()?;
+    let near = of.steps.first().ok_or("a step")?;
+    let far = (0..400).map(|number| namer(&format!("far{number}"), 71, &["near"]));
+    let far = Upward {
+        callers: far.collect(),
+        types: Vec::new(),
+    };
+    let called = (0..200).map(|number| Named {
+        added: true,
+        ..named(&format!("used{number}"), 31)
+    });
+    let of = Reaches {
+        named: called.collect(),
+        ..of.clone()
+    };
+    let stands = |up: Vec<Upward>, left: usize| -> Outcome<bool> {
+        let room = Room {
+            callers: Some(WholeSteps::UpTo(1)),
+            ..room(most - left)
+        };
+        let answer = Answer::Reaches(Reaches {
+            steps: up,
+            ..of.clone()
+        });
+        let beside = at.beside("", Some(&answer), room)?;
+        Ok(steps(&beside.callers).contains(&11))
+    };
+    let mut stood = 0;
+    for left in (12_000..40_000).step_by(1000) {
+        if stands(vec![near.clone()], left)? {
+            stood += 1;
+            // What stands above takes a head and a line at least.
+            let both = stands(vec![near.clone(), far.clone()], left + 500)?;
+            assert!(both, "{left} bytes left");
+        }
+    }
+    assert!(stood > 5, "{stood}");
     Ok(())
 }
 

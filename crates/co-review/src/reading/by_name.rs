@@ -1,12 +1,9 @@
 //! Code that somebody asks for by its name, as one command prints it: the function or the type whole, then its callers, its
 //! types and its tests as far as there is room, and a line for each of the rest.
 
-use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
-    mem,
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
 };
 
 use co_callers::{
@@ -42,8 +39,40 @@ use crate::kept::{
     },
 };
 
-/// The most bytes that one command prints of code: about 30,000 tokens.
+/// The most bytes that one command prints of code with what stands around it: about 30,000 tokens.
 const MOST: usize = 75_000;
+/// The most bytes that one prints of code alone.
+const MOST_ALONE: usize = 28_000;
+/// The most bytes of the places that are told beside code that stands alone: some 40 callers.
+const PLACES: usize = 4_000;
+/// The most places of a list whose line is read.
+const QUOTED: usize = 100;
+/// The most signs of the line at a place that stand there.
+const QUOTE: usize = 200;
+
+/// How much of what stands around an item is told with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Level {
+    /// Up to which step up the call stack callers stand whole. Those of the next one are told by their places.
+    pub callers: WholeSteps,
+    /// Whether its types, its tests, what it calls and the callers of each further step are told too.
+    pub around: bool,
+}
+
+impl Level {
+    /// Whether the callers of `step` that do not stand whole are told by their places.
+    fn places(self, step: usize) -> bool {
+        self.around || step == 1 || self.callers.takes(step - 1)
+    }
+
+    /// The most bytes that an answer of it takes.
+    fn most(self) -> usize {
+        match self.around || self.callers.takes(1) {
+            true => MOST,
+            false => MOST_ALONE,
+        }
+    }
+}
 
 /// Code that somebody asks for.
 pub struct Wanted {
@@ -51,17 +80,52 @@ pub struct Wanted {
     pub head: String,
     /// It, with what stands around it.
     pub around: Around,
+    /// The command that reads the same code, ready for what is asked of it.
+    pub command: String,
+    /// What it is asked for by itself, as a shell reads it.
+    pub place: String,
+}
+
+impl Wanted {
     /// The command that prints it by itself.
-    pub again: String,
+    fn again(&self) -> String {
+        format!("{} {}", self.command, self.place)
+    }
+
+    /// The command that prints what `group` has in the file of the first piece that is not among its `told` ones; none where all
+    /// are.
+    fn others(&self, group: &Group<'_>, told: usize) -> Option<String> {
+        let left = group.pieces.get(told..)?;
+        let next = left.first()?.at;
+        if group.step == Some(OfStep::Callers(1)) {
+            let name = &self.around.reaches.changed.first()?.name;
+            let file = shlex::try_quote(&next.file).ok()?;
+            let word = format!("{}(", name.rsplit("::").next()?);
+            let word = shlex::try_quote(&word).ok()?;
+            return Some(format!("{} --in {file} -- {word}", self.command));
+        }
+        // By its bare name a type would mean itself in its own file, and the same list would come again. A caller further up
+        // does not name the item.
+        let there = left.iter().filter(|piece| piece.at.file == next.file);
+        let lines = there.map(|piece| piece.at.line);
+        let (first, last) = (lines.clone().min()?, lines.max()?);
+        let place = format!("{}:{first}-{last}", next.file);
+        Some(format!(
+            "{} {}",
+            self.command,
+            shlex::try_quote(&place).ok()?
+        ))
+    }
 }
 
 /// Code that is asked for by name or by its place, each with what stands around it.
 pub struct ByName<'a> {
     items: &'a [Wanted],
-    /// Up to which step callers stand whole.
-    callers: WholeSteps,
+    level: Level,
     /// The code of all their files.
     texts: BTreeMap<String, String>,
+    /// The code of the files with the places that are told by their line.
+    quoted: BTreeMap<String, String>,
     /// The bytes that all of it may take.
     room: usize,
 }
@@ -109,27 +173,42 @@ struct Telling<'a> {
 }
 
 impl<'a> ByName<'a> {
-    /// The `items`, each below its head, with callers whole up to the step `callers`, within what is `printed` at once and
-    /// `taken` is not. `texts` gives the text of each file that is there.
+    /// The `items`, each below its head, with as much around it as `level` says, within what is `printed` at once and `taken` is
+    /// not. `texts` gives the text of each file that is there.
     pub fn of(
         items: &'a [Wanted],
-        callers: WholeSteps,
+        level: Level,
         (printed, taken): (Printed, usize),
-        texts: impl FnOnce(BTreeSet<&str>) -> Result<BTreeMap<String, String>, Refusal>,
+        mut texts: impl FnMut(BTreeSet<&str>) -> Result<BTreeMap<String, String>, Refusal>,
     ) -> Result<ByName<'a>, Refusal> {
         let groups = items
             .iter()
-            .flat_map(|wanted| Group::around(&wanted.around, callers));
+            .flat_map(|wanted| Group::around(&wanted.around, level));
         let files: BTreeSet<&str> = groups
             .flat_map(|group| group.pieces)
             .map(|piece| &*piece.at.file)
             .collect();
+        let code = texts(files)?;
+        let places = items
+            .iter()
+            .filter(|_| !level.around)
+            .flat_map(|wanted| Group::in_lines_around(&wanted.around, level));
+        let quoted: BTreeSet<&str> = places
+            .flat_map(|group| group.pieces.into_iter().take(QUOTED))
+            .map(|piece| &*piece.at.file)
+            .collect();
         Ok(ByName {
             items,
-            callers,
-            texts: texts(files)?,
-            room: printed.part().min(MOST).saturating_sub(taken),
+            level,
+            texts: code,
+            quoted: texts(quoted)?,
+            room: ByName::room(level, printed).saturating_sub(taken),
         })
+    }
+
+    /// The bytes that an answer of `level` takes at most of what is `printed` at once.
+    pub fn room(level: Level, printed: Printed) -> usize {
+        printed.part().min(level.most())
     }
 
     /// The files whose code stands here.
@@ -147,7 +226,7 @@ impl<'a> ByName<'a> {
         telling.shown.above = Some(above).filter(|above| !above.is_empty());
         // Where not all has room, a line stands for each that has none.
         let own = |wanted: &'a Wanted| {
-            let groups = Group::around(&wanted.around, self.callers).into_iter();
+            let groups = Group::around(&wanted.around, self.level).into_iter();
             groups.filter(|group| group.section == Section::Change)
         };
         let sizes = self.items.iter().flat_map(own);
@@ -155,14 +234,15 @@ impl<'a> ByName<'a> {
         if sizes.sum::<usize>() > self.room {
             let lines = self.items.iter().map(|wanted| {
                 let pieces = own(wanted).flat_map(|group| group.pieces);
-                let lines = pieces.map(|one| one.has_no_room(false, &wanted.again).len());
+                let lines =
+                    pieces.map(|one| one.has_no_room(false, &wanted.again()).len());
                 wanted.head.len() + lines.sum::<usize>()
             });
             telling.left = telling.left.saturating_sub(lines.sum());
         }
         let mut asked = Vec::new();
         for wanted in self.items {
-            let groups = Group::around(&wanted.around, self.callers);
+            let groups = Group::around(&wanted.around, self.level);
             let own = groups.iter().find(|group| group.section == Section::Change);
             let size = own.map_or(0, |own| telling.shown.size(own, &self.texts));
             let size = size + wanted.head.len();
@@ -203,26 +283,23 @@ impl<'a> ByName<'a> {
     ) -> String {
         let texts = &self.texts;
         let left = *all / (to_come + 1);
-        let Wanted {
-            head,
-            around,
-            again,
-        } = asked.wanted;
-        let (own, groups): (Vec<_>, Vec<_>) = Group::around(around, self.callers)
+        let Wanted { head, around, .. } = asked.wanted;
+        let again = asked.wanted.again();
+        let (own, groups): (Vec<_>, Vec<_>) = Group::around(around, self.level)
             .into_iter()
             .partition(|group| group.section == Section::Change);
         let mut item = head.clone();
         for group in &own {
             if asked.stands {
                 // It stands below its own name, and needs no other head.
-                item.extend(group.told(texts, shown).into_iter().skip(1));
+                item.extend(group.told(texts, shown, &[]).into_iter().skip(1));
             } else {
                 let is_long = asked.size > self.room;
                 item.extend(
                     group
                         .pieces
                         .iter()
-                        .map(|one| one.has_no_room(is_long, again)),
+                        .map(|one| one.has_no_room(is_long, &again)),
                 );
             }
         }
@@ -230,7 +307,7 @@ impl<'a> ByName<'a> {
             true => String::new(),
             false => Head::unknown(&around.reaches).concat(),
         };
-        let lists = Group::in_lines_around(around, self.callers);
+        let lists = Group::in_lines_around(around, self.level);
         let item_at = own.iter().flat_map(|group| &group.pieces).next();
         let item_at = item_at.and_then(|piece| {
             Some(ItemAt {
@@ -243,10 +320,13 @@ impl<'a> ByName<'a> {
         // Of an item whose file does not read nothing says which list above is its own.
         let above = shown.above.filter(|_| item_at.is_some());
         let mut lines = String::new();
-        let mut room = left / LINES;
+        let mut room = match self.level.around {
+            true => left / LINES,
+            false => left.min(PLACES),
+        };
         let mut unnamed = 0;
-        for group in &lists {
-            if room == 0 && group.step.is_some() {
+        for (nth, group) in lists.iter().enumerate() {
+            if self.level.around && room == 0 && group.step.is_some() {
                 unnamed += group.pieces.len();
                 continue;
             }
@@ -254,29 +334,42 @@ impl<'a> ByName<'a> {
                 title: group.title.clone(),
                 head: group.head(),
                 count: group.pieces.len(),
-                lines: group.lines(room).map(|line| line.text).collect(),
+                lines: self.lines(
+                    group,
+                    match self.level.around {
+                        true => room,
+                        // Each kind has its share, so that many of one leave the callers theirs.
+                        false => room / (lists.len() - nth),
+                    },
+                ),
             };
             let is_whole = list.lines.len() == list.count;
+            let others = match self.level.around {
+                true => None,
+                false => asked.wanted.others(group, list.lines.len()),
+            };
             let list = shown.printing.list(above, item_at, list);
-            // Where one of them has no line, none behind it has.
-            room = if is_whole {
+            // Beside all that stands around an item, where one of them has no line, none behind it has.
+            room = if is_whole || !self.level.around {
                 room.saturating_sub(list.len())
             } else {
                 0
             };
             lines += &list;
+            if let Some(others) = others {
+                lines += &format!("`{others}` prints those of one file.\n");
+            }
         }
         if unnamed > 0 {
             lines += &format!("\nFurther up the call stack stand {unnamed} more.\n");
         }
         let room = left.saturating_sub(told.len() + lines.len());
-        // One caller of many that has no room leaves it to the others.
-        let single = groups.into_iter().flat_map(Group::split).collect();
-        let (whole, short) = shown.whole(single, texts, (room, room / LINES));
-        for group in Group::joined(whole) {
-            told.extend(group.told(texts, shown));
-        }
+        // They stand at no step, so one caller of many that has no room leaves it to the others.
+        let (whole, short) = shown.whole(groups, texts, (room, room / LINES));
         let short = Group::joined(short);
+        for group in Group::joined(whole) {
+            told.extend(group.told(texts, shown, &short));
+        }
         if !short.is_empty() {
             told += "\nNo room is left for the code of these. `co code <name>` prints one by itself, and `co code <file>:<line>` \
                      what stands at a line.\n";
@@ -288,6 +381,36 @@ impl<'a> ByName<'a> {
         told += &lines;
         *all = all.saturating_sub(told.len());
         item + &told
+    }
+}
+
+impl ByName<'_> {
+    /// A line for each piece of `group`, as many as `left` bytes take: where it stands with the line there, or beside all that
+    /// stands around an item what it uses.
+    fn lines(&self, group: &Group<'_>, mut left: usize) -> Vec<String> {
+        if self.level.around {
+            return group.lines(left).map(|line| line.text).collect();
+        }
+        let line = |piece: &Piece<'_>| {
+            let text = self.quoted.get(&piece.at.file)?;
+            let above = usize::try_from(piece.at.line).ok()?.checked_sub(1)?;
+            let line: String = text
+                .lines()
+                .nth(above)?
+                .trim()
+                .chars()
+                .take(QUOTE)
+                .collect();
+            Some(format!("- `{}` {}: {line}\n", piece.name, piece.at))
+        };
+        let lines = group.pieces.iter();
+        let lines = lines.map(|piece| line(piece).unwrap_or(format!("- {piece}\n")));
+        lines
+            .map_while(|line| {
+                left = left.checked_sub(line.len())?;
+                Some(line)
+            })
+            .collect()
     }
 }
 
@@ -340,8 +463,8 @@ impl<'a> Group<'a> {
             })
     }
 
-    /// What stands with its code as far as there is room, the first of it first: `callers` says which of those.
-    fn around(around: &'a Around, callers: WholeSteps) -> Vec<Group<'a>> {
+    /// What stands with its code as far as there is room, the first of it first: `level` says what of it.
+    fn around(around: &'a Around, level: Level) -> Vec<Group<'a>> {
         let reaches = &around.reaches;
         let of = |section, title: String, pieces: Vec<Piece<'a>>| Group {
             section,
@@ -363,9 +486,9 @@ impl<'a> Group<'a> {
         };
         let mut groups = vec![of(Section::Change, "It".to_owned(), own.collect())];
         groups.extend(Group::callers(around, Section::Callers, |step| {
-            callers.takes(step)
+            level.callers.takes(step)
         }));
-        groups.extend([
+        let beside = [
             of(
                 Section::Types,
                 "The types that it names".to_owned(),
@@ -376,13 +499,14 @@ impl<'a> Group<'a> {
                 tests,
                 nearest.iter().map(Piece::namer).collect(),
             ),
-        ]);
+        ];
+        groups.extend(beside.into_iter().filter(|_| level.around));
         groups.retain(|group| !group.pieces.is_empty());
         groups
     }
 
-    /// What a line each is enough for, the callers that `callers` leaves out last.
-    fn in_lines_around(around: &'a Around, callers: WholeSteps) -> Vec<Group<'a>> {
+    /// What a line each is enough for, the callers that `level` does not print whole last.
+    fn in_lines_around(around: &'a Around, level: Level) -> Vec<Group<'a>> {
         let reaches = &around.reaches;
         let of = |title: &str, pieces: Vec<Piece<'a>>| Group {
             section: Section::Lines,
@@ -404,44 +528,17 @@ impl<'a> Group<'a> {
                 "What uses it",
                 reaches.users.iter().map(Piece::namer).collect(),
             ),
+        ];
+        let beside = [
             of(BY_TYPE, reaches.by_type.iter().map(Piece::namer).collect()),
             of("What it calls or reads", used.map(Piece::named).collect()),
             of("Tests by way of these helpers", by_helpers.collect()),
         ];
+        groups.extend(beside.into_iter().filter(|_| level.around));
         groups.extend(Group::callers(around, Section::Lines, |step| {
-            !callers.takes(step)
+            !level.callers.takes(step) && level.places(step)
         }));
         groups.retain(|group| !group.pieces.is_empty());
         groups
-    }
-
-    /// A group for each of its pieces.
-    fn split(self) -> impl Iterator<Item = Group<'a>> {
-        let Group {
-            section,
-            title,
-            step,
-            pieces,
-        } = self;
-        pieces.into_iter().map(move |piece| Group {
-            section,
-            title: title.clone(),
-            step,
-            pieces: vec![piece],
-        })
-    }
-
-    /// `groups` with those of one title that follow one another as one.
-    fn joined(groups: Vec<Group<'a>>) -> Vec<Group<'a>> {
-        let mut joined: Vec<Group<'a>> = Vec::new();
-        for mut group in groups {
-            match joined.last_mut() {
-                Some(last) if last.title == group.title => {
-                    last.pieces.append(&mut mem::take(&mut group.pieces));
-                }
-                _ => joined.push(group),
-            }
-        }
-        joined
     }
 }
