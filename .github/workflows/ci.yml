@@ -142,7 +142,7 @@ jobs:
       - name: Choose the tests
         # A pull request tests the crates it touches and all that depend on them, on every other change the whole. The
         # test of the layers reads every crate's manifest. Of the texts named here a test reads the notes in `changes/`
-        # alone, which the lints read too. A `Cargo.lock`
+        # and `CHANGELOG.md` alone, which the lints read too. A `Cargo.lock`
         # where only names in lists of dependencies change follows the manifest of the crate they belong to; any other
         # line, a name with its version among them, may change every crate.
         if: matrix.nextest
