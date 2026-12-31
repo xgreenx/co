@@ -28,6 +28,7 @@ use co_core::{
     DEVELOPER,
     Leftover,
     MANAGER,
+    OneLine as _,
     Raised,
     Refusal,
     Repo,
@@ -150,8 +151,7 @@ impl<'t> Found<'t> {
 
     /// Its text on one line.
     fn text(&self) -> String {
-        let text: Vec<&str> = self.one.tags.text.split_whitespace().collect();
-        text.join(" ")
+        self.one.tags.text.one_line()
     }
 
     /// Who found it.

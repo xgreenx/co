@@ -1,6 +1,6 @@
 - **Each finding of a review says what becomes of it:** `mend` is `now`, `later` or `leave`. `now` stops the merge, a small one
   too, and one of a high or medium severity is always `now`. A review that asks for changes names one for `now`. `later` goes
-  into one row a day for each repository, written once the oldest merge is a day old, into the task that `later` of
+  into one row a day for each repository, written once the oldest waited a day, into the task that `later` of
   `reviews.toml` names. `leave` makes no row.
 - **`co findings known` lists the known issues that merged requests left,** and what waits for a row, with `--since` a day.
   `--weeks` counts the findings of each kind and how many are mended. `--row` has a team lead write those that wait at once.
