@@ -41,6 +41,7 @@ use co_core::{
     ChangeId,
     ChangeName,
     ChangeOpened,
+    CodeAt,
     CompanyRoles,
     Config,
     Decision,
@@ -954,10 +955,20 @@ impl Words {
                 )
             })
             .collect();
+        let code = match pr {
+            ChangeName::PullRequest(pr) => {
+                let at = CodeAt {
+                    repo: &pr.repo,
+                    commit: round.sha,
+                };
+                format!(" {at}")
+            }
+            ChangeName::Number(_) => String::new(),
+        };
         let opened = format!(
             "{pr} is yours to review, as {positions}, at `{sha}`. {whose}{beside}\n`co` opens it in this chat: what {take} prints \
              comes there by itself, and a message starts you. `co verdict {pr} --last` hands the form in, ends this ask and your \
-             turn. After a push, read the newest commit: no other call comes before your verdict.{until}"
+             turn.{code} After a push, read the newest commit: no other call comes before your verdict.{until}"
         );
         let ask = |what: &str, since: bool| {
             let written = match since {

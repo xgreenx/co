@@ -35,6 +35,7 @@ use co_callers::{
     Reaches,
 };
 use co_core::{
+    CodeAt,
     Env,
     PullRequestRef,
     Refusal,
@@ -1197,7 +1198,11 @@ impl Head<'_> {
     /// The command that prints code of the commit, before its names and places: it needs no clone. Another commit may begin with
     /// the same signs, so it has the full id.
     fn code(&self) -> String {
-        format!("co code --at {}@{}", self.pr.repo, self.commit)
+        CodeAt {
+            repo: &self.pr.repo,
+            commit: self.commit,
+        }
+        .command()
     }
 
     /// The command that prints the code of the first of `names`, ready to run. The reviewed code chose them, so the shell gets

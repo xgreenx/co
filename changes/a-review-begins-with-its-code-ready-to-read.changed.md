@@ -1,3 +1,3 @@
-- **A review begins with its code ready to read:** its first lines hold a command that prints any file at the commit from a copy of
-  the repository, so no reader looks for a clone. The daemon fetches the commit into that copy before it prints the review, also
-  right after a push. The command works in zsh, which took the letter behind `$H:` for an order on the variable.
+- **A review names the command that reads its code:** its text begins and ends with `co code --at <repository>@<commit>`, which
+  works in any folder, and the message that starts a reader has it too. The daemon fetches the commit into the copy that readers
+  open before it prints the review, also right after a push, so nobody looks for a clone.

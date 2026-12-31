@@ -16,9 +16,9 @@ use std::{
 use clap::Args;
 use co_core::{
     ChangeName,
+    CodeAt,
     PullRequestRef,
     Refusal,
-    Repo,
     ReviewLength,
     Scope,
     Sha,
@@ -301,35 +301,33 @@ enum Reads<'c> {
     Chat(&'c Mirrors),
 }
 
-/// How a reader opens any file of the repository at the commit under review.
+/// How a reader comes to all else that the repository holds at the commit under review.
 struct Code<'c> {
     /// The copy that holds the commit; none where none does.
     copy: Option<&'c Path>,
-    repo: &'c Repo,
-    head: &'c Sha,
+    at: CodeAt<'c>,
 }
 
 impl fmt::Display for Code<'_> {
-    /// Braces stand around the name, since zsh takes the letter behind the colon of `$H:crates` for an order on the variable.
+    /// The commit stands written out: of `$H:crates` zsh takes the letter behind the colon for an order on the variable.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Code { copy, repo, head } = self;
-        match copy {
-            Some(copy) => write!(
-                f,
-                "All code at this head lies in a copy, so look for no clone and fetch nothing. One command reads all the files that \
-                 you need:\n`cd '{}'; ",
-                copy.display()
-            )?,
-            None => write!(
-                f,
-                "No copy holds this head yet, so read its other files in a clone of {repo}:\n`git fetch -q origin {head}; "
-            )?,
-        }
-        writeln!(
+        let Code { copy, at } = self;
+        let CodeAt { repo, commit } = at;
+        write!(
             f,
-            "H={head}; git show \"${{H}}:<path>\" | sed -n '1,80p'; git grep -n '<text>' $H -- <folder>`\nLeave the braces in \
-             `${{H}}:<path>`: without them zsh breaks the path."
-        )
+            "{at}\nLists of places and files that are no code are read as before, "
+        )?;
+        match copy {
+            Some(copy) => writeln!(
+                f,
+                "with no clone of your own: `git -C '{}' show '{commit}:<path>'`",
+                copy.display()
+            ),
+            None => writeln!(
+                f,
+                "in a clone of {repo}: `git fetch -q origin {commit}; git show '{commit}:<path>'`"
+            ),
+        }
     }
 }
 
@@ -511,8 +509,10 @@ impl SeatArgs {
         }
         let code = Code {
             copy: copy.as_deref().filter(|_| holds(&[&head])),
-            repo: &pr.repo,
-            head: &head,
+            at: CodeAt {
+                repo: &pr.repo,
+                commit: &head,
+            },
         };
         let facts = StateArgs::facts(place, pr, &pull.head_sha).unwrap_or_default();
         let folder = forms.text(pr);

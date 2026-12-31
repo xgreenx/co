@@ -833,7 +833,9 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     assert_ne!(none.code, Some(0));
     assert!(none.err.contains("there is no part 2"), "{}", none.err);
     // No copy is there, and a command writes to none.
-    let own = format!("in a clone of {REPO}:\n`git fetch -q origin {head}; H={head}; ");
+    let own = format!(
+        "in a clone of {REPO}: `git fetch -q origin {head}; git show '{head}:<path>'`\n"
+    );
     assert_eq!(told.matches(&own).count(), 2, "{told}");
     let form = |told: &str| {
         let mut lines = told.lines();
@@ -956,22 +958,16 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
             let calls = reader.takes(came, taken, &[])?.calls;
             let printed = calls.iter().map(|call| call.printed.as_str()).collect();
             let line = format!(
-                "cd '{}'; H={head}; git show \"${{H}}:<path>\" | sed -n '1,80p'; git grep -n '<text>' $H -- <folder>",
-                copy.display()
+                "Code is searched and read with `co code --at {REPO}@{head} <name, file:lines or 'text'>…`"
             );
-            let typed = [
-                ("<path>", "a.txt"),
-                ("<text>", "two"),
-                ("<folder>", "a.txt"),
-            ]
-            .into_iter()
-            .fold(line.clone(), |line, (blank, with)| {
-                line.replace(blank, with)
-            });
+            let other = format!("git -C '{}' show '{head}:<path>'", copy.display());
+            let typed = other.replace("<path>", "a.txt");
             let ran = Command::new("sh").args(["-c", &typed]).output()?;
-            let ran = String::from_utf8(ran.stdout)?;
-            assert_eq!(ran, format!("two\n{head}:a.txt:1:two\n"), "{typed}");
-            Ok((printed, line))
+            assert_eq!(String::from_utf8(ran.stdout)?, "two\n", "{typed}");
+            let both = format!(
+                "{line}, in any folder, several at once. Do not use `git grep`, `git show` or `sed` for it.\nLists of places and files that are no code are read as before, with no clone of your own: `{other}`\n"
+            );
+            Ok((printed, both))
         };
 
     let (told, line) = taken(&str::to_owned)?;
