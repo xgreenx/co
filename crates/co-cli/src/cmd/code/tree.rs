@@ -214,8 +214,8 @@ impl Lines {
 /// A path as somebody types it.
 pub(crate) trait Typed {
     /// What it names below the folder `top`, which has no link in its path; none where it is no full path into that. One that
-    /// begins with `top` keeps each name as typed. In one that comes to the clone through a link every folder is followed, one
-    /// in the clone too, and a file that is a link keeps its own name.
+    /// begins with `top` keeps each name as typed. In one that comes to the clone through a link, each folder before the last
+    /// name is followed, one in the clone too; the last name, a file's or a folder's, stays as typed.
     fn below(&self, top: &Path) -> Option<String>;
 }
 
