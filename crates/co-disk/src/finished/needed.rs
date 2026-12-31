@@ -5,7 +5,10 @@ use std::{
     collections::BTreeSet,
     fs,
     io,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use super::{
@@ -51,8 +54,9 @@ impl Finished<'_> {
             for clones in &self.disk.rules.clones {
                 let around = clones.parent().map(|around| home.join(around));
                 let around = around.filter(|around| around != home);
-                let clones = home.join(clones);
-                // The walk enters no link, so a folder that is one is a start of its own.
+                // The walk enters no link, so a folder that is one is a start of its own. A path with a slash at its end
+                // tells of no link: the system follows it.
+                let clones: PathBuf = home.join(clones).components().collect();
                 if around.is_none() || clones.is_symlink() {
                     tops.insert(clones);
                 }
