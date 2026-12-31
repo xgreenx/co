@@ -102,6 +102,7 @@ use co_watch::{
         self,
         Came,
         Exchange,
+        Kept,
         LaidCalls,
         Next,
         Opened,
@@ -1505,7 +1506,7 @@ impl exchange::Chats for Chats {
         Ok(vec![self.next.clone()])
     }
 
-    fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
+    fn keeps(&self, _: &str) -> Result<Option<Kept>, Refusal> {
         Ok(None)
     }
 

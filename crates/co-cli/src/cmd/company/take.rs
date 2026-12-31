@@ -4,6 +4,7 @@ use std::{
     fmt,
     process::ExitCode,
     slice,
+    str::FromStr,
 };
 
 use clap::Args;
@@ -56,7 +57,11 @@ use co_review::{
 use co_session::shown::ShownCall;
 use co_store::{
     Row,
-    action::NamedAction,
+    action::{
+        Act,
+        Action,
+        NamedAction,
+    },
     called::{
         self,
         called,
@@ -88,6 +93,7 @@ use crate::{
     Output,
     about::About,
     cmd::{
+        daemon::questions::TakeResearchRoute,
         hook::longrun::KeepsChat,
         msg::{
             ANSWER,
@@ -97,6 +103,28 @@ use crate::{
     },
 };
 
+/// What a take names first.
+#[derive(Clone, Debug)]
+enum Named {
+    /// The task whose rows follow.
+    Task(TaskId),
+    /// A research where a question waits.
+    Research(Action),
+}
+
+impl FromStr for Named {
+    type Err = <TaskId as FromStr>::Err;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text.parse::<Action>() {
+            Ok(action) if matches!(action.act, Act::Research(_)) => {
+                Ok(Named::Research(action))
+            }
+            _ => text.parse().map(Named::Task),
+        }
+    }
+}
+
 /// How many characters of the plan's line of a row before it a take prints.
 const BEFORE: usize = 900;
 
@@ -104,9 +132,9 @@ const BEFORE: usize = 900;
 /// you can take now. With one that you have, print again what its take said.
 #[derive(Debug, Args)]
 pub struct TakeArgs {
-    /// The task.
-    #[arg(requires = "row")]
-    id: Option<TaskId>,
+    /// The task; or a research, `developer/research/T-0001/Menu`, whose waiting questions you answer in this conversation. Your
+    /// chat goes there by itself once nothing runs in its background.
+    id: Option<Named>,
     /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
     row: Vec<String>,
     /// Another row to take with it, once for each. One that is gone meanwhile is left out.
@@ -144,7 +172,9 @@ impl Command for TakeArgs {
 
     /// The rows it takes; the list of the free ones is about none.
     fn about(&self) -> Option<About> {
-        let id = self.id.as_ref().filter(|_| !self.row.is_empty())?;
+        let Some(Named::Task(id)) = &self.id else {
+            return None;
+        };
         let rows = self.row.first().into_iter().chain(&self.with);
         Some(About::default().rows(rows).within(id))
     }
@@ -172,6 +202,29 @@ impl Command for TakeArgs {
             let free = ask::<FreeRoute>(place.daemon()?, &(), ANSWER)?;
             out.print(format_args!("{free}\n"))?;
             return Ok(ExitCode::SUCCESS);
+        };
+        let id = match id {
+            Named::Task(id) if row.is_empty() => {
+                return Err(Refusal::new(format!(
+                    "name the row of {id} too; `co take` alone lists the free ones"
+                )));
+            }
+            Named::Task(id) => id,
+            Named::Research(research) if row.is_empty() => {
+                ask::<TakeResearchRoute>(place.daemon()?, &research, ANSWER)?;
+                let owed = place.owed_at(&NamedAction::Key(research.clone()))?;
+                out.print(format_args!(
+                    "{research} is yours, in this conversation. What nobody read there comes to you with your next step: \
+                     answer each with `co msg send <who asks> --re <id>`.\n{owed}"
+                ))?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Named::Research(research) => {
+                return Err(Refusal::new(format!(
+                    "{research} is taken by itself: leave out `{}`",
+                    row.join(" ")
+                )));
+            }
         };
         let store = place.store(&checked)?;
         let mut co = place.acting(store)?;

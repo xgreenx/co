@@ -74,6 +74,7 @@ use co_watch::{
             Came,
             Chats,
             Exchange,
+            Kept,
             LaidCalls,
             Marks,
             Next,
@@ -115,7 +116,7 @@ struct Fake(Arc<Mutex<State>>);
 #[derive(Default)]
 struct State {
     next: Vec<Next>,
-    keeps: Option<String>,
+    keeps: Option<Kept>,
     /// The one chat that `keeps` is of; none where it is of each.
     kept: Option<&'static str>,
     /// The chat of which nobody can read what keeps it.
@@ -203,7 +204,7 @@ impl Chats for Fake {
         Ok(state.next.clone())
     }
 
-    fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
+    fn keeps(&self, session: &str) -> Result<Option<Kept>, Refusal> {
         let state = self.0.lock().expect("no panic");
         if state.unread == Some(session) {
             return Err(Refusal::new("its record does not read"));
@@ -842,7 +843,9 @@ fn a_chat_that_was_cleared_meanwhile_is_exchanged_as_it_is_now() -> Outcome {
     let mut case = Case::open()?;
     let talk = found(&case.file())?;
     case.next(BELL)?;
-    case.set(|state| state.keeps = Some("a person typed in it a moment ago".to_owned()));
+    case.set(|state| {
+        state.keeps = Some(Kept::Other("a person typed in it a moment ago".to_owned()))
+    });
     assert_eq!(case.pass(NOW)?, []);
 
     let cleared = "00000000-0000-4000-8000-00000000c1ea";
@@ -938,7 +941,7 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     let mut case = Case::open()?;
     let talk = found(&case.file())?;
     case.next(BELL)?;
-    case.set(|state| state.keeps = Some("a turn runs in it".to_owned()));
+    case.set(|state| state.keeps = Some(Kept::Turn));
     assert_eq!(case.pass(NOW)?, []);
     assert!(case.duty.waits && case.chats.0.lock().expect("no panic").up);
     assert_eq!(found(&case.file())?, talk);
@@ -1095,7 +1098,9 @@ fn a_chat_that_does_not_read_holds_up_no_other() -> Outcome {
 fn a_chat_whose_next_row_changed_meanwhile_goes_to_that_one() -> Outcome {
     let mut case = Case::open()?;
     case.next(BELL)?;
-    case.set(|state| state.keeps = Some("a person typed in it a moment ago".to_owned()));
+    case.set(|state| {
+        state.keeps = Some(Kept::Other("a person typed in it a moment ago".to_owned()))
+    });
     assert_eq!(case.pass(NOW)?, []);
     case.next("developer/work/T-0001/Fee")?;
     case.set(|state| state.keeps = None);
@@ -1252,7 +1257,9 @@ fn a_row_let_go_meanwhile_leaves_the_chat_as_it_is() -> Outcome {
     let mut case = Case::open()?;
     let talk = found(&case.file())?;
     case.next(BELL)?;
-    case.set(|state| state.keeps = Some("a person typed in it a moment ago".to_owned()));
+    case.set(|state| {
+        state.keeps = Some(Kept::Other("a person typed in it a moment ago".to_owned()))
+    });
     assert_eq!(case.pass(NOW)?, []);
     case.set(|state| (state.keeps, state.next) = (None, Vec::new()));
     let tells = case.pass("2026-12-17T12:21:00Z")?;
@@ -1324,7 +1331,7 @@ fn a_chat_that_knows_its_next_row_keeps_a_persons_stop() -> Outcome {
         Ok(roster.laid.contains_key(WORKER.session))
     };
     case.next(BELL)?;
-    case.set(|state| state.keeps = Some("a person stopped it".to_owned()));
+    case.set(|state| state.keeps = Some(Kept::Other("a person stopped it".to_owned())));
     assert_eq!(case.pass(NOW)?, []);
     assert!(case.duty.waits && !laid(&case)?);
 

@@ -17,8 +17,10 @@ struct Stands<'c> {
     askers: &'c [&'c Chat],
     /// Those that the exchange cannot begin with.
     unmoved: &'c [&'c Chat],
-    /// Those that something keeps as they are.
+    /// Those that a command in the background keeps as they are.
     kept: &'c [&'c Chat],
+    /// Those that a person stopped.
+    stopped: &'c [&'c Chat],
     /// The one that is on its way there.
     going: Option<&'c Chat>,
 }
@@ -47,6 +49,7 @@ impl Case {
             askers,
             unmoved,
             kept,
+            stopped,
             going,
         } = stands;
         let sessions = |chats: &[&Chat]| -> BTreeSet<String> {
@@ -65,7 +68,13 @@ impl Case {
             free: sessions(free),
             going: &going.into_iter().collect(),
         };
-        let keeps = |session: &str| Ok(kept.iter().any(|kept| kept.session == session));
+        let keeps = |session: &str| {
+            let is_in = |chats: &[&Chat]| chats.iter().any(|one| one.session == session);
+            Ok(match is_in(stopped) {
+                true => Some(Kept::Other("a person stopped it".to_owned())),
+                false => is_in(kept).then_some(Kept::Background),
+            })
+        };
         let begins = |session: &str| unmoved.iter().all(|one| one.session != session);
         let next = offers.next(keeps, begins)?;
         assert!(next.iter().all(|next| next.apart));
@@ -95,6 +104,62 @@ fn one_free_chat_goes_to_a_question() -> Outcome {
     }
     let went_on = case.offers(&[&READER], &[], Some(&WORKER))?;
     assert_eq!(went_on, [READER.session], "the worker took a row meanwhile");
+    Ok(())
+}
+
+/// Breaks: name a question to a chat that a person stopped, while the member of another one can take it on.
+#[test]
+fn a_question_goes_to_a_stopped_chat_last() -> Outcome {
+    let case = Case::open()?;
+    let both: &[&Chat] = &[&WORKER, &READER];
+    let stands = |stopped, kept| Stands {
+        free: both,
+        stopped,
+        kept,
+        ..Stands::default()
+    };
+    assert_eq!(case.goes(stands(&[&WORKER], both))?, [READER.session]);
+    assert_eq!(case.goes(stands(&[&READER], both))?, [WORKER.session]);
+    assert_eq!(case.goes(stands(both, &[]))?, [WORKER.session]);
+    Ok(())
+}
+
+/// Breaks: leave the member of a kept chat without a word, and the question lies until the command ends; say it at each pass;
+/// or wake a member whose turn runs or whom a person stopped.
+#[test]
+fn a_member_whose_chat_a_command_keeps_hears_of_the_question_once() -> Outcome {
+    let mut case = Case::open()?;
+    let passes = |case: &mut Case, keeps: Kept, now: &str| -> Outcome<Vec<Tell>> {
+        case.asks(&WORKER)?;
+        case.set(|state| state.keeps = Some(keeps));
+        case.pass(now)
+    };
+    for (keeps, now) in [
+        (Kept::Turn, "2026-12-17T12:00:00Z"),
+        (
+            Kept::Other("a person stopped it".to_owned()),
+            "2026-12-17T12:01:00Z",
+        ),
+    ] {
+        assert_eq!(passes(&mut case, keeps, now)?, []);
+    }
+    let tells = passes(&mut case, Kept::Background, "2026-12-17T12:02:00Z")?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert_eq!(tell.address, WORKER.session);
+    assert!(
+        tell.text.contains(&format!("`co take {ASKED}`")),
+        "{}",
+        tell.text
+    );
+    assert!(case.duty.waits, "the chat goes there once nothing runs");
+    for (keeps, now) in [
+        (Kept::Turn, "2026-12-17T12:03:00Z"),
+        (Kept::Background, "2026-12-17T12:04:00Z"),
+    ] {
+        assert_eq!(passes(&mut case, keeps, now)?, []);
+    }
     Ok(())
 }
 

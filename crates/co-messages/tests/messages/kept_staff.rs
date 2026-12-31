@@ -1011,6 +1011,22 @@ fn a_research_is_run_by_the_chat_whose_conversation_was_begun_for_it() {
     assert_eq!(rows.expect("the plan"), ["Held"]);
     begun(&[RESEARCH, "developer/work/T-0001/Oven"]);
     assert_eq!(logs.runs(&[]), []);
+    let beside = Change::Holds(Holds {
+        at: AT.parse().expect("a moment"),
+        session: "local_dev".to_owned(),
+        conversation: "one".to_owned(),
+        actions: ["developer/work/T-0001/Oven", RESEARCH]
+            .map(|one| one.parse().expect("an action"))
+            .into(),
+        begun: true,
+        given: vec![RESEARCH.parse().expect("an action")],
+    });
+    logs.append("staff", &serde_json::to_string(&beside).expect("a line"));
+    assert_eq!(
+        logs.runs(&[]),
+        [run_by(RESEARCH, "local_dev")],
+        "taken on beside a row"
+    );
     begun(&["architect/research/T-0001/Held"]);
     assert_eq!(logs.runs(&[]), []);
     begun(&[RESEARCH]);

@@ -39,10 +39,7 @@ use co_messages::{
     msg::held::Present as _,
 };
 use co_store::{
-    action::{
-        Act,
-        Action,
-    },
+    action::Action,
     assignments::{
         Assignments,
         Goes,
@@ -60,6 +57,7 @@ use co_watch::{
         exchange::{
             Chats,
             Exchange,
+            Kept,
             Next,
         },
         research::Offers,
@@ -119,7 +117,7 @@ impl ChatProcesses {
     }
 
     /// What keeps the chat of `session` as it is now; none where nothing does.
-    pub fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
+    pub fn keeps(&self, session: &str) -> Result<Option<Kept>, Refusal> {
         self.keeps_of(session, &self.live(session)?)
     }
 
@@ -128,9 +126,9 @@ impl ChatProcesses {
         &self,
         session: &str,
         live: &[SessionRecord],
-    ) -> Result<Option<String>, Refusal> {
+    ) -> Result<Option<Kept>, Refusal> {
         match ChatProcesses::work(live) {
-            true => Ok(Some("a turn runs in it".to_owned())),
+            true => Ok(Some(Kept::Turn)),
             false => self.keeps_past_turn(session, live),
         }
     }
@@ -140,13 +138,14 @@ impl ChatProcesses {
         &self,
         session: &str,
         live: &[SessionRecord],
-    ) -> Result<Option<String>, Refusal> {
+    ) -> Result<Option<Kept>, Refusal> {
+        let other = |why: &str| Ok(Some(Kept::Other(why.to_owned())));
         if self.hearing.wakes()?.contains(session) {
-            return Ok(Some("its member was woken without a window".to_owned()));
+            return other("its member was woken without a window");
         }
         let member = session.parse().map_err(Refusal::of)?;
         if let Some(stop) = self.hearing.newest_stop_line(&member) {
-            return Ok(Some(stop));
+            return Ok(Some(Kept::Other(stop)));
         }
         let now = SystemTime::now();
         let typed = self.hearing.typed(session)?.into_iter().any(|prompt| {
@@ -156,14 +155,12 @@ impl ChatProcesses {
                     .is_ok_and(|since| since < TYPED)
         });
         if typed {
-            return Ok(Some("a person typed in it a moment ago".to_owned()));
+            return other("a person typed in it a moment ago");
         }
-        let why = match self.behind_of(session, live)? {
-            None => "its process does not say what it runs",
-            Some(behind) if !behind.is_empty() => "a command runs in its background",
-            Some(_) => return Ok(None),
-        };
-        Ok(Some(why.to_owned()))
+        match self.behind_of(session, live)? {
+            None => other("its process does not say what it runs"),
+            Some(behind) => Ok((!behind.is_empty()).then_some(Kept::Background)),
+        }
     }
 
     /// What runs in the background of the chat of `session`, but for its wait for messages; none where a process of it does
@@ -262,7 +259,7 @@ impl ChatProcesses {
     }
 }
 
-/// What members have beside their rows: their reviews, and the questions that wait at the research they began.
+/// What members have beside their rows: their reviews, and the questions that wait at the researches they answer.
 struct BesideRows<'r> {
     roster: &'r Roster,
     have: Assignments,
@@ -281,11 +278,29 @@ impl<'r> BesideRows<'r> {
 
     /// Whether the member of `session` has none.
     fn has_none(&self, session: &str) -> bool {
-        let begun = self.roster.begun_for(session);
-        let answers = begun.is_some_and(|begun| {
-            matches!(begun.act, Act::Research(_)) && self.asked.contains(begun)
+        let mut answers = self.roster.answers(session);
+        !answers.any(|one| self.asked.contains(one)) && !self.have.reads(session)
+    }
+}
+
+impl LiveLooks {
+    /// The sessions of those of `roster` with no piece that they can go on with now, by the seats of `board` too.
+    pub(crate) fn free(
+        &self,
+        board: &CallBoard,
+        roster: &Roster,
+    ) -> Result<BTreeSet<String>, Refusal> {
+        // Before the first pass of the calls the log may lack a seat that an older version gave.
+        if !board.is_filled() {
+            return Ok(BTreeSet::new());
+        }
+        let set = self.settings();
+        let hands = self.company(&set).in_hand(roster)?;
+        let beside = BesideRows::of(self, roster)?;
+        let free = hands.into_iter().filter(|(session, hand)| {
+            hand.rows.is_empty() && hand.meant.is_empty() && beside.has_none(session)
         });
-        !answers && !self.have.reads(session)
+        Ok(free.map(|(session, _)| session).collect())
     }
 }
 
@@ -399,7 +414,7 @@ impl Chats for LiveChats {
         let waiting = self.looks.unrun_research();
         // Before the seats are read a chat may have one that nobody sees, and go off to a question.
         if !waiting.is_empty() && self.board.is_filled() {
-            let mut free = self.free(&roster)?;
+            let mut free = self.looks.free(&self.board, &roster)?;
             let chats = Exchanges::chats(&set, &roster).map_err(Refusal::of)?;
             free.retain(|session| {
                 chats.contains(session) && next.iter().all(|one| one.session != *session)
@@ -411,13 +426,13 @@ impl Chats for LiveChats {
                 free,
                 going,
             };
-            let keeps = |session: &str| Ok(self.processes.keeps(session)?.is_some());
+            let keeps = |session: &str| self.processes.keeps(session);
             next.extend(offers.next(keeps, begins)?);
         }
         Ok(next)
     }
 
-    fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
+    fn keeps(&self, session: &str) -> Result<Option<Kept>, Refusal> {
         let live = self.processes.live(session)?;
         let why = self.processes.keeps_of(session, &live)?;
         if why.is_some() {
@@ -449,17 +464,7 @@ impl Chats for LiveChats {
     }
 
     fn free(&self, roster: &Roster) -> Result<BTreeSet<String>, Refusal> {
-        // Before the first pass of the calls the log may lack a seat that an older version gave.
-        if !self.board.is_filled() {
-            return Ok(BTreeSet::new());
-        }
-        let set = self.looks.settings();
-        let hands = self.looks.company(&set).in_hand(roster)?;
-        let beside = BesideRows::of(&self.looks, roster)?;
-        let free = hands.into_iter().filter(|(session, hand)| {
-            hand.rows.is_empty() && hand.meant.is_empty() && beside.has_none(session)
-        });
-        Ok(free.map(|(session, _)| session).collect())
+        self.looks.free(&self.board, roster)
     }
 
     fn read_since(&self, session: &str, at: At) -> Result<Vec<MessageId>, Refusal> {

@@ -381,7 +381,7 @@ impl Case {
         }
     }
 
-    fn looks(&self) -> LiveLooks {
+    pub(crate) fn looks(&self) -> LiveLooks {
         let staff = Arc::clone(&self.staff) as _;
         self.daemon.looks(&self.room, &self.daemon.github(), staff)
     }

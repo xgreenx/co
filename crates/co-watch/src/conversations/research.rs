@@ -15,7 +15,10 @@ use co_store::{
     roster::Roster,
 };
 
-use super::exchange::Next;
+use super::exchange::{
+    Kept,
+    Next,
+};
 
 /// The researches that something waits at, and the chats that may go on with them.
 pub struct Offers<'o> {
@@ -33,19 +36,21 @@ pub struct Offers<'o> {
 
 impl Offers<'_> {
     /// Each research with the chat that goes on with it: that of a free member of its role, before others one that nothing
-    /// `keeps` as it is, and of those the one that worked on it last. Of one that is kept the exchange looks again soon. One that
+    /// `keeps` as it is, and of those the one that worked on it last. Of one that is kept the exchange looks again soon; one whose
+    /// member can end that, or take the question on beside it, goes before one that waits for a person. One that
     /// the exchange cannot begin with, as `begins` tells, is passed over, and so is that of who asks there, while another of the
     /// role can come, now or once it is free.
     pub fn next(
         mut self,
-        keeps: impl Fn(&str) -> Result<bool, Refusal>,
+        keeps: impl Fn(&str) -> Result<Option<Kept>, Refusal>,
         begins: impl Fn(&str) -> bool,
     ) -> Result<Vec<Next>, Refusal> {
         let chats = self.roster.members().iter();
         let chats = chats.filter(|member| self.roster.rest_of(&member.name).is_none());
-        let begun = chats.filter_map(|member| self.roster.begun_for(&member.session));
         // The staff log may know more than who told what waits.
-        let run: BTreeSet<&Action> = begun.collect();
+        let run: BTreeSet<&Action> = chats
+            .flat_map(|member| self.roster.answers(&member.session))
+            .collect();
         let mut next: Vec<Next> = Vec::new();
         for AskedResearch { action, askers } in &self.waiting {
             if run.contains(action) || next.iter().any(|one| one.action == *action) {
@@ -68,7 +73,7 @@ impl Offers<'_> {
                 self.able.contains(session) && (!is_free || begins(session))
             };
             let has_others = others.any(|one| comes(one));
-            let mut chosen = None;
+            let (mut chosen, mut stuck) = (None, None);
             for session in of_role {
                 let is_able = self.free.contains(session)
                     && match going {
@@ -82,13 +87,22 @@ impl Offers<'_> {
                 if !is_able {
                     continue;
                 }
-                if going.is_some() || !keeps(session)? {
-                    chosen = Some(session);
-                    break;
+                let kept = match going {
+                    Some(_) => None,
+                    None => keeps(session)?,
+                };
+                match kept {
+                    None => {
+                        chosen = Some(session);
+                        break;
+                    }
+                    Some(Kept::Turn | Kept::Background) => {
+                        chosen = chosen.or(Some(session));
+                    }
+                    Some(Kept::Other(_)) => stuck = stuck.or(Some(session)),
                 }
-                chosen = chosen.or(Some(session));
             }
-            if let Some(session) = chosen {
+            if let Some(session) = chosen.or(stuck) {
                 self.free.remove(session);
                 next.push(Next {
                     session: session.clone(),
