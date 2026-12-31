@@ -710,8 +710,15 @@ impl HandIn {
                 format!("\nTo approve, say what is left in one call instead:\n{line}")
             });
             let line = line.unwrap_or_default();
+            let read = match form.is_given() {
+                true => String::new(),
+                false => format!(
+                    "\n`co pr take {}` writes `read` with the change that it prints.",
+                    form.request
+                ),
+            };
             Refusal::new(format!(
-                "no verdict is recorded: fill in what {} lacks, then `co verdict {}{} --last` again.\n{gaps}{line}",
+                "no verdict is recorded: fill in what {} lacks, then `co verdict {}{} --last` again.\n{gaps}{read}{line}",
                 path.display(),
                 form.request,
                 form.names_round()

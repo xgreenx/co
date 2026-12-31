@@ -529,15 +529,6 @@ impl ReviewForm {
             &self.critical,
             &self.review,
         );
-        if !self.is_given() {
-            gaps.wrong(
-                ".read",
-                format_args!(
-                    "`co pr take {}` writes it with the change that it prints",
-                    self.request
-                ),
-            );
-        }
         for part in &self.unread {
             gaps.wrong(
                 ".unread",

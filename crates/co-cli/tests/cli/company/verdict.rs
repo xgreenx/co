@@ -1585,7 +1585,7 @@ fn an_approve_after_a_push_says_what_its_reviewer_was_given() {
     let moved = refused(&spoken, &["--checks", "not-critical,build"]);
     assert!(moved.contains("went on from"), "{moved}");
     let bare = refused(&spoken, &["approve"]);
-    let take = format!("the findings.read: `co pr take {URL}` writes it");
+    let take = format!("`co pr take {URL}` writes `read`");
     assert!(bare.contains(&take), "{bare}");
     let line = format!(
         "co verdict {URL} approve --last --sha {NEXT} --checks not-critical,build"
