@@ -142,6 +142,7 @@ impl Watched {
         github
             .head_states
             .insert(URL.to_owned(), head_by("bo", HEAD));
+        github.add(URL, HEAD, &["a.txt"]);
         let wrote = Activity {
             pushed: None,
             notes: notes.clone(),
