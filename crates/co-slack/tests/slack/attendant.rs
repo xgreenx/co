@@ -816,6 +816,36 @@ fn a_copy_of_a_forgotten_message_is_not_read() {
     }
 }
 
+/// Break: ask the team about a forgotten message once for each copy of it.
+#[test]
+fn a_message_passed_on_many_times_is_asked_about_once() {
+    let copy = |second: u32| {
+        format!(
+            r#"{{"type":"message","user":"U0ADA","text":"","ts":"176000000{second}.000100",
+                "attachments":[{{"author_name":"Gus","from_url":"https://acme.slack.com/archives/C0SAFE/p1759999000000100","text":"Open the safe"}}]}}"#
+        )
+    };
+    let copies: Vec<String> = (0..5).map(copy).collect();
+    let copies = copies.join(",");
+    let thread: &str = format!(r#"{{"ok":true,"messages":[{copies}]}}"#).leak();
+    let slack = slack(&[(REPLIES, &[Reply(200, "", thread)])]);
+    let mut office = Office::that_reads(Ask::Question);
+    office.forgotten = vec![safe()];
+    let question = Heard {
+        thread: heard("U0ADA", "", 0).time,
+        ..heard("U0ADA", "What is this?", 9)
+    };
+    slack
+        .attendant(&office)
+        .settle_at(&question, 10)
+        .expect("settled");
+    let about_it = office
+        .forgot()
+        .into_iter()
+        .filter(|of| of.contains(&safe()));
+    assert_eq!(about_it.collect::<Vec<_>>(), [[safe()], [safe()]]);
+}
+
 /// Break: lose a task, or say that nothing stands before it, where Slack does not show the place.
 #[test]
 fn a_task_arrives_though_slack_does_not_show_what_stands_before_it() {

@@ -537,12 +537,24 @@ pub struct Next {
     /// The open rows that it took and can go on with now, and for which no request shows yet that they were begun.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub own: Vec<Subtask>,
+    /// The open rows that it took and that wait for nothing but its own question to the owner about a point.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resting: Vec<Resting>,
     /// The rows that others took in the last while on the tasks it leads, or manages where nobody leads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<RowTaken>,
     /// The owner's hold line while one stands; none while work goes on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<String>,
+}
+
+/// A row that rests until its member asks the owner about a point that it would build otherwise than he said.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resting {
+    /// The row.
+    pub row: Subtask,
+    /// What it waits for, with the command that ends it, in words.
+    pub wait: String,
 }
 
 /// A row that a member took in the last while, for whoever leads its task.
@@ -889,7 +901,7 @@ impl Next {
             .filter_map(|task| task.id.parse().ok())
             .collect();
         let questions = (reads.questions)(ids)?;
-        next.own = around.own(&tasks, member, &questions)?;
+        (next.own, next.resting) = around.own(&tasks, member, &questions)?;
         for task in &open {
             let rows = around.rows(task, member)?;
             let moves = Moves {
@@ -1028,7 +1040,7 @@ impl fmt::Display for Next {
             && self.questions.is_empty()
             && self.conflicts.is_empty()
             && self.held.is_empty();
-        let none = none && self.own.is_empty();
+        let none = none && self.own.is_empty() && self.resting.is_empty();
         let read =
             self.unread.is_empty() && !self.conflicts_unread && self.behind.is_none();
         if none && self.red.is_empty() && read {
@@ -1057,6 +1069,9 @@ impl fmt::Display for Next {
                 f,
                 "yours: {task}/{row}: `co take {task} {row}` goes on with it"
             )?;
+        }
+        for Resting { row, wait } in &self.resting {
+            writeln!(f, "yours: {row} {wait}")?;
         }
         for task in &self.learned {
             writeln!(
@@ -1130,15 +1145,16 @@ struct Around<'s> {
 
 impl Around<'_> {
     /// The open rows of `tasks` that `member` took, that no request is for and that wait for nothing, by the answers of
-    /// `questions`.
+    /// `questions`; then those that wait for their member's question to the owner alone.
     fn own(
         &self,
         tasks: &[Arc<Task>],
         member: &str,
         questions: &TaskQuestions,
-    ) -> Result<Vec<Subtask>, StoreError> {
+    ) -> Result<(Vec<Subtask>, Vec<Resting>), StoreError> {
+        let (mut own, mut resting) = (Vec::new(), Vec::new());
         let Some(member) = self.roster.by_session(member) else {
-            return Ok(Vec::new());
+            return Ok((own, resting));
         };
         let has_none =
             |task: &Task, row: &str| task.requests_of(row, Of::Any).next().is_none();
@@ -1151,10 +1167,9 @@ impl Around<'_> {
         };
         let unbegun: Vec<&Arc<Task>> = tasks.iter().filter(has_unbegun).collect();
         if unbegun.is_empty() {
-            return Ok(Vec::new());
+            return Ok((own, resting));
         }
         let waits = RowWaits::of(tasks, |id| self.store.plan(id), questions)?;
-        let mut own = Vec::new();
         for task in unbegun {
             let Ok(id) = task.id.parse::<TaskId>() else {
                 continue;
@@ -1163,14 +1178,27 @@ impl Around<'_> {
                 row.open()
                     && task.is_taken_by(row, &member.name)
                     && has_none(task, row.id())
-                    && waits.wait(&task.id, row).is_none()
             });
-            own.extend(rows.map(|row| Subtask {
-                task: id.clone(),
-                row: row.id().to_owned(),
-            }));
+            for row in rows {
+                let wait = waits.wait(&task.id, row);
+                let rests = waits.rests(&task.id, row);
+                let row = Subtask {
+                    task: id.clone(),
+                    row: row.id().to_owned(),
+                };
+                match wait {
+                    None => own.push(row),
+                    Some(wait) if Some(&wait) == rests.as_ref() => {
+                        resting.push(Resting {
+                            row,
+                            wait: wait.to_string(),
+                        })
+                    }
+                    Some(_) => {}
+                }
+            }
         }
-        Ok(own)
+        Ok((own, resting))
     }
 
     /// The open rows of a task's plan at execution when `member` can receive the idle-rows move; none otherwise.
