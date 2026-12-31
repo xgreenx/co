@@ -48,6 +48,7 @@ mod nextest;
 mod offers;
 mod pack;
 mod reading;
+mod row;
 mod run_folder;
 mod seen;
 mod sends;
@@ -85,6 +86,15 @@ pub use reading::{
     Held,
     Reads,
     Wanted,
+};
+pub use row::{
+    Made,
+    Name,
+    NoName,
+    NoPattern,
+    Pattern,
+    RepositoryRow,
+    Rows,
 };
 pub use run_folder::{
     RunFolder,
@@ -312,6 +322,8 @@ pub struct Job {
     pub hosted: Option<Host>,
     /// By which its tests are counted.
     pub runners: Runners,
+    /// What it needs of the other machine; none where the script there sets that.
+    pub row: Option<RepositoryRow>,
 }
 
 impl Job {
@@ -498,6 +510,7 @@ impl Away<'_> {
                 command,
                 hosted: what.github,
                 runners: self.runners.clone(),
+                row: None,
             });
         }
         let readers = match what.public {
@@ -526,6 +539,7 @@ impl Away<'_> {
             command,
             hosted: None,
             runners: self.runners.clone(),
+            row: None,
         })
     }
 

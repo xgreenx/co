@@ -823,6 +823,7 @@ impl Setting {
                 return Ok(QuestionSets::written(build)?.map(|sets| sets.switches()));
             }
             Setting::Reader => ReaderToml::of(build)?.switches(),
+            Setting::Reviews => build.review_length()?.switches(),
             Setting::Routing => Config::load(build)?.routing.switches(),
             Setting::SecondLook => SecondLook::of(build)?.switches(),
             Setting::Shell => ShellToml::of(build)?.switches(),
@@ -852,7 +853,6 @@ impl Setting {
             | Setting::Projects
             | Setting::Recall
             | Setting::Research
-            | Setting::Reviews
             | Setting::Roles
             | Setting::Runs
             | Setting::Scopes

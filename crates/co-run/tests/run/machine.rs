@@ -54,6 +54,7 @@ impl Bench {
                 branch: "work".to_owned(),
                 hosted: None,
                 runners: Runners::default(),
+                row: None,
                 command: command.iter().map(|word| (*word).to_owned()).collect(),
             },
             kept: 2_000_000,
@@ -310,7 +311,7 @@ fn the_job_and_its_files_go_and_nothing_of_the_session() -> Outcome {
     let (end, _) = bench.says(&[STARTED, PASSED], 0)?;
     assert_eq!(end, Ok(0));
     let sent = fs::read_to_string(bench.folder.path().join("sent"))?;
-    let order = r#"{"repo":"acme/tool","branch":"work","asks":{"run":["cargo","test"]}}"#;
+    let order = r#"{"repo":"acme/tool","branch":"work","asks":{"run":{"words":["cargo","test"],"row":null}}}"#;
     assert_eq!(sent, format!("{order}\nthe files"));
     let env = fs::read_to_string(bench.folder.path().join("env"))?;
     // The shell of the stand-in sets some of its own.

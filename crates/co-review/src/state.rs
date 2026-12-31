@@ -218,6 +218,20 @@ pub struct State {
 }
 
 impl State {
+    /// Whether it merges and how its checks ended, with nothing that anybody says of the change: its reviewer reads that
+    /// after the code.
+    pub fn facts(&self) -> String {
+        let standing = &self.standing;
+        let tests = self.tests.as_ref();
+        let tests = tests.map(|tests| format!("tests: {tests}\n"));
+        format!(
+            "mergeable: {}\nchecks: {}\n{}",
+            standing.mergeable(),
+            standing.checks(),
+            tests.unwrap_or_default()
+        )
+    }
+
     /// What its merge lacks beside its checks, in words; none where it lacks nothing or no task links it.
     fn missing(&self) -> Option<String> {
         self.reviews.as_ref()?;
@@ -552,6 +566,9 @@ pub struct Remembered {
     /// The head it is told at, and the branch; none from a daemon that does not say.
     #[serde(default)]
     pub head: Option<Head>,
+    /// [`State::facts`]; none for one that ended, and from a daemon that does not say.
+    #[serde(default)]
+    pub facts: Option<String>,
 }
 
 /// The head of a pull request.
@@ -783,8 +800,6 @@ impl Approved {
 impl Standing {
     /// The most characters of a note's first line a line quotes; its link holds the rest.
     const QUOTED: usize = 200;
-    /// The most characters of a check's name.
-    const NAME: usize = 60;
 
     /// `pr` as `github` answers it now, with the requests it joins and where its two ends stood in that answer. Its
     /// checks and all else are asked together, so a push can fall between the two answers: where they name two heads
@@ -903,7 +918,7 @@ impl Standing {
             .partition(|name| self.ci.unstarted.contains(name));
         let named = |what: &str, names: Vec<&String>| {
             let names: Vec<String> =
-                names.into_iter().map(|name| Self::quoted(name)).collect();
+                names.into_iter().map(|name| Ci::quoted(name)).collect();
             (!names.is_empty()).then(|| format!("{what}: {}", names.join(", ")))
         };
         let parts: Vec<String> = [
@@ -936,13 +951,6 @@ impl Standing {
                     .join("; ")
             }
         }
-    }
-
-    /// The `name` of a check in backticks, cut at [`Self::NAME`]. Whoever wrote the workflow chose it, somebody outside too: none
-    /// of its characters ends the quote or the line.
-    fn quoted(name: &str) -> String {
-        let name = one_line(&name.replace('`', ""));
-        format!("`{}`", name.beginning(Self::NAME))
     }
 
     /// The first line of `text` that says something, without control characters and cut at [`Self::QUOTED`].

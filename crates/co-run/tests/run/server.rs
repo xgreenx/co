@@ -2,12 +2,14 @@
 //! program that makes the fence.
 
 use std::{
+    collections::BTreeSet,
     fs::{
         self,
         File,
     },
     io::{
         self,
+        Read as _,
         Write,
     },
     os::unix::fs::symlink,
@@ -15,12 +17,19 @@ use std::{
         Path,
         PathBuf,
     },
-    sync::mpsc,
+    sync::{
+        Mutex,
+        mpsc,
+    },
     thread,
     time::Duration,
 };
 
 use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    RunError,
     Sha,
     System,
 };
@@ -34,6 +43,7 @@ use co_run::{
     Pack,
     Part,
     Reach,
+    RepositoryRow,
     Runners,
     Server,
     Stays,
@@ -56,6 +66,7 @@ printf '%s\n' "$*" > "${0%/*}/fenced"
 while [ "$1" != -- ]; do
   [[ "$1 $3" != "--bind "*/checkout ]] || at=$2
   [[ "$1 $3" != "--ro-bind "*/reading/* ]] || own=$2
+  [ "$1" != --setenv ] || export "$2=$3"
   shift
 done
 shift
@@ -139,9 +150,9 @@ impl World {
         let server = Server {
             home: at("home"),
             fence: at("fence"),
-            prepares: at("prepares"),
             program: at("home/programs").join(CO),
-            foundry: at("foundry"),
+            prepares: at("prepares"),
+            tools: at("tools"),
             events: at("events"),
             longest: Duration::from_secs(30),
             says: Duration::from_millis(50),
@@ -206,6 +217,7 @@ impl World {
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             hosted: None,
             runners: Runners::default(),
+            row: None,
         })
     }
 
@@ -216,14 +228,23 @@ impl World {
         (branch, command): (&str, &[&str]),
         hears: (&'static str, impl FnOnce()),
     ) -> Outcome<(Result<i32, Stays>, String)> {
+        let job = self.job(branch, command, &self.clone().tree()?)?;
+        self.does(machine, &job, hears)
+    }
+
+    /// The same of `job`, whose files stand in the clone.
+    fn does(
+        &self,
+        machine: &Machine,
+        job: &Job,
+        hears: (&'static str, impl FnOnce()),
+    ) -> Outcome<(Result<i32, Stays>, String)> {
         let clone = self.clone();
-        let tree = clone.tree()?;
-        let job = self.job(branch, command, &tree)?;
         let mut log = Vec::new();
         let (word, does) = hears;
         let ended = machine.run(
-            &job,
-            &Tree(&clone, tree),
+            job,
+            &Tree(&clone, job.tree.clone()),
             &self.at("waits"),
             &mut [Part {
                 command: &job.command,
@@ -248,8 +269,21 @@ impl World {
     fn prints(&self, branch: &str, script: &str) -> Outcome<String> {
         let (ended, log) = self.runs(branch, script)?;
         assert_eq!(ended, Ok(0), "{log}");
-        let own = log.lines().filter(|line| !line.starts_with("away: "));
+        let own = log
+            .lines()
+            .filter(|line| !["away: ", "== "].iter().any(|told| line.starts_with(told)));
         Ok(own.collect::<Vec<_>>().join(" "))
+    }
+
+    /// How a run of `script` by `row` ends, and what it prints.
+    fn stands(
+        &self,
+        row: &RepositoryRow,
+        script: &str,
+    ) -> Outcome<(Result<i32, Stays>, String)> {
+        let job = self.job("main", &["bash", "-c", script], &self.clone().tree()?)?;
+        let row = Some(row.clone());
+        self.does(&self.machine()?, &Job { row, ..job }, ("", || {}))
     }
 
     /// The branches whose runs added to what stands built in the folder of `branch`, to which this one adds itself.
@@ -440,7 +474,7 @@ fn a_connection_that_breaks_in_the_files_spoils_no_later_run() -> Outcome {
     let world = World::new()?;
     world.adds("main")?;
     world.adds("one")?;
-    let order = r#"{"repo":"ada/loom","branch":"one","asks":{"run":["true"]}}"#;
+    let order = r#"{"repo":"ada/loom","branch":"one","asks":{"run":{"words":["true"],"row":null}}}"#;
     let sent = world.at("sent");
     fs::write(&sent, format!("{order}\n{} 400\nPACK", "1".repeat(40)))?;
     let output = File::create(world.at("said"))?;
@@ -523,12 +557,214 @@ fn every_folder_is_built_at_one_path_behind_the_fence() -> Outcome {
         format!("--bind {home}/work/ada/loom/main {home}/checkout "),
         format!("--ro-bind {home}/programs {home}/programs "),
         format!("--ro-bind {home}/answers {home}/answers "),
+        format!("--setenv MADE {home}/work/ada/loom/main.made "),
         "--ro-bind /sys /sys --tmpfs /run/user ".to_owned(),
         "--unshare-pid --die-with-parent ".to_owned(),
-        format!("--setenv MADE {home}/work/ada/loom/main.made "),
     ] {
         assert!(fenced.contains(&says), "{says}: {fenced}");
     }
+    Ok(())
+}
+
+/// The row of a repository, as its table has it.
+fn row(text: &str) -> Outcome<RepositoryRow> {
+    Ok(toml::from_str(text)?)
+}
+
+/// Breaks: put a version on the path that the row does not name; pass over its variables; or start a run whose version is not there.
+#[test]
+fn a_run_has_the_tools_and_the_variables_of_its_repository() -> Outcome {
+    let world = World::new()?;
+    for programs in ["loom/1.9.0", "loom/1.10.0", "shed/2.0"] {
+        fs::create_dir_all(world.at("tools").join(programs).join("bin"))?;
+    }
+    let home = world.server.home.display().to_string();
+    let tools = world.at("tools").display().to_string();
+    let named = row(
+        "toolchain = \"1.97.1\"\ntools = { loom = \"1.9.0\" }\nenv = { RUSTFLAGS = \"-D warnings\" }",
+    )?;
+    let says = "echo \"$PATH|$HOME|$RUSTUP_TOOLCHAIN|$RUSTFLAGS|$(umask)\"";
+    let (ended, log) = world.stands(&named, says)?;
+    assert_eq!(ended, Ok(0), "{log}");
+    let has = format!(
+        "{tools}/loom/1.9.0/bin:{home}/.cargo/bin:/usr/local/bin:/usr/bin:/bin|{home}|1.97.1|-D warnings|0022"
+    );
+    assert!(log.lines().any(|line| line == has), "{has}: {log}");
+
+    let (ended, _) = world.stands(&row("tools = { loom = \"3.0\" }")?, "true")?;
+    let why = "the other machine refuses the job: the machine has no loom 3.0";
+    assert_eq!(ended, Err(Stays::Here(why.to_owned())));
+    Ok(())
+}
+
+/// Breaks: make it at each run, or never again; go by a file that the row does not name; take what git takes away before the next
+/// run, or what failed, for made; or start the command behind a failure.
+#[test]
+fn what_a_repository_needs_is_made_again_once_its_inputs_change() -> Outcome {
+    let world = World::new()?;
+    let needs = |variable: &str, run: &str| {
+        row(&format!(
+            "env = {{ KIND = \"{variable}\" }}\n[[made]]\nfrom = [\"real\", \"none\"]\nrun = '''{run}'''"
+        ))
+    };
+    let made = |row: &RepositoryRow| -> Outcome<usize> {
+        let (ended, log) = world.stands(row, "cat built")?;
+        assert_eq!(ended, Ok(0), "{log}");
+        Ok(log.lines().filter(|line| *line == "made").count())
+    };
+    let first = needs("a", "echo made >> built")?;
+    assert_eq!(made(&first)?, 1);
+    world.clone().put("other", "another file\n")?;
+    assert_eq!(made(&first)?, 1);
+    world.clone().put("real/file", "changed\n")?;
+    assert_eq!(made(&first)?, 2);
+    assert_eq!(made(&needs("b", "echo made >> built")?)?, 3);
+    assert_eq!(made(&needs("b", "echo made >> built; true")?)?, 4);
+
+    let shown = needs("b", "echo made >> built; echo x > shown")?;
+    assert_eq!(made(&shown)?, 5);
+    assert_eq!(made(&shown)?, 6);
+
+    let fails = needs("b", "echo made >> built; false; true")?;
+    for _ in 0..2 {
+        let (ended, log) = world.stands(&fails, "echo the command")?;
+        assert_eq!(ended, Ok(1));
+        assert!(!log.lines().any(|line| line == "the command"), "{log}");
+    }
+    assert_eq!(made(&first)?, 9);
+
+    fs::create_dir_all(world.at("tools/loom/1.0/bin"))?;
+    let tool = RepositoryRow {
+        tools: row("tools = { loom = \"1.0\" }")?.tools,
+        ..first
+    };
+    assert_eq!(made(&tool)?, 10);
+    assert_eq!(made(&tool)?, 10);
+    let absent = row("[[made]]\nfrom = [\"none\"]\nrun = \"echo made >> built\"")?;
+    assert_eq!(made(&absent)?, 10);
+    Ok(())
+}
+
+/// Break: take what was made of other files, before a step that was cut off, for made of these.
+#[test]
+fn a_step_that_was_cut_off_leaves_nothing_that_counts() -> Outcome {
+    let world = World::new()?;
+    let needs = row(
+        "[[made]]\nfrom = [\"real\"]\nrun = \"\"\"echo made >> built; grep -q here real/file || kill -KILL $PPID\"\"\"",
+    )?;
+    let made = || -> Outcome<(Result<i32, Stays>, usize)> {
+        let (ended, log) = world.stands(&needs, "cat built")?;
+        Ok((ended, log.lines().filter(|line| *line == "made").count()))
+    };
+    assert_eq!(made()?, (Ok(0), 1));
+    world.clone().put("real/file", "other\n")?;
+    assert_eq!(made()?.0, Ok(137));
+    world.clone().put("real/file", "here\n")?;
+    assert_eq!(made()?, (Ok(0), 3));
+    Ok(())
+}
+
+/// The input of a caller that stays until the other end of the channel is gone.
+struct Listens(mpsc::Receiver<()>);
+
+impl io::Read for Listens {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        self.0.recv().ok();
+        Ok(0)
+    }
+}
+
+/// Starts git and the rest for real, and keeps what the server of the databases is asked.
+struct Databases(Mutex<Vec<String>>);
+
+impl CommandRunner for Databases {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        if command.argv()[0] != "psql" {
+            return System::default().run(command);
+        }
+        self.0.lock().expect("whole").push(command.argv().join(" "));
+        System::default().run(&command.clone().with_argv(["true".to_owned()]))
+    }
+}
+
+/// Breaks: give two folders one database; keep what an earlier run left in it; or start a run whose row names no server for it.
+#[test]
+fn a_run_gets_an_empty_database_of_its_folder() -> Outcome {
+    let world = World::new()?;
+    world.adds("main")?;
+    let databases = Databases(Mutex::default());
+    let asks = |branch: &str, row: &str| -> Outcome<(u8, String)> {
+        let order = format!(
+            r#"{{"repo":"ada/loom","branch":"{branch}","asks":{{"run":{{"words":["true"],"row":{row}}}}}}}"#
+        );
+        let clone = world.clone();
+        let pack = Tree(&clone, clone.tree()?).pack(None)?;
+        let mut sent =
+            format!("{order}\n{} {}\n", pack.tree, pack.bytes.len()).into_bytes();
+        sent.extend(pack.bytes);
+        let output = File::create(world.at("said"))?;
+        let (stays, listens) = mpsc::channel();
+        let input = io::Cursor::new(sent).chain(Listens(listens));
+        let code = world.server.answers(input, output.into(), &databases);
+        drop(stays);
+        Ok((code, fs::read_to_string(world.at("said"))?))
+    };
+    let row = r#"{"database":"DATABASE_URL","databases":"postgres://localhost:5432/"}"#;
+    let mut names = BTreeSet::new();
+    for branch in ["main", "one"] {
+        let (code, told) = asks(branch, row)?;
+        assert_eq!(code, 0, "{told}");
+        let fenced = fs::read_to_string(world.at("fenced"))?;
+        let url = fenced
+            .split("--setenv DATABASE_URL ")
+            .nth(1)
+            .ok_or("no variable")?;
+        let url = url.split(' ').next().unwrap_or_default();
+        let name = url
+            .strip_prefix("postgres://localhost:5432/")
+            .ok_or("no name")?;
+        let asked = databases
+            .0
+            .lock()
+            .expect("whole")
+            .pop()
+            .ok_or("not asked")?;
+        let drops = format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)");
+        let makes =
+            format!("-c CREATE DATABASE {name} postgres://localhost:5432/postgres");
+        assert!(asked.contains(&drops) && asked.ends_with(&makes), "{asked}");
+        names.insert(name.to_owned());
+    }
+    assert_eq!(names.len(), 2);
+    let (code, told) = asks("main", r#"{"database":"DATABASE_URL"}"#)?;
+    assert_eq!(
+        (code, told.contains("names no server for its database")),
+        (2, true)
+    );
+    Ok(())
+}
+
+/// Breaks: let two runs hold one name; be silent while one waits for it; or count the wait to the time of the run.
+#[test]
+fn a_run_waits_for_the_one_that_holds_its_name() -> Outcome {
+    let world = World::new()?;
+    world.adds("main")?;
+    let lock = File::create(world.at("home/work/port-1.alone"))?;
+    lock.lock()?;
+    let job = world.job("main", &["cat", "built"], &world.clone().tree()?)?;
+    let row = Some(row("alone = \"port-1\"")?);
+    // The time of a run begins with its fence.
+    let fenced = world.at("fenced");
+    fs::remove_file(&fenced)?;
+    let mut began = true;
+    let frees = ("waits for a place", || {
+        began = fenced.exists();
+        drop(lock);
+    });
+    let (ended, log) = world.does(&world.machine()?, &Job { row, ..job }, frees)?;
+    assert_eq!(ended, Ok(0), "{log}");
+    assert!(log.contains("1 before it"), "{log}");
+    assert!(!began && fenced.exists());
     Ok(())
 }
 
@@ -536,17 +772,21 @@ fn every_folder_is_built_at_one_path_behind_the_fence() -> Outcome {
 #[test]
 fn an_order_that_never_runs_there_says_why() -> Outcome {
     let world = World::new()?;
-    let said = |server: &Server, order: &str| -> Outcome<(u8, String)> {
+    let said = |order: &str| -> Outcome<(u8, String)> {
         fs::write(world.at("sent"), format!("{order}\n"))?;
         let (input, output) = (
             File::open(world.at("sent"))?,
             File::create(world.at("said"))?,
         );
-        let code = server.answers(input, output.into(), &System::default());
+        let code = world
+            .server
+            .answers(input, output.into(), &System::default());
         Ok((code, fs::read_to_string(world.at("said"))?))
     };
     let order = |repo: &str, branch: &str, command: &str| {
-        format!(r#"{{"repo":"{repo}","branch":"{branch}","asks":{{"run":[{command}]}}}}"#)
+        format!(
+            r#"{{"repo":"{repo}","branch":"{branch}","asks":{{"run":{{"words":[{command}],"row":null}}}}}}"#
+        )
     };
     for (order, why) in [
         ("cargo test".to_owned(), "the order does not read"),
@@ -557,18 +797,15 @@ fn an_order_that_never_runs_there_says_why() -> Outcome {
         (order("ada/loom", "", "\"true\""), "no branch or no command"),
         (order("ada/loom", "main", ""), "no branch or no command"),
     ] {
-        let (code, told) = said(&world.server, &order)?;
+        let (code, told) = said(&order)?;
         assert_eq!(code, 2, "{order}");
         assert!(
             told.starts_with("refused: ") && told.contains(why),
             "{told}"
         );
     }
-    let bare = Server {
-        prepares: world.at("none"),
-        ..world.server.clone()
-    };
-    let (code, told) = said(&bare, &order("ada/loom", "main", "\"true\""))?;
+    fs::remove_file(world.at("prepares"))?;
+    let (code, told) = said(&order("ada/loom", "main", "\"true\""))?;
     assert_eq!((code, told.contains("the machine has no")), (2, true));
     Ok(())
 }

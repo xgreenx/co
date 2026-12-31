@@ -3,7 +3,10 @@
 use std::{
     fs,
     num::NonZeroUsize,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_callers::{
@@ -32,10 +35,15 @@ use co_fixtures::{
 };
 use co_review::{
     change::Checkout,
+    kept::{
+        Held,
+        Look,
+    },
     reading::{
         Beside,
         Head,
         Part,
+        Patches,
         Printed,
         Reading,
         Room,
@@ -84,7 +92,6 @@ fn room(taken: usize) -> Room {
         length: ReviewLength::default(),
         callers: Some(WholeSteps::All),
         taken,
-        over: None,
     }
 }
 
@@ -574,6 +581,8 @@ fn reached() -> Outcome<Reaches> {
         ],
         users: vec![namer("reader", 91, &["Kept"])],
         by_type: vec![namer("holder", 95, &["Lock::drop"])],
+        heads: Vec::new(),
+        outline: Vec::new(),
         gaps: vec!["the tests did not compile".to_owned()],
     })
 }
@@ -635,7 +644,7 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     // The line of a file is one more than the number that stands in it.
     assert_eq!(steps(&beside.called), [30, 31, 32, 40, 41, 42]);
     assert_eq!(steps(&beside.callers), [10, 11, 12, 15, 16]);
-    assert_eq!(steps(&beside.types), [20, 21, 22, 24, 25, 26, 60, 61, 62]);
+    assert_eq!(steps(&beside.types), [20, 21, 22, 60, 61, 62, 24, 25, 26]);
     assert_eq!(steps(&beside.above), [70, 71, 72, 80, 81, 82]);
     assert_eq!(steps(&beside.lines), Vec::<usize>::new());
     let callers = beside.callers.concat();
@@ -684,7 +693,7 @@ fn callers_stand_whole_up_to_the_level_that_is_set() -> Outcome {
     let answer = Answer::Reaches(of);
     let near = vec![10, 11, 12, 14, 15, 16];
     let types = vec![20, 21, 22, 24, 25, 26];
-    let with_near = [types.clone(), vec![60, 61, 62]].concat();
+    let with_near = vec![20, 21, 22, 60, 61, 62, 24, 25, 26];
     let far = [70, 71, 72, 80, 81, 82];
     let all = [70, 71, 72, 94, 95, 96, 80, 81, 82];
     let places = [
@@ -862,51 +871,225 @@ fn a_change_can_stand_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: print code around a change that stands by its changed lines for its length, or say that its functions are whole;
-/// or hide why, or what prints one whole. Call a change too long that fills a review, or none that is a byte longer.
-#[test]
-fn a_change_too_long_with_its_functions_stands_as_its_plain_diff() -> Outcome {
-    let at = Shop::of(&lines(100))?;
-    let diff = "diff --git a/b.rs b/b.rs\n@@ -1 +1 @@\n-old\n+// a.rs\n";
-    let most = ReviewLength::default().bytes();
-    assert_eq!(room(most - diff.len()).passed_by(diff), None);
-    let over = room(most - diff.len() + 1).passed_by(diff);
-    assert_eq!(over, Some(most + 1));
-
-    let answer = Answer::Reaches(reached()?);
-    let told = |over| -> Outcome<String> {
-        let room = Room { over, ..room(0) };
-        let beside = at.beside(diff, Some(&answer), room)?;
-        Ok(Reading::of("goal\n", diff, &beside, whole())
-            .parts()
-            .concat())
+/// The change between two commits of the clone at `path` with its functions whole, and a review of it that has room for `left`
+/// bytes.
+fn read_within(
+    path: &Path,
+    (base, commit): (&str, &str),
+    left: usize,
+) -> Outcome<(String, String)> {
+    let clone = Checkout::at(path);
+    let plain = String::from_utf8(clone.tree_diff(base, commit)?)?;
+    let whole = clone.clone().by_function().tree_diff(base, commit)?;
+    let whole = String::from_utf8(whole)?;
+    let head = Head {
+        clone: &clone,
+        commit: &commit_id(commit),
+        pr: &"https://github.com/acme/shop/pull/7".parse()?,
     };
-    let (plain, usual) = (told(Some(1_000_000))?, told(None)?);
-    let around = [
-        "## Who calls what it changes",
-        "each changed function whole, ",
-    ];
-    for text in around {
-        assert!(usual.contains(text), "{text}: {usual}");
-        assert!(!plain.contains(text), "{text}: {plain}");
-    }
-    for text in [
-        "about 400000 tokens, more than the 150000 of one",
-        "`co code called alone`, typed in a clone of",
-        "## The change by its changed lines",
-        "+// a.rs",
-    ] {
-        assert!(plain.contains(text), "{text}: {plain}");
-        assert!(
-            !usual.contains(text) || text == "+// a.rs",
-            "{text}: {usual}"
-        );
-    }
+    let patches = Patches {
+        plain: &plain,
+        whole: &whole,
+    };
+    let taken = ReviewLength::default().bytes() - left;
+    let beside = head.beside(patches, None, room(taken), None)?;
+    let text = Reading::of("", &whole, &beside, self::whole());
+    let text = text.parts().concat();
+    Ok((whole, text))
+}
+
+/// Two short functions and a long one behind them, where one place changes the last line of the first and the head of the second.
+/// Breaks: part these two, and a changed line is lost or stands twice; or keep the long one with them, and none stands whole.
+#[test]
+fn functions_that_change_in_one_place_stay_together() -> Outcome {
+    let suite = Suite::open()?;
+    let path = suite.root().join("clone");
+    fs::create_dir(&path)?;
+    path.run(&["init", "-q", "-b", "main"]);
+    let code = |mark: &str| {
+        let body = |name: &str, lines| format!("    {name}();\n").repeat(lines);
+        let (one, two, long) = (body("one", 20), body("two", 20), body("long", 3000));
+        [
+            format!("fn one() {{\n{one}    end({mark});\n}}\n"),
+            format!("fn two(_: {mark}) {{\n{two}}}\n\n"),
+            format!("fn long() {{\n{long}    end({mark});\n}}\n"),
+        ]
+        .concat()
+    };
+    path.put("a.rs", &code("1"))?;
+    let base = path.commit_all("the base");
+    path.put("a.rs", &code("2"))?;
+    let commit = path.commit_all("the head");
+    let (whole, text) = read_within(&path, (&base, &commit), 4000)?;
+    let changed = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| line.starts_with(['+', '-']));
+        lines.map(str::to_owned).collect()
+    };
+    assert_eq!(changed(&text), changed(&whole), "{text}");
+    let count = |call: &str| text.matches(call).count();
+    let counts = ["    one();", "    two();", "    long();"].map(count);
+    assert_eq!(counts, [20, 20, 3], "{text}");
     Ok(())
 }
 
-/// Breaks: go past the length of a review; leave out the near code before the far, or a caller or a called function before the
-/// types that unchanged lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
+/// A change of three functions, of which the room takes two whole. Breaks: leave all three by their changed lines; cut the short
+/// one before the long; hide that one is cut, or what prints it; say of a caller that stands in part that it stands here;
+/// leave no room for the code around the change; or put anything beside changed lines that take all of the room.
+#[test]
+fn the_functions_that_have_room_stand_whole() -> Outcome {
+    let suite = Suite::open()?;
+    let path = suite.root().join("clone");
+    fs::create_dir(&path)?;
+    path.run(&["init", "-q", "-b", "main"]);
+    let function = |name: &str, lines: usize, last: &str| {
+        let body = format!("    {name}();\n").repeat(lines);
+        format!("fn {name}() {{\n{body}    end({last});\n}}\n\n")
+    };
+    let code = |last: &str| {
+        let long = function("long", 2000, last);
+        function("short", 20, last) + &long + &function("brief", 30, last)
+    };
+    let around = function("near", 5, "0");
+    path.put("b.rs", &around)?;
+    path.put("a.rs", &code("1"))?;
+    let base = path.commit_all("the base");
+    path.put("a.rs", &code("2"))?;
+    let commit = path.commit_all("the head");
+    let clone = Checkout::at(&*path);
+    let plain = String::from_utf8(clone.tree_diff(&base, &commit)?)?;
+    let whole = clone.clone().by_function().tree_diff(&base, &commit)?;
+    let whole = String::from_utf8(whole)?;
+    let commit = commit_id(&commit);
+    let pr = "https://github.com/acme/shop/pull/7".parse()?;
+    let head = Head {
+        clone: &clone,
+        commit: &commit,
+        pr: &pr,
+    };
+    // `long` calls `short`, and `near` calls `long`.
+    let mut of = reached()?;
+    of.named.clear();
+    of.users.clear();
+    of.by_type.clear();
+    let place = |file: &str, line| Place {
+        file: file.to_owned(),
+        line,
+    };
+    let caller = |name: &str, at, body| Caller {
+        step: Step {
+            name: name.to_owned(),
+            at,
+            body,
+            unsure: false,
+        },
+        way: None,
+    };
+    let near = caller("near", place("b.rs", 2), 1..9);
+    let long = caller("long", place("a.rs", 26), 25..2028);
+    of.changed[0].name = "short".to_owned();
+    of.changed[0].at = place("a.rs", 1);
+    of.changed[0].body = 1..24;
+    of.changed[0].callers = vec![long.clone()];
+    of.changed[1].name = "long".to_owned();
+    of.changed[1].at = long.step.at.clone();
+    of.changed[1].body = long.step.body;
+    of.changed[1].callers = vec![near.clone()];
+    of.steps = vec![Upward {
+        callers: vec![Namer {
+            step: near.step,
+            uses: vec!["long".to_owned()],
+        }],
+        types: Vec::new(),
+    }];
+    let answer = Answer::Reaches(of);
+    let most = ReviewLength::default().bytes();
+    let told = |left: usize| -> Outcome<String> {
+        let patches = Patches {
+            plain: &plain,
+            whole: &whole,
+        };
+        let beside = head.beside(patches, Some(&answer), room(most - left), None)?;
+        let reading = Reading::of("goal\n", &whole, &beside, self::whole());
+        Ok(reading.parts().concat())
+    };
+    let count = |text: &str| {
+        ["short", "long", "brief", "near"]
+            .map(|name| text.matches(&format!("    {name}();\n")).count())
+    };
+    let all = told(most)?;
+    assert_eq!(count(&all), [20, 2000, 30, 5]);
+    assert!(!all.contains("in part") && !all.contains("changed lines alone"));
+    assert!(
+        all.contains("so search for none: `short`, `long`."),
+        "{all}"
+    );
+
+    let some = told(8000)?;
+    assert_eq!(count(&some), [20, 3, 30, 5], "{some}");
+    for text in [
+        "1 changed places in 1 files stand here by their changed lines alone",
+        "… in part: `co code a.rs:2026`\n",
+        "its functions whole as far as there is room",
+        "whose code does not stand whole in the change: 1\n- `long` a.rs:26 uses `short`",
+        "so search for none: `long`.",
+    ] {
+        assert!(some.contains(text), "{text}: {some}");
+    }
+    let (_, first) = some.split_once("+    end(2);").ok_or("no change")?;
+    assert!(first.contains("+    end(2);"), "{some}");
+
+    // Without an index all of the room is for the functions, and what stands behind the patches stands there once.
+    let lints = "the lints: nothing to say\n";
+    let (plain_said, whole_said) = (format!("{plain}{lints}"), format!("{whole}{lints}"));
+    let patches = Patches {
+        plain: &plain_said,
+        whole: &whole_said,
+    };
+    let beside = head.beside(patches, None, room(most - 2500), None)?;
+    let reading = Reading::of("", &whole_said, &beside, self::whole());
+    let text = reading.parts().concat();
+    assert_eq!(count(&text), [20, 3, 30, 0], "{text}");
+    assert_eq!(text.matches(lints).count(), 1, "{text}");
+    // Who read it so has what stood there, and nothing more, at a second look.
+    let look = Look {
+        head: commit.clone(),
+        base: commit_id(&base),
+        known: beside.known,
+        parts: Vec::new(),
+    };
+    let held = Held::at(&look, &clone, (&look.base, &commit), &plain_said)?;
+    let beside = head.beside(patches, None, room(0), Some(&held))?;
+    let text = Reading::of("", &whole_said, &beside, self::whole())
+        .parts()
+        .concat();
+    assert_eq!(count(&text), [0, 1997, 0, 0], "{text}");
+    assert!(
+        !text.contains(lints) && !text.contains("+    end(2);"),
+        "{text}"
+    );
+
+    // Its hunks name no command there, so the first lines do.
+    let beside = head.beside(patches, None, room(most - 2500), Some(&held))?;
+    assert!(
+        beside
+            .too_long
+            .contains("For each `co code <file>:<line>` prints"),
+        "{}",
+        beside.too_long
+    );
+
+    let none = told(plain.len() - 1)?;
+    assert_eq!(count(&none), [3, 3, 3, 0], "{none}");
+    assert!(!none.contains("in part:"), "{none}");
+    assert!(
+        none.contains("`co code short long`, typed in a clone"),
+        "{none}"
+    );
+    Ok(())
+}
+
+/// Breaks: go past the length of a review; leave out the near code before the far, or a caller before the types that unchanged
+/// lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
 /// missing, or from where on; or cut the change itself.
 #[test]
 fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
@@ -928,12 +1111,12 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     let cases = [
         (70_000, [9, 6, 6, 6]),
         (45_000, [6, 6, 6, 3]),
-        (32_000, [3, 6, 3, 3]),
         // The types of the far step would fit, but its callers do not.
+        (32_000, [6, 6, 3, 0]),
         (28_000, [3, 6, 3, 0]),
         (22_000, [0, 6, 3, 0]),
-        (15_000, [0, 6, 0, 0]),
-        // No room for the callers, but for what the change calls.
+        // Room for one of the two callers.
+        (15_000, [0, 3, 3, 0]),
         (10_000, [0, 0, 3, 0]),
         (0, [0, 0, 0, 0]),
     ];
@@ -948,7 +1131,7 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
         let size = texts.concat().concat().len() + told.len();
         assert!(size <= left || left == 0, "{size} of {left}");
     }
-    let (_, beside) = shown(22_000)?;
+    let (_, beside) = shown(28_000)?;
     let told = beside.lines.concat();
     assert!(
         told.contains("there is room, callers from step 2 up on"),
@@ -1021,7 +1204,55 @@ fn a_function_without_room_leaves_it_to_the_others() -> Outcome {
     Ok(())
 }
 
-/// The change calls two hundred short functions, and four hundred callers stand two steps up. Breaks: reserve less for the
+/// Breaks: count the direct callers without a line as if what the added lines call, whose lines stand before theirs, took no room.
+#[test]
+fn the_first_lines_count_the_callers_that_have_no_line() -> Outcome {
+    let long = |line: usize| format!("step({line});{}\n", "x".repeat(200_000));
+    let at = Shop::of(&(0..100).map(long).collect::<String>())?;
+    let called = |nth: usize| Named {
+        added: true,
+        ..named(&format!("called_{nth}"), 31)
+    };
+    let mut of = reached()?;
+    of.named = (0..20_000).map(called).collect();
+    of.steps.truncate(1);
+    let told = at.beside("", Some(&Answer::Reaches(of)), room(0))?;
+    let lines = told.lines.concat();
+    assert!(!lines.contains("- `near` ") && !lines.contains("- `by_trait` "));
+    let first = told.callers_here;
+    assert!(
+        first.contains("2 that call or use what changes, not even named"),
+        "{first}"
+    );
+    Ok(())
+}
+
+/// Breaks: write the head of a new or a deleted file in other numbers than git does, once another place of the change is cut.
+#[test]
+fn a_new_file_keeps_its_head_where_another_place_is_cut() -> Outcome {
+    let suite = Suite::open()?;
+    let path = suite.root().join("clone");
+    fs::create_dir(&path)?;
+    path.run(&["init", "-q", "-b", "main"]);
+    let long = |last: &str| {
+        let body = "    long();\n".repeat(2000);
+        format!("fn long() {{\n{body}    end({last});\n}}\n")
+    };
+    path.put("a.rs", &long("1"))?;
+    path.put("gone.rs", "fn gone() {\n}\n")?;
+    let base = path.commit_all("the base");
+    path.put("a.rs", &long("2"))?;
+    path.put("new.rs", "fn new() {\n    step();\n}\n")?;
+    fs::remove_file(path.join("gone.rs"))?;
+    let commit = path.commit_all("the head");
+    let (_, text) = read_within(&path, (&base, &commit), 2500)?;
+    for shown in ["… in part: ", "@@ -0,0 +1,3 @@", "@@ -1,2 +0,0 @@"] {
+        assert!(text.contains(shown), "{shown}: {text}");
+    }
+    Ok(())
+}
+
+/// The unchanged lines call two hundred short functions, and four hundred callers stand two steps up. Breaks: reserve less for the
 /// direct caller than it is then asked for, so that places further up take the room of its code.
 #[test]
 fn places_further_up_leave_the_direct_caller_its_room() -> Outcome {
@@ -1035,10 +1266,7 @@ fn places_further_up_leave_the_direct_caller_its_room() -> Outcome {
         callers: far.collect(),
         types: Vec::new(),
     };
-    let called = (0..200).map(|number| Named {
-        added: true,
-        ..named(&format!("used{number}"), 31)
-    });
+    let called = (0..200).map(|number| named(&format!("used{number}"), 31));
     let of = Reaches {
         named: called.collect(),
         ..of.clone()
@@ -1139,7 +1367,7 @@ fn the_first_lines_say_whose_callers_are_all_here() -> Outcome {
                 .contains("`co callers of https://github.com/acme/shop/pull/7 --names`"),
         "{told}"
     );
-    let told = shown(of.clone(), 0)?.callers_here;
+    let told = shown(of.clone(), diff.len())?.callers_here;
     // Neither the user of a changed type nor who may run the `drop` has a line.
     assert!(
         told.contains("the code of 2 direct callers; 4 that call or use"),
@@ -1196,6 +1424,37 @@ fn the_length_of_a_review_stands_in_the_settings() -> Outcome {
     assert_eq!((length.bytes(), length.tokens_in(2000)), (2000, 1000));
     fs::write(folder.path().join("reviews.toml"), set.replace("500", "0"))?;
     assert!(build.review_length().is_err());
+    Ok(())
+}
+
+/// Breaks: show the outline where the settings do not ask for it, or leave out the head of a file or an item where they do.
+#[test]
+fn the_outline_of_the_changed_files_is_set_on() -> Outcome {
+    let at = Shop::of(&lines(100))?;
+    let answer = Answer::Reaches(Reaches {
+        heads: vec![named("the head of the file", 1)],
+        outline: vec![named("beside", 34)],
+        ..reached()?
+    });
+    let folder = tempfile::tempdir()?;
+    let line = "- `beside` a.rs:34\n";
+    for (set, code, has_line) in [
+        ("", vec![], false),
+        ("outline = true\n", vec![0, 1, 2], true),
+    ] {
+        let text = format!("[printed]\n{set}");
+        fs::write(folder.path().join("reviews.toml"), text)?;
+        let room = Room {
+            length: Build::at(folder.path()).review_length()?,
+            ..room(0)
+        };
+        let beside = at.beside("", Some(&answer), room)?;
+        assert_eq!(steps(&beside.heads), code, "{set}");
+        assert_eq!(beside.lines.concat().contains(line), has_line, "{set}");
+        let text = Reading::of("", "", &beside, whole()).parts().concat();
+        let head = "## The heads of the changed files";
+        assert_eq!(text.contains(head), !code.is_empty(), "{set}");
+    }
     Ok(())
 }
 
@@ -1314,7 +1573,7 @@ fn a_caller_that_a_rename_leaves_as_it_was_is_not_called_shown() -> Outcome {
         commit: &commit_id(&head),
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
     };
-    let beside = head.beside(&diff, Some(&Answer::Reaches(reaches)), room(0), None)?;
+    let beside = head.beside(&*diff, Some(&Answer::Reaches(reaches)), room(0), None)?;
     let text = Reading::of("", &diff, &beside, whole()).parts().concat();
     assert!(
         text.contains("last(9)") && !text.contains("asks(9)"),
@@ -1323,7 +1582,7 @@ fn a_caller_that_a_rename_leaves_as_it_was_is_not_called_shown() -> Outcome {
     assert!(text.contains("search for none: `asks`.\n"), "{text}");
     assert!(
         text.contains(
-            "whose code the change does not show: 1\n- `asks` a.rs:2 uses `inner`\n"
+            "whose code does not stand whole in the change: 1\n- `asks` a.rs:2 uses `inner`\n"
         ),
         "{text}"
     );
