@@ -496,7 +496,7 @@ fn a_finding_told_apart_and_then_withdrawn_reaches_the_lead() {
     watched.writes("local_security-auditor", withdraws);
     let ask = watched.ask(watched.after(16));
     assert!(ask.contains("No longer asked for: 0."), "{ask}");
-    let stays = "`a.txt:3`, no longer asked for: it stayed off the request before; give `needs_none`";
+    let stays = "`a.txt:3`, no longer asked for: it stayed off the request before; where its author never heard of it, say just that in `kept`";
     assert!(ask.contains(stays), "{ask}");
 }
 

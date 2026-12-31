@@ -612,7 +612,7 @@ impl<G: GitHub> Coworkers<G> {
                         // The end of the first item says how they heard of it, or why they did not.
                         Kept::Apart if matches!(one.about, About::TakenBack(..)) => {
                             stays.push(format!(
-                                "{line}: {why}; give `needs_none` where its author never heard of it"
+                                "{line}: {why}; where its author never heard of it, say just that in `kept`"
                             ));
                         }
                         Kept::Marked(_) | Kept::Closed(_) | Kept::Apart => {
