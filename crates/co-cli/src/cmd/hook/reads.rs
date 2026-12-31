@@ -106,11 +106,13 @@ impl Named {
             named.takes(valued, command, hits);
         }
         let given = mem::take(&mut named.given);
-        if named.reads_untold || !named.takes_given {
-            named.in_folder.extend(given.iter().cloned());
+        match named.takes_given {
+            true => named.at_commit.extend(given),
+            false => named.in_folder.extend(given),
         }
-        if named.takes_given {
-            named.at_commit.extend(given);
+        // A file that the line does not tell may be each of those that it reads at a commit.
+        if named.reads_untold {
+            named.in_folder.extend(named.at_commit.iter().cloned());
         }
         named
     }
