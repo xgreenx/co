@@ -509,11 +509,14 @@ jobs:
         working-directory: release
         run: |
           # An earlier attempt of this run may have left its draft. A release that is out is never touched.
-          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
-            if [ "$draft" != true ]; then
-              echo "::error::$TAG is out already"
-              exit 1
-            fi
+          # An error of GitHub ends the step here: it does not say that there is no release.
+          draft=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq "
+            .[] | select(.tag_name == \"$TAG\") | .draft")
+          if [[ "$draft" == *false* ]]; then
+            echo "::error::$TAG is out already"
+            exit 1
+          fi
+          if [ -n "$draft" ]; then
             gh release delete "$TAG" --yes
           fi
           # A tag that stands already would win over `--target`. One at this commit is an earlier attempt's, whose call to
