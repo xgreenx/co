@@ -609,6 +609,12 @@ impl<G: GitHub> Coworkers<G> {
                         format!("- {role} {}, `{}`{is}", raised.finding, tags.place);
                     match why {
                         Kept::Unsaid => unsaid.push(line),
+                        // The end of the first item says how they heard of it, or why they did not.
+                        Kept::Apart if matches!(one.about, About::TakenBack(..)) => {
+                            stays.push(format!(
+                                "{line}: {why}; give `needs_none` where its author never heard of it"
+                            ));
+                        }
                         Kept::Marked(_) | Kept::Closed(_) | Kept::Apart => {
                             stays.push(format!("{line}: {why}"));
                         }

@@ -186,6 +186,26 @@ fn answers_that_wait_for_their_judgement_are_told_as_such() {
     assert!(text.contains(&format!("{URL}#developer")), "{text}");
 }
 
+/// The developer has the seat, and the count holds the answers that wait for them too. Break: name it as that of the others.
+#[test]
+fn answers_of_a_role_that_has_its_seat_are_not_counted_for_another() {
+    let mut seats = passed_over();
+    seats.turn();
+    let judged = Judged::default();
+    let of = |role: &str| vec![role.to_owned()];
+    let lacks = LacksReviews {
+        head: Some(commit_id(HEAD)),
+        missing: Missing::Of(vec![of("developer"), of("architect")]),
+        answers: 3,
+    };
+    *judged.0.lock().unwrap() = Some(ReviewsJudged::Lacks(lacks));
+    assert_eq!(seats.told_of(&judged, "10:05:00"), []);
+    let told = seats.told_of(&judged, "10:25:00");
+    let text = &told[0].1;
+    let says = "has answers of its author that wait for the judgement of architect";
+    assert!(text.contains(says), "{text}");
+}
+
 /// Break: go by the merge judge alone, which a rehearsal does not run.
 #[test]
 fn a_request_that_was_never_judged_goes_by_its_thread() {

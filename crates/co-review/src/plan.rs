@@ -388,29 +388,34 @@ impl Rewrite<'_> {
         plan.with_owners(&plan.rows().into_iter().filter_map(named).collect())
     }
 
-    /// The text to write over `held`, ending in one line end: refused where the plan adds or changes a row whose
-    /// `free (` owner cell holds notes, or where `held` moved since the base, naming the lines that moved.
-    pub fn over(&self, held: &str) -> Result<String, Refusal> {
-        if self.file == HandFile::Plan {
-            let kept = Plan::from(held)
-                .rows()
-                .into_iter()
-                .map(|row| row.line)
-                .collect::<Vec<_>>();
-            let noted = Plan::from(self.text).unbare_free();
-            let ids = noted
-                .iter()
-                .filter(|row| !kept.contains(&row.line))
-                .map(|row| row.id())
-                .collect::<Vec<_>>();
-            if !ids.is_empty() {
-                return Err(Refusal::new(format!(
-                    "an owner cell starting `free (` holds more than `free (<role>)` in rows {}, so neither `co take` \
-                     nor the offer reaches them. Move the notes into the row's text.",
-                    ids.join(", ")
-                )));
-            }
+    /// Why the plan is not written over `held`: a row it adds or changes holds notes in its `free (` owner cell.
+    pub(crate) fn noted(&self, held: &str) -> Option<Refusal> {
+        if self.file != HandFile::Plan {
+            return None;
         }
+        let kept = Plan::from(held)
+            .rows()
+            .into_iter()
+            .map(|row| row.line)
+            .collect::<Vec<_>>();
+        let noted = Plan::from(self.text).unbare_free();
+        let ids = noted
+            .iter()
+            .filter(|row| !kept.contains(&row.line))
+            .map(|row| row.id())
+            .collect::<Vec<_>>();
+        (!ids.is_empty()).then(|| {
+            Refusal::new(format!(
+                "an owner cell starting `free (` holds more than `free (<role>)` in rows {}, so neither `co take` nor \
+                 the offer reaches them. Move the notes into the row's text.",
+                ids.join(", ")
+            ))
+        })
+    }
+
+    /// The text to write over `held`, ending in one line end: refused where `held` moved since the base, naming the lines
+    /// that moved.
+    pub fn over(&self, held: &str) -> Result<String, Refusal> {
         if let Some(base) = self.base
             && Lines::of(held.trim_end_matches(['\r', '\n']))
                 != Lines::of(base.trim_end_matches(['\r', '\n']))

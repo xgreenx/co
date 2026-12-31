@@ -850,44 +850,60 @@ impl Company<'_> {
             .transpose()?;
         let id = rewrite.task_id.as_str();
         let last = self.edited_plan(rewrite)?;
-        // What an edit past `co` left was judged by nobody yet, so each check compares with the plan before it.
-        let judged = |held: &str| -> String {
-            last.as_ref().map_or(held, LastPlanned::text).to_owned()
+        let edited = match &last {
+            Some(last) => last.edited(&self.store.text(id, file)?),
+            None => None,
         };
-        let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_deref()?);
+        // What an edit past `co` left was judged by nobody yet, so each check compares with the plan before it.
+        let before = match &last {
+            Some(last) => last.text().to_owned(),
+            None => write.text(id, file)?,
+        };
+        let refused = |refusal: Refusal| -> CompanyError {
+            match &edited {
+                Some(edited) => refusal.and(Refusal::new(format!(
+                    "plan.md was edited past `co plan`, and this write is judged for that too: {edited}. Put it right in a \
+                     write of the whole plan."
+                ))),
+                None => refusal,
+            }
+            .into()
+        };
         let names = self.build.role_names()?;
         // A missing plan reads as an empty text, so each fault here is one of the store.
         let others = |id: &str| Ok::<_, CompanyError>(self.store.as_ref().plan(id)?);
         let over = |held: &str| -> Result<String, CompanyError> {
-            let before = &judged(held);
-            if let Some(refusal) = given(before) {
-                return Err(refusal.into());
+            let given = |roster: &Roster| rewrite.pause_refusal(&before, &task, roster);
+            if let Some(refusal) = roster.as_deref().and_then(given) {
+                return Err(refused(refusal));
+            }
+            if let Some(refusal) = rewrite.noted(&before) {
+                return Err(refused(refusal));
             }
             let text = rewrite.over(held)?;
-            if let Some(refusal) = rewrite.typed(before, others)? {
-                return Err(refusal.into());
+            if let Some(refusal) = rewrite.typed(&before, others)? {
+                return Err(refused(refusal));
             }
-            if let Some(refusal) = self.stepless(rewrite, before) {
-                return Err(refusal.into());
+            if let Some(refusal) = self.stepless(rewrite, &before) {
+                return Err(refused(refusal));
             }
             Ok(rewrite.keyed(text, &names))
         };
-        if rewrite.file == HandFile::Plan
-            && let Some(refusal) = Company::unknown_features(write, rewrite)?
-        {
-            return Err(refusal.into());
+        if let Some(refusal) = Company::unknown_features(write, rewrite, &before)? {
+            return Err(refused(refusal));
         }
-        if let Some(refusal) = self.unbound(write, rewrite, &task)? {
-            return Err(refusal.into());
+        if let Some(refusal) = self.unbound(write, rewrite, (&task, &before))? {
+            return Err(refused(refusal));
         }
         let split = match rewrite.file {
             HandFile::Plan if self.config.routing.asks_split => {
                 let held = write.text(id, file)?;
                 let text = over(&held)?;
-                let held = judged(&held);
-                let split = rewrite.split_line(&task, &held, &text).map_err(Box::new)?;
+                let split = rewrite
+                    .split_line(&task, &before, &text)
+                    .map_err(Box::new)?;
                 if let Some(split) = &split {
-                    self.answers_near(rewrite, split, (&held, &text))?;
+                    self.answers_near(rewrite, split, (&before, &text))?;
                 }
                 split
             }
@@ -908,7 +924,6 @@ impl Company<'_> {
         let took_over = last
             .as_ref()
             .and_then(|last| last.taken_over(&held, &after));
-        let before = judged(&held);
         let lost = Company::steps_lost(write, rewrite.task_id, &steps)?;
         write.add_task_rows(id, &steps, "steps")?;
         let mut owes = Vec::new();

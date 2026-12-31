@@ -54,6 +54,7 @@ use co_messages::{
     },
 };
 use co_store::{
+    Comes,
     Does,
     Joint,
     Lack,
@@ -102,7 +103,7 @@ use crate::{
 /// How long a judgement stands without an event: one may have been lost.
 const STANDS: SignedDuration = SignedDuration::from_mins(10);
 
-/// How long one stands while nobody asks and no reviewer has the move: a round of reviews ends by time alone.
+/// How long one stands while nobody asks and neither a reviewer nor the owner's answer is waited for: a round of reviews ends by time alone.
 const RESTS: SignedDuration = SignedDuration::from_hours(1);
 
 /// Reads a request on GitHub and judges it.
@@ -422,7 +423,8 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         }
         let made = slot.made.as_ref()?;
         let rests = match made.awaits.mover {
-            Mover::Reviewers(_) => STANDS,
+            // No event tells of the owner's answer.
+            Mover::Reviewers(_) | Mover::Nobody(Comes::Answer) => STANDS,
             _ => RESTS,
         };
         Some(Timestamp::from(made.begun.at) + rests)

@@ -42,6 +42,7 @@ use co_lints::{
     Linted,
 };
 use co_store::{
+    Comes,
     Does,
     Mover,
     called::called,
@@ -625,12 +626,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut texts = HeadTexts::new(github, at);
         let head = self.head_now(&mut texts, &questions, Sides::Unread)?;
         let changed = head.as_ref().map_or(&[][..], |head| &head.changed);
-        if let Some(waits) = self.owners_answers(at.task_id, changed)?.waits() {
-            return Ok(Some(AnswersWait {
-                why: waits.why,
-                by: waits.by,
-                answers: 0,
-            }));
+        let points = self.owners_answers(at.task_id, changed)?.waits();
+        let points = points.map(|PointsWait { why, by }| AnswersWait {
+            why,
+            by,
+            answers: 0,
+        });
+        // Where the owner alone moves there, the author gives meanwhile what else they owe.
+        let is_nobodys =
+            |waits: &AnswersWait| matches!(waits.by, Mover::Nobody(Comes::Answer));
+        if points.as_ref().is_some_and(|waits| !is_nobodys(waits)) {
+            return Ok(points);
         }
         // GitHub is asked for the files only where a lint that asks has not looked.
         let unlooked = head
@@ -650,7 +656,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let holds =
             |question: &Question| questions.holds(&question.set, &question.question);
         Ok(match head.and_then(|head| head.waits(holds)) {
-            None => None,
+            None => points,
+            // No judge approves before the owner answered.
+            Some(Waiting::Unjudged(_)) if points.is_some() => points,
             Some(Waiting::Unanswered(open)) => Some(of_author(format!(
                 "{} question(s) on what it calls or what the lints find wait for the author's answers: co pr link {} {}",
                 open.len(),

@@ -390,21 +390,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 }
 
 impl Company<'_> {
-    /// Why the plan `rewrite` of `task` is not written for what its `shares` cells say: one that `write` adds or changes does
-    /// not read, names a row that no plan has, one of a task whose texts stay with its members, or one that works in the same
-    /// repository alone. A cell that stood is asked
-    /// for the rows of this plan, which the write may take away.
+    /// Why the plan `rewrite` of `task` is not written over `held` for what its `shares` cells say: one that it adds or changes
+    /// does not read, names a row that no plan has, one of a task whose texts stay with its members, or one that works in the
+    /// same repository alone. A cell that stood is asked for the rows of this plan, which the write may take away.
     pub(crate) fn unbound(
         &self,
         write: &Write<'_>,
         rewrite: &Rewrite<'_>,
-        task: &Task,
+        (task, held): (&Task, &str),
     ) -> Result<Option<Refusal>, CompanyError> {
         if rewrite.file != HandFile::Plan {
             return Ok(None);
         }
         let plan = Arc::new(Plan::from(rewrite.text));
-        let held = Plan::from(write.text(&task.id, rewrite.file.file())?.as_str());
+        let held = Plan::from(held);
         let closed = self.build.closed_tasks()?;
         let mut faults = Vec::new();
         for row in plan.every().iter().filter(|row| row.open()) {

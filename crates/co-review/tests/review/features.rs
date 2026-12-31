@@ -386,3 +386,47 @@ fn the_question_on_a_split_stands_where_nobody_tells_the_questions_that_rows_wai
     );
     Ok(())
 }
+
+/// The rows were added by hand, and `co plan` is handed the text that the file holds already. Break: let one of these checks compare
+/// with the file, and what no write of `co plan` could add counts as written.
+#[test]
+fn a_row_added_by_hand_meets_each_check_of_its_cells() -> Outcome {
+    let desk = Desk::committed()?;
+    let writes = |file: HandFile, text: &str| {
+        desk.co("manager").plan(&desk.rewrite(file, text, None))
+    };
+    writes(HandFile::Spec, SPEC)?;
+    let row = |id: &str, owner: &str, feature: &str, shares: &str| {
+        format!("| {id} | {owner} | any | 1 | {feature} | {shares} | open |\n")
+    };
+    let free = "free (developer)";
+    let held = format!(
+        "| task | owner | after | points | feature | shares | state |\n|---|---|---|---|---|---|---|\n{}",
+        row("Cart", free, "Talk", "–")
+    );
+    writes(HandFile::Plan, &held)?;
+    for (added, why) in [
+        (
+            row("Tray", free, "Talks", "–"),
+            "a feature that no spec.md has",
+        ),
+        (
+            row("Tray", free, "Talk", "Nowhere: the tray"),
+            "which no plan has",
+        ),
+        (
+            row("Tray", "free (developer) after lunch", "Talk", "–"),
+            "holds more than `free (<role>)`",
+        ),
+    ] {
+        let edited = format!("{held}{added}");
+        fs::write(desk.path("plan.md"), &edited)?;
+        let refused = writes(HandFile::Plan, &edited).refused();
+        assert!(refused.contains(why), "{refused}");
+        let past =
+            "edited past `co plan`, and this write is judged for that too: rows Tray.";
+        assert!(refused.contains(past), "{refused}");
+        assert_eq!(desk.planned()?, held);
+    }
+    Ok(())
+}

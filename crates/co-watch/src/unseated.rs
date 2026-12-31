@@ -8,6 +8,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     io,
     iter,
     mem,
@@ -82,6 +83,24 @@ pub struct LacksReviews {
     pub missing: Missing,
     /// How many answers of its author wait for the judgement of these, where that is all that their approves lack; else 0.
     pub answers: usize,
+}
+
+/// The answers that a lead reads of.
+#[derive(Clone, Copy, Debug)]
+enum Answers {
+    /// So many.
+    These(usize),
+    /// Some of those that wait: others wait for a role that has its seat.
+    Part,
+}
+
+impl fmt::Display for Answers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Answers::These(answers) => write!(f, "{answers} answer(s)"),
+            Answers::Part => f.write_str("answers"),
+        }
+    }
 }
 
 /// Whose approve a merge lacks.
@@ -240,11 +259,11 @@ impl Unseated {
         })?)
     }
 
-    /// What the lead of a request reads that lacked the approves of `groups` at `head` for `alone`, or the judgement by them of so
-    /// many `answers`. Leads give theirs without a seat, and no message waits for one at a review.
+    /// What the lead of a request reads that lacked the approves of `groups` at `head` for `alone`, or the judgement by them of
+    /// `answers`. Leads give theirs without a seat, and no message waits for one at a review.
     fn asks(
         pr: &PullRequestRef,
-        (groups, head, answers): (&[Group], Option<&Sha>, usize),
+        (groups, head, answers): (&[Group], Option<&Sha>, Option<Answers>),
         alone: Minutes,
     ) -> String {
         let of = Turn::positions(groups);
@@ -258,9 +277,9 @@ impl Unseated {
             })
             .collect();
         let lacks = match answers {
-            0 => format!("lacks a review as {of}"),
-            _ => format!(
-                "has {answers} answer(s) of its author that wait for the judgement of {of}, which comes with their next approve"
+            None => format!("lacks a review as {of}"),
+            Some(answers) => format!(
+                "has {answers} of its author that wait for the judgement of {of}, which comes with their next approve"
             ),
         };
         format!(
@@ -328,8 +347,16 @@ impl Duty for Unseated {
                 None => thread,
             };
             let unseated = lacks.and_then(|lacks| {
+                let all = match &lacks.missing {
+                    Missing::Of(groups) => groups.len(),
+                    Missing::Any => 1,
+                };
                 let groups = self.board.unseated(&change, lacks.missing)?;
-                Some((lacks.head, groups, lacks.answers))
+                let answers = (lacks.answers > 0).then(|| match groups.len() == all {
+                    true => Answers::These(lacks.answers),
+                    false => Answers::Part,
+                });
+                Some((lacks.head, groups, answers))
             });
             let Some((head, groups, answers)) = unseated else {
                 continue;
