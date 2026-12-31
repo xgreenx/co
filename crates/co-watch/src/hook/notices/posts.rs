@@ -6,20 +6,38 @@ use crate::{
         OutsidePost,
     },
     hook::{
+        linked::Linked,
         logged::Untold,
         notices::{
             HOUR,
             Teller,
             told::Told,
         },
+        pushed::Pushed,
     },
 };
-use co_core::PullRequestRef;
+use co_core::{
+    At,
+    PrState,
+    PullRequestRef,
+};
 use co_github::{
     GitHub,
     GitHubError,
+    Note,
 };
-use co_messages::messages::record::Ending;
+use co_messages::messages::record::{
+    Ending,
+    Wake,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+
+/// How long before a verdict is recorded its hand-in may have read what people wrote: what came in that time is told, though the
+/// reviewer may have it.
+const HANDING_IN: SignedDuration = SignedDuration::from_mins(1);
 
 impl<G: GitHub> Teller<G> {
     /// Whether one of the repository's own people wrote `outside` on `pr` after all: a contributor GitHub is asked about
@@ -110,15 +128,24 @@ impl<G: GitHub> Teller<G> {
             reviews
                 .retain(|review| answered.is_some_and(|answered| review.at > answered));
         }
-        let told = reviews.into_iter().chain(newest);
-        Ok(told
-            .map(|review| Told::Reviewed {
-                id: review.id,
-                author: review.author,
-                state: review.state,
-                commit: review.commit,
-            })
-            .collect())
+        reviews.extend(newest);
+        if reviews.is_empty() {
+            return Ok(Vec::new());
+        }
+        let spoken = self.github.spoken(pr)?;
+        let words = |id: u64| {
+            let of = spoken.iter().filter(|one| one.review == Some(id));
+            of.map(|one| self.cleaned(one.note.clone())).collect()
+        };
+        let told = reviews.into_iter().map(|review| Told::Reviewed {
+            words: words(review.id),
+            id: review.id,
+            at: review.at,
+            author: review.author,
+            state: review.state,
+            commit: review.commit,
+        });
+        Ok(told.collect())
     }
 
     /// Each comment on the PR's conversation still waiting on the company, oldest first: one of the repo's own people
@@ -133,14 +160,58 @@ impl<G: GitHub> Teller<G> {
             return Ok(Vec::new());
         };
         let conversation = activity.in_conversation(self.github.conversation(pr)?);
-        Ok(conversation
-            .waiting()
-            .into_iter()
-            .map(|note| Told::Commented {
-                author: note.author.clone(),
-                link: note.url.clone(),
-                edited: note.edited,
-            })
-            .collect())
+        let waiting = conversation.waiting().into_iter().cloned();
+        let waiting: Vec<Note> = waiting.map(|note| self.cleaned(note)).collect();
+        Ok(match waiting.is_empty() {
+            true => Vec::new(),
+            false => vec![Told::Commented(waiting)],
+        })
+    }
+
+    /// Lays `told`, which people wrote on `pr`, at the review of each role whose verdict is of its newest commit, while somebody
+    /// reads there: what was written since that verdict, whose hand-in had all before. A role that is still to judge that commit
+    /// gets it once its findings are written, so that nobody's words lead its look.
+    pub(crate) fn tell_reviewers(
+        &mut self,
+        pr: &PullRequestRef,
+        told: &[Told],
+    ) -> Result<(), Untold> {
+        let mut linking = self.linking(pr);
+        linking.retain(|task| {
+            let thread = task.thread(&pr.into());
+            thread.iter().any(|entry| entry.review().is_some())
+        });
+        if told.is_empty() || linking.is_empty() {
+            return Ok(());
+        }
+        // The thread names a commit that was pushed since only once somebody spoke of it.
+        let now = self.settlement(pr).map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the head of a PR that people wrote on was not read");
+            Untold
+        })?;
+        let Some(now) = now.filter(|now| now.state == PrState::Open) else {
+            return Ok(());
+        };
+        let url = pr.to_string();
+        let reviews = linking.iter().flat_map(|task| {
+            let pushed = Pushed {
+                task,
+                url: pr,
+                head: &now.head,
+            };
+            let reviews = pushed.reviews().into_iter();
+            reviews.map(|(review, at)| (task.id.clone(), review, at))
+        });
+        for (task, review, judged) in reviews {
+            let to = review.to_string();
+            let linked = Linked { task, to };
+            let since = At::from(Timestamp::from(judged) - HANDING_IN);
+            for one in told.iter().filter_map(|one| one.after(since)) {
+                if self.log.lies_at(&review, &one.on(&url))? {
+                    self.say_as(&linked, &url, &one, Wake::Ride)?;
+                }
+            }
+        }
+        Ok(())
     }
 }

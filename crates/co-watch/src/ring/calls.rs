@@ -161,15 +161,15 @@ impl Ringer {
         }
     }
 
-    /// Forgets the calls older than [`CALLED_KEPT`], and notes through what the last call of a chat went that did not start in
-    /// its time.
+    /// Forgets the calls older than [`CALLED_KEPT`], and notes through what the last call of a chat went that did not start
+    /// before the wait after it was over.
     pub(crate) fn expire_calls(&self, kept: &mut Kept) {
         let now = self.clock.now();
         let RingState { called, lost, .. } = &mut kept.state;
         called.retain(|_, called| {
             now.duration_since(Timestamp::from(called.at)) < CALLED_KEPT
         });
-        let over = called.values_mut().filter(|called| !called.starts(now));
+        let over = called.values_mut().filter(|called| !called.waits(now));
         for by in over.filter_map(|called| called.by.take()) {
             lost.retain(|one| *one != by);
             lost.push(by);

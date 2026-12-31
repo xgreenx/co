@@ -28,6 +28,7 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    Env,
     GitDir,
     Home,
     HookRoom,
@@ -42,11 +43,13 @@ use co_core::{
         ask,
     },
 };
+use co_github::Note;
 use co_messages::{
     envelope::{
         PostAsk,
         PostRoute,
         Posted,
+        Sender,
     },
     messages::Prompt,
     msg::{
@@ -59,6 +62,7 @@ use co_messages::{
     },
 };
 use co_review::own_piece::GoesOn;
+use co_store::roster::Session;
 use co_sys::{
     OwnFolder as _,
     PlainFile as _,
@@ -277,6 +281,15 @@ impl HookAdditions<'_> {
         added: &mut Vec<String>,
     ) -> Vec<Brought<'static>> {
         if !shown.is_empty() {
+            let ours = shown
+                .whole
+                .iter()
+                .filter(|one| one.message.envelope.sender == Sender::Watcher);
+            let headings = ours.flat_map(|one| Note::headings(&one.message.text));
+            // Without it a review's hand-in tells them once more.
+            if let Err(error) = Seen::of(self.home, self.conversation).told(headings) {
+                tracing::warn!(%error, "co hook: what people wrote is not noted as told");
+            }
             let lines = Lines::of(self.home);
             let messages = lines.messages(self.conversation, shown);
             room.take(&format!("{messages}{GAP}"));
@@ -395,6 +408,14 @@ impl Conversation {
     /// The id.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl Conversation {
+    /// The one that the command of `env` runs in; none outside of one.
+    pub(crate) fn of_env(env: &Env) -> Option<Conversation> {
+        let session = Session::from_env(env, None).ok()?;
+        session.claude?.parse().ok()
     }
 }
 

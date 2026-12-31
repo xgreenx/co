@@ -82,6 +82,7 @@ use crate::github::{
         SearchHit,
         SearchKind,
         Settlement,
+        Spoken,
         Tips,
     },
     record::HeadRecord,
@@ -260,6 +261,9 @@ pub enum Read {
     PrStates {
         prs: Vec<PullRequestRef>,
     },
+    Activity {
+        prs: Vec<PullRequestRef>,
+    },
     Looks {
         prs: Vec<PullRequestRef>,
     },
@@ -300,6 +304,9 @@ pub enum Read {
         pr: PullRequestRef,
     },
     Conversation {
+        pr: PullRequestRef,
+    },
+    Inline {
         pr: PullRequestRef,
     },
     ByInsider {
@@ -360,6 +367,7 @@ impl Read {
             | Read::MergeStates { prs }
             | Read::Heads { prs }
             | Read::PrStates { prs }
+            | Read::Activity { prs }
             | Read::Looks { prs }
             | Read::Settlements { prs } => prs.iter().map(|pr| &pr.repo).collect(),
             Read::Touched { pr }
@@ -369,6 +377,7 @@ impl Read {
             | Read::MergedBelow { pr }
             | Read::Reviews { pr }
             | Read::Conversation { pr }
+            | Read::Inline { pr }
             | Read::ByInsider { pr, .. }
             | Read::PrText { pr }
             | Read::IssueText { issue: pr } => vec![&pr.repo],
@@ -390,6 +399,7 @@ impl Read {
             Read::MergeStates { prs } => Told::whole(&github.merge_states(prs)?),
             Read::Heads { prs } => Told::whole(&github.heads(prs)?),
             Read::PrStates { prs } => Told::whole(&github.pr_states(prs)?),
+            Read::Activity { prs } => Told::whole(&github.activity(prs)?),
             Read::Looks { prs } => Told::whole(&github.looks(prs)?),
             Read::Settlements { prs } => Told::whole(&github.settlements(prs)?),
             Read::ChangedFiles { pr, head } => {
@@ -406,6 +416,7 @@ impl Read {
             Read::MergedBelow { pr } => Told::whole(&github.merged_below(pr)?),
             Read::Reviews { pr } => Told::whole(&github.reviews(pr)?),
             Read::Conversation { pr } => Told::whole(&github.conversation(pr)?),
+            Read::Inline { pr } => Told::whole(&github.inline(pr)?),
             Read::ByInsider { pr, posted } => {
                 Told::whole(&github.by_insider(pr, *posted)?)
             }
@@ -726,7 +737,11 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     }
 
     fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>> {
-        self.alone_each(prs, |github, prs| github.activity(prs))
+        self.read_each(
+            prs,
+            |github, prs| github.activity(prs),
+            |prs| Read::Activity { prs },
+        )
     }
 
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
@@ -885,6 +900,13 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.read(
             |github| github.conversation(pr),
             || Ok(Read::Conversation { pr: pr.clone() }),
+        )
+    }
+
+    fn inline(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>> {
+        self.read(
+            |github| github.inline(pr),
+            || Ok(Read::Inline { pr: pr.clone() }),
         )
     }
 

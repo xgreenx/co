@@ -93,17 +93,15 @@ impl Bench {
         *self.hands.0.lock().unwrap() += by.as_secs();
     }
 
-    /// Makes every call `peer`'s chat gets, none of which starts it.
+    /// Makes every call `peer`'s chat gets, none of which starts it, with a tick at each time that [`Ringer::next`] names.
     fn calls_in_vain(&self, ringer: &Ringer) {
         for call in 1..=CALLS {
             assert_eq!(self.tick(ringer), [], "call {call} stands in for the wake");
             assert_eq!(self.passed().len(), call);
-            self.later(if call < CALLS {
-                CALL_WAIT
-            } else {
-                LAST_CALL_WAIT
-            });
+            self.later(CALL_WAIT);
         }
+        assert_eq!(self.tick(ringer), [], "the last call has longer");
+        self.later(LAST_CALL_WAIT - CALL_WAIT);
     }
 }
 
@@ -229,7 +227,7 @@ fn a_chat_whose_call_started_nothing_is_asked_last_until_its_process_begins_anew
     assert_eq!(bench.passed()[3..], [bench.passes(ALSO_UP)], "it runs anew");
 }
 
-/// Break: count a call as lost for good though the chat came up after its time.
+/// Break: count the last call as lost before all of its time is over.
 #[test]
 fn a_chat_that_started_one_again_is_asked_first_again() {
     let up = [UP, ALSO_UP];

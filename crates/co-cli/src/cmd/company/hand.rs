@@ -552,6 +552,7 @@ impl HandsIn<'_, '_> {
             id: self.form.task.clone(),
             subject: Subject::PullRequest(self.form.request.clone()),
             typed: Some(review.findings.clone()),
+            has_thread: false,
             said: Said {
                 sha: Some(self.form.head.clone()),
                 checks: Keys(review.checks.clone()),
