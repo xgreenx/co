@@ -31,6 +31,7 @@ use co_messages::{
     },
     send::Sending,
 };
+use co_store::roster::Rest;
 use co_watch::{
     calls::CalledSends,
     next::WaitingQuestions as _,
@@ -324,5 +325,40 @@ fn who_asks_leaves_the_question_to_the_others_of_the_role() -> Outcome {
     let why = way.takes_on(PEER, &fees)?.ok_or("its own question")?;
     assert!(why.contains("you ask at"), "{why}");
     assert_eq!(way.takes_on(THIRD, &fees)?, None);
+    Ok(())
+}
+
+/// The author rests, and nobody wrote down which conversation the third runs. Breaks: name the question to its asker nowhere, though
+/// the exchange would bring it there; or have it wait for one that cannot come.
+#[test]
+fn who_asks_answers_where_no_other_of_the_role_comes() -> Outcome {
+    let way = Way::open(false)?;
+    way.case.logs(Change::Hired {
+        at: jiff::Timestamp::now().into(),
+        session: THIRD.to_owned(),
+        name: "dry-third".to_owned(),
+        role: "developer".to_owned(),
+        harness: "claude".to_owned(),
+    })?;
+    let fees: Action = format!("developer/research/{}/Fees", way.case.task).parse()?;
+    assert_eq!(way.unread_by(PEER)?, [""; 0], "who works on what is known");
+    way.asks_as(("dry-peer", PEER), &fees, "Which fee?")?;
+    assert_eq!(
+        way.questions(PEER).unanswered(PEER)?,
+        [],
+        "the author comes"
+    );
+    way.case.logs(Change::Rest(Rest {
+        at: jiff::Timestamp::now().into(),
+        name: "dry-developer".to_owned(),
+        by: LEAD.to_owned(),
+        why: "the night".to_owned(),
+        size: None,
+    }))?;
+    assert_eq!(
+        way.questions(PEER).unanswered(PEER)?,
+        slice::from_ref(&fees)
+    );
+    assert_eq!(way.takes_on(PEER, &fees)?, None);
     Ok(())
 }

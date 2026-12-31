@@ -1826,6 +1826,129 @@ fn a_function_stands_alone_with_the_places_that_call_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: keep silent on the lines that hold a name and are no code, or tell a line of its code or of a call twice; put them
+/// before the calls; take a longer word for the name first; or print a command for them that brings its callers again.
+#[test]
+fn a_name_tells_the_other_lines_that_hold_it() -> Outcome {
+    let world = World::new()?;
+    let notes = "stopped\nrun stop\n";
+    fs::write(world.clone.join("notes.md"), notes)?;
+    fs::write(world.clone.join("token.txt"), "stop = hidden\n")?;
+    fs::write(world.clone.join("src/new.rs"), "// Before stop.\n")?;
+    world.clone.run(&["add", "notes.md"]);
+    let stop = world.code(&["stop"])?.stdout;
+    let others = "\n### Other lines that hold `stop`: 3, files with such: 2. `co code --text -- stop` prints all that hold it.\n\
+                  notes.md:2: run stop\nsrc/new.rs:1: // Before stop.\nnotes.md:1: stopped\n";
+    assert!(stop.ends_with(others), "{stop}");
+    assert!(stop.contains(STOP), "{stop}");
+    assert!(
+        stop.contains("- `start` src/main.rs:3: stop();\n"),
+        "{stop}"
+    );
+    let whole = world.code(&["--callers", "1", "stop"])?.stdout;
+    assert!(whole.ends_with(others), "{whole}");
+
+    let text = world.code(&["--text", "--", "stop"])?;
+    assert_eq!(text.code, Some(0), "{text}");
+    for told in [
+        "`stop` is looked for as a text. 5 lines hold that text:\n",
+        "\nnotes.md:1: stopped\n",
+        "\nsrc/main.rs:3:     stop();  (in `start`)\n",
+        "\nsrc/main.rs:6: fn stop() {  (in `stop`)\n",
+    ] {
+        assert!(text.stdout.contains(told), "{told}: {text}");
+    }
+    assert!(!text.stdout.contains("Who calls it"), "{text}");
+    assert!(!text.stdout.contains("hidden"), "{text}");
+
+    let none = world.code(&["--in", "src/main.rs", "stop"])?.stdout;
+    let told = "\nNo other line in `src/main.rs` holds `stop`.\n";
+    assert!(none.ends_with(told), "{none}");
+    let placed = world.code(&["--in", "notes.md", "--in", "src", "stop"])?;
+    let command = "`co code --text --in notes.md --in src -- stop` prints all";
+    assert!(placed.stdout.contains(command), "{placed}");
+    let line = world.code(&["src/main.rs:6"])?.stdout;
+    assert!(!line.contains("ther line"), "{line}");
+    Ok(())
+}
+
+/// Breaks: tell a definition that has its line already once more; or keep silent on the calls of a name of several places.
+#[test]
+fn a_name_of_several_places_tells_its_other_lines() -> Outcome {
+    let told = of_places()?.code(&["state"])?.stdout;
+    let others = "`: 1, files with such: 1. `co code --text -- state` prints all that hold it.\n\
+                  parts/duty/src/duty.rs:5: fn asks() { state(); }  (in `asks`)\n";
+    assert!(told.ends_with(others), "{told}");
+    Ok(())
+}
+
+/// Breaks: let the other lines of a name take more than their share, or go uncounted; lose the switch in the command that goes on
+/// with them; or fail for a name on more lines than may be held.
+#[test]
+fn the_other_lines_of_a_name_have_a_share_of_the_room() -> Outcome {
+    let world = World::new()?;
+    let many = format!("stop {}\n", "x".repeat(200)).repeat(300);
+    for file in ["one.md", "two.md"] {
+        fs::write(world.clone.join(file), &many)?;
+    }
+    world.clone.run(&["add", "one.md", "two.md"]);
+    let told = world.code(&["stop"])?.stdout;
+    let (before, others) = told.split_once("\n### Other lines").ok_or("none")?;
+    assert!(before.contains(STOP), "{told}");
+    assert!(
+        others.contains("`stop`: 600, files with such: 2."),
+        "{told}"
+    );
+    let lines = others.matches("\none.md:").count();
+    assert!((10..20).contains(&lines), "{lines}: {told}");
+    assert!(
+        others.ends_with(&format!("- {} more\n", 600 - lines)),
+        "{told}"
+    );
+    let short = format!("stop {}\n", "x".repeat(200)).repeat(36);
+    fs::write(world.clone.join("one.md"), short)?;
+    let text = world.code(&["--text", "stop"])?.stdout;
+    let rest = "- 300 more lines, files with such: 1. `co code --text --in two.md -- stop` goes on";
+    assert!(text.contains(rest), "{text}");
+
+    let line = format!("// stop {}\n", "x".repeat(992));
+    fs::write(world.clone.join("large.rs"), line.repeat(70_000))?;
+    let large = world.code(&["stop"])?;
+    assert_eq!(large.code, Some(0), "{large}");
+    assert!(large.stdout.contains(STOP), "{large}");
+    let why = "Which other lines hold `stop` is not told: the lines that hold these words take more than 64 MB";
+    assert!(large.stdout.contains(why), "{large}");
+    Ok(())
+}
+
+/// The clone lacks the text of one file, as one that was made without the old texts does. Breaks: end the call there, though the
+/// code of the name is found; or count the lines of the other files as if they were all.
+#[test]
+fn a_name_is_told_where_git_lacks_the_text_of_a_file() -> Outcome {
+    let world = World::new()?;
+    fs::write(world.clone.join("notes.md"), "run stop\n")?;
+    fs::write(world.clone.join("more.md"), "stop it\n")?;
+    let head = world.clone.commit_all("notes");
+    let text = world.clone.run(&["rev-parse", &format!("{head}:notes.md")]);
+    let (folder, file) = text.split_at_checked(2).ok_or("an id")?;
+    fs::remove_file(world.clone.join(".git/objects").join(folder).join(file))?;
+    let world = World { head, ..world };
+    let calls = [(0, 3, "Named")];
+    world.keeps(&[
+        Of("start", "src/main.rs", [1, 2, 4], false, false, &[]),
+        Of("stop", "src/main.rs", [6, 6, 8], false, false, &calls),
+    ])?;
+    let stop = world.code(&["--at", "HEAD", "stop"])?;
+    assert_eq!(stop.code, Some(0), "{stop}");
+    assert!(stop.stdout.contains(STOP), "{stop}");
+    let caller = "- `start` src/main.rs:3: stop();\n";
+    assert!(stop.stdout.contains(caller), "{stop}");
+    let told = "\nWhich other lines hold `stop` is not told: error: ";
+    assert!(stop.stdout.contains(told), "{stop}");
+    assert!(!stop.stdout.contains("ther lines that hold"), "{stop}");
+    Ok(())
+}
+
 /// Break: let the many that implement a function of a trait take the room of who calls it.
 #[test]
 fn a_function_of_many_implementers_is_told_with_its_callers() -> Outcome {
@@ -2634,21 +2757,24 @@ fn a_path_through_a_link_to_the_clone_names_its_file() -> Outcome {
 }
 
 /// Breaks: follow a link in the clone where the path begins with the clone's folder; or follow a file that is a link, or keep the
-/// name of a linked folder, where the path comes through a link to the clone.
+/// name of a linked folder, where the path comes through a link to the clone; or follow no link outside the clone to a file in it.
 #[test]
 fn a_link_in_the_clone_keeps_its_name_but_for_a_folder_behind_a_link() -> Outcome {
     let world = of_places()?;
     let clone = world.clone.canonicalize()?;
-    let linked = world.folder.path().canonicalize()?.join("linked");
+    let outside = world.folder.path().canonicalize()?;
+    let linked = outside.join("linked");
     symlink(&clone, &linked)?;
     symlink("parts/duty/src/duty.rs", clone.join("named.rs"))?;
     symlink("parts/duty", clone.join("near"))?;
     let (file, folder, real) = ("named.rs", "near/src/duty.rs", "parts/duty/src/duty.rs");
+    symlink(clone.join(real), outside.join("into.rs"))?;
     for (top, typed, named) in [
         (&clone, file, file),
         (&clone, folder, folder),
         (&linked, file, file),
         (&linked, folder, real),
+        (&outside, "into.rs", real),
     ] {
         let place = format!("{}:2", top.join(typed).display());
         let told = world.code(&[&place])?;

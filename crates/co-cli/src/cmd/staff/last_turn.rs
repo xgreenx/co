@@ -100,17 +100,20 @@ impl LastTurn {
     }
 
     /// The open row or research that the chat of `session` was begun for, else the first open research that it answers beside
-    /// other work, where a message reaches it; none for another action, whose place may be shut to messages by now.
+    /// other work, where a message reaches it; none for another action, whose place may be shut to messages by now, nor for a
+    /// research that another member answers since, who reads what comes there.
     pub(crate) fn reads(
         session: &str,
         roster: &Roster,
         company: &Company<'_>,
     ) -> Result<Option<Action>, Refusal> {
-        let begun = roster.begun_for(session);
-        let begun =
-            begun.filter(|one| matches!(one.act, Act::Work(_) | Act::Research(_)));
+        let own = roster.works_on(session).filter(|one| match one.act {
+            Act::Work(_) => true,
+            Act::Research(_) => roster.other_answers(one, session).is_none(),
+            _ => false,
+        });
         let mut endings = Endings::of(company.reader()?);
-        for action in begun.into_iter().chain(roster.answers(session)) {
+        for action in own {
             if !endings.is_over(action).map_err(Refusal::of)? {
                 return Ok(Some(action.clone()));
             }

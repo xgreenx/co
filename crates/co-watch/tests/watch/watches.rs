@@ -28,8 +28,10 @@ use co_core::{
 use co_fixtures::{
     Program as _,
     logs::Warnings,
+    staff,
 };
 use co_messages::messages::record::Sent;
+use co_store::roster::Change;
 use co_sys::Used;
 use co_watch::{
     duty::{
@@ -59,6 +61,8 @@ use crate::duties::{
 const SITE: &str = "[[watch]]\nname = \"site\"\nrun = \"show\"\nargs = [\"site\"]\nevery = \"1m\"\npatience = \"3m\"\nto = \"manager\"\n";
 /// A research of a role of the desk's staff.
 const RESEARCH: &str = "developer/research/T-0001/Site";
+/// The one lead of the desk's staff.
+const LEAD: &str = "local_team-lead";
 const NOON: &str = "2026-12-08T12:00:00Z";
 
 /// A main checkout whose program `show` prints a file, and what the duty over it remembers.
@@ -448,7 +452,7 @@ fn a_lead_who_heard_an_alarm_hears_its_change_and_its_end() {
     bench.desk.works(&[], &[]);
     bench.sent_at(0, "no answer");
     assert_eq!(addresses(&bench.sent_at(3, "no answer")), [TEAM_LEAD]);
-    let both = [RESEARCH, TEAM_LEAD];
+    let both = [RESEARCH, LEAD];
     assert_eq!(addresses(&bench.sent_at(4, "no disk")), both);
     assert_eq!(bench.calls(), [RESEARCH]);
     assert_eq!(addresses(&bench.sent_at(5, "")), both);
@@ -461,7 +465,7 @@ fn an_alarm_before_it_is_known_who_works_goes_to_a_lead_with_its_end() {
     let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{RESEARCH:?}")));
     assert_eq!(addresses(&bench.sent_at(0, "no answer")), [TEAM_LEAD]);
     bench.desk.works(&[], &[]);
-    assert_eq!(addresses(&bench.sent_at(1, "")), [TEAM_LEAD]);
+    assert_eq!(addresses(&bench.sent_at(1, "")), [LEAD]);
 }
 
 /// Break: tell a research that its watch can't read, by a notice, which calls nobody there.
@@ -498,6 +502,92 @@ fn a_lead_hears_an_alarm_for_a_research_of_no_open_task() {
     assert_eq!(addresses(&alarm), [TEAM_LEAD]);
     assert_eq!(bench.calls(), [""; 0]);
     let over = bench.sent_at(1, "");
-    assert_eq!(addresses(&over), [TEAM_LEAD]);
+    assert_eq!(addresses(&over), [LEAD]);
     assert!(over[0].text.contains("all is well again"), "{over:#?}");
+}
+
+/// Break: tell the change or the end of an alarm to the role again, and the other lead gets it, who is the freer one, while
+/// the first goes on with a fault that is another one or over.
+#[test]
+fn the_lead_that_an_alarm_reached_hears_what_follows_and_no_other_does() {
+    let leads = ["local_first", "local_second"];
+    for to in [TEAM_LEAD, RESEARCH] {
+        let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{to:?}")));
+        bench.desk.works(&[], &[]);
+        for (lead, name) in leads.iter().zip(["ann", "ben"]) {
+            bench.desk.hire(lead, name, TEAM_LEAD);
+        }
+        let hears = |minute, text| -> Vec<String> {
+            let sent = bench.sent_at(minute, text).into_iter();
+            let reached = sent.flat_map(|one| one.to);
+            reached.filter(|to| leads.contains(&&**to)).collect()
+        };
+        let mut first = hears(0, "no answer");
+        first.extend(hears(3, "no answer"));
+        assert_eq!(first.len(), 1, "{to}: {first:?}");
+        assert_eq!(hears(4, "no disk"), first, "{to}");
+        assert_eq!(hears(5, "no network"), first, "{to}");
+        assert_eq!(hears(6, ""), first, "{to}");
+    }
+}
+
+/// Break: leave a new alarm to the lead who heard the last one though they are at rest, and nobody reads it.
+#[test]
+fn a_lead_at_work_hears_the_alarm_that_follows_one_of_a_lead_at_rest() {
+    let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{TEAM_LEAD:?}")));
+    for name in ["local_ann", "local_ben"] {
+        bench.desk.hire(name, name, TEAM_LEAD);
+    }
+    let first = bench.sent_at(0, "no answer").remove(0).to;
+    bench.desk.roster(
+        Change::Rest(staff::rest(&first[0], "2026-12-08T12:00:00+00:00")),
+        "staff rest",
+    );
+    let next = bench.sent_at(1, "no disk");
+    let [alarm, word] = &next[..] else {
+        panic!("one for each lead, not {next:#?}")
+    };
+    assert!(!alarm.notice && alarm.to != first, "{alarm:#?}");
+    assert!(word.notice && word.to == first, "{word:#?}");
+}
+
+/// Break: go on by the lead who heard the alarm and left the staff since, and each word that follows goes to whichever lead is free.
+#[test]
+fn another_lead_goes_on_with_the_alarm_of_one_who_left() {
+    let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{TEAM_LEAD:?}")));
+    for name in ["local_ann", "local_ben", "local_cat"] {
+        bench.desk.hire(name, name, TEAM_LEAD);
+    }
+    let first = bench.sent_at(0, "no answer").remove(0).to;
+    let left = Change::Fired {
+        at: "2026-12-08T12:00:00+00:00".parse().expect("a moment"),
+        name: first[0].clone(),
+    };
+    bench.desk.roster(left, "staff fire");
+    let next = bench.sent_at(1, "no disk");
+    let [alarm] = &next[..] else {
+        panic!("one for the lead who goes on, not {next:#?}")
+    };
+    assert!(!alarm.notice && alarm.to != first, "{alarm:#?}");
+    assert!(!alarm.text.contains("can't be reached"), "{alarm:#?}");
+    for (minute, text) in [(2, "no network"), (3, "")] {
+        let sent = bench.sent_at(minute, text);
+        let to: Vec<_> = sent.iter().map(|one| &one.to).collect();
+        assert_eq!(to, [&alarm.to], "{text}");
+    }
+}
+
+/// Break: send the next alarm to who heard the last one alone, though the watch tells somebody else by now.
+#[test]
+fn an_alarm_goes_to_the_new_address_of_its_watch() {
+    let mut bench = Bench::new(&SITE.replace("\"manager\"", &format!("{TEAM_LEAD:?}")));
+    assert_eq!(addresses(&bench.sent_at(0, "no answer")), [TEAM_LEAD]);
+    SITE.clone_into(&mut bench.rows);
+    let next = bench.sent_at(1, "no disk");
+    assert_eq!(addresses(&next), [MANAGER, LEAD]);
+    assert!(!next[0].notice && next[1].notice, "{next:#?}");
+    let over = bench.sent_at(2, "");
+    let mut over = addresses(&over);
+    over.sort_unstable();
+    assert_eq!(over, [LEAD, MANAGER]);
 }
