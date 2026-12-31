@@ -75,6 +75,7 @@ use crate::cmd::{
         moving::OwnMoves,
         news::News,
         pieces::Pieces,
+        questions::Questions,
         rests::Rests,
         starts::Starts,
         states::{
@@ -107,6 +108,19 @@ impl Common<'_> {
         }
     }
 
+    /// Tells the questions that nobody works on, and gives one to a member that takes it on.
+    fn unanswered(&self) -> Questions {
+        let staff = Arc::clone(&self.staff) as _;
+        Questions {
+            looks: self.daemon.looks(&self.room, &self.github, staff),
+            board: self.board.clone(),
+            store: Arc::clone(&self.daemon.store),
+            identify: self.identify.clone(),
+            exchanges: (self.daemon.home.clone(), self.daemon.id.clone()),
+            build: self.daemon.build.clone(),
+        }
+    }
+
     /// Tells what waits on a member.
     pub(crate) fn nexts(&self) -> Nexts {
         let Daemon {
@@ -126,6 +140,7 @@ impl Common<'_> {
             raised: Arc::new(questioning),
             ledger: KeptLedger::of(Arc::clone(store.reading())),
             taken: Arc::new(reading),
+            unanswered: Arc::new(self.unanswered()),
             records: Records::of(home, id),
         }
     }
@@ -296,6 +311,7 @@ impl Common<'_> {
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),
+            Arc::new(self.unanswered()),
             Arc::new(news),
             Arc::new(tokens),
             Arc::new(Starts {

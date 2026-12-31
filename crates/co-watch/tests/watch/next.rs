@@ -149,6 +149,7 @@ use co_messages::{
     },
 };
 use co_store::{
+    action::Action,
     log::LogRow as _,
     order::Subtask,
     raised::TaskQuestions,
@@ -210,6 +211,7 @@ use co_watch::{
         Unknown,
         Unread,
         Unsaid,
+        WaitingQuestions,
     },
     openchanges::ReviewName,
     prs::Hears,
@@ -687,6 +689,7 @@ fn every() -> Next {
             row: "T-0001/Roof".parse().expect("a row"),
             wait: "is held until you ask".to_owned(),
         }],
+        unanswered: vec![RESEARCH.parse().expect("a research")],
         rows: vec![
             row_taken("T-0001/Talk", "dev-9"),
             row_taken("T-0001/Files", "dev-4"),
@@ -745,6 +748,7 @@ fn the_report_prints_a_line_each() {
          ask: M-0002 from dev-4, unanswered\n\
          yours: T-0001/Menu: `co take T-0001 Menu` goes on with it\n\
          yours: T-0001/Roof is held until you ask\n\
+         a question waits: manager/research/T-0001/Menu: `co take manager/research/T-0001/Menu` takes it on\n\
          learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n\
          what to build: T-0071: P-0007: Pictures open in place: co decision work P-0007 --feature <none or names>, \
          or --features <file>\n\
@@ -818,6 +822,7 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         taken: Vec::new(),
         own: Vec::new(),
         resting: Vec::new(),
+        unanswered: Vec::new(),
         rows: Vec::new(),
         behind: None,
         ..every()
@@ -1514,6 +1519,17 @@ impl Takers for Taken {
     }
 }
 
+const RESEARCH: &str = "manager/research/T-0001/Menu";
+
+/// A question waits at [`RESEARCH`].
+struct OneResearch;
+
+impl WaitingQuestions for OneResearch {
+    fn unanswered(&self, _: &str) -> Result<Vec<Action>, Refusal> {
+        Ok(vec![RESEARCH.parse().map_err(Refusal::of)?])
+    }
+}
+
 /// The daemon answers `co next` from its last look, as a process with a carry of its own reads it, and asks GitHub
 /// nothing, however long ago the look was: neither a `co next` nor a `co queue` after it compares two commits again.
 /// Break: read the checks, a merge state or a carry at the ask, or leave out that nothing is
@@ -1571,6 +1587,7 @@ fn an_ask_after_a_look_asks_github_nothing() {
         raised: Arc::new(OneQuestion),
         ledger: KeptLedger::of(Arc::clone(desk.folder.shared().reading())),
         taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
+        unanswered: Arc::new(OneResearch),
         records: Records {
             folder: cache.path().join("none"),
         },
@@ -1631,6 +1648,10 @@ fn an_ask_after_a_look_asks_github_nothing() {
     assert_eq!(
         (&first.taken, first.behind),
         (&vec![taken("M-0009", "dev-9")], None)
+    );
+    assert!(
+        first.to_string().contains(&format!("`co take {RESEARCH}`")),
+        "{first}"
     );
     assert_eq!(next(&nexts), first);
     assert!(github.asked.lock().expect("the reads").is_empty());

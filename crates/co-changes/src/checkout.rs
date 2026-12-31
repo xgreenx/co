@@ -15,10 +15,7 @@ use thiserror::Error;
 use toml::de::Error as TomlError;
 
 use crate::{
-    log::{
-        LINE_ENDS,
-        Log,
-    },
+    log::Log,
     notes::{
         Note,
         Section,
@@ -59,15 +56,11 @@ pub enum Refused {
     /// A changelog without a heading.
     #[error("{LOG} has no version")]
     NoVersions,
-    /// An item of the open part that belongs to no section.
-    #[error("{LOG}: an item stands above the first section of the open part")]
-    Above,
-    /// A section that stands twice in the open part.
-    #[error("{LOG}: the open part has {} twice: join the two", .0.title())]
-    Twice(Section),
-    /// A line that a change adds to the changelog itself.
-    #[error("{LOG}: give this a file in changes/ (see README.md): {0}")]
-    Added(String),
+    /// A changelog that begins with something else than a version.
+    #[error(
+        "{LOG}: its first part is no version, and a change without one is a file in changes/ (see README.md): {0}"
+    )]
+    Unversioned(String),
     /// A word that is no number of a version.
     #[error("no version: {0}")]
     NoVersion(String),
@@ -151,31 +144,15 @@ impl Checkout {
     /// The next version's part of the changelog.
     pub fn part(&self) -> Result<String, Refused> {
         let notes = self.notes()?;
-        self.log()?.part(&notes)
-    }
-
-    /// Refuses a line under the changelog's open part that `rev` has not.
-    pub fn check(&self, rev: &str) -> Result<(), Refused> {
-        self.notes()?;
-        let log = self.log()?;
-        let old: Log = self
-            .ran("git", &["show", &format!("{rev}:{LOG}")])?
-            .parse()?;
-        let old: Vec<_> = old.open.split(LINE_ENDS).collect();
-        let added = log
-            .open
-            .split(LINE_ENDS)
-            .find(|line| !line.is_empty() && !old.contains(line));
-        added.map_or(Ok(()), |line| {
-            Err(Refused::Added(line.chars().take(100).collect()))
-        })
+        self.log()?;
+        Ok(Note::part(&notes))
     }
 
     /// Writes the next version's part into the changelog under the number `version` and deletes the notes.
     pub fn cut(&self, version: &str) -> Result<(), Refused> {
         let notes = self.notes()?;
         let log = self.log()?;
-        self.write(LOG, &log.cut(version, &notes)?)?;
+        self.write(LOG, &log.cut(version, &Note::part(&notes))?)?;
         for note in notes {
             fs::remove_file(&note.path).map_err(|source| Refused::File {
                 path: note.path,

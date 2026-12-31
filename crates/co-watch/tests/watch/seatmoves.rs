@@ -80,6 +80,7 @@ use co_watch::{
             Came,
             Chats,
             Exchange,
+            Kept,
             LaidCalls,
             Next,
             Opened,
@@ -166,7 +167,7 @@ impl Chats for AtRest {
         Ok(())
     }
 
-    fn keeps(&self, _: &str) -> Result<Option<String>, Refusal> {
+    fn keeps(&self, _: &str) -> Result<Option<Kept>, Refusal> {
         Ok(None)
     }
 

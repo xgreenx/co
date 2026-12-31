@@ -75,7 +75,8 @@ impl Answer<FreeRoute> for Free {
         Ok(match waiting.is_empty() {
             true => free.to_string(),
             false => format!(
-                "{free}\nQuestions wait for your role. `co` brings a chat with no work to the conversation of each by itself:{waiting}"
+                "{free}\nQuestions wait for your role. `co` brings a chat with no work to the conversation of each by itself. \
+                 Where a command in the background keeps yours, `co take <the question's place>` takes one on here:{waiting}"
             ),
         })
     }

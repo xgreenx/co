@@ -1,7 +1,20 @@
 //! A question at a research, from its send to the chat that reads it there.
 
+use co_cli::cmd::daemon::questions::{
+    Questions,
+    TakeResearchRoute,
+};
+use co_core::daemon::{
+    Caller,
+    Handler as _,
+    Reply,
+    Route as _,
+};
 use co_messages::{
-    answer::Answer as _,
+    answer::{
+        Answer as _,
+        Identify,
+    },
     doubles::{
         NoSecret,
         OpenPrs,
@@ -16,14 +29,91 @@ use co_messages::{
     },
     send::Sending,
 };
-use co_watch::calls::CalledSends;
+use co_watch::{
+    calls::CalledSends,
+    next::WaitingQuestions as _,
+};
+use serde_json::value::to_raw_value;
 
 use super::*;
+use crate::writes::{
+    CALLER,
+    Seat,
+};
 
 /// Who asks.
 const LEAD: &str = "local_manager";
 
+/// A caller of a member, from the conversation that its chat runs.
+struct Own(&'static str);
+
+impl Identify for Own {
+    fn asking(&self, caller: &Caller) -> Result<Asking, Refusal> {
+        Seat(Some(self.0)).asking(caller)
+    }
+
+    fn conversation(&self, _: &Caller, _: &Roster) -> Option<String> {
+        Some(runs_of(self.0).to_owned())
+    }
+}
+
 impl Way {
+    /// The author is at work: its open request names no row, so one row alone may be done.
+    fn has_rows(&self) -> Outcome {
+        let mut plan = "| row | owner | state |\n|---|---|---|\n".to_owned();
+        for row in [ROW, "Roof"] {
+            let taken = "dry-developer (took; was free (developer))";
+            plan.push_str(&format!("| **{row}. it** | {taken} | open |\n"));
+            self.writes("08:00", takes(row))?;
+        }
+        let task = self.case.folder.root().join(&self.case.task);
+        fs::write(task.join("plan.md"), plan)?;
+        Ok(())
+    }
+
+    /// A command runs in the background of the chat of `member`, which rests.
+    fn has_behind(&mut self, member: &str) -> Outcome {
+        let process = Command::new("sh").args(["-c", "sleep 60 & wait"]).spawn()?;
+        let pid = process.id();
+        self.processes.push(Process(process));
+        self.case.records(pid, (member, runs_of(member)), "idle")?;
+        let kept = self.duty.home.cache("co/long-run").join(runs_of(member));
+        fs::create_dir_all(&kept)?;
+        let start = jiff::Timestamp::now();
+        let command = format!(r#"{{"command":"pool","folder":"/w","start":"{start}"}}"#);
+        fs::write(kept.join("toolu_1"), command)?;
+        Ok(())
+    }
+
+    fn questions(&self, member: &'static str) -> Questions {
+        Questions {
+            looks: self.case.looks(),
+            board: self.case.board.clone(),
+            store: Arc::clone(self.case.folder.shared()),
+            identify: Arc::new(Own(member)),
+            exchanges: (self.duty.home.clone(), self.duty.id.clone()),
+            build: self.duty.build.clone(),
+        }
+    }
+
+    /// Why `member` does not take `research` on; none where it does.
+    fn takes_on(
+        &self,
+        member: &'static str,
+        research: &Action,
+    ) -> Outcome<Option<String>> {
+        let ask = to_raw_value(research)?;
+        Ok(
+            match self
+                .questions(member)
+                .handle(&CALLER, TakeResearchRoute::NAME, &ask)
+            {
+                Reply::Answer(_) => None,
+                Reply::Refused(why) => Some(why),
+            },
+        )
+    }
+
     /// What the lead is answered who asks `text` at `research`, and whether that rang for a free chat.
     fn asks(&self, research: &Action, text: &str) -> Outcome<(SentTo, bool)> {
         let takes = self.case.seat_takes()?;
@@ -67,15 +157,7 @@ impl Way {
 #[test]
 fn a_question_at_a_new_research_goes_to_who_rests_at_an_answered_one() -> Outcome {
     let mut way = Way::open(false)?;
-    // The author's open request names no row, so one row alone may be done.
-    let mut plan = "| row | owner | state |\n|---|---|---|\n".to_owned();
-    for row in [ROW, "Roof"] {
-        let taken = "dry-developer (took; was free (developer))";
-        plan.push_str(&format!("| **{row}. it** | {taken} | open |\n"));
-        way.writes("08:00", takes(row))?;
-    }
-    let task = way.case.folder.root().join(&way.case.task);
-    fs::write(task.join("plan.md"), plan)?;
+    way.has_rows()?;
     let research = |name: &str| -> Outcome<Action> {
         Ok(format!("developer/research/{}/{name}", way.case.task).parse()?)
     };
@@ -109,5 +191,91 @@ fn a_question_at_a_new_research_goes_to_who_rests_at_an_answered_one() -> Outcom
         };
         way.case.room.add(vec![Record::Sent(answer)])?;
     }
+    Ok(())
+}
+
+/// The author is at work on its row, and a command runs behind the chat of each other member. Breaks: leave the question to the end
+/// of those commands with nobody told; have it name a command that takes nothing on; give it to two, or to a member with a row; or
+/// lose what is asked at one question once the member takes on another.
+#[test]
+fn a_question_reaches_a_member_whose_chat_a_command_keeps() -> Outcome {
+    let mut way = Way::open(false)?;
+    way.has_rows()?;
+    way.case.hires(THIRD, "dry-third")?;
+    way.begins(THIRD, "the third's own")?;
+    for member in [PEER, THIRD] {
+        way.has_behind(member)?;
+    }
+    let research = |name: &str| -> Outcome<Action> {
+        Ok(format!("developer/research/{}/{name}", way.case.task).parse()?)
+    };
+    let (fees, wire) = (research("Fees")?, research("Wire")?);
+    assert_eq!(way.unread_by(PEER)?, [""; 0], "who works on what is known");
+    assert!(way.takes_on(PEER, &fees)?.is_some(), "nothing waits there");
+
+    way.asks(&fees, "Which fee?")?;
+    let tells = way.goes("09:10", None)?;
+    let [tell] = &tells[..] else {
+        return Err(format!("{tells:?}").into());
+    };
+    assert_eq!(tell.address, PEER);
+    assert!(
+        tell.text.contains(&format!("`co take {fees}`")),
+        "{}",
+        tell.text
+    );
+    for (member, waits) in [(DEV, false), (PEER, true), (THIRD, true)] {
+        let named = way.questions(member).unanswered(member)?;
+        assert_eq!(named.contains(&fees), waits, "{member}: {named:?}");
+    }
+    assert!(way.takes_on(DEV, &fees)?.is_some(), "it has a row");
+    assert_eq!(way.takes_on(PEER, &fees)?, None);
+    assert_eq!(way.unread_by(PEER)?, ["Which fee?"]);
+    assert!(way.takes_on(THIRD, &fees)?.is_some(), "the peer has it");
+    assert_eq!(way.questions(THIRD).unanswered(THIRD)?, []);
+
+    way.asks(&wire, "Which wire?")?;
+    let tells = way.goes("09:20", None)?;
+    let to: Vec<&str> = tells.iter().map(|tell| &*tell.address).collect();
+    assert_eq!(to, [THIRD], "the peer still owes an answer");
+    assert_eq!(way.takes_on(THIRD, &wire)?, None);
+    assert_eq!(way.unread_by(THIRD)?, ["Which wire?"]);
+    assert_eq!(way.unread_by(PEER)?, ["Which fee?"]);
+    Ok(())
+}
+
+/// The peer's chat is on its way to the question: its process has ended, and the staff log does not say so yet. Break: name the
+/// question to another member meanwhile, or let that one take it on, and two answer it.
+#[test]
+fn a_question_that_a_chat_is_on_its_way_to_is_nobody_else_s() -> Outcome {
+    let mut way = Way::open(false)?;
+    way.has_rows()?;
+    way.case.hires(THIRD, "dry-third")?;
+    way.begins(THIRD, "the third's own")?;
+    let fees: Action = format!("developer/research/{}/Fees", way.case.task).parse()?;
+    assert_eq!(way.unread_by(PEER)?, [""; 0], "who works on what is known");
+    way.asks(&fees, "Which fee?")?;
+    assert_eq!(
+        way.questions(THIRD).unanswered(THIRD)?,
+        slice::from_ref(&fees)
+    );
+
+    way.duty.chats.stop().left = Some(usize::MAX);
+    way.duty
+        .pass(&mut way.told.clone(), at("09:10")?.into())
+        .ok();
+    assert!(way.duty.chats.stop().stopped, "no process ended");
+    way.duty.chats.stop().left = None;
+    assert_eq!(way.case.roster()?.begun_for(PEER), None);
+    assert_eq!(way.questions(THIRD).unanswered(THIRD)?, []);
+    assert!(
+        way.takes_on(THIRD, &fees)?.is_some(),
+        "the peer's chat comes"
+    );
+
+    let tells = way.goes("09:11", None)?;
+    let to: Vec<&str> = tells.iter().map(|tell| &*tell.address).collect();
+    assert_eq!(to, [PEER]);
+    assert_eq!(way.unread_by(PEER)?, ["Which fee?"]);
     Ok(())
 }
