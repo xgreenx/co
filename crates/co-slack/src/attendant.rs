@@ -878,6 +878,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         let said = before.into_iter().chain(here).flat_map(|remark| {
             let time = Some(remark.time);
             let mails = Self::mails(&remark.files, Before::Attached, remark.time);
+            let own = remark.files.iter().filter(|file| !file.is_in_mail());
             let said = SaidBefore {
                 by: match remark.by {
                     Speaker::Attached if is_here(&remark) => Before::AttachedHere,
@@ -892,7 +893,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 },
                 words: Some(ChatWords::from(remark.words)),
                 time,
-                files: remark.files.iter().map(SlackFile::name).collect(),
+                files: own.map(SlackFile::name).collect(),
                 passed_on: remark.passed_on,
             };
             [said].into_iter().chain(mails)
@@ -908,15 +909,20 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         Ok(context.fitting())
     }
 
-    /// A quote of each e-mail among `files`, beside the message of `time`. Its words are its sender's, `by` somebody else
-    /// than who forwarded it.
+    /// A quote of each e-mail among `files`, beside the message of `time`, with the names of the files inside it, which
+    /// stand behind it there. Its words and these names are its sender's, `by` somebody else than who forwarded it.
     fn mails(files: &[SlackFile], by: Before, time: SlackTime) -> Vec<SaidBefore> {
-        let mails = files.iter().filter_map(SlackFile::mail);
-        let quotes = mails.map(|mail| SaidBefore {
+        let mails = (1..).zip(files);
+        let mails = mails.filter_map(|(next, file)| Some((file.mail()?, &files[next..])));
+        let quotes = mails.map(|(mail, behind)| SaidBefore {
             by: by.clone(),
             words: Some(ChatWords::from(mail.to_string())),
             time: Some(time),
-            files: Vec::new(),
+            files: behind
+                .iter()
+                .take_while(|file| file.is_in_mail())
+                .map(SlackFile::name)
+                .collect(),
             passed_on: None,
         });
         quotes.collect()

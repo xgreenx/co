@@ -292,6 +292,11 @@ impl SlackFile {
         FileName::from(self.name.clone().unwrap_or_default())
     }
 
+    /// Whether it lay inside an e-mail, whose sender named it.
+    pub(crate) fn is_in_mail(&self) -> bool {
+        self.in_mail
+    }
+
     /// What Slack takes it for; an e-mail is read as a text, whatever Slack calls it.
     pub(crate) fn seems(&self) -> FileKind {
         if self.mail.is_some() {

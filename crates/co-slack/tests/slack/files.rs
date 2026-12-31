@@ -21,6 +21,7 @@ use co_slack::{
     ChatStep,
     ChatWords,
     Heard,
+    SaidBefore,
 };
 
 use crate::{
@@ -754,6 +755,40 @@ fn a_mail_that_slack_lists_in_part_says_so() {
         assert!(text.contains("\n\nHello"), "{text}");
         assert_eq!(text.ends_with(end), is_cut, "{more}");
     }
+}
+
+/// Break: name a file inside an e-mail among those of who forwarded it, and its sender's text is read as the asker's.
+#[test]
+fn a_file_inside_an_earlier_mail_is_named_beside_the_mail_alone() {
+    let inside = inside("F0IN", PICTURE.len());
+    let mail = mail(&format!(r#"{ORDER},"attachments":[{inside}]"#));
+    let files = [mail, kept("a.png", PICTURE)].join(",");
+    let kept = info(&kept("in.png", PICTURE));
+    let slack = slack(&[(REPLIES, &[thread("U0ADA", &files)]), (INFO, &[kept])])
+        .holding("in.png", PICTURE)
+        .holding("a.png", PICTURE);
+    let mut office = Office::that_reads(Ask::Question);
+    office.knows = false;
+    let came = on_a_mail(slack, office);
+    let context = came.office.did().into_iter().find_map(|did| match did {
+        Did::Asked(question) => Some(question.context),
+        _ => None,
+    });
+    let before = context.expect("it went to the team").before;
+    let [forwarded, quote] = &before[..] else {
+        panic!("{before:?}")
+    };
+    assert_eq!(
+        (&forwarded.by, &quote.by),
+        (&Before::Asker, &Before::Attached)
+    );
+    let named = |said: &SaidBefore| -> Vec<String> {
+        said.files.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(named(quote), ["inside an e-mail: in.png"]);
+    let own = named(forwarded);
+    assert_eq!(own.len(), 2, "{own:?}");
+    assert!(own.iter().all(|name| !name.contains("in.png")), "{own:?}");
 }
 
 /// Break: say the same of each, and nobody can tell what to mend.
