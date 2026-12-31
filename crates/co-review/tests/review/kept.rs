@@ -149,6 +149,7 @@ impl Case {
             commit: head,
             pr: &self.pr,
             by: CodeBy::Index,
+            copy: None,
         };
         let room = Room {
             length: ReviewLength::default(),

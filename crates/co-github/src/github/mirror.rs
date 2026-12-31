@@ -105,6 +105,10 @@ const FETCH: [&str; 5] = [
     "--no-write-fetch-head",
 ];
 
+/// The settings of a fetch by who does not own the copy, behind which its owner's next fetch tidies up: a fetch that is ended at
+/// its deadline leaves its tidying running, beside whoever fetches next.
+const UNTIDIED: [&str; 4] = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+
 /// How git reads a checkout on this computer: from its folder alone, where nobody signs in.
 static CHECKOUTS: Source = Source {
     address: String::new(),
@@ -120,6 +124,25 @@ pub(crate) enum Commits {
     Listed(Vec<Sha>),
     /// More than [`MOST_COMMITS`].
     TooMany,
+}
+
+/// Which refs of a copy a fetch lets stand beside those that it brings.
+#[derive(Clone, Debug)]
+enum Stays {
+    /// Those that hold one of these commits.
+    Of(BTreeSet<Sha>),
+    /// Every one.
+    All,
+}
+
+impl Stays {
+    /// Whether a ref that holds `commit` stands.
+    fn holds(&self, commit: &str) -> bool {
+        match self {
+            Stays::Of(commits) => commits.iter().any(|one| one.as_str() == commit),
+            Stays::All => true,
+        }
+    }
 }
 
 /// Where two commits of a copy part.
@@ -214,7 +237,7 @@ impl Source {
             path,
             git,
             forks: None,
-            stays: BTreeSet::new(),
+            stays: Stays::Of(BTreeSet::new()),
         }
     }
 
@@ -431,8 +454,8 @@ pub struct Mirror<'m> {
     git: Tool,
     /// Where it keeps what git tells of where two commits part.
     forks: Option<&'m Forks>,
-    /// The commits whose refs no fetch lets go.
-    stays: BTreeSet<Sha>,
+    /// The refs that no fetch lets go.
+    stays: Stays,
 }
 
 impl Ancestry for Mirror<'_> {
@@ -589,7 +612,15 @@ impl Mirror<'_> {
     /// The same, whose fetches let go of no ref that holds one of `commits`.
     pub fn keeping(self, commits: impl IntoIterator<Item = Sha>) -> Self {
         Self {
-            stays: commits.into_iter().collect(),
+            stays: Stays::Of(commits.into_iter().collect()),
+            ..self
+        }
+    }
+
+    /// The same, whose fetches let go of no ref: for who does not know which commits are still read.
+    pub fn keeping_all(self) -> Self {
+        Self {
+            stays: Stays::All,
             ..self
         }
     }
@@ -597,30 +628,30 @@ impl Mirror<'_> {
     /// Fetches `commits` by their ids and holds them beside what it holds.
     pub fn hold(&self, commits: &[&Sha]) -> Result<()> {
         let held = self.open()?;
-        self.take(commits)?;
+        self.take(&FETCH, commits)?;
         drop(held);
         Ok(())
     }
 
     /// The same for who does not own the copy: one that does not stand yet, or grew by [`GROWN`], is left to its owner, whose
-    /// readers would lose it. Answers whether it holds them now.
+    /// readers would lose it, and so is its tidying. Answers whether it holds them now.
     pub fn adds(&self, commits: &[&Sha]) -> Result<bool> {
         let held = self.locks()?;
         let serves = self.serves()?;
         if serves {
-            self.take(commits)?;
+            self.take(&[&UNTIDIED[..], &FETCH].concat(), commits)?;
         }
         drop(held);
         Ok(serves)
     }
 
-    /// Fetches `commits` into the copy that stands.
-    fn take(&self, commits: &[&Sha]) -> Result<()> {
+    /// Fetches `commits` by git's `call` into the copy that stands.
+    fn take(&self, call: &[&str], commits: &[&Sha]) -> Result<()> {
         let refs: Vec<String> = commits
             .iter()
             .map(|one| format!("+{one}:{COMMITS}{one}"))
             .collect();
-        match self.asks(&FETCH, &refs) {
+        match self.asks(call, &refs) {
             Err(GitHubError::Failed { stderr, .. }) if NOT_THERE.is_in(&stderr) => {
                 Err(GitHubError::Shape {
                     what: format!("a fetch from {}", self.repo),
@@ -825,10 +856,10 @@ impl Mirror<'_> {
     /// Lets go what it holds beside `wanted` and the commits that stay.
     fn keep(&self, wanted: &BTreeMap<String, String>) -> Result<()> {
         let held = self.git(&["for-each-ref", "--format=%(objectname) %(refname)"])?;
-        let stays = |commit: &str| self.stays.iter().any(|one| one.as_str() == commit);
         let held = held.lines().filter_map(|line| line.split_once(' '));
-        let gone =
-            held.filter(|(commit, name)| !wanted.contains_key(*name) && !stays(commit));
+        let gone = held.filter(|(commit, name)| {
+            !wanted.contains_key(*name) && !self.stays.holds(commit)
+        });
         for (_, gone) in gone {
             self.git(&["update-ref", "-d", gone])?;
         }

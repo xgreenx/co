@@ -672,6 +672,37 @@ fn who_does_not_own_a_copy_adds_to_one_that_serves_alone() {
     assert!(large.exists());
 }
 
+/// A fetch that is ended at its deadline leaves its tidying running, beside the next one. Breaks: tidy up as who does not own the
+/// copy adds to it; or never.
+#[test]
+fn the_owner_of_a_copy_alone_tidies_it_up() {
+    let site = Site::open();
+    let copy = site.copy();
+    site.fetches(&copy);
+    let folder = copy.git_dir();
+    // Each fetch is a pack, and two are too many. A newer git tidies by another strategy, which has other limits.
+    for (name, value) in [
+        ("fetch.unpackLimit", "1"),
+        ("gc.autoPackLimit", "1"),
+        ("maintenance.strategy", "gc"),
+    ] {
+        folder.run(&["config", name, value]);
+    }
+    folder.run(&["repack", "-q", "-a", "-d"]);
+    let packs = || {
+        let files = fs::read_dir(folder.join("objects/pack")).expect("the packs");
+        let names = files.map(|file| file.expect("a file").path());
+        names
+            .filter(|path| path.extension().is_some_and(|kind| kind == "pack"))
+            .count()
+    };
+    assert!(copy.adds(&[&site.left]).expect("the commit"));
+    assert_eq!(packs(), 2);
+    site.fetches(&site.copy().keeping([site.left.clone()]));
+    assert_eq!(packs(), 1);
+    assert!(copy.has(&[&site.left]).expect("a look"));
+}
+
 /// Break: fetch into a copy while another does, whose tidying throws away what no ref holds yet.
 #[test]
 fn one_at_a_time_writes_to_a_copy() {
@@ -691,7 +722,8 @@ fn one_at_a_time_writes_to_a_copy() {
     assert!(site.copy().adds(&[&site.left]).expect("the commit"));
 }
 
-/// Breaks: let go of the commit of a review as another fetch comes; or keep each one for ever.
+/// Breaks: let go of the commit of a review as another fetch comes, or while nobody knows which are read; or keep each one for
+/// ever.
 #[test]
 fn a_fetch_lets_go_of_all_but_what_stays() {
     let site = Site::open();
@@ -702,6 +734,8 @@ fn a_fetch_lets_go_of_all_but_what_stays() {
         refs.contains(site.left.as_str())
     };
     site.fetches(&site.copy().keeping([site.left.clone()]));
+    assert!(is_held());
+    site.fetches(&site.copy().keeping_all());
     assert!(is_held());
     site.fetches(&site.copy());
     assert!(!is_held());

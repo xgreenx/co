@@ -887,9 +887,9 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
 
 /// Breaks: leave out the merge and the checks at the commit under review, or tell those of another commit; show what others say of
 /// it, which its reader has after the code; say that the checks of a push did not read, as the daemon's copy is a bare
-/// repository; name no copy that a reader without a clone can read, or not at the start; leave a commit that was pushed since the
-/// copy was fetched out of it; print a line that shows no file as it stands; or send the reader of a repository without an index to
-/// `co code`, which refuses there.
+/// repository; name no copy that a reader without a clone can read, or not at the start, or not at a file that is left out; leave
+/// a commit that was pushed since the copy was fetched out of it; print a line that shows no file as it stands; or send the reader
+/// of a repository without an index to `co code`, which refuses there.
 #[test]
 fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Error>> {
     let taken = |told: &dyn Fn(&str) -> String,
@@ -905,6 +905,7 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
         let case = Case::alone();
         case.hires_developers()?;
         let checkout = Checkout::on(BRANCH);
+        checkout.commit("long.txt", &"line\n".repeat(5000));
         let base = checkout.commit("a.txt", "one\n");
         let id = StoreId::of(case.folder.root())?;
         let state = Home::at(case.home.path()).state_dir(&id);
@@ -921,7 +922,7 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
             Shelf::of(&state, &REPO.parse()?)
                 .keep(&Index::read(index.as_bytes())?, None)?;
         }
-        let head = checkout.commit("a.txt", "two\n");
+        let head = checkout.commit("a.txt", "two long.txt\n");
         fs::remove_dir_all(&served)?;
         bare(&checkout.path(), &served)?;
         case.gh(&head, &base);
@@ -976,7 +977,12 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
         };
         let Opened { calls, marks, .. } = reader.takes(came, taken, &[])?;
         assert_eq!(marks.head.is_some(), is_indexed);
-        let printed = calls.iter().map(|call| call.printed.as_str()).collect();
+        let printed: String = calls.iter().map(|call| call.printed.as_str()).collect();
+        let left_out = format!(
+            "- long.txt, 25000 bytes: `git -C {} show {head}:long.txt`\n",
+            copy.display()
+        );
+        assert!(printed.contains(&left_out), "{left_out}: {printed}");
         let git = format!("git -C '{}'", copy.display());
         let shows = format!("{git} show '{head}:<path>'");
         let finds = format!("{git} grep -n '<text>' {head}");
@@ -985,7 +991,11 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
             .replace("<text>", "two");
         let ran = Command::new("sh").args(["-c", &typed]).output()?;
         let ran = String::from_utf8(ran.stdout)?;
-        assert_eq!(ran, format!("two\n{head}:a.txt:1:two\n"), "{typed}");
+        assert_eq!(
+            ran,
+            format!("two long.txt\n{head}:a.txt:1:two long.txt\n"),
+            "{typed}"
+        );
         let line = match is_indexed {
             true => format!(
                 "Code is searched and read with `co code --at {REPO}@{head} <name, file:lines or 'text'>…`, in any folder, \

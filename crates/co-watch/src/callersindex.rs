@@ -1520,11 +1520,13 @@ impl<G: GitHub> Watched<'_, G> {
     }
 
     /// The copy that tells what a request of the repository changes. The head of each open one stays in it: its reviewer reads
-    /// there.
+    /// there. While the open ones are not known, all that it holds stays.
     fn copy(&self) -> Mirror<'_> {
-        let open = self.duty.reviewed.under_review(self.repo);
-        let heads = open.unwrap_or_default().into_iter().map(|one| one.head);
-        self.duty.mirrors.of(self.repo).keeping(heads)
+        let copy = self.duty.mirrors.of(self.repo);
+        match self.duty.reviewed.under_review(self.repo) {
+            Some(open) => copy.keeping(open.into_iter().map(|one| one.head)),
+            None => copy.keeping_all(),
+        }
     }
 
     /// Brings the newest of `bases` and the heads of `requests` into `copy`, and lets the others go: a request's by its
