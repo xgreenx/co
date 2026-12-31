@@ -23,10 +23,6 @@ use co_core::{
     Wording,
 };
 use co_run::LentRepo;
-use regex_syntax::ast::{
-    Ast,
-    parse::Parser,
-};
 
 /// Whose files are read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,34 +112,53 @@ impl<'w> Choice<'w> {
             };
             ("-G", word.split(r"\|").any(is_empty))
         } else if word.contains('|') {
-            // Git judges one that does not read here. By `-E` it finds no `\b` on a Mac, and says nothing of it.
-            let read = Parser::new().parse(word);
-            ("-P", read.is_ok_and(|read| read.has_empty_side()))
+            // By `-E` git finds no `\b` on a Mac, and says nothing of it.
+            ("-P", Choice::has_empty_side(word))
         } else {
             return None;
         };
         (!has_empty).then_some(Choice { word, form })
     }
-}
 
-/// A pattern whose choices are looked at.
-trait Choices {
-    /// Whether nothing stands at a side of one of its `|`.
-    fn has_empty_side(&self) -> bool;
-}
-
-impl Choices for Ast {
-    fn has_empty_side(&self) -> bool {
-        match self {
-            Ast::Alternation(of) => {
-                let mut sides = of.asts.iter();
-                sides.any(|side| matches!(side, Ast::Empty(_)) || side.has_empty_side())
-            }
-            Ast::Concat(of) => of.asts.iter().any(Ast::has_empty_side),
-            Ast::Group(of) => of.ast.has_empty_side(),
-            Ast::Repetition(of) => of.ast.has_empty_side(),
-            _ => false,
+    /// Whether nothing stands at a side of one of the `|` by which `-P` reads `word` as a choice. It goes by the signs alone:
+    /// a line of code such as `if a || b {` is a pattern to git, though a stricter reader of patterns refuses its bracket.
+    fn has_empty_side(word: &str) -> bool {
+        let mut signs = word.chars().peekable();
+        let mut begins_side = true;
+        while let Some(sign) = signs.next() {
+            begins_side = match sign {
+                '|' if begins_side || matches!(signs.peek(), None | Some('|' | ')')) => {
+                    return true;
+                }
+                '|' => true,
+                '(' => {
+                    // What follows a `(?` says of what kind the group is.
+                    if signs.next_if_eq(&'?').is_some() {
+                        signs.find(|sign| matches!(sign, ':' | '=' | '!' | '>' | ')'));
+                    }
+                    true
+                }
+                '\\' => {
+                    signs.next();
+                    false
+                }
+                '[' => {
+                    // A `]` that stands first is one of the signs.
+                    signs.next_if_eq(&'^');
+                    signs.next_if_eq(&']');
+                    while let Some(sign) = signs.next() {
+                        match sign {
+                            '\\' => signs.next(),
+                            ']' => break,
+                            _ => None,
+                        };
+                    }
+                    false
+                }
+                _ => false,
+            };
         }
+        false
     }
 }
 

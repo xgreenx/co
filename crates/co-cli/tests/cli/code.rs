@@ -1377,14 +1377,28 @@ fn a_choice_brings_the_places_of_each_of_its_texts() -> Outcome {
         assert!(!told.stdout.contains("hidden"), "{told}");
     }
     let so = world.code(&["last(|| x"])?;
-    let told = "bracket of the text. One line holds that text:\nnotes.md:3: last(|| x)\n";
+    let told =
+        "at one side of a `|`. One line holds that text:\nnotes.md:3: last(|| x)\n";
     assert!(so.stdout.contains(told), "{so}");
     for (none, why) in [
         ("kept || nowhere", "nothing stands at one side of a `|`"),
         ("kept(|one| one)", "nothing stands at one side of a `|`"),
+        ("if a || b {", "nothing stands at one side of a `|`"),
+        ("{ || foo }", "nothing stands at one side of a `|`"),
+        (
+            "unwrap_or_else(|| {})",
+            "nothing stands at one side of a `|`",
+        ),
+        ("kept(?=x)|", "nothing stands at one side of a `|`"),
+        ("nowhere(?:|x)", "nothing stands at one side of a `|`"),
         (
             "let kept|fn (ring",
             "in it: fatal: -e option, 'let kept|fn (ring': ",
+        ),
+        ("let kept|fn (ring", "`\\(` is a bracket of the text."),
+        (
+            "nowhere[|]|nobody {",
+            "No line holds one of the texts of that choice.",
         ),
         (
             "nowhere|nobody",
