@@ -2549,6 +2549,50 @@ fn only_lines_that_the_answer_shows_bring_more() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take the clone's folder off a full path as it is typed alone, so that a path through a link to the clone, which its
+/// folder has not, names no file; or follow a link in the clone, whose file has a name of its own there.
+#[test]
+fn a_path_through_a_link_to_the_clone_names_its_file() -> Outcome {
+    let world = World::adding()?;
+    let linked = world.folder.path().canonicalize()?.join("linked");
+    symlink(&world.clone, &linked)?;
+    let plain = Plain::of(&world);
+    let read = ToolCall {
+        tool_name: "Read".to_owned(),
+        tool_input: ToolInput {
+            file_path: Some(linked.join("src/main.rs").display().to_string()),
+            ..ToolInput::default()
+        },
+        tool_response: Some(ToolResponse {
+            file: Some(ReadText { content: cut(3..8) }),
+            ..ToolResponse::default()
+        }),
+        ..ToolCall::default()
+    };
+    let told = plain.told_of(read)?;
+    assert!(told.contains("     2  fn start() {\n"), "{told}");
+
+    let world = of_places()?;
+    let linked = world.folder.path().canonicalize()?.join("linked");
+    symlink(&world.clone, &linked)?;
+    for place in ["parts/duty/src/duty.rs", "parts/duty/src", "parts"] {
+        let place = linked.join(place).display().to_string();
+        let told = world.code(&["--in", &place, "state"])?;
+        assert!(told.stdout.contains("let two = 2;"), "{place}: {told}");
+        assert!(!told.stdout.contains("let one"), "{place}: {told}");
+    }
+    let all = linked.display().to_string();
+    let told = world.code(&["--in", &all, "let "])?;
+    assert!(told.stdout.contains("let one = 1;"), "{told}");
+    let lines = format!("{all}/src/main.rs:2");
+    let told = world.code(&[&lines])?;
+    assert!(told.stdout.contains("let one = 1;"), "{told}");
+    let none = linked.join("src/gone.rs").display().to_string();
+    let told = world.code(&["--in", &none, "state"])?;
+    assert_eq!(told.code, Some(1), "{told}");
+    Ok(())
+}
+
 /// Breaks: add something while the settings name no such look; let a look past its time pass for one that found nothing, or lose
 /// count of those; or name `co code` no more to who searches a name and gets nothing.
 #[test]
