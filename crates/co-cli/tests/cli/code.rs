@@ -895,6 +895,8 @@ fn code_is_printed_as_it_stands_in_the_folder() -> Outcome {
     fs::write(world.clone.join("src/main.rs"), renamed)?;
     let stop = world.code(&["stop"])?;
     assert!(stop.stdout.contains("holds no `stop`"), "{stop}");
+    let start = world.code(&["--around", "start"])?;
+    assert!(!start.stdout.contains("`stop` src/main.rs"), "{start}");
     fs::write(world.clone.join("src/main.rs"), edited)?;
     let last = world.code(&["last"])?;
     assert_eq!(last.code, Some(1), "{last}");
