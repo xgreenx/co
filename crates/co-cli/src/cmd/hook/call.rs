@@ -128,6 +128,13 @@ pub struct ToolResponse {
     /// The file that holds the output, when it is too long for the conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persisted_output_path: Option<String>,
+    /// What Read read.
+    #[serde(
+        default,
+        deserialize_with = "Lenient::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub file: Option<ReadText>,
     /// The id of the command where it went to the background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_task_id: Option<String>,
@@ -138,6 +145,13 @@ pub struct ToolResponse {
         skip_serializing_if = "Option::is_none"
     )]
     pub task_id: Option<String>,
+}
+
+/// The text that Read answers with.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadText {
+    /// The lines that it read, without their numbers.
+    pub content: String,
 }
 
 /// The tools that write a file whole or in part.

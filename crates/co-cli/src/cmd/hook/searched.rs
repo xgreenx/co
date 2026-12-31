@@ -17,6 +17,7 @@ use crate::{
             call::ToolCall,
             lines::Lines,
             post::Conversation,
+            triggers::Table,
             workplace::{
                 Shown,
                 Workplace,
@@ -184,6 +185,11 @@ impl Lines {
         let told = match uses {
             true => None,
             false => {
+                // Then the name's code stands beside the answer.
+                let table = Table::of(company.build()).ok();
+                if table.is_some_and(|table| table.plain_code().is_some()) {
+                    return None;
+                }
                 let folder = call.works_in(cwd, home)?;
                 let indexed = Indexed::at(&folder, None, company, |_| None)
                     .inspect_err(|error| {

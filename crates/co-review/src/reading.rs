@@ -1319,24 +1319,28 @@ impl<'h> Shown<'h> {
 
     /// The bytes that the code of `group` takes behind the change, with its heads.
     fn size(&self, group: &Group<'_>, texts: &BTreeMap<String, String>) -> usize {
-        let code = |piece: &Piece<'_>| -> usize {
-            let text = texts.get(&piece.at.file).map_or("", String::as_str);
-            if let Some(above) = self.above {
-                let at = (piece.at.file.as_str(), text);
-                let mut shown = Lines::default();
-                if let News::Since(news) = above.tells(at, &piece.lines(), &mut shown) {
-                    return news.map_or(0, |news| news.len());
-                }
+        let code = group.pieces.iter().map(|piece| self.news(piece, texts));
+        group.size_of_lines() + code.sum::<usize>()
+    }
+
+    /// The bytes of the code of `piece` that its reader does not have.
+    fn news(&self, piece: &Piece<'_>, texts: &BTreeMap<String, String>) -> usize {
+        let file = &piece.at.file;
+        let text = texts.get(file).map_or("", String::as_str);
+        if let Some(above) = self.above {
+            let mut shown = Lines::default();
+            if let News::Since(news) =
+                above.tells((file, text), &piece.lines(), &mut shown)
+            {
+                return news.map_or(0, |news| news.len());
             }
-            let lines = (1..).zip(text.lines());
-            let lines = lines.skip(piece.lines().start.saturating_sub(1));
-            let lines = lines.take(piece.lines().len());
-            let file = &piece.at.file;
-            let new = lines.filter(|(number, _)| !self.lines.has(file, *number));
-            // With its number and its end each takes nine bytes more.
-            new.map(|(_, line)| line.len() + 9).sum()
-        };
-        group.size_of_lines() + group.pieces.iter().map(code).sum::<usize>()
+        }
+        let lines = (1..).zip(text.lines());
+        let lines = lines.skip(piece.lines().start.saturating_sub(1));
+        let lines = lines.take(piece.lines().len());
+        let new = lines.filter(|(number, _)| !self.lines.has(file, *number));
+        // With its number and its end each takes nine bytes more.
+        new.map(|(_, line)| line.len() + 9).sum()
     }
 }
 

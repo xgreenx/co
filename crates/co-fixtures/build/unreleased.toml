@@ -245,3 +245,11 @@ why = "nobody knows yet how long the runs of a new company are silent"
 needs = "a time longer than any good run is silent"
 by = "manager"
 switch = { file = "lanes.toml", key = "silent" }
+
+[[feature]]
+name = "the rest of the code beside a plain read"
+does = "adds the rest of a cut function to a read, and to a search for a name its code and who uses it"
+why = "nobody has measured in a new company whether its members then need fewer steps"
+needs = "`[plain_code]` with the time that it may take, `within`, and a comparison with and without it"
+by = "team-lead"
+switch = { file = "triggers.toml", key = "plain_code" }

@@ -1,6 +1,7 @@
 //! `co code`: code by its name, as it stands in the folder, by the index of the last commit that has one.
 
 use std::{
+    cell::Cell,
     env,
     error::Error,
     fs::{
@@ -8,8 +9,12 @@ use std::{
         OpenOptions,
     },
     io::Write as _,
+    ops::Range,
     os::unix::fs::symlink,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::{
         Command,
         Stdio,
@@ -23,12 +28,15 @@ use co_callers::{
 };
 use co_cli::cmd::hook::{
     call::{
+        ReadText,
         ToolCall,
         ToolInput,
+        ToolResponse,
     },
     searched::Searches as _,
 };
 use co_core::{
+    Build,
     Home,
     daemon::StoreId,
 };
@@ -36,12 +44,16 @@ use co_fixtures::{
     Program as _,
     github::Repo as _,
 };
-use serde::Serialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use tempfile::TempDir;
 
 use crate::{
     done::Done,
     ran::short_home,
+    settings::settings,
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -107,6 +119,7 @@ struct World {
     folder: TempDir,
     clone: PathBuf,
     head: String,
+    program: PathBuf,
 }
 
 impl World {
@@ -168,7 +181,32 @@ impl World {
             folder,
             clone,
             head,
+            program: env!("CARGO_BIN_EXE_co").into(),
         })
+    }
+
+    /// One whose company has `co` add what belongs to the code that plain commands show.
+    fn adding() -> Outcome<World> {
+        let mut world = World::new()?;
+        let company = world.folder.path().join("company");
+        fs::create_dir_all(company.join("bin"))?;
+        let copied = Command::new("cp")
+            .arg("-R")
+            .args([Build::compiled().path(), &company.join("build")])
+            .status()?;
+        assert!(copied.success());
+        let program = company.join("bin/co-test");
+        program.copy_of(&world.program)?;
+        fs::write(company.join("bin/co-test.toml"), settings("company"))?;
+        world.program = program;
+        world.switches("[plain_code]\nwithin = \"30s\"\n")?;
+        Ok(world)
+    }
+
+    /// Gives its company `rules` for the hooks alone.
+    fn switches(&self, rules: &str) -> Outcome {
+        let file = self.folder.path().join("company/build/triggers.toml");
+        Ok(fs::write(file, format!("rule = []\n{rules}"))?)
     }
 
     fn keeps(&self, items: &[Of<'_>]) -> Outcome {
@@ -186,7 +224,7 @@ impl World {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
+        let mut command = Command::new(&self.program);
         command
             .args(args)
             .env("CO_STORE", self.folder.path().join("tasks"))
@@ -1576,5 +1614,207 @@ fn callers_further_up_past_the_room_are_named_by_their_lines() -> Outcome {
         named + 3
     );
     assert!(told.contains(&rest), "{rest}: {told}");
+    Ok(())
+}
+
+/// A conversation that reads code by plain commands, with the settings that have `co` add what belongs to it.
+struct Plain<'w> {
+    world: &'w World,
+    calls: Cell<usize>,
+}
+
+impl Plain<'_> {
+    fn of(world: &World) -> Plain<'_> {
+        Plain {
+            world,
+            calls: Cell::new(0),
+        }
+    }
+
+    /// What `co hook post` adds to the answer `stdout` of `command`, once the conversation holds both.
+    fn adds(&self, command: &str, stdout: &str) -> Outcome<String> {
+        let call = ToolCall {
+            tool_response: Some(ToolResponse {
+                stdout: Some(stdout.trim_end().to_owned()),
+                ..ToolResponse::default()
+            }),
+            ..shell(command)
+        };
+        self.told_of(call)
+    }
+
+    fn told_of(&self, call: ToolCall) -> Outcome<String> {
+        #[derive(Serialize)]
+        struct Input<'a> {
+            session_id: &'a str,
+            transcript_path: PathBuf,
+            hook_event_name: &'a str,
+            tool_use_id: String,
+            cwd: &'a Path,
+            #[serde(flatten)]
+            call: ToolCall,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Output {
+            hook_specific_output: Added,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Added {
+            #[serde(default)]
+            additional_context: String,
+        }
+        let asks = Asks(self.world);
+        asks.goes_on("{}")?;
+        self.calls.set(self.calls.get() + 1);
+        let input = Input {
+            session_id: Asks::NAME,
+            transcript_path: asks.transcript(),
+            hook_event_name: "PostToolUse",
+            tool_use_id: format!("toolu_{}", self.calls.get()),
+            cwd: &self.world.clone,
+            call,
+        };
+        let mut hook = self
+            .world
+            .command(&["hook", "post"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut stdin = hook.stdin.take().ok_or("no standard input")?;
+        stdin.write_all(&serde_json::to_vec(&input)?)?;
+        drop(stdin);
+        let done = hook.wait_with_output()?;
+        asks.goes_on("{}")?;
+        if done.stdout.is_empty() {
+            return Ok(String::new());
+        }
+        let output: Output = serde_json::from_slice(&done.stdout)?;
+        Ok(output.hook_specific_output.additional_context)
+    }
+}
+
+/// The lines `lines` of [`MAIN`], as `sed` prints them.
+fn cut(lines: Range<usize>) -> String {
+    let lines: Vec<&str> = MAIN
+        .lines()
+        .skip(lines.start - 1)
+        .take(lines.len())
+        .collect();
+    lines.join("\n")
+}
+
+/// Breaks: leave the rest of a cut function out; print again a line that the answer shows, or on the next read what was added; or
+/// have `co code` print again what plain reads showed.
+#[test]
+fn a_read_that_cuts_a_function_brings_the_rest_of_it_once() -> Outcome {
+    let world = World::adding()?;
+    let plain = Plain::of(&world);
+    let read = "sed -n '3,7p' src/main.rs";
+    let told = plain.adds(read, &cut(3..8))?;
+    for rest in ["     2  fn start() {\n", "     8  }"] {
+        assert_eq!(told.matches(rest).count(), 1, "{rest}: {told}");
+    }
+    for shown in ["     3  ", "     4  ", "     6  ", "     7  "] {
+        assert!(!told.contains(shown), "{shown}: {told}");
+    }
+    assert_eq!(plain.adds(read, &cut(3..8))?, "", "it stands above");
+    let named = Asks(&world).told(&["stop"])?;
+    assert!(!named.contains("fn stop() {"), "{named}");
+    Ok(())
+}
+
+/// Breaks: say anything of a read that cut nothing; or forget it, so that `co code` prints it again.
+#[test]
+fn a_read_of_whole_functions_adds_nothing_and_counts_as_read() -> Outcome {
+    let world = World::adding()?;
+    let plain = Plain::of(&world);
+    assert_eq!(plain.adds("sed -n 6,8p src/main.rs", &cut(6..9))?, "");
+    let named = Asks(&world).told(&["stop"])?;
+    assert!(!named.contains("fn stop() {"), "{named}");
+    Ok(())
+}
+
+/// Breaks: tell a searched name without its code or who calls it; tell a caller again whose line the answer shows; or bring the
+/// function around each hit of a text.
+#[test]
+fn a_search_for_a_name_brings_its_code_and_who_uses_it() -> Outcome {
+    let world = World::adding()?;
+    let plain = Plain::of(&world);
+    let hits = "src/main.rs:3:    stop();";
+    let text = plain.adds("grep -rn 'stop();' src", hits)?;
+    assert_eq!(text, "", "a text is no name");
+    let hits = "src/main.rs:13:    fn ring();";
+    let told = plain.adds("grep -rn 'fn start' src", hits)?;
+    assert!(told.contains("     2  fn start() {\n"), "{told}");
+    assert!(told.contains("- `last` src/main.rs:20: "), "{told}");
+    let world = World::adding()?;
+    let plain = Plain::of(&world);
+    let hits = "src/main.rs:2:fn start() {\nsrc/main.rs:20:fn last() {}";
+    let told = plain.adds("grep -rn 'fn start\\|last' src", hits)?;
+    assert!(!told.contains("src/main.rs:20"), "{told}");
+    assert!(told.contains("     4  }"), "{told}");
+    Ok(())
+}
+
+/// Breaks: read the Read tool's answer as nothing; read an answer that went to a file, or one that shows no line of the clone;
+/// or take lines that stand at two places for one of them.
+#[test]
+fn only_lines_that_the_answer_shows_bring_more() -> Outcome {
+    let world = World::adding()?;
+    let plain = Plain::of(&world);
+    let file = world.clone.join("src/main.rs").display().to_string();
+    let read = ToolCall {
+        tool_name: "Read".to_owned(),
+        tool_input: ToolInput {
+            file_path: Some(file),
+            ..ToolInput::default()
+        },
+        tool_response: Some(ToolResponse {
+            file: Some(ReadText { content: cut(3..8) }),
+            ..ToolResponse::default()
+        }),
+        ..ToolCall::default()
+    };
+    let told = plain.told_of(read)?;
+    assert!(told.contains("     2  fn start() {\n"), "{told}");
+
+    let world = World::adding()?;
+    let plain = Plain::of(&world);
+    let to_file = ToolCall {
+        tool_response: Some(ToolResponse {
+            stdout: Some(cut(3..8)),
+            persisted_output_path: Some("/tmp/none.txt".to_owned()),
+            ..ToolResponse::default()
+        }),
+        ..shell("sed -n 3,7p src/main.rs")
+    };
+    assert_eq!(plain.told_of(to_file)?, "");
+    let refused = "grep: src: Operation not permitted";
+    assert_eq!(plain.adds("grep -rn 'fn start' src", refused)?, "");
+
+    let twice = "fn a() {\n    let one = first();\n    let two = second();\n    let three = third();\n}\n";
+    let twice = format!("{twice}{}", twice.replace("fn a", "fn b"));
+    fs::write(world.clone.join("src/main.rs"), &twice)?;
+    let lines: Vec<&str> = twice.lines().skip(1).take(3).collect();
+    assert_eq!(
+        plain.adds("sed -n 2,4p src/main.rs", &lines.join("\n"))?,
+        ""
+    );
+    Ok(())
+}
+
+/// Breaks: add something while the settings name no such look; or past the time that they give it.
+#[test]
+fn without_the_switch_or_past_its_time_nothing_is_added() -> Outcome {
+    let world = World::adding()?;
+    let plain = Plain::of(&world);
+    for settings in ["", "[plain_code]\nwithin = \"1ms\"\n"] {
+        world.switches(settings)?;
+        let told = plain.adds("sed -n 3,7p src/main.rs", &cut(3..8))?;
+        assert_eq!(told, "", "{settings}");
+    }
     Ok(())
 }

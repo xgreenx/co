@@ -122,6 +122,38 @@ impl List {
     }
 }
 
+/// What the answer of a plain command, such as `sed` or `grep`, showed of files.
+#[derive(Clone, Debug, Default)]
+pub struct PlainRead {
+    lines: Lines,
+    /// The files as they stood then.
+    texts: BTreeMap<String, String>,
+}
+
+impl PlainRead {
+    /// Adds the `lines` of `file`, which holds `text`.
+    pub fn add(
+        &mut self,
+        (file, text): (&str, &str),
+        lines: impl IntoIterator<Item = usize>,
+    ) {
+        for line in lines {
+            self.lines.add(file, line);
+        }
+        self.texts.insert(file.to_owned(), text.to_owned());
+    }
+
+    /// Whether it showed `line` of `file`.
+    pub fn has(&self, file: &str, line: usize) -> bool {
+        self.lines.has(file, line)
+    }
+
+    /// Whether it showed nothing of any file.
+    pub fn is_empty(&self) -> bool {
+        self.lines.0.is_empty()
+    }
+}
+
 /// A list that a reader had.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct KnownList {
@@ -154,6 +186,21 @@ impl CodeLook {
                 .collect(),
             known,
             lists,
+        }
+    }
+
+    /// That of the answer of a plain command, which showed what `read` holds of `repo`: `call` names it, since two answers may
+    /// read the same.
+    pub fn of_read(repo: &Repo, call: &str, read: &PlainRead) -> CodeLook {
+        CodeLook {
+            mark: mark(&format!("{call}\n{:?}", read.lines)),
+            repo: repo.clone(),
+            texts: read.texts.clone(),
+            known: Known {
+                lines: read.lines.clone(),
+                ..Known::default()
+            },
+            lists: Vec::new(),
         }
     }
 
@@ -280,6 +327,19 @@ impl CodeAbove {
             }
         }
         None
+    }
+
+    /// Whether `list`, which is of no item, tells its reader anything.
+    pub fn lacks(&self, list: &List) -> bool {
+        self.lacks_of(list, None)
+    }
+
+    /// Whether `list` of the item `of` tells its reader anything.
+    pub(crate) fn lacks_of(&self, list: &List, of: Option<ItemAt<'_>>) -> bool {
+        let before = self.list(&list.title, of);
+        before.is_none_or(|before| {
+            (before.count, &before.lines) != (list.count, &list.lines)
+        })
     }
 
     /// Where `line` of the text with the mark `then` stands now in the file of the item `of`; none where it went.

@@ -817,6 +817,10 @@ impl PostHook {
                 if !ends {
                     additions.add_note(&steps, &mut added);
                 }
+                // Last, so that it takes no message its room.
+                if let Some(call) = call.as_ref().filter(|_| !ends && !is_left) {
+                    additions.add_beside(call, text, &mut added);
+                }
             }
             Err(skipped) => {
                 writeln!(io::stderr(), "co hook post: {skipped}; nothing is added").ok();

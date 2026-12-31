@@ -32,6 +32,7 @@ use crate::kept::{
     CodeAbove,
     CodeLook,
     Known,
+    PlainRead,
     code::{
         ItemAt,
         List,
@@ -128,6 +129,9 @@ pub struct ByName<'a> {
     quoted: BTreeMap<String, String>,
     /// The bytes that all of it may take.
     room: usize,
+    /// What stands beside it already, where it is told beside the answer of a plain command: then nothing is said of what
+    /// its reader has.
+    plain: Option<&'a PlainRead>,
 }
 
 /// What one call prints of them.
@@ -203,7 +207,17 @@ impl<'a> ByName<'a> {
             texts: code,
             quoted: texts(quoted)?,
             room: ByName::room(level, printed).saturating_sub(taken),
+            plain: None,
         })
+    }
+
+    /// The same beside the answer of a plain command, which showed `plain`, within `room` bytes.
+    pub fn beside(self, plain: &'a PlainRead, room: usize) -> ByName<'a> {
+        ByName {
+            room,
+            plain: Some(plain),
+            ..self
+        }
     }
 
     /// The bytes that an answer of `level` takes at most of what is `printed` at once.
@@ -224,6 +238,17 @@ impl<'a> ByName<'a> {
             left: self.room,
         };
         telling.shown.above = Some(above).filter(|above| !above.is_empty());
+        // Beside a plain answer who uses it is told also where its code would take all of the room.
+        let mut for_lists = 0;
+        if self.plain.is_some() {
+            let has_lists = |wanted: &&Wanted| {
+                !Group::in_lines_around(&wanted.around, self.level).is_empty()
+            };
+            if self.items.iter().any(|wanted| has_lists(&wanted)) {
+                for_lists = self.room / 4;
+            }
+        }
+        telling.left -= for_lists;
         // Where not all has room, a line stands for each that has none.
         let own = |wanted: &'a Wanted| {
             let groups = Group::around(&wanted.around, self.level).into_iter();
@@ -231,7 +256,7 @@ impl<'a> ByName<'a> {
         };
         let sizes = self.items.iter().flat_map(own);
         let sizes = sizes.map(|group| telling.shown.size(&group, &self.texts));
-        if sizes.sum::<usize>() > self.room {
+        if sizes.sum::<usize>() > telling.left {
             let lines = self.items.iter().map(|wanted| {
                 let pieces = own(wanted).flat_map(|group| group.pieces);
                 let lines =
@@ -254,6 +279,7 @@ impl<'a> ByName<'a> {
                 stands: left.is_some(),
             });
         }
+        telling.left += for_lists;
         let count = asked.len();
         let text = (1..)
             .zip(&asked)
@@ -289,12 +315,25 @@ impl<'a> ByName<'a> {
             .into_iter()
             .partition(|group| group.section == Section::Change);
         let mut item = head.clone();
+        // Beside a plain answer nothing is said of code that its reader has.
+        let is_new = |piece: &Piece<'_>, shown: &Shown<'_>| {
+            self.plain.is_none() || shown.news(piece, texts) > 0
+        };
+        let mut is_told = self.plain.is_none();
         for group in &own {
+            if !group.pieces.iter().any(|piece| is_new(piece, shown)) {
+                continue;
+            }
+            is_told = true;
             if asked.stands {
                 // It stands below its own name, and needs no other head.
                 item.extend(group.told(texts, shown, &[]).into_iter().skip(1));
             } else {
-                let is_long = asked.size > self.room;
+                let most = match self.plain {
+                    Some(_) => MOST_ALONE,
+                    None => self.room,
+                };
+                let is_long = asked.size > most;
                 item.extend(
                     group
                         .pieces
@@ -307,7 +346,16 @@ impl<'a> ByName<'a> {
             true => String::new(),
             false => Head::unknown(&around.reaches).concat(),
         };
-        let lists = Group::in_lines_around(around, self.level);
+        let mut lists = Group::in_lines_around(around, self.level);
+        if let Some(plain) = self.plain {
+            for group in &mut lists {
+                group.pieces.retain(|piece| {
+                    let line = usize::try_from(piece.at.line).unwrap_or_default();
+                    !plain.has(&piece.at.file, line)
+                });
+            }
+            lists.retain(|group| !group.pieces.is_empty());
+        }
         let item_at = own.iter().flat_map(|group| &group.pieces).next();
         let item_at = item_at.and_then(|piece| {
             Some(ItemAt {
@@ -343,6 +391,12 @@ impl<'a> ByName<'a> {
                     },
                 ),
             };
+            if self.plain.is_some() {
+                if above.is_some_and(|above| !above.lacks_of(&list, item_at)) {
+                    continue;
+                }
+                is_told = true;
+            }
             let is_whole = list.lines.len() == list.count;
             let others = match self.level.around {
                 true => None,
@@ -359,6 +413,9 @@ impl<'a> ByName<'a> {
             if let Some(others) = others {
                 lines += &format!("`{others}` prints those of one file.\n");
             }
+        }
+        if !is_told {
+            return String::new();
         }
         if unnamed > 0 {
             lines += &format!("\nFurther up the call stack stand {unnamed} more.\n");

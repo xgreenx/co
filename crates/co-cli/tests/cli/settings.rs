@@ -3012,6 +3012,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         "`programs_need_gb` of lanes.toml",
         "`silent` of lanes.toml",
         "`long_run` of triggers.toml",
+        "`plain_code` of triggers.toml",
     ];
     for switch in off {
         let named = missing.iter().filter(|fault| fault.contains(switch));
@@ -3032,6 +3033,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ("lanes.toml", "programs_need_gb"),
         ("lanes.toml", "silent"),
         ("triggers.toml", "long_run"),
+        ("triggers.toml", "plain_code"),
         ("second-look.toml", "only_read_by"),
         ("routing.toml", "asks_split"),
         ("routing.toml", "asks_steps"),
