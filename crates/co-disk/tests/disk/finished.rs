@@ -10,6 +10,7 @@ use std::{
     os::unix::fs::{
         MetadataExt as _,
         PermissionsExt as _,
+        symlink,
     },
     path::Path,
 };
@@ -538,6 +539,52 @@ fn a_clone_stays_where_a_folder_does_not_read() {
     let stays = round.stays.iter().find(|stay| stay.name == CLONE);
     let stays = stays.unwrap_or_else(|| panic!("{round:?}"));
     assert!(stays.why.contains("which clones borrow"), "{stays:?}");
+}
+
+/// Break: read the whole home for a folder of clones that stands at its top.
+#[test]
+fn a_folder_of_clones_at_the_homes_top_has_nothing_beside_it_read() {
+    let mut shop = Shop::new(PrState::Merged);
+    shop.home.rules.clones.push("code".into());
+    assert_eq!(shop.goes(LEFT), [TREE]);
+    shop.home.write("system/run.csv", "1,2");
+    let shut = shop.home.path("system");
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).expect("it shuts");
+    let round = shop.round(TRIED, false);
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).expect("it opens");
+    let ends: Vec<&str> = round.ends.iter().map(|gone| gone.name.as_str()).collect();
+    assert_eq!(ends, [CLONE], "{round:?}");
+
+    let mut shop = Shop::new(PrState::Merged);
+    shop.home.rules.clones.push("code".into());
+    assert_eq!(shop.goes(LEFT), [TREE]);
+    shop.home.git(&[
+        "clone",
+        "--quiet",
+        "--shared",
+        ".",
+        "../../../code/borrower",
+    ]);
+    assert_eq!(shop.goes(TRIED), [""; 0]);
+}
+
+/// Break: look for who borrows below the folder that holds a link alone, and the walk enters none.
+#[test]
+fn a_clone_from_which_one_in_a_linked_folder_of_clones_borrows_stays() {
+    let mut shop = Shop::new(PrState::Merged);
+    shop.home.rules.clones.push("work/bob".into());
+    assert_eq!(shop.goes(LEFT), [TREE]);
+    let borrower = "../../../elsewhere/borrower";
+    shop.home
+        .git(&["clone", "--quiet", "--shared", ".", borrower]);
+    symlink(shop.home.path("elsewhere"), shop.home.path("work/bob")).expect("a link");
+    let round = shop.round(TRIED, false);
+    let stays = round.stays.iter().find(|stay| stay.name == CLONE);
+    assert_eq!(
+        stays.map(|stay| stay.why.as_str()),
+        Some("another clone borrows its objects"),
+        "{round:?}"
+    );
 }
 
 /// Break: ask git in the clone itself, and a program that its settings name runs as whoever looks.
