@@ -4,6 +4,8 @@ use std::fmt;
 
 use co_core::{
     Approvals,
+    Beginning as _,
+    OneLine as _,
     SlackPerson,
     attached::{
         FileKind,
@@ -91,9 +93,11 @@ struct MailAttachment {
 }
 
 impl From<MailAttachment> for SlackFile {
+    /// Its name says where it lay: whoever posted the e-mail only forwarded it.
     fn from(attachment: MailAttachment) -> SlackFile {
+        let name = attachment.filename.as_deref().unwrap_or("a file");
         SlackFile {
-            name: attachment.filename,
+            name: Some(format!("inside an e-mail: {name}")),
             mimetype: attachment.mimetype,
             size: attachment.size,
             address: attachment.url,
@@ -108,7 +112,8 @@ impl From<MailAttachment> for SlackFile {
 pub(crate) struct Mail {
     from: Vec<String>,
     subject: String,
-    text: String,
+    /// None where Slack lists none, as of an e-mail that holds a picture alone.
+    text: Option<String>,
     /// Whether Slack has more of its text than it lists.
     is_cut: bool,
 }
@@ -116,10 +121,18 @@ pub(crate) struct Mail {
 impl Mail {
     /// The most characters that are read of its text.
     const MOST: usize = 20_000;
+    /// The most characters of its senders, and of its subject.
+    const LINE: usize = 300;
 
-    /// `text` in one line.
+    /// `text` without the marks that keep a file from being a plain text.
+    fn plain(text: &str) -> String {
+        let is_mark = |c: char| c.is_control() && !matches!(c, '\n' | '\t');
+        text.replace("\r\n", "\n").replace(is_mark, " ")
+    }
+
+    /// The beginning of `text` in one line.
     fn line(text: &str) -> String {
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
+        Mail::plain(text).one_line().beginning(Mail::LINE)
     }
 }
 
@@ -143,11 +156,15 @@ impl fmt::Display for Mail {
             false => text.to_owned(),
         };
         writeln!(f, "An e-mail, forwarded into the chat.")?;
-        writeln!(f, "From: {}", said(&self.from.join(", ")))?;
+        let from = self.from.join(", ").beginning(Mail::LINE);
+        writeln!(f, "From: {}", said(&from))?;
         writeln!(f, "Subject: {}\n", said(&self.subject))?;
-        let begins: String = self.text.chars().take(Mail::MOST).collect();
+        let Some(text) = &self.text else {
+            return f.write_str("[Slack lists no text of it]");
+        };
+        let begins: String = text.chars().take(Mail::MOST).collect();
         f.write_str(&begins)?;
-        if self.is_cut || begins.len() < self.text.len() {
+        if self.is_cut || begins.len() < text.len() {
             f.write_str("\n[The rest of the e-mail is left out here]")?;
         }
         Ok(())
@@ -155,7 +172,7 @@ impl fmt::Display for Mail {
 }
 
 impl Listed {
-    /// The e-mail it is: only one has a sender or a subject. None too where Slack lists no text of it.
+    /// The e-mail it is: only one has a sender or a subject.
     fn mail(&mut self) -> Option<Mail> {
         let mut text = |field: fn(&mut Listed) -> &mut Option<Known<String>>| {
             let text = field(self).take().and_then(Known::into_read)?;
@@ -176,14 +193,10 @@ impl Listed {
         }
         let has_more = self.has_more.take().and_then(Known::into_read);
         let is_cut = has_more == Some(true) || whole.is_none();
-        let is_mark = |c: char| c.is_control() && !matches!(c, '\n' | '\t');
         Some(Mail {
             from,
             subject: Mail::line(&subject.unwrap_or_default()),
-            text: whole
-                .or(preview)?
-                .replace("\r\n", "\n")
-                .replace(is_mark, " "),
+            text: whole.or(preview).map(|text| Mail::plain(&text)),
             is_cut,
         })
     }
@@ -233,7 +246,7 @@ impl SlackFile {
         files.collect()
     }
 
-    /// The e-mail it is, where Slack lists its text.
+    /// The e-mail it is, if it is one.
     pub(crate) fn mail(&self) -> Option<&Mail> {
         self.mail.as_ref()
     }
@@ -243,8 +256,11 @@ impl SlackFile {
         FileName::from(self.name.clone().unwrap_or_default())
     }
 
-    /// What Slack takes it for.
+    /// What Slack takes it for; an e-mail is read as a text, whatever Slack calls it.
     pub(crate) fn seems(&self) -> FileKind {
+        if self.mail.is_some() {
+            return FileKind::Text;
+        }
         let kinds = [
             FileKind::Png,
             FileKind::Jpeg,
@@ -337,6 +353,9 @@ impl Slack {
         number: u32,
     ) -> Result<Vec<u8>, LeftOut> {
         if let Some(mail) = file.mail() {
+            if mail.text.is_none() {
+                tracing::warn!(file = number, "slack: an e-mail came without a text");
+            }
             let text = mail.to_string().into_bytes();
             left.take(text.len() as u64)?;
             return Ok(text);

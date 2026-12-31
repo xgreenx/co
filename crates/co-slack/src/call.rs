@@ -217,7 +217,7 @@ pub enum SlackCallError {
         said: String,
     },
     /// It has more bytes than were asked for.
-    #[error("{method}: more came than Slack says there is")]
+    #[error("{method}: more came than was asked for")]
     Larger {
         /// Slack's method.
         method: &'static str,

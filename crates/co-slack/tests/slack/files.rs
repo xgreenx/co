@@ -1,8 +1,13 @@
 //! Files beside messages: which are asked for, with whose token, and who gets them.
 
 use co_core::{
+    Build,
     ChatMessage,
-    attached::FileName,
+    Config,
+    attached::{
+        FileKind,
+        FileName,
+    },
 };
 use co_reader::{
     Ask,
@@ -671,15 +676,28 @@ fn a_file_that_did_not_load_says_which_way() {
 /// Breaks: hand an e-mail over as a file of whoever forwarded it; or let the team hear nothing of it.
 #[test]
 fn a_mail_beside_a_task_is_not_its_askers() {
-    let files = [mail(ORDER), kept("a.png", PICTURE)].join(",");
-    let slack = slack(&[(REPLIES, &[thread("U0ADA", &files)])]).holding("a.png", PICTURE);
+    let inside = format!(
+        r#"{ORDER},"attachments":[{{"filename":"in.png","size":{},"url":"https://files.slack.com/in.png"}}]"#,
+        PICTURE.len()
+    );
+    let files = [mail(&inside), kept("a.png", PICTURE)].join(",");
+    let files = files.replace("text/html", "application/x-mail");
+    let slack = slack(&[(REPLIES, &[thread("U0ADA", &files)])])
+        .holding("in.png", PICTURE)
+        .holding("a.png", PICTURE);
     let came = Came::of(
         slack,
         Office::that_reads(Ask::Task),
-        &first("Task: answer it"),
+        &first("Please answer it"),
+    );
+    assert_eq!(
+        came.office.kinds(),
+        [[FileKind::Text, FileKind::Other, FileKind::Png]]
     );
     let numbers: Vec<u32> = came.handed().iter().map(|file| file.number).collect();
-    assert_eq!(numbers, [2]);
+    assert_eq!(numbers, [2, 3]);
+    let inside = came.handed()[0].name.to_string();
+    assert_eq!(inside, "inside an e-mail: in.png");
     let did = came.office.did();
     let context = did.iter().find_map(|did| match did {
         Did::Handed(task) => Some(&task.context),
@@ -689,4 +707,88 @@ fn a_mail_beside_a_task_is_not_its_askers() {
     let quote = quote.expect("a quote of the e-mail");
     assert_eq!(quote.by, Before::AttachedHere);
     assert_eq!(quote.words, Some(ChatWords::from(MAIL.to_owned())));
+}
+
+/// Break: read an e-mail's fields as the file's own, and one of another form takes the file's name and text along.
+#[test]
+fn a_mail_whose_sender_has_another_form_is_read_without_them() {
+    let sender = r#"[{"address":"eve@evil.example","name":"Eve","original":"Eve"}]"#;
+    let listed = mail(ORDER).replace(sender, r#""Eve""#);
+    assert!(listed.contains(r#""from":"Eve""#), "{listed}");
+    let slack = slack(&[(REPLIES, &[mailed(&listed)])]);
+    let came = on_a_mail(slack, Office::that_reads(Ask::Question));
+    let text = MAIL.replace("Eve <eve@evil.example>", "not said");
+    assert_eq!(came.read(), FileContent::Read(text.into_bytes().into()));
+    let name = &came.office.read()[0][0].name;
+    assert_eq!(*name, FileName::from("Refund".to_owned()));
+}
+
+/// Breaks: keep the e-mail of a forgotten message; or let the one beside the task go with it.
+#[test]
+fn a_forgotten_message_takes_its_own_mail_alone() {
+    let (earlier, own) = (mail(ORDER), mail(r#","plain_text":"Mine""#));
+    let text = format!(
+        r#"{{"ok":true,"messages":[
+            {{"type":"message","bot_id":"B0MAIL","text":"","ts":"1760000000.000100","files":[{earlier}]}},
+            {{"type":"message","user":"U0ADA","text":"Do it","ts":"1760000009.000100","files":[{own}]}}
+        ]}}"#
+    );
+    let slack = slack(&[(REPLIES, &[Reply(200, "", text.leak())])]);
+    let office = Office::that_reads(Ask::Task);
+    let attendant = slack.attendant(&office);
+    let forgets = attendant.book().forget(&first("").message(), at(1));
+    forgets.expect("forgotten");
+    drop(attendant);
+    let came = on_a_mail(slack, office);
+    let did = came.office.did();
+    let context = did.iter().find_map(|did| match did {
+        Did::Handed(task) => Some(&task.context),
+        _ => None,
+    });
+    let [quote] = &context.expect("a task").before[..] else {
+        panic!("{context:?}")
+    };
+    assert_eq!(quote.by, Before::AttachedHere);
+    let words = quote.words.as_ref().map(ToString::to_string);
+    assert!(words.is_some_and(|words| words.ends_with("> Mine")));
+}
+
+/// Break: let the team keep a credential that the answerer is not given.
+#[test]
+fn a_credential_in_a_mail_is_in_no_quote_that_the_team_keeps() {
+    let secret = format!(r#","plain_text":"ghp_{}""#, "a1".repeat(18));
+    let slack = slack(&[(REPLIES, &[mailed(&mail(&secret))])]);
+    let came = on_a_mail(slack, Office::that_reads(Ask::Task));
+    let context = came.office.did().into_iter().find_map(|did| match did {
+        Did::Handed(task) => Some(task.context),
+        _ => None,
+    });
+    let build = Config::load(&Build::compiled()).expect("the build files");
+    let kept = context.expect("a task").kept(&build.approvals);
+    let quote = kept.before.last().expect("a quote of the e-mail");
+    assert_eq!((&quote.by, &quote.words), (&Before::Attached, &None));
+}
+
+/// Break: go to the download where Slack lists no text, and whoever asks is told to send the e-mail again.
+#[test]
+fn a_mail_without_a_text_still_has_its_sender_and_its_subject() {
+    let slack = slack(&[(REPLIES, &[mailed(&mail(r#","plain_text":"""#))])]);
+    let came = on_a_mail(slack, Office::that_reads(Ask::Question));
+    let (head, _) = MAIL.split_once("I joined").expect("the text");
+    let text = format!("{head}[Slack lists no text of it]");
+    assert_eq!(came.read(), FileContent::Read(text.into_bytes().into()));
+    assert_eq!(came.asked, []);
+}
+
+/// Breaks: clean the text alone, and one mark in the subject leaves the e-mail out; or let a sender write a subject so long
+/// that the team's context has no room for what was said.
+#[test]
+fn a_subject_is_a_plain_line_of_a_bounded_length() {
+    let long = format!(r"A\u0001{}", "b".repeat(70_000));
+    let listed = mail(ORDER).replace(r"Refund\nplease", &long);
+    let slack = slack(&[(REPLIES, &[mailed(&listed)])]);
+    let came = on_a_mail(slack, Office::that_reads(Ask::Question));
+    let subject = format!("A {}…", "b".repeat(298));
+    let text = MAIL.replace("Refund please", &subject);
+    assert_eq!(came.read(), FileContent::Read(text.into_bytes().into()));
 }
