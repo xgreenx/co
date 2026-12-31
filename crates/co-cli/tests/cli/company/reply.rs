@@ -395,6 +395,6 @@ fn a_coworkers_word_is_answered_by_whose_finding_it_speaks_to() -> Outcome {
         text[back..].contains(r#""text": "Only members can.""#),
         "{text}"
     );
-    assert_eq!(text.matches("taken-back").count(), 1, "{text}");
+    assert_eq!(text.matches(r#""kind": "taken-back""#).count(), 1, "{text}");
     Ok(())
 }
