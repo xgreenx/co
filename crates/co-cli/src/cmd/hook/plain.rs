@@ -123,7 +123,7 @@ impl ShowsCode for ToolCall {
                 "Read" => true,
                 "Bash" => {
                     !self.showed().is_empty()
-                        && !self.tool_input.typed().any(is_elsewhere)
+                        && !self.tool_input.programs().any(is_elsewhere)
                         && (!self.searched().is_empty()
                             || !self.names_files().1.is_empty())
                 }
@@ -415,8 +415,7 @@ impl HookAdditions<'_> {
         room.take(&added.join(GAP));
         room.take(GAP);
         match self.beside(text, room, within) {
-            Ok(Some(beside)) if room.take(&beside) => added.push(beside),
-            Ok(_) => {}
+            Ok(beside) => added.extend(beside),
             Err(error) => {
                 tracing::debug!(%error, "co hook: what belongs to that code is not told");
             }
@@ -427,13 +426,13 @@ impl HookAdditions<'_> {
     fn beside(
         &self,
         text: &str,
-        room: HookRoom,
+        mut room: HookRoom,
         within: Duration,
     ) -> Result<Option<String>, Refusal> {
         let program = env::current_exe().map_err(Refusal::of)?;
         let program = program.display().to_string();
-        let room = room.left().to_string();
-        let asked = [&program, "hook", "beside", "--room", &room].map(str::to_owned);
+        let most = room.left().to_string();
+        let asked = [&program, "hook", "beside", "--room", &most].map(str::to_owned);
         let done = System { grace: GRACE }.run(&Command::new(asked, within).input(text));
         let done = done.and_then(|done| done.checked()).map_err(Refusal::of)?;
         if done.stdout.is_empty() {
@@ -441,6 +440,11 @@ impl HookAdditions<'_> {
         }
         let Beside { marks, text: told } =
             serde_json::from_slice(&done.stdout).map_err(Refusal::of)?;
+        let told = told.trim_end();
+        // What is not shown is not noted as read.
+        if !room.take(told) {
+            return Ok(None);
+        }
         let input: PlainInput = serde_json::from_str(text).map_err(Refusal::of)?;
         let transcript = input.transcript_path.map(fs::metadata);
         if let Some(Ok(transcript)) = transcript {
@@ -450,6 +454,6 @@ impl HookAdditions<'_> {
                 seen.add(&SeenPart { mark, length }).map_err(Refusal::of)?;
             }
         }
-        Ok(Some(told.trim_end().to_owned()).filter(|told| !told.is_empty()))
+        Ok((!told.is_empty()).then(|| told.to_owned()))
     }
 }

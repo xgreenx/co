@@ -100,15 +100,21 @@ impl ToolInput {
 
     /// Those of [`ToolInput::typed`] that a command is given: all but the program that starts each one.
     pub(crate) fn arguments(&self) -> impl Iterator<Item = &str> {
+        self.commands().flat_map(|words| words.skip(1))
+    }
+
+    /// The program that starts each command of [`ToolInput::typed`].
+    pub(crate) fn programs(&self) -> impl Iterator<Item = &str> {
+        self.commands().filter_map(|mut words| words.next())
+    }
+
+    /// The words of each command of [`ToolInput::typed`].
+    fn commands(&self) -> impl Iterator<Item = impl Iterator<Item = &str>> {
         let commands = self
             .before_text()
             .into_iter()
             .flat_map(|line| line.split([';', '|', '&', '(', '`', '\n']));
-        commands.flat_map(|command| {
-            ToolInput::split(command)
-                .filter(|word| !word.is_empty())
-                .skip(1)
-        })
+        commands.map(|command| ToolInput::split(command).filter(|word| !word.is_empty()))
     }
 }
 

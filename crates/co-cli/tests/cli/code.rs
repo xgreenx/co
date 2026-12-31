@@ -1820,3 +1820,19 @@ fn without_the_switch_or_past_its_time_nothing_is_added() -> Outcome {
     }
     Ok(())
 }
+
+/// Breaks: take a clone whose folder is called `co` for a call of `co`, whose answer brings nothing.
+#[test]
+fn a_clone_called_co_is_read_as_any_other() -> Outcome {
+    let mut world = World::adding()?;
+    let clone = world.folder.path().join("co");
+    fs::rename(&world.clone, &clone)?;
+    world.clone = clone;
+    let plain = Plain::of(&world);
+    let read = format!("cd {} && sed -n 3,7p src/main.rs", world.clone.display());
+    let told = plain.adds(&read, &cut(3..8))?;
+    assert!(told.contains("     2  fn start() {\n"), "{told}");
+    let of_co = "co code src/main.rs:3-7 && sed -n 3,7p src/main.rs";
+    assert_eq!(plain.adds(of_co, &cut(3..8))?, "");
+    Ok(())
+}
