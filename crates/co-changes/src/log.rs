@@ -6,7 +6,10 @@ use std::{
 };
 
 use crate::{
-    checkout::Refused,
+    checkout::{
+        LOG,
+        Refused,
+    },
     notes::{
         Note,
         Section,
@@ -22,6 +25,10 @@ pub(crate) const LINE_ENDS: [char; 9] = [
 
 /// The heading of the open part.
 const OPEN: &str = "## Not released yet";
+
+/// The most bytes of a version's part that its release tells. GitHub takes a text of 125,000 characters, and the release
+/// puts its download lines and the lines of the pin around the part.
+const MOST: usize = 120_000;
 
 /// The changelog, cut at its open part.
 pub(crate) struct Log {
@@ -91,6 +98,28 @@ impl Log {
             }
         }
         Ok(parts.join("\n\n") + "\n")
+    }
+
+    /// The newest version's part as its release tells it: whole, or its first items and then the link `whole` to all.
+    pub(crate) fn told(&self, whole: &str) -> String {
+        let lines = self.versions.split_inclusive(LINE_ENDS).skip(1);
+        let part: String = lines.take_while(|line| !line.starts_with("## ")).collect();
+        if part.len() <= MOST {
+            return part;
+        }
+        let mut at = 0;
+        let mut end = 0;
+        for line in part.split_inclusive('\n') {
+            if line.starts_with("- ") {
+                end = at;
+            }
+            at += line.len();
+            if at > MOST {
+                break;
+            }
+        }
+        let first = part[..end].trim_end();
+        format!("{first}\n\n**There is more:** [{LOG}]({whole}) tells every change.\n")
     }
 
     /// The changelog with the open part under the number `version`.

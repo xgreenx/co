@@ -154,6 +154,12 @@ impl Checkout {
         self.log()?.part(&notes)
     }
 
+    /// The newest version's part of the changelog, as long as the text of a release may be. One that is longer ends after
+    /// an item, with the link `whole` to the changelog.
+    pub fn told(&self, whole: &str) -> Result<String, Refused> {
+        Ok(self.log()?.told(whole))
+    }
+
     /// Refuses a line under the changelog's open part that `rev` has not.
     pub fn check(&self, rev: &str) -> Result<(), Refused> {
         self.notes()?;

@@ -21,6 +21,7 @@ The changes that no version has yet, in the checkout that you stand in.
 
   co-changes              prints the next version's part of CHANGELOG.md, or what is wrong with a note
   co-changes cut <x.y.z>  writes that part into CHANGELOG.md under its number and deletes the notes
+  co-changes text <link>  prints the newest version's part for its release: one too long for GitHub ends with <link>
   co-changes check <rev>  exits 1 when CHANGELOG.md has a line under `Not released yet` that <rev> has not
   co-changes number due   prints the number that is due, or why none is on standard error
   co-changes number       opens the draft of the number that is due and prints its link
@@ -78,6 +79,7 @@ fn answer(words: &[&str]) -> Result<String, Ended> {
     let checkout = Checkout::around(&here)?;
     match words {
         [] => Ok(checkout.part()?),
+        ["text", link] => Ok(checkout.told(link)?),
         ["check", rev] => Ok(checkout.check(rev).map(|()| String::new())?),
         ["cut", version] => Ok(checkout.cut(version).map(|()| String::new())?),
         ["number", "due"] => {

@@ -538,6 +538,8 @@ cargo run -p co-changes             # prints the next version's part
 cargo run -p co-changes cut 0.3.0   # writes it into CHANGELOG.md and deletes the files
 ```
 
+The release of a version tells its part. GitHub takes 125,000 characters: a longer part ends after the last item that fits, with a link to `CHANGELOG.md` at the version's tag.
+
 `cargo run -p co-changes number` gives `co` its next number: once a state of `main` with a note has served, it opens a draft with every note at the tip, and the draft's merge publishes the version. A note that ends with `.do.md` grows the middle number, any other the last one. `cargo run -p co-changes -- --help` names the steps after it.
 
 ## Layout
