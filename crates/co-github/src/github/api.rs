@@ -441,22 +441,18 @@ impl Api {
                 continue;
             };
             for batch in repos.chunks(OpenHeadsRaw::BATCH) {
-                match self.open_heads_of(batch, Some(&app)) {
-                    Ok(mut read) => {
-                        for &repo in batch {
-                            match read.remove(repo) {
-                                Some(open) => {
-                                    told.insert(repo.clone(), Ok(open));
-                                }
-                                None => left.push(repo),
-                            }
-                        }
-                    }
+                let read = match self.open_heads_of(batch, Some(&app)) {
+                    Ok(read) => read,
                     Err(error) if error.hidden() || (self.reserve && error.limited()) => {
-                        left.extend(batch);
+                        BTreeMap::new()
                     }
-                    Err(error) => told.extend(failed(batch, error)),
-                }
+                    Err(error) => {
+                        told.extend(failed(batch, error));
+                        continue;
+                    }
+                };
+                left.extend(batch.iter().filter(|repo| !read.contains_key(**repo)));
+                told.extend(read.into_iter().map(|(repo, open)| (repo, Ok(open))));
             }
         }
         for batch in left.chunks(OpenHeadsRaw::BATCH) {
