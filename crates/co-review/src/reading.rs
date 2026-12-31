@@ -858,13 +858,15 @@ impl Head<'_> {
 
         let users = reaches.map(|reaches| Group::users(reaches, room.length));
         let users = users.unwrap_or_default();
+        let unchanged = reaches.map(Group::unchanged).unwrap_or_default();
         let named_size = NAMED - small;
         let mut mixed = Mixed::of(patches);
         let marked = mixed.text();
         let shown = Shown::of(&OfFile::all(&marked));
         let free = most.saturating_sub(room.with(&marked) + named_size);
         let around = groups.iter().map(|group| shown.size(group, &texts));
-        let lines = users.iter().chain(&beyond).map(Group::size_of_lines);
+        let lines = users.iter().chain(&unchanged).chain(&beyond);
+        let lines = lines.map(Group::size_of_lines);
         let around: usize = around.chain(lines).sum();
         if !is_long {
             // What the code around the change leaves goes to the functions too.
@@ -885,6 +887,7 @@ impl Head<'_> {
             told: users,
             mut unnamed,
         } = Group::all_in_lines(&users, free / LINES);
+        let of_unchanged = self.by_name(&unchanged, free / LINES);
         // The index knows the callers in generated files too, which `diff` leaves out.
         let patched = Patched::of(&changed, &cut);
         let changed_callers = |shown: bool| {
@@ -909,6 +912,7 @@ impl Head<'_> {
         };
         let taken = users
             .iter()
+            .chain(&of_unchanged)
             .chain(&changed_callers)
             .map(|one| one.text.len());
         let taken =
@@ -1010,6 +1014,7 @@ impl Head<'_> {
         let named = named.collect();
         let above = of(Section::Above, &mut shown);
         let mut lines = users;
+        lines.extend(of_unchanged);
         if !short.is_empty() {
             let from = short.iter().find_map(|group| match group.step {
                 Some(OfStep::Callers(step)) => Some(step),
@@ -1047,7 +1052,8 @@ impl Head<'_> {
             placed.map(KnownPiece::from).collect()
         };
         let whole_pieces = pieces(&whole);
-        let view = [whole_pieces.clone(), pieces(&short), pieces(&beyond)].concat();
+        let others = [pieces(&short), pieces(&beyond), pieces(&unchanged)].concat();
+        let view = [whole_pieces.clone(), others].concat();
         known.pieces.extend(whole_pieces);
         known.told.extend(shown.known.told);
         known.placed = shown.known.placed;
@@ -1198,6 +1204,21 @@ impl Head<'_> {
             "`co code {names}`, typed in a clone of {} at {}",
             self.pr.repo, self.commit
         )
+    }
+
+    /// The `groups` by a line for each piece, as many as `left` bytes take, behind the command that prints their code.
+    fn by_name<'a>(&self, groups: &[Group<'a>], left: usize) -> Vec<Text<'a>> {
+        let names = groups.iter().flat_map(|group| &group.pieces);
+        let names: Vec<&str> = names.map(|piece| piece.name).collect();
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let command = format!(
+            "\nBy name alone stands what the unchanged lines use: {}, prints the code of any of these.\n",
+            self.code_of(names.into_iter())
+        );
+        let told = Group::all_in_lines(groups, left.saturating_sub(command.len())).told;
+        [Text::from(command)].into_iter().chain(told).collect()
     }
 
     /// That nothing of the code around the change stands here, and what prints it for the names that `known` has.
@@ -1550,14 +1571,6 @@ impl<'a> Group<'a> {
     /// further away the callers go before the types: there are few of them, and types without end. The types that the direct
     /// callers name stand by themselves where `callers` leaves those out.
     fn all(reaches: &'a Reaches, callers: WholeSteps) -> Vec<Group<'a>> {
-        let types = |added: bool| {
-            let named = reaches.named.iter();
-            named.filter(move |one| one.is_type && one.added == added)
-        };
-        let called = |added: bool| {
-            let named = reaches.named.iter();
-            named.filter(move |one| !one.is_type && one.added == added)
-        };
         let near = usize::from(callers.takes(1));
         let near_types = reaches.steps.iter().take(near);
         let near_types = near_types.flat_map(|step| &step.types);
@@ -1574,14 +1587,14 @@ impl<'a> Group<'a> {
         let mut groups = vec![Group::named(
             Section::Called,
             "What the added lines call",
-            called(true),
+            Group::used(reaches, (false, true)),
         )];
         groups.extend(steps.by_ref().take(1));
         groups.extend([
             Group::named(
                 Section::Types,
                 "Types that the added lines name",
-                types(true),
+                Group::used(reaches, (true, true)),
             ),
             Group::named(
                 Section::Types,
@@ -1590,19 +1603,6 @@ impl<'a> Group<'a> {
             ),
         ]);
         groups.extend(steps);
-        // They used one of these in ten.
-        groups.extend([
-            Group::named(
-                Section::Called,
-                "What the other lines of the changed functions use",
-                called(false),
-            ),
-            Group::named(
-                Section::Types,
-                "Types that the other lines of the changed functions name",
-                types(false),
-            ),
-        ]);
         let far = (1..).zip(&reaches.steps).skip(near);
         groups.extend(far.map(|(number, step)| {
             let title = format!("Types that step {number} up names");
@@ -1613,6 +1613,34 @@ impl<'a> Group<'a> {
         }));
         groups.retain(|group| !group.pieces.is_empty());
         groups
+    }
+
+    /// What the changed functions use and the change leaves: types or the others, those of added lines or the rest.
+    fn used(
+        reaches: &'a Reaches,
+        (types, added): (bool, bool),
+    ) -> impl Iterator<Item = &'a Named> {
+        let named = reaches.named.iter();
+        named.filter(move |one| one.is_type == types && one.added == added)
+    }
+
+    /// What the unchanged lines of the changed functions use, which stands by its name alone: reviews of old changes found as
+    /// much without its code. None of them is empty.
+    fn unchanged(reaches: &'a Reaches) -> Vec<Group<'a>> {
+        let groups = [
+            Group::named(
+                Section::Lines,
+                "What the other lines of the changed functions use",
+                Group::used(reaches, (false, false)),
+            ),
+            Group::named(
+                Section::Lines,
+                "Types that the other lines of the changed functions name",
+                Group::used(reaches, (true, false)),
+            ),
+        ];
+        let told = groups.into_iter().filter(|group| !group.pieces.is_empty());
+        told.collect()
     }
 
     /// A group for each of its pieces.

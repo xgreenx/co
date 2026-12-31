@@ -639,9 +639,9 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     let beside = at.beside(diff, Some(&answer), room(0))?;
     assert_eq!(beside.too_long, "");
     // The line of a file is one more than the number that stands in it.
-    assert_eq!(steps(&beside.called), [30, 31, 32, 40, 41, 42]);
+    assert_eq!(steps(&beside.called), [30, 31, 32]);
     assert_eq!(steps(&beside.callers), [10, 11, 12, 15, 16]);
-    assert_eq!(steps(&beside.types), [20, 21, 22, 60, 61, 62, 24, 25, 26]);
+    assert_eq!(steps(&beside.types), [20, 21, 22, 60, 61, 62]);
     assert_eq!(steps(&beside.above), [70, 71, 72, 80, 81, 82]);
     assert_eq!(steps(&beside.lines), Vec::<usize>::new());
     let callers = beside.callers.concat();
@@ -662,6 +662,14 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     );
     let told = beside.lines.concat();
     assert!(told.contains("- `reader` a.rs:92 uses `Kept`\n"), "{told}");
+    // What the unchanged lines use has its name and its place, behind the command that prints it.
+    for name in [
+        "`co code guard Other`, typed in",
+        "- `guard` a.rs:41\n",
+        "- `Other` a.rs:25\n",
+    ] {
+        assert!(told.contains(name), "{name}: {told}");
+    }
     assert!(
         told.contains("as a `drop`: 1\n- `holder` a.rs:96 uses `Lock::drop`\n"),
         "{told}"
@@ -689,8 +697,8 @@ fn callers_stand_whole_up_to_the_level_that_is_set() -> Outcome {
     });
     let answer = Answer::Reaches(of);
     let near = vec![10, 11, 12, 14, 15, 16];
-    let types = vec![20, 21, 22, 24, 25, 26];
-    let with_near = vec![20, 21, 22, 60, 61, 62, 24, 25, 26];
+    let types = vec![20, 21, 22];
+    let with_near = vec![20, 21, 22, 60, 61, 62];
     let far = [70, 71, 72, 80, 81, 82];
     let all = [70, 71, 72, 94, 95, 96, 80, 81, 82];
     let places = [
@@ -737,7 +745,10 @@ fn callers_stand_whole_up_to_the_level_that_is_set() -> Outcome {
             WholeSteps::UpTo(2) => "`co code top`",
             _ => "",
         };
-        let clone = format!(", typed in a clone of {} at {}", at.pr.repo, at.head);
+        let clone = format!(
+            ", typed in a clone of {} at {}, prints it whole",
+            at.pr.repo, at.head
+        );
         let has_command = told.contains(&format!("{command}{clone}"));
         assert_eq!(has_command, !command.is_empty(), "{told}");
         let first = beside.callers_here;
@@ -1095,8 +1106,8 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
         Ok((lists.map(|texts| steps(texts).len()), beside))
     };
     let cases = [
-        (70_000, [9, 6, 6, 6]),
-        (45_000, [6, 6, 6, 3]),
+        (70_000, [6, 6, 3, 6]),
+        (40_000, [6, 6, 3, 3]),
         // The types of the far step would fit, but its callers do not.
         (32_000, [6, 6, 3, 0]),
         (28_000, [3, 6, 3, 0]),
@@ -1110,7 +1121,7 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
         let (lengths, beside) = shown(left)?;
         assert_eq!(lengths, expected, "{left} bytes left");
         let told = beside.lines.concat();
-        let is_cut = expected != [9, 6, 6, 6];
+        let is_cut = expected != [6, 6, 3, 6];
         assert_eq!(told.contains("longer than 150000 tokens"), is_cut, "{told}");
         assert_eq!(beside.too_long, "");
         let texts = [beside.types, beside.callers, beside.called, beside.above];
@@ -1339,7 +1350,7 @@ fn many_users_of_a_type_leave_room_for_the_callers() -> Outcome {
     assert!(told.contains("changed type or constant: 20000\n"));
     assert!(told.contains(" more\n"));
     assert!(!told.contains("`holder`"), "{told}");
-    let left_out = 20_001 - told.matches("\n- `").count();
+    let left_out = 20_001 - told.matches("\n- `reader_").count();
     let first = &beside.callers_here;
     assert!(
         first.contains(&format!(": {left_out} that call or use")),
