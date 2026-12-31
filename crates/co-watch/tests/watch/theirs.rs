@@ -43,6 +43,10 @@ use co_github::{
 use co_messages::{
     members::KeptStaff,
     messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
         record::{
             PrHold,
             Record,
@@ -71,6 +75,7 @@ use co_watch::theirs::{
     OpensReviews,
     TheirRequests,
 };
+use tempfile::TempDir;
 
 /// A request that no task links.
 const NEW: &str = "https://github.com/acme/site/pull/31";
@@ -79,6 +84,19 @@ const NEW: &str = "https://github.com/acme/site/pull/31";
 pub(crate) struct Opens(pub(crate) Arc<Store>);
 
 impl Opens {
+    /// The messages of a company where nobody wrote one yet, in `folder`.
+    pub(crate) fn room(folder: &Path) -> Arc<Room> {
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let started = "2026-12-17T08:00:00+00:00".parse().unwrap();
+        fs::create_dir_all(folder).unwrap();
+        let own = TempDir::new_in(folder).unwrap().keep();
+        let mailroom = Mailroom::start(&own.join("messages"), &history, started);
+        Arc::new(Room::of(mailroom.unwrap()))
+    }
+
     /// The folder `from` with all it holds, at `to`.
     fn copies(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
@@ -160,7 +178,7 @@ impl Reviews {
         let standing = folder.staffed().id;
         let account = REPO.split('/').next().unwrap();
         let build = Opens::settings(folder.suite().root(), account);
-        let room = Arc::new(Room::opening());
+        let room = Opens::room(folder.suite().root());
         let store = Arc::clone(folder.shared());
         let theirs = TheirRequests {
             staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),

@@ -640,7 +640,7 @@ impl Worker {
                 theirs: TheirRequests {
                     opens: Arc::new(Opens(Arc::clone(&on.store))),
                     staff: Arc::clone(&staff),
-                    room: Arc::new(Room::opening()),
+                    room: Opens::room(on.home.path()),
                     settings: Settings::from(SettingsSet {
                         build: on.build.clone(),
                         config: Config::load(&Build::compiled())
