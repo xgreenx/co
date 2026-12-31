@@ -199,14 +199,14 @@ fn many_lines_of_a_long_file_take_no_longer_each() {
         assert_eq!(block.lines, first..first + 3);
         assert_eq!(block.of, Some(1..30_005));
     }
-    for (run, holds) in [("# a note\n", true), ("\n", false)] {
-        let run = run.repeat(40_000);
+    for name in ["# a note\n", "\n"] {
+        let run = name.repeat(40_000);
         let text = format!("jobs:\n{run}  one:\n    two: 2\n{run}");
         let blocks = Blocks::of("ci.yml", &text);
         let block = blocks.around(40_003).expect("a block");
-        assert_eq!(block.lines, 40_002..40_004, "{holds}");
-        assert_eq!(block.of, Some(1..40_004), "{holds}");
-        assert_eq!(blocks.around(80_000).is_some(), false, "{holds}");
+        assert_eq!(block.lines, 40_002..40_004, "{name}");
+        assert_eq!(block.of, Some(1..40_004), "{name}");
+        assert_eq!(blocks.around(80_000), None, "{name}");
     }
     let took = begins.elapsed();
     assert!(took < Duration::from_secs(5), "{took:?}");

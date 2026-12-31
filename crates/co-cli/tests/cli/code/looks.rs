@@ -534,7 +534,7 @@ fn a_history_tells_what_a_merge_brought_by_itself() -> Outcome {
         }
     }
     git(&["checkout", "-q", "-b", "checks"]);
-    world.commits(("two.md", &(own.clone() + "it is checked\n")), "Check it")?;
+    world.commits(("two.md", &(own + "it is checked\n")), "Check it")?;
     git(&["checkout", "-q", "main"]);
     world.commits(("other.md", "Beside.\n"), "Go on")?;
     git(&["merge", "-q", "-s", "ours", "-m", "Without it", "checks"]);
