@@ -23,6 +23,7 @@ use co_messages::{
         buttons::KeptButtons,
         traffic::Carried,
     },
+    queue::UnholdRoute,
 };
 use co_page::{
     mail::Unread,
@@ -238,6 +239,7 @@ impl Common<'_> {
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         hears.extend(self.hosted.clone().map(|runs| runs as Arc<dyn Hears>));
         let approves = route.approves();
+        let unholds = route.unholds(self.sending());
         let arrivals = Arrivals {
             route,
             hears,
@@ -278,6 +280,7 @@ impl Common<'_> {
         Ok(vec![
             Arc::new(arrivals),
             Arc::new(approves),
+            Arc::new(Served::<UnholdRoute, _>::of(unholds, self.identify.clone())),
             self.carry.clone(),
             prs,
             stages,

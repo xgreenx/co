@@ -110,9 +110,21 @@ use co_github::{
     Settlement,
 };
 use co_messages::{
+    answer::{
+        Answer,
+        Asking,
+    },
     members::KeptStaff,
     messages::record::Wake,
-    send::Secrets as _,
+    queue::{
+        HeldPr,
+        UnholdPr,
+        UnholdRoute,
+    },
+    send::{
+        Secrets as _,
+        Sending,
+    },
 };
 use co_store::{
     index::Index,
@@ -164,6 +176,25 @@ impl Serves for Approves {
 
     fn serve(&self, pr: PullRequestRef) -> Result<(), Full> {
         self.waiting.add(Item::Pr(pr, News::Approve))
+    }
+}
+
+/// Ends holds as [`Sending`] does, and has the worker of [`Notices`] look at the request: one of a person that was held as it opened
+/// makes its task then, since no event of GitHub tells of the end.
+pub struct Unholds {
+    sending: Sending,
+    waiting: Arc<Waiting>,
+}
+
+impl Answer<UnholdRoute> for Unholds {
+    fn answer(&self, asking: &Asking, ask: UnholdPr) -> Result<Vec<HeldPr>, Refusal> {
+        let pr = ask.pr.clone();
+        let ended = Answer::<UnholdRoute>::answer(&self.sending, asking, ask)?;
+        // The hold has ended all the same.
+        if let Err(error) = self.waiting.add(Item::Pr(pr.clone(), News::Aside)) {
+            tracing::warn!(%pr, %error, "co watch.github: a request that is held no more is looked at only at its next event");
+        }
+        Ok(ended)
     }
 }
 
@@ -340,6 +371,14 @@ impl Notices {
             watched,
             checks: heard,
         })
+    }
+
+    /// What ends holds by `sending` and hands the same worker each request that was let go.
+    pub fn unholds(&self, sending: Sending) -> Unholds {
+        Unholds {
+            sending,
+            waiting: Arc::clone(&self.waiting),
+        }
     }
 
     /// What hands the same worker each approve of a member's.
