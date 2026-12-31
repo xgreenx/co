@@ -163,16 +163,7 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
     let origin = suite.root().join("acme/site.git");
     fs::create_dir_all(&origin).expect("a folder");
     at.run(&["clone", "-q", "--bare", ".", &origin.display().to_string()]);
-    let mirrors = Mirrors {
-        folder: suite.root().join("mirrors"),
-        source: Source {
-            address: format!("file://{}/", suite.root().display()),
-            protocol: "file",
-            login: FetchLogin::Nobody,
-            checkouts: Default::default(),
-        },
-        forks: Arc::default(),
-    };
+    let mirrors = Site::copies(suite.root());
     let cases = [
         ("the pressed commit", &pressed, "open", SITE, false),
         ("one merge", &once, "open", SITE, true),
@@ -368,16 +359,7 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
     let origin = suite.root().join("acme/site.git");
     fs::create_dir_all(&origin).expect("a folder");
     at.run(&["clone", "-q", "--bare", ".", &origin.display().to_string()]);
-    let mirrors = Mirrors {
-        folder: suite.root().join("mirrors"),
-        source: Source {
-            address: format!("file://{}/", suite.root().display()),
-            protocol: "file",
-            login: FetchLogin::Nobody,
-            checkouts: Default::default(),
-        },
-        forks: Arc::default(),
-    };
+    let mirrors = Site::copies(suite.root());
     let request: PullRequestRef = "https://github.com/acme/site/pull/12"
         .parse()
         .expect("a pull request");
@@ -556,16 +538,7 @@ fn the_landings_are_the_base_s_own_commits() {
     let last = commit("By hand");
     let push = |at: &Path| work.run(&["push", "-q", &at.display().to_string(), "main"]);
     push(&origin);
-    let mirrors = Mirrors {
-        folder: suite.root().join("mirrors"),
-        source: Source {
-            address: format!("file://{}/", suite.root().display()),
-            protocol: "file",
-            login: FetchLogin::Nobody,
-            checkouts: Default::default(),
-        },
-        forks: Arc::default(),
-    };
+    let mirrors = Site::copies(suite.root());
     let mirror = mirrors.of(&repo("acme/site"));
     mirror
         .fetch(&["main".to_owned()].into(), &[].into())
@@ -648,20 +621,25 @@ impl Site {
         let left = commit("A try");
         origin.run(&["reset", "-q", "--hard", main.as_str()]);
         origin.run(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
-        let mirrors = Mirrors {
-            folder: suite.root().join("mirrors"),
+        let mirrors = Site::copies(suite.root());
+        Site {
+            suite,
+            left,
+            mirrors,
+        }
+    }
+
+    /// The copies of the repositories that lie below `root`.
+    fn copies(root: &Path) -> Mirrors {
+        Mirrors {
+            folder: root.join("mirrors"),
             source: Source {
-                address: format!("file://{}/", suite.root().display()),
+                address: format!("file://{}/", root.display()),
                 protocol: "file",
                 login: FetchLogin::Nobody,
                 checkouts: Default::default(),
             },
             forks: Arc::default(),
-        };
-        Site {
-            suite,
-            left,
-            mirrors,
         }
     }
 
