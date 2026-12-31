@@ -887,7 +887,10 @@ impl Head<'_> {
             told: users,
             mut unnamed,
         } = Group::all_in_lines(&users, free / LINES);
-        let of_unchanged = self.by_name(&unchanged, free / LINES);
+        // Their names come last too: a few have room in any case, the others have what the code leaves.
+        let names = self.by_name(&unchanged, usize::MAX);
+        let names: usize = names.iter().map(|one| one.text.len()).sum();
+        let few_names = names.min(free / LINES / 4);
         // The index knows the callers in generated files too, which `diff` leaves out.
         let patched = Patched::of(&changed, &cut);
         let changed_callers = |shown: bool| {
@@ -912,12 +915,11 @@ impl Head<'_> {
         };
         let taken = users
             .iter()
-            .chain(&of_unchanged)
             .chain(&changed_callers)
             .map(|one| one.text.len());
         let taken =
             taken.sum::<usize>() + complete(&|_| true).map_or(0, |told| told.len());
-        let left = free.saturating_sub(taken);
+        let left = free.saturating_sub(taken + few_names);
         let is_near = |group: &&Group<'_>| group.step == Some(OfStep::Callers(1));
         // The direct callers and what stands before them take their room first, then the places of those further up, then all
         // other code.
@@ -940,6 +942,11 @@ impl Head<'_> {
         let left_code = left.saturating_sub(told);
         let (whole, short) = shown.whole(groups, &texts, (left_code, lines_left));
         let (whole, short) = (Group::joined(whole), Group::joined(short));
+        let code = whole.iter().map(|group| shown.size(group, &texts));
+        let short_lines = short.iter().map(Group::size_of_lines).sum::<usize>();
+        let code = code.sum::<usize>() + short_lines.min(lines_left);
+        let names_left = few_names + left_code.saturating_sub(code);
+        let of_unchanged = self.by_name(&unchanged, names_left.min(free / LINES));
         // It is the first of its groups, so the lines of no other take its room.
         let near = short.iter().find(is_near);
         let near_place = further.iter().copied().find(is_near);
