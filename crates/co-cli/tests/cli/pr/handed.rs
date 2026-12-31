@@ -888,7 +888,7 @@ fn a_function_too_long_for_one_review_stands_by_its_changed_lines()
             "{lines} lines"
         );
         assert_eq!(
-            told.contains("… in part: `co code a.rs:1-"),
+            told.contains("… in part: `co code a.rs:20003`"),
             is_cut,
             "{lines} lines"
         );
