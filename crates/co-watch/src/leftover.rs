@@ -70,19 +70,23 @@ pub struct LeftoverDuty<W> {
 }
 
 impl<W> LeftoverDuty<W> {
-    /// What the member hears who has the row `took` of `task`, to which findings of `change` came; none where nobody has it.
+    /// What each member hears who has one of the `rows` of `task`, to which findings of `change` came.
     fn tells(
         &self,
         task: &str,
         change: &ChangeName,
-        took: &TookFindings,
-    ) -> Result<Option<Tell>, PassError> {
-        let TookFindings { row, taker } = took;
-        let (Some(taker), Ok(id)) = (taker, task.parse()) else {
-            return Ok(None);
-        };
-        let member = self.staff.read(|_, roster| roster.member(taker).cloned())?;
-        Ok(member.map(|member| {
+        rows: &[TookFindings],
+    ) -> Result<Vec<Tell>, PassError> {
+        let mut tells = Vec::new();
+        for TookFindings { row, taker } in rows {
+            tracing::info!(%task, %change, row, "co_watch::leftover: open findings of it are in this row");
+            let (Some(taker), Ok(id)) = (taker, task.parse()) else {
+                continue;
+            };
+            let member = self.staff.read(|_, roster| roster.member(taker).cloned())?;
+            let Some(member) = member else {
+                continue;
+            };
             let of = Subtask {
                 task: id,
                 row: row.clone(),
@@ -92,8 +96,10 @@ impl<W> LeftoverDuty<W> {
                 "The merge of {change} left small findings on a file of your row {row}. They stand at the end of its line in the \
                  plan now, and are mended with it: `co take {task} {row}` prints them."
             );
-            Tell::notice(To::action(&member.session, action), text, Wake::Now)
-        }))
+            let to = To::action(&member.session, action);
+            tells.push(Tell::notice(to, text, Wake::Now));
+        }
+        Ok(tells)
     }
 }
 
@@ -120,15 +126,7 @@ impl<W: WritesLeftover> Duty for LeftoverDuty<W> {
                     .map_err(Refusal::of)
                     .and_then(|id| self.writer.write(&id, &change));
                 match &written {
-                    Ok(rows) if rows.is_empty() => {}
-                    Ok(rows) => {
-                        let ids: Vec<&str> =
-                            rows.iter().map(|one| one.row.as_str()).collect();
-                        tracing::info!(task = %task.id, %change, rows = ids.join(", "), "co_watch::leftover: its open findings are in the plan");
-                        for one in rows {
-                            tells.extend(self.tells(&task.id, &change, one)?);
-                        }
-                    }
+                    Ok(rows) => tells.extend(self.tells(&task.id, &change, rows)?),
                     Err(error) => {
                         tracing::warn!(task = %task.id, %change, %error, "co_watch::leftover: they are tried again at the next pass");
                     }
