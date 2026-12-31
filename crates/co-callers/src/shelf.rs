@@ -1510,6 +1510,26 @@ impl Shelf {
         Ok(None)
     }
 
+    /// The first of `commits` whose index names callers, by whichever maker, with the time at which it was written.
+    pub fn first_with_callers(
+        &self,
+        commits: impl IntoIterator<Item = Sha>,
+    ) -> Result<Option<(Index, SystemTime)>, ShelfError> {
+        let shelves: Vec<_> = iter::once(self.clone()).chain(self.older()?).collect();
+        for commit in commits {
+            for shelf in &shelves {
+                let note = shelf.note(&commit)?;
+                if note.is_some_and(|note| note.names_callers())
+                    && let Some(kept) = Kept::at(shelf.path(&commit))?
+                    && let Some(index) = shelf.read(&commit)?
+                {
+                    return Ok(Some((index, kept.written)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// Whether the code of `commit` was compiled and its index is here without the list of its tests.
     fn lacks_tests(&self, commit: &Sha) -> Result<bool, ShelfError> {
         let is_compiled = self
