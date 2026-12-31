@@ -471,6 +471,13 @@ impl Roster {
         begun.into_iter().chain(beside)
     }
 
+    /// What the conversation is on that the chat of `session` runs, by the daemon's own word: what it was begun for first, then
+    /// the researches that it answers.
+    pub fn works_on(&self, session: &str) -> impl Iterator<Item = &Action> {
+        let begun = self.begun_for(session).into_iter();
+        begun.chain(self.answers(session))
+    }
+
     /// The member at work whose chat answers the questions at `research`, but for that of `session`.
     pub fn other_answers(&self, research: &Action, session: &str) -> Option<&Member> {
         self.members().iter().find(|member| {

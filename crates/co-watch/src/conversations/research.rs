@@ -52,7 +52,8 @@ impl Offers<'_> {
             .flat_map(|member| self.roster.answers(&member.session))
             .collect();
         let mut next: Vec<Next> = Vec::new();
-        for AskedResearch { action, askers } in &self.waiting {
+        for asked in &self.waiting {
+            let action = &asked.action;
             if run.contains(action) || next.iter().any(|one| one.action == *action) {
                 continue;
             }
@@ -66,13 +67,11 @@ impl Offers<'_> {
                 of_role.map(|member| &member.session).collect();
             let last = self.roster.last_in(action);
             of_role.sort_by_key(|session| Some(session.as_str()) != last);
-            let mut others = of_role.iter().filter(|one| !askers.contains(**one));
-            let comes = |session: &String| {
+            let comes = |session: &str| {
                 let is_free =
                     self.free.contains(session) && !self.going.contains_key(session);
                 self.able.contains(session) && (!is_free || begins(session))
             };
-            let has_others = others.any(|one| comes(one));
             let (mut chosen, mut stuck) = (None, None);
             for session in of_role {
                 let is_able = self.free.contains(session)
@@ -80,8 +79,8 @@ impl Offers<'_> {
                         Some((goes, _)) => goes == session,
                         None => {
                             !self.going.contains_key(session)
-                                && !(has_others && askers.contains(session))
                                 && begins(session)
+                                && asked.may_answer(session, self.roster, comes)
                         }
                     };
                 if !is_able {

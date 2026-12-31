@@ -133,21 +133,25 @@ impl Questions {
 
 impl WaitingQuestions for Questions {
     fn unanswered(&self, session: &str) -> Result<Vec<Action>, Refusal> {
-        let mut waiting = self.looks.unrun_research();
         let roster = self.store.reading().roster()?;
         let Some(member) = roster.by_session(session) else {
             return Ok(Vec::new());
         };
         let role = CompanyRoles::position_of(&member.role);
-        waiting.retain(|one| {
-            one.action.role.as_str() == role && !one.askers.contains(session)
-        });
+        let mut waiting = Vec::new();
+        for one in self.looks.unrun_research() {
+            if one.action.role.as_str() == role
+                && self.looks.may_answer(&one, session, &roster)?
+            {
+                waiting.push(one.action);
+            }
+        }
         if waiting.is_empty() || !self.is_free(member, &roster)? {
             return Ok(Vec::new());
         }
         let going = self.going()?;
-        let waiting = waiting.into_iter().map(|one| one.action);
-        Ok(waiting.filter(|action| !going.contains(action)).collect())
+        waiting.retain(|action| !going.contains(action));
+        Ok(waiting)
     }
 }
 
