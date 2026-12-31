@@ -2633,15 +2633,8 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
 #[test]
 fn an_answer_to_the_owner_names_no_member_and_no_flag() {
     let sent = SentTo {
-        action: None,
-        id: id("M-0002"),
         to: Vec::new(),
-        unopened: Vec::new(),
-        passed_over: Vec::new(),
-        comes: Vec::new(),
-        draft: None,
-        question: None,
-        line: None,
+        ..sent_to("M-0002", "dev-3")
     };
     let member = Member::with(Scripted::new().then(&Resolved::Sent(sent)));
     let send = Send {
@@ -2719,15 +2712,8 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
     assert!(!files.exists(), "a refused file is laid");
 
     let sent = SentTo {
-        action: None,
-        id: id("M-0002"),
         to: Vec::new(),
-        unopened: Vec::new(),
-        passed_over: Vec::new(),
-        comes: Vec::new(),
-        draft: None,
-        question: None,
-        line: None,
+        ..sent_to("M-0002", "dev-3")
     };
     let stored = |digit: &str, kind| Stored {
         sum: digit.repeat(64).parse().expect("a sum"),

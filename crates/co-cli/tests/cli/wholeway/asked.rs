@@ -67,7 +67,15 @@ impl Way {
 #[test]
 fn a_question_at_a_new_research_goes_to_who_rests_at_an_answered_one() -> Outcome {
     let mut way = Way::open(false)?;
-    way.writes("08:00", takes(ROW))?;
+    // The author's open request names no row, so one row alone may be done.
+    let mut plan = "| row | owner | state |\n|---|---|---|\n".to_owned();
+    for row in [ROW, "Roof"] {
+        let taken = "dry-developer (took; was free (developer))";
+        plan.push_str(&format!("| **{row}. it** | {taken} | open |\n"));
+        way.writes("08:00", takes(row))?;
+    }
+    let task = way.case.folder.root().join(&way.case.task);
+    fs::write(task.join("plan.md"), plan)?;
     let research = |name: &str| -> Outcome<Action> {
         Ok(format!("developer/research/{}/{name}", way.case.task).parse()?)
     };
