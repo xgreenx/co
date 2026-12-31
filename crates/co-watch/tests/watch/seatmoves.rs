@@ -34,6 +34,7 @@ use co_core::{
     daemon::StoreId,
 };
 use co_fixtures::tasks::{
+    HEAD,
     URL,
     commit_id,
     pull,
@@ -832,7 +833,7 @@ fn what_waits_at_a_review_is_read_in_the_conversation_of_that_review() -> Outcom
 }
 
 /// Breaks: only offer a review to who has nothing in hand; ring them before it lies in their chat, and a turn begins that keeps
-/// the chat as it is; or give it again to who gave it back.
+/// the chat as it is; start them without the command that reads the code under review; or give it again to who gave it back.
 #[test]
 fn a_free_member_gets_a_review_without_a_command() -> Outcome {
     let mut case = Case::with_idle_peer(Presence::Idle)?;
@@ -844,6 +845,8 @@ fn a_free_member_gets_a_review_without_a_command() -> Outcome {
     let tells = case.pass(1)?;
     let told: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
     assert_eq!(told, [FIRST]);
+    let code = format!("`co code --at {}@{HEAD} ", pull(URL).repo);
+    assert!(tells[0].text.contains(&code), "{}", tells[0].text);
     assert_ne!(case.talk(FIRST)?, talk);
     assert_eq!(case.pass(2)?, [], "it is there");
     assert!(!case.takes(FIRST)?.moves);

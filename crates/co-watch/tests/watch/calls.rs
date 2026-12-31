@@ -2609,8 +2609,7 @@ fn another_lead_is_called_for_a_request_that_a_lead_wrote() {
 }
 
 /// The daemon stopped right after the staff log had a seat, before its ask went out or after that, and nobody knows of the seat
-/// but the log. Breaks: call the role again; ask the reader twice; or never, though the ask is what the review is read by; or name
-/// no command there that reads its code.
+/// but the log. Breaks: call the role again; ask the reader twice; or never, though the ask is what the review is read by.
 #[test]
 fn a_seat_that_a_stop_cut_off_gets_its_one_ask() {
     for is_asked in [false, true] {
@@ -2624,12 +2623,7 @@ fn a_seat_that_a_stop_cut_off_gets_its_one_ask() {
             sends.ask(FIRST, &worded, &verdict, Wake::Now).unwrap();
         }
         let told: &[&str] = if is_asked { &[LEAD] } else { &[FIRST, LEAD] };
-        let (called, texts): (Vec<String>, Vec<String>) =
-            seats.turn().into_iter().unzip();
-        assert_eq!(called, told, "asked: {is_asked}");
-        // The daemon's own ask names the command that reads the code, at the commit under review.
-        let command = format!("`co code --at {}@{}", pull(URL).repo, HEAD);
-        assert_eq!(texts[0].contains(&command), !is_asked, "{texts:?}");
+        assert_eq!(seats.called(), told, "asked: {is_asked}");
         assert_eq!(seats.called(), [""; 0], "asked: {is_asked}");
         assert_eq!(seats.open(FIRST), 1, "asked: {is_asked}");
         assert_eq!(seats.reader().as_deref(), Some(FIRST));
