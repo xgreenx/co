@@ -218,6 +218,20 @@ pub struct State {
 }
 
 impl State {
+    /// Whether it merges and how its checks ended, with nothing that anybody says of the change: its reviewer reads that
+    /// after the code.
+    pub fn facts(&self) -> String {
+        let standing = &self.standing;
+        let tests = self.tests.as_ref();
+        let tests = tests.map(|tests| format!("tests: {tests}\n"));
+        format!(
+            "mergeable: {}\nchecks: {}\n{}",
+            standing.mergeable(),
+            standing.checks(),
+            tests.unwrap_or_default()
+        )
+    }
+
     /// What its merge lacks beside its checks, in words; none where it lacks nothing or no task links it.
     fn missing(&self) -> Option<String> {
         self.reviews.as_ref()?;
@@ -552,6 +566,9 @@ pub struct Remembered {
     /// The head it is told at, and the branch; none from a daemon that does not say.
     #[serde(default)]
     pub head: Option<Head>,
+    /// [`State::facts`]; none for one that ended, and from a daemon that does not say.
+    #[serde(default)]
+    pub facts: Option<String>,
 }
 
 /// The head of a pull request.

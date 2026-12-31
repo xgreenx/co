@@ -148,7 +148,7 @@ impl PostId {
     pub(crate) const PAGES: [&str; 3] =
         ["#issuecomment-", "#discussion_r", "#pullrequestreview-"];
 
-    /// The review whose page `url` is.
+    /// The review whose page `url` is, however the link spells its repository.
     pub(crate) fn review(url: &str) -> Option<u64> {
         let (_, id) = url.split_once(Self::PAGES[2])?;
         id.parse().ok()
@@ -781,18 +781,21 @@ impl Activity {
         replies.chain([self.pushed]).max().flatten()
     }
 
-    /// Itself with the comments of `conversation` for its notes, each with the edit that the note of its page here names:
-    /// GitHub's list of a conversation names none.
+    /// Itself with `conversation` for its notes, each review with the edit that is named here: GitHub's list of reviews names
+    /// none, and its list of comments names theirs.
     #[must_use]
     pub fn in_conversation(self, conversation: Vec<Note>) -> Activity {
-        let edits: BTreeMap<String, At> = self
+        let edits: BTreeMap<u64, At> = self
             .notes
-            .into_iter()
-            .filter_map(|note| Some((note.url, note.edited?)))
+            .iter()
+            .filter_map(|note| Some((PostId::review(&note.url)?, note.edited?)))
             .collect();
-        let edited = |note: Note| Note {
-            edited: note.edited.max(edits.get(&note.url).copied()),
-            ..note
+        let edited = |note: Note| {
+            let edit = PostId::review(&note.url).and_then(|id| edits.get(&id));
+            Note {
+                edited: note.edited.max(edit.copied()),
+                ..note
+            }
         };
         Activity {
             notes: conversation.into_iter().map(edited).collect(),

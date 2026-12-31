@@ -50,6 +50,7 @@ impl<G: GitHub> Teller<G> {
         self.await_check(pr, &self.linking(pr), None)?;
         match linked {
             Some(linked) => {
+                self.tell_head(pr, linked)?;
                 self.committed(pr, linked)?;
                 self.unagreed(pr, linked)
             }

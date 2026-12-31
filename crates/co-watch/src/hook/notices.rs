@@ -663,7 +663,8 @@ impl<G: GitHub> Teller<G> {
         self.say_as(linked, url, told, told.wake())
     }
 
-    /// The same, reaching its reader as `wake` says. Of comments those alone that were not told, all in one notice.
+    /// The same, reaching its reader as `wake` says. Of comments those alone that were not told, in one notice where it holds
+    /// them.
     fn say_as(
         &mut self,
         linked: &Linked,
@@ -688,8 +689,9 @@ impl<G: GitHub> Teller<G> {
         if self.told.contains(&key) {
             return Ok(());
         }
-        self.log
-            .once_on(&linked.to, &on, &told.text(linked, url), wake)?;
+        for text in told.texts(linked, url) {
+            self.log.once_on(&linked.to, &on, &text, wake)?;
+        }
         tracing::info!(%url, told = ?key.what, "co watch.github: told");
         self.told.put(key, ());
         Ok(())

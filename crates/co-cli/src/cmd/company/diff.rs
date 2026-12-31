@@ -396,8 +396,7 @@ impl DiffArgs {
         let handed = co.handed(&asked).unwrap_or_else(|why| {
             Some(format!("what this change is for did not read: {why}\n"))
         });
-        let checked = Files::at(clone.path(), Some(change.repo.clone()), &change.head)
-            .and_then(|files| files.committed_at(SystemClock.now()))
+        let checked = Files::made(clone.path(), &change.head, SystemClock.now())
             .map_err(Refusal::of)
             .and_then(|since| Ok(runs.checks_told(&change.repo, &change.head, since)?));
         let handed = match (handed, checked) {
@@ -407,6 +406,11 @@ impl DiffArgs {
             )),
             (handed, _) => handed,
         };
+        // Whoever reads only what is new had them with the whole.
+        let handed = handed.map(|handed| match self.since {
+            true => handed,
+            false => handed + &whole.history(clone),
+        });
         Ok(Told {
             shown,
             start: whole.start().map_err(Refusal::of)?,
