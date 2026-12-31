@@ -42,7 +42,8 @@ pub const CALL_WAIT: SignedDuration = SignedDuration::from_secs(20);
 pub const CALLS: usize = 3;
 
 /// How long the last call has before the managers are told and the member is woken headless: with the calls before it three
-/// minutes, as a chat on a busy machine may start late, and would then run beside the wake.
+/// minutes, as a chat on a busy machine may start late, and would then run beside the wake. A call that is the only one has
+/// this time alone.
 pub const LAST_CALL_WAIT: SignedDuration =
     SignedDuration::from_secs(3 * 60 - (CALLS as i64 - 1) * CALL_WAIT.as_secs());
 
