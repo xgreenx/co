@@ -334,15 +334,15 @@ impl<R> Watches<R> {
             return Ok([tell].into_iter().chain(lead).collect());
         }
         let set = self.sends.settings.now();
-        let is_over = match self.sends.staff.told(&research, &set) {
-            Ok(told) => told.standing == Standing::Over,
+        let is_read = match self.sends.staff.told(&research, &set) {
+            Ok(told) => told.standing == Standing::Open,
             Err(error) => {
                 tracing::warn!(watch = %watch.name, %error, "co daemon: a lead hears the alarm, since its research does not read");
-                true
+                false
             }
         };
-        if is_over {
-            // What waits at a research of a closed task ends unread.
+        if !is_read {
+            // What waits at a research of a closed task ends unread, and one of no task has nobody to lead it.
             return Ok(vec![Tell::act(TEAM_LEAD, tell.text, tell.wake)]);
         }
         *asked = Some(Asked {

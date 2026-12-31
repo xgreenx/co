@@ -454,3 +454,15 @@ fn an_alarm_of_a_slow_watch_is_looked_at_again_after_its_patience() {
     one(&told.expect("a pass"));
     assert_eq!(duty.every(noon()), Duration::from_secs(180));
 }
+
+/// Break: leave an alarm at a research of no open task, where nobody comes and it ends unread.
+#[test]
+fn a_lead_hears_an_alarm_for_a_research_of_no_open_task() {
+    let gone = "developer/research/T-9999/Site";
+    let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{gone:?}")));
+    bench.desk.works(&[], &[]);
+    let alarm = bench.sent_at(0, "no answer");
+    assert_eq!(alarm.len(), 1, "{alarm:#?}");
+    assert_eq!(alarm[0].address, TEAM_LEAD);
+    assert_eq!(bench.calls(), [""; 0]);
+}
