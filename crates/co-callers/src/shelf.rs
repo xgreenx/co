@@ -411,7 +411,7 @@ pub type ReviewedHeads = BTreeMap<u64, BTreeSet<Sha>>;
 
 /// The file of a reading, in the order in which they were written.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Kept {
+pub(crate) struct Kept {
     written: SystemTime,
     bytes: u64,
     path: PathBuf,
