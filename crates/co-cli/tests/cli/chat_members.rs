@@ -461,7 +461,7 @@ fn a_forgotten_message_leaves_no_words_and_the_application_hears_of_it() -> Outc
 
 /// Slack returns the forgotten reply no longer, and what was said after it may repeat it. Breaks: go by the names that Slack
 /// returns alone; look in threads alone; let go of every talk of the conversation; or of another thread's where
-/// the link names the reply's own.
+/// the link names the reply's own; or trust an earlier link as the record.
 #[test]
 fn nothing_said_since_a_reply_deleted_in_slack_too_is_kept() -> Outcome {
     let task = |n: u32, thread: u32| {
@@ -531,6 +531,15 @@ fn nothing_said_since_a_reply_deleted_in_slack_too_is_kept() -> Outcome {
     forgets_in(&told_later, "?thread_ts=1766000011.000100")?;
     hands(&told_later, 16, 9)?;
     assert_eq!(seen(&told_later)?, [Seen::Thread]);
+    // A link may name a wrong thread. The next one takes that back, whether it names the right one or none.
+    for right in ["?thread_ts=1766000011.000100", ""] {
+        let mended = Desk::open()?;
+        hands(&mended, 15, 11)?;
+        forgets_in(&mended, "?thread_ts=1766000010.000100")?;
+        assert_eq!(seen(&mended)?, [Seen::Thread]);
+        assert_eq!(forgets_in(&mended, right)?, ["S-0002".parse()?], "{right}");
+        assert_eq!(seen(&mended)?, [Seen::Forgotten], "{right}");
+    }
     let known = Desk::open()?;
     hands(&known, 12, 11)?;
     forgets(&known)?;

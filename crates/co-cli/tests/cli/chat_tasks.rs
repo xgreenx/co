@@ -87,6 +87,7 @@ use co_slack::{
     SlackStanding,
     TaskNews,
     TaskNewsKind,
+    Threaded,
 };
 use co_store::{
     log::LogRow as _,
@@ -289,6 +290,14 @@ pub(crate) fn message(n: u32) -> ChatMessage {
     }
 }
 
+/// `message`, whose thread nobody knows.
+pub(crate) fn unthreaded(message: ChatMessage) -> Threaded {
+    Threaded {
+        message,
+        thread: None,
+    }
+}
+
 pub(crate) fn asker(user: &str) -> ChatAsker {
     ChatAsker {
         person: ChatPerson::Slack {
@@ -431,7 +440,7 @@ fn a_task_that_comes_again_brings_all_that_was_said_of_it() -> Outcome {
     office
         .tasks
         .file
-        .change(|handed| handed.forget([message(1)], at))?;
+        .change(|handed| handed.forget([unthreaded(message(1))], at))?;
     let forgotten =
         "Ada gives a task, S-0001:\n(its words were forgotten)\nCleo adds:\n> In blue\n";
     let text = last()?;
@@ -948,6 +957,7 @@ pub(crate) fn said(by: Before, n: u32, words: &str) -> SaidBefore {
         words: Some(ChatWords::from(words.to_owned())),
         time: Some(time),
         files: Vec::new(),
+        passed_on: None,
     }
 }
 
@@ -995,7 +1005,7 @@ fn a_task_brings_its_thread_and_an_addition_what_was_said_since() -> Outcome {
     let gone = office
         .tasks
         .file
-        .change(|handed| handed.forget([message(1)], at))?;
+        .change(|handed| handed.forget([unthreaded(message(1))], at))?;
     let numbers: BTreeSet<_> = gone.passed_on.iter().map(|(id, _)| *id).collect();
     assert_eq!(
         numbers,
@@ -1052,7 +1062,7 @@ fn a_forgotten_message_that_never_came_brings_no_thread_back() -> Outcome {
     let office = Office::open()?;
     let at = office.clock.now().into();
     let file = &office.tasks.file;
-    file.change(|handed| handed.forget([message(1)], at))?;
+    file.change(|handed| handed.forget([unthreaded(message(1))], at))?;
     let mut task = words(ADA, 3, 1, "Task: mend it");
     task.context = ChatContext {
         seen: Seen::Thread,
@@ -1081,6 +1091,80 @@ fn a_forgotten_message_that_never_came_brings_no_thread_back() -> Outcome {
     Ok(())
 }
 
+/// What message `n` has attached: a page, and a copy of message 2, which stood in no talk before it.
+pub(crate) fn copies(n: u32) -> ChatContext {
+    ChatContext {
+        seen: Seen::Thread,
+        before: vec![
+            said(Before::AttachedHere, n, "A page."),
+            SaidBefore {
+                passed_on: Some(message(2)),
+                ..said(Before::AttachedHere, n, "The safe is open.")
+            },
+        ],
+        ..ChatContext::default()
+    }
+}
+
+/// Breaks: keep the copy of a forgotten message that a task passes on, handed in before or after; let go of what else is attached;
+/// or not say that the team was sent it.
+#[test]
+fn a_forgotten_message_goes_from_the_task_that_passed_it_on() -> Outcome {
+    for is_forgotten_first in [false, true] {
+        let office = Office::open()?;
+        let at = office.clock.now().into();
+        let file = &office.tasks.file;
+        let forgets =
+            || file.change(|handed| handed.forget([unthreaded(message(2))], at));
+        let mut task = words(ADA, 9, 5, "Task: mend it");
+        task.context = copies(9);
+        if is_forgotten_first {
+            forgets()?;
+        }
+        assert_eq!(office.tasks.hand(&task)?, Some(Handover::Taken));
+        if !is_forgotten_first {
+            let gone = forgets()?;
+            let numbers: Vec<_> = gone.passed_on.iter().map(|(id, _)| *id).collect();
+            assert_eq!(numbers, ["S-0001".parse()?]);
+        }
+        let handed = file.read()?;
+        let [given] = handed.given() else {
+            panic!("one task: {handed:?}")
+        };
+        assert_eq!(
+            (given.context.seen, given.context.before.as_slice()),
+            (
+                Seen::Thread,
+                [said(Before::AttachedHere, 9, "A page.")].as_slice()
+            ),
+            "forgotten first: {is_forgotten_first}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: name the addition's own number alone, though its task came to the team again with the copy.
+#[test]
+fn a_copy_that_an_addition_passed_on_went_under_its_task_too() -> Outcome {
+    let office = Office::open()?;
+    office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
+    let mut more = words(ADA, 9, 1, "Like this");
+    more.context = copies(9);
+    assert_eq!(
+        office.tasks.hand(&more)?,
+        Some(Handover::Added { id: None })
+    );
+    let at = office.clock.now().into();
+    let file = &office.tasks.file;
+    let gone = file.change(|handed| handed.forget([unthreaded(message(2))], at))?;
+    let numbers: BTreeSet<_> = gone.passed_on.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        numbers,
+        BTreeSet::from(["S-0001".parse()?, "S-0002".parse()?])
+    );
+    Ok(())
+}
+
 /// `co slack forget` came while the application looked through its files. Break: look for forgotten messages in the talk before
 /// a task alone, and its own words are kept and sent.
 #[test]
@@ -1088,7 +1172,7 @@ fn a_task_forgotten_on_its_way_is_neither_kept_nor_sent() -> Outcome {
     let office = Office::open()?;
     let at = office.clock.now().into();
     let file = &office.tasks.file;
-    file.change(|handed| handed.forget([message(3)], at))?;
+    file.change(|handed| handed.forget([unthreaded(message(3))], at))?;
     let task = words(ADA, 3, 1, "Task: mend it");
     assert_eq!(office.tasks.hand(&task)?, None);
     assert_eq!(file.read()?.given(), []);

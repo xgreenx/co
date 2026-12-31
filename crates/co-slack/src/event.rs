@@ -19,6 +19,7 @@ use crate::{
     book::Noted,
     call::SlackSelf,
     files::Entry,
+    link::SlackLink,
     place::SlackPlace,
     record::{
         ChatRecord,
@@ -201,15 +202,28 @@ struct Field {
     value: String,
 }
 
+/// What is attached to a person's message.
+pub(crate) struct Attached {
+    /// Its words, behind a line that says whose they are.
+    pub(crate) words: String,
+    /// The message that it was passed on from; none for a page.
+    pub(crate) of: Option<SlackLink>,
+}
+
 impl Attachment {
-    /// Its lines behind one that says whose they are, as far as Slack does.
-    fn passed_on(&self) -> Vec<String> {
+    /// Its lines behind one that says whose they are, as far as Slack does; none where it has none.
+    fn passed_on(&self) -> Option<Attached> {
         let is_there = |origin: &&String| !origin.trim().is_empty();
         let origins = [&self.author_name, &self.from_url];
         let origin = origins.into_iter().flatten().find(is_there);
         let origin = origin.map(|origin| format!("From {origin}:"));
         let lines = self.lines().into_iter().map(str::to_owned);
-        origin.into_iter().chain(lines).collect()
+        let lines: Vec<String> = origin.into_iter().chain(lines).collect();
+        let link = self.from_url.as_deref();
+        (!lines.is_empty()).then(|| Attached {
+            words: written(&lines.join("\n")),
+            of: link.and_then(|link| link.parse().ok()),
+        })
     }
 
     fn lines(&self) -> Vec<&str> {
@@ -358,11 +372,10 @@ impl Event {
         written(&lines.join("\n"))
     }
 
-    /// What is attached to a person's message, which somebody else wrote; none where nothing is.
-    pub(crate) fn attached(&self) -> Option<String> {
+    /// Each thing that is attached to a person's message, which somebody else wrote.
+    pub(crate) fn attached(&self) -> impl Iterator<Item = Attached> {
         let attached = self.attachments.iter().filter_map(Known::read);
-        let lines: Vec<String> = attached.flat_map(Attachment::passed_on).collect();
-        (!lines.is_empty()).then(|| written(&lines.join("\n")))
+        attached.filter_map(Attachment::passed_on)
     }
 
     /// Whether the application that is `own` posted it with `mark`.

@@ -352,6 +352,8 @@ impl Handed {
             let files = ask.files.iter().filter(|file| !(rests && file.earlier));
             let files: Vec<_> = files.cloned().collect();
             said.files = terms.keeps.keep(&files)?;
+            said.context
+                .forget_copies(|message| self.is_forgotten(message));
         }
         let question = Question::of(self.next(), ask, judged, now);
         let answer = question.answer.clone();
@@ -398,8 +400,10 @@ impl Handed {
         self.forgotten.iter().any(|one| one.message == *message)
     }
 
-    /// When the thread of `message` began, by what was handed in or forgotten; none where nothing here tells it.
-    fn thread_of(&self, message: &ChatMessage) -> Option<SlackTime> {
+    /// When the thread of `named` began, by what was handed in, else by the link that names it. A link may be wrong: where
+    /// one before named another thread, or this one names none, the thread is unknown.
+    fn thread_of(&self, named: &Threaded) -> Option<SlackTime> {
+        let message = &named.message;
         let given = self
             .given
             .iter()
@@ -413,7 +417,10 @@ impl Handed {
             return Some(*time);
         }
         let before = self.forgotten.iter().find(|one| one.message == *message);
-        before.and_then(|one| one.thread)
+        match before.and_then(|one| one.thread) {
+            Some(before) => named.thread.filter(|thread| *thread == before),
+            None => named.thread,
+        }
     }
 
     /// Whether somebody cancelled the task that `message` gave.
@@ -493,6 +500,7 @@ impl Handed {
         if self.is_talk_forgotten(&talk) {
             context.forget();
         }
+        context.forget_copies(|message| self.is_forgotten(message));
         // What stands before the last words that went to the team with their thread, it has.
         if let (Handover::Added { .. }, Seen::Thread, Some(last)) =
             (&answer, context.seen, self.last_in(&task.thread))
@@ -695,19 +703,18 @@ impl Handed {
     }
 
     /// Lets go of the words and the files of each of `messages`, and of each talk before a message that one of them
-    /// stood in, and has the application forget it. Nothing that rests on one is kept from now on. Of what went on, an
-    /// addition goes under its own number, and under its task's each time that comes again.
+    /// stood in, and of each copy of one that was passed on, and has the application forget it. Nothing that rests on one
+    /// is kept from now on. Of what went on, an addition goes under its own number, and under its task's each time that
+    /// comes again.
     pub fn forget(
         &mut self,
-        messages: impl IntoIterator<Item: Into<Threaded>>,
+        messages: impl IntoIterator<Item = Threaded>,
         now: At,
     ) -> Forgotten {
         let named = self.files();
         let mut passed_on = Vec::new();
-        for forgotten in messages {
-            let mut forgotten: Threaded = forgotten.into();
-            // The record knows it for certain, and a link may lack it.
-            forgotten.thread = self.thread_of(&forgotten.message).or(forgotten.thread);
+        for mut forgotten in messages {
+            forgotten.thread = self.thread_of(&forgotten);
             let message = forgotten.message.clone();
             let added = self.given.iter().filter(|given| {
                 given.message == message && given.answer == Handover::Added { id: None }
@@ -732,7 +739,8 @@ impl Handed {
                 .filter_map(|given| {
                     let rests =
                         forgotten.stood_in(&given.talk()) && given.context.forget();
-                    rests.then_some(given.id)
+                    let copied = given.context.forget_copies(|one| *one == message);
+                    (rests || copied).then_some(given.id)
                 })
                 .collect();
             for given in self

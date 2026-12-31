@@ -629,7 +629,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// `talk` beside `heard` as a model may read it. Once an earlier message of it is forgotten, nothing said before `heard`
-    /// is left: what was said after that message may repeat it, also where Slack shows the message itself no more.
+    /// is left: what was said after that message may repeat it, also where Slack shows the message itself no more. A copy of
+    /// a forgotten message that was passed on goes alone.
     fn readable(&self, heard: &Heard, talk: &Talk) -> Result<Talk, TeamShut> {
         let is_here = |remark: &Remark| remark.time == heard.time;
         let earlier = talk.before.iter().filter(|remark| !is_here(remark));
@@ -645,6 +646,26 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         let mut talk = talk.clone();
         if is_forgotten {
             talk.before.retain(is_here);
+        }
+        let named = talk
+            .before
+            .iter()
+            .filter_map(|remark| remark.passed_on.clone());
+        let copied: Vec<_> = named.collect();
+        // One question for all of them: a forgotten one is rare.
+        if !copied.is_empty() && self.team.forgot_any(&copied)? {
+            let mut forgotten = Vec::new();
+            for message in copied {
+                if self.team.forgot_any(slice::from_ref(&message))? {
+                    forgotten.push(message);
+                }
+            }
+            talk.before.retain(|remark| {
+                !remark
+                    .passed_on
+                    .as_ref()
+                    .is_some_and(|of| forgotten.contains(of))
+            });
         }
         Ok(talk)
     }
@@ -875,6 +896,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             words: Some(ChatWords::from(remark.words)),
             time: Some(remark.time),
             files: remark.files.iter().map(SlackFile::name).collect(),
+            passed_on: remark.passed_on,
         });
         let context = ChatContext {
             seen,
