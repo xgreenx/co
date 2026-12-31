@@ -129,38 +129,15 @@ fn each_line_that_stands_has_its_number() {
 /// Breaks: leave the numbers out of what a review takes, and it is longer than it may be.
 #[test]
 fn the_numbers_count_for_the_length() -> Outcome {
-    let suite = Suite::open()?;
-    let path = suite.root().join("clone");
-    fs::create_dir(&path)?;
-    path.run(&["init", "-q", "-b", "main"]);
     let code = |last: &str| {
         let lines = "    x();\n".repeat(3000);
         format!("fn long() {{\n{lines}    end({last});\n}}\n")
     };
-    path.put("a.rs", &code("1"))?;
-    let base = path.commit_all("the base");
-    path.put("a.rs", &code("2"))?;
-    let commit = path.commit_all("the head");
-    let clone = Checkout::at(&*path);
-    let plain = String::from_utf8(clone.tree_diff(&base, &commit)?)?;
-    let whole = clone.clone().by_function().tree_diff(&base, &commit)?;
-    let whole = String::from_utf8(whole)?;
-    let head = Head {
-        clone: &clone,
-        commit: &commit_id(&commit),
-        pr: &"https://github.com/acme/shop/pull/7".parse()?,
-    };
-    let is_cut = |left: usize| -> Outcome<bool> {
-        let patches = Patches {
-            plain: &plain,
-            whole: &whole,
-        };
-        let taken = ReviewLength::default().bytes() - left;
-        Ok(head.beside(patches, None, room(taken), None)?.plain)
-    };
+    let change = Rewritten::of(&code("1"), &code("2"))?;
+    let is_cut = |left: usize| -> Outcome<bool> { Ok(change.beside(left)?.plain) };
     // The numbers of 3,000 lines take 10,893 bytes.
-    assert!(is_cut(whole.len() + 5000)?);
-    assert!(!is_cut(whole.len() + 12_000)?);
+    assert!(is_cut(change.whole.len() + 5000)?);
+    assert!(!is_cut(change.whole.len() + 12_000)?);
     Ok(())
 }
 
@@ -693,6 +670,48 @@ impl Shop {
     }
 }
 
+/// A shop whose second commit rewrites `a.rs`.
+struct Rewritten {
+    shop: Shop,
+    /// Its patch with three lines around what changed.
+    plain: String,
+    /// Its patch with each changed function whole.
+    whole: String,
+}
+
+impl Rewritten {
+    fn of(before: &str, after: &str) -> Outcome<Rewritten> {
+        let mut shop = Shop::of(before)?;
+        shop.path.put("a.rs", after)?;
+        let base = shop.head;
+        shop.head = commit_id(&shop.path.commit_all("the change"));
+        let clone = Checkout::at(&*shop.path);
+        let plain = clone.tree_diff(base.as_str(), shop.head.as_str())?;
+        let whole = clone.by_function();
+        let whole = whole.tree_diff(base.as_str(), shop.head.as_str())?;
+        Ok(Rewritten {
+            plain: String::from_utf8(plain)?,
+            whole: String::from_utf8(whole)?,
+            shop,
+        })
+    }
+
+    /// What stands beside it in a review that has `left` bytes for it.
+    fn beside(&self, left: usize) -> Outcome<Beside> {
+        let head = Head {
+            clone: &Checkout::at(&*self.shop.path),
+            commit: &self.shop.head,
+            pr: &self.shop.pr,
+        };
+        let patches = Patches {
+            plain: &self.plain,
+            whole: &self.whole,
+        };
+        let taken = ReviewLength::default().bytes() - left;
+        Ok(head.beside(patches, None, room(taken), None)?)
+    }
+}
+
 /// Breaks: show a caller, a called function or a type without its first or last line; leave out a step up the call stack, or
 /// its types; give the code of what a line is enough for; say of a name that nobody calls it where the index lacks
 /// something; or keep silent where there is no index.
@@ -938,10 +957,6 @@ fn a_change_can_stand_alone() -> Outcome {
 /// Breaks: part these two, and a changed line is lost or stands twice; or keep the long one with them, and none stands whole.
 #[test]
 fn functions_that_change_in_one_place_stay_together() -> Outcome {
-    let suite = Suite::open()?;
-    let path = suite.root().join("clone");
-    fs::create_dir(&path)?;
-    path.run(&["init", "-q", "-b", "main"]);
     let code = |mark: &str| {
         let body = |name: &str, lines| format!("    {name}();\n").repeat(lines);
         let (one, two, long) = (body("one", 20), body("two", 20), body("long", 3000));
@@ -952,32 +967,15 @@ fn functions_that_change_in_one_place_stay_together() -> Outcome {
         ]
         .concat()
     };
-    path.put("a.rs", &code("1"))?;
-    let base = path.commit_all("the base");
-    path.put("a.rs", &code("2"))?;
-    let commit = path.commit_all("the head");
-    let clone = Checkout::at(&*path);
-    let plain = String::from_utf8(clone.tree_diff(&base, &commit)?)?;
-    let whole = clone.clone().by_function().tree_diff(&base, &commit)?;
-    let whole = String::from_utf8(whole)?;
-    let head = Head {
-        clone: &clone,
-        commit: &commit_id(&commit),
-        pr: &"https://github.com/acme/shop/pull/7".parse()?,
-    };
-    let patches = Patches {
-        plain: &plain,
-        whole: &whole,
-    };
-    let taken = ReviewLength::default().bytes() - 4000;
-    let beside = head.beside(patches, None, room(taken), None)?;
-    let text = Reading::of("", &whole, &beside, self::whole());
+    let change = Rewritten::of(&code("1"), &code("2"))?;
+    let (beside, whole) = (change.beside(4000)?, &change.whole);
+    let text = Reading::of("", whole, &beside, self::whole());
     let text = text.parts().concat();
     let changed = |text: &str| -> Vec<String> {
         let lines = text.lines().filter(|line| line.starts_with(['+', '-']));
         lines.map(str::to_owned).collect()
     };
-    assert_eq!(changed(&without_numbers(&text)), changed(&whole), "{text}");
+    assert_eq!(changed(&without_numbers(&text)), changed(whole), "{text}");
     let count = |call: &str| text.matches(call).count();
     let counts = ["    one();", "    two();", "    long();"].map(count);
     assert_eq!(counts, [20, 20, 3], "{text}");
