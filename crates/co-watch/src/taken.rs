@@ -29,7 +29,7 @@ use crate::{
 /// What stands outside the log of a row's task and tells what its time went to.
 #[derive(Clone, Copy)]
 pub(crate) struct Rests<'r> {
-    /// It tells when the owner held a row.
+    /// It tells when the owner held a row, and when its member was at rest.
     pub(crate) roster: &'r Roster,
     /// When each member reviewed requests of others.
     pub(crate) helped: &'r Helped,
@@ -72,7 +72,8 @@ impl<'t> Taken<'t> {
 
     /// The same as of its last turn before `until`.
     pub(crate) fn turned(&self, row: &Row, rests: Rests<'_>, until: Timestamp) -> Turned {
-        let held = rests.roster.held_times(self.task, row);
+        let mut held = rests.roster.held_times(self.task, row);
+        held.extend(rests.roster.rest_times(&self.take.name));
         let since = self.take.at.into()..until;
         let helped = rests.helped.beside(self.task, row.id());
         let RunTimes { turns, tests } = rests.runs.times(self.task, row.id(), until);

@@ -1085,18 +1085,22 @@ impl LockFolder {
         self.folder.join("run")
     }
 
-    /// The words that start `argv` under the whole lock, whoever asks: `argv` itself where this process runs under it already, as
-    /// the sign then does not read. A lock whose files are not laid is an error.
+    /// The words that start `argv` under the whole lock, whoever asks: `argv` itself where this process runs under either lock
+    /// already, as a sign then does not read. macOS starts no second one, and `argv` reads there what the process itself may.
+    /// A lock whose files are not laid is an error.
     pub fn holding(&self, argv: Vec<String>) -> io::Result<Vec<String>> {
-        match fs::read(self.folder.join(SIGNS[0])) {
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(argv),
-            Err(error) => Err(error),
-            Ok(_) => {
-                let profile = self.folder.join(PROFILE).display().to_string();
-                let lead = [SANDBOX.to_owned(), "-f".to_owned(), profile];
-                Ok(lead.into_iter().chain(argv).collect())
+        for sign in SIGNS {
+            match fs::read(self.folder.join(sign)) {
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                    return Ok(argv);
+                }
+                Err(error) => return Err(error),
             }
         }
+        let profile = self.folder.join(PROFILE).display().to_string();
+        let lead = [SANDBOX.to_owned(), "-f".to_owned(), profile];
+        Ok(lead.into_iter().chain(argv).collect())
     }
 
     /// Each file co lays there for `lock`: its name, its text and its mode.

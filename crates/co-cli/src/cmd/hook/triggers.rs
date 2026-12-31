@@ -198,6 +198,13 @@ pub struct PlainCode {
 impl PlainCode {
     /// Claude Code ends the hook after 10 s, and what it was to tell by then reaches nobody.
     const MOST: Duration = Duration::from_secs(5);
+    /// What a look and all before it in its hook take together at most: a second stays for what comes behind.
+    const HOOK: Duration = Duration::from_secs(9);
+
+    /// How long a look may take that has `within`, in a hook that ran for `spent`.
+    pub fn left(within: Duration, spent: Duration) -> Duration {
+        within.min(PlainCode::HOOK.saturating_sub(spent))
+    }
 
     fn within<'de, D: Deserializer<'de>>(written: D) -> Result<Duration, D::Error> {
         let written = SignedDuration::deserialize(written)?;

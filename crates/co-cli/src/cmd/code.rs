@@ -267,6 +267,51 @@ impl Reader {
     }
 }
 
+/// The indexes of the repository of a clone.
+pub(crate) struct Shelves<'h> {
+    here: &'h Here,
+    daemon: Shelf,
+    /// Those that builds made which somebody asked for.
+    asked_for: Vec<Shelf>,
+}
+
+impl<'h> Shelves<'h> {
+    /// Those of `here` in the daemon's folder `state`, beside the session's `own`.
+    pub(crate) fn of(here: &'h Here, state: &Path, own: Option<Shelf>) -> Shelves<'h> {
+        let daemon = Shelf::of(state, &here.repo);
+        let mut asked_for = vec![daemon.pointed()];
+        asked_for.extend(own);
+        Shelves {
+            here,
+            daemon,
+            asked_for,
+        }
+    }
+
+    /// That of the clone's last commit, else of the nearest one before; none where none is there.
+    pub(crate) fn last(&self) -> Result<Option<Index>, Refusal> {
+        let head = ["rev-parse", "--verify", "--quiet", "HEAD"];
+        let head = self.here.commit(&head)?;
+        Ok(head.map(|head| self.nearest(&head)).transpose()?.flatten())
+    }
+
+    /// The same for the commit `head`. Its own index tells it best: the daemon's, or one that somebody asked for.
+    fn nearest(&self, head: &Sha) -> Result<Option<Index>, Refusal> {
+        let (clone, runner) = (&self.here.clone, SteadyGit::default());
+        let mut found = None;
+        for shelf in [&self.daemon].into_iter().chain(&self.asked_for) {
+            if found.is_none() && shelf.holds(head)? {
+                found = shelf.nearest_index(clone, head, &runner)?;
+            }
+        }
+        if found.as_ref().is_none_or(|index| index.commit() != head) {
+            let nearest = self.daemon.nearest_index(clone, head, &runner)?;
+            found = nearest.or(found);
+        }
+        Ok(found)
+    }
+}
+
 /// The code of a clone with the index that tells who calls whom in it.
 pub(crate) struct Indexed {
     folder: PathBuf,
@@ -308,37 +353,17 @@ impl Indexed {
         let Some(head) = head else {
             return Ok(None);
         };
-        let daemon = Shelf::of(&company.state_dir()?, &here.repo);
-        // Whatever folder it is asked in, git follows none of the settings there.
-        let runner = SteadyGit::default();
-        // Its own last commit is told best: by the daemon, or by a build that somebody asked for.
-        let mut shelves = vec![daemon.clone(), daemon.pointed()];
-        shelves.extend(own(&here));
-        let nearest = |head: &Sha| -> Result<Option<Index>, Refusal> {
-            let mut found = None;
-            for shelf in &shelves {
-                if found.is_none() && shelf.holds(head)? {
-                    found = shelf.nearest_index(&here.clone, head, &runner)?;
-                }
-            }
-            if found.as_ref().is_none_or(|index| index.commit() != head) {
-                let nearest = daemon.nearest_index(&here.clone, head, &runner)?;
-                found = nearest.or(found);
-            }
-            Ok(found)
-        };
-        let mut found = nearest(&head)?;
+        let shelves = Shelves::of(&here, &company.state_dir()?, own(&here));
+        let mut found = shelves.nearest(&head)?;
         // Few are kept: that of the folder's commit is laid on an older one as well.
-        if at.is_some()
-            && found.is_none()
-            && let Some(own) =
-                here.commit(&["rev-parse", "--verify", "--quiet", "HEAD"])?
-        {
-            found = nearest(&own)?;
+        if at.is_some() && found.is_none() {
+            found = shelves.last()?;
         }
         let Some(index) = found else {
             return Ok(None);
         };
+        // Whatever folder it is asked in, git follows none of the settings there.
+        let runner = SteadyGit::default();
         let lent = LentRepo::empty(&runner, GIT).map_err(Refusal::of)?;
         let (lent, _) = lent.borrows_of(&here.clone).map_err(Refusal::of)?;
         let lent = lent
@@ -439,6 +464,18 @@ impl Indexed {
             write!(command, " {}", quoted(word)).ok();
         }
         command
+    }
+
+    /// What stands before the outline of `file`, which `holds` these items: where not all have a line, the command that prints
+    /// what stands behind the `first` ones.
+    fn heads(&self, file: &str, holds: &[Listed], first: usize) -> String {
+        let below = holds.get(first).zip(holds.last()).map(|(next, last)| {
+            let lines = next.at.line..last.at.line + 1;
+            let command = self.command(&[&Asked::written(file, &lines)]);
+            format!(", the first {first} here, and `{command}` prints the others")
+        });
+        let below = below.unwrap_or_default();
+        format!("\n{file} holds {}{below}:\n", holds.len())
     }
 
     /// `item` with what stands `around` it.
@@ -711,6 +748,8 @@ impl Indexed {
         // Blocks of lines share it: what one takes, the next ones lack.
         let mut left = room.saturating_sub(FRAME);
         let mut texts: Vec<&str> = Vec::new();
+        // The lists that are the outline of a file, with what it holds.
+        let mut outlines: Vec<(usize, String, Vec<Listed>)> = Vec::new();
         for word in names {
             let meant = self.meant(word, within);
             is_found |= meant != Meant::Nothing;
@@ -725,28 +764,23 @@ impl Indexed {
                     let lines = holds.iter().take(OUTLINE).map(|item| {
                         format!("{:>6}  `{}`, {}\n", item.at.line, item.name, item.what)
                     });
-                    let below = holds.get(OUTLINE).zip(holds.last());
-                    let below = below.map(|(first, last)| {
-                        let lines = first.at.line..last.at.line + 1;
-                        let place = Asked::written(&file, &lines);
-                        format!(
-                            ", the first {OUTLINE} here, and `{}` prints the others",
-                            self.command(&[&place])
-                        )
-                    });
-                    let below = below.unwrap_or_default();
-                    found.lists.push(List {
+                    let list = List {
                         title: format!("What {file} holds"),
-                        head: format!("\n{file} holds {}{below}:\n", holds.len()),
+                        head: self.heads(&file, &holds, 0),
                         count: holds.len(),
                         lines: lines.collect(),
-                    });
+                    };
+                    outlines.push((found.lists.len(), file, holds));
+                    found.lists.push(list);
                 }
                 Meant::Files(files) => {
                     let lines = files.iter().take(LISTED);
                     found.lists.push(List {
                         title: format!("Files that end with `{word}`{place}"),
-                        head: format!("\n{} files end with `{word}`:\n", files.len()),
+                        head: format!(
+                            "\n{} files end with `{word}`: ask for one by more of its path.\n",
+                            files.len()
+                        ),
                         count: files.len(),
                         lines: lines.map(|file| format!("- {file}\n")).collect(),
                     });
@@ -795,6 +829,15 @@ impl Indexed {
                 "\n{left} more places are left out: ask for fewer at once."
             )
             .ok();
+        }
+        let for_lists = printed
+            .part()
+            .saturating_sub(told.len() + MORE.len() + FRAME);
+        let mut lists = List::within(lists, for_lists);
+        for (nth, file, holds) in &outlines {
+            if let Some(list) = lists.get_mut(*nth) {
+                list.head = self.heads(file, holds, list.lines.len());
+            }
         }
         let taken =
             told.len() + lists.iter().map(|list| list.text().len()).sum::<usize>();
@@ -918,7 +961,7 @@ pub(crate) struct Beside {
     pub(crate) read: Option<String>,
     /// That of the look with what they have with the text.
     pub(crate) shown: Option<String>,
-    /// A name that was searched for and that the index holds.
+    /// A name that was searched for and that is one item of the index.
     pub(crate) knows: Option<String>,
     /// The text; empty where nothing is new.
     pub(crate) text: String,
@@ -936,10 +979,10 @@ impl Indexed {
         Ok(Source::of(of, lent, self.index.languages()))
     }
 
-    /// The first of `names` that its index holds.
+    /// The first of `names` that is one item alone.
     pub(crate) fn knows(&self, names: &[String]) -> Option<String> {
         let mut names = names.iter();
-        let known = names.find(|name| self.meant(name, None) != Meant::Nothing);
+        let known = names.find(|name| matches!(self.meant(name, None), Meant::One(..)));
         known.cloned()
     }
 
@@ -950,7 +993,7 @@ impl Indexed {
         (paths, from): (&BTreeSet<String>, &Path),
     ) -> Result<BTreeMap<String, String>, Refusal> {
         let languages = self.index.languages();
-        let mut texts = BTreeMap::new();
+        let mut asked = Vec::new();
         for path in paths {
             let end = Path::new(path).extension().and_then(|end| end.to_str());
             if !end.is_some_and(|end| languages.contains(end)) {
@@ -961,6 +1004,12 @@ impl Indexed {
                 Some(below) => (below, &*self.folder),
                 None => (path.as_str(), from),
             };
+            asked.push((path, from));
+        }
+        // One ask for all: at a commit each is a call of git.
+        source.reads(&asked)?;
+        let mut texts = BTreeMap::new();
+        for (path, from) in asked {
             if let Some(file) = source.file(path, from)?
                 && let Some(text) = source.text(&file)?
             {
@@ -1027,16 +1076,12 @@ impl Indexed {
             }
         }
         cut.sort_by_key(|(shown, _)| Reverse(*shown));
-        let left = cut.split_off(cut.len().min(LISTED)).len();
         for (_, item) in cut {
             if !found.named.contains(&item) {
                 let around = self.index.alone(&item);
                 found.items.push(self.wanted(&item, around));
                 found.named.push(item);
             }
-        }
-        if left > 0 {
-            writeln!(found.told, "\n{left} more functions have a hit: search in fewer files to have them whole.").ok();
         }
         let Found {
             told, items, lists, ..
@@ -1074,7 +1119,7 @@ impl Indexed {
         if told.is_empty() && lists.is_empty() && of_items.text.is_empty() {
             return Ok(beside);
         }
-        let text = format!("{begins}{told}{lists}{}", of_items.text);
+        let text = format!("{begins}{told}{}{lists}", of_items.text);
         let look = of_items.look((&self.repo, &text), &code);
         look.write(&reader.looks).map_err(Refusal::of)?;
         Ok(Beside {

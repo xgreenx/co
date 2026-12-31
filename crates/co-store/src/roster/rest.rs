@@ -1,9 +1,14 @@
 //! Members put to rest: `co` offers them no work until somebody ends their rest.
 
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    ops::Range,
+};
 
 use co_core::{
     At,
+    Body,
     MANAGER,
     Refusal,
     StaffLimits,
@@ -19,6 +24,7 @@ use super::{
     Member,
     Roster,
 };
+use crate::task::Task;
 
 /// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. It
 /// ends its open requests and answers what it owes; from then on its messages wait unread until its rest ends, as its rows
@@ -60,6 +66,51 @@ impl Roster {
     /// The rest that the member `name` was put to; none while it takes work.
     pub fn rest_of(&self, name: &str) -> Option<&Rest> {
         self.rests.get(name)
+    }
+
+    /// The sessions of the members put to rest.
+    pub(crate) fn resting(&self) -> BTreeSet<String> {
+        let members = self.members().iter();
+        let resting = members.filter(|member| self.rest_of(&member.name).is_some());
+        resting.map(|member| member.session.clone()).collect()
+    }
+
+    /// When the member `name` was at rest; a rest that stands has no end yet.
+    pub fn rest_times(&self, name: &str) -> Vec<Range<Timestamp>> {
+        let ended = self.ended_rests.get(name).into_iter().flatten().cloned();
+        let stands = self
+            .rest_of(name)
+            .map(|rest| rest.at.into()..Timestamp::MAX);
+        ended.chain(stands).collect()
+    }
+
+    /// When whoever had `row` of `task` was at rest: each of its takers from their take until the next one.
+    pub fn rests_on(&self, task: &Task, row: &str) -> Vec<Range<Timestamp>> {
+        let takes = task
+            .events_of(row)
+            .filter_map(|(_, event)| match &event.body {
+                Body::Taken(taken) => Some((Timestamp::from(event.at), &*taken.name)),
+                _ => None,
+            });
+        let takes: Vec<(Timestamp, &str)> = takes.collect();
+        let next = takes.iter().skip(1).map(|(at, _)| *at);
+        let had = takes.iter().zip(next.chain([Timestamp::MAX]));
+        let rests = had.flat_map(|((since, name), until)| {
+            let rests = self.rest_times(name).into_iter();
+            rests.map(move |rest| rest.start.max(*since)..rest.end.min(until))
+        });
+        rests.filter(|rest| !rest.is_empty()).collect()
+    }
+
+    /// Ends the rest of the member `name` at `at`, where one stands.
+    pub(crate) fn ends_rest(&mut self, name: &str, at: At) {
+        if let Some(rest) = self.rests.remove(name) {
+            let ended = rest.at.into()..at.into();
+            self.ended_rests
+                .entry(name.to_owned())
+                .or_default()
+                .push(ended);
+        }
     }
 
     /// The line at `now` by which `by` puts the member `name` to rest: one at rest stays there since the same moment, so an ask

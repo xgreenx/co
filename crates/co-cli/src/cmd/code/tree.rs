@@ -162,17 +162,34 @@ impl<'t> Source<'t> {
         files.iter().map(text).collect()
     }
 
+    /// The files that `path` may name, as somebody types it in the folder `from`.
+    fn places(&self, path: &str, from: &Path) -> impl Iterator<Item = String> {
+        let below = from.strip_prefix(self.top).unwrap_or(Path::new(""));
+        let starts = [below, Path::new("")];
+        starts
+            .map(|start| Source::plain(&start.join(path)))
+            .into_iter()
+            .flatten()
+    }
+
+    /// Reads at once whatever each path of `asked` may name in its folder; each is a file with code.
+    pub(crate) fn reads(&mut self, asked: &[(&str, &Path)]) -> Result<(), Refusal> {
+        let places = asked
+            .iter()
+            .flat_map(|(path, from)| self.places(path, from));
+        let places: BTreeSet<String> = places.collect();
+        self.texts(places.iter().map(String::as_str).collect())?;
+        Ok(())
+    }
+
     /// The file that `path` names, as somebody types it in the folder `from`, else at the top; none where there is none.
     pub(crate) fn file(
         &mut self,
         path: &str,
         from: &Path,
     ) -> Result<Option<String>, Refusal> {
-        let below = from.strip_prefix(self.top).unwrap_or(Path::new(""));
-        for start in [below, Path::new("")] {
-            let Some(file) = Source::plain(&start.join(path)) else {
-                continue;
-            };
+        let places: Vec<String> = self.places(path, from).collect();
+        for file in places {
             if self.may_read(&file)? && self.text(&file)?.is_some() {
                 return Ok(Some(file));
             }

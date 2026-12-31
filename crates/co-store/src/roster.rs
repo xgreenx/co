@@ -8,7 +8,10 @@ use std::{
     },
     fmt,
     mem,
-    ops::Not,
+    ops::{
+        Not,
+        Range,
+    },
     str::FromStr,
     time::SystemTime,
 };
@@ -606,6 +609,8 @@ pub struct Roster {
     pub fired: BTreeSet<String>,
     /// The members put to rest, by name.
     rests: BTreeMap<String, Rest>,
+    /// The rests that ended, by the member's name.
+    ended_rests: BTreeMap<String, Vec<Range<Timestamp>>>,
     /// The hold that stands, as the owner said it last.
     pub hold: Option<Hold>,
     /// The newest holds that no lift has ended.
@@ -724,7 +729,7 @@ impl Roster {
                 harness,
             } => {
                 self.fired.remove(&session);
-                self.rests.remove(&name);
+                self.ends_rest(&name, at);
                 self.names.insert(session.clone(), name.clone());
                 self.harnesses.insert(name.clone(), harness.clone());
                 let member = Member {
@@ -748,8 +753,8 @@ impl Roster {
                     member.persona = text;
                 }
             }
-            Change::Fired { name, .. } => {
-                self.rests.remove(&name);
+            Change::Fired { at, name } => {
+                self.ends_rest(&name, at);
                 if let Some(at) = self.members.iter().position(|m| m.name == name) {
                     let gone = self.members.remove(at);
                     self.leaves(gone.session);
@@ -796,9 +801,7 @@ impl Roster {
             Change::Rest(rest) => {
                 self.rests.insert(rest.name.clone(), rest);
             }
-            Change::RestEnd(end) => {
-                self.rests.remove(&end.name);
-            }
+            Change::RestEnd(end) => self.ends_rest(&end.name, end.at),
             Change::Agreed(agreed) => {
                 let round = (agreed.research.clone(), agreed.round);
                 self.agreed.insert(round, agreed);
@@ -1103,13 +1106,9 @@ impl Roster {
             .iter()
             .filter(|member| limits.off(&member.name).is_some());
         let gone = self.fired.iter().chain(off.map(|member| &member.session));
-        let resting = self
-            .members
-            .iter()
-            .filter(|member| self.rest_of(&member.name).is_some());
         Absent {
             gone: gone.cloned().collect(),
-            resting: resting.map(|member| member.session.clone()).collect(),
+            resting: self.resting(),
         }
     }
 
