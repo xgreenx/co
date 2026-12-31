@@ -868,6 +868,11 @@ impl Cli {
             Cli::tell_used();
             return code;
         }
+        if let Area::Server(ServerCommand::Picked(args)) = &self.command {
+            let code = args.alone();
+            Cli::tell_used();
+            return code;
+        }
         if let Err(e) = Settings::check() {
             let said = match (e, &self.command) {
                 (SettingsError::Missing(file), Area::Update(_)) => {

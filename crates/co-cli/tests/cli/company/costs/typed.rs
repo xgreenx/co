@@ -517,6 +517,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "self-merge off",
     "self-merge on",
     "server check",
+    "server picked",
     "server prepare",
     "server run",
     "settings check",

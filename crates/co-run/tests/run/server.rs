@@ -560,6 +560,7 @@ fn every_folder_is_built_at_one_path_behind_the_fence() -> Outcome {
         format!("--setenv MADE {home}/work/ada/loom/main.made "),
         "--ro-bind /sys /sys --tmpfs /run/user ".to_owned(),
         "--unshare-pid --die-with-parent ".to_owned(),
+        format!("--setenv CO_PROGRAM {}/co ", world.server.program.display()),
     ] {
         assert!(fenced.contains(&says), "{says}: {fenced}");
     }
