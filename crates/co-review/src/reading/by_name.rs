@@ -1,12 +1,9 @@
 //! Code that somebody asks for by its name, as one command prints it: the function or the type whole, then its callers, its
 //! types and its tests as far as there is room, and a line for each of the rest.
 
-use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
-    mem,
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
 };
 
 use co_callers::{
@@ -295,7 +292,7 @@ impl<'a> ByName<'a> {
         for group in &own {
             if asked.stands {
                 // It stands below its own name, and needs no other head.
-                item.extend(group.told(texts, shown).into_iter().skip(1));
+                item.extend(group.told(texts, shown, &[]).into_iter().skip(1));
             } else {
                 let is_long = asked.size > self.room;
                 item.extend(
@@ -367,13 +364,12 @@ impl<'a> ByName<'a> {
             lines += &format!("\nFurther up the call stack stand {unnamed} more.\n");
         }
         let room = left.saturating_sub(told.len() + lines.len());
-        // One caller of many that has no room leaves it to the others.
-        let single = groups.into_iter().flat_map(Group::split).collect();
-        let (whole, short) = shown.whole(single, texts, (room, room / LINES));
-        for group in Group::joined(whole) {
-            told.extend(group.told(texts, shown));
-        }
+        // They stand at no step, so one caller of many that has no room leaves it to the others.
+        let (whole, short) = shown.whole(groups, texts, (room, room / LINES));
         let short = Group::joined(short);
+        for group in Group::joined(whole) {
+            told.extend(group.told(texts, shown, &short));
+        }
         if !short.is_empty() {
             told += "\nNo room is left for the code of these. `co code <name>` prints one by itself, and `co code <file>:<line>` \
                      what stands at a line.\n";
@@ -544,35 +540,5 @@ impl<'a> Group<'a> {
         }));
         groups.retain(|group| !group.pieces.is_empty());
         groups
-    }
-
-    /// A group for each of its pieces.
-    fn split(self) -> impl Iterator<Item = Group<'a>> {
-        let Group {
-            section,
-            title,
-            step,
-            pieces,
-        } = self;
-        pieces.into_iter().map(move |piece| Group {
-            section,
-            title: title.clone(),
-            step,
-            pieces: vec![piece],
-        })
-    }
-
-    /// `groups` with those of one title that follow one another as one.
-    fn joined(groups: Vec<Group<'a>>) -> Vec<Group<'a>> {
-        let mut joined: Vec<Group<'a>> = Vec::new();
-        for mut group in groups {
-            match joined.last_mut() {
-                Some(last) if last.title == group.title => {
-                    last.pieces.append(&mut mem::take(&mut group.pieces));
-                }
-                _ => joined.push(group),
-            }
-        }
-        joined
     }
 }
