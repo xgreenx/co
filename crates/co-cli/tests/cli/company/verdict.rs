@@ -1676,7 +1676,7 @@ fn a_refused_verdict_says_that_its_answer_about_a_miss_is_recorded() {
     let refused = refused.0.expect_err("two words on one").to_string();
     assert!(refused.contains("say one of the two"), "{refused}");
     let says = "The answers by `--met` are recorded: say none of them again.";
-    assert!(refused.contains(says), "{refused}");
+    assert_eq!(refused.matches(says).count(), 1, "{refused}");
     assert!(refused.contains("is not kept: say it again"), "{refused}");
     assert!(!refused.contains("from before"), "{refused}");
     let judged = spoken.judged();
@@ -1691,6 +1691,31 @@ fn a_refused_verdict_says_that_its_answer_about_a_miss_is_recorded() {
     let (handed, said) = spoken.hands_in(&[&right[..], &["--met", &first]].concat());
     handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
     assert_eq!(spoken.judged().len(), 4);
+}
+
+/// Break: say so in the form's way alone, and an answer that is said again counts for another miss.
+#[test]
+fn a_refused_verdict_without_a_form_says_that_its_answer_is_recorded() {
+    let spoken = Spoken::new();
+    spoken.overlooks("https://github.com/ada/shop/pull/21");
+    let task = spoken.desk.task();
+    let both = "not-critical,covers:P-0001,not-covered:P-0001";
+    let line = [
+        "verdict", task, URL, "approve", "--sha", HEAD, "--checks", both,
+    ];
+    let met = ["--met", "1=once the race shows only under load"];
+    let refused = |words: &[&str]| {
+        let handed = spoken.desk.verdict_by(&mut Vec::new(), "auditor", words);
+        handed.expect_err("two words on one").to_string()
+    };
+    let says = "The answers by `--met` are recorded: say none of them again.";
+    let first = refused(&[&line[..], &met].concat());
+    assert!(first.contains("say one of the two"), "{first}");
+    assert_eq!(first.matches(says).count(), 1, "{first}");
+    assert_eq!(spoken.judged().len(), 1);
+    let second = refused(&line);
+    assert!(!second.contains(says), "{second}");
+    assert_eq!(spoken.judged().len(), 1);
 }
 
 /// Breaks: record of the words beside the form those of the last call alone; ask for them once more; lose one that no file asks

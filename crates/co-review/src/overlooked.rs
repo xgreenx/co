@@ -169,6 +169,14 @@ impl Missed for Task {
     }
 }
 
+/// What [`Company::judge_reviews`] read and did.
+pub struct ReviewsRead {
+    /// The tasks, as they were before it.
+    pub tasks: Listing,
+    /// Whether it recorded answers: what is still open has other numbers then.
+    pub is_recorded: bool,
+}
+
 impl Company<'_> {
     /// What the reviews of `own` in `tasks` missed by `until`, the newest first. Each once: nothing it answered for, on
     /// whichever task, and nothing of a closed one, whose words stay with its members.
@@ -231,12 +239,12 @@ impl Company<'_> {
 
     /// Records in `task_id` what this session's member says of what its reviews had missed by its last verdict, before
     /// its next one. Refused while it has not said it of each. Where it owes nothing, the answers are those of a command
-    /// sent again, and nothing is written. The tasks as they were read for it come back.
+    /// sent again, and nothing is written.
     pub fn judge_reviews(
         &mut self,
         task_id: &TaskId,
         answers: &[MetAnswer],
-    ) -> Result<Listing, CompanyError> {
+    ) -> Result<ReviewsRead, CompanyError> {
         let directory = Directory::load(self.store)?;
         let own = directory
             .member(&self.session)
@@ -251,11 +259,17 @@ impl Company<'_> {
                 .map(|given| given.at)
         });
         let Some(last) = last.max() else {
-            return Ok(listing)
+            return Ok(ReviewsRead {
+                tasks: listing,
+                is_recorded: false,
+            });
         };
         let owed = self.owed(tasks, &own, last.into())?;
         if owed.is_empty() {
-            return Ok(listing);
+            return Ok(ReviewsRead {
+                tasks: listing,
+                is_recorded: false,
+            });
         }
         let asked = Asked::of(owed, answers)?;
         if !asked.answered() {
@@ -278,6 +292,9 @@ impl Company<'_> {
             self.append(write, task_id.as_str(), ReviewsJudged { met }.into(), None)?;
             Ok::<_, CompanyError>(())
         })?;
-        Ok(listing)
+        Ok(ReviewsRead {
+            tasks: listing,
+            is_recorded: true,
+        })
     }
 }
