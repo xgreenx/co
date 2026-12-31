@@ -1955,15 +1955,17 @@ fn the_index_of_a_judged_head_outlives_its_request_for_a_while() {
         file.and_then(|file| file.set_modified(long_ago))
             .expect("set back");
     }
-    let mut stay = |minutes, open: &[UnderReview]| {
-        yard.pass(minutes, open);
+    // A repository without an open request is out of work, and nobody looks at its indexes.
+    let other = yard.request(8, 6);
+    let mut stay = |minutes, open: &[&UnderReview]| {
+        let open: Vec<_> = open.iter().map(|one| (*one).clone()).collect();
+        yard.pass(minutes, &open);
         [&judged, &pushed, &last]
             .map(|one| yard.desk.shelf().holds(&one.head).expect("a look"))
     };
-    let open = slice::from_ref(&last);
-    assert_eq!(stay(1000, open), [true, false, true], "it is open");
-    assert_eq!(stay(179, &[]), [true, false, false], "it closed");
-    assert_eq!(stay(180, &[]), [false; 3], "two hours later");
+    assert_eq!(stay(1000, &[&last, &other]), [true, false, true], "open");
+    assert_eq!(stay(179, &[&other]), [true, false, false], "it closed");
+    assert_eq!(stay(180, &[&other]), [false; 3], "two hours later");
 }
 
 /// Break: ask for the name of a main branch only as a pass begins, and a head of ours waits for the end of all that commands
