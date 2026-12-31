@@ -348,6 +348,23 @@ fn a_message_that_a_call_beside_the_last_act_brought_is_read_first() -> Outcome 
     Ok(())
 }
 
+/// A rule whose file is too long for a hook stands behind the output of the last act itself. Break: look at the hook's own text
+/// alone, and the turn ends over a rule that nobody read.
+#[test]
+fn a_rule_behind_the_output_of_the_last_act_is_read_first() -> Outcome {
+    let desk = Desk::open(Some(Vec::new()))?;
+    let rules = desk.home.path().join(".claude/skills/rust-rules");
+    fs::create_dir_all(&rules)?;
+    fs::write(rules.join("SKILL.md"), "- No `unwrap`.\n".repeat(1_000))?;
+    Lines::of(&Home::at(desk.home.path())).renew(CONVERSATION, Some("developer"))?;
+    let command = format!("cargo check && {LAST}");
+    for goes_on in [true, false] {
+        desk.went_through(Duration::ZERO)?;
+        assert_eq!(desk.goes_on(&command, None)?, goes_on);
+    }
+    Ok(())
+}
+
 /// Claude Code runs the hook of a call that ends behind the last act, and the model reads nothing of it. Breaks: post the
 /// messages there, where they count as delivered; or go on so where the turn did not end.
 #[test]
