@@ -743,7 +743,7 @@ fn a_question_goes_through_the_door_and_its_answer_comes_back() -> Outcome {
         .change(|handed| handed.forget([unthreaded(ask.message.clone())], now))?;
     assert!(door.forgot_any(&messages).expect("an answer"));
     let forgotten = door.forgotten(&messages).expect("an answer");
-    assert_eq!(forgotten, [ask.message.clone()]);
+    assert_eq!(forgotten, [ask.message]);
     for (n, is_forgotten) in [(9, true), (1, false)] {
         let talk = TalkBefore {
             message: message(n),
