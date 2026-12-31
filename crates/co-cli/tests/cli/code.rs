@@ -583,6 +583,45 @@ fn a_list_is_compared_with_none_older_than_the_last() -> Outcome {
     Ok(())
 }
 
+/// Break: pass over the last list since the file of its item did not read then, and one from before that is told as the last.
+#[test]
+fn a_list_of_a_time_when_its_file_did_not_read_counts_as_the_last() -> Outcome {
+    let mut world = World::with("fn of() {\n}\n")?;
+    // The file of the item is a link that stays, so that only what it leads to stops reading.
+    let (real, outside, calls) = (
+        world.clone.join("src/real.rs"),
+        world.folder.path().join("outside.rs"),
+        world.clone.join("src/calls.rs"),
+    );
+    let main = world.clone.join("src/main.rs");
+    fs::rename(&main, &real)?;
+    symlink("real.rs", &main)?;
+    let callers = "fn a() { of(); }\nfn b() { of(); }\n";
+    fs::write(&calls, callers)?;
+    world.head = world.clone.commit_all("callers");
+    let by = [(1, 1, "Named"), (2, 2, "Named")];
+    world.keeps(&[
+        Of("of", "src/main.rs", [1, 1, 2], false, false, &by),
+        Of("a", "src/calls.rs", [1, 1, 1], false, false, &[]),
+        Of("b", "src/calls.rs", [2, 2, 2], false, false, &[]),
+    ])?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    let ask = ["--callers", "0", "of"];
+    asks.reads(&ask)?;
+    fs::rename(&real, &outside)?;
+    symlink(&outside, &real)?;
+    fs::write(&calls, callers.replace("fn b", "// It calls.\nfn b"))?;
+    let moved = asks.reads(&ask)?;
+    assert!(moved.contains("- `b` src/calls.rs:3"), "{moved}");
+    fs::remove_file(&real)?;
+    fs::rename(&outside, &real)?;
+    fs::write(&calls, callers)?;
+    let back = asks.reads(&ask)?;
+    assert!(back.contains("- `b` src/calls.rs:2"), "{back}");
+    Ok(())
+}
+
 /// Break: compare the lists of two items whose file lies outside of the folder, and the callers of one are told as gone.
 #[test]
 fn a_list_of_an_item_that_does_not_read_is_told_whole() -> Outcome {
