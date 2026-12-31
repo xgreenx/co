@@ -1796,7 +1796,7 @@ impl Plain<'_> {
 
     /// What `co hook post` adds to the answer of `call`, beside it or behind its output, which stays as it was.
     fn told_of(&self, call: ToolCall) -> Outcome<String> {
-        let stdout = call.tool_response.clone().and_then(shown);
+        let stdout = call.tool_response.clone().and_then(ToolResponse::shown);
         let stdout = stdout.unwrap_or_default();
         let (beside, reads) = self.answers(call)?;
         let Some(reads) = reads else {
@@ -1867,15 +1867,21 @@ impl Plain<'_> {
             additional_context,
             updated_tool_output,
         } = output.hook_specific_output;
-        let reads = updated_tool_output.and_then(shown);
+        let reads = updated_tool_output.and_then(ToolResponse::shown);
         Ok((additional_context, reads))
     }
 }
 
-/// What a tool showed by its `answer`.
-fn shown(answer: ToolResponse) -> Option<String> {
-    let file = answer.file.map(|file| file.content);
-    answer.stdout.or(answer.content).or(file)
+trait Shows {
+    /// What the tool showed.
+    fn shown(self) -> Option<String>;
+}
+
+impl Shows for ToolResponse {
+    fn shown(self) -> Option<String> {
+        let file = self.file.map(|file| file.content);
+        self.stdout.or(self.content).or(file)
+    }
 }
 
 /// The lines `lines` of [`MAIN`], as `sed` prints them.

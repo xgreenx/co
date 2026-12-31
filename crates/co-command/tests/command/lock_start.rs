@@ -34,7 +34,7 @@ fn a_program_starts_under_one_lock_alone() -> Result<(), Box<dyn Error>> {
         let files = files.parent().ok_or("a folder")?;
         // As a lock closes them.
         for sign in closed {
-            fs::set_permissions(files.join(sign), Permissions::from_mode(0))?;
+            fs::set_permissions(files.join(sign), Permissions::from_mode(0o0))?;
         }
         let words = folder.holding(argv.clone())?;
         assert!(words.ends_with(&argv), "{words:?}");
