@@ -25,6 +25,15 @@ use crate::cmd::hook::{
     },
 };
 
+/// The commands that a look passes over: those whose files are not of this machine, and those of `co` that print code, which
+/// know what they printed.
+const PASSED_OVER: [&[&str]; 5] = [
+    &["ssh"],
+    &["docker"],
+    &["co", "code"],
+    &["co", "pr", "diff"],
+    &["co", "pr", "take"],
+];
 /// The programs that show nothing of a file that they are given.
 const SHOW_NOTHING: [&str; 8] =
     ["echo", "printf", "cd", "ls", "mkdir", "test", "[", "sleep"];
@@ -58,6 +67,27 @@ enum Where {
     Given,
     /// It reads none of them as it stands.
     Nowhere,
+}
+
+impl Valued {
+    /// Whether a look passes over the line, since it holds one of [`PASSED_OVER`].
+    pub(crate) fn is_passed_over(&self) -> bool {
+        self.commands.iter().any(|command| {
+            let words = command
+                .words
+                .iter()
+                .skip_while(|word| set_by(word).is_some());
+            let words: Vec<&str> = words
+                .enumerate()
+                .map(|(nth, word)| match (nth, word.rsplit_once('/')) {
+                    // A program may be named by its path.
+                    (0, Some((_, program))) => program,
+                    _ => word,
+                })
+                .collect();
+            PASSED_OVER.iter().any(|passed| words.starts_with(passed))
+        })
+    }
 }
 
 impl Named {
@@ -141,18 +171,22 @@ impl Named {
             let is_short = word.starts_with('-') && !word.starts_with("--");
             is_short && word.contains(['r', 'R']) || word == "--recursive"
         };
-        self.searches_folder |=
-            is_search && (program == "rg" && !is_piped || words.iter().any(is_deep));
-        // A name behind an option is its value, and the first one of a search its pattern.
-        let named = words.windows(2).filter(|pair| !pair[0].starts_with('-'));
-        let named = named
-            .map(|pair| &pair[1])
-            .filter(|word| !word.starts_with('-'));
-        let is_untold = |word: &String| {
+        // The first of a search is its pattern. Behind an option of another program stands its value.
+        let named = words.windows(2).filter_map(|pair| match pair {
+            [before, word] if is_search || !before.starts_with('-') => Some(word),
+            _ => None,
+        });
+        let named = named.filter(|word| !word.starts_with('-'));
+        let files: Vec<_> = named.skip(usize::from(is_search)).collect();
+        // `src/*.rs` names files that the line does not tell.
+        let is_wide = files.iter().any(|file| file.contains('*'));
+        let is_of_folder = !is_piped && (program == "rg" || is_wide);
+        self.searches_folder |= is_search && (is_of_folder || words.iter().any(is_deep));
+        let is_untold = |word: &&String| {
             let name = word.strip_prefix('$');
             name.is_some_and(|name| !name.is_empty() && name.chars().all(is_of_name))
         };
-        self.reads_untold |= named.skip(usize::from(is_search)).any(is_untold);
+        self.reads_untold |= files.iter().any(is_untold);
     }
 
     /// Takes `<commit>:<path>`, whose path a function or a loop may be given.

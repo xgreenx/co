@@ -401,18 +401,30 @@ pub(crate) struct Indexed {
 }
 
 impl Indexed {
-    /// That of the clone that holds `folder`, or of the commit `at` there; none where no commit at or before that, or the last
-    /// one of the folder, has an index.
+    /// That of the clone that holds `folder`, or of the commit `at` there or in the daemon's copy that the folder is; none where no
+    /// commit at or before that, or the last one of the folder, has an index.
     pub(crate) fn at(
         folder: &Path,
         at: Option<&str>,
         company: &Company<'_>,
         own: impl FnOnce(&Here) -> Option<Shelf>,
     ) -> Result<Option<Indexed>, Unread> {
-        if GitDir::of(folder).is_none() {
+        // A copy has no files of its own, so it is read at a commit alone.
+        let copy = match at {
+            Some(_) => StateCopies::of(company.state_dir()?).read_at(folder),
+            None => None,
+        };
+        let is_named = copy.is_some();
+        if !is_named && GitDir::of(folder).is_none() {
             return Err(Unread::NoClone(folder.to_owned()));
         }
-        let here = Here::of(folder, &company.records_home()?)?;
+        let here = match copy {
+            Some(repo) => Here {
+                clone: folder.to_owned(),
+                repo,
+            },
+            None => Here::of(folder, &company.records_home()?)?,
+        };
         let head = Indexed::commit(&here, at.unwrap_or("HEAD"))?;
         if let (Some(at), None) = (at, &head) {
             return Err(Unread::NoCommit {
@@ -427,7 +439,11 @@ impl Indexed {
             Some(_) => Tree::Commit(head.clone()),
             None => Tree::Folder,
         };
-        Ok(Indexed::read((&here, None), (head, tree), company, own)?)
+        let indexed = Indexed::read((&here, None), (head, tree), company, own)?;
+        Ok(indexed.map(|indexed| Indexed {
+            is_named,
+            ..indexed
+        }))
     }
 
     /// That of `commit` of `repo`, from the daemon's copy or the clone of it that holds `folder`, whichever has it. Where both lack
@@ -1248,11 +1264,8 @@ impl Indexed {
             told, items, lists, ..
         } = found;
         let begins = format!(
-            "The whole functions of which that shows a part, by `co code{}`{}.\n",
-            match &self.tree {
-                Tree::Commit(at) => format!(" --at {}", at.short_sha()),
-                Tree::Folder => String::new(),
-            },
+            "The whole functions of which that shows a part, by `{}`{}.\n",
+            self.command(&[]),
             match callers {
                 true => format!(
                     "; who calls whom is read at {}",

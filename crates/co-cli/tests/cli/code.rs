@@ -2440,8 +2440,51 @@ fn a_clone_called_co_is_read_as_any_other() -> Outcome {
     let read = format!("cd {} && sed -n 3,7p src/main.rs", world.clone.display());
     let told = plain.adds(&read, &cut(3..8))?;
     assert!(told.contains("     2  fn start() {\n"), "{told}");
-    let of_co = "co code src/main.rs:3-7 && sed -n 3,7p src/main.rs";
-    assert_eq!(plain.adds(of_co, &cut(3..8))?, "");
+    for of_co in [
+        "co code src/main.rs:3-7",
+        "CO=bin/co; $CO code src/main.rs:3-7",
+        "/x/bin/co pr diff https://github.com/acme/station/pull/7",
+        "co pr take https://github.com/acme/station/pull/7",
+        "ssh there true",
+    ] {
+        let command = format!("{of_co} && sed -n 3,7p src/main.rs");
+        assert_eq!(plain.adds(&command, &cut(3..8))?, "", "{command}");
+    }
+    Ok(())
+}
+
+/// Break: pass over what a line reads since it calls `co` too, for what prints no code.
+#[test]
+fn a_read_beside_another_call_of_co_brings_its_functions() -> Outcome {
+    let world = World::adding()?;
+    let read = "git show \"${H}:src/main.rs\" | sed -n 3,7p";
+    let link = "https://github.com/acme/station/pull/7";
+    let line = format!("H={}; {read}; co verdict {link}", world.head);
+    let told = Plain::of(&world).adds(&line, &cut(3..8))?;
+    assert!(told.contains("     2  fn start() {\n"), "{told}");
+    Ok(())
+}
+
+/// Breaks: refuse the daemon's copy, which is no clone with files; or tell a command that its reader can type in no folder.
+#[test]
+fn a_read_in_the_daemon_s_copy_brings_its_functions() -> Outcome {
+    let world = World::adding()?;
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let state = Home::at(world.folder.path()).state_dir(&id);
+    let copies = state.join("copies/callers/acme");
+    fs::create_dir_all(&copies)?;
+    let copy = copies.join("station.git").display().to_string();
+    world.clone.run(&["clone", "-q", "--bare", ".", &copy]);
+    fs::write(
+        world.clone.join("src/main.rs"),
+        MAIN.replace("kept", "held"),
+    )?;
+    let head = &world.head;
+    let read = format!("git -C '{copy}' show '{head}:src/main.rs' | sed -n 3,7p");
+    let told = Plain::of(&world).adds(&read, &cut(3..8))?;
+    assert!(told.contains(STOP.trim_end()), "{told}");
+    let at = format!("by `co code --at acme/station@{head}`");
+    assert!(told.contains(&at), "{told}");
     Ok(())
 }
 
@@ -2584,6 +2627,14 @@ fn a_commit_that_the_command_does_not_tell_brings_nothing() -> Outcome {
         (
             "git grep -n 'let gone' HEAD; rg -n 'let kept'",
             "src/main.rs:7:    let kept = Kept;",
+        ),
+        (
+            "git grep -n 'let gone' HEAD; grep -n 'let kept' src/*.rs",
+            "src/main.rs:7:    let kept = Kept;",
+        ),
+        (
+            "F=$(ls src/main.rs); git show HEAD:src/main.rs | head -0; grep -n 'let kept' $F",
+            "7:    let kept = Kept;",
         ),
         (
             "for f in src/main.rs; do git show HEAD:$f | head -0; sed -n 6,7p $f; done",

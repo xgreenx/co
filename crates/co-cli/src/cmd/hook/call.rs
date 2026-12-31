@@ -110,11 +110,6 @@ impl ToolInput {
         self.commands().flat_map(|words| words.skip(1))
     }
 
-    /// The program that starts each command of [`ToolInput::typed`].
-    pub(crate) fn programs(&self) -> impl Iterator<Item = &str> {
-        self.commands().filter_map(|mut words| words.next())
-    }
-
     /// The words of each command of [`ToolInput::typed`].
     fn commands(&self) -> impl Iterator<Item = impl Iterator<Item = &str>> {
         let commands = self
