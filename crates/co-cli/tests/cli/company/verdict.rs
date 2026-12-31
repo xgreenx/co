@@ -79,6 +79,21 @@ fn an_approve_is_handed_to_the_daemon_and_wakes_nobody_once_the_reviews_are_comp
     assert_eq!(desk.sent.waiting(), 0);
 }
 
+/// Break: go by what the thread wrote down, and the writer is told to wake a lead whom nobody waits for.
+#[test]
+fn a_verdict_names_no_reviewer_whom_the_author_s_approve_stands_for() {
+    let mut desk = Desk::new();
+    desk.github.add(URL, HEAD, &["src/menu.rs"]);
+    let table = desk.build.join("approvals.toml");
+    let sample = fs::read_to_string(&table).expect("the sample table");
+    fs::remove_file(&table).expect("the shipped table");
+    let own = "[gate.merge.own_checks]\n";
+    let named = format!("{own}\"{REPO}\" = [\"{}\"]\n", desk.task());
+    fs::write(&table, sample.replace(own, &named)).expect("the table");
+    let out = desk.approve(&["developer", "peer"]);
+    assert!(!out.contains("notify "), "{out}");
+}
+
 /// test_a_message_that_fails_leaves_the_verdict. Break: return a failed word to the daemon as the
 /// command's refusal, and the member reruns a verdict that landed.
 #[test]

@@ -17,7 +17,6 @@ use co_github::{
     AsTold,
     Blocked,
     ByPr,
-    Carried,
     GitHubError,
     MergeState,
 };
@@ -27,6 +26,7 @@ use co_store::{
         Listing,
         Said,
         Task,
+        TellsTurns,
         Turn,
     },
 };
@@ -132,7 +132,7 @@ impl<'t> Company<'t> {
     }
 
     /// Its PRs at their merge turn.
-    pub(crate) fn at_merge(&self, carried: &Carried) -> AtMerge {
+    pub(crate) fn at_merge(&self, carried: &dyn TellsTurns) -> AtMerge {
         let mut said = BTreeMap::new();
         let prs = self
             .links
@@ -141,8 +141,8 @@ impl<'t> Company<'t> {
             .filter_map(|(pr, task)| Some((*pr, *task, self.ours.get(*pr)?)))
             .filter(|(_, _, item)| !item.parked())
             .filter(|(pr, task, _)| {
-                let mut carry = AsTold(carried);
-                let mut turns = task.turns(&mut carry);
+                let mut carry = AsTold(carried.as_ref());
+                let mut turns = task.turns(&mut carry).by(carried);
                 let Ok(turn) = turns.turn(*pr);
                 let Some(turn) = turn.filter(Turn::is_complete) else {
                     return false;

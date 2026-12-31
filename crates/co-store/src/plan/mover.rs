@@ -4,14 +4,16 @@ use std::fmt;
 
 use crate::{
     order::Subtask,
-    task::Turn,
+    task::{
+        TellsTurns,
+        Turn,
+    },
 };
 use co_core::{
     At,
     Group,
     PullRequestRef,
 };
-use co_github::Carried;
 use serde::{
     Deserialize,
     Serialize,
@@ -156,8 +158,8 @@ impl Movers for Unjudged {
 pub struct Judged<'j> {
     /// How each was judged.
     pub movers: &'j dyn Movers,
-    /// Which verdicts of earlier commits count in its thread.
-    pub carried: &'j Carried,
+    /// Which verdicts of earlier commits count in its thread, and which reviews it needs.
+    pub carried: &'j dyn TellsTurns,
     /// The time.
     pub now: At,
 }

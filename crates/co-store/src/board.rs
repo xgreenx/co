@@ -73,6 +73,7 @@ use crate::{
         Stepped,
         Task,
         Tasks,
+        TellsTurns,
         Turn,
     },
 };
@@ -109,8 +110,8 @@ pub struct Printed(pub String);
 /// How many of the owner's decisions hold in each open task of a store that has one, which co-store cannot read itself.
 pub type DecisionCounts = dyn Fn(&ReadStore) -> BTreeMap<String, usize> + Send + Sync;
 
-/// Which verdicts of earlier commits count, as GitHub last told whoever keeps it.
-pub type TellsCarried = dyn Fn() -> Arc<dyn AsRef<Carried>> + Send + Sync;
+/// Which verdicts of earlier commits count, as GitHub last told whoever keeps it, and which reviews the open requests need.
+pub type TellsCarried = dyn Fn() -> Arc<dyn TellsTurns> + Send + Sync;
 
 /// The daemon's answer to [`BoardRoute`], from its store as it stands at each ask.
 pub struct Boards {
@@ -137,7 +138,7 @@ impl Boards {
         let told = (self.carried)();
         let judged = Judged {
             movers: &*self.movers,
-            carried: (*told).as_ref(),
+            carried: &*told,
             now: self.store.now().into(),
         };
         Ok(Printed(match form {
@@ -286,8 +287,8 @@ impl Listed {
                 .map(|(claude, _)| claude.clone())
                 .collect(),
         };
-        let mut carry = AsTold(judged.carried);
-        let mut turns = task.turns(&mut carry);
+        let mut carry = AsTold(judged.carried.as_ref());
+        let mut turns = task.turns(&mut carry).by(judged.carried);
         let prs = task
             .prs
             .iter()
@@ -507,8 +508,8 @@ impl Table {
 
     /// A line for each PR of `task`: merged or closed, else whose move it waits on.
     fn prs(task: &Task, judged: &Judged<'_>) -> Vec<String> {
-        let mut carry = AsTold(judged.carried);
-        let mut turns = task.turns(&mut carry);
+        let mut carry = AsTold(judged.carried.as_ref());
+        let mut turns = task.turns(&mut carry).by(judged.carried);
         let line = |name: &ChangeName| {
             let pr = task.shown_by(name)?;
             if let Some(settled) = task.settled.get(pr) {

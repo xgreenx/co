@@ -219,7 +219,7 @@ where
             tests: &tests,
             judged: Judged {
                 movers: &*self.movers,
-                carried: (*carried).as_ref(),
+                carried: &*carried,
                 now: self.clock.now().into(),
             },
         };

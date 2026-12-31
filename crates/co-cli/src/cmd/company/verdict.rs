@@ -103,9 +103,14 @@ use co_store::{
     },
     store::Store,
     task::{
+        ByThread,
         Carries,
         CarryError,
+        Facts,
+        FactsAt,
+        Needs,
         Of,
+        OwnChecks,
         ROUND,
         Task,
         Tasks as _,
@@ -1069,18 +1074,40 @@ impl Given {
         }
         let roster = Roster::of(store)?;
         let gone = roster.gone(&place.build().limits().map_err(Refusal::of)?);
+        let at = live.as_ref().zip(self.said.sha.as_ref());
+        let at = at.and_then(|(live, sha)| Some((sha, live.at(sha)?)));
+        let head = at.map(|(_, head)| head);
+        let now = match pr.zip(at) {
+            Some((pr, (sha, head))) => {
+                let table = &config.approvals.merge;
+                // The other tasks that link it are read only where this one lets its author stand for them.
+                let own = table.on_own_checks(&pr.repo, &task.id) && {
+                    let listing = store.tasks()?;
+                    let links = listing.iter().filter(|task| task.prs.contains_key(pr));
+                    OwnChecks::<()>::allowed(table, pr, links)
+                };
+                Some(FactsAt {
+                    sha,
+                    facts: Facts {
+                        config,
+                        repo: &pr.repo,
+                        paths: Some(&head.files),
+                        own,
+                        is_merged: false,
+                    },
+                })
+            }
+            None => None,
+        };
         let written = Written {
             task: &task,
             change,
             thread: store.root().join(&task.id).join(Task::thread_path(change)),
             roster: &roster,
             gone: &gone,
+            now,
         };
         out.print(format_args!("thread: {}\n", written.thread.display()))?;
-        let head = live
-            .as_ref()
-            .zip(self.said.sha.as_ref())
-            .and_then(|(live, sha)| live.at(sha));
         if approves
             && let Some((pr, head)) = pr.zip(head)
             && let Some(asked) = co.decision_to_name(&task, (pr, member), &head.files)
@@ -1193,6 +1220,8 @@ struct Written<'t> {
     roster: &'t Roster,
     /// Who has no part in the round.
     gone: &'t Absent,
+    /// What the write read of it at the commit it names; none where it read no files.
+    now: Option<FactsAt<'t>>,
 }
 
 impl Written<'_> {
@@ -1256,7 +1285,12 @@ impl Written<'_> {
     ) -> Result<(), Refusal> {
         let (task, change) = (self.task, self.change);
         match task.hears_of(change, self.gone) {
-            Some(to) if task.turns(co.carry.as_mut()).complete(change)? => {
+            Some(to)
+                if task
+                    .turns(co.carry.as_mut())
+                    .by(&ByThread)
+                    .complete(change)? =>
+            {
                 let opened = task.unshown(&change.subject());
                 let here = |repo: &Repo| places().iter().any(|place| place.repo == *repo);
                 let merges_here = opened.is_some_and(|opened| here(&opened.repo));
@@ -1340,7 +1374,11 @@ impl Written<'_> {
             out.print(format_args!("{}: no one to wake\n", settled.body.state))?;
             return Ok(());
         }
-        let Some(turn) = task.turns(carry).turn(pr)? else {
+        let needs: &dyn Needs = match &self.now {
+            Some(now) => now,
+            None => &ByThread,
+        };
+        let Some(turn) = task.turns(carry).by(needs).turn(pr)? else {
             return Ok(());
         };
         if turn.is_complete() {

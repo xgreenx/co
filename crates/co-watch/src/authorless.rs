@@ -33,11 +33,13 @@ use co_messages::{
 };
 use co_store::{
     Mover,
+    board::TellsCarried,
     index::Index,
     raised::TaskQuestions,
     roster::Roster,
     settings::Settings,
     task::{
+        Needs,
         Of,
         Task,
     },
@@ -70,6 +72,8 @@ pub struct Authorless<G> {
     pub github: Arc<G>,
     /// The commits' parents, by which a merge of the base carries a verdict.
     pub known: Known,
+    /// Which reviews each request needs now.
+    pub turns: Box<TellsCarried>,
     /// Whether the last pass left a request unread, as its account's limit was used up.
     pub unread: bool,
 }
@@ -130,14 +134,14 @@ impl Orphan {
         &self,
         state: &MergeState,
         ci: Option<&Ci>,
-        carry: &mut Carry<'_>,
+        (carry, needs): (&mut Carry<'_>, &dyn Needs),
         now: At,
     ) -> Result<Vec<&'static str>, CarryError> {
         if state.state != PrState::Open {
             return Ok(Vec::new());
         }
         let mut asks = Vec::new();
-        let mut turns = self.task.turns(carry);
+        let mut turns = self.task.turns(carry).by(needs);
         let turn = turns.turn(&self.pr)?;
         if let Some(turn) =
             turn.filter(|turn| matches!(turn.mover(now), Some(Mover::Author(_))))
@@ -217,6 +221,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
         self.unread = !(unread.is_empty() && unchecked.is_empty());
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         carry.expect(&prs.iter().collect::<Vec<_>>());
+        let needs = (self.turns)();
         let mut lines: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         for orphan in orphans {
             if let Some(error) = unread.why(&orphan.pr).or(unchecked.why(&orphan.pr)) {
@@ -230,7 +235,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
             let asks = match orphan.asks(
                 state,
                 checks.get(&orphan.pr),
-                &mut carry,
+                (&mut carry, &*needs),
                 now.into(),
             ) {
                 Ok(asks) => asks,

@@ -250,8 +250,8 @@ impl Reasons {
             tests,
             judged,
         } = *told;
-        let mut carry = AsTold(judged.carried);
-        let mut turns = task.turns(&mut carry);
+        let mut carry = AsTold(judged.carried.as_ref());
+        let mut turns = task.turns(&mut carry).by(judged.carried);
         for (pr, by) in task.unsettled_pr_links() {
             let Some(name) = reader.member(by) else {
                 continue

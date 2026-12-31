@@ -30,6 +30,8 @@ pub(crate) enum Why {
     Reviewed,
     /// Its task was written to.
     Written,
+    /// It needs other reviews: by the settings, its tags or its files.
+    Needs,
     /// GitHub was working out whether it merges.
     Working,
     /// The look before did not read what an event had moved.
@@ -55,6 +57,7 @@ impl fmt::Display for Why {
             Why::Head => "a new head",
             Why::Reviewed => "reviews at another head",
             Why::Written => "its task",
+            Why::Needs => "other reviews it needs",
             Why::Working => "GitHub works it out",
             Why::Owed => "a look that failed",
             Why::Late => "an answer right after its event",

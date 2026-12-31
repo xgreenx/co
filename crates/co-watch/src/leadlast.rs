@@ -50,12 +50,17 @@ use co_messages::{
     },
 };
 use co_store::{
+    board::TellsCarried,
     called::called,
     index::Index,
     raised::TaskQuestions,
     roster::Absent,
     settings::Settings,
-    task::Task,
+    task::{
+        Needed,
+        Needs,
+        Task,
+    },
 };
 use jiff::Timestamp;
 use serde::{
@@ -93,6 +98,8 @@ pub struct LeadLast<G> {
     pub github: Arc<G>,
     /// Which earlier verdicts count at a head, kept by the events that come.
     pub carry: Arc<KeptCarry>,
+    /// Which reviews each request needs now.
+    pub turns: Box<TellsCarried>,
     /// Whose lead's verdict the reviewers' calls ask for: this duty asks of those only the changes to decide.
     pub settings: Settings,
     /// What the passes before found.
@@ -102,8 +109,9 @@ pub struct LeadLast<G> {
 /// What a pass leaves for the next one.
 #[derive(Debug, Default)]
 pub struct Looked {
-    /// What each open request waited for, and how many events its task had then: it waits for the same until another.
-    waits: HashMap<PullRequestRef, (usize, Option<Wait>)>,
+    /// What each open request waited for, with how many events its task had then and the reviews that it needed: it waits for
+    /// the same until one of these changes.
+    waits: HashMap<PullRequestRef, ((usize, Needed), Option<Wait>)>,
     /// The commits judged that GitHub has a newer one after, or whose request is open no more.
     passed: HashSet<(PullRequestRef, Sha)>,
     /// When the first of the waits that were still too young may be asked about.
@@ -155,9 +163,9 @@ impl Wait {
     fn of(
         task: &Task,
         pr: &PullRequestRef,
-        carry: &mut Carry<'_>,
+        (carry, needs): (&mut Carry<'_>, &dyn Needs),
     ) -> Result<Option<Wait>, CarryError> {
-        let mut turns = task.turns(carry);
+        let mut turns = task.turns(carry).by(needs);
         let Some(turn) = turns.judges(pr)? else {
             return Ok(None);
         };
@@ -269,8 +277,8 @@ struct Open {
     pr: PullRequestRef,
     /// Who judges it: its task's lead, or the manager where the task has none or the lead wrote it.
     lead: String,
-    /// How many events its task has.
-    events: usize,
+    /// How many events its task has, and the reviews that it needs.
+    stands: (usize, Needed),
     /// Whether its reviewers are called, its lead among them.
     called: bool,
     /// Its task, where that changed since the last look.
@@ -283,17 +291,17 @@ impl Open {
         (index, gone): (&Index, &Absent),
         questions: &TaskQuestions,
         (routing, now): (&Routing, Timestamp),
-        looked: &Looked,
+        (looked, needs): (&Looked, &dyn Needs),
     ) -> Vec<Open> {
         let mut open = Vec::new();
         for one in index.unsettled().filter(|one| !one.is_blocked(questions)) {
             let Some(pr) = one.pr() else { continue };
             let task = one.task;
-            let events = task.events.len();
+            let stands = (task.events.len(), task.needed_now(pr, needs));
             let same = looked
                 .waits
                 .get(pr)
-                .is_some_and(|(then, _)| *then == events);
+                .is_some_and(|(then, _)| *then == stands);
             open.push(Open {
                 pr: pr.clone(),
                 lead: task
@@ -301,7 +309,7 @@ impl Open {
                     .filter(|lead| *lead != one.author)
                     .unwrap_or(MANAGER)
                     .to_owned(),
-                events,
+                stands,
                 called: task.calls_reviewers(pr, routing, now),
                 task: (!same).then(|| Arc::clone(task)),
             });
@@ -315,6 +323,7 @@ impl<G: GitHub + Send + Sync + 'static> LeadLast<G> {
     fn wanted(
         &mut self,
         open: Vec<Open>,
+        needs: &dyn Needs,
     ) -> (BTreeMap<String, (PullRequestRef, Rung)>, HashSet<String>) {
         let reads = Arc::clone(&self.carry);
         let mut carry = reads.carry();
@@ -325,12 +334,12 @@ impl<G: GitHub + Send + Sync + 'static> LeadLast<G> {
         for Open {
             pr,
             lead,
-            events,
+            stands,
             called,
             task,
         } in open
         {
-            let wait = match task.map(|task| Wait::of(&task, &pr, &mut carry)) {
+            let wait = match task.map(|task| Wait::of(&task, &pr, (&mut carry, needs))) {
                 None => self.looked.waits.remove(&pr).and_then(|(_, wait)| wait),
                 Some(Ok(wait)) => wait,
                 Some(Err(error)) => {
@@ -343,7 +352,7 @@ impl<G: GitHub + Send + Sync + 'static> LeadLast<G> {
             if let Some(wait) = &wait {
                 wanted.insert(pr.to_string(), (pr.clone(), wait.rung(&pr, &lead)));
             }
-            waits.insert(pr, (events, wait));
+            waits.insert(pr, (stands, wait));
         }
         self.looked.waits = waits;
         (wanted, unknown)
@@ -380,15 +389,16 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
             .room
             .read(|mailroom| mailroom.questions().of(&ids));
         let set = self.settings.now();
+        let now_told = (self.turns)();
         let open = self.staff.read(|index, roster| {
             Open::all(
                 (index, &roster.gone(&set.limits)),
                 &questions,
                 (&set.config.routing, now),
-                &self.looked,
+                (&self.looked, &*now_told),
             )
         })?;
-        let (mut wanted, unknown) = self.wanted(open);
+        let (mut wanted, unknown) = self.wanted(open, &*now_told);
         let waits = self
             .looked
             .waits

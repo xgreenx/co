@@ -84,8 +84,8 @@ impl Reader {
         repos: &[Repo],
         judged: &Judged<'_>,
     ) -> Vec<OpenPr> {
-        let mut carry = AsTold(judged.carried);
-        let mut turns = task.turns(&mut carry);
+        let mut carry = AsTold(judged.carried.as_ref());
+        let mut turns = task.turns(&mut carry).by(judged.carried);
         let mut open = Vec::new();
         for (name, session) in &task.prs {
             let Some(pr) = task.shown_by(name) else {
