@@ -96,6 +96,18 @@ impl CountNews<u64, fn(&Room, &Mailroom) -> u64> {
     }
 }
 
+impl CountNews<[u64; 2], fn(&Room, &Mailroom) -> [u64; 2]> {
+    /// What may change which reviews an open request needs, and which it has: the changes of the tasks, and each look at the
+    /// open requests, which follows other settings and a new list of files. The first wait ends at once.
+    pub(crate) fn of_the_reviews(
+        room: &Arc<Room>,
+    ) -> CountNews<[u64; 2], fn(&Room, &Mailroom) -> [u64; 2]> {
+        CountNews::since(None, room, |room, _| {
+            [Part::Store, Part::Looks].map(|part| room.moves(part))
+        })
+    }
+}
+
 impl<T: PartialEq + Send, F: Fn(&Room, &Mailroom) -> T + Send> News for CountNews<T, F> {
     fn wait(&mut self) -> io::Result<()> {
         loop {

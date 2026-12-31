@@ -40,6 +40,7 @@ use co_messages::{
     messages::{
         mailroom::Runners,
         record::Wake,
+        room::Part,
     },
 };
 use co_store::{
@@ -63,7 +64,10 @@ use co_watch::{
     },
 };
 
-use crate::duties::Desk;
+use crate::duties::{
+    Desk,
+    Wakes as _,
+};
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose every event is of 10:00.
 const TASK: &str = "T-0001";
@@ -504,4 +508,12 @@ fn a_manager_hears_the_changes_while_nobody_of_the_task_is_at_work() {
     reviews.changes(ARCHITECT);
     let to: Vec<String> = reviews.told(OVER).into_iter().map(|(to, _)| to).collect();
     assert_eq!(to, ["local_manager local_second"]);
+}
+
+/// A changed rule and a new list of files change which seats a round waits for, and no task tells of either. Break: wake at a
+/// change of a task alone.
+#[test]
+fn a_look_at_the_open_requests_wakes_the_rounds() {
+    let Reviews { desk, duty } = Reviews::new();
+    assert!(duty.is_woken_by(|| desk.room.moved(Part::Looks)));
 }

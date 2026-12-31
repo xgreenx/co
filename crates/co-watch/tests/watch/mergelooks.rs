@@ -141,6 +141,7 @@ use jiff::{
 };
 
 use crate::{
+    duties::Wakes as _,
     letgo::LetGo,
     moves::room,
 };
@@ -647,6 +648,27 @@ fn a_changed_rule_makes_the_words_old_and_wakes_the_duty() {
     desk.looks.settings_moved();
     news.wait().expect("a look at the change");
     assert_eq!(desk.looks.current(&pull(URL)), None);
+    desk.is_judged_anew();
+}
+
+/// The files at a commit are listed after a judgement began, and ask for a review that its thread did not name. Break: leave
+/// the duty asleep until a task changes.
+#[test]
+fn a_look_at_the_open_requests_wakes_the_duty_for_what_it_made_old() {
+    let desk = Desk::open();
+    let verdict = verdict_of("developer", Decision::Approve);
+    desk.tasks
+        .append("T-0001", &session("local_developer"), verdict.into(), None)
+        .expect("a verdict");
+    desk.says("first");
+    assert_eq!(desk.told(), ("first".to_owned(), false));
+    assert_eq!(desk.looked(), 1);
+    let listed = || {
+        let files = Rules::sample().with_architect();
+        *desk.rules.lock().whole() = files;
+        desk.room.moved(Part::Looks);
+    };
+    assert!(desk.first_looks().is_woken_by(listed));
     desk.is_judged_anew();
 }
 

@@ -76,7 +76,7 @@ use crate::duty::{
     news::CountNews,
 };
 
-/// How often the requests are read with no change of a task, at least.
+/// How often the requests are read at least, though nothing tells of a change.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// The shortest sleep: a moment that is past stays so while the passes fail.
 const PAUSE: Duration = Duration::from_secs(60);
@@ -96,13 +96,13 @@ pub trait HandsOver: Send + 'static {
     ) -> Result<HandedOver, Refusal>;
 }
 
-/// The duty: one pass at each change of a task.
+/// The duty: one pass at each change of a task and each look at the open requests.
 pub struct RoundTells<H> {
     /// Gives a request on whose author is on another piece.
     pub hands: H,
     /// The staff, whose tasks and roster the pass reads.
     pub staff: Arc<KeptStaff>,
-    /// The mailroom, whose store tells of each change of a task.
+    /// The mailroom, which tells of each change of a task and of each look at the open requests.
     pub room: Arc<Room>,
     /// Which earlier verdicts count at a head.
     pub carry: Arc<KeptCarry>,
@@ -447,7 +447,7 @@ impl<H: HandsOver> Duty for RoundTells<H> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(CountNews::of_the_store(&self.room))))
+        Ok(Some(Box::new(CountNews::of_the_reviews(&self.room))))
     }
 
     fn pass(
