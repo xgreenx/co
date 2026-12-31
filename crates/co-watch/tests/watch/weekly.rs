@@ -210,7 +210,7 @@ fn a_run_counts_the_times_of_the_rows_that_ended_in_its_week() {
         }
     }
     let [rests, back] =
-        ["10:30", "11:30"].map(|at| format!("2026-12-09T{at}:00Z").parse().unwrap());
+        ["10:30", "11:30"].map(|at| format!("2026-12-09T{at}:00+00:00").parse().unwrap());
     let rest = Rest {
         at: rests,
         name: "dev".to_owned(),
