@@ -10,22 +10,27 @@ use std::path::{
 pub struct MachineFolder<'a>(pub &'a Path);
 
 impl MachineFolder<'_> {
-    /// What the machine is called in [`MachineFolder::known_hosts`], whatever its address.
+    /// What the machine is called in [`MachineFolder::KNOWN_HOSTS`], whatever its address.
     pub const HOST: &'static str = "build-server";
+    /// The file of the address that runs go to; none is there while all stay on this computer.
+    pub const ADDRESS: &'static str = "address";
+    /// The file of the private key that hands in runs.
+    pub const RUN_KEY: &'static str = "run-key";
+    /// The file of the keys of the machines that are trusted.
+    pub const KNOWN_HOSTS: &'static str = "known_hosts";
 
-    /// The address that runs go to; none is there while all stay on this computer.
+    /// Where [`MachineFolder::ADDRESS`] lies.
     pub fn address(&self) -> PathBuf {
-        self.0.join("address")
+        self.0.join(MachineFolder::ADDRESS)
     }
 
-    /// The private key that hands in runs.
+    /// Where [`MachineFolder::RUN_KEY`] lies.
     pub fn run_key(&self) -> PathBuf {
-        self.0.join("run-key")
+        self.0.join(MachineFolder::RUN_KEY)
     }
 
-    /// The keys of the machines that are trusted.
-    pub fn known_hosts(&self) -> PathBuf {
-        self.0.join("known_hosts")
+    fn known_hosts(&self) -> PathBuf {
+        self.0.join(MachineFolder::KNOWN_HOSTS)
     }
 
     /// The words behind the name of `ssh` that call the machine, before whom to sign in as. It reads no settings of the
