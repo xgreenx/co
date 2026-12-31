@@ -352,7 +352,7 @@ impl Duty for Unseated {
                     Missing::Any => 1,
                 };
                 let groups = self.board.unseated(&change, lacks.missing)?;
-                let answers = (lacks.answers > 0).then(|| match groups.len() == all {
+                let answers = (lacks.answers > 0).then_some(match groups.len() == all {
                     true => Answers::These(lacks.answers),
                     false => Answers::Part,
                 });
