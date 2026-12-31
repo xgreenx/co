@@ -37,6 +37,16 @@ pub(crate) const FILES: &str = "https://files.slack.com/";
 /// The most files of a message and its thread that anybody is told of.
 const NAMED: usize = 10;
 
+/// Where Slack says that a file's bytes lie.
+#[derive(Clone, PartialEq, Eq)]
+enum Place {
+    /// At this address.
+    Address(String),
+    /// Where Slack says when it is asked for the file of this id, as of one inside an e-mail: the address in the e-mail's
+    /// list is at a host that gets no token.
+    Id(String),
+}
+
 /// A file beside a message, as Slack says it is. Nothing in it is certain: its kind and its size are read off its bytes.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SlackFile {
@@ -44,7 +54,7 @@ pub struct SlackFile {
     mimetype: Option<String>,
     size: Option<u64>,
     is_elsewhere: bool,
-    address: Option<String>,
+    place: Option<Place>,
     mail: Option<Mail>,
 }
 
@@ -89,7 +99,7 @@ struct MailAttachment {
     filename: Option<String>,
     mimetype: Option<String>,
     size: Option<u64>,
-    url: Option<String>,
+    slack_file_id: Option<String>,
 }
 
 impl From<MailAttachment> for SlackFile {
@@ -100,7 +110,7 @@ impl From<MailAttachment> for SlackFile {
             name: Some(format!("inside an e-mail: {name}")),
             mimetype: attachment.mimetype,
             size: attachment.size,
-            address: attachment.url,
+            place: attachment.slack_file_id.map(Place::Id),
             ..SlackFile::default()
         }
     }
@@ -201,6 +211,21 @@ impl Listed {
         })
     }
 
+    /// The file alone.
+    fn file(mut self) -> SlackFile {
+        let mail = self.mail();
+        let address = self.url_private_download.or(self.url_private);
+        SlackFile {
+            name: self.name,
+            mimetype: self.mimetype,
+            size: self.size,
+            is_elsewhere: self.is_external == Some(true)
+                || self.mode.as_deref() == Some("external"),
+            place: address.map(Place::Address),
+            mail,
+        }
+    }
+
     /// The file, and behind it those inside it where it is an e-mail.
     fn files(mut self) -> Vec<SlackFile> {
         let attachments = self.attachments.take().and_then(Known::into_read);
@@ -209,17 +234,7 @@ impl Listed {
             let read = one.into_read();
             read.map(SlackFile::from).unwrap_or_default()
         });
-        let mail = self.mail();
-        let file = SlackFile {
-            name: self.name,
-            mimetype: self.mimetype,
-            size: self.size,
-            is_elsewhere: self.is_external == Some(true)
-                || self.mode.as_deref() == Some("external"),
-            address: self.url_private_download.or(self.url_private),
-            mail,
-        };
-        [file].into_iter().chain(inside).collect()
+        [self.file()].into_iter().chain(inside).collect()
     }
 }
 
@@ -278,8 +293,10 @@ impl SlackFile {
 
     /// Where its bytes lie; none for a file that lies outside Slack or whose address is of another form.
     fn path(&self) -> Option<FilePath<'_>> {
-        let address = self.address.as_ref().filter(|_| !self.is_elsewhere)?;
-        let path = address.strip_prefix(FILES)?;
+        let Some(Place::Address(address)) = &self.place else {
+            return None;
+        };
+        let path = address.strip_prefix(FILES).filter(|_| !self.is_elsewhere)?;
         let is_plain =
             |c: char| c.is_ascii_alphanumeric() || "/._~%-+=&?,;:@!$'()*".contains(c);
         path.chars().all(is_plain).then_some(FilePath(path))
@@ -344,6 +361,16 @@ impl Slack {
         Files(given.collect())
     }
 
+    /// The file of this `id`, as Slack says it is.
+    fn file(&self, id: &str) -> Result<SlackFile, SlackCallError> {
+        #[derive(Deserialize)]
+        struct Info {
+            file: Listed,
+        }
+        let info: Info = self.read("files.info", &[("file", id)])?;
+        Ok(info.file.file())
+    }
+
     /// The text of `file` where it is an e-mail, else its bytes, as many as Slack says it has: a page that asks for a sign-in
     /// in its place has another number.
     fn load(
@@ -360,10 +387,28 @@ impl Slack {
             left.take(text.len() as u64)?;
             return Ok(text);
         }
+        let asked;
+        let file = match &file.place {
+            Some(Place::Id(id)) => {
+                // No call for one that there is no room for. One that fails costs its place, as a failed download does.
+                let mut booked = *left;
+                booked.take(file.size.unwrap_or_default())?;
+                asked = self.file(id).map_err(|error| {
+                    *left = booked;
+                    tracing::warn!(file = number, %error, "slack: a file inside an e-mail was not shown");
+                    match error.is_final() || error.is_places_own() {
+                        true => LeftOut::Unoffered,
+                        false => LeftOut::Unloaded,
+                    }
+                })?;
+                &asked
+            }
+            _ => file,
+        };
         let (Some(path), Some(size)) = (file.path(), file.size) else {
             tracing::warn!(
                 file = number,
-                address = file.address.is_some(),
+                address = file.place.is_some(),
                 elsewhere = file.is_elsewhere,
                 size = file.size,
                 "slack: a file has no address that may be opened, or no size"
