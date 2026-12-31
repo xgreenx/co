@@ -3,9 +3,17 @@ use std::sync::Arc;
 use co_core::{
     ChangeName,
     Refusal,
+    Repo,
     TaskId,
 };
-use co_review::leftover::Which;
+use co_messages::answer::{
+    Answer,
+    Asking,
+};
+use co_review::leftover::{
+    FindingsRowRoute,
+    Which,
+};
 use co_watch::leftover::{
     LeftoverDuty,
     WritesLeftover,
@@ -18,7 +26,7 @@ use crate::cmd::daemon::{
 };
 
 /// Writes the rows as the daemon.
-struct LiveLeftover(LiveLooks);
+pub(crate) struct LiveLeftover(pub(crate) LiveLooks);
 
 impl WritesLeftover for LiveLeftover {
     fn write(
@@ -38,6 +46,18 @@ impl WritesLeftover for LiveLeftover {
     fn write_later(&self, task: &TaskId) -> Result<Vec<String>, Refusal> {
         let set = self.0.settings();
         Ok(self.0.company(&set).leave_for_later(task, Which::Due)?)
+    }
+}
+
+impl Answer<FindingsRowRoute> for LiveLeftover {
+    fn answer(
+        &self,
+        asking: &Asking,
+        repo: Option<Repo>,
+    ) -> Result<Vec<String>, Refusal> {
+        let set = self.0.settings();
+        let mut company = self.0.company(&set);
+        Ok(company.leave_all_for_later(asking.member.as_str(), repo.as_ref())?)
     }
 }
 

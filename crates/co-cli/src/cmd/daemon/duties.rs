@@ -37,7 +37,7 @@ mod leadless;
 mod left_approvals;
 mod left_free;
 mod left_rows;
-mod leftover;
+pub(crate) mod leftover;
 mod lint_gaps;
 mod lints;
 mod lock_gaps;

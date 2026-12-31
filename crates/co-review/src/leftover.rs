@@ -22,21 +22,28 @@ use co_core::{
     ChangeName,
     DEVELOPER,
     Leftover,
+    MANAGER,
     Refusal,
     Repo,
     ReposAdded,
+    TEAM_LEAD,
     TaskId,
+    daemon::Route,
 };
 use co_store::{
     NewCell,
     Plan,
     Points,
+    called::called,
     order::{
         End,
         Put,
         Subtask,
     },
-    roster::Roster,
+    roster::{
+        Directory,
+        Roster,
+    },
     spec::SERVES_NONE,
     steps::{
         GivenSteps,
@@ -45,8 +52,8 @@ use co_store::{
     store::Write,
     task::{
         LeftBy,
+        MergedFinding,
         Of,
-        OpenFinding,
         Task,
         Tasks as _,
     },
@@ -72,6 +79,16 @@ const LATER_POINTS: &str = "2";
 const FULL: usize = 8;
 /// How long after its merge a finding for later waits for a full row.
 const WAITS: SignedDuration = SignedDuration::from_hours(24);
+/// `findings.row`: the daemon writes the findings for later that wait on a repository, or on all where none is named, into rows
+/// at once, for a team lead or the manager. It answers the rows.
+pub struct FindingsRowRoute;
+
+impl Route for FindingsRowRoute {
+    const NAME: &'static str = "findings.row";
+    type Ask = Option<Repo>;
+    type Answer = Vec<String>;
+}
+
 /// The steps of each such row.
 const STEPS: [&str; 3] = [
     "a test fails for each finding of the row that one can show",
@@ -85,7 +102,7 @@ struct Found<'t> {
     task: &'t Task,
     change: ChangeName,
     merged: At,
-    one: OpenFinding<'t>,
+    one: MergedFinding<'t>,
 }
 
 impl<'t> Found<'t> {
@@ -506,11 +523,23 @@ impl Company<'_> {
         })
     }
 
-    /// Writes all findings for later that wait on `repo`, or on every repository, into rows at once.
+    /// Writes all findings for later that wait on `repo`, or on every repository, into rows at once, as the member `asks`
+    /// wants it. Refused unless that is a team lead or the manager.
     pub fn leave_all_for_later(
         &mut self,
+        asks: &str,
         repo: Option<&Repo>,
     ) -> Result<Vec<String>, CompanyError> {
+        let directory = Directory::load(self.store.as_ref())?;
+        let mut held = directory.held_by(asks);
+        if !held.any(|role| [MANAGER, TEAM_LEAD].contains(&role)) {
+            return Err(Refusal::new(format!(
+                "to have findings written into a row at once belongs to the {} or the {}",
+                called(MANAGER),
+                called(TEAM_LEAD)
+            ))
+            .into());
+        }
         let which = Which::All(repo);
         let mut rows = Vec::new();
         for target in self.later_of(which)? {

@@ -181,7 +181,7 @@ fn a_week_counts_what_was_found_and_what_is_mended() -> Outcome {
         "{told}"
     );
 
-    let rows = desk.co("manager").leave_all_for_later(None)?;
+    let rows = desk.at_once("manager", None)?;
     assert_eq!(rows, [format!("{}/Later1", desk.task)]);
     let mended = |desk: &Desk| -> Outcome<usize> {
         let weeks = desk.co("manager").reviewed_by_weeks(Asked::default())?;

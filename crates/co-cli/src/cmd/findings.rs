@@ -7,20 +7,25 @@ use clap::{
     Subcommand,
 };
 use co_core::{
-    MANAGER,
     Refusal,
     Repo,
-    TEAM_LEAD,
+    daemon::ask,
 };
 use co_messages::queue::QueueCheck;
-use co_review::known::Asked;
+use co_review::{
+    known::Asked,
+    leftover::FindingsRowRoute,
+};
 use jiff::civil::Date;
 
 use crate::{
     Checked,
     Command,
     Context,
-    cmd::msg::Print as _,
+    cmd::msg::{
+        ANSWER,
+        Print as _,
+    },
 };
 
 /// `co findings`.
@@ -56,7 +61,7 @@ struct KnownArgs {
 }
 
 impl Command for FindingsArgs {
-    /// It writes with `--row` alone.
+    /// The daemon writes, with `--row` alone.
     fn queue(&self) -> QueueCheck {
         let FindingsCommand::Known(known) = &self.command;
         match known.row {
@@ -65,11 +70,7 @@ impl Command for FindingsArgs {
         }
     }
 
-    fn run(
-        self,
-        ctx: &mut Context<'_>,
-        checked: Checked<Self>,
-    ) -> Result<ExitCode, Refusal> {
+    fn run(self, ctx: &mut Context<'_>, _: Checked<Self>) -> Result<ExitCode, Refusal> {
         let FindingsCommand::Known(known) = self.command;
         let asked = Asked {
             repo: known.repo.as_ref(),
@@ -77,10 +78,7 @@ impl Command for FindingsArgs {
         };
         let company = &ctx.company;
         let told = if known.row {
-            let store = company.store(&checked)?;
-            let what = "to have findings written into a row at once belongs";
-            company.seated(store, &[MANAGER, TEAM_LEAD], what)?;
-            let rows = company.acting(store)?.leave_all_for_later(asked.repo)?;
+            let rows = ask::<FindingsRowRoute>(company.daemon()?, &known.repo, ANSWER)?;
             match rows.is_empty() {
                 true => "nothing waits for a row\n".to_owned(),
                 false => format!("written: {}\n", rows.join(", ")),

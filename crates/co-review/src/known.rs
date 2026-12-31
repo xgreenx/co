@@ -24,7 +24,6 @@ use co_store::{
     Plan,
     store::ReadStore,
     task::{
-        MergedFinding,
         MergedReview,
         Task,
         Tasks as _,
@@ -56,18 +55,12 @@ impl Asked<'_> {
             && self.since.is_none_or(|since| day >= since)
     }
 
-    /// The reviews of `task` that it takes, each with its repository and its findings.
-    fn of<'t>(
-        &self,
-        task: &'t Task,
-    ) -> Vec<(Repo, MergedReview<'t>, Vec<MergedFinding<'t>>)> {
-        let reviews = task.merged_reviews();
-        let findings = task.merged_findings(&reviews);
-        let each = reviews.into_iter().zip(findings);
-        let taken = each.filter_map(|(review, findings)| {
+    /// The reviews of `task` that it takes, each with its repository.
+    fn of<'t>(&self, task: &'t Task) -> Vec<(Repo, MergedReview<'t>)> {
+        let taken = task.merged_reviews().into_iter().filter_map(|review| {
             let repo = task.repo_of(&review.change)?;
             let is_taken = self.takes(&repo, review.day());
-            is_taken.then_some((repo, review, findings))
+            is_taken.then_some((repo, review))
         });
         taken.collect()
     }
@@ -120,25 +113,14 @@ pub struct Known {
 }
 
 impl Known {
-    /// Adds what `review` of `task`, on a request of `repo`, left of its `findings`.
-    fn add(
-        &mut self,
-        task: &Task,
-        (repo, review): (&Repo, &MergedReview<'_>),
-        findings: &[MergedFinding<'_>],
-    ) {
+    /// Adds what `review` of `task`, on a request of `repo`, left.
+    fn add(&mut self, task: &Task, repo: &Repo, review: &MergedReview<'_>) {
         let given = &review.given;
-        let left = findings
-            .iter()
-            .filter(|one| one.became.is_none() && one.held.is_none());
-        for one in left {
+        for one in &review.findings {
             let part = match one.mend {
-                Mend::Leave => &mut self.issues,
-                // Those of a closed task from before the word go nowhere: it closed over them.
-                Mend::Later if task.open() || one.tags.mend.is_some() => {
-                    &mut self.waiting
-                }
-                Mend::Later | Mend::Now => continue,
+                Mend::Leave if one.is_left() => &mut self.issues,
+                Mend::Later if one.waits(task) => &mut self.waiting,
+                Mend::Leave | Mend::Later | Mend::Now => continue,
             };
             let shown = task.shown_by(&review.change);
             let request =
@@ -379,8 +361,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut known = Known::default();
         let tasks: Vec<Arc<Task>> = self.store.as_ref().tasks()?.tasks;
         for task in &tasks {
-            for (repo, review, findings) in asked.of(task) {
-                known.add(task, (&repo, &review), &findings);
+            for (repo, review) in asked.of(task) {
+                known.add(task, &repo, &review);
             }
         }
         for left in known.issues.values_mut().chain(known.waiting.values_mut()) {
@@ -399,14 +381,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut seen: BTreeSet<ChangeName> = BTreeSet::new();
         let tasks: Vec<Arc<Task>> = self.store.as_ref().tasks()?.tasks;
         for task in &tasks {
-            for (_, review, findings) in asked.of(task) {
+            for (_, review) in asked.of(task) {
                 let week = weeks.weeks.entry(Week::of(&review)).or_default();
                 // Several tasks may link one request.
                 if seen.insert(review.change.clone()) {
                     week.requests += 1;
                     week.sent_back += task.rounds(&review.change).len();
                 }
-                for one in findings {
+                for one in &review.findings {
                     let is_mended = match (one.became, one.held) {
                         (Some(became), _) => *became == Became::Fixed,
                         (None, Some(held)) => plans.done(task, held)?,

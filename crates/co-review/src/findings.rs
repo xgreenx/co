@@ -689,6 +689,20 @@ impl Prior {
         })
     }
 
+    /// The findings of the verdicts `before` that `these` leave open, each with its number.
+    fn left_open<'e>(
+        these: &'e [Prior],
+        before: &'e [Earlier<'_>],
+    ) -> impl Iterator<Item = (usize, &'e Tags)> {
+        let last = before.last().map(|one| one.at);
+        let open = these.iter().filter(|p| p.became.is_none());
+        open.filter_map(move |p| {
+            let held = before.iter().find(|one| Some(one.at) == p.given.or(last))?;
+            let tags = held.verdict.findings.get(p.finding.checked_sub(1)?)?;
+            Some((p.finding, tags))
+        })
+    }
+
     /// The owner's decisions that `these` name.
     fn decisions(these: &[Prior]) -> impl Iterator<Item = DecisionId> {
         these.iter().filter_map(|p| match p.became {
@@ -1047,9 +1061,13 @@ impl Findings {
                 "approve with finding(s) {now} to be mended now: that is in this request, so the decision is changes. An \
                  approve holds those for later alone, of which co makes rows, and those that stay as they are",
             ))),
-            Decision::Changes if self.findings.is_empty() && !self.leaves_open() => {
+            // One without its `mend` may be for now.
+            Decision::Changes
+                if now.is_empty() && unsorted.is_empty() && !self.leaves_open(before) =>
+            {
                 why.push(Refusal::new(
-                    "changes with no finding, and no earlier one that stays open: name one, or the decision is approve",
+                    "changes with no finding to be mended now, and no earlier one that stays open: name one, or the decision is \
+                     approve. What is for later or stays as it is stops no merge",
                 ));
             }
             _ => {}
@@ -1057,10 +1075,13 @@ impl Findings {
         why.into_iter().reduce(Refusal::and)
     }
 
-    /// Whether it leaves an earlier finding open.
-    fn leaves_open(&self) -> bool {
-        let theirs = self.lifts.iter().flat_map(|lift| &lift.prior);
-        self.prior.iter().chain(theirs).any(|p| p.became.is_none())
+    /// Whether it leaves an earlier finding open that stops the merge: one of another member, or one of the reviewer's own
+    /// verdicts `before` that is not for later.
+    fn leaves_open(&self, before: &[Earlier<'_>]) -> bool {
+        let mut theirs = self.lifts.iter().flat_map(|lift| &lift.prior);
+        let mut own = Prior::left_open(&self.prior, before);
+        theirs.any(|p| p.became.is_none())
+            || own.any(|(_, tags)| tags.mends() != Some(Mend::Later))
     }
 
     /// Why `lift` does not judge each open finding of `before`, the verdict of the member it names, as `prior` has to
@@ -1120,11 +1141,8 @@ impl Findings {
                 list(&unjudged)
             )));
         }
-        let old = prior.iter().filter(|p| p.became.is_none()).filter_map(|p| {
-            let held = before.iter().find(|one| Some(one.at) == p.given.or(last))?;
-            let tags = held.verdict.findings.get(p.finding.checked_sub(1)?)?;
-            tags.severity.is_none().then_some((p.finding, tags))
-        });
+        let old = Prior::left_open(prior, before);
+        let old = old.filter(|(_, tags)| tags.severity.is_none());
         let mut files: Vec<Option<&str>> = self
             .findings
             .iter()

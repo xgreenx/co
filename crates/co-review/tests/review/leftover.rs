@@ -11,6 +11,7 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    Repo,
     Severity,
     Tags,
     TaskId,
@@ -51,6 +52,7 @@ use crate::fixture::{
     Outcome,
     Refused as _,
     approve,
+    member,
 };
 
 pub(crate) const ONE: &str = pr!(21);
@@ -120,6 +122,13 @@ impl Desk {
         let rows = self.co("manager").leave_for_later(task, Which::Due)?;
         assert_eq!(due.contains(task), !rows.is_empty(), "{due:?}, {rows:?}");
         Ok(rows)
+    }
+
+    /// The rows that the daemon writes at once for the member `key`, of what waits on `repo` or on all.
+    pub(crate) fn at_once(&self, key: &str, repo: Option<&Repo>) -> Outcome<Vec<String>> {
+        Ok(self
+            .co("manager")
+            .leave_all_for_later(&member(key).id, repo)?)
     }
 
     /// The same of the desk's own task.
@@ -266,15 +275,17 @@ fn eight_findings_make_a_row_at_once_and_the_rest_waits() -> Outcome {
     Ok(())
 }
 
-/// Break: let a lead who asks for the row wait with the others.
+/// Breaks: let a lead who asks for the row wait with the others; or write it for a developer.
 #[test]
 fn a_row_is_written_at_once_where_it_is_asked_for() -> Outcome {
     let desk = desk("")?;
     desk.merges_with(ONE, small(1))?;
     let elsewhere = "acme/other".parse()?;
-    let rows = desk.co("team-lead").leave_all_for_later(Some(&elsewhere))?;
+    let rows = desk.at_once("team-lead", Some(&elsewhere))?;
     assert_eq!(rows, [""; 0]);
-    let rows = desk.co("team-lead").leave_all_for_later(None)?;
+    let refused = desk.at_once("dev-9", None).err().ok_or("it is written")?;
+    assert!(refused.to_string().contains("belongs to the"), "{refused}");
+    let rows = desk.at_once("team-lead", None)?;
     assert_eq!(rows, [format!("{}/Later1", desk.task)]);
     Ok(())
 }

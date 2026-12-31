@@ -298,7 +298,7 @@ fn a_since_read_names_its_start_and_the_prior_judgements_come_last() -> Outcome 
 }
 
 /// Breaks: take an approve whatever its findings cost, and one with a finding of a medium severity passes; or a `changes`
-/// that finds nothing.
+/// that finds nothing for now, and it stops the merge with nothing to mend.
 #[test]
 fn an_approve_holds_small_findings_alone_and_a_changes_holds_one() -> Outcome {
     let desk = Desk::new()?;
@@ -318,13 +318,21 @@ fn an_approve_holds_small_findings_alone_and_a_changes_holds_one() -> Outcome {
             "approve with finding(s) 2 to be mended now",
         ),
         ("changes", vec![], "changes with no finding"),
+        (
+            "changes",
+            vec![SMALL],
+            "changes with no finding to be mended now",
+        ),
     ] {
         let refusal = desk
             .refusal(&Doc::of(decision, &found), &files(), &[])?
             .unwrap_or_default();
         assert!(refusal.starts_with(why), "{decision}: {refusal}");
     }
-    for (decision, found) in [("approve", vec![SMALL, SMALL]), ("changes", vec![SMALL])] {
+    for (decision, found) in [
+        ("approve", vec![SMALL, SMALL]),
+        ("changes", vec![SMALL, KEPT]),
+    ] {
         assert_eq!(
             desk.refusal(&Doc::of(decision, &found), &files(), &[])?,
             None
@@ -1066,7 +1074,8 @@ fn a_seat_judges_each_open_finding_of_its_own_once() -> Outcome {
     Ok(())
 }
 
-/// Break: ask a new finding of each `changes`, and a mended half sends its reader to write the other half again.
+/// Breaks: ask a new finding of each `changes`, and a mended half sends its reader to write the other half again; or let it rest
+/// on one that is for later.
 #[test]
 fn a_changes_may_rest_on_an_earlier_finding_that_is_still_open() -> Outcome {
     let desk = Desk::new()?;
@@ -1101,6 +1110,12 @@ fn a_changes_may_rest_on_an_earlier_finding_that_is_still_open() -> Outcome {
         },
     ]);
     let refusal = desk.refusal(&ended, &files(), &before)?.unwrap_or_default();
+    assert!(refusal.starts_with("changes with no finding"), "{refusal}");
+
+    let last = desk.own(&[SMALL])?;
+    let before = [held(AT, &last, &[1])?];
+    let waits = Doc::of("changes", &[]).after(&[OPEN]);
+    let refusal = desk.refusal(&waits, &files(), &before)?.unwrap_or_default();
     assert!(refusal.starts_with("changes with no finding"), "{refusal}");
     Ok(())
 }
