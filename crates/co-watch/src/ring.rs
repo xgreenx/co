@@ -1065,8 +1065,9 @@ impl Ringer {
     }
 
     /// The next time a timed rule changes what a tick does: a failed wake's retry, a running wake's time limit, the end
-    /// of a called chat's time to start and of the wait after its call, the kill of a wake the owner's hold asked to end. One that came since the last tick began is due now; one before it
-    /// was answered by that tick. None while no such time is left.
+    /// of a called chat's time to start and of the wait after its call, the kill of a wake the owner's hold asked to end.
+    /// One that came since the last tick began is due now; one before it was answered by that tick. None while no such
+    /// time is left.
     pub fn next(&self) -> Option<Timestamp> {
         let (ticked, timed): (Option<Timestamp>, Vec<Timestamp>) = {
             let kept = self.kept();

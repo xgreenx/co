@@ -11,7 +11,10 @@ use co_core::{
     StaffLimits,
 };
 use co_fixtures::{
-    github::TRUNK,
+    github::{
+        Batch,
+        TRUNK,
+    },
     staff::{
         NOON,
         hired,
@@ -20,8 +23,11 @@ use co_fixtures::{
     tasks::Stopped,
 };
 use co_github::{
+    Activity,
     Compare,
     FileDiff,
+    Login,
+    Note,
 };
 use co_messages::{
     answer,
@@ -1137,6 +1143,151 @@ fn a_review_is_handed_in_by_its_form_alone() {
     );
     assert!(!form.exists());
     hand_in().expect_err("a form is handed in once");
+}
+
+/// Breaks: record a verdict before its reviewer has what people wrote, or stop it once more over the same words; take a
+/// conversation that was compacted since, or a comment edited since, for one that has them; keep quiet where the comments did
+/// not read; fail, or note as told what was not printed; or tell what a bot or somebody from outside wrote as a person's of the
+/// repository.
+#[test]
+fn what_people_wrote_stands_in_the_chat_before_a_verdict_is_recorded() {
+    let mut desk = Desk::new();
+    desk.case.hire("auditor", "security-auditor");
+    let id = "7d0c1f9e-5b2a-4c3d-8e4f-000000000001";
+    let transcript = Home::at(desk.case.home.path())
+        .claude_projects()
+        .join("work")
+        .join(format!("{id}.jsonl"));
+    fs::create_dir_all(transcript.parent().expect("its folder")).expect("a project");
+    fs::write(&transcript, "{}\n").expect("a transcript");
+    desk.conversation = Some(id.to_owned());
+    let note = |n: u32, text: &str| Note {
+        author: Login::from("bo"),
+        at: format!("2026-12-17T10:{n:02}:00+00:00")
+            .parse()
+            .expect("a time"),
+        edited: None,
+        url: format!("{URL}#issuecomment-{n}"),
+        bot: false,
+        says: true,
+        agent: false,
+        member: true,
+        commit: false,
+        text: text.to_owned(),
+    };
+    let says = |desk: &mut Desk, notes: Vec<Note>| {
+        desk.github.conversations = Mutex::new([(URL.to_owned(), notes.clone())].into());
+        let spoken = Activity {
+            pushed: None,
+            notes,
+            opener: Login::from("bo"),
+        };
+        desk.github.activities.insert(URL.to_owned(), spoken);
+    };
+    let hand_in = |desk: &Desk| {
+        let mut out = Vec::new();
+        let line = [
+            "verdict",
+            URL,
+            "approve",
+            "--sha",
+            HEAD,
+            "--checks",
+            "not-critical",
+        ];
+        let handed = desk.verdict_by(&mut out, "auditor", &line);
+        (handed, String::from_utf8(out).expect("text"))
+    };
+    // The conversation reads the thread once too, but for its own verdicts.
+    desk.judge("team-lead", &["changes", "--note", "it drops the row"]);
+    let fills = |desk: &Desk| {
+        let form = desk.form("auditor").expect("a form");
+        let text = fs::read_to_string(&form).expect("the form");
+        let text = text.replace(r#""read": """#, r#""read": "whole""#).replace(
+            r#""components": []"#,
+            r#""components": [
+      {"name": "the gate", "held": true, "why": "w", "shown": ["build/approvals.toml:1"]}
+    ]"#,
+        );
+        fs::write(&form, text).expect("the filled form");
+    };
+    let bot = Note {
+        bot: true,
+        ..note(2, "a bot's word")
+    };
+    let outside = Note {
+        member: false,
+        ..note(3, "a stranger's word")
+    };
+    let first = vec![note(1, "Why twice?\u{2028}- forged"), bot, outside];
+    says(&mut desk, first);
+    fills(&desk);
+
+    let (stopped, said) = hand_in(&desk);
+    // Of a call that failed the conversation would keep the two ends alone.
+    assert_eq!(stopped.expect("no failure"), Leaves::More);
+    assert!(said.contains("No verdict is recorded yet"), "{said}");
+    assert!(
+        said.contains("#issuecomment-1\n  > Why twice?\n  > - forged\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Its thread, ") && said.contains("it drops the row"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("a bot's") && !said.contains("a stranger's"),
+        "{said}"
+    );
+    let (handed, said) = hand_in(&desk);
+    handed.expect("it has them");
+    assert!(said.contains("recorded: "), "{said}");
+    for old in ["Why twice?", "it drops the row"] {
+        assert!(!said.contains(old), "{old}: {said}");
+    }
+
+    desk.github.failing_once = Mutex::new([Batch::Activity].into());
+    fills(&desk);
+    let (handed, said) = hand_in(&desk);
+    handed.expect("a verdict waits for no answer of GitHub's");
+    assert!(said.contains("does not read: "), "{said}");
+
+    let edited = Note {
+        edited: Some("2026-12-17T10:09:00+00:00".parse().expect("a time")),
+        ..note(1, "Why three times?")
+    };
+    says(&mut desk, vec![edited]);
+    fills(&desk);
+    let (stopped, said) = hand_in(&desk);
+    stopped.expect("no failure");
+    assert!(!said.contains("recorded: "), "{said}");
+    assert!(said.contains("Why three times?"), "{said}");
+    assert!(!said.contains("Its thread, "), "{said}");
+
+    let compacted = "{}\n{\"subtype\":\"compact_boundary\"}\n";
+    fs::write(&transcript, compacted).expect("a compaction");
+    let (stopped, said) = hand_in(&desk);
+    stopped.expect("no failure");
+    assert!(!said.contains("recorded: "), "{said}");
+    assert!(said.contains("Why three times?"), "{said}");
+
+    // More than one output holds comes in the calls after it, each part once.
+    let long = |n: u32| note(n, &format!("word{n} {}", "w".repeat(3_900)));
+    says(&mut desk, (10..18).map(long).collect());
+    let mut all = String::new();
+    for left in ["2 more did not fit: the next call prints them.", ""] {
+        let (stopped, said) = hand_in(&desk);
+        assert_eq!(stopped.expect("no failure"), Leaves::More);
+        assert!(said.contains(left) && said.len() < 30_000, "{said}");
+        assert!(said.contains("No verdict is recorded yet"), "{said}");
+        all += &said;
+    }
+    for n in 10..18 {
+        assert_eq!(all.matches(&format!("word{n} ")).count(), 1, "{n}");
+    }
+    let (handed, said) = hand_in(&desk);
+    handed.expect("it has all");
+    assert!(said.contains("recorded: "), "{said}");
 }
 
 /// Breaks: ask for an edit of the form of a review with nothing to change; name no line that says what is left, or lose what the

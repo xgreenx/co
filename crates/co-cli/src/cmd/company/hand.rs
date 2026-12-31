@@ -90,7 +90,6 @@ use crate::{
             BodyFile,
             Msg,
             MsgArgs,
-            MsgCommand,
             Print,
             Send,
         },
@@ -552,6 +551,7 @@ impl HandsIn<'_, '_> {
             id: self.form.task.clone(),
             subject: Subject::PullRequest(self.form.request.clone()),
             typed: Some(review.findings.clone()),
+            has_thread: false,
             said: Said {
                 sha: Some(self.form.head.clone()),
                 checks: Keys(review.checks.clone()),
@@ -604,7 +604,7 @@ impl HandsIn<'_, '_> {
                 .map(|word| word.after.clone())
                 .unwrap_or_default(),
         };
-        let send = MsgCommand::Mail(Box::new(Msg::Send(send)));
+        let send = Box::new(Msg::Send(send));
         self.ctx.run(MsgArgs::Msg(send)).map(drop)
     }
 }

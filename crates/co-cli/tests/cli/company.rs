@@ -1259,6 +1259,8 @@ pub(crate) struct Desk {
     github: FakeGitHub,
     /// Each notice the daemon took.
     sent: Post,
+    /// The Claude conversation that its members type in; none outside of one.
+    conversation: Option<String>,
 }
 
 impl Desk {
@@ -1436,13 +1438,14 @@ impl Desk {
             build,
             github,
             sent,
+            conversation: None,
         }
     }
 
-    /// The environment of the member `local_<key>` on this desk's store, with no Claude session of its own, as the
+    /// The environment of the member `local_<key>` on this desk's store, in the desk's conversation where it has one, as the
     /// staffed task holds it.
     fn env(&self, key: &str) -> Env {
-        Env(BTreeMap::from([
+        let mut env = BTreeMap::from([
             (
                 OsString::from("CO_STORE"),
                 self.case.folder.root().as_os_str().to_owned(),
@@ -1455,7 +1458,10 @@ impl Desk {
                 OsString::from("CLAUDE_CODE_HOST_SESSION_ID"),
                 OsString::from(format!("local_{key}")),
             ),
-        ]))
+        ]);
+        let conversation = self.conversation.as_ref().map(OsString::from);
+        env.extend(conversation.map(|id| (OsString::from("CLAUDE_CODE_SESSION_ID"), id)));
+        Env(env)
     }
 
     /// `co verdict <task> <args>` by the member `local_<key>`, GitHub answering from the fake: what it printed.

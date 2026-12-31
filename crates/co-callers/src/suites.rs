@@ -9,6 +9,7 @@ use crate::{
     LastBuild,
     LeftIn,
     Whose,
+    last_build::Part,
     making::{
         MakeError,
         Making,
@@ -25,6 +26,7 @@ use co_core::{
     RunError,
     SANDBOX_TESTS,
 };
+use co_sys::Bytes;
 use serde::Deserialize;
 use sha2::{
     Digest as _,
@@ -66,6 +68,8 @@ use std::{
 const SCRIPTS: &str = "node";
 /// The most of what a test program says that is kept.
 const SAID: u64 = 16 * 1024 * 1024;
+/// The most that a program of the tests has: it is not optimised and keeps its symbols, so it is far larger than a version's.
+const LARGEST: Bytes = Bytes(2 * Bytes::GB);
 /// How long one start of a test program may take.
 const TIME: Duration = Duration::from_secs(30 * 60);
 /// How long git may take to list the files of a commit.
@@ -172,14 +176,6 @@ struct Told {
     target: Target,
 }
 
-/// A line of what cargo tells of a build script that ran.
-#[derive(Deserialize)]
-struct Wrote {
-    package_id: String,
-    /// The folder that it wrote to, whose path its package may be compiled with.
-    out_dir: PathBuf,
-}
-
 #[derive(Deserialize)]
 struct Target {
     name: String,
@@ -251,15 +247,15 @@ impl Making<'_> {
                 continue;
             }
             // The build wrote the path as well, and below its target folder alone nothing of the checkout lies.
-            let bytes = Making::taken(&below, &path)?;
+            let bytes = Making::taken(&below, &path, LARGEST)?;
             if target.is("test") {
                 let own = suites.iter().find(|one| one.test == target.name);
                 starts.extend(own.map(|suite| (suite.clone(), path.clone())));
             }
             programs.push(Program { path, bytes });
         }
-        for path in Wrote::programs(&told.stdout)? {
-            let bytes = Making::taken(&below, &path)?;
+        for path in Told::written(&told.stdout)? {
+            let bytes = Making::taken(&below, &path, LARGEST)?;
             programs.push(Program { path, bytes });
         }
         LeftIn(&folder).end()?;
@@ -348,25 +344,16 @@ impl Told {
             Some((told.target, told.executable?))
         })
     }
-}
 
-impl Wrote {
     /// The programs that the build scripts wrote of which cargo's lines `told` tell, those of the checkout's own packages:
     /// a test knows them by their path alone.
-    fn programs(told: &[u8]) -> Result<BTreeSet<PathBuf>, MakeError> {
+    fn written(told: &[u8]) -> Result<BTreeSet<PathBuf>, MakeError> {
         let mut programs = BTreeSet::new();
-        for line in told.split(|byte| *byte == b'\n') {
-            let Ok(wrote) = serde_json::from_slice::<Wrote>(line) else {
-                continue;
-            };
-            if !wrote.package_id.contains("path+file:") {
-                continue;
-            }
-            let at = &wrote.out_dir;
-            for file in fs::read_dir(at).map_err(io_at(at))? {
-                let file = file.map_err(io_at(at))?;
+        for at in Part::own(told).filter_map(|part| part.out_dir) {
+            for file in fs::read_dir(&at).map_err(io_at(&at))? {
+                let file = file.map_err(io_at(&at))?;
                 // Of the file itself, not of what a link leads to.
-                let of = file.metadata().map_err(io_at(at))?;
+                let of = file.metadata().map_err(io_at(&at))?;
                 if of.is_file() && of.permissions().mode() & 0o111 != 0 {
                     programs.insert(file.path());
                 }

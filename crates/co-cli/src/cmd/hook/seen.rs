@@ -17,7 +17,10 @@ use std::{
 };
 
 use co_core::Home;
-use co_review::kept::Look;
+use co_review::kept::{
+    Look,
+    mark,
+};
 use co_session::{
     session::SessionId,
     transcript::Transcript,
@@ -104,6 +107,32 @@ impl Seen {
         Kept(&self.file).append(part)
     }
 
+    /// Writes down that each of `texts` stands whole in the conversation from now on.
+    pub(crate) fn told<'t>(
+        &self,
+        texts: impl Iterator<Item = &'t str>,
+    ) -> io::Result<()> {
+        let mut texts = texts.peekable();
+        if texts.peek().is_none() {
+            return Ok(());
+        }
+        let length = fs::metadata(self.transcript()?.path())?.len();
+        texts.try_for_each(|text| {
+            self.add(&SeenPart {
+                mark: mark(text),
+                length,
+            })
+        })
+    }
+
+    /// Those of `texts` that stand in the conversation still, by [`Seen::told`].
+    pub(crate) fn has(&self, texts: &[String]) -> Result<BTreeSet<String>, Lost> {
+        let looks = texts
+            .iter()
+            .map(|text| (vec![BTreeSet::from([mark(text)])], text.clone()));
+        Ok(self.still(looks.collect())?.into_iter().collect())
+    }
+
     /// Whether the conversation has all of `look` still: each part stood whole in it, and nothing compacted it since the
     /// first of them.
     pub(crate) fn holds(&self, look: &Look) -> Result<(), Lost> {
@@ -155,17 +184,21 @@ impl Seen {
         Ok(parts.collect())
     }
 
-    /// Whether its transcript tells of a compaction behind its first `length` bytes. One that is shorter now is another one. It is
-    /// looked for each time: it lies in another chat once the conversation went there.
-    fn compacted(&self, length: u64) -> io::Result<bool> {
+    /// Its transcript.
+    fn transcript(&self) -> io::Result<Transcript> {
         let id: SessionId = self
             .conversation
             .as_str()
             .parse()
             .map_err(io::Error::other)?;
         let transcript = Transcript::of_session(&self.projects, &id)?;
-        let transcript = transcript.ok_or(io::ErrorKind::NotFound)?;
-        let mut file = File::open(transcript.path())?;
+        Ok(transcript.ok_or(io::ErrorKind::NotFound)?)
+    }
+
+    /// Whether its transcript tells of a compaction behind its first `length` bytes. One that is shorter now is another one. It is
+    /// looked for each time: it lies in another chat once the conversation went there.
+    fn compacted(&self, length: u64) -> io::Result<bool> {
+        let mut file = File::open(self.transcript()?.path())?;
         if file.metadata()?.len() < length {
             return Ok(true);
         }

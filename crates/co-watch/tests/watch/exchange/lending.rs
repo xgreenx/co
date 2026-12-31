@@ -76,10 +76,15 @@ impl Case {
 
     /// The chat of the reader starts, and a turn with a prompt at `time` runs there and ends.
     fn turn(&self, time: &str) -> Outcome {
+        self.turn_of(time, r#""origin":{"kind":"plugin"}"#)
+    }
+
+    /// The same, where the prompt's entry says of its sender what `from` holds.
+    fn turn_of(&self, time: &str, from: &str) -> Outcome {
         let mut file = OpenOptions::new().append(true).open(self.reads())?;
         writeln!(
             file,
-            r#"{{"type":"user","uuid":"p-{time}","timestamp":"2026-12-17T{time}Z","origin":{{"kind":"plugin"}},"message":{{"content":"Go on."}}}}"#
+            r#"{{"type":"user","uuid":"p-{time}","timestamp":"2026-12-17T{time}Z",{from},"message":{{"content":"Go on."}}}}"#
         )?;
         writeln!(
             file,
@@ -189,6 +194,20 @@ fn a_free_chat_sums_up_a_stored_conversation_and_gets_its_own_back() -> Outcome 
     assert!(!case.lets()?);
     assert_eq!(case.pass("2026-12-17T13:45:00Z")?, [], "it was asked");
     assert_eq!(found(&stored)?, (text, inode));
+    Ok(())
+}
+
+/// Another chat started the one that has the lent conversation, whose process had ended. Break: wait for a prompt that the
+/// company or a person sent, and the chat stays without its own conversation until the cache of the lent one ends.
+#[test]
+fn a_chat_that_another_one_started_gets_its_own_conversation_back() -> Outcome {
+    let mut case = Case::left()?;
+    let own = found(&case.reads())?;
+    assert_eq!(case.pass(LATE)?.len(), 1);
+    case.turn_of("12:51:10", r#""isMeta":true,"origin":{"kind":"peer"}"#)?;
+    assert_eq!(case.pass("2026-12-17T12:51:30Z")?, []);
+    assert_eq!(found(&case.reads())?, own);
+    assert!(case.stored(WORKER.action)?.exists());
     Ok(())
 }
 

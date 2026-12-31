@@ -783,6 +783,28 @@ impl Task {
         }
     }
 
+    /// What `file`, the thread of `on` in the task's folder, holds of each entry, from its heading on. One is found by its time and
+    /// its position: whoever wrote it may have another name since.
+    pub fn thread_texts<'t, 'f>(
+        &'t self,
+        on: &Subject,
+        file: &'f str,
+    ) -> Vec<(Entry<'t>, &'f str)> {
+        let mut found: Vec<(Entry<'t>, usize)> = Vec::new();
+        for entry in self.thread(on) {
+            let from = found.last().map_or(0, |(_, at)| at + 1);
+            let heading = format!("\n## {} · {} (", entry.event.at, entry.role());
+            let at = file.get(from..).and_then(|rest| rest.find(&heading));
+            found.extend(at.map(|at| (entry, from + at + 1)));
+        }
+        let ends = found.iter().skip(1).map(|(_, at)| *at).chain([file.len()]);
+        let ends: Vec<usize> = ends.collect();
+        let texts = found.into_iter().zip(ends);
+        texts
+            .map(|((entry, at), end)| (entry, file[at..end].trim_end()))
+            .collect()
+    }
+
     /// The line an entry of a PR's thread starts with: when, who, at which commit, and a verdict's decision.
     pub fn heading(&self, entry: &Entry<'_>) -> String {
         let session = &entry.event.session;

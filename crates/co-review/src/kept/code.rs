@@ -305,7 +305,7 @@ impl CodeAbove {
     }
 
     /// The last list there under `title` of the item `of`, wherever that stood then. There is none where a later one may
-    /// be its own: one of its name whose line went since.
+    /// be its own: one of its name whose line went since, or can't be followed as the file did not read then or now.
     fn list(&self, title: &str, of: Option<ItemAt<'_>>) -> Option<&List> {
         let mut lists = self.lists.iter().filter(|(one, _)| one.list.title == title);
         let Some(of) = of else {
@@ -342,12 +342,14 @@ impl CodeAbove {
         })
     }
 
-    /// Where `line` of the text with the mark `then` stands now in the file of the item `of`; none where it went.
+    /// Where `line` of the text with the mark `then` stands now in the file of the item `of`; none where it went, or where the
+    /// file does not read.
     fn line_now(&self, of: ItemAt<'_>, then: &str, line: usize) -> Option<usize> {
+        let text = of.text?;
         let mut read = self.files.get(of.file).into_iter().flatten();
         let read = read.find(|read| read.mark == then)?;
-        let now = self.mark_now(of.file, of.text);
-        let changes = self.changes((&read.mark, &read.text), (&now, of.text));
+        let now = self.mark_now(of.file, text);
+        let changes = self.changes((&read.mark, &read.text), (&now, text));
         changes.moved(line)
     }
 
@@ -539,8 +541,8 @@ impl Numbers {
 pub(crate) struct ItemAt<'a> {
     pub(crate) name: &'a str,
     pub(crate) file: &'a str,
-    /// The text of the file.
-    pub(crate) text: &'a str,
+    /// The text of the file; none where it does not read.
+    pub(crate) text: Option<&'a str>,
     pub(crate) line: usize,
 }
 
