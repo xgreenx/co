@@ -1,4 +1,4 @@
-//! `co server run` on a machine that has no company.
+//! `co` on a machine that has no company.
 
 use std::{
     error::Error,
@@ -70,6 +70,23 @@ fn a_run_begins_within_a_memory_limit_of_its_own() -> Outcome {
     let why = "refused: a run gets no memory limit of its own: Failed to connect to bus No medium found\n";
     assert_eq!(String::from_utf8(done.stdout)?, why);
     assert_eq!(done.status.code(), Some(2));
+    Ok(())
+}
+
+/// Break: tell a sum that was written down at the build, which says nothing of the bytes in the program.
+#[test]
+fn the_program_names_the_clippy_that_it_carries() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let done = Command::new(env!("CARGO_BIN_EXE_co"))
+        .arg("carried-clippy")
+        .env_clear()
+        .env("HOME", home.path())
+        .output()?;
+    let sum = String::from_utf8(done.stdout)?;
+    assert!(done.status.success() && sum.len() == 65, "{sum}");
+    // A build of the tests carries none.
+    let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n";
+    assert_eq!(sum, empty);
     Ok(())
 }
 
