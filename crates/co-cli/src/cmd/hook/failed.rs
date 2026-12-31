@@ -198,7 +198,7 @@ impl FailedHook {
                 conversation: &conversation,
                 call: input.whose.call(),
             };
-            additions.add_lines(&refused, call.as_ref(), &mut added);
+            additions.add_lines(&refused, call.as_ref(), (&mut added, &mut None));
             let runs = LongRuns::of(&home, &conversation);
             let room = additions.add_questions(&runs, &ended, &mut added);
             let own = input.whose.step(call.as_ref());

@@ -31,8 +31,10 @@ use co_cli::cmd::hook::{
         ToolResponse,
     },
     lines::{
+        Line,
         Lines,
         LinesError,
+        Rooms,
     },
     post::Conversation,
     triggers::Table,
@@ -102,16 +104,29 @@ impl Desk {
         &self,
         conversation: &Conversation,
         call: &ToolCall,
-        mut room: HookRoom,
+        room: HookRoom,
     ) -> Vec<String> {
+        let line = self.placed(conversation, call, [room, HookRoom::none()]);
+        let line = line.map(|line| match line {
+            Line::Beside(line) | Line::Behind(line) => line,
+        });
+        line.into_iter().collect()
+    }
+
+    /// The same in what is left beside the call and behind its output, by where it stands.
+    fn placed(
+        &self,
+        conversation: &Conversation,
+        call: &ToolCall,
+        [beside, behind]: [HookRoom; 2],
+    ) -> Option<Line> {
         let lines = self.lines();
         lines.read(&self.table, conversation, call);
-        let line = lines.take(
+        lines.take(
             conversation,
             self.table.said_on(call, self.home.path()),
-            &mut room,
-        );
-        line.into_iter().collect()
+            &mut Rooms { beside, behind },
+        )
     }
 
     /// The line `reply` owes the conversation, as its next hook takes it.
@@ -386,6 +401,26 @@ fn a_file_no_hook_can_hold_is_named() {
         said,
         [format!("The rules: Read it whole: {}", file.display())]
     );
+}
+
+/// Breaks: leave a long file out where the output has room behind it; say it again; or let the call that could only name it be
+/// the last that tells it.
+#[test]
+fn a_file_no_hook_can_hold_stands_behind_an_output() {
+    let text = "x".repeat(HookRoom::KEPT);
+    let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
+    let cargo = shell("cargo check", "");
+    let rooms = [HookRoom::hook(), HookRoom::of(20_000)];
+    for is_named_first in [false, true] {
+        let desk = with_file(&text);
+        if is_named_first {
+            assert_eq!(desk.take(CONVERSATION, &cargo).len(), 1);
+            assert_eq!(desk.take(CONVERSATION, &cargo), Vec::<String>::new());
+        }
+        let whole = Line::Behind(format!("The rules:\n\n{text}"));
+        assert_eq!(desk.placed(&conversation, &cargo, rooms), Some(whole));
+        assert_eq!(desk.placed(&conversation, &cargo, rooms), None);
+    }
 }
 
 /// Breaks: say the missing file alone, and the conversation never hears of the other one; or leave the missing one out where

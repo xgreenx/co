@@ -93,6 +93,8 @@ const LAST: &str = "last.act";
 const GOES_ON: &str = "goes.on";
 /// The file that holds when a turn ended with its last act.
 const ENDED: &str = "turn.ended";
+/// What the mark of a rule ends with whose files were only named.
+const NAMED: &str = ".named";
 /// The folder in the home's cache where the lines added to each conversation are marked: a folder per conversation.
 pub(crate) const TOLD: &str = "co/lines";
 
@@ -102,8 +104,43 @@ pub struct Lines {
     told: PathBuf,
     /// The home folder, which holds the files the rules say.
     home: PathBuf,
-    /// What is left of the hook's output for them.
-    room: HookRoom,
+    /// What is left for them.
+    rooms: Rooms,
+}
+
+/// The room for what a hook tells.
+#[derive(Clone, Copy, Debug)]
+pub struct Rooms {
+    /// That of its own text.
+    pub beside: HookRoom,
+    /// That behind the command's output; none for a call that has none.
+    pub behind: HookRoom,
+}
+
+/// What a hook tells, by where it stands.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Placed {
+    /// In its own text.
+    pub beside: Vec<String>,
+    /// Behind the command's output.
+    pub behind: Vec<String>,
+}
+
+/// The line of a rule, by where it stands.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Line {
+    /// In the hook's own text.
+    Beside(String),
+    /// Behind the command's output.
+    Behind(String),
+}
+
+/// What a rule says.
+struct Told {
+    /// The line with the texts of its files.
+    whole: String,
+    /// The line with their names alone; none where it has no file that reads.
+    named: Option<String>,
 }
 
 /// The files of a rule, as a command of the conversation prints them.
@@ -146,13 +183,16 @@ impl Lines {
         Lines {
             told: home.cache(TOLD),
             home: home.path().to_owned(),
-            room: HookRoom::hook(),
+            rooms: Rooms {
+                beside: HookRoom::hook(),
+                behind: HookRoom::none(),
+            },
         }
     }
 
-    /// Within `room`, what is left of the hook's output.
-    pub fn within(self, room: HookRoom) -> Lines {
-        Lines { room, ..self }
+    /// Within `rooms`.
+    pub fn within(self, rooms: Rooms) -> Lines {
+        Lines { rooms, ..self }
     }
 
     /// Starts the conversation `claude` over, as when it opens or was compacted: every line can come again. `role` is
@@ -247,14 +287,16 @@ impl Lines {
         conversation: &Conversation,
         calls: &[&ToolCall],
         mac: &Mac<'_>,
-    ) -> Vec<String> {
+    ) -> Placed {
         let owed = self.owed(conversation).unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook: the line the last reply owes was not taken");
             None
         });
-        let mut added: Vec<String> = owed.into_iter().collect();
+        let mut placed = Placed::default();
+        let added = &mut placed.beside;
+        added.extend(owed);
         if calls.is_empty() {
-            return added;
+            return placed;
         }
         if let Some(table) = self.table(build, conversation) {
             if let Some(power) = &mac.power {
@@ -265,17 +307,22 @@ impl Lines {
                     }
                 }
             }
-            let mut room = self.room;
-            for line in &added {
-                room.take(&format!("{line}{GAP}"));
+            let mut rooms = self.rooms;
+            for line in added.iter() {
+                rooms.beside.take(&format!("{line}{GAP}"));
             }
             for call in calls {
                 self.read(&table, conversation, call);
-                if let Some(line) =
-                    self.take(conversation, table.said_on(call, mac.disk), &mut room)
-                {
-                    added.push(line);
-                    continue;
+                match self.take(conversation, table.said_on(call, mac.disk), &mut rooms) {
+                    Some(Line::Beside(line)) => {
+                        added.push(line);
+                        continue;
+                    }
+                    Some(Line::Behind(line)) => {
+                        placed.behind.push(line);
+                        continue;
+                    }
+                    None => {}
                 }
                 match self.tried(&table, conversation, call) {
                     Ok(line) => added.extend(line),
@@ -285,7 +332,7 @@ impl Lines {
                 }
             }
         }
-        added
+        placed
     }
 
     /// What the transcript of `conversation`, which the hook input `text` names, gained since its last hook. One that
@@ -321,10 +368,16 @@ impl Lines {
         build: &Build,
         conversation: &Conversation,
         text: &str,
-        mut room: HookRoom,
+        room: HookRoom,
     ) -> Option<String> {
         let table = self.table(build, conversation)?;
-        self.take(conversation, table.said_of(text), &mut room)
+        let mut rooms = Rooms {
+            beside: room,
+            behind: HookRoom::none(),
+        };
+        match self.take(conversation, table.said_of(text), &mut rooms)? {
+            Line::Beside(line) | Line::Behind(line) => Some(line),
+        }
     }
 
     /// The rules of `build` for the role of `conversation`'s member, those for any role where it does not read; none when
@@ -380,24 +433,38 @@ impl Lines {
         Ok(Some(format!("{line} {outage}")))
     }
 
-    /// The first of `said` that `conversation` was not told yet and that fits `room`, now told. A mark that does not
-    /// write adds nothing, logged with its path.
+    /// The first of `said` that `conversation` was not told yet and that fits `rooms`, now told. One whose files are too long for
+    /// any hook's text stands behind the output. Without room there its files are named once, and it is told whole at a later
+    /// call. A mark that does not write adds nothing, logged with its path.
     pub fn take<'t>(
         &self,
         conversation: &Conversation,
         said: impl Iterator<Item = Said<'t>>,
-        room: &mut HookRoom,
-    ) -> Option<String> {
+        rooms: &mut Rooms,
+    ) -> Option<Line> {
         for said in said {
             if self.folder(conversation).join(said.rule).exists() {
                 continue;
             }
-            let text = self.text(&said);
-            if !room.take(&format!("{text}{GAP}")) {
+            let Told { whole, named } = self.text(&said);
+            let text = format!("{whole}{GAP}");
+            let fits_a_hook = HookRoom::hook().take(&text);
+            let named_mark = format!("{}{NAMED}", said.rule);
+            let (line, mark) = if rooms.beside.take(&text) {
+                (Line::Beside(whole), said.rule)
+            } else if named.is_some() && rooms.behind.take(&text) {
+                (Line::Behind(whole), said.rule)
+            } else if let Some(named) = named.filter(|named| {
+                !fits_a_hook
+                    && !self.is_marked(conversation, &named_mark)
+                    && rooms.beside.take(&format!("{named}{GAP}"))
+            }) {
+                (Line::Beside(named), &*named_mark)
+            } else {
                 continue;
-            }
-            match self.mark(conversation, said.rule) {
-                Ok(true) => return Some(text),
+            };
+            match self.mark(conversation, mark) {
+                Ok(true) => return Some(line),
                 Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(%error, "co hook: a line's mark did not write")
@@ -407,9 +474,8 @@ impl Lines {
         None
     }
 
-    /// The line of `said` with the texts of its files, or with their names where no hook's output holds them. Behind it
-    /// stands each file that does not read.
-    fn text(&self, said: &Said<'_>) -> String {
+    /// What `said` tells. Behind either form stands each file that does not read.
+    fn text(&self, said: &Said<'_>) -> Told {
         let line = said.line;
         let mut texts = String::new();
         let mut named = String::new();
@@ -432,12 +498,14 @@ impl Lines {
             }
         }
         if named.is_empty() {
-            return format!("{line}{unread}");
+            return Told {
+                whole: format!("{line}{unread}"),
+                named: None,
+            };
         }
-        let whole = format!("{line}\n{texts}{unread}");
-        match HookRoom::hook().take(&format!("{whole}{GAP}")) {
-            true => whole,
-            false => format!("{line} Read it whole:{named}{unread}"),
+        Told {
+            whole: format!("{line}\n{texts}{unread}"),
+            named: Some(format!("{line} Read it whole:{named}{unread}")),
         }
     }
 

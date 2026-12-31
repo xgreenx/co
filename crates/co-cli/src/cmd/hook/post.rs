@@ -92,7 +92,10 @@ use crate::{
             Block,
             StopHook,
             call::ToolCall,
-            lines::Lines,
+            lines::{
+                Lines,
+                Rooms,
+            },
             long::{
                 Answered,
                 Long,
@@ -148,24 +151,35 @@ pub(crate) struct HookAdditions<'a> {
 }
 
 impl HookAdditions<'_> {
-    /// Adds the trigger lines fired by `refused` and `call`, within the room left after `added`.
+    /// Adds the trigger lines fired by `refused` and `call`, within the room left after `added`; one with a longer file goes behind
+    /// the output, where `roomy` holds one.
     pub(crate) fn add_lines(
         &self,
         refused: &[ToolCall],
         call: Option<&ToolCall>,
-        added: &mut Vec<String>,
+        (added, roomy): (&mut Vec<String>, &mut Option<Roomy>),
     ) {
         let calls: Vec<&ToolCall> = refused.iter().chain(call).collect();
         let mut room = HookRoom::hook();
         for part in added.iter() {
             room.take(&format!("{part}{GAP}"));
         }
-        added.extend(Lines::of(self.home).within(room).added(
+        let rooms = Rooms {
+            beside: room,
+            behind: roomy.as_ref().map_or(HookRoom::none(), Roomy::room),
+        };
+        let lines = Lines::of(self.home).within(rooms).added(
             self.company.build(),
             self.conversation,
             &calls,
             &Mac::of(self.company, self.home),
-        ));
+        );
+        added.extend(lines.beside);
+        if let Some(roomy) = roomy {
+            for text in lines.behind {
+                roomy.take(text);
+            }
+        }
     }
 
     /// Adds the line that names `co code` where `call`, from a shell in `cwd`, searches for a name that it prints, within the room
@@ -701,7 +715,8 @@ impl PostHook {
         let mut call = serde_json::from_str::<ToolCall>(text).ok();
         // As where Claude Code writes an output to a file, what follows reads it there.
         let mut reads = None;
-        let mut answered = Long::of(text).map(|Long { answered, file }| {
+        let mut roomy = None;
+        let answered = Long::of(text).map(|Long { answered, file }| {
             // Its ends are read as any other output is.
             reads = call
                 .as_ref()
@@ -769,7 +784,9 @@ impl PostHook {
                     conversation: &conversation,
                     call: input.call(),
                 };
-                additions.add_lines(&refused, call.as_ref(), &mut added);
+                let shown = Printed::of(ctx.company.env());
+                roomy = Roomy::of(text, answered.as_ref(), shown);
+                additions.add_lines(&refused, call.as_ref(), (&mut added, &mut roomy));
                 let reads = reads.as_ref().or(call.as_ref());
                 let look = reads.and_then(|reads| Some((additions.look(reads)?, reads)));
                 if let Some(call) = &call {
@@ -861,11 +878,7 @@ impl PostHook {
                 // Last, so that it takes no message its room.
                 if let Some((mut look, reads)) = look.filter(|_| !ends && !is_left) {
                     look.within = PlainCode::left(look.within, started.elapsed());
-                    let shown = Printed::of(ctx.company.env());
-                    let roomy = Roomy::of(text, answered.as_ref(), shown);
-                    let filled =
-                        additions.add_beside(&look, (text, reads), roomy, &mut added);
-                    answered = filled.or(answered);
+                    additions.add_beside(&look, (text, reads), &mut roomy, &mut added);
                 }
             }
             Err(skipped) => {
@@ -873,7 +886,7 @@ impl PostHook {
             }
         }
         let output = Output::of(event, added.join(GAP))
-            .with(answered)
+            .with(roomy.and_then(Roomy::answer).or(answered))
             .ending(ends);
         if !output.is_empty() {
             output.print(ctx)?;

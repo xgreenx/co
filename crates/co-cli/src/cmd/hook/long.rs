@@ -34,6 +34,7 @@ use crate::cmd::hook::{
     call::ToolInput,
     post::{
         Event,
+        GAP,
         Kept,
     },
     seen::SeenPart,
@@ -160,6 +161,8 @@ pub(crate) struct Roomy {
     field: &'static [&'static str],
     printed: String,
     room: HookRoom,
+    /// What stands behind the output, each text by itself.
+    behind: Vec<String>,
 }
 
 impl Roomy {
@@ -207,6 +210,7 @@ impl Roomy {
             field,
             printed,
             room,
+            behind: Vec::new(),
         })
     }
 
@@ -222,14 +226,27 @@ impl Roomy {
         output
     }
 
-    /// The room of the added text.
+    /// The room left for another text.
     pub(crate) fn room(&self) -> HookRoom {
-        self.room
+        self.room.less(GAP.len())
     }
 
-    /// The answer with `told` behind all that the command printed.
-    pub(crate) fn with(self, told: &str) -> Option<Answered> {
+    /// Puts `text` behind the others, where it has room; whether it had.
+    pub(crate) fn take(&mut self, text: String) -> bool {
+        let fits = self.room.take(&format!("{text}{GAP}"));
+        if fits {
+            self.behind.push(text);
+        }
+        fits
+    }
+
+    /// The answer with the texts behind all that the command printed; none where there is no text.
+    pub(crate) fn answer(self) -> Option<Answered> {
+        if self.behind.is_empty() {
+            return None;
+        }
         let (begins, ends) = Roomy::FRAME;
+        let told = self.behind.join(GAP);
         let text = format!("{}{begins}{told}{ends}", self.printed);
         self.answered.with_at(self.field, &text)
     }
