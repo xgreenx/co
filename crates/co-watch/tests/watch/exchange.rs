@@ -26,6 +26,7 @@ use co_core::{
     At,
     Build,
     Home,
+    LookLater,
     Refusal,
     TEAM_LEAD,
     TakeSaid,
@@ -1374,6 +1375,16 @@ fn a_row_given_to_the_conversation_of_another_chat_leaves_it_there() -> Outcome 
 impl Case {
     /// The member of `chat` takes `row` of the first task.
     fn takes(&self, chat: &Chat, row: &str) -> Outcome {
+        self.takes_from(chat, row, (None, None))
+    }
+
+    /// The same, where the chat `leaves` a conversation for the row, or the row `joins` another one.
+    fn takes_from(
+        &self,
+        chat: &Chat,
+        row: &str,
+        (leaves, joins): (Option<&str>, Option<&str>),
+    ) -> Outcome {
         let taken = Taken {
             role: "developer".to_owned(),
             member: chat.session.to_owned(),
@@ -1381,13 +1392,107 @@ impl Case {
             row: row.to_owned(),
             repos: Vec::new(),
             word: None,
-            leaves: None,
-            said: TakeSaid::default(),
+            leaves: leaves.map(str::to_owned),
+            said: TakeSaid {
+                joins: joins.map(str::to_owned),
+                ..TakeSaid::default()
+            },
         };
         self.folder
             .append("T-0001", &session(chat.session), taken.into(), None)?;
         Ok(())
     }
+}
+
+/// The worker clears its conversation and works on in a new one, of which no line says what that knows. Breaks: store it by no
+/// name as the chat goes to a review or to another row, and the row goes on in the one from before; or let what was written for
+/// the next row keep the chat in the conversation that it leaves for that; or say that this one knows a row which was taken with
+/// the next one.
+#[test]
+fn a_cleared_chat_comes_back_to_the_rows_that_it_worked_on() -> Outcome {
+    const CLEARED: &str = "00000000-0000-4000-8000-00000000c1ea";
+    for next in [READS, BELL] {
+        let mut case = Case::open()?;
+        case.folder.create("Shop", &session("local_manager"));
+        let before = found(&case.file())?;
+        case.logs(&[runs_line("2026-12-17T11:10:00+00:00", CLEARED)?])?;
+        let file = case.file().with_file_name(format!("{CLEARED}.jsonl"));
+        fs::write(&file, "since the clear")?;
+        let talk = found(&file)?;
+        case.set(|state| state.live = Some(CLEARED.to_owned()));
+        case.takes(&WORKER, "Menu")?;
+        let rows = ["Menu", "Bell", "Chime"].map(|row| {
+            format!("| {row} | dev-1 (took; was free (developer)) | open |\n")
+        });
+        let plan = format!("| row | owner | state |\n|---|---|---|\n{}", rows.concat());
+        fs::write(case.folder.root().join("T-0001/plan.md"), plan)?;
+        case.takes_from(&WORKER, "Bell", (Some(CLEARED), None))?;
+        case.takes_from(&WORKER, "Chime", (None, Some("Bell")))?;
+        let later = LookLater {
+            row: "Bell".to_owned(),
+            requests: BTreeSet::new().into(),
+            comes: "the chime".to_owned(),
+        };
+        case.folder
+            .append("T-0001", &session(WORKER.session), later.into(), None)?;
+
+        case.next(next)?;
+        assert_eq!(case.pass(NOW)?.len(), 1, "{next}");
+        assert_ne!(found(&file)?, talk, "{next}");
+        assert_eq!(found(&case.stored(WORKER.action)?)?, talk, "{next}");
+        let roster = case.folder.store().reading().roster()?;
+        let kept = roster.content(&WORKER.action.parse()?);
+        assert_eq!(kept, (&[WORKER.action.parse()?][..], false), "{next}");
+        case.pass("2026-12-17T12:11:00Z")?;
+
+        case.next(WORKER.action)?;
+        assert_eq!(case.pass("2026-12-17T12:20:00Z")?.len(), 1, "{next}");
+        assert_eq!(found(&file)?, talk, "{next}");
+        assert_eq!(found(&case.file())?, before, "{next}");
+    }
+    Ok(())
+}
+
+/// The worker goes from its row to a review, clears its chat there and goes to another row. Break: keep the cleared conversation
+/// by the row that was only taken before it began, and the one in which the row was worked on is not found again, also where that
+/// one began by a clear itself.
+#[test]
+fn a_chat_cleared_in_a_review_leaves_the_row_its_own_conversation() -> Outcome {
+    const FIRST: &str = "00000000-0000-4000-8000-00000000c1ea";
+    const SECOND: &str = "00000000-0000-4000-8000-00000000c1eb";
+    for at_the_row in [false, true] {
+        let mut case = Case::open()?;
+        case.folder.clock().set("2026-12-17T12:05:00Z".parse()?);
+        case.folder.create("Shop", &session("local_manager"));
+        let clears = |case: &Case, at: &str, conversation: &str| -> Outcome<PathBuf> {
+            let file = case.file().with_file_name(format!("{conversation}.jsonl"));
+            fs::write(&file, conversation)?;
+            case.logs(&[runs_line(at, conversation)?])?;
+            case.set(|state| state.live = Some(conversation.to_owned()));
+            Ok(file)
+        };
+        let worked_in = match at_the_row {
+            true => clears(&case, "2026-12-17T12:04:00+00:00", FIRST)?,
+            false => case.file(),
+        };
+        let talk = found(&worked_in)?;
+        case.takes(&WORKER, "Menu")?;
+        case.next(READS)?;
+        assert_eq!(case.pass(NOW)?.len(), 1, "{at_the_row}");
+        assert_eq!(found(&case.stored(WORKER.action)?)?, talk, "{at_the_row}");
+        case.pass("2026-12-17T12:11:00Z")?;
+
+        let cleared = clears(&case, "2026-12-17T12:15:00+00:00", SECOND)?;
+        case.next(BELL)?;
+        assert_eq!(case.pass("2026-12-17T12:20:00Z")?.len(), 1, "{at_the_row}");
+        assert_eq!(found(&case.stored(WORKER.action)?)?, talk, "{at_the_row}");
+        case.pass("2026-12-17T12:21:00Z")?;
+
+        case.next(WORKER.action)?;
+        assert_eq!(case.pass("2026-12-17T12:30:00Z")?.len(), 1, "{at_the_row}");
+        assert_eq!(found(&cleared)?, talk, "{at_the_row}");
+    }
+    Ok(())
 }
 
 /// The reader's conversation says first that it knows a row which the worker took last: it had it before, or its member only
