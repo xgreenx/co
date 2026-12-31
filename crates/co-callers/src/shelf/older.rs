@@ -196,7 +196,7 @@ impl Shelf {
     /// Lets go of the indexes that this program can't read, and of each older one but those of `needed`, once it has read
     /// main's newest commit, `newest`. Before that the last one of each commit stays too, as far as there is room. That of a
     /// `reviewed` head stays until this program has its own: these are the answer.
-    pub(crate) fn drop_older(
+    pub(super) fn drop_older(
         &self,
         needed: &Needed,
         reviewed: &BTreeSet<&Sha>,
