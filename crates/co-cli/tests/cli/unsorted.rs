@@ -52,6 +52,10 @@ use co_watch::{
     },
     selfmerge::SelfMerging,
 };
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
 use crate::{
@@ -72,12 +76,18 @@ struct World(TempDir);
 
 impl World {
     fn new(starts: &str) -> Outcome<World> {
+        World::merged(starts, SignedDuration::ZERO)
+    }
+
+    /// The same where the request of the newest commit merged so long `ago`.
+    fn merged(starts: &str, ago: SignedDuration) -> Outcome<World> {
+        let at = (Timestamp::now() - ago).strftime("%Y-%m-%dT%H:%M:%SZ");
         let world = World(short_home());
         fs::create_dir(world.at("tasks"))?;
         fs::create_dir(world.at("tools"))?;
         let commit = |commit: &str, parent: &str| {
             format!(
-                r#"{{"oid":"{commit}","tree":{{"oid":"{commit}"}},"parents":{{"nodes":[{{"oid":"{parent}"}}]}},"associatedPullRequests":{{"nodes":[]}}}}"#
+                r#"{{"oid":"{commit}","tree":{{"oid":"{commit}"}},"parents":{{"nodes":[{{"oid":"{parent}"}}]}},"associatedPullRequests":{{"nodes":[{{"number":7}}]}}}}"#
             )
         };
         let history = [
@@ -89,6 +99,10 @@ impl World {
         let starts = serde_json::to_string(starts)?;
         world.at("tools/gh").stand_in(&format!(
             "#!/bin/sh\ncase \"$*\" in\n*history*) cat <<'END'\n{{\"data\":{{\"repository\":{{\"object\":{{\"history\":{{\"nodes\":[{history}]}}}}}}}}}}\nEND\n;;\n\
+             *mergedAt*) cat <<'END'\n{{\"data\":{{\"p0\":{{\"pullRequest\":{{\"state\":\"MERGED\",\"title\":\"One\",\
+             \"author\":{{\"login\":\"somebody\",\"__typename\":\"User\"}},\"authorAssociation\":\"MEMBER\",\"mergedAt\":\"{at}\",\
+             \"mergedBy\":null,\"closedAt\":\"{at}\",\"baseRefName\":\"main\",\"headRefName\":\"change\",\
+             \"isCrossRepository\":false,\"headRefOid\":\"{NEWEST}\",\"mergeCommit\":{{\"oid\":\"{NEWEST}\"}}}}}}}}}}\nEND\n;;\n\
              *graphql*) cat <<'END'\n{{\"data\":{{\"repository\":{{\"commit\":{{\"oid\":\"{NEWEST}\"}},\"file\":{{\"text\":{starts}}}}}}}}}\nEND\n;;\n\
              *) echo '{{\"default_branch\":\"main\"}}';;\nesac\n"
         ))?;
@@ -135,44 +149,52 @@ fn item(file: &str, more: &str, callers: &[(u32, &str)]) -> String {
         .map(|(by, how)| format!(r#"{{"by":{by},"line":1,"how":"{how}"}}"#));
     let callers = callers.collect::<Vec<_>>().join(",");
     format!(
-        r#"{{"name":"{file}","at":{{"file":"crates/post/{file}","line":1}},"first":1,"last":2,"what":"function","tested":false,{more},"callers":[{callers}]}}"#
+        r#"{{"name":"{file}","at":{{"file":"{file}","line":1}},"first":1,"last":2,"what":"function","tested":false,{more},"callers":[{callers}]}}"#
     )
 }
 
 /// The code of a station: `send` calls `sent.rs`, which calls `deep.rs`, a test and, by a trait, `other.rs`; `served.rs` calls
-/// itself and `below.rs`; and nobody calls `alone.rs`.
+/// itself and `below.rs`, and a test in it `mock.rs`; and nobody calls `alone.rs`. The code of `deep.rs` stands at the root.
 fn station() -> Vec<String> {
     let code = r#""test":false,"entry":null"#;
     vec![
         item(
-            "src/send.rs",
+            "crates/post/src/send.rs",
             r#""test":false,"entry":["command","send"]"#,
             &[],
         ),
-        item("src/sent.rs", code, &[(0, "Named")]),
+        item("crates/post/src/sent.rs", code, &[(0, "Named")]),
         item("src/deep.rs", code, &[(1, "Named"), (2, "Named")]),
         item(
-            "src/checks.rs",
+            "crates/post/src/checks.rs",
             r#""test":true,"entry":null"#,
             &[(1, "Named")],
         ),
-        item("src/other.rs", code, &[(1, "Trait")]),
-        item("src/served.rs", code, &[(5, "Named")]),
-        item("src/below.rs", code, &[(5, "Named")]),
-        item("build.rs", code, &[(1, "Named")]),
-        item("src/alone.rs", code, &[]),
+        item("crates/post/src/other.rs", code, &[(1, "Trait")]),
+        item("crates/post/src/served.rs", code, &[(5, "Named")]),
+        item("crates/post/src/below.rs", code, &[(5, "Named")]),
+        item("crates/post/build.rs", code, &[(1, "Named")]),
+        item("crates/post/src/alone.rs", code, &[]),
+        item(
+            "crates/post/src/served.rs",
+            r#""test":true,"entry":null"#,
+            &[],
+        ),
+        item("crates/post/src/mock.rs", code, &[(9, "Named")]),
     ]
 }
 
-/// Breaks: follow a call by a trait or into a test, stop below the first call, leave out the files that are named, or tell a
-/// file that the list here carries.
+/// Breaks: follow a call by a trait or into a test, stop below the first call, leave out the files that are named, tell a
+/// file that the list here carries, or one that a test in a named file calls; or miss a file at the root of the repository.
 #[test]
 fn a_file_that_the_entry_points_reach_is_told_until_somebody_sorts_it() -> Outcome {
     let world = World::new(STARTS)?;
     world.indexed(NEWEST, &station())?;
     let told = world.unsorted(&[])?;
-    let files = ["below", "deep", "send", "sent", "served"];
-    let lines = files.map(|file| format!("- `crates/post/src/{file}.rs`\n"));
+    let files = ["below", "send", "sent", "served"]
+        .map(|file| format!("crates/post/src/{file}.rs"));
+    let files = [&files[..], &["src/deep.rs".to_owned()]].concat();
+    let lines: Vec<_> = files.iter().map(|file| format!("- `{file}`\n")).collect();
     assert_eq!(
         told.stdout,
         format!(
@@ -182,8 +204,7 @@ fn a_file_that_the_entry_points_reach_is_told_until_somebody_sorts_it() -> Outco
         "{told}"
     );
 
-    let carried = files.map(|file| format!("crates/post/src/{file}.rs"));
-    fs::write(world.at("carried"), carried.join("\n"))?;
+    fs::write(world.at("carried"), files.join("\n"))?;
     let told = world.unsorted(&["--carried", "carried"])?;
     assert_eq!((told.code, told.stdout.as_str()), (Some(0), ""), "{told}");
     Ok(())
@@ -202,7 +223,11 @@ fn a_walk_that_nobody_can_trust_says_why() -> Outcome {
 
     let mut quiet = station();
     quiet.truncate(1);
-    quiet.push(item("src/served.rs", r#""test":false,"entry":null"#, &[]));
+    quiet.push(item(
+        "crates/post/src/served.rs",
+        r#""test":false,"entry":null"#,
+        &[],
+    ));
     world.indexed(NEWEST, &quiet)?;
     let told = world.unsorted(&[])?;
     assert!(
@@ -220,25 +245,24 @@ fn a_walk_that_nobody_can_trust_says_why() -> Outcome {
     Ok(())
 }
 
-/// Breaks: read an older index without a word though the main branch went on for a day, or say so of one that is new.
+/// Breaks: read an older index without a word though the commit after it has waited for a day; or say so where the index is
+/// old and that commit new, as after a day without a push.
 #[test]
-fn an_index_that_stays_behind_for_a_day_is_told() -> Outcome {
-    let world = World::new(STARTS)?;
-    world.indexed(BEFORE, &station())?;
-    let told = world.unsorted(&[])?;
-    assert!(told.stdout.starts_with("**The entry points"), "{told}");
-
-    let kept = world.state()?.join("indexes/acme/station");
-    for entry in fs::read_dir(kept)? {
-        let then = SystemTime::now() - Duration::from_secs(30 * 60 * 60);
-        File::open(entry?.path())?.set_modified(then)?;
-    }
-    let told = world.unsorted(&[])?;
-    let late = format!("The newest index of `acme/station` is of {BEFORE}, 30 hours old");
-    assert!(
-        told.stdout.starts_with(&late) && told.stdout.contains("**The entry points"),
-        "{told}"
+fn a_commit_that_waits_a_day_for_its_index_is_told() -> Outcome {
+    let late = format!(
+        "The newest index of `acme/station` is of {BEFORE}, and the commit after it has waited 30 hours for one."
     );
+    for (hours, is_late) in [(1, false), (30, true)] {
+        let world = World::merged(STARTS, SignedDuration::from_hours(hours))?;
+        world.indexed(BEFORE, &station())?;
+        for entry in fs::read_dir(world.state()?.join("indexes/acme/station"))? {
+            let then = SystemTime::now() - Duration::from_secs(48 * 60 * 60);
+            File::open(entry?.path())?.set_modified(then)?;
+        }
+        let told = world.unsorted(&[])?;
+        assert_eq!(told.stdout.starts_with(&late), is_late, "{told}");
+        assert!(told.stdout.contains("**The entry points"), "{told}");
+    }
     Ok(())
 }
 

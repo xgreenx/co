@@ -73,7 +73,7 @@ impl Starts {
                 missing.remove(&entry);
                 named.contains(&entry)
             });
-            if is_in || is_named {
+            if (is_in && !item.test) || is_named {
                 open.push(number);
             }
         }
