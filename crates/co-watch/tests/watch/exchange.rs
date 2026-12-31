@@ -1041,15 +1041,13 @@ fn a_chat_that_does_not_read_holds_up_no_other() -> Outcome {
         state.next.splice(0..0, worker);
         state.unread = Some(WORKER.session);
     });
-    // What a pass tells goes out before the next one opens a row, and that one comes at once.
-    for address in [TEAM_LEAD, READER.session] {
-        let tells = case.pass(NOW)?;
-        let told: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
-        assert_eq!(told, [address], "{tells:?}");
-        if address == TEAM_LEAD {
-            assert_eq!(case.duty.next(NOW.parse()?), Some(NOW.parse()?));
-        }
-    }
+    let told = |tells: Vec<Tell>| -> Vec<String> {
+        tells.into_iter().map(|tell| tell.address).collect()
+    };
+    assert_eq!(told(case.pass(NOW)?), [TEAM_LEAD]);
+    let now = NOW.parse()?;
+    assert_eq!(case.duty.next(now), Some(now), "the other one is next");
+    assert_eq!(told(case.pass(NOW)?), [READER.session]);
     Ok(())
 }
 
