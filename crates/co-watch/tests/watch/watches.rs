@@ -539,9 +539,10 @@ fn a_lead_at_work_hears_the_alarm_that_follows_one_of_a_lead_at_rest() {
         bench.desk.hire(name, name, TEAM_LEAD);
     }
     let first = bench.sent_at(0, "no answer").remove(0).to;
-    bench
-        .desk
-        .roster(Change::Rest(staff::rest(&first[0], NOON)), "staff rest");
+    bench.desk.roster(
+        Change::Rest(staff::rest(&first[0], "2026-12-08T12:00:00+00:00")),
+        "staff rest",
+    );
     let next = bench.sent_at(1, "no disk");
     let [alarm, word] = &next[..] else {
         panic!("one for each lead, not {next:#?}")
