@@ -43,6 +43,7 @@ use co_store::{
     task::{
         ByThread,
         Cast,
+        Listing,
         NoCarry,
         Task,
         Tasks as _,
@@ -206,6 +207,32 @@ impl Stand {
 }
 
 impl Company<'_> {
+    /// Whose merge `opened` of `task`, one of `listing`, is where it changes `files`: the company's once the owner said yes to its
+    /// head.
+    pub fn whose_here(
+        &self,
+        (task, listing): (&Task, &Listing),
+        opened: &ChangeOpened,
+        files: &[String],
+    ) -> Result<Ruling, CompanyError> {
+        let said = task
+            .turns(&mut NoCarry)
+            .said(
+                &ChangeName::from(opened.change),
+                Some(&opened.head),
+                listing.iter(),
+            )
+            .map_err(Refusal::of)?;
+        if said.is_by_the_owner() {
+            return Ok(Ruling::Company);
+        }
+        let changed: Vec<Changed<'_>> =
+            files.iter().map(|path| Changed::at(path)).collect();
+        let table = &self.config.approvals.merge;
+        let holds = |role: &str, check: &str| said.holds(role, check);
+        Ok(said.over(table.ruling(&opened.repo, &changed, holds)))
+    }
+
     /// `change`, once nothing keeps it from the main branch of its repository. Refused for a session that is no owner of the
     /// merge gate, while the owner's stop or hold covers it, for a repository of no row of `local`, before every review that
     /// its files and tags ask for approved the commit it stands at, for a file that the merge table leaves to the owner who
@@ -305,30 +332,22 @@ impl Company<'_> {
             };
             return Err(stays(format!("{why}{unread}")).into());
         }
-        let said = task
-            .turns(&mut NoCarry)
-            .said(name, Some(&opened.head), listing.iter())
-            .map_err(Refusal::of)?;
-        let changed: Vec<Changed<'_>> =
-            paths.iter().map(|path| Changed::at(path)).collect();
-        let ruling =
-            table.ruling(&place.repo, &changed, |role, check| said.holds(role, check));
-        match said.over(ruling) {
-            Ruling::Owner(why) if !said.is_by_the_owner() => {
+        match self.whose_here((task, &listing), opened, &stand.files)? {
+            Ruling::Owner(why) => {
                 let yes = self.asks_a_yes(name, &opened.head)?;
                 return Err(stays(format!(
                     "{OWNER} decides on it (build/approvals.toml): {why}.{yes}"
                 ))
                 .into());
             }
-            Ruling::Manager(judged) if role != MANAGER && !said.is_by_the_owner() => {
+            Ruling::Manager(judged) if role != MANAGER => {
                 return Err(stays(format!(
                     "a {} merges it (build/approvals.toml): {judged}",
                     called(MANAGER)
                 ))
                 .into());
             }
-            Ruling::Company | Ruling::Manager(_) | Ruling::Owner(_) => {}
+            Ruling::Company | Ruling::Manager(_) => {}
         }
         let tip = clone.resolve(&format!("refs/heads/{}", opened.branch)).ok();
         // A branch of the same name may be another's: a clone's own is not here.

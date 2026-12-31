@@ -25,6 +25,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
+    Ruling,
     Sha,
     ShortSha,
     Subject,
@@ -1053,8 +1054,8 @@ impl Given {
             _ => None,
         };
         let change = task.first_name(&self.subject).change();
-        // First, so that nobody who reads that it is recorded and no further misses them.
         let mut leaves = Leaves::Nothing;
+        // First, so that nobody who reads that it is recorded and no further misses them.
         if let Some(change) = change.as_ref().filter(|_| !self.has_thread) {
             let others = Others::on(&task, change, voice, &recorded.body.role);
             if !others.is_empty() {
@@ -1126,6 +1127,7 @@ impl Given {
             roster: &roster,
             gone: &gone,
             now,
+            files: head.map(|head| head.files.as_slice()),
         };
         out.print(format_args!("thread: {}\n", written.thread.display()))?;
         if approves
@@ -1179,6 +1181,8 @@ pub struct ReviewsIn<'t> {
     pub to: &'t str,
     /// The roles that merge it, by the settings.
     pub owners: Vec<&'t str>,
+    /// Whose merge it is; none where its files were not read.
+    pub whose: Option<Ruling>,
     /// Whether `co change merge` merges it, as it does in a repository of this computer.
     pub merges_here: bool,
     /// The staff.
@@ -1195,20 +1199,26 @@ impl fmt::Display for ReviewsIn<'_> {
             return Ok(());
         }
         write!(f, " `co change merge {change}` merges it")?;
-        if self.to != MANAGER {
+        let mut owners = self.owners.clone();
+        match &self.whose {
+            Some(Ruling::Company) => {}
+            Some(Ruling::Manager(_)) => owners.retain(|role| *role == MANAGER),
+            Some(Ruling::Owner(why)) => {
+                return write!(f, " once {OWNER} says yes to it: {why}.");
+            }
+            None => return f.write_str("."),
+        }
+        let at_work = self.task.holding(&owners, self.gone);
+        if at_work.contains(&self.to) {
             return f.write_str(".");
         }
-        let owners: Vec<String> = self
-            .owners
-            .iter()
-            .map(|role| called(role).to_string())
-            .collect();
-        write!(
-            f,
-            ", for a {} of {id} alone, and nobody who leads {id} is at work.",
-            owners.join(" or ")
-        )?;
-        let at_work = self.task.holding(&self.owners, self.gone);
+        let named: Vec<String> =
+            owners.iter().map(|role| called(role).to_string()).collect();
+        write!(f, ", for a {} of {id} alone", named.join(" or "))?;
+        if self.to == MANAGER {
+            write!(f, ", and nobody who leads {id} is at work")?;
+        }
+        f.write_str(".")?;
         let mut at_work = at_work
             .into_iter()
             .filter_map(|member| self.roster.by_session(member));
@@ -1217,7 +1227,7 @@ impl fmt::Display for ReviewsIn<'_> {
             return write!(f, " {name} may and is at work: ask {name} to merge it.");
         }
         let resting = self.task.members.iter().filter(|(member, role)| {
-            self.owners.contains(&role.as_str()) && !self.gone.has(member)
+            owners.contains(&role.as_str()) && !self.gone.has(member)
         });
         let resting = resting.filter_map(|(member, _)| self.roster.by_session(member));
         for member in resting {
@@ -1246,6 +1256,8 @@ struct Written<'t> {
     gone: &'t Absent,
     /// What the write read of it at the commit it names; none where it read no files.
     now: Option<FactsAt<'t>>,
+    /// The files that it changes at its head; none where they were not read.
+    files: Option<&'t [String]>,
 }
 
 impl Written<'_> {
@@ -1328,11 +1340,21 @@ impl Written<'_> {
                 let opened = task.unshown(&change.subject());
                 let here = |repo: &Repo| places().iter().any(|place| place.repo == *repo);
                 let merges_here = opened.is_some_and(|opened| here(&opened.repo));
+                let whose = opened.zip(self.files).map(|(opened, files)| {
+                    let listing = co.store.tasks()?;
+                    co.whose_here((task, &listing), opened, files)
+                });
+                // The word goes out all the same.
+                let whose = whose.transpose().unwrap_or_else(|error: CompanyError| {
+                    tracing::warn!(%error, %change, "whose merge it is is not said");
+                    None
+                });
                 let text = ReviewsIn {
                     task,
                     change,
                     to,
                     owners: co.merge_owners(),
+                    whose,
                     merges_here,
                     roster: self.roster,
                     gone: self.gone,
