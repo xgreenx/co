@@ -353,7 +353,7 @@ impl StoreDecisions {
 
     /// Of `look`'s decisions those that are new at `now`: for a row that the conversation works on what that one does not hold,
     /// and for another row what the member was shown nowhere.
-    fn new<'l>(&self, look: &'l Look, now: Timestamp) -> Vec<Held<'l>> {
+    fn unheld<'l>(&self, look: &'l Look, now: Timestamp) -> Vec<Held<'l>> {
         let moment = self.moment(look, now);
         let mark = look.mark.as_ref().map(DecisionsShown::since_here);
         let mut new = look.ledger.unseen(&look.own, mark, &moment);
@@ -364,7 +364,7 @@ impl StoreDecisions {
                 .into_iter()
                 .filter(|held| !look.own.under(held.reach.level())),
         );
-        new.sort_by(|one, other| one.decision.id.cmp(&other.decision.id));
+        new.sort_by_key(|held| held.decision.id);
         new
     }
 
@@ -521,7 +521,7 @@ impl Decisions for StoreDecisions {
         let mut look = self.look(member, now)?;
         look.shown.here = (look.own != look.shown.rows).then(|| look.own.clone());
         let look = look;
-        let held = self.new(&look, now);
+        let held = self.unheld(&look, now);
         let wide = self.wide(member, &look, now)?;
         let lists = [(Which::New, &held), (Which::Wide, &wide)]
             .map(|(which, held)| List { which, held });
