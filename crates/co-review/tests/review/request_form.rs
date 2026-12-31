@@ -263,6 +263,7 @@ fn an_answer_to_a_finding_outlasts_a_push() -> Outcome {
         place: "src/net.rs:1",
         text: "it waits for ever",
         severity: "medium",
+        mend: "now",
         trigger: "realistic",
         fix: "small",
         rule: "none",

@@ -194,7 +194,7 @@ fn each_review_of_the_author_answers_what_is_still_open() -> Outcome {
     assert!(refused.contains(&last), "{refused}");
     let asked = clone.diff(AUTHOR, false, None)?;
     assert!(
-        asked.contains(&format!("{last}\n1. medium, a.txt:1: drops the row.")),
+        asked.contains(&format!("{last}\n1. medium, now, a.txt:1: drops the row.")),
         "{asked}"
     );
     let ends = [

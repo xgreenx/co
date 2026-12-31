@@ -649,7 +649,7 @@ impl Company<'_> {
         Err(Refusal::new(format!("{held} into {into}, since all work is {hold}.")).into())
     }
 
-    /// Refused where a finding of a medium or high severity is open on `own`, or on what went into it: whoever reviews the
+    /// Refused where a finding that is mended now is open on `own`, or on what went into it: whoever reviews the
     /// request that it is to go into reads no finding of another, so none of them would judge it.
     pub fn may_leave_its_reviewers(
         &self,
@@ -661,7 +661,7 @@ impl Company<'_> {
             return Ok(());
         };
         Err(Refusal::new(format!(
-            "nothing is joined: {own} has {} open finding(s) of a medium or high severity, the first at {}. Whoever raised one \
+            "nothing is joined: {own} has {} open finding(s) to be mended now, the first at {}. Whoever raised one \
              judges your mend there first.",
             open.count() + 1,
             first.tags.place

@@ -78,6 +78,7 @@ impl DraftWords {
             checks: Vec::new(),
             critical: None,
             met: Vec::new(),
+            rounds: None,
             unread: BTreeSet::new(),
             review: review.map_err(FormError::Unwritten)?,
         })

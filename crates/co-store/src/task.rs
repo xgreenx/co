@@ -12,6 +12,7 @@ mod judge;
 mod judged;
 mod last_look;
 mod leaving;
+mod left;
 mod linked_request;
 mod missing;
 mod named;
@@ -160,6 +161,11 @@ use last_look::RowLook;
 pub use last_look::{
     EndedLook,
     Later,
+};
+pub use left::{
+    LeftBy,
+    MergedFinding,
+    MergedReview,
 };
 pub use linked_request::{
     LinkedRequest,

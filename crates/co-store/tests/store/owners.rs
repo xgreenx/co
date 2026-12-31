@@ -145,6 +145,7 @@ fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
         back: Vec::new(),
         act: None,
         taken: None,
+        rounds: Vec::new(),
     }
 }
 

@@ -16,6 +16,7 @@ use co_review::{
         MovesRoute,
     },
     free::FreeRoute,
+    leftover::FindingsRowRoute,
     merge::FilesRoute,
     settled::SettledStates,
     state::{
@@ -64,6 +65,7 @@ use crate::cmd::{
         Daemon,
         common::Common,
         copies::CopyUse,
+        duties::leftover::LiveLeftover,
         exchanging::ChatProcesses,
         free::{
             AlsoChanges,
@@ -231,6 +233,10 @@ impl Common<'_> {
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(Served::<FreeRoute, _>::of(free, identify.clone())),
+            Arc::new(Served::<FindingsRowRoute, _>::of(
+                LiveLeftover(looks()),
+                identify.clone(),
+            )),
             Arc::new(Served::<MovesRoute, _>::of(moves.clone(), identify.clone())),
             Arc::new(Served::<EachMovesRoute, _>::of(moves, identify.clone())),
             Arc::new(Served::<AlsoChangedRoute, _>::of(also, identify.clone())),

@@ -226,8 +226,16 @@ const OPEN_REQUESTS: &str = "open-requests";
 struct Unwritten;
 
 impl WritesLeftover for Unwritten {
-    fn write(&self, _: &TaskId, _: &ChangeName) -> Result<Vec<String>, Refusal> {
+    fn due(&self) -> Result<Vec<TaskId>, Refusal> {
         Ok(Vec::new())
+    }
+
+    fn write_later(&self, _: &TaskId) -> Result<Vec<String>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    fn write(&self, _: &TaskId, _: &ChangeName) -> Result<Option<String>, Refusal> {
+        Ok(None)
     }
 }
 

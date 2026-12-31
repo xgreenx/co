@@ -239,6 +239,38 @@ fn the_review_task_reads() {
     assert_eq!(task.as_deref(), Some("T-0004"));
 }
 
+/// Breaks: read no task for what is left for later; or name one where the settings name none.
+#[test]
+fn the_task_for_what_is_left_for_later_reads() {
+    let company = Rewritten::new();
+    let later = || company.build().later_task().expect("reviews.toml reads");
+    assert_eq!(later(), None);
+    company.rewrite(
+        "reviews.toml",
+        "\nroles = [",
+        "\nlater = \"T-0009\"\nroles = [",
+    );
+    let named = later().map(|task| task.as_str().to_owned());
+    assert_eq!(named.as_deref(), Some("T-0009"));
+}
+
+/// Breaks: ask a role the rounds of all where it has its own; or ask another role those.
+#[test]
+fn a_role_with_rounds_of_its_own_is_asked_those_alone() {
+    let company = Rewritten::new();
+    let asked = |role: &str| {
+        let rounds = company.build().review_rounds(role);
+        rounds.expect("reviews.toml reads")
+    };
+    assert_eq!(asked("developer"), [""; 0]);
+    let more = "\nroles = [\"developer\", \"security-auditor\"]\n[[round]]\ntext = \"Again.\"\n\
+                [[round]]\ntext = \"Who gains?\"\nroles = [\"security-auditor\"]\n";
+    let path = company.0.path().join("build/reviews.toml");
+    fs::write(&path, more).expect("it is written");
+    assert_eq!(asked("developer"), ["Again."]);
+    assert_eq!(asked("security-auditor"), ["Who gains?"]);
+}
+
 /// `notes.toml` names the task whose plan takes the notes a program could take the place of.
 #[test]
 fn the_notes_task_reads() {

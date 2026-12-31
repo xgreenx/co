@@ -37,6 +37,7 @@ use crate::{
         heard,
     },
     home::Home,
+    ids::TaskId,
     process::{
         Command,
         CommandRunner,
@@ -480,6 +481,26 @@ impl Build {
         Ok((!task.is_empty()).then_some(task))
     }
 
+    /// The standing task whose plan takes the rows of the findings that reviews left for later, as `reviews.toml` names it;
+    /// none where each goes into the task of its request.
+    pub fn later_task(&self) -> Result<Option<TaskId>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().later)
+    }
+
+    /// The questions that a reviewer in `role` answers one after the other once its review is handed in, each a round of its
+    /// own, as `reviews.toml` lists them: those that name the role, else those that name none. Empty without any.
+    pub fn review_rounds(&self, role: &str) -> Result<Vec<String>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        let rounds = reviews.unwrap_or_default().round;
+        let has_own = rounds.iter().any(|round| round.is_of(role));
+        let asked = rounds.into_iter().filter(|round| match has_own {
+            true => round.is_of(role),
+            false => round.roles.is_empty(),
+        });
+        Ok(asked.map(|round| round.text).collect())
+    }
+
     /// How long the printed text of a review is, as `reviews.toml` sets it.
     pub fn review_length(&self) -> Result<ReviewLength, ConfigError> {
         let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
@@ -857,7 +878,7 @@ impl Config {
     }
 }
 
-/// `reviews.toml`: the roles that review and the standing review task.
+/// `reviews.toml`: the roles that review, and the standing tasks of the reviews and of what they left for later.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Reviews {
@@ -865,8 +886,30 @@ struct Reviews {
     roles: Vec<String>,
     #[serde(default)]
     task: String,
+    /// The task whose plan takes the rows of what reviews left for later; the one of the request where none is named.
+    #[serde(default)]
+    later: Option<TaskId>,
     #[serde(default)]
     printed: ReviewLength,
+    #[serde(default)]
+    round: Vec<AskedRound>,
+}
+
+/// One more round of a review, as `reviews.toml` lists it under `[[round]]`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskedRound {
+    /// What its reviewer is asked.
+    text: String,
+    /// The roles that it is for; empty for each one without a round of its own.
+    #[serde(default)]
+    roles: Vec<String>,
+}
+
+impl AskedRound {
+    fn is_of(&self, role: &str) -> bool {
+        self.roles.iter().any(|one| one == role)
+    }
 }
 
 /// How long the text of a review is that one member reads, as `reviews.toml` sets it under `[printed]`.

@@ -10,6 +10,8 @@ use co_core::{
     Config,
     PrDecided,
     StaffLimits,
+    Verdict,
+    Worked,
 };
 use co_fixtures::{
     clock::StoppedAt,
@@ -407,7 +409,7 @@ fn an_approve_over_a_finding_called_wrong_reads_the_lead_s_message() {
             .saved(file, &format!(r#"{{"read": "whole", {part}, {rest}}}"#));
         desk.verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
     };
-    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
+    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "severity": "medium", "mend": "now", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
     review("changes.json", found).expect("recorded");
     let left = |id: &str| {
         format!(
@@ -1362,13 +1364,152 @@ const FOUND: [(&str, &str); 3] = [
     (r#""decision": """#, r#""decision": "changes""#),
     (
         r#""findings": []"#,
-        r#""findings": [{"where": "build/approvals.toml:1", "text": "It opens.", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#,
+        r#""findings": [{"where": "build/approvals.toml:1", "text": "It opens.", "severity": "medium", "mend": "now", "trigger": "realistic", "fix": "small", "rule": "none"}]"#,
     ),
     (
         r#""components": []"#,
         r#""components": [{"name": "the gate", "held": false, "finding": 1}]"#,
     ),
 ];
+
+impl Spoken {
+    /// The settings ask each review two questions more.
+    fn asks_rounds(&self) {
+        let table = self.desk.build.join("reviews.toml");
+        let sample = fs::read_to_string(&table).expect("the sample settings");
+        fs::remove_file(&table).expect("the shipped settings");
+        let rounds =
+            "\n[[round]]\ntext = \"Look again.\"\n\n[[round]]\ntext = \"Sort them.\"\n";
+        fs::write(&table, sample + rounds).expect("the settings");
+    }
+
+    /// Writes `said` over the one `blank` of the auditor's form.
+    fn edits(&self, blank: &str, said: &str) {
+        let form = self.desk.form("auditor").expect("a form");
+        let text = fs::read_to_string(&form).expect("the form");
+        assert_eq!(text.matches(blank).count(), 1, "{blank} in {text}");
+        fs::write(&form, text.replace(blank, said)).expect("the form");
+    }
+
+    /// The question that `co verdict <link> <words>` answers with, and records nothing.
+    fn is_asked(&self, words: &[&str]) -> String {
+        let (handed, said) = self.hands_in(words);
+        assert_eq!(handed.expect("a question"), Leaves::Round, "{said}");
+        assert!(self.given().is_none(), "{said}");
+        said
+    }
+
+    /// The last verdict of the auditor.
+    fn given(&self) -> Option<Verdict> {
+        let store = self.desk.case.folder.store();
+        let task = store.load(&self.desk.case.task).expect("the task");
+        let mut verdicts = task.verdicts().rev();
+        let own = verdicts.find(|given| given.session == "local_auditor");
+        own.map(|given| given.body.clone())
+    }
+}
+
+/// Breaks: record a verdict before the last question; go on to the next round by a call that answers none, or by one that names
+/// a round that ended; ask for the sorting before the last round, or not even there; record what was taken back; or lose what a
+/// round found and took.
+#[test]
+fn a_review_that_is_asked_in_rounds_is_recorded_with_the_last_one() {
+    let spoken = Spoken::new();
+    spoken.asks_rounds();
+    let calls = [
+        r#"{"type":"tool_use","name":"Bash","input":{"command":"cd /x; co code Gate"}}"#,
+        r#"{"type":"tool_use","name":"Bash","input":{"command":"cd /x; grep -rn Gate src"}}"#,
+    ];
+    let lines = calls.map(|call| {
+        format!(
+            r#"{{"type":"assistant","timestamp":"2999-01-01T00:00:00Z","message":{{"model":"m","content":[{call}]}}}}"#
+        )
+    });
+    fs::write(&spoken.transcript, lines.join("\n") + "\n").expect("a transcript");
+    let [decision, (blank, found), component] = FOUND;
+    let unsorted = found.replace(r#""mend": "now", "#, "");
+    spoken.fills(&[decision, (blank, &unsorted), component]);
+
+    let first = spoken.is_asked(&[]);
+    let form = spoken.desk.form("auditor").expect("a form");
+    for part in [
+        "Round 2 of 3",
+        "Look again.",
+        &format!("`co verdict {URL} --round 2 --last`"),
+        &form.display().to_string(),
+    ] {
+        assert!(first.contains(part), "no {part} in {first}");
+    }
+    assert_eq!(spoken.is_asked(&[]), first);
+    let more = r#""findings": [{"where": "build/approvals.toml:2", "text": "It shuts.", "severity": "low", "trigger": "realistic", "fix": "small", "rule": "none"}, "#;
+    spoken.edits(r#""findings": ["#, more);
+    spoken.edits(r#""finding": 1"#, r#""finding": 2"#);
+    let last = spoken.is_asked(&["--round", "2"]);
+    assert!(
+        last.contains("Round 3 of 3") && last.contains("Sort them."),
+        "{last}"
+    );
+    assert_eq!(spoken.is_asked(&["--round", "2"]), last);
+
+    let refused = spoken.hands_in(&["--round", "3"]).0;
+    let refused = refused.expect_err("nothing is sorted").to_string();
+    assert!(refused.contains("have no `mend`"), "{refused}");
+    let again = format!("`co verdict {URL} --round 3 --last`");
+    assert!(refused.contains(&again), "{refused}");
+    spoken.edits(
+        r#""severity": "low""#,
+        r#""severity": "low", "withdrawn": "it is shut before""#,
+    );
+    spoken.edits(
+        r#""severity": "medium""#,
+        r#""severity": "medium", "mend": "now""#,
+    );
+    let (handed, said) = spoken.hands_in(&["--round", "3"]);
+    assert_ne!(handed.expect("it is recorded"), Leaves::Round, "{said}");
+    let given = spoken.given().expect("a verdict");
+    let texts: Vec<&str> = given.findings.iter().map(|one| one.text.as_str()).collect();
+    assert_eq!(texts, ["It opens."]);
+    let rounds: Vec<(usize, usize)> = given
+        .rounds
+        .iter()
+        .map(|round| (round.found, round.withdrawn))
+        .collect();
+    assert_eq!(rounds, [(1, 0), (1, 0), (0, 1)]);
+    let worked = Worked {
+        steps: 2,
+        code: 1,
+        searched: 1,
+    };
+    assert_eq!(given.rounds[0].worked, Some(worked));
+
+    // Another verdict of the same reviewer is asked no round.
+    let form = spoken.desk.form("auditor").expect("a form");
+    let form = fs::read_to_string(form).expect("the form");
+    assert!(!form.contains("rounds"), "{form}");
+}
+
+/// Break: let a round take out what the one before found, and nobody knows that it was there.
+#[test]
+fn a_round_takes_no_finding_out() {
+    let spoken = Spoken::new();
+    spoken.asks_rounds();
+    spoken.fills(&FOUND);
+    spoken.is_asked(&[]);
+    let (there, elsewhere) = (
+        r#""where": "build/approvals.toml:1""#,
+        r#""where": "build/approvals.toml:7""#,
+    );
+    spoken.edits(there, elsewhere);
+    let refused = spoken.hands_in(&["--round", "2"]).0;
+    let refused = refused.expect_err("one is gone").to_string();
+    assert!(
+        refused.contains(r#"the finding at "build/approvals.toml:1" is gone"#),
+        "{refused}"
+    );
+    spoken.edits(elsewhere, there);
+    let asked = spoken.is_asked(&["--round", "2"]);
+    assert!(asked.contains("Round 3 of 3"), "{asked}");
+}
 
 /// Breaks: leave a reviewer that takes a finding back without a form; write one for who gave no verdict at the head; or record
 /// anything by the call that writes it.
@@ -1500,7 +1641,7 @@ fn a_changes_that_is_refused_is_offered_no_approve() {
         .replace(r#""read": """#, r#""read": "whole""#)
         .replace(
             r#""findings": []"#,
-            r#""findings": [{"where": "src/none.rs:1", "text": "It opens.", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#,
+            r#""findings": [{"where": "src/none.rs:1", "text": "It opens.", "severity": "medium", "mend": "now", "trigger": "realistic", "fix": "small", "rule": "none"}]"#,
         )
         .replace(
             r#""components": []"#,

@@ -13,6 +13,7 @@ use std::{
 use co_core::{
     Decision,
     Fix,
+    Mend,
     Scope,
     Severity,
     Tags,
@@ -36,6 +37,7 @@ pub(crate) struct Found<'a> {
     pub(crate) place: &'a str,
     pub(crate) text: &'a str,
     pub(crate) severity: &'a str,
+    pub(crate) mend: &'a str,
     pub(crate) trigger: &'a str,
     pub(crate) fix: &'a str,
     pub(crate) rule: &'a str,
@@ -114,12 +116,14 @@ pub(crate) const KEPT: Found = Found {
     place: "build/co/task.py:3",
     text: "drops the row.",
     severity: "medium",
+    mend: "now",
     trigger: "realistic",
     fix: "small",
     rule: "none",
 };
 pub(crate) const SMALL: Found = Found {
     severity: "low",
+    mend: "later",
     ..KEPT
 };
 pub(crate) const HELD: Part = Part {
@@ -253,12 +257,13 @@ fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
     assert_eq!(found.read(), Scope::Whole);
     assert_eq!(
         found.text(None, &[]),
-        "1. drops the row.\n   Where: build/co/task.py:3\n   Severity: medium\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
+        "1. drops the row.\n   Where: build/co/task.py:3\n   Severity: medium\n   Mend: now\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
          Components:\n- `task.py`'s callers: held because the change reaches none. (`build/co/task.py:3`)"
     );
     let tags = Tags {
         place: "build/co/task.py:3".to_owned(),
         severity: Some(Severity::Medium),
+        mend: Some(Mend::Now),
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".to_owned(),
@@ -293,7 +298,7 @@ fn a_since_read_names_its_start_and_the_prior_judgements_come_last() -> Outcome 
 }
 
 /// Breaks: take an approve whatever its findings cost, and one with a finding of a medium severity passes; or a `changes`
-/// that finds nothing.
+/// that finds nothing for now, and it stops the merge with nothing to mend.
 #[test]
 fn an_approve_holds_small_findings_alone_and_a_changes_holds_one() -> Outcome {
     let desk = Desk::new()?;
@@ -305,21 +310,29 @@ fn an_approve_holds_small_findings_alone_and_a_changes_holds_one() -> Outcome {
         (
             "approve",
             vec![KEPT],
-            "approve with finding(s) 1 of a medium or high severity",
+            "approve with finding(s) 1 to be mended now",
         ),
         (
             "approve",
             vec![SMALL, high],
-            "approve with finding(s) 2 of a medium or high severity",
+            "approve with finding(s) 2 to be mended now",
         ),
         ("changes", vec![], "changes with no finding"),
+        (
+            "changes",
+            vec![SMALL],
+            "changes with no finding to be mended now",
+        ),
     ] {
         let refusal = desk
             .refusal(&Doc::of(decision, &found), &files(), &[])?
             .unwrap_or_default();
         assert!(refusal.starts_with(why), "{decision}: {refusal}");
     }
-    for (decision, found) in [("approve", vec![SMALL, SMALL]), ("changes", vec![SMALL])] {
+    for (decision, found) in [
+        ("approve", vec![SMALL, SMALL]),
+        ("changes", vec![SMALL, KEPT]),
+    ] {
         assert_eq!(
             desk.refusal(&Doc::of(decision, &found), &files(), &[])?,
             None
@@ -328,6 +341,114 @@ fn an_approve_holds_small_findings_alone_and_a_changes_holds_one() -> Outcome {
     let unsaid = serde_json::to_string(&Doc::of("changes", &[KEPT]))?;
     let unsaid = unsaid.replace("\"severity\":\"medium\",", "");
     assert!(desk.refused(&unsaid)?.contains("missing field `severity`"));
+    Ok(())
+}
+
+/// Breaks: record a finding that its reviewer did not sort, or say it only of the first; or take an approve over a small one that
+/// is to be mended now.
+#[test]
+fn a_recorded_finding_says_what_becomes_of_it() -> Outcome {
+    let desk = Desk::new()?;
+    let now = Found {
+        mend: "now",
+        ..SMALL
+    };
+    let leave = Found {
+        mend: "leave",
+        ..SMALL
+    };
+    let sorted = Doc::of("approve", &[SMALL, leave]);
+    assert_eq!(desk.refusal(&sorted, &files(), &[])?, None);
+    let refused = desk.refusal(&Doc::of("approve", &[SMALL, now]), &files(), &[])?;
+    let refused = refused.unwrap_or_default();
+    assert!(
+        refused.starts_with("approve with finding(s) 2 to be mended now"),
+        "{refused}"
+    );
+
+    let unsorted = serde_json::to_string(&Doc::of("changes", &[SMALL, KEPT, now]))?;
+    let unsorted = unsorted.replace("\"mend\":\"now\",", "");
+    let read = Findings::load(&desk.file(&unsorted)?)?;
+    let refused = read.refusal(&files(), &[]).map(|why| why.to_string());
+    let refused = refused.unwrap_or_default();
+    assert!(
+        refused.starts_with("finding(s) 2, 3 have no `mend`"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+/// Breaks: take a grave finding for later; or offer a smaller severity in place of the mend.
+#[test]
+fn a_grave_finding_is_for_now_alone() -> Outcome {
+    let desk = Desk::new()?;
+    for (severity, mend) in [("medium", "later"), ("high", "leave")] {
+        let found = Found {
+            severity,
+            mend,
+            ..KEPT
+        };
+        let text = serde_json::to_string(&Doc::of("changes", &[found]))?;
+        assert_eq!(
+            desk.refused(&text)?,
+            format!(
+                "the findings.findings[0].mend: one of a {severity} severity is mended in this request: write `now`"
+            )
+        );
+    }
+    Ok(())
+}
+
+/// The first of three findings is taken back. Breaks: record it; let a component name the finding before the one that it meant;
+/// name the others in a refusal by other numbers than the file's; or take one back without a reason, or under a component.
+#[test]
+fn a_finding_taken_back_goes_to_nobody() -> Outcome {
+    let desk = Desk::new()?;
+    let last = Found {
+        text: "the last one.",
+        ..KEPT
+    };
+    let broken = |finding| Part {
+        held: false,
+        why: None,
+        shown: &[],
+        finding: Some(finding),
+        ..HELD
+    };
+    let taken_back = |why: &str, finding| -> Outcome<PathBuf> {
+        let doc = Doc {
+            components: vec![broken(finding)],
+            ..Doc::of("changes", &[KEPT, SMALL, last])
+        };
+        let text = serde_json::to_string(&doc)?;
+        let withdrawn = format!("{{\"withdrawn\":\"{why}\",\"where\"");
+        desk.file(&text.replacen("{\"where\"", &withdrawn, 1))
+    };
+    let read = Findings::load(&taken_back("the caller checks it", 3)?)?;
+    let texts: Vec<String> = read.tags().into_iter().map(|one| one.text).collect();
+    assert_eq!(texts, ["drops the row.", "the last one."]);
+    let text = read.text(None, &[]);
+    assert!(text.contains("2. the last one."), "{text}");
+    assert!(text.contains("not held: finding 2"), "{text}");
+    let refused = read.refusal(&["other.rs".to_owned()], &[]);
+    let refused = refused.map(|why| why.to_string()).unwrap_or_default();
+    assert!(
+        refused.contains("finding 2: where") && refused.contains("finding 3: where"),
+        "{refused}"
+    );
+
+    for (why, finding, says) in [
+        ("", 3, "the findings.findings[0].withdrawn: is blank"),
+        (
+            "the caller checks it",
+            1,
+            "the findings.components[0].finding: finding 1 is withdrawn",
+        ),
+    ] {
+        let refused = Findings::load(&taken_back(why, finding)?);
+        let refused = refused.err().ok_or("it is taken")?.to_string();
+        assert!(refused.starts_with(says), "{refused}");
+    }
     Ok(())
 }
 
@@ -550,7 +671,7 @@ fn an_empty_components_list_is_refused() -> Outcome {
 fn a_malformed_findings_file_is_refused_naming_its_field() -> Outcome {
     let desk = Desk::new()?;
     let held = r#"[{"name": "n", "held": true, "why": "w", "shown": ["a.py:1"]}]"#;
-    let kept = r#"{"where": "a.py:1", "text": "t", "severity": "low", "trigger": "realistic", "fix": "small", "rule": "none""#;
+    let kept = r#"{"where": "a.py:1", "text": "t", "severity": "low", "mend": "later", "trigger": "realistic", "fix": "small", "rule": "none""#;
     for (text, why) in [
         (
             format!(r#"{{"decision": "approve", "read": "whole", "findings": [], "components": {held}, "summary": "x"}}"#),
@@ -600,7 +721,7 @@ fn a_malformed_findings_file_is_refused_naming_its_field() -> Outcome {
 #[test]
 fn a_file_with_several_gaps_is_refused_once_naming_each() -> Outcome {
     let text = r#"{"decision": "", "read": "whole",
-        "findings": [{"where": "a.py:1", "text": "", "severity": "low", "trigger": "realistic", "fix": "small", "rule": "none"}],
+        "findings": [{"where": "a.py:1", "text": "", "severity": "low", "mend": "later", "trigger": "realistic", "fix": "small", "rule": "none"}],
         "components": [{"name": "n", "held": true, "why": "w", "shown": ["a.py:1"]}, {"name": "m", "held": true, "why": ""}],
         "prior": [{"finding": 1, "fixed": true}, {"finding": 2, "fixed": null}],
         "own": [{"question": "cost", "shown": ""}],
@@ -631,7 +752,7 @@ fn a_file_with_several_gaps_is_refused_once_naming_each() -> Outcome {
 fn an_entry_with_several_wrong_fields_is_refused_once_naming_each() -> Outcome {
     let text = r#"{"decision": "changes", "read": "whole",
         "findings": [{"where": "a.py:1", "text": "", "severity": "big", "trigger": "real"},
-                     {"where": "a.py:2", "text": "t", "severity": "low", "trigger": "crafted", "fix": "small", "rule": "none"},
+                     {"where": "a.py:2", "text": "t", "severity": "low", "mend": "later", "trigger": "crafted", "fix": "small", "rule": "none"},
                      {"where": "a.py:3", "title": "t", "severity": "big", "trigger": "crafted", "rule": "none", "line": 3}],
         "components": [{"held": "yes", "shown": "a.py:1"},
                        {"name": "m", "held": true, "why": "w", "shown": ["a.py", "a.py:1", "b.py:0"]},
@@ -677,7 +798,7 @@ fn a_list_or_object_where_a_word_belongs_is_refused_naming_its_field() -> Outcom
         ),
         (
             format!(
-                r#"{{"decision": "changes", "read": "whole", "findings": [{{"where": "a.py:1", "text": "t", "severity": "low", "trigger": {{"kind": "crafted"}}, "fix": "small", "rule": "none"}}], "components": {held}}}"#
+                r#"{{"decision": "changes", "read": "whole", "findings": [{{"where": "a.py:1", "text": "t", "severity": "low", "mend": "later", "trigger": {{"kind": "crafted"}}, "fix": "small", "rule": "none"}}], "components": {held}}}"#
             ),
             "the findings.findings[0].trigger: invalid type: map, expected a string",
         ),
@@ -953,7 +1074,8 @@ fn a_seat_judges_each_open_finding_of_its_own_once() -> Outcome {
     Ok(())
 }
 
-/// Break: ask a new finding of each `changes`, and a mended half sends its reader to write the other half again.
+/// Breaks: ask a new finding of each `changes`, and a mended half sends its reader to write the other half again; or let it rest
+/// on one that is for later.
 #[test]
 fn a_changes_may_rest_on_an_earlier_finding_that_is_still_open() -> Outcome {
     let desk = Desk::new()?;
@@ -988,6 +1110,12 @@ fn a_changes_may_rest_on_an_earlier_finding_that_is_still_open() -> Outcome {
         },
     ]);
     let refusal = desk.refusal(&ended, &files(), &before)?.unwrap_or_default();
+    assert!(refusal.starts_with("changes with no finding"), "{refusal}");
+
+    let last = desk.own(&[SMALL])?;
+    let before = [held(AT, &last, &[1])?];
+    let waits = Doc::of("changes", &[]).after(&[OPEN]);
+    let refusal = desk.refusal(&waits, &files(), &before)?.unwrap_or_default();
     assert!(refusal.starts_with("changes with no finding"), "{refusal}");
     Ok(())
 }

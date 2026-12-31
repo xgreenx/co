@@ -384,10 +384,16 @@ impl Written {
         let line = self.line().map(|line| {
             format!("With nothing to change, one call does it without an edit:\n{line}\n")
         });
+        let round = self.open_round().map(|round| {
+            format!(
+                "Round {round} of it is open: `co verdict {pr}` prints its question.\n"
+            )
+        });
         Ok(format!(
             "{FORM}Your review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
-             {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{ToAdd}\n{ANSWERS}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\n{code}",
+             {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{}{ToAdd}\n{ANSWERS}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\n{code}",
             self.look_again(),
+            round.unwrap_or_default(),
             line.unwrap_or_default(),
         ))
     }

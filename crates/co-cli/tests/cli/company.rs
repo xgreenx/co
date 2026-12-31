@@ -5,6 +5,7 @@ mod block;
 mod changes;
 mod costs;
 mod design;
+mod findings;
 mod finish;
 mod hand;
 mod leave;

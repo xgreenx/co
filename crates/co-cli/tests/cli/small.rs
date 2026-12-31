@@ -533,6 +533,7 @@ impl Office {
             judged: &[],
             clone: None,
             taken: None,
+            rounds: &[],
             reading: &[],
             tasks: None,
         });

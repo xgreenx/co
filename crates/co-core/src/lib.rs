@@ -165,6 +165,7 @@ pub use event::{
     LookOpened,
     LookTaken,
     LookWaits,
+    Mend,
     Merged,
     MergesWithoutOwner,
     Message,
@@ -206,6 +207,7 @@ pub use event::{
     ReposRemoved,
     Resolved,
     Resumed,
+    ReviewRound,
     ReviewsJudged,
     RouteName,
     Routed,
@@ -238,6 +240,7 @@ pub use event::{
     VerdictAct,
     WentBack,
     WindowGranted,
+    Worked,
     json_lines,
 };
 pub use file_stamp::{

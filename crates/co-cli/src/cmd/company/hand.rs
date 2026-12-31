@@ -552,6 +552,7 @@ impl HandsIn<'_, '_> {
             subject: Subject::PullRequest(self.form.request.clone()),
             typed: Some(review.findings.clone()),
             has_thread: false,
+            rounds: Vec::new(),
             said: Said {
                 sha: Some(self.form.head.clone()),
                 checks: Keys(review.checks.clone()),
@@ -560,7 +561,9 @@ impl HandsIn<'_, '_> {
                 ..Said::default()
             },
         };
-        Judged::Given(Box::new(given)).on_github(self.ctx, &self.checked)
+        Judged::Given(Box::new(given))
+            .on_github(self.ctx, &self.checked)
+            .map(drop)
     }
 
     /// Sends the merge line to who merges it.

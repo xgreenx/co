@@ -236,6 +236,8 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "tell $TASK --body-file -")
         .given("hello")
         .may(&[NAMED]),
+    typed("developer", "findings known").may(&[LOGS, STAMPS]),
+    typed("developer", "findings known --weeks").may(&[LOGS, STAMPS]),
     typed("developer", "gripe slow").may(&[NAMED]),
     typed("developer", "gripes").may(&[NAMED]),
     typed("manager", "gripes end --no 'it is quick' G-0001").may(&[NAMED]),
@@ -364,6 +366,11 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "staff overview", &["staff.overview"]),
     asks("developer", "wait show 1", &["wait.list"]),
+    asks(
+        "developer",
+        "findings known --row",
+        &["queue.open", "findings.row"],
+    ),
     asks("developer", "pr first oven --because main", &["pr.first"]),
     asks("developer", "pr apart oven --because main", &["pr.apart"]),
     asks("developer", "pr hold --reason no $PR", &["pr.hold"]),

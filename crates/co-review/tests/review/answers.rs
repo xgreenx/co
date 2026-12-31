@@ -12,6 +12,7 @@ use co_core::{
     ChangeOpened,
     ChangeShown,
     MANAGER,
+    Mend,
     PrOutside,
     PrRow,
     PrSettled,
@@ -510,7 +511,7 @@ impl Case {
         self.traces_weighed(key, findings, own, &[])
     }
 
-    /// `doc` that leaves open each finding which `key` left open before.
+    /// `doc` that leaves open each finding which `key` left open before; an approve says of those for now that they are fixed.
     fn after_its_own<'a>(&self, key: &str, doc: Doc<'a>) -> Outcome<Doc<'a>> {
         let task = self.desk.store().load(&self.desk.task)?;
         let role = match key {
@@ -523,14 +524,18 @@ impl Case {
             false => Voice::review(&member),
         };
         let prior = task.prior(&pull(URL), voice, &role.into());
-        let open = prior.iter().flat_map(|one| &one.open);
-        let open: Vec<Judged> = open
-            .map(|finding| Judged {
-                finding: *finding,
+        let open = prior.iter().flat_map(|one| {
+            let findings = (1..).zip(&one.verdict.findings);
+            findings.filter(|(number, _)| one.open.contains(number))
+        });
+        let judged: Vec<Judged> = open
+            .map(|(finding, tags)| Judged {
+                finding,
+                fixed: doc.decision == "approve" && tags.mends() == Some(Mend::Now),
                 ..OPEN
             })
             .collect();
-        Ok(doc.after(&open))
+        Ok(doc.after(&judged))
     }
 
     /// The approve of `key` with answers of both kinds, weighed.
@@ -718,6 +723,7 @@ impl Case {
             judged: &[],
             clone: None,
             taken: None,
+            rounds: &[],
             reading: &[],
             tasks: None,
         };

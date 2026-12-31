@@ -291,7 +291,7 @@ fn a_request_is_handed_in_by_its_form_alone() -> Result<(), Box<dyn Error>> {
     let (form, _) = told.ok_or_else(|| format!("no form: {}", first.out))?;
     nothing_is_written(&first);
     for takes in [
-        r#"- `findings`: {"where": "path:line", "text": "…", "severity": "low|medium|high""#,
+        r#"- `findings`: {"where": "path:line", "text": "…", "severity": "low|medium|high", "mend": "now|later|leave""#,
         r#"- `components`: {"name": "…", "held": true, "why": "…", "shown": ["path:line"]}"#,
     ] {
         assert!(first.out.contains(takes), "{takes}: {}", first.out);
@@ -753,7 +753,7 @@ fn a_second_call_hands_in_what_changed_in_the_form() -> Result<(), Box<dyn Error
         assert_eq!(said, (how, "a sum"), "{change:?}");
     }
 
-    let found = r#""findings": [{"where": "docs/flow.md:1", "text": "a typo that a crafted case meets, a small fix", "severity": "low", "trigger": "crafted", "fix": "small", "rule": "RC-01"}]"#;
+    let found = r#""findings": [{"where": "docs/flow.md:1", "text": "a typo that a crafted case meets, a small fix", "severity": "low", "mend": "later", "trigger": "crafted", "fix": "small", "rule": "RC-01"}]"#;
     writes(&[(r#""findings": []"#, found)])?;
     hand();
     assert_eq!(reviews(), first + 2, "with a finding");

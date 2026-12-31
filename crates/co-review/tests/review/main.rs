@@ -38,6 +38,7 @@ mod helped;
 mod hindsight;
 mod joined;
 mod kept;
+mod known;
 mod last_look;
 mod last_row;
 mod learned;

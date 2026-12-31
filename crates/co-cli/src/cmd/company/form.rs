@@ -66,6 +66,7 @@ use co_store::{
 
 use super::{
     Keys,
+    rounds::Questions,
     verdict::{
         Asking,
         Given,
@@ -120,6 +121,11 @@ impl Written {
     /// The call that approves the request without an edit of the form; none where the form alone takes what is left.
     pub fn line(&self) -> Option<String> {
         self.form.line()
+    }
+
+    /// The number of the round that a question opened; none before the first hand-in.
+    pub fn open_round(&self) -> Option<usize> {
+        self.form.open_round().filter(|round| *round > 1)
     }
 
     /// A line for each finding whose file a push changed since the form was written.
@@ -609,15 +615,18 @@ impl Command for HandIn {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let (pr, head) = (self.form.request.clone(), self.form.head.clone());
-        Judged::Form(Box::new(self)).on_github(ctx, &checked)?;
-        ctx.tells_brief(&pr, &head);
+        let leaves = Judged::Form(Box::new(self)).on_github(ctx, &checked)?;
+        if leaves != Leaves::Round {
+            ctx.tells_brief(&pr, &head);
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl HandIn {
-    /// Records the verdict and takes the form away; then prints what stands on the request and the conversation lacks. Refused
-    /// naming every gap of the form.
+    /// Records the verdict and takes the form away; then prints what stands on the request and the conversation lacks. A
+    /// review that is asked in rounds records it with the last one: before that its form keeps the round, and the next question
+    /// is printed. Refused naming every gap of the form.
     pub(crate) fn record(
         self,
         place: &crate::Company<'_>,
@@ -666,6 +675,19 @@ impl HandIn {
                 now_written.path.display()
             )));
         }
+        let co = place.acting(store)?;
+        let reviewer = co.reviewer(pr, said.on_behalf.as_deref())?;
+        let questions = Questions {
+            pr,
+            form: &path,
+            texts: place.build().review_rounds(reviewer.role.as_str())?,
+        };
+        if let Some(open) = form.open_round().filter(|open| said.round != Some(*open))
+            && let Some(question) = questions.opens(open)
+        {
+            out.print(question)?;
+            return Ok(Leaves::Round);
+        }
         let Filled {
             findings,
             checks,
@@ -681,13 +703,27 @@ impl HandIn {
             });
             let line = line.unwrap_or_default();
             Refusal::new(format!(
-                "no verdict is recorded: fill in what {} lacks, then `co verdict {} --last` again.\n{gaps}{line}",
+                "no verdict is recorded: fill in what {} lacks, then `co verdict {}{} --last` again.\n{gaps}{line}",
                 path.display(),
-                form.request
+                form.request,
+                form.names_round()
             ))
         })?;
-        let co = place.acting(store)?;
-        let reviewer = co.reviewer(pr, said.on_behalf.as_deref())?;
+        let round = form.names_round();
+        let mut ended = form.clone();
+        let worked = form.round_since().and_then(|since| place.worked(since));
+        let rounds = ended.ends_round(place.now(), worked).map_err(|gaps| {
+            Refusal::new(format!(
+                "the round is not handed in: mend {}, then the same call again.\n{gaps}",
+                path.display()
+            ))
+        })?;
+        if let Some(question) = ended.open_round().and_then(|next| questions.opens(next))
+        {
+            ended.write(&path)?;
+            out.print(question)?;
+            return Ok(Leaves::Round);
+        }
         let latest =
             Latest::of((place, store), reads.github, (pr, &reviewer), &findings)?;
         let decision = form.decision();
@@ -703,6 +739,7 @@ impl HandIn {
             subject: Subject::PullRequest(form.request),
             typed: Some(findings),
             has_thread: true,
+            rounds,
             said: Said {
                 sha: Some(form.head),
                 checks: Keys(checks),
@@ -716,12 +753,12 @@ impl HandIn {
         let anew = match decision {
             Some(Decision::Changes) => String::new(),
             Some(Decision::Approve) | None => format!(
-                ", or say it anew with `co verdict {link} approve --last --sha {} --answers -`, a line each on standard input",
+                ", or say it anew with `co verdict {link} approve{round} --last --sha {} --answers -`, a line each on standard input",
                 now.head_sha
             ),
         };
         let mend = format!(
-            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link} --last`{anew}.",
+            "Your review stays in its form, {}, which stands for a findings file: mend the answer there and `co verdict {link}{round} --last`{anew}.",
             path.display()
         );
         let leaves = verdict
@@ -743,8 +780,8 @@ impl HandIn {
         })?;
         // Its findings were written before their reviewer read what others say.
         Ok(match latest.print(&link, out)? {
-            Leaves::More => Leaves::More,
             Leaves::Nothing => leaves,
+            more => more,
         })
     }
 }

@@ -398,8 +398,10 @@ impl ReviewForm {
         tried.filled().ok()?;
 
         let mut call = format!(
-            "co verdict {} approve --last --sha {}",
-            self.request, self.head
+            "co verdict {} approve{} --last --sha {}",
+            self.request,
+            self.names_round(),
+            self.head
         );
         if !checks.is_empty() {
             call.push_str(&format!(" --checks {}", checks.join(",")));

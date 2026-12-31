@@ -41,6 +41,8 @@ use co_store::{
     },
 };
 
+use indexmap::IndexSet;
+
 use crate::company::{
     Company,
     CompanyError,
@@ -202,7 +204,7 @@ impl Company<'_> {
                     return Err(Refusal::new(format!("open questions: {}", open.join(", "))).into());
                 }
                 if !note.starts_with(STOPPED)
-                    && let Some(left) = StillLeft::of(&task, &*write.plan(task_id)?)
+                    && let Some(left) = self.still_left(write, &task)?
                 {
                     return Err(Refusal::new(format!("{task_id} stays open: {left}")).into());
                 }
@@ -234,9 +236,10 @@ impl Company<'_> {
 /// The findings that merged requests left open, which keep a task open.
 #[derive(Debug, thiserror::Error)]
 enum StillLeft {
-    /// These merged requests left some that no row holds yet.
+    /// These merged requests left some that no row holds yet, and that nobody would find once the task is closed.
     #[error(
-        "the reviews of {} left findings open, and co's daemon has yet to write them into the plan as rows",
+        "the reviews of {} left findings open, and co's daemon has yet to write them into a plan as rows: those for later \
+         within a day",
         Self::listed(.0)
     )]
     Unwritten(Vec<ChangeName>),
@@ -250,16 +253,20 @@ enum StillLeft {
 }
 
 impl StillLeft {
-    /// What keeps `task`, whose plan is `plan`, open; none where nothing does.
-    fn of(task: &Task, plan: &Plan) -> Option<StillLeft> {
-        let unwritten = task.left_open();
-        if !unwritten.is_empty() {
-            return Some(StillLeft::Unwritten(unwritten));
-        }
-        let held = task.events.iter().filter_map(|event| match &event.body {
-            Body::Leftover(left) => Some(&left.row),
-            _ => None,
+    /// What keeps `task`, whose plan is `plan`, open; none where nothing does. Where a task of the settings `gathers` what is
+    /// for later, those findings that say so themselves are read from a closed task too.
+    fn of(task: &Task, plan: &Plan, gathers: bool) -> Option<StillLeft> {
+        let later = task.left_for_later(gathers).into_iter().filter(|left| {
+            !gathers || left.findings.iter().any(|one| one.tags.mend.is_none())
         });
+        let unwritten = task.left_for_now().into_iter().chain(later);
+        let unwritten: IndexSet<ChangeName> = unwritten.map(|left| left.change).collect();
+        if !unwritten.is_empty() {
+            return Some(StillLeft::Unwritten(unwritten.into_iter().collect()));
+        }
+        // The row of another task is that one's to end.
+        let held = task.held_in_rows().filter(|held| held.task.is_none());
+        let held = held.map(|held| &held.row);
         let open = held.filter(|id| plan.of_id(id).any(|row| !row.ended()));
         let open: Vec<String> = open.cloned().collect();
         (!open.is_empty()).then_some(StillLeft::Rows(open))
@@ -272,6 +279,16 @@ impl StillLeft {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The findings of its merged requests that keep `task` open; none where none does.
+    fn still_left(
+        &self,
+        write: &Write<'_>,
+        task: &Task,
+    ) -> Result<Option<StillLeft>, CompanyError> {
+        let gathers = self.build.later_task()?.is_some();
+        Ok(StillLeft::of(task, &*write.plan(&task.id)?, gathers))
+    }
+
     /// The questions asked in the task.
     fn asked(&self, task_id: &str) -> Result<TaskQuestions, Refusal> {
         let task = task_id.parse()?;
@@ -409,7 +426,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             // The one wait for the daemon under the store's lock: only here is it known that the task would close.
             Step::Learning
                 if task.open_blockers().is_empty()
-                    && StillLeft::of(task, &*write.plan(&task.id)?).is_none() =>
+                    && self.still_left(write, task)?.is_none() =>
             {
                 let Some(questions) = self.all_ended(&task.id) else {
                     return Ok(None);

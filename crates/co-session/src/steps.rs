@@ -12,7 +12,10 @@ use co_core::{
     Lenient,
 };
 use jiff::Timestamp;
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::DeserializeOwned,
+};
 
 use crate::{
     backwards::Backwards,
@@ -85,15 +88,15 @@ pub enum Tool {
 /// A transcript's line, read further only where the model wrote it. Without a `Debug`, as it holds the line's text.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum Line {
-    Assistant(Answer),
+enum Line<B> {
+    Assistant(Answer<B>),
     #[serde(other)]
     Other,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Answer {
+struct Answer<B> {
     timestamp: String,
     #[serde(default)]
     is_sidechain: bool,
@@ -101,13 +104,16 @@ struct Answer {
     is_meta: bool,
     #[serde(default)]
     is_api_error_message: bool,
-    message: Message,
+    message: Message<B>,
 }
 
+/// What the model answered, or a part of it: a transcript writes one line for each block, all with the id of the answer.
 #[derive(Deserialize)]
-struct Message {
+pub(crate) struct Message<B> {
+    #[serde(default)]
+    pub(crate) id: Option<String>,
     model: Option<String>,
-    content: Content<Block>,
+    pub(crate) content: Content<B>,
 }
 
 /// One block of an answer: its text, a call, or another kind.
@@ -135,7 +141,58 @@ struct Input {
     file_path: Option<String>,
 }
 
-impl Answer {
+/// What the member itself wrote from a moment on, the newest first.
+pub(crate) struct Own<'a, B> {
+    lines: Backwards<'a, Line<B>>,
+    since: Timestamp,
+    /// How many lines that may hold an answer do not parse as one.
+    pub(crate) broken: usize,
+}
+
+impl<B: DeserializeOwned> Own<'_, B> {
+    /// Of `transcript`, from `since` on. Its unfinished last line waits for the next read. None of one that is gone.
+    pub(crate) fn of(
+        transcript: &Transcript,
+        since: Timestamp,
+    ) -> io::Result<Option<Self>> {
+        let Some(file) = File::open(transcript.path()).if_there()? else {
+            return Ok(None);
+        };
+        let end = Place::end(&file)?.offset;
+        Ok(Some(Own {
+            lines: Backwards::before(file, end, &[ANSWER])?,
+            since,
+            broken: 0,
+        }))
+    }
+
+    /// The next answer back, with when it was written.
+    pub(crate) fn answer(&mut self) -> io::Result<Option<(Timestamp, Message<B>)>> {
+        while let Some(line) = self.lines.line()? {
+            let answer = match line {
+                Ok(Line::Assistant(answer)) => answer,
+                Ok(Line::Other) => continue,
+                Err(_) => {
+                    self.broken += 1;
+                    continue;
+                }
+            };
+            let Ok(at) = answer.timestamp.parse::<Timestamp>() else {
+                self.broken += 1;
+                continue;
+            };
+            if at.duration_until(self.since) > APART {
+                break;
+            }
+            if at >= self.since && answer.is_own() {
+                return Ok(Some((at, answer.message)));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl<B> Answer<B> {
     /// Whether the member itself wrote it: no subagent, and not Claude Code in its place.
     fn is_own(&self) -> bool {
         !self.is_sidechain
@@ -209,36 +266,18 @@ impl Transcript {
     /// the last one with a text, where there are more. Its unfinished last line waits for the next read. None of a transcript
     /// that is gone.
     pub fn steps(&self, since: Timestamp, most: usize) -> io::Result<Option<Steps>> {
-        let Some(file) = File::open(self.path()).if_there()? else {
+        let Some(mut own) = Own::of(self, since)? else {
             return Ok(None);
         };
-        let end = Place::end(&file)?.offset;
-        let mut lines = Backwards::<Line>::before(file, end, &[ANSWER])?;
         let mut found = Steps::default();
         while Steps::reach(&found.steps, most).is_none() {
-            let Some(line) = lines.line()? else {
+            let Some((at, message)) = own.answer()? else {
                 break;
             };
-            let answer = match line {
-                Ok(Line::Assistant(answer)) => answer,
-                Ok(Line::Other) => continue,
-                Err(_) => {
-                    found.broken += 1;
-                    continue;
-                }
-            };
-            let Ok(at) = answer.timestamp.parse::<Timestamp>() else {
-                found.broken += 1;
-                continue;
-            };
-            if at.duration_until(since) > APART {
-                break;
-            }
-            if at >= since && answer.is_own() {
-                let did = answer.message.content.did().into_iter().rev();
-                found.steps.extend(did.map(|did| Step { at, did }));
-            }
+            let did = message.content.did().into_iter().rev();
+            found.steps.extend(did.map(|did| Step { at, did }));
         }
+        found.broken = own.broken;
         if let Some(reach) = Steps::reach(&found.steps, most) {
             found.steps.truncate(reach);
         }

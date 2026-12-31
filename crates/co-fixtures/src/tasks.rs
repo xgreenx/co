@@ -20,6 +20,7 @@ use co_core::{
     Config,
     Created,
     Decision,
+    Fix,
     PrLinked,
     PullRequestRef,
     Repo,
@@ -30,8 +31,10 @@ use co_core::{
     Sha,
     StepTaken,
     Subject,
+    Tags,
     TakeSaid,
     Taken,
+    Trigger,
     Verdict,
 };
 use co_store::{
@@ -428,6 +431,19 @@ pub fn resolved(id: &str) -> Resolved {
     }
 }
 
+/// A finding of a review that says no severity.
+pub fn found() -> Tags {
+    Tags {
+        place: "a.txt:3".into(),
+        severity: None,
+        mend: None,
+        trigger: Trigger::Realistic,
+        fix: Fix::Small,
+        rule: "none".into(),
+        text: "drops the row.".into(),
+    }
+}
+
 /// `role`'s `decision` on [`URL`] at [`HEAD`], read on [`BASE_TIP`].
 pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
     Verdict {
@@ -453,5 +469,6 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         back: Vec::new(),
         act: None,
         taken: None,
+        rounds: Vec::new(),
     }
 }

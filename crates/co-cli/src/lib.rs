@@ -27,6 +27,7 @@ pub mod cmd {
     pub mod docker;
     mod doers;
     pub mod env_file;
+    pub mod findings;
     pub mod hook;
     pub mod init;
     pub mod knowledge;
@@ -149,6 +150,7 @@ use cmd::{
     },
     disk::DiskArgs,
     docker::DockerArgs,
+    findings::FindingsArgs,
     hook::HookArgs,
     init::InitArgs,
     knowledge::KnowledgeArgs,
@@ -1008,6 +1010,8 @@ pub enum Area {
     /// What is built and does not serve yet: switched off, on trial, or merged and waiting for a version; each with why and who
     /// turns it on.
     Unreleased(UnreleasedArgs),
+    /// What the reviews of merged requests left: known issues, and what waits for a row.
+    Findings(FindingsArgs),
     /// Switch the lock of macOS that members' commands start under on or off.
     Lock(LockArgs),
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
@@ -1107,6 +1111,7 @@ impl Command for Area {
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
             Area::Unreleased(args) => args.queue(),
+            Area::Findings(args) => args.queue(),
             Area::Lock(args) => args.queue(),
             Area::Aws(args) => args.queue(),
             Area::Commands(args) => args.queue(),
@@ -1187,6 +1192,7 @@ impl Command for Area {
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
             Area::Unreleased(args) => checked.hand(ctx, args),
+            Area::Findings(args) => checked.hand(ctx, args),
             Area::Lock(args) => checked.hand(ctx, args),
             Area::Aws(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
