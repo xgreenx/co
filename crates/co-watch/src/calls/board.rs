@@ -121,6 +121,7 @@ use serde_json::value::RawValue;
 use thiserror::Error;
 
 use super::{
+    KnowsIdle,
     Shut,
     Words,
     shut::Closed,
@@ -176,6 +177,9 @@ pub struct OpenSeat {
     /// The sessions of those who gave it back since the duty's last pass.
     #[serde(skip)]
     pub left: BTreeSet<String>,
+    /// The sessions of those in whose chats the daemon does not open it: who gave it back at this commit, or let its time pass.
+    #[serde(skip)]
+    pub passed: BTreeSet<String>,
     /// The session of who gave the last verdict for it.
     #[serde(skip)]
     pub last: Option<String>,
@@ -201,6 +205,15 @@ impl OpenSeat {
     /// Whether `member` may take it now.
     pub(crate) fn free_for(&self, member: &str) -> bool {
         self.to.is_none() && self.able.contains(member)
+    }
+
+    /// Whether the daemon opens it in the chat of `member`: a review of a pull request alone, that the member did not pass on.
+    fn opens_for(&self, member: &str) -> bool {
+        let is_review = matches!(&self.act, Some(Act::Review { change, .. }) if change.pull_request().is_some());
+        is_review
+            && !self.waits
+            && !self.left.contains(member)
+            && !self.passed.contains(member)
     }
 
     /// Whether those who heard of it had `time` to take it at `now`.
@@ -961,6 +974,10 @@ pub struct SeatTakes {
     pub staff: Arc<KeptStaff>,
     /// The store, in whose staff log a seat is given.
     pub store: Arc<Store>,
+    /// Whose turn ends with nothing in hand.
+    pub idle: Arc<dyn KnowsIdle>,
+    /// Rings the exchange, which brings a chat to its review.
+    pub exchange: Bell,
 }
 
 /// `calls.take`, served: it goes by the conversation that asks beside the member.
@@ -1016,6 +1033,75 @@ impl SeatTakes {
         let have = self.staff.assignments_of(&roster, &set)?;
         let of = SeatOf::act(&assigned.action.act);
         Ok(of.and_then(|of| have.seat(&of, &assigned.group).cloned()))
+    }
+
+    /// Whether the chat of `member` came to the review of `assigned` since it has the seat, and goes nowhere from there.
+    fn is_there(&self, member: &str, assigned: &Assigned) -> Result<bool, Refusal> {
+        let roster = self.staff.members_now()?.roster;
+        let set = self.sends.settings.now();
+        let have = self.staff.assignments_of(&roster, &set)?;
+        let of = SeatOf::act(&assigned.action.act);
+        let has = of.and_then(|of| have.seat(&of, &assigned.group));
+        let Some((has, running)) = has.zip(roster.running.get(member)) else {
+            return Ok(false);
+        };
+        let given = roster.given_at((member, &running.conversation), &has.kept_by);
+        Ok(has.goes.is_none() && given.is_some_and(|given| given >= has.since))
+    }
+
+    /// Gives `member`, whose turn ends, the open review that waits longest, where it has nothing in hand: its chat goes there as
+    /// the turn is over. Whether it did.
+    fn opens(&self, asking: &Asking) -> Result<bool, Refusal> {
+        let member = asking.member.as_str();
+        let waiting = self.sends.room.read(Mailroom::waited_at);
+        let fits = |_: &ChangeName, seat: &OpenSeat| seat.opens_for(member);
+        // Every take waits for the turn: what its member has in hand is read before.
+        let is_open = self
+            .board
+            .oldest(member, fits, &waiting, |_, _| ())
+            .is_some();
+        if !is_open || !self.idle.ends(&self.staff.members_now()?.roster, member)? {
+            return Ok(false);
+        }
+        let turn = self.board.turn();
+        let open = self
+            .board
+            .oldest(member, fits, &waiting, |_, seat| seat.clone());
+        let Some(seat) = open else {
+            return Ok(false);
+        };
+        let roster = self.staff.members_now()?.roster;
+        let have = self
+            .staff
+            .assignments_of(&roster, &self.sends.settings.now())?;
+        if have.reads(member) {
+            return Ok(false);
+        }
+        let Some(act) = seat.act else {
+            return Ok(false);
+        };
+        let assigned = Assigned {
+            at: self.sends.clock.now().into(),
+            action: self.action(member, act)?,
+            session: member.to_owned(),
+            group: seat.group,
+        };
+        self.writes(assigned.clone(), "assigned")
+            .map_err(Refusal::of)?;
+        let (text, acts) = (&seat.words.opened, &seat.words.acts);
+        self.sends
+            .ask_read(member, Some(&assigned.action), text, acts)
+            .map_err(Refusal::of)?;
+        self.board.oldest(member, fits, &waiting, |_, seat| {
+            seat.to = Some(member.to_owned());
+            seat.name = Some(asking.name.as_str().to_owned());
+            seat.since = assigned.at;
+            seat.text.clone_from(text);
+        });
+        drop(turn);
+        self.sends.room.moved(Part::Seats);
+        self.exchange.ring();
+        Ok(true)
     }
 
     /// The open tasks that have `change` where more than one does: no pass follows it then.
@@ -1122,8 +1208,12 @@ impl SeatTakes {
                 session: member.to_owned(),
                 group,
             };
+            let is_there = goes_there
+                && self.is_there(member, &assigned).map_err(NotTaken::Unread)?;
             let has = self.once(&assigned).map_err(NotTaken::Unread)?;
-            let moves = goes_there && has.as_ref().is_some_and(|has| has.goes.is_some());
+            let moves = goes_there
+                && !is_there
+                && has.as_ref().is_some_and(|has| has.goes.is_some());
             let since = has.as_ref().map_or(assigned.at, |has| has.since);
             let action = has.map_or_else(|| assigned.action.clone(), |has| has.kept_by);
             if moves {
@@ -1285,6 +1375,13 @@ impl Answer<ReadingRoute> for SeatTakes {
 impl Answer<HearRoute> for SeatTakes {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Option<String>, Refusal> {
         let member = asking.member.as_str();
+        let opens = self.opens(asking).unwrap_or_else(|error| {
+            tracing::warn!(%error, member, "whether a review is opened for a member is not known: it hears of the open ones");
+            false
+        });
+        if opens {
+            return Ok(None);
+        }
         let turn = self.board.turn();
         let now = self.sends.clock.now();
         let time = self.board.times().next;

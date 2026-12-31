@@ -1627,18 +1627,21 @@ fn a_draft_not_built_as_its_place_comes_is_marked_by_a_later_look() {
 /// call them to the place of one that left the line then, ready by hand or with its branch deleted.
 #[test]
 fn an_author_hears_of_the_place_of_a_draft_that_moved_on_as_it_came() {
-    let pushed = |letter: &str| GitHubEvent {
+    let pushed = |head: Option<Sha>| GitHubEvent {
         branch: Some("change-9".to_owned()),
-        head: Some(letter.repeat(40).parse().expect("a commit")),
+        head,
         ..event(Kind::Push, None)
     };
+    let newer = "c".repeat(40).parse().expect("a commit");
     let ready = GitHubEvent {
         number: Some(9),
         ..event(Kind::PullRequest, Some(PrChange::Ready))
     };
-    for (meanwhile, is_called) in
-        [(pushed("c"), true), (pushed("0"), false), (ready, false)]
-    {
+    for (meanwhile, is_called) in [
+        (pushed(Some(newer)), true),
+        (pushed(None), false),
+        (ready, false),
+    ] {
         let mut crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
         assert!(crowding.asks_ready(false).is_some());
         crowding.stand(Stands::Unbuilt);
@@ -3837,7 +3840,7 @@ fn a_deleted_branch_gives_its_place_to_the_next() {
 
     crowding.judge.0.line.hear(&GitHubEvent {
         branch: Some("oven".to_owned()),
-        head: Some("0".repeat(40).parse().expect("no commit")),
+        head: None,
         ..event(Kind::Push, None)
     });
 

@@ -3,6 +3,7 @@
 //! the chat again. Each file is moved, never copied, and never over another one.
 
 use std::{
+    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -28,6 +29,7 @@ use co_core::{
     At,
     Build,
     ChangeName,
+    CompanyRoles,
     Home,
     HookRoom,
     Refusal,
@@ -73,7 +75,11 @@ use co_store::{
         ReadStore,
         Store,
     },
-    task::LoadError,
+    task::{
+        LoadError,
+        Tasks as _,
+    },
+    worked_on::WorkedOn,
 };
 use jiff::Timestamp;
 use rustix::fs::{
@@ -246,6 +252,10 @@ struct Move {
     inode: u64,
     /// The action that keeps the conversation which the chat ran; none where that was given none.
     kept_by: Option<Action>,
+    /// What that conversation knows by the logs of the tasks, where it was given nothing: read once, since the store holds it by
+    /// the first of these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    worked: Vec<Action>,
     /// The action that the chat goes on with.
     action: Action,
     /// Whether it goes on in no conversation that knows anything else.
@@ -280,6 +290,11 @@ impl Move {
     /// Whether the daemon opens it, for which it reads what may take long.
     fn is_opened(&self) -> bool {
         matches!(self.action.act, Act::Review { .. } | Act::Work(_))
+    }
+
+    /// Whether it goes on in a review, which is laid also in a conversation that the chat stays in.
+    fn is_review(&self) -> bool {
+        matches!(self.action.act, Act::Review { .. })
     }
 
     /// Whether the conversation that the chat ran lies there still, and no other one that came up there.
@@ -771,14 +786,72 @@ impl<C: Chats> Exchange<C> {
         session: &str,
         conversation: &str,
     ) -> Result<Vec<Action>, Refusal> {
+        let known = roster.known_to(session, conversation).to_vec();
+        self.but_for_others(session, known)
+    }
+
+    /// What of `known` is no row that another member than that of `session` took last.
+    fn but_for_others(
+        &self,
+        session: &str,
+        known: Vec<Action>,
+    ) -> Result<Vec<Action>, Refusal> {
         let mut own = Vec::new();
-        for action in roster.known_to(session, conversation) {
+        for action in known {
             let anothers = action.is_anothers(&**self.store.reading(), session);
             if !anothers.map_err(Refusal::of)? {
-                own.push(action.clone());
+                own.push(action);
             }
         }
         Ok(own)
+    }
+
+    /// The work on the rows that the member of `session` did something for in `conversation`, but for a row that it leaves this
+    /// one for, and for one that it only took before this began and whose own conversation `conversations` holds. The first keeps
+    /// the conversation: one that no stored conversation knows, and of several the newest.
+    fn worked_on(
+        &self,
+        conversations: &Conversations,
+        roster: &Roster,
+        session: &str,
+        conversation: &str,
+    ) -> Result<Vec<Action>, Refusal> {
+        let running = roster.running.get(session);
+        let running = running.filter(|running| running.conversation == conversation);
+        let Some((running, member)) = running.zip(roster.by_session(session)) else {
+            return Ok(Vec::new());
+        };
+        let store = self.store.reading();
+        let tasks = store.tasks()?.tasks;
+        let has_own = |action: &Action| {
+            let mut lent = roster.lent.values();
+            lent.any(|lent| lent.actions.contains(action))
+                || roster
+                    .kept_by(action)
+                    .any(|keeper| conversations.stored(keeper).is_file())
+        };
+        let position = CompanyRoles::position_of(&member.role);
+        let mut work: Vec<(Action, At)> = Vec::new();
+        for (row, at) in WorkedOn::since(&tasks, session, running).rows {
+            let task = tasks.iter().find(|task| task.id == row.task.as_str());
+            let Some(task) = task else {
+                continue;
+            };
+            // Also one that was taken with the row that the chat leaves for.
+            if task.leaves_for(&*store.plan(&task.id)?, &row.row, running) {
+                continue;
+            }
+            let action = Action::work(position, row);
+            // What was done in this conversation is later than its beginning.
+            if at > running.since || !has_own(&action) {
+                work.push((action, at));
+            }
+        }
+        work.sort_by_key(|(action, at)| (roster.is_stored(action), Reverse(*at)));
+        self.but_for_others(
+            session,
+            work.into_iter().map(|(action, _)| action).collect(),
+        )
     }
 
     /// The transcript of `conversation`; none where none lies in a chat.
@@ -922,6 +995,7 @@ impl<C: Chats> Exchange<C> {
     /// The exchange of the chat of `next`, of which nothing is done yet; none where [`Exchange::ran`] tells none.
     fn begin(
         &self,
+        conversations: &Conversations,
         roster: &Roster,
         next: &Next,
         now: Timestamp,
@@ -930,7 +1004,12 @@ impl<C: Chats> Exchange<C> {
         let Some(ran) = self.ran(roster, session)? else {
             return Ok(None);
         };
-        let known = self.own(roster, session, &ran.conversation)?;
+        let mut known = self.own(roster, session, &ran.conversation)?;
+        let mut worked = Vec::new();
+        if roster.known_to(session, &ran.conversation).is_empty() {
+            worked = self.worked_on(conversations, roster, session, &ran.conversation)?;
+            known.clone_from(&worked);
+        }
         let mut one = Move {
             at: now.into(),
             conversation: ran.conversation,
@@ -938,6 +1017,7 @@ impl<C: Chats> Exchange<C> {
             file: ran.file,
             inode: ran.inode,
             kept_by: Action::keeper(&known).cloned(),
+            worked,
             action: next.action.clone(),
             apart: next.apart,
             read: next.read.clone(),
@@ -953,16 +1033,17 @@ impl<C: Chats> Exchange<C> {
     /// since what it corrected before rings nothing.
     fn begin_or_await(
         &self,
+        conversations: &Conversations,
         roster: &Roster,
         next: &Next,
         now: Timestamp,
     ) -> Result<Option<Move>, Refusal> {
-        let one = self.begin(roster, next, now)?;
+        let one = self.begin(conversations, roster, next, now)?;
         if one.is_some() || !self.chats.runs(&next.session)? {
             return Ok(one);
         }
         self.chats.awaits(&next.session)?;
-        self.begin(roster, next, now)
+        self.begin(conversations, roster, next, now)
     }
 
     /// Whether something keeps the chat of `session` as it is. The duty looks again as that ends.
@@ -994,7 +1075,10 @@ impl<C: Chats> Exchange<C> {
         (session, one): (&str, &Move),
         now: Timestamp,
     ) -> Result<Option<Written>, Refusal> {
-        let known = self.own(roster, session, &one.conversation)?;
+        let mut known = self.own(roster, session, &one.conversation)?;
+        if roster.known_to(session, &one.conversation).is_empty() {
+            known.clone_from(&one.worked);
+        }
         let (all, begun) = roster.told_of(session, &one.conversation);
         let begun = begun && known == all;
         if let Some(kept_by) = one.stays(roster, session, &known) {
@@ -1004,6 +1088,10 @@ impl<C: Chats> Exchange<C> {
             }
             self.step_aside(&conversations.stored(kept_by), now)?;
             conversations.write_under_way(MOVES, session, one)?;
+            // A chat whose process runs reads nothing of a review that is laid in its file.
+            if one.is_review() {
+                self.chats.end(session)?;
+            }
             return Ok(Some(Written {
                 begun,
                 knows: known,
@@ -1177,7 +1265,10 @@ impl<C: Chats> Exchange<C> {
         (session, one): (&str, &Move),
     ) -> Result<Option<LaidCalls>, Refusal> {
         let roster = self.store.reading().roster()?;
-        if roster.laid.get(session) != Some(&one.at) || self.chats.runs(session)? {
+        let is_laid = roster.laid.get(session) == Some(&one.at);
+        // A review lies in the conversation that the chat stays in, too.
+        let may_open = is_laid || (one.is_review() && one.is_written(session, &roster));
+        if !may_open || self.chats.runs(session)? {
             return Ok(None);
         }
         let conversation = &one.conversation;
@@ -1496,7 +1587,7 @@ impl<C: Chats> Duty for Exchange<C> {
                 }
                 let one = match ended {
                     Some(one) => Some(one),
-                    None => self.begin_or_await(&roster, &next, now)?,
+                    None => self.begin_or_await(&conversations, &roster, &next, now)?,
                 };
                 match one {
                     Some(one) => {

@@ -34,6 +34,7 @@ use co_core::{
     Decision,
     MergesWithoutOwner,
     Message,
+    PointAnswered,
     PrRow,
     PrSettled,
     PrState,
@@ -201,6 +202,7 @@ use co_watch::{
         NextRoute,
         Nexts,
         Reads,
+        Resting,
         RowTaken,
         Unbuilt,
         Unconfirmed,
@@ -288,6 +290,21 @@ impl Desk {
                 None,
             )
             .expect("a write");
+    }
+
+    /// The staff log knows the developer by name.
+    fn hires_the_developer(&self) {
+        let hired = Change::Hired {
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            session: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            role: "developer".to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let store = self.folder.store();
+        store
+            .write(|write| write.add_rows(slice::from_ref(&hired), "staff"))
+            .expect("the staff log");
     }
 
     /// The developer's self-review at `sha`, requiring the auditor and the team lead.
@@ -666,6 +683,10 @@ fn every() -> Next {
             taken("M-0011", "dev-9"),
         ],
         own: vec!["T-0001/Menu".parse().expect("a row")],
+        resting: vec![Resting {
+            row: "T-0001/Roof".parse().expect("a row"),
+            wait: "is held until you ask".to_owned(),
+        }],
         rows: vec![
             row_taken("T-0001/Talk", "dev-9"),
             row_taken("T-0001/Files", "dev-4"),
@@ -723,6 +744,7 @@ fn the_report_prints_a_line_each() {
          ask: M-0001 from dev-4, unanswered\n\
          ask: M-0002 from dev-4, unanswered\n\
          yours: T-0001/Menu: `co take T-0001 Menu` goes on with it\n\
+         yours: T-0001/Roof is held until you ask\n\
          learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n\
          what to build: T-0071: P-0007: Pictures open in place: co decision work P-0007 --feature <none or names>, \
          or --features <file>\n\
@@ -795,6 +817,7 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         unread: Vec::new(),
         taken: Vec::new(),
         own: Vec::new(),
+        resting: Vec::new(),
         rows: Vec::new(),
         behind: None,
         ..every()
@@ -997,17 +1020,7 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
 #[test]
 fn a_member_sees_the_rows_that_they_took_and_did_not_begin() {
     let desk = Desk::open();
-    let hired = Change::Hired {
-        at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
-        session: "local_developer".to_owned(),
-        name: "dry-developer".to_owned(),
-        role: "developer".to_owned(),
-        harness: "claude".to_owned(),
-    };
-    let store = desk.folder.store();
-    store
-        .write(|write| write.add_rows(slice::from_ref(&hired), "staff"))
-        .expect("the staff log");
+    desk.hires_the_developer();
     let owner = "dry-developer (took; was free (developer))";
     let plan = format!(
         "| row | owner | after | state |\n|---|---|---|---|\n| **Talk. one** | {owner} | | open |\n\
@@ -1036,6 +1049,51 @@ fn a_member_sees_the_rows_that_they_took_and_did_not_begin() {
     let files: Subtask = format!("{}/Files", desk.task).parse().expect("a row");
     assert_eq!(own.own, [files]);
     assert_eq!(next("team-lead").own, []);
+}
+
+/// Breaks: leave out a row that waits for its member's own question to the owner, also one with a request, or say that nothing
+/// waits; name it to another member; or name it so while it is held for something else too.
+#[test]
+fn a_member_sees_the_rows_whose_question_they_did_not_put() {
+    let desk = Desk::open();
+    desk.hires_the_developer();
+    let owner = "dry-developer (took; was free (developer))";
+    let plan = format!(
+        "| row | owner | after | state |\n|---|---|---|---|\n| **Files. one** | {owner} | | open |\n\
+         | **Door. two** | {owner} | | held (until the wood is dry) |\n"
+    );
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)
+        .expect("the plan");
+    for row in ["Files", "Door"] {
+        desk.write("developer", takes(row));
+        let said = PointAnswered {
+            row: row.to_owned(),
+            answered: "P-0001.1=changed: a count; why: a list is long"
+                .parse()
+                .expect("an answer"),
+            asked: None,
+        };
+        desk.write("developer", said);
+    }
+    let next = |key: &str| desk.next(key, None, &mut NoCarry).expect("the moves");
+    let own = next("developer");
+    desk.write(
+        "developer",
+        PrRow {
+            url: pull(URL).into(),
+            row: "Files".to_owned(),
+            beside: Vec::new(),
+        },
+    );
+    assert_eq!(next("developer").resting, own.resting);
+    let line = format!(
+        "yours: {0}/Files is held until the owner is asked about P-0001.1: `co point {0} Files \"P-0001.1=<answer>\"`\n",
+        desk.task
+    );
+    assert!(own.to_string().contains(&line), "{own}");
+    assert!(!own.to_string().contains("nothing waits"), "{own}");
+    assert_eq!((own.own.len(), own.resting.len()), (0, 1), "{own}");
+    assert_eq!(next("team-lead").resting, []);
 }
 
 /// Breaks: show a take to everybody on the task; show the lead its own, and the manager none; or show each take there ever

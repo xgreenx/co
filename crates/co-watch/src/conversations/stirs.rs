@@ -21,7 +21,6 @@ use co_core::{
 };
 
 use crate::{
-    duty::news::Bell,
     kernel::Kernel,
     watcher::Input,
 };
@@ -55,16 +54,21 @@ pub struct Stirs {
     records: SessionRecords,
     awaited: Arc<Mutex<Awaited>>,
     kernel: Kernel,
-    bell: Bell,
+    rings: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Stirs {
-    /// Those by `records`, which ring `bell`.
-    pub fn of(records: SessionRecords, bell: Bell) -> io::Result<Stirs> {
+    /// Those by `records`, each of which `rings`.
+    pub fn of(
+        records: SessionRecords,
+        rings: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Stirs> {
+        let rings: Arc<dyn Fn() + Send + Sync> = Arc::new(rings);
         let (inputs, heard) = mpsc::channel();
         let kernel = Kernel::start(inputs)?;
         let awaited = Arc::<Mutex<Awaited>>::default();
-        let (known, read, rings) = (Arc::clone(&awaited), records.clone(), bell.clone());
+        let (known, read, stirred) =
+            (Arc::clone(&awaited), records.clone(), Arc::clone(&rings));
         // It ends with the kernel's listener.
         thread::Builder::new()
             .name("co-chat-stirs".into())
@@ -74,7 +78,7 @@ impl Stirs {
                         continue;
                     };
                     if known.lock().whole().ends(&read, &file) {
-                        rings.ring();
+                        stirred();
                     }
                 }
             })?;
@@ -82,7 +86,7 @@ impl Stirs {
             records,
             awaited,
             kernel,
-            bell,
+            rings,
         })
     }
 
@@ -97,7 +101,7 @@ impl Stirs {
             tracing::debug!(%error, "the record of a chat's process is not followed");
         }
         if self.awaited.lock().whole().ends(&self.records, &file) {
-            self.bell.ring();
+            (self.rings)();
         }
     }
 }

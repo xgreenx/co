@@ -60,6 +60,15 @@ impl Pieces {
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };
+        // Its chat is on its way to what it has: another piece would keep it here.
+        if self
+            .looks
+            .assignments(&roster)?
+            .next(&member.session)
+            .is_some()
+        {
+            return Ok(None);
+        }
         let moves = self.moving.of(member)?;
         // Held until the piece is counted, so two members that ask at once hear of two rows.
         let mut on_the_way = self.on_the_way.lock().whole();

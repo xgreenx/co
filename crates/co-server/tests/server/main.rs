@@ -345,6 +345,35 @@ fn a_file_that_does_not_come_into_force_leaves_the_old_one() {
     assert!(!before.exists());
 }
 
+/// Break: load the firewall by a restart, whose stop takes the old rules out before the new ones are read.
+#[test]
+fn a_firewall_that_does_not_load_leaves_the_old_rules() {
+    let company = Company::open();
+    let at = company.home.path();
+    let (bin, rules) = (at.join("bin"), at.join("rules"));
+    fs::create_dir_all(&bin).expect("a folder");
+    fs::write(&rules, "closed").expect("the old rules");
+    // As the service of Ubuntu: a stop flushes the rules, and a reload that fails changes none.
+    let service = format!(
+        "#!/bin/sh\ncase $1 in\n  restart) : > '{}'; exit 1 ;;\n  *reload*) exit 1 ;;\nesac\n",
+        rules.display()
+    );
+    for (name, text) in [("nft", "#!/bin/sh\n"), ("systemctl", &service)] {
+        let path = bin.join(name);
+        fs::write(&path, text).expect("a program");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("its mode");
+    }
+    let runner = Under(at);
+    let server = company.server(&runner, "root@192.0.2.7");
+    let needs = company.needs("touch");
+    let mut each = needs.each().iter();
+    let firewall = each.find(|need| need.name == "the firewall");
+    let firewall = firewall.expect("the firewall");
+
+    server.bring(firewall).expect_err("it does not load");
+    assert_eq!(fs::read_to_string(&rules).expect("the rules"), "closed");
+}
+
 /// The fingerprint is what `ssh-keygen -lf -` prints for the line.
 #[test]
 fn a_key_has_the_fingerprint_that_ssh_prints() {

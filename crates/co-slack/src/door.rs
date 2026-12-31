@@ -96,6 +96,16 @@ impl Route for ForgottenRoute {
     const WRITES: bool = false;
 }
 
+/// Which of some messages are forgotten.
+pub struct WhichForgottenRoute;
+
+impl Route for WhichForgottenRoute {
+    const NAME: &'static str = "slack.which_forgotten";
+    type Ask = Vec<ChatMessage>;
+    type Answer = Vec<ChatMessage>;
+    const WRITES: bool = false;
+}
+
 /// Whether a message of the talk before another is forgotten.
 pub struct ForgottenTalkRoute;
 
@@ -240,6 +250,10 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
 
     fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut> {
         self.call::<ForgottenRoute>(&messages.to_vec(), ANSWER)
+    }
+
+    fn forgotten(&self, messages: &[ChatMessage]) -> Result<Vec<ChatMessage>, TeamShut> {
+        self.call::<WhichForgottenRoute>(&messages.to_vec(), ANSWER)
     }
 
     fn forgot_talk(&self, talk: &TalkBefore) -> Result<bool, TeamShut> {

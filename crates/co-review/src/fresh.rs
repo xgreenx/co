@@ -28,6 +28,7 @@ use co_store::{
     roster::{
         Member,
         Roster,
+        Running,
     },
     store::{
         ReadStore,
@@ -242,18 +243,12 @@ pub struct FreshStart<'a> {
 }
 
 impl FreshStart<'_> {
-    /// The sessions of those chats, each with the moment its conversation began.
-    fn since(&self) -> BTreeMap<&str, At> {
-        let Some(set) = self.exchanges else {
-            return BTreeMap::new();
-        };
-        let members = self.roster.members().iter();
-        let kept = members.filter(|member| set.keeps(member, self.roster));
-        let since = kept.filter_map(|member| {
-            let session = member.session.as_str();
-            Some((session, self.roster.running.get(session)?.since))
-        });
-        since.collect()
+    /// The conversation that the chat of `session` runs, where that is stored and comes back; none for a chat that nobody
+    /// exchanges.
+    fn exchanged(&self, session: &str) -> Option<&Running> {
+        let member = self.roster.by_session(session)?;
+        let is_kept = self.exchanges?.keeps(member, self.roster);
+        self.roster.running.get(session).filter(|_| is_kept)
     }
 
     /// The conversation that `session` runs.
@@ -277,13 +272,10 @@ impl FreshStart<'_> {
         row: &Subtask,
     ) -> Begins {
         let session = &*member.session;
-        if !self.since().contains_key(session) {
+        let Some(running) = self.exchanged(session) else {
             return Begins::First;
-        }
-        let given = self
-            .running(session)
-            .map(|conversation| self.roster.known_to(session, conversation));
-        let given = given.unwrap_or_default();
+        };
+        let given = self.roster.known_to(session, &running.conversation);
         let given_rows = given.iter().filter_map(|action| match &action.act {
             Act::Work(row) => Some(row),
             _ => None,
@@ -318,13 +310,11 @@ impl FreshStart<'_> {
     /// for a chat that nobody exchanges.
     pub(crate) fn given(&self, member: &Member) -> Option<&[Action]> {
         let session = &*member.session;
-        if !self.is_exchanged(member) || !self.since().contains_key(session) {
-            return None;
-        }
+        let running = self.exchanged(session)?;
         if let Some(lent) = self.roster.lent.get(session) {
             return Some(&lent.actions);
         }
-        Some(self.roster.known_to(session, self.running(session)?))
+        Some(self.roster.known_to(session, &running.conversation))
     }
 
     /// Whether the chat of `member`, whose conversations [are exchanged](FreshStart::is_exchanged), runs one that was given none
@@ -356,8 +346,7 @@ impl FreshStart<'_> {
 
     /// What `session` did for rows since its conversation began, as `tasks` tell; nothing for a chat that nobody exchanges.
     pub(crate) fn worked_in(&self, tasks: &[Arc<Task>], session: &str) -> WorkedOn {
-        let running = self.roster.running.get(session);
-        let running = running.filter(|_| self.since().contains_key(session));
+        let running = self.exchanged(session);
         running.map_or_else(WorkedOn::default, |running| {
             WorkedOn::since(tasks, session, running)
         })

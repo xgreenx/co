@@ -816,6 +816,43 @@ fn a_copy_of_a_forgotten_message_is_not_read() {
     }
 }
 
+/// Break: ask the team once for each copy, or for each message that is copied.
+#[test]
+fn all_copied_messages_are_asked_about_at_once() {
+    let copy = |second: u32| {
+        let of = second % 3;
+        format!(
+            r#"{{"type":"message","user":"U0ADA","text":"","ts":"176000000{second}.000100",
+                "attachments":[{{"author_name":"Gus","from_url":"https://acme.slack.com/archives/C0SAFE/p175999900{of}000100","text":"Open the safe {of}"}}]}}"#
+        )
+    };
+    let copies: Vec<String> = (0..6).map(copy).collect();
+    let copies = copies.join(",");
+    let thread: &str = format!(r#"{{"ok":true,"messages":[{copies}]}}"#).leak();
+    let slack = slack(&[(REPLIES, &[Reply(200, "", thread)])]);
+    let mut office = Office::that_reads(Ask::Question);
+    office.forgotten = vec![safe()];
+    let question = Heard {
+        thread: heard("U0ADA", "", 0).time,
+        ..heard("U0ADA", "What is this?", 9)
+    };
+    slack
+        .attendant(&office)
+        .settle_at(&question, 10)
+        .expect("settled");
+    let mut asked = office.forgot();
+    asked.retain(|of| *of != [question.message()]);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].len(), 3, "{asked:?}");
+    let threads = office.threads();
+    let has = |words: &str| threads[0].iter().any(|said| said.text.contains(words));
+    assert_eq!(
+        ["safe 0", "safe 1", "safe 2"].map(has),
+        [false, true, true],
+        "{threads:?}"
+    );
+}
+
 /// Break: lose a task, or say that nothing stands before it, where Slack does not show the place.
 #[test]
 fn a_task_arrives_though_slack_does_not_show_what_stands_before_it() {

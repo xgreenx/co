@@ -3,4 +3,6 @@
   that passed it on is forgotten, and `co slack forget` says so.
 - **A wrong thread in the link of a forgotten message is taken back by the next link of it.** Where the two name different
   threads, or the later one names none, the time decides which earlier talk goes.
-- **Take the daemon to this version before the application,** which names the source of a copy to it.
+- **Take the daemon to this version before the application,** which names the source of a copy to it and asks it which
+  copied messages are forgotten. A version before this one doesn't read the record of the chat once this one has written
+  the source of a copy there.

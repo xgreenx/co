@@ -59,6 +59,8 @@ impl Common<'_> {
             movers: Arc::new(self.merge_looks.clone()),
             staff: self.staff.clone(),
             store: Arc::clone(&self.daemon.store),
+            idle: Arc::clone(&self.idle),
+            exchange: self.next.clone(),
         }
     }
 

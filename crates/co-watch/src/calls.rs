@@ -184,6 +184,7 @@ use crate::{
         STORE_REST,
         Tell,
         To,
+        news::Bell,
     },
     headchecks::HeadChecks,
     recalls::{
@@ -237,6 +238,25 @@ pub trait KnowsSizes: Send + Sync {
     fn sizes(&self, members: &BTreeSet<&str>) -> HashMap<String, u64>;
 }
 
+/// Who has nothing in hand, by [`KnowsIdle`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Idle {
+    /// The sessions of those whose chats can go on with a review now.
+    pub free: BTreeSet<String>,
+    /// Whether something keeps another one's chat for a while: a turn, or a person's words.
+    pub kept: bool,
+}
+
+/// Who knows in whose chat a review is opened with no command of its member: one with nothing in hand, whose chat changes its
+/// conversation.
+pub trait KnowsIdle: Send + Sync {
+    /// Those of `roster`. What follows the chats has the duty look again once a turn that keeps one is over.
+    fn idle(&self, roster: &Roster) -> Result<Idle, Refusal>;
+
+    /// Whether `session` is one of them as soon as its turn is over.
+    fn ends(&self, roster: &Roster, session: &str) -> Result<bool, Refusal>;
+}
+
 /// The duty: one pass at each change of a task and each event of a request.
 pub struct Calls<G, A> {
     /// The staff, whose tasks and roster the pass reads.
@@ -271,6 +291,10 @@ pub struct Calls<G, A> {
     pub drafts: Arc<DraftBox>,
     /// How long the members' conversations are.
     pub sizes: Arc<dyn KnowsSizes>,
+    /// In whose chat a review is opened.
+    pub idle: Arc<dyn KnowsIdle>,
+    /// Rings the exchange, which brings a chat to its review.
+    pub exchange: Bell,
     /// The number that the draws among the members at work start from, another one in each process.
     pub seed: u64,
     /// What the passes before found.
@@ -317,6 +341,8 @@ pub struct Looked {
     by: Option<Arc<SettingsSet>>,
     /// When a request whose files did not read is read again, or a seat that was taken goes back to its role.
     next: Option<Timestamp>,
+    /// Those with nothing in hand whom this pass gave no review yet.
+    idle: BTreeSet<String>,
     /// Who heard of an open seat in this pass: of another seat somebody else hears first.
     rung: BTreeSet<String>,
     /// The files of each request that is to merge by a decision of the owner, or that may wait for the check of a role, with
@@ -786,8 +812,18 @@ struct Seated {
     shows: OpenSeat,
     /// Who hears of it.
     tells: Vec<Tell>,
+    /// Whose ask is written down without a word to them: what starts their chat comes once the review lies there.
+    opens: Option<Opens>,
     /// Who has it now, where the staff log does not say so yet.
     assigned: Option<Assigned>,
+}
+
+/// The ask of who gets a review that the daemon opens.
+struct Opens {
+    to: String,
+    action: Action,
+    text: String,
+    acts: Vec<AskedAct>,
 }
 
 /// Who has a seat, as the staff log tells it.
@@ -821,6 +857,8 @@ pub(crate) struct Words {
     first: String,
     /// The ask of who gave the last one.
     again: String,
+    /// The ask of one in whose chat the daemon opens it.
+    opened: String,
     /// Whether that one reads only what changed since its verdict; any other reads the whole change.
     since: bool,
     /// The offer to a member of its role.
@@ -896,6 +934,7 @@ impl Words {
                     round.times.draft.0
                 ),
                 again: String::new(),
+                opened: String::new(),
                 since: false,
                 offer: format!(
                     "{pr} waits for a design of {rows} by {positions}. {whose}\n{take} makes it yours. {next}"
@@ -915,6 +954,11 @@ impl Words {
                 )
             })
             .collect();
+        let opened = format!(
+            "{pr} is yours to review, as {positions}, at `{sha}`. {whose}{beside}\n`co` opens it in this chat: what {take} prints \
+             comes there by itself, and a message starts you. `co verdict {pr} --last` hands the form in, ends this ask and your \
+             turn. After a push, read the newest commit: no other call comes before your verdict.{until}"
+        );
         let ask = |what: &str, since: bool| {
             let written = match since {
                 true => "what changed since your last verdict",
@@ -987,6 +1031,7 @@ impl Words {
         Words {
             first: ask(what, false) + &old + &lifts(None) + &design + &covers,
             again: ask(again, since) + &others + &covers,
+            opened: opened + &lifts(None) + &design + &covers,
             since,
             offer: format!(
                 "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n{take} makes it yours. \
@@ -1021,6 +1066,15 @@ impl Round<'_> {
             role: CompanyRoles::position_of(role).into(),
             act: self.open.act(draft, vacant.covers),
         }
+    }
+
+    /// Whether the daemon opens what `session` does in the seat `vacant`: a review of a pull request, where its chat changes its
+    /// conversation.
+    fn is_opened(&self, vacant: &Vacant, session: &str) -> bool {
+        self.chats.contains(session)
+            && self.members.roster.running.contains_key(session)
+            && self.open.change.pull_request().is_some()
+            && matches!(self.action(vacant, session).act, Act::Review { .. })
     }
 
     /// Whom a call of `session` to the seat `vacant` is for.
@@ -1684,7 +1738,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let reading = self.reading(round, (vacant, last), &ask);
         let mut late = last.map(|last| last.late.clone()).unwrap_or_default();
         let had = reading.as_ref().and_then(|reading| reading.call.to.clone());
-        let (mut tells, mut assigned) = (Vec::new(), None);
+        let passed = had.iter().chain(&late).chain(left.keys());
+        let passed: BTreeSet<String> = passed.cloned().collect();
+        let (mut tells, mut assigned, mut opens) = (Vec::new(), None, None);
         let mut call = Call {
             group: group.clone(),
             to: None,
@@ -1712,16 +1768,33 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             if let Some(to) = call.to.as_ref().filter(|_| reading.unsent) {
                 tells.push(owed(to, &call.text));
             }
-        } else if let Some(Given { to, .. }) =
-            given.filter(|given| !waits && (given.alone || last.is_none()))
+        } else if let Some(to) = given
+            .filter(|given| !waits && (given.alone || last.is_none()))
+            .map(|given| given.to)
+            .or_else(|| {
+                let opened = self.opened(round, vacant, &sitters, &passed);
+                opened.filter(|_| !waits)
+            })
         {
-            // An open seat is only taken.
+            // Any other open seat is only taken.
             late.extend(had);
-            call.text = ask(&to);
-            tells.push(owed(&to, &call.text));
+            let action = round.action(vacant, &to);
+            // Whose chat is kept, or goes to another review, would hear nothing of it.
+            if round.is_opened(vacant, &to) && self.looked.idle.remove(&to) {
+                call.text.clone_from(&words.opened);
+                opens = Some(Opens {
+                    to: to.clone(),
+                    action: action.clone(),
+                    text: call.text.clone(),
+                    acts: words.acts.clone(),
+                });
+            } else {
+                call.text = ask(&to);
+                tells.push(owed(&to, &call.text));
+            }
             assigned = Some(Assigned {
                 at: call.at,
-                action: round.action(vacant, &to),
+                action,
                 session: to.clone(),
                 group: group.clone(),
             });
@@ -1811,6 +1884,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             heard: call.heard.clone(),
             asked: call.asked,
             left: BTreeSet::new(),
+            passed,
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             waits: waits && call.to.is_none() && !call.nobody,
             nobody: call.nobody,
@@ -1821,8 +1895,58 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             call,
             shows,
             tells,
+            opens,
             assigned,
         }
+    }
+
+    /// Those with nothing in hand, by `roster`, where one of the reviews of `vacant` has no reader.
+    fn idle(
+        &mut self,
+        vacant: &HashMap<ChangeName, Reviews>,
+        roster: &Roster,
+        now: Timestamp,
+    ) -> BTreeSet<String> {
+        let is_open = |(change, reviews): (&ChangeName, &Reviews)| {
+            let shown = self.board.seats(change).unwrap_or_default().seats;
+            let is_read = |group: &Group| {
+                let mut shown = shown.iter();
+                shown.any(|seat| seat.group == *group && seat.to.is_some())
+            };
+            reviews.calling == Calling::Reviews
+                && reviews.vacant.iter().any(|seat| !is_read(&seat.group))
+        };
+        if !vacant.iter().any(is_open) {
+            return BTreeSet::new();
+        }
+        let idle = self.idle.idle(roster).unwrap_or_else(|error| {
+            tracing::warn!(%error, "who has nothing in hand does not read: the open reviews are only offered");
+            Idle::default()
+        });
+        if idle.kept {
+            // A person's words keep a chat for a time that nothing rings at the end of.
+            self.wake(now + PAUSE);
+        }
+        idle.free
+    }
+
+    /// The free member in whose chat the review of the open seat `vacant` is opened, none of those who `passed` it; none where
+    /// nobody has nothing in hand.
+    fn opened(
+        &self,
+        round: &Round<'_>,
+        vacant: &Vacant,
+        sitters: &Sitters,
+        passed: &BTreeSet<String>,
+    ) -> Option<String> {
+        let idle = sitters.free.iter().filter(|member| {
+            self.looked.idle.contains(*member)
+                && !passed.contains(*member)
+                && !round.have.reads(member)
+                && round.is_opened(vacant, member)
+        });
+        let idle = self.in_order(idle.cloned().collect(), vacant, &BTreeSet::new());
+        idle.into_iter().next()
     }
 
     /// `members`, who are at work, in the order in which they hear at `now` of an open seat of `pr`: those who are not
@@ -2104,6 +2228,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         });
         let due: Vec<&ChangeName> = due.map(|one| &one.change).collect();
         let designs = self.designs_of(&open, &vacant);
+        self.looked.idle = self.idle(&vacant, &members.roster, now);
         // GitHub may take its time, and every take waits for the turn.
         let checked = self.checked(&due, now);
         // No seat is taken between the look at who has which and what the board shows.
@@ -2113,6 +2238,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let moved = self.moved(&open, &have)?;
         // What the staff log hears of this pass, and the seats that it judged nothing of.
         let (mut lines, mut unjudged) = (Vec::new(), BTreeSet::new());
+        let mut opens: Vec<Opens> = Vec::new();
         // What the asks say that stay out.
         let mut stand = BTreeSet::new();
         for one in &open {
@@ -2208,6 +2334,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 }
                 seen.push(seated.shows);
                 tells.extend(seated.tells);
+                opens.extend(seated.opens);
                 lines.extend(seated.assigned.map(Change::from));
             }
             if let ([call], [seat]) = (out.as_mut_slice(), seen.as_slice())
@@ -2234,6 +2361,19 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let writes = |write: &mut Write<'_>| write.add_rows(&lines, "seats");
         if !lines.is_empty() {
             self.store.write(writes)?;
+        }
+        // The log has the seat before its ask: a pass sends one that a stop kept back.
+        for Opens {
+            to,
+            action,
+            text,
+            acts,
+        } in &opens
+        {
+            self.sends.ask_read(to, Some(action), text, acts)?;
+        }
+        if !opens.is_empty() {
+            self.exchange.ring();
         }
         // A seat taken since the last pass stands on the board alone.
         let mut asks = self.board.asks();

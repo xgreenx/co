@@ -337,7 +337,8 @@ type Takes<'a> = &'a [&'a [&'a String]];
 
 /// Breaks: tell the work on another row than the command names; drop the review from which a run names a row; tell no piece where
 /// the conversation was given more than one; tell a row that is over, or that its member gave back; tell a review, which may be
-/// over, before a row that goes on; or look for the member by its session, which no command names.
+/// over, before a row that goes on; look for the member by its session, which no command names; or name the work of a reviewer by
+/// the role that it was hired in.
 #[test]
 fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
 -> Result<(), Box<dyn Error>> {
@@ -374,10 +375,13 @@ fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
         (&[&[menu], &[menu, review]], Some("Till"), Some(till)),
         (&[&[fee], &[fee, review]], None, Some(review)),
     ];
-    for (takes, row, told) in cases {
+    let hired = ["developer", "reviewer"]
+        .into_iter()
+        .flat_map(|role| cases.map(|case| (role, case)));
+    for (role, (takes, row, told)) in hired {
         let mut lines = vec![
             format!(
-                r#"{{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "{own}", "name": "dry-developer", "role": "developer"}}"#
+                r#"{{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "{own}", "name": "dry-developer", "role": "{role}"}}"#
             ),
             format!(
                 r#"{{"v": 1, "kind": "began", "at": "2026-12-17T10:34:00+00:00", "session": "{own}", "conversation": "c-1", "empty": true}}"#
@@ -392,7 +396,7 @@ fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
         let named = row.map(|row| (&of, row));
         let action = Endings::of(store).started_from(&roster, "dry-developer", named)?;
         let action = action.map(|action| action.to_string());
-        assert_eq!(action.as_ref(), told, "{takes:?} {row:?}");
+        assert_eq!(action.as_ref(), told, "{role} {takes:?} {row:?}");
     }
     Ok(())
 }

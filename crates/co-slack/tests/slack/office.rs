@@ -196,6 +196,8 @@ pub struct Office {
     pub forgotten: Vec<ChatMessage>,
     /// The numbers of the files that show a credential.
     pub credentials: Vec<u32>,
+    /// Whether a question that no source answers needs a file that was not read.
+    pub needs_file: bool,
     /// The numbers of the files that cost too much to read.
     pub heavy: Vec<u32>,
     /// The files that each question came with, as the model got them.
@@ -205,6 +207,8 @@ pub struct Office {
     did: Mutex<Vec<Did>>,
     /// How often somebody looked through files.
     looks: Mutex<u32>,
+    /// The messages of each question whether one is forgotten, or which.
+    forgot: Mutex<Vec<Vec<ChatMessage>>>,
 }
 
 /// What the team or the model was asked.
@@ -231,12 +235,19 @@ impl Office {
             full: Mutex::default(),
             forgotten: Vec::new(),
             credentials: Vec::new(),
+            needs_file: false,
             heavy: Vec::new(),
             read: Mutex::default(),
             threads: Mutex::default(),
             did: Mutex::default(),
             looks: Mutex::default(),
+            forgot: Mutex::default(),
         }
+    }
+
+    /// The messages of each question whether one is forgotten, or which.
+    pub fn forgot(&self) -> Vec<Vec<ChatMessage>> {
+        self.forgot.lock().expect("the questions").clone()
     }
 
     /// The files of each question that the model answered.
@@ -296,7 +307,15 @@ impl Team for &Office {
     }
 
     fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut> {
-        Ok(messages.iter().any(|one| self.forgotten.contains(one)))
+        Ok(!self.forgotten(messages)?.is_empty())
+    }
+
+    fn forgotten(&self, messages: &[ChatMessage]) -> Result<Vec<ChatMessage>, TeamShut> {
+        let mut forgot = self.forgot.lock().expect("the questions");
+        forgot.push(messages.to_vec());
+        let mut asked = messages.to_vec();
+        asked.retain(|one| self.forgotten.contains(one));
+        Ok(asked)
     }
 
     fn forgot_talk(&self, talk: &TalkBefore) -> Result<bool, TeamShut> {
@@ -355,6 +374,7 @@ impl Mind for &Office {
         Ok(Replied {
             reply: match self.knows {
                 true => Answer::Told(Leaving::from("At six.")),
+                false if self.needs_file => Answer::Unread,
                 false => Answer::Unknown,
             },
             spent: Default::default(),

@@ -292,6 +292,54 @@ fn a_file_that_costs_too_much_is_given_to_nobody() {
     }
 }
 
+/// What came of Ada's question with a heavy file, a zip archive and a picture that is read; no source answers it.
+fn with_files_left_out(needs_file: bool) -> Came {
+    let zip = b"PK\x03\x04 and more";
+    let files = [
+        kept("heavy.png", PICTURE),
+        kept("b.zip", zip),
+        kept("c.png", PICTURE),
+    ];
+    let slack = slack(&[(REPLIES, &[thread("U0ADA", &files.join(","))])])
+        .holding("heavy.png", PICTURE)
+        .holding("b.zip", zip)
+        .holding("c.png", PICTURE);
+    let mut office = Office::that_reads(Ask::Question);
+    office.knows = false;
+    office.needs_file = needs_file;
+    office.heavy = vec![1];
+    Came::of(slack, office, &first("What does it say?"))
+}
+
+/// Break: ask the team, which gets no such file either.
+#[test]
+fn a_question_that_needs_a_file_left_out_is_asked_of_nobody() {
+    let came = with_files_left_out(true);
+    assert_eq!(came.office.did().last(), Some(&Did::Replied));
+    let [said] = &came.said[..] else {
+        panic!("{:?}", came.said)
+    };
+    assert!(
+        said.starts_with("I can't answer that without the file."),
+        "{said}"
+    );
+    for told in [
+        "I left out file 1: it holds too much",
+        "I left out file 2: it is no picture",
+    ] {
+        assert!(said.contains(told), "{said}");
+    }
+    assert!(!said.contains("team"), "{said}");
+}
+
+/// Break: turn away each question that came with a file left out.
+#[test]
+fn a_question_that_stands_without_a_file_left_out_goes_to_the_team() {
+    let came = with_files_left_out(false);
+    assert_eq!(came.handed().len(), 3);
+    assert!(came.said[0].contains("I asked the team"), "{:?}", came.said);
+}
+
 /// Break: send every file of the thread to the team, and somebody without a right there writes to it.
 #[test]
 fn somebody_else_s_file_helps_an_answer_and_never_reaches_the_team() {

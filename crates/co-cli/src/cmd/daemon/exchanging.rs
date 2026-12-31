@@ -43,12 +43,19 @@ use co_store::{
         Act,
         Action,
     },
-    assignments::Goes,
+    assignments::{
+        Assignments,
+        Goes,
+    },
     exchanges::Exchanges,
     roster::Roster,
 };
 use co_watch::{
-    calls::CallBoard,
+    calls::{
+        CallBoard,
+        Idle,
+        KnowsIdle,
+    },
     conversations::{
         exchange::{
             Chats,
@@ -122,9 +129,18 @@ impl ChatProcesses {
         session: &str,
         live: &[SessionRecord],
     ) -> Result<Option<String>, Refusal> {
-        if ChatProcesses::work(live) {
-            return Ok(Some("a turn runs in it".to_owned()));
+        match ChatProcesses::work(live) {
+            true => Ok(Some("a turn runs in it".to_owned())),
+            false => self.keeps_past_turn(session, live),
         }
+    }
+
+    /// The same of what outlasts a turn of its processes `live`.
+    fn keeps_past_turn(
+        &self,
+        session: &str,
+        live: &[SessionRecord],
+    ) -> Result<Option<String>, Refusal> {
         if self.hearing.wakes()?.contains(session) {
             return Ok(Some("its member was woken without a window".to_owned()));
         }
@@ -246,6 +262,111 @@ impl ChatProcesses {
     }
 }
 
+/// What members have beside their rows: their reviews, and the questions that wait at the research they began.
+struct BesideRows<'r> {
+    roster: &'r Roster,
+    have: Assignments,
+    asked: BTreeSet<Action>,
+}
+
+impl<'r> BesideRows<'r> {
+    /// Those of the members of `roster`, by `looks`.
+    fn of(looks: &LiveLooks, roster: &'r Roster) -> Result<BesideRows<'r>, Refusal> {
+        Ok(BesideRows {
+            roster,
+            have: looks.assignments(roster)?,
+            asked: looks.waited_at(),
+        })
+    }
+
+    /// Whether the member of `session` has none.
+    fn has_none(&self, session: &str) -> bool {
+        let begun = self.roster.begun_for(session);
+        let answers = begun.is_some_and(|begun| {
+            matches!(begun.act, Act::Research(_)) && self.asked.contains(begun)
+        });
+        !answers && !self.have.reads(session)
+    }
+}
+
+/// The chats that a review is opened in, for the members with nothing in hand.
+pub struct IdleChats {
+    /// The company over the daemon's mailroom.
+    pub looks: LiveLooks,
+    /// Their processes.
+    pub processes: ChatProcesses,
+    /// What has the calls look again once one of them rests.
+    pub stirs: Stirs,
+}
+
+impl IdleChats {
+    /// Those of `roster` whose members have nothing in hand, whatever keeps the chats, and with which an exchange can begin.
+    fn unbusy(&self, roster: &Roster) -> Result<BTreeSet<String>, Refusal> {
+        let set = self.looks.settings();
+        let chats = Exchanges::chats(&set, roster).map_err(Refusal::of)?;
+        let mut idle = self
+            .looks
+            .company(&set)
+            .with_nothing_in_hand(roster)
+            .map_err(Refusal::of)?;
+        let beside = BesideRows::of(&self.looks, roster)?;
+        idle.retain(|session| {
+            chats.contains(session)
+                && beside.has_none(session)
+                && beside.have.next(session).is_none()
+                && !roster.lent.contains_key(session)
+        });
+        // One whose processes name another conversation, or none, is not exchanged.
+        idle.retain(|session| {
+            let runs = IdleChats::read(session, self.processes.conversation(session));
+            let running = roster.running.get(session).map(|one| &one.conversation);
+            runs.flatten()
+                .as_ref()
+                .is_some_and(|runs| Some(runs) == running)
+        });
+        Ok(idle)
+    }
+
+    /// What was `read` of the chat of `session`; none where that failed, which holds up no other chat.
+    fn read<T>(session: &str, read: Result<T, Refusal>) -> Option<T> {
+        read.inspect_err(|error| {
+            tracing::warn!(%error, session, "a chat does not read: no review is opened there");
+        })
+        .ok()
+    }
+}
+
+impl KnowsIdle for IdleChats {
+    fn idle(&self, roster: &Roster) -> Result<Idle, Refusal> {
+        let mut idle = Idle::default();
+        for session in self.unbusy(roster)? {
+            // Awaited as they were judged: a turn may end between two reads.
+            let live = self.processes.live(&session)?;
+            let keeps = self.processes.keeps_of(&session, &live);
+            let Some(keeps) = IdleChats::read(&session, keeps) else {
+                continue;
+            };
+            if keeps.is_none() {
+                idle.free.insert(session);
+                continue;
+            }
+            idle.kept = true;
+            for record in live {
+                self.stirs.awaits(record);
+            }
+        }
+        Ok(idle)
+    }
+
+    fn ends(&self, roster: &Roster, session: &str) -> Result<bool, Refusal> {
+        if !self.unbusy(roster)?.contains(session) {
+            return Ok(false);
+        }
+        let live = self.processes.live(session)?;
+        Ok(self.processes.keeps_past_turn(session, &live)?.is_none())
+    }
+}
+
 impl Chats for LiveChats {
     fn next(
         &self,
@@ -336,18 +457,11 @@ impl Chats for LiveChats {
         if !self.board.is_filled() {
             return Ok(BTreeSet::new());
         }
-        let have = self.looks.assignments(roster)?;
         let set = self.looks.settings();
         let hands = self.looks.company(&set).in_hand(roster)?;
-        let asked = self.looks.waited_at();
+        let beside = BesideRows::of(&self.looks, roster)?;
         let free = hands.into_iter().filter(|(session, hand)| {
-            let begun = roster.begun_for(session);
-            hand.rows.is_empty()
-                && hand.meant.is_empty()
-                && !have.reads(session)
-                && begun.is_none_or(|begun| {
-                    !matches!(begun.act, Act::Research(_)) || !asked.contains(begun)
-                })
+            hand.rows.is_empty() && hand.meant.is_empty() && beside.has_none(session)
         });
         Ok(free.map(|(session, _)| session).collect())
     }

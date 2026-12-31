@@ -22,7 +22,9 @@ impl Desk {
     fn open() -> Outcome<Desk> {
         let folder = TempDir::new()?;
         let (bell, rung) = Bell::hung();
-        let stirs = Stirs::of(SessionRecords(folder.path().to_owned()), bell)?;
+        let stirs = Stirs::of(SessionRecords(folder.path().to_owned()), move || {
+            bell.ring()
+        })?;
         let news = rung.taken().ok_or("a bell")?;
         Ok(Desk {
             folder,

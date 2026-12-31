@@ -19,6 +19,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    Decision,
     Home,
     Limit,
     Never,
@@ -26,13 +27,17 @@ use co_core::{
     Refusal,
     Scope,
     StaffLimits,
+    Subject,
     TakeSaid,
     Taken as RowTaken,
+    Verdict,
     daemon::StoreId,
 };
 use co_fixtures::tasks::{
     URL,
+    commit_id,
     pull,
+    verdict_of,
 };
 use co_ledger::times::Waits;
 use co_messages::{
@@ -82,19 +87,24 @@ use co_watch::{
         Tell,
         news::Bell,
     },
+    prs::Hears as _,
 };
 use tempfile::TempDir;
 
 use crate::calls::{
     AUTHOR,
     FIRST,
+    Idling,
+    NEXT,
     NOW,
     READY,
     Seats,
     Sizes,
     TASK,
+    Told as OnGitHub,
     asking,
     asks,
+    moved_at,
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -212,6 +222,15 @@ struct Case {
 }
 
 impl Case {
+    /// The peer has nothing in hand, and the author is at work.
+    fn with_idle_peer(peer: Presence) -> Outcome<Case> {
+        let mut case = Case::open()?;
+        case.seats.duty.idle = Arc::new(Idling(BTreeSet::from([FIRST.to_owned()])));
+        case.seats.is(AUTHOR, "developer", Presence::Working);
+        case.seats.is(FIRST, "developer", peer);
+        Ok(case)
+    }
+
     fn open() -> Outcome<Case> {
         let mut seats = Seats::of(READY);
         let (home, build) = (TempDir::new()?, TempDir::new()?);
@@ -549,17 +568,11 @@ fn an_author_goes_on_in_no_review_that_knows_other_things() -> Outcome {
     Ok(())
 }
 
-/// A peer whose conversation was given nothing yet reads there, unless one that knows the review is stored; the author never
-/// does. Breaks: exchange an empty conversation for another empty one; begin the review anew beside the stored one; or have the
-/// author read where only its own word says that nothing is known.
+/// Break: leave a reader in a conversation that knows nothing yet, where it has to type the take itself.
 #[test]
-fn a_review_begins_in_a_conversation_that_knows_nothing_yet() -> Outcome {
+fn a_review_is_laid_also_for_a_chat_that_knows_nothing_yet() -> Outcome {
     let review = Action::review("developer", pull(URL).into());
-    for (key, stored, moves) in [
-        (FIRST, false, false),
-        (FIRST, true, true),
-        (AUTHOR, false, true),
-    ] {
+    for (key, stored) in [(FIRST, false), (FIRST, true), (AUTHOR, false)] {
         let mut case = Case::open()?;
         let nothing = Holds {
             at: "2026-12-17T09:40:00+00:00".parse()?,
@@ -595,9 +608,9 @@ fn a_review_begins_in_a_conversation_that_knows_nothing_yet() -> Outcome {
             case.seats.is(one, "developer", does);
         }
         case.seats.called();
-        assert_eq!(case.takes(key)?.moves, moves, "{key}, stored: {stored}");
+        assert!(case.takes(key)?.moves, "{key}, stored: {stored}");
         let ways = case.duty.chats.next(&BTreeMap::new(), &|_| true)?.len();
-        assert_eq!(ways, usize::from(moves), "{key}, stored: {stored}");
+        assert_eq!(ways, 1, "{key}, stored: {stored}");
     }
     Ok(())
 }
@@ -815,5 +828,134 @@ fn what_waits_at_a_review_is_read_in_the_conversation_of_that_review() -> Outcom
         case.reads_at_review()?,
         ["before the take", "after the take", &told]
     );
+    Ok(())
+}
+
+/// Breaks: only offer a review to who has nothing in hand; ring them before it lies in their chat, and a turn begins that keeps
+/// the chat as it is; or give it again to who gave it back.
+#[test]
+fn a_free_member_gets_a_review_without_a_command() -> Outcome {
+    let mut case = Case::with_idle_peer(Presence::Idle)?;
+    let talk = case.talk(FIRST)?;
+    let called = case.seats.called();
+    assert!(!called.contains(&FIRST.to_owned()), "{called:?}");
+    assert_eq!(case.seats.reader().as_deref(), Some(FIRST));
+    assert_eq!((case.seats.open(FIRST), case.seats.unread(FIRST)), (1, 0));
+    let tells = case.pass(1)?;
+    let told: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
+    assert_eq!(told, [FIRST]);
+    assert_ne!(case.talk(FIRST)?, talk);
+    assert_eq!(case.pass(2)?, [], "it is there");
+    assert!(!case.takes(FIRST)?.moves);
+
+    case.seats.leave(FIRST, URL)?;
+    case.seats.called();
+    assert_eq!(case.seats.reader(), None, "it gave it back");
+    case.seats.hears(FIRST);
+    assert_eq!(case.seats.reader(), None, "its turn ends");
+    Ok(())
+}
+
+/// Break: open a review again as the turn ends for who let its time pass, and it waits for them once more.
+#[test]
+fn who_let_the_time_of_a_review_pass_gets_it_no_more_as_a_turn_ends() -> Outcome {
+    let mut case = Case::with_idle_peer(Presence::Idle)?;
+    case.seats.called();
+    assert_eq!(case.seats.reader().as_deref(), Some(FIRST));
+    case.seats.desk.at("2026-12-17T10:20:00Z");
+    case.seats.called();
+    assert_eq!(case.seats.reader(), None);
+    case.seats.hears(FIRST);
+    assert_eq!(case.seats.reader(), None);
+    Ok(())
+}
+
+/// Breaks: tell the last reader nothing of a review while something keeps its chat; or, where its chat goes to another review first,
+/// never bring it to this one.
+#[test]
+fn a_last_reader_hears_of_each_review_that_is_not_opened_for_it() -> Outcome {
+    let other = URL.replace("/pull/9", "/pull/10");
+    for (is_idle, rings) in [(true, 1), (false, 2)] {
+        let mut case = Case::with_idle_peer(Presence::Idle)?;
+        if !is_idle {
+            case.seats.duty.idle = Arc::new(Idling::default());
+        }
+        case.seats.requests_like(&READY, AUTHOR, 10..=10);
+        for url in [URL, &other] {
+            let approve = Verdict {
+                subject: Subject::PullRequest(pull(url)).into(),
+                name: "dry-peer".to_owned(),
+                ..verdict_of("developer", Decision::Approve)
+            };
+            case.seats.write(FIRST, approve);
+        }
+        case.seats.called();
+        assert_eq!(case.seats.open(FIRST), 0);
+
+        let pushed = OnGitHub { sha: NEXT, ..READY };
+        case.seats.requests_like(&pushed, AUTHOR, 10..=10);
+        for url in [URL, &other] {
+            case.seats.duty.news.hear(&moved_at(url));
+        }
+        let called = case.seats.called();
+        let heard = called.iter().filter(|to| *to == FIRST).count();
+        assert_eq!((heard, case.seats.open(FIRST)), (rings, 2), "{called:?}");
+
+        let mut read = BTreeSet::new();
+        for minutes in [1, 3] {
+            assert_eq!(case.pass(minutes)?.len(), 1, "{read:?}");
+            assert_eq!(case.pass(minutes + 1)?, [], "{read:?}");
+            let roster = case.roster()?;
+            let [action] = roster.came_for(FIRST)[..] else {
+                return Err("one review".into());
+            };
+            let (change, _) = action.reviewed().ok_or("a review")?;
+            let pr = change.pull_request().ok_or("a request")?;
+            let now = NOW.parse::<jiff::Timestamp>()?;
+            let now = now + jiff::SignedDuration::from_mins(minutes + 1);
+            case.seats.desk.tasks.clock().set(now);
+            let approve = Verdict {
+                subject: Subject::PullRequest(pr.clone()).into(),
+                sha: Some(commit_id(NEXT)),
+                name: "dry-peer".to_owned(),
+                ..verdict_of("developer", Decision::Approve)
+            };
+            read.insert(pr.to_string());
+            case.seats.write(FIRST, approve);
+        }
+        assert_eq!(read, BTreeSet::from([URL.to_owned(), other.clone()]));
+    }
+    Ok(())
+}
+
+/// Break: have who heard of an open review at work type the take once it is free.
+#[test]
+fn who_heard_of_a_review_at_work_gets_it_once_free() -> Outcome {
+    let mut case = Case::with_idle_peer(Presence::Working)?;
+    case.seats.called();
+    assert_eq!(case.seats.reader(), None);
+    case.seats.is(FIRST, "developer", Presence::Idle);
+    case.seats.called();
+    assert_eq!(case.seats.reader().as_deref(), Some(FIRST));
+    Ok(())
+}
+
+/// Breaks: keep a turn going for a review that its member would have to take; or give one to who has work in hand.
+#[test]
+fn a_member_whose_turn_ends_gets_the_open_review() -> Outcome {
+    for is_idle in [true, false] {
+        let mut case = Case::with_idle_peer(Presence::Working)?;
+        case.seats.called();
+        if !is_idle {
+            case.seats.duty.idle = Arc::new(Idling::default());
+        }
+        // Whoever was told before has had the time to take it.
+        case.seats.desk.at("2026-12-17T10:20:00Z");
+        let heard = case.seats.hears(FIRST);
+        assert_eq!(heard.is_none(), is_idle, "{heard:?}");
+        let reader = case.seats.reader();
+        assert_eq!(reader.as_deref() == Some(FIRST), is_idle, "{reader:?}");
+        assert_eq!(case.pass(1)?.len(), usize::from(is_idle));
+    }
     Ok(())
 }

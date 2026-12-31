@@ -2,7 +2,10 @@
 //! team, or stays silent. Everything it did stands in the record, so that a death in between repeats nothing.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     slice,
     sync::{
         Mutex,
@@ -110,6 +113,7 @@ const WHICH: &str =
 const NO_TASKS: &str =
     "I can answer questions here. Tasks come from the people named for that.";
 const UNKNOWN: &str = "I don't know that.";
+const NEEDS_FILE: &str = "I can't answer that without the file.";
 const SECURITY: &str =
     "I don't answer questions about how something could be broken into.";
 const UNREAD: &str = "I can't read messages right now. A message that begins with \"Task:\" still arrives as a task.";
@@ -651,15 +655,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             .before
             .iter()
             .filter_map(|remark| remark.passed_on.clone());
-        let copied: Vec<_> = named.collect();
-        // One question for all of them: a forgotten one is rare.
-        if !copied.is_empty() && self.team.forgot_any(&copied)? {
-            let mut forgotten = Vec::new();
-            for message in copied {
-                if self.team.forgot_any(slice::from_ref(&message))? {
-                    forgotten.push(message);
-                }
-            }
+        let copied: BTreeSet<_> = named.collect();
+        let copied: Vec<_> = copied.into_iter().collect();
+        if !copied.is_empty() {
+            let forgotten = self.team.forgotten(&copied)?;
             talk.before.retain(|remark| {
                 !remark
                     .passed_on
@@ -830,6 +829,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 Answered::Here(Utterance::Answer(leaving).with(&given))
             }
             Ok(Reply::Security) => Answered::Here(line(SECURITY)),
+            // The team gets no such file either.
+            Ok(Reply::Unread) => Answered::Here(line(NEEDS_FILE).with(&given)),
             Ok(Reply::Unknown) => Answered::Nowhere { before, files },
             Err(error) => {
                 tracing::warn!(%error, "slack: a question has no answer");
