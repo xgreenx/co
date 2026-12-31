@@ -234,9 +234,9 @@ describe('a train', () => {
     }
 }
 
-/// Break: go down from the top again for each line, and a small file that nests deep takes minutes and all memory.
+/// Break: begin at the top again for each line.
 #[test]
-fn a_text_that_nests_deep_is_gone_down_once_for_all_its_lines() {
+fn the_lines_of_a_text_are_looked_at_in_one_pass() {
     let depth = 2_000;
     let text = format!("{}1{}", "[x,\n".repeat(depth), "\n]".repeat(depth));
     let script = Script::of("a.ts", &text).expect("it is read");

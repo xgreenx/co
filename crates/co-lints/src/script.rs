@@ -107,8 +107,7 @@ impl<'t> Script<'t> {
         let mut sorted: Vec<(usize, usize)> = lines.iter().copied().zip(0..).collect();
         sorted.sort_unstable();
         let mut around = vec![None; lines.len()];
-        // What holds the line before, the outermost first: the next line begins at the innermost that holds it too, so a text that
-        // nests deep is not gone down again for each line.
+        // What holds the line before, the outermost first: the next line begins at the innermost that holds it too.
         let mut open: Vec<Open<'_>> = Vec::new();
         let mut before = None;
         for (line, nth) in sorted {
