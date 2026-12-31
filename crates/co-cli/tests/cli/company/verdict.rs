@@ -1679,12 +1679,15 @@ fn a_refused_verdict_says_that_its_answer_about_a_miss_is_recorded() {
     assert!(refused.contains(says), "{refused}");
     assert!(refused.contains("is not kept: say it again"), "{refused}");
     assert!(!refused.contains("from before"), "{refused}");
-    assert_eq!(spoken.judged().len(), 3);
+    let judged = spoken.judged();
+    assert_eq!(judged.len(), 3);
+    let is_open = |what: &&String| judged.iter().all(|end| end.what != **what);
+    let open = missed.iter().find(is_open).expect("the fourth");
 
     let right = ["--checks", "not-critical,covers:P-0001"];
     let owed = spoken.hands_in(&right).0;
     let owed = owed.expect_err("the fourth is open").to_string();
-    assert!(owed.contains(&format!("\n1. {}", missed[0])), "{owed}");
+    assert!(owed.contains(&format!("\n1. {open}")), "{owed}");
     let (handed, said) = spoken.hands_in(&[&right[..], &["--met", &first]].concat());
     handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
     assert_eq!(spoken.judged().len(), 4);
