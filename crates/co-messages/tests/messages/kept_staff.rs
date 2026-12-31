@@ -23,9 +23,11 @@ use std::{
 
 use co_core::{
     Assigned,
+    At,
     Blocker,
     Body,
     Build,
+    ChangeName,
     CompanySession,
     Created,
     Decision,
@@ -34,10 +36,13 @@ use co_core::{
     LearnedOwed,
     PrLinked,
     PrRow,
+    PrSettled,
+    PrState,
     PullRequestRef,
     Repo,
     Resolved,
     RowCancelled,
+    Sha,
     StaffLimits,
     StepTaken,
     TakeSaid,
@@ -1167,6 +1172,50 @@ fn a_row_of_a_lead_names_the_lead_to_write_to() {
     logs.lead_takes_held();
     let held = run_by("team-lead/work/T-0001/Held", "local_boss");
     assert_eq!(logs.runs(&[]), [held], "what waited there before is read");
+}
+
+/// Breaks: leave out the commit of an earlier verdict; or tell the moment of the first verdict, or of the last one where the
+/// request ended after it.
+#[test]
+fn a_request_is_judged_until_its_last_verdict_or_its_end() {
+    let logs = Logs::open();
+    logs.task("T-0001", "local_dev");
+    logs.links("local_dev");
+    let commits =
+        ["a", "b"].map(|letter| letter.repeat(40).parse::<Sha>().expect("a commit"));
+    let at = |hour: u32| -> At {
+        let text = format!("2026-12-18T{hour:02}:00:00+00:00");
+        text.parse().expect("a moment")
+    };
+    let writes = |hour, body: Body| {
+        let event = Event {
+            at: at(hour),
+            session: "local_rev".to_owned(),
+            body,
+        };
+        logs.append("T-0001", &event.to_json().unwrap_or_else(|e| panic!("{e}")));
+    };
+    let judged = || {
+        let judged = logs.kept().judged().unwrap_or_else(|e| panic!("{e}"));
+        let pr: PullRequestRef = SEVENTH.parse().expect("a link");
+        let one = judged[&pr.repo][&pr.number].clone();
+        (one.heads, one.last)
+    };
+    for (hour, commit) in [(7, &commits[0]), (8, &commits[1])] {
+        let verdict = Verdict {
+            subject: subject(SEVENTH).into(),
+            sha: Some(commit.clone()),
+            ..verdict_of("developer", Decision::Changes)
+        };
+        writes(hour, verdict.into());
+    }
+    assert_eq!(judged(), (commits.clone().into(), at(8)));
+    let settled = PrSettled {
+        url: SEVENTH.parse::<ChangeName>().expect("a link").into(),
+        state: PrState::Merged,
+    };
+    writes(9, settled.into());
+    assert_eq!(judged(), (commits.into(), at(9)));
 }
 
 /// Break: `KeptStaff::members` that waits for the staff's lock: the ask while another ask reads the store answers only

@@ -35,6 +35,7 @@ use co_callers::{
     NoIndex,
     ReadBy,
     Readers,
+    ReviewedHeads,
     Shelf,
     ShelfError,
     TRIES,
@@ -64,7 +65,10 @@ use co_ledger::Projects;
 use co_lints::Origin;
 use co_messages::{
     messages::room::Room,
-    msg::traffic::Works,
+    msg::traffic::{
+        Judgements,
+        Works,
+    },
 };
 use co_run::{
     Runs,
@@ -367,6 +371,9 @@ pub trait Compiles: Send + Sync {
     /// those of the open requests, which it names. That of a branch of ours that had none yet rests a while first. All of a
     /// repository stays whose open requests are not known, which it names with none.
     fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<Place>>>);
+
+    /// How long the index of a head that a review was given at stays once its request is over, by the settings.
+    fn keeps_reviewed(&self) -> SignedDuration;
 
     /// Removes what the queue's runs compiled for each request of `repo` but the `open` ones.
     fn keep_runs_of(&self, repo: &Repo, open: &BTreeSet<u64>);
@@ -819,6 +826,26 @@ impl Named {
     }
 }
 
+/// The heads that reviews were given at.
+struct Judged {
+    /// Those of each request of a repository.
+    of: BTreeMap<Repo, BTreeMap<u64, Judgements>>,
+    /// The index of one stays whose request is open, or was judged or ended after this.
+    over: Timestamp,
+}
+
+impl Judged {
+    /// Those in `repo` whose index stays, where the requests of these numbers are `open`.
+    fn staying(&self, repo: &Repo, open: &BTreeSet<u64>) -> ReviewedHeads {
+        let judged = self.of.get(repo).into_iter().flatten();
+        let stay = judged.filter(|(number, one)| {
+            open.contains(number) || Timestamp::from(one.last) > self.over
+        });
+        stay.map(|(number, one)| (*number, one.heads.clone()))
+            .collect()
+    }
+}
+
 /// The indexes of one repository.
 struct Watched<'d, G> {
     duty: &'d CallersIndex<G>,
@@ -899,13 +926,18 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         let repos = self.in_work(&turns, &named);
         kept = kept.and(self.fetch_beside(&named.ours.projects, &pushed, now));
         kept = kept.and(self.keep_settings(&repos));
+        let judged = self.judged(now);
         for repo in &repos {
             if self.mains.last(repo).is_none() {
                 kept = kept.and(self.main_of(repo, now).map(drop));
             }
-            kept = kept.and(self.watched(repo).forget());
+            // Without them nobody knows which index may go.
+            if let Ok(judged) = &judged {
+                kept = kept.and(self.watched(repo).forget(judged));
+            }
             kept = kept.and(self.watched(repo).trace());
         }
+        kept = kept.and(judged.map(drop));
         let mut tried = BTreeSet::new();
         let first = Round::First;
         let time = Passing {
@@ -980,6 +1012,14 @@ impl<G: GitHub> CallersIndex<G> {
         turns.save()?;
         held?;
         Ok(read?)
+    }
+
+    /// What was judged, and since when a request that is over keeps none of its indexes at `now`.
+    fn judged(&self, now: Timestamp) -> Result<Judged, CallersIndexError> {
+        Ok(Judged {
+            of: self.works.judged()?,
+            over: now - self.compiler.keeps_reviewed(),
+        })
     }
 
     fn named(&self) -> Result<Named, CallersIndexError> {
@@ -1591,20 +1631,22 @@ impl<G: GitHub> Watched<'_, G> {
         }
     }
 
-    /// Lets go what is kept of the heads that no open request has any more.
-    fn forget(&self) -> Result<(), CallersIndexError> {
+    /// Lets go what is kept of the heads that no open request has any more, but for those of `judged` that stay.
+    fn forget(&self, judged: &Judged) -> Result<(), CallersIndexError> {
         let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
             return Ok(());
         };
         let (ours, strangers): (Vec<_>, Vec<_>) =
             requests.iter().partition(|request| request.ours);
-        self.shelf().keep_only(
-            &ours.iter().map(|one| one.head.clone()).collect(),
-            &strangers
-                .iter()
-                .map(|one| (one.name.number(), one.head.clone()))
-                .collect(),
-        )?;
+        let open = requests.iter().map(|one| one.name.number()).collect();
+        let ours = ours.iter().map(|one| one.head.clone()).collect();
+        let strangers = strangers
+            .iter()
+            .map(|one| (one.name.number(), one.head.clone()))
+            .collect();
+        let reviewed = judged.staying(self.repo, &open);
+        self.shelf()
+            .keep_with_reviewed((&ours, &strangers), &reviewed)?;
         Ok(())
     }
 

@@ -56,6 +56,7 @@ use co_messages::{
         press::judged::Judges,
         traffic::{
             Carried,
+            Judgements,
             Works,
         },
     },
@@ -115,6 +116,10 @@ impl Works for Fixed {
 
     fn held(&self) -> Result<BTreeSet<Repo>, Refusal> {
         Ok(BTreeSet::new())
+    }
+
+    fn judged(&self) -> Result<BTreeMap<Repo, BTreeMap<u64, Judgements>>, Refusal> {
+        Ok(BTreeMap::new())
     }
 }
 

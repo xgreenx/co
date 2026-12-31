@@ -29,6 +29,7 @@ use co_core::{
     Refusal,
     Repo,
     RoleNames,
+    Subject,
     TEAM_LEAD,
     Taken,
     TaskId,
@@ -80,7 +81,10 @@ use crate::{
             OwedAct,
         },
         awaited::Blockers,
-        traffic::Works,
+        traffic::{
+            Judgements,
+            Works,
+        },
     },
     queue::Owing,
 };
@@ -415,6 +419,37 @@ impl Works for KeptStaff {
             repos.extend(taken.flat_map(|take| take.repos.iter().cloned()));
         }
         Ok(repos)
+    }
+
+    fn judged(&self) -> Result<BTreeMap<Repo, BTreeMap<u64, Judgements>>, Refusal> {
+        let tasks = self.read(|index, _| index.shared())?;
+        let mut judged: BTreeMap<Repo, BTreeMap<u64, Judgements>> = BTreeMap::new();
+        for task in tasks {
+            for given in task.verdicts() {
+                let subject = given.body.subject.of(&*task).first();
+                let Some(head) = &given.body.sha else {
+                    continue;
+                };
+                let (repo, number) = match (task.request_of(&subject), &*subject) {
+                    (Some(pr), _) => (&pr.repo, pr.number),
+                    (None, Subject::Change(id)) => match task.changes.get(id) {
+                        Some(change) => (&change.repo, id.number().into()),
+                        None => continue,
+                    },
+                    _ => continue,
+                };
+                let ended = subject.change().and_then(|name| task.settled.get(&name));
+                let last = ended.map_or(given.at, |end| end.at.max(given.at));
+                let of_repo = judged.entry(repo.clone()).or_default();
+                let one = of_repo.entry(number).or_insert_with(|| Judgements {
+                    heads: BTreeSet::new(),
+                    last,
+                });
+                one.heads.insert(head.clone());
+                one.last = one.last.max(last);
+            }
+        }
+        Ok(judged)
     }
 }
 

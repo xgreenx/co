@@ -94,7 +94,10 @@ use flate2::{
     read::GzDecoder,
     write::GzEncoder,
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use nix::{
     sys::{
         signal::{
@@ -1760,7 +1763,7 @@ never "$(cat "$3/target/told" 2>&1 | sed 's/.*No such.*/nothing/')""#,
 
 /// Breaks: read one repository with the features of another, or with the limits as they are without the table; pass over a
 /// key, a feature, a repository or a limit that is written wrong; or call a repository without features one that has some
-/// where the table does not read.
+/// where the table does not read; or keep the indexes of reviewed heads for another time than it says.
 #[test]
 fn the_table_says_how_each_repository_is_read() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -1799,7 +1802,13 @@ fn the_table_says_how_each_repository_is_read() -> Outcome {
             target: None
         }
     );
+    let days = |days| SignedDuration::from_hours(24 * days);
+    assert_eq!(compiler.keeps_reviewed(), days(3));
+    says("[keeps]\nreviewed_days = 5\n")?;
+    assert_eq!(compiler.keeps_reviewed(), days(5));
     for wrong in [
+        "[keeps]\nreviewed_days = -1\n",
+        "[keeps]\ndays = 1\n",
         "[limits]\nlongest = \"1h\"\n",
         "[limits]\npart = \"0s\"\n",
         "[limits]\npart = \"-1h\"\n",
@@ -1810,6 +1819,7 @@ fn the_table_says_how_each_repository_is_read() -> Outcome {
     ] {
         assert!(says(wrong)?.is_empty(), "{wrong}");
         assert!(Machine::of(&compiler.build).is_err(), "{wrong}");
+        assert_eq!(compiler.keeps_reviewed(), days(3), "{wrong}");
     }
     Ok(())
 }

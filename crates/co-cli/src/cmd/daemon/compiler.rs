@@ -346,6 +346,14 @@ impl Compiles for OwnCompiler {
         }
     }
 
+    fn keeps_reviewed(&self) -> SignedDuration {
+        let table = Machine::of(&self.build).unwrap_or_else(|error| {
+            tracing::warn!(%error, "the indexes of reviewed heads stay as long as without the settings");
+            Machine::default()
+        });
+        table.keeps_reviewed()
+    }
+
     fn yields(&self, repo: &Repo) {
         let site = Site::of(self.folder.join(repo.to_string()));
         if let Err(error) = site.yields() {

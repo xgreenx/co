@@ -393,6 +393,10 @@ impl Compiles for AwayCompiler {
         self.own.let_pointed_go(repo);
     }
 
+    fn keeps_reviewed(&self) -> SignedDuration {
+        self.own.keeps_reviewed()
+    }
+
     fn yields(&self, repo: &Repo) {
         self.own.yields(repo);
     }

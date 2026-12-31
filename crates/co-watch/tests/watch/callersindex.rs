@@ -28,7 +28,10 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_callers::{
@@ -78,7 +81,10 @@ use co_github::{
     OpenPull,
     Source,
 };
-use co_messages::msg::traffic::Works;
+use co_messages::msg::traffic::{
+    Judgements,
+    Works,
+};
 use co_run::{
     Lane,
     Runs,
@@ -122,7 +128,10 @@ use co_watch::{
         TurnServed,
     },
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
 use crate::{
@@ -448,6 +457,10 @@ impl Compiles for Noted {
         });
     }
 
+    fn keeps_reviewed(&self) -> SignedDuration {
+        SignedDuration::from_hours(2)
+    }
+
     fn let_pointed_go(&self, repo: &Repo) {
         self.set(|given| given.let_go.push(repo.to_string()));
     }
@@ -468,6 +481,7 @@ impl Compiles for Noted {
 struct Tasks {
     named: Vec<Repo>,
     held: BTreeSet<Repo>,
+    judged: BTreeMap<Repo, BTreeMap<u64, Judgements>>,
 }
 
 impl Works for Tasks {
@@ -477,6 +491,10 @@ impl Works for Tasks {
 
     fn held(&self) -> Result<BTreeSet<Repo>, Refusal> {
         Ok(self.held.clone())
+    }
+
+    fn judged(&self) -> Result<BTreeMap<Repo, BTreeMap<u64, Judgements>>, Refusal> {
+        Ok(self.judged.clone())
     }
 }
 
@@ -1906,6 +1924,45 @@ impl Yard {
             .expect("a pass");
         self.desk.compiler.places().split_off(before)
     }
+}
+
+/// Breaks: let the index of a head go that a review was given at while its request is open or shortly after, a push later too;
+/// keep it for good; or keep one that nobody judged.
+#[test]
+fn the_index_of_a_judged_head_outlives_its_request_for_a_while() {
+    let mut yard = Yard::new();
+    let [judged, pushed, last] = [3, 4, 5].map(|n| yard.request(7, n));
+    for request in [&judged, &pushed, &last] {
+        yard.pass(0, slice::from_ref(request));
+    }
+    let judgements = Judgements {
+        heads: [judged.head.clone()].into(),
+        last: Desk::at(60).into(),
+    };
+    let of_repo = BTreeMap::from([(7, judgements)]);
+    yard.duty.works = Arc::new(Tasks {
+        judged: [("o/r".parse().expect("a repository"), of_repo)].into(),
+        ..yard.desk.tasks.clone()
+    });
+    // Too old to stay for nothing.
+    let folder = yard.desk.state.path().join("indexes/o/r");
+    for file in fs::read_dir(folder).expect("the folder") {
+        let file = fs::File::options()
+            .write(true)
+            .open(file.expect("a file").path());
+        let long_ago = SystemTime::now() - Duration::from_secs(200 * 3600);
+        file.and_then(|file| file.set_modified(long_ago))
+            .expect("set back");
+    }
+    let mut stay = |minutes, open: &[UnderReview]| {
+        yard.pass(minutes, open);
+        [&judged, &pushed, &last]
+            .map(|one| yard.desk.shelf().holds(&one.head).expect("a look"))
+    };
+    let open = slice::from_ref(&last);
+    assert_eq!(stay(1000, open), [true, false, true], "it is open");
+    assert_eq!(stay(179, &[]), [true, false, false], "it closed");
+    assert_eq!(stay(180, &[]), [false; 3], "two hours later");
 }
 
 /// Break: ask for the name of a main branch only as a pass begins, and a head of ours waits for the end of all that commands

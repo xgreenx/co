@@ -404,6 +404,9 @@ pub enum Brought {
     },
 }
 
+/// The heads that a review was given at and whose index stays, by the number of their request.
+pub type ReviewedHeads = BTreeMap<u64, BTreeSet<Sha>>;
+
 /// The file of a reading, in the order in which they were written.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Kept {
@@ -960,6 +963,16 @@ impl Shelf {
         heads: &BTreeSet<Sha>,
         strangers: &BTreeMap<u64, Sha>,
     ) -> Result<(), ShelfError> {
+        self.keep_with_reviewed((heads, strangers), &ReviewedHeads::new())
+    }
+
+    /// The same, and the index of each head of `reviewed` stays too, the last one of an older maker where this one has none. They
+    /// take none of the room of the others.
+    pub fn keep_with_reviewed(
+        &self,
+        (heads, strangers): (&BTreeSet<Sha>, &BTreeMap<u64, Sha>),
+        reviewed: &ReviewedHeads,
+    ) -> Result<(), ShelfError> {
         for name in BEFORE {
             let path = self.folder.join(name);
             let gone = match path.is_dir() {
@@ -972,37 +985,49 @@ impl Shelf {
         for head in heads {
             needed.add(self, head)?;
         }
-        self.keep_strangers(strangers, &mut needed)?;
+        self.keep_strangers(strangers, reviewed, &mut needed)?;
+        let reviewed: BTreeSet<&Sha> = reviewed.values().flatten().collect();
         let newest = self.main()?;
-        self.drop_older(&needed, newest.as_ref())?;
+        self.drop_older(&needed, &reviewed, newest.as_ref())?;
         let mut needed = needed.all;
         needed.extend(newest);
-        self.kept(&self.ending())?.make_room(&needed, MOST)?;
+        let mut kept = self.kept(&self.ending())?;
+        kept.retain(|commit, _| needed.contains(commit) || !reviewed.contains(commit));
+        kept.make_room(&needed, MOST)?;
         self.kept(TESTS)?.make_room(&needed, MOST_OF_TESTS)?;
         self.kept(&Shelf::remarked())?
             .make_room(&needed, MOST_OF_REMARKS)?;
         self.kept(RAN)?.make_room(&needed, MOST_OF_TESTS)
     }
 
-    /// Lets go of what the strangers' requests gave, but for the head of each that is open, and adds those to `needed` with the
-    /// commits that they are compared with.
+    /// Lets go of what the strangers' requests gave, but for the head of each that is open and the `reviewed` ones, and adds the
+    /// open ones to `needed` with the commits that they are compared with.
     fn keep_strangers(
         &self,
         open: &BTreeMap<u64, Sha>,
+        reviewed: &ReviewedHeads,
         needed: &mut Needed,
     ) -> Result<(), ShelfError> {
         for (name, folder) in self.folder.join(STRANGERS).files()? {
-            let request = name.parse::<u64>().ok();
-            let head = request.and_then(|number| Some((number, open.get(&number)?)));
-            let Some((number, head)) = head else {
+            let number = name.parse::<u64>().ok();
+            let head = number.and_then(|number| open.get(&number));
+            let judged = number.and_then(|number| reviewed.get(&number));
+            let Some(number) = number.filter(|_| head.is_some() || judged.is_some())
+            else {
                 fs::remove_dir_all(&folder)
                     .if_there()
                     .map_err(failed(&folder))?;
                 continue;
             };
             let shelf = self.stranger_s(number);
-            needed.add(&shelf, head)?;
-            let stays = [shelf.path(head), shelf.path_of_tests(head)];
+            let mut stays = BTreeSet::new();
+            if let Some(head) = head {
+                needed.add(&shelf, head)?;
+                stays.extend([shelf.path(head), shelf.path_of_tests(head)]);
+            }
+            for head in judged.into_iter().flatten() {
+                stays.extend(shelf.last_of(head)?);
+            }
             for (_, path) in folder.files()? {
                 if !stays.contains(&path) && !needed.older.contains(&path) {
                     fs::remove_file(&path).if_there().map_err(failed(&path))?;

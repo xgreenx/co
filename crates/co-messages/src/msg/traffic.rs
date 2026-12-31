@@ -20,6 +20,7 @@ use co_core::{
     MemberName,
     Refusal,
     Repo,
+    Sha,
     TaskId,
     Whole as _,
     WordId,
@@ -62,6 +63,18 @@ pub trait Works: Send + Sync {
 
     /// The repositories of the open rows that members hold in open tasks.
     fn held(&self) -> Result<BTreeSet<Repo>, Refusal>;
+
+    /// What was judged in each repository, by the number of the request or the change.
+    fn judged(&self) -> Result<BTreeMap<Repo, BTreeMap<u64, Judgements>>, Refusal>;
+}
+
+/// The verdicts on a request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Judgements {
+    /// The commits that they were given at.
+    pub heads: BTreeSet<Sha>,
+    /// When the last one was given, or the request ended after it.
+    pub last: At,
 }
 
 /// The daemon's [`TrafficRoute`] answer.

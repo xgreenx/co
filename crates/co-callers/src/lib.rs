@@ -183,6 +183,7 @@ pub use shelf::{
     Note,
     Reading,
     Recorded,
+    ReviewedHeads,
     Shelf,
     ShelfError,
     TRIES,
