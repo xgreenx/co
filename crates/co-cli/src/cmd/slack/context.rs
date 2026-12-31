@@ -114,6 +114,10 @@ impl Shown<'_> {
         for name in &said.files {
             quote += &format!("\n> (with the file {name})");
         }
+        if said.unnamed > 0 {
+            let more = Shown::counted(said.unnamed, "more file", "more files");
+            quote += &format!("\n> (with {more}, not named here)");
+        }
         quote
     }
 

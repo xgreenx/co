@@ -137,6 +137,9 @@ pub struct SaidBefore {
     /// The names of the files beside it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileName>,
+    /// How many more files stand beside it than are named.
+    #[serde(default, skip_serializing_if = "ChatContext::is_none")]
+    pub unnamed: usize,
     /// The message that it was passed on from, where Slack names that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passed_on: Option<ChatMessage>,
