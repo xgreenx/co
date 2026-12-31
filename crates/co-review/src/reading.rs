@@ -40,7 +40,6 @@ use co_core::{
     Refusal,
     ReviewLength,
     Sha,
-    ShortSha as _,
     System,
     TestPath as _,
     WholeSteps,
@@ -1187,9 +1186,10 @@ impl Head<'_> {
         ))
     }
 
-    /// The command that prints code of the commit, before its names and places: it needs no clone.
+    /// The command that prints code of the commit, before its names and places: it needs no clone. Another commit may begin with
+    /// the same signs, so it has the full id.
     fn code(&self) -> String {
-        format!("co code --at {}@{}", self.pr.repo, self.commit.short_sha())
+        format!("co code --at {}@{}", self.pr.repo, self.commit)
     }
 
     /// The command that prints the code of the first of `names`, ready to run. The reviewed code chose them, so the shell gets

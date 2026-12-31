@@ -33,6 +33,8 @@ use co_callers::{
     Shelf,
 };
 use co_core::{
+    Ancestry as _,
+    Done,
     GitDir,
     Home,
     IfThere as _,
@@ -42,9 +44,15 @@ use co_core::{
     ShortSha as _,
     SteadyGit,
     WholeSteps,
+    company::places,
 };
+use co_github::Source as Fetches;
 use co_messages::queue::QueueCheck;
 use co_review::{
+    change::{
+        AtHand,
+        Checkout,
+    },
     kept::{
         CodeAbove,
         CodeLook,
@@ -87,6 +95,7 @@ use crate::{
             Here,
         },
         daemon::copies::StateCopies,
+        doers::FetchesAs as _,
         hook::{
             long::Whole,
             post::Conversation,
@@ -144,8 +153,8 @@ pub struct CodeArgs {
     /// Print too what stands around the code: the types that it names, its tests, what it calls, and who calls its callers.
     #[arg(long)]
     around: bool,
-    /// Read the code of this commit, branch or tag of the clone, and not the folder. As `<owner>/<name>@<commit>` it is read in
-    /// any folder, from the daemon's copy of that repository.
+    /// Read the code of this commit, branch or tag of the clone, and not the folder. As `<owner>/<name>@<commit>`, with
+    /// the commit's full id, it is read in any folder: from the daemon's copy of that repository, and what that lacks is fetched.
     #[arg(long, value_name = "commit")]
     at: Option<At>,
     /// Print too what stands in this conversation already, from a review or an earlier `co code`: for a subagent, which has
@@ -159,24 +168,18 @@ pub struct CodeArgs {
 pub(crate) enum At {
     /// One that the clone here knows by this name.
     Here(String),
-    /// One of this repository, by its id or the beginning of that.
-    Of(Repo, String),
+    /// One of this repository, by its full id.
+    Of(Repo, Sha),
 }
 
 impl FromStr for At {
     type Err = Infallible;
 
     fn from_str(text: &str) -> Result<At, Infallible> {
-        let is_id = |commit: &str| {
-            (7..=40).contains(&commit.len())
-                && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
-        };
-        let named = text.split_once('@').filter(|(_, commit)| is_id(commit));
-        let named = named.and_then(|(repo, commit)| Some((repo.parse().ok()?, commit)));
-        Ok(match named {
-            Some((repo, commit)) => At::Of(repo, commit.to_owned()),
-            None => At::Here(text.to_owned()),
-        })
+        let named = text.split_once('@').and_then(|(repo, commit)| {
+            Some(At::Of(repo.parse().ok()?, commit.parse().ok()?))
+        });
+        Ok(named.unwrap_or_else(|| At::Here(text.to_owned())))
     }
 }
 
@@ -309,6 +312,8 @@ pub(crate) struct Indexed {
     is_named: bool,
     /// The files that differ from the index's commit.
     differ: Vec<String>,
+    /// Holds what was fetched for it, for as long as it is read.
+    _at_hand: Option<AtHand>,
 }
 
 impl Indexed {
@@ -323,7 +328,7 @@ impl Indexed {
         if GitDir::of(folder).is_none() {
             return Err(Refusal::new(format!(
                 "co code: {} is in no clone of a repository: run it in one, or name the commit as `--at \
-                 <owner>/<name>@<commit>`, which is read in any folder",
+                 <owner>/<name>@<full id>`, which is read in any folder",
                 folder.display()
             )));
         }
@@ -342,13 +347,13 @@ impl Indexed {
             Some(_) => Tree::Commit(head.clone()),
             None => Tree::Folder,
         };
-        Indexed::read(here, (head, tree), company, own)
+        Indexed::read((&here, None), (head, tree), company, own)
     }
 
-    /// That of `commit` of `repo`: from the daemon's copy, else from the clone of it that holds `folder`; none as
-    /// [`Indexed::at`] has none.
+    /// That of `commit` of `repo`, from the daemon's copy or the clone of it that holds `folder`, whichever has it. Where both lack
+    /// it, it is fetched beside the first of them. None as [`Indexed::at`] has none.
     fn named(
-        (repo, commit): (&Repo, &str),
+        (repo, commit): (&Repo, &Sha),
         folder: &Path,
         company: &Company<'_>,
         own: impl FnOnce(&Here) -> Option<Shelf>,
@@ -360,21 +365,30 @@ impl Indexed {
         });
         let clone = Here::of(folder, &company.records_home()?).ok();
         let clone = clone.filter(|here| here.repo == *repo);
-        for here in [copy, clone].into_iter().flatten() {
-            let Some(head) = Indexed::commit(&here, commit)? else {
-                continue;
-            };
-            let read = (head.clone(), Tree::Commit(head));
-            let indexed = Indexed::read(here, read, company, own)?;
-            return Ok(indexed.map(|indexed| Indexed {
-                is_named: true,
-                ..indexed
-            }));
-        }
-        Err(Refusal::new(format!(
-            "co code: the daemon's copy of {repo} does not hold {commit}, or there is none: in a clone of it `git fetch origin \
-             pull/<number>/head` brings the commits of a pull request, and there `co code --at {commit}` reads them"
-        )))
+        let all: Vec<Here> = [copy, clone].into_iter().flatten().collect();
+        let holds = |here: &&Here| Checkout::at(&here.clone).holds_all(&[commit]);
+        let Some(here) = all.iter().find(holds).or(all.first()) else {
+            return Err(Refusal::new(format!(
+                "co code: the daemon has no copy of {repo}, since no open task works there: run it in a clone of that"
+            )));
+        };
+        let login = company.build().fetches_as();
+        let source = Fetches::github(login).with_places(places(), company.home()?);
+        let at_hand =
+            AtHand::of_copy(Checkout::at(&here.clone), &source, repo, &[commit])
+                .map_err(|error| {
+                    tracing::warn!(%repo, %error, "co code: what the copy lacks was not fetched");
+                    Refusal::new(format!(
+                        "co code: the daemon's copy of {repo} lacks {commit}, and it was not fetched: ask again, or run `git \
+                         fetch origin pull/<number>/head` in a clone of it and there `co code --at {commit}`"
+                    ))
+                })?;
+        let read = (commit.clone(), Tree::Commit(commit.clone()));
+        let indexed = Indexed::read((here, Some(at_hand)), read, company, own)?;
+        Ok(indexed.map(|indexed| Indexed {
+            is_named: true,
+            ..indexed
+        }))
     }
 
     /// The commit that `name` stands for in `here`; none where there is none.
@@ -389,49 +403,69 @@ impl Indexed {
         ])
     }
 
-    /// The code of `tree` in `here`, whose commit is `head`; none where no commit at or before that, or the last one there, has
-    /// an index.
+    /// The last commit of `here`: that of its folder, and in a copy, which has none, the newest one of its branches.
+    fn last(here: &Here) -> Result<Option<Sha>, Refusal> {
+        if let Some(own) = Indexed::commit(here, "HEAD")? {
+            return Ok(Some(own));
+        }
+        let newest = [
+            "for-each-ref",
+            "--count=1",
+            "--sort=-committerdate",
+            "--format=%(objectname)",
+            "refs/heads",
+        ];
+        let told = here.ran(&newest).and_then(Done::checked);
+        let told = told.map_err(Refusal::of)?.stdout;
+        Ok(String::from_utf8_lossy(&told).trim().parse().ok())
+    }
+
+    /// The code of `tree` in `here`, whose commit is `head`, or in the repository `at_hand` that has it beside that; none where no
+    /// commit at or before that, or the last one of `here`, has an index.
     fn read(
-        here: Here,
+        (here, at_hand): (&Here, Option<AtHand>),
         (head, tree): (Sha, Tree),
         company: &Company<'_>,
         own: impl FnOnce(&Here) -> Option<Shelf>,
     ) -> Result<Option<Indexed>, Refusal> {
+        let folder = match &at_hand {
+            Some(at_hand) => at_hand.checkout().path().to_owned(),
+            None => here.clone.clone(),
+        };
         let daemon = Shelf::of(&company.state_dir()?, &here.repo);
         // Whatever folder it is asked in, git follows none of the settings there.
         let runner = SteadyGit::default();
         // Its own last commit is told best: by the daemon, or by a build that somebody asked for.
         let mut shelves = vec![daemon.clone(), daemon.pointed()];
-        shelves.extend(own(&here));
+        shelves.extend(own(here));
         let nearest = |head: &Sha| -> Result<Option<Index>, Refusal> {
             let mut found = None;
             for shelf in &shelves {
                 if found.is_none() && shelf.holds(head)? {
-                    found = shelf.nearest_index(&here.clone, head, &runner)?;
+                    found = shelf.nearest_index(&folder, head, &runner)?;
                 }
             }
             if found.as_ref().is_none_or(|index| index.commit() != head) {
-                let nearest = daemon.nearest_index(&here.clone, head, &runner)?;
+                let nearest = daemon.nearest_index(&folder, head, &runner)?;
                 found = nearest.or(found);
             }
             Ok(found)
         };
         let mut found = nearest(&head)?;
-        // Few are kept: that of the folder's commit is laid on an older one as well.
+        // Few are kept: that of the last commit is laid on an older one as well.
         if tree != Tree::Folder
             && found.is_none()
-            && let Some(own) =
-                here.commit(&["rev-parse", "--verify", "--quiet", "HEAD"])?
+            && let Some(last) = Indexed::last(here)?
         {
-            found = nearest(&own)?;
+            found = nearest(&last)?;
         }
         let Some(index) = found else {
             return Ok(None);
         };
         let lent = LentRepo::empty(&runner, GIT).map_err(Refusal::of)?;
-        let (lent, _) = lent.borrows_of(&here.clone).map_err(Refusal::of)?;
+        let (lent, _) = lent.borrows_of(&folder).map_err(Refusal::of)?;
         let lent = lent
-            .over(&here.clone)
+            .over(&folder)
             .at_most("the lines that changed in this folder", MOST_TEXT);
         let to = match &tree {
             Tree::Commit(at) => Some(at),
@@ -442,13 +476,14 @@ impl Indexed {
             .map_err(Refusal::of)?;
         let copy = StateCopies::of(company.state_dir()?).read_by(&here.repo);
         Ok(Some(Indexed {
-            folder: here.clone,
-            repo: here.repo,
+            folder,
+            repo: here.repo.clone(),
             copy,
             index,
             tree,
             is_named: false,
             differ,
+            _at_hand: at_hand,
         }))
     }
 
@@ -519,11 +554,10 @@ impl Indexed {
     fn command(&self, words: &[&str]) -> String {
         let mut command = "co code".to_owned();
         if let Tree::Commit(at) = &self.tree {
-            command += " --at ";
-            if self.is_named {
-                write!(command, "{}@", self.repo).ok();
-            }
-            command += at.short_sha();
+            match self.is_named {
+                true => write!(command, " --at {}@{at}", self.repo).ok(),
+                false => write!(command, " --at {}", at.short_sha()).ok(),
+            };
         }
         for word in words {
             write!(command, " {}", quoted(word)).ok();

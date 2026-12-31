@@ -987,7 +987,7 @@ fn a_word_names_a_file_a_line_or_an_item() -> Outcome {
 }
 
 /// Breaks: print more than a session shows of one output; leave a function out for the callers of another; leave a caller of many without its line or its count; or print
-/// the outline of a file without an end.
+/// the outline of a file without an end; or name a command that reads the folder where a commit was asked for.
 #[test]
 fn callers_without_room_stand_as_a_line() -> Outcome {
     let caller = |nth: usize| {
@@ -1031,6 +1031,13 @@ fn callers_without_room_stand_as_a_line() -> Outcome {
             .ok()
     });
     assert_eq!(whole + lines + more.unwrap_or_default(), 300, "{text}");
+
+    let at_commit = world.code(&["--at", "HEAD", "--around", "called"])?.stdout;
+    let command = format!("co code --at {}", &world.head[..7]);
+    let rest = format!(
+        "`{command} <name>` prints one by itself, and `{command} <file>:<line>` what"
+    );
+    assert!(at_commit.contains(&rest), "{at_commit}");
 
     let alone = world.code(&["called"])?.stdout;
     assert!(alone.len() <= 6_000, "{} bytes", alone.len());
@@ -1293,51 +1300,79 @@ fn code_is_read_at_the_commit_that_is_asked_for() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask for a clone where the daemon has a copy; name commands that need one; read the clone's newer commit in place of the
-/// one that is named; or lack a commit that the clone alone holds.
+/// Breaks: ask for a clone where the daemon has a copy; name commands that need one, or read another commit; refuse a commit that
+/// the copy lacks, whether the clone here holds it or the repository alone; or one that no index stands at or before, as a copy
+/// has no commit of its own; or take the beginning of an id, which another commit may share.
 #[test]
 fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
-    let world = World::new()?;
-    let long = format!("fn long() {{\n    // {}\n}}\n", "x".repeat(18_000));
-    fs::write(world.clone.join("src/one.rs"), &long)?;
-    fs::write(world.clone.join("src/two.rs"), &long)?;
-    let head = world.clone.commit_all("two that are long");
+    let world = World::adding()?;
+    let row = "[[repository]]\nname = \"this.computer/station\"\ncheckout = \"station\"\nmain = \"main\"\n\n[owner]";
+    let with_place = settings("company").replacen("[owner]", row, 1);
+    fs::write(
+        world.folder.path().join("company/bin/co-test.toml"),
+        with_place,
+    )?;
     let id = StoreId::of(&world.folder.path().join("tasks"))?;
     let state = Home::at(world.folder.path()).state_dir(&id);
-    let copies = state.join("copies/callers/acme");
-    fs::create_dir_all(&copies)?;
-    let copy = copies.join("station.git").display().to_string();
-    world.clone.run(&["clone", "-q", "--bare", ".", &copy]);
-    let ran = |folder: &Path, args: &[&str]| -> Outcome<Done> {
-        let mut command = world.command(&[&["code", "--at"], args].concat());
-        Done::of(command.current_dir(folder).output()?)
-    };
-    let at = format!("acme/station@{}", &head[..7]);
-
-    for folder in [world.folder.path(), Path::new(&copy)] {
-        let by_name = ran(folder, &[&at, "stop"])?;
-        assert!(by_name.stdout.contains(STOP), "{by_name}");
-        let by_place = ran(folder, &[&at, "--in", "src", "src/main.rs:7", "let kept"])?;
-        assert!(by_place.stdout.contains(STOP), "{by_place}");
-        let both = ran(folder, &[&at, "src/one.rs", "src/two.rs"])?;
-        let again = format!("`co code --at {at} src/two.rs:2-3` prints them");
-        assert!(both.stdout.contains(&again), "{again}: {both}");
+    let indexes = state.join("indexes");
+    fs::rename(indexes.join("acme"), indexes.join("this.computer"))?;
+    let long = format!("fn long() {{\n    // {}\n}}\n", "x".repeat(18_000));
+    for name in ["one", "two"] {
+        fs::write(world.clone.join(format!("src/{name}.rs")), &long)?;
     }
-
+    let head = world.clone.commit_all("two that are long");
+    let apart = world
+        .clone
+        .run(&["commit-tree", "HEAD^{tree}", "-m", "apart"]);
+    let apart = apart.trim();
+    world.clone.run(&["branch", "apart", apart]);
+    let copy = state.join("copies/callers/this.computer/station.git");
+    fs::create_dir_all(&copy)?;
+    copy.run(&["init", "-q", "--bare", "-b", "master", "."]);
+    let from = world.clone.display().to_string();
+    copy.run(&[
+        "fetch",
+        "-q",
+        &from,
+        "main:refs/heads/main",
+        "apart:refs/requests/1",
+    ]);
     fs::write(
         world.clone.join("src/main.rs"),
         MAIN.replace("kept", "held"),
     )?;
     let newer = world.clone.commit_all("another");
-    let newer = format!("acme/station@{newer}");
-    let own = ran(&world.clone, &[&newer, "stop"])?;
-    assert!(own.stdout.contains("let held = Kept;"), "{own}");
-    let older = ran(&world.clone, &[&at, "stop"])?;
-    assert!(older.stdout.contains(STOP), "{older}");
-    for lacks in [&*newer, "acme/depot@1234567"] {
-        let refused = ran(world.folder.path(), &[lacks, "stop"])?;
+    let elsewhere = world.folder.path();
+    let ran = |folder: &Path, commit: &str, args: &[&str]| -> Outcome<Done> {
+        let at = format!("this.computer/station@{commit}");
+        let mut command = world.command(&[&["code", "--at", &at], args].concat());
+        Done::of(command.current_dir(folder).output()?)
+    };
+
+    for folder in [elsewhere, &copy, &world.clone] {
+        for (commit, line) in [(&*head, "kept"), (apart, "kept"), (&newer, "held")] {
+            let stop = ran(folder, commit, &["stop"])?;
+            let line = format!("     7      let {line} = Kept;\n");
+            assert!(stop.stdout.contains(&line), "{commit}: {stop}");
+        }
+    }
+    let by_place = ran(
+        elsewhere,
+        &head,
+        &["--in", "src", "src/main.rs:7", "let kept"],
+    )?;
+    assert!(by_place.stdout.contains(STOP), "{by_place}");
+    let both = ran(elsewhere, &head, &["src/one.rs", "src/two.rs"])?;
+    let again =
+        format!("`co code --at this.computer/station@{head} src/two.rs:2-3` prints them");
+    assert!(both.stdout.contains(&again), "{again}: {both}");
+    for (commit, why) in [
+        (&*"0".repeat(40), "it was not fetched"),
+        (&head[..7], "is in no clone of a repository"),
+    ] {
+        let refused = ran(elsewhere, commit, &["stop"])?;
         assert_eq!(refused.code, Some(1), "{refused}");
-        assert!(refused.stderr.contains("pull/<number>/head"), "{refused}");
+        assert!(refused.stderr.contains(why), "{why}: {refused}");
     }
     Ok(())
 }

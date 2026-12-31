@@ -26,7 +26,6 @@ use co_core::{
     PullRequestRef,
     ReviewLength,
     Sha,
-    ShortSha as _,
     WholeSteps,
 };
 use co_fixtures::{
@@ -608,7 +607,7 @@ struct Shop {
 impl Shop {
     /// The command of its reviews that prints code of its head.
     fn code(&self) -> String {
-        format!("co code --at acme/shop@{}", self.head.short_sha())
+        format!("co code --at acme/shop@{}", self.head)
     }
 
     fn of(code: &str) -> Outcome<Shop> {
@@ -965,7 +964,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     let whole = String::from_utf8(whole)?;
     let commit = commit_id(&commit);
     let pr = "https://github.com/acme/shop/pull/7".parse()?;
-    let command = format!("co code --at acme/shop@{}", commit.short_sha());
+    let command = format!("co code --at acme/shop@{commit}");
     let head = Head {
         clone: &clone,
         commit: &commit,

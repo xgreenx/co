@@ -988,8 +988,7 @@ fn a_function_too_long_for_one_review_stands_by_its_changed_lines()
         );
         assert_eq!(
             told.contains(&format!(
-                "… in part: `co code --at {REPO}@{} a.rs:20003`",
-                &head[..7]
+                "… in part: `co code --at {REPO}@{head} a.rs:20003`"
             )),
             is_cut,
             "{lines} lines"
