@@ -37,7 +37,7 @@ pub struct Typed {
     /// Its words without their quotes, but for a redirection and for what begins or ends a block, as `then`. A name whose value
     /// the line does not tell stands as `$NAME`, however it was typed.
     pub words: Vec<String>,
-    /// Those of them with one of [`WIDE`] outside quotes, as `src/*.rs`.
+    /// Those of them with a `*`, a `?`, a `[` or a `{` outside quotes, for which the shell may put files, as `src/*.rs`.
     pub wide: BTreeSet<String>,
     /// Whether it reads what the command before it prints.
     pub is_piped: bool,
