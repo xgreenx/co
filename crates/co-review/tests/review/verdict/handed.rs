@@ -218,6 +218,36 @@ fn the_last_commits_of_a_file_are_those_before_the_change() -> Outcome {
     Ok(())
 }
 
+/// Breaks: keep silent of the files behind the first ones, which a reader then takes for files without a commit; or count one
+/// that the change adds.
+#[test]
+fn files_whose_last_commits_are_not_told_are_counted() -> Outcome {
+    let clone = Clone::open(100)?;
+    let put = |text: &str| -> Outcome {
+        (0..45).try_for_each(|nth| clone.path.put(&format!("f{nth:02}.txt"), text))?;
+        Ok(())
+    };
+    put("one\n")?;
+    let base = clone.path.commit_all("many files");
+    put("two\n")?;
+    clone.path.put("new.txt", "new\n")?;
+    let head = clone.path.commit_all("all of them");
+    let change = Change {
+        base: base.parse()?,
+        head: head.parse()?,
+        ..Change::try_from(&clone.pr())?
+    };
+    let checkout = Checkout::at(&clone.path);
+
+    let told = Whole::of(&change, &checkout)?.history(&checkout);
+
+    assert!(told.contains("- f39.txt: "), "{told}");
+    assert!(!told.contains("- f40.txt: "), "{told}");
+    let end = "files that stood there before it and are not told of here: 5\n";
+    assert!(told.ends_with(end), "{told}");
+    Ok(())
+}
+
 /// Breaks: hand it to the author too, whose own change it is; or refuse a reader without a role in the task.
 #[test]
 fn its_author_and_who_has_no_role_are_handed_nothing() -> Outcome {

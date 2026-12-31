@@ -1,7 +1,10 @@
 //! `co pr diff`: a change as a seat reviews it, from a clone: its base, head, merge base, files and tree
 //! diff, and none of its title, description or thread.
 
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
 use co_core::{
     Beginning as _,
@@ -129,7 +132,8 @@ impl Whole {
         self.files.iter().map(String::as_str)
     }
 
-    /// The last commits of each file that it changes, from before it, as its reader is told them; empty where there are none.
+    /// The last commits of the first files that it changes, from before it, as its reader is told them, and how many others
+    /// stood there before it; empty where none did.
     pub fn history(&self, clone: &Checkout) -> String {
         /// The most files that are told of.
         const FILES: usize = 40;
@@ -141,8 +145,11 @@ impl Whole {
         if paths.is_empty() {
             return String::new();
         }
-        let commits = match clone.changed_by(&self.start, &paths) {
-            Ok(commits) => commits,
+        let read = clone.changed_by(&self.start, &paths).and_then(|commits| {
+            Ok((commits, clone.files_before(&self.start, &self.head)?))
+        });
+        let (commits, before) = match read {
+            Ok(read) => read,
             Err(why) => {
                 return format!("the last commits of its files did not read: {why}\n");
             }
@@ -155,13 +162,21 @@ impl Whole {
                 .take(COMMITS)
                 .map(|(commit, _)| commit.first_words(LINE));
             let its: Vec<String> = its.collect();
-            (!its.is_empty()).then(|| format!("- {path}: {}\n", its.join("; ")))
+            (!its.is_empty()).then(|| (path, format!("- {path}: {}\n", its.join("; "))))
         };
-        let lines: String = paths.into_iter().filter_map(of).collect();
-        match lines.is_empty() {
-            true => lines,
-            false => format!("the last commits of its files before it:\n{lines}"),
+        let (told, lines): (BTreeSet<&str>, String) =
+            paths.into_iter().filter_map(of).unzip();
+        let untold = before.iter().filter(|path| !told.contains(path.as_str()));
+        let untold = match untold.count() {
+            0 => String::new(),
+            count => format!(
+                "files that stood there before it and are not told of here: {count}\n"
+            ),
+        };
+        if lines.is_empty() && untold.is_empty() {
+            return String::new();
         }
+        format!("the last commits of its files before it:\n{lines}{untold}")
     }
 
     /// The commit where it begins, on the branch that it is to go into.
