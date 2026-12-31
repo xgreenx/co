@@ -72,6 +72,18 @@ pub(crate) struct Hit {
 }
 
 impl Hit {
+    /// Whether it holds `word` as a word of its own, and not only as a part of a longer one.
+    pub(crate) fn is_word(&self, word: &str) -> bool {
+        let goes_on = |sign: char| sign.is_alphanumeric() || sign == '_';
+        self.text.match_indices(word).any(|(at, _)| {
+            let (before, rest) = self.text.split_at(at);
+            !before.ends_with(goes_on)
+                && !rest
+                    .strip_prefix(word)
+                    .is_some_and(|behind| behind.starts_with(goes_on))
+        })
+    }
+
     /// One of the lines that `git grep -z -n` prints, below the commit `at`.
     fn read<'t>(told: &'t str, at: Option<&Sha>) -> Option<(Hit, &'t str)> {
         let (file, rest) = told.split_once('\0')?;
@@ -95,6 +107,8 @@ impl Hit {
 pub(crate) enum Sought<'w> {
     /// Any of these texts, sign for sign.
     Texts(&'w [&'w str]),
+    /// The same of names whose code is told all the same, where their lines take more than may be held.
+    Names(&'w [&'w str]),
     /// One of those that a text names with a `|` between them.
     Choice(Choice<'w>),
 }
@@ -196,7 +210,7 @@ impl<'w> Choice<'w> {
 #[derive(Default)]
 pub(crate) struct Lines {
     pub(crate) hits: Vec<Hit>,
-    /// Why the choice is not read, where it is not: git's words, or that its lines take more than may be held.
+    /// Why nothing is read, where a choice or names are not: git's words, or that the lines take more than may be held.
     pub(crate) unread: Option<String>,
 }
 
@@ -541,7 +555,7 @@ impl<'t> Source<'t> {
         at: Option<&Sha>,
     ) -> Result<Lines, Refusal> {
         let (form, words) = match &sought {
-            Sought::Texts(words) => ("-F", *words),
+            Sought::Texts(words) | Sought::Names(words) => ("-F", *words),
             Sought::Choice(Choice { word, form }) => (*form, slice::from_ref(word)),
         };
         let mut asked = vec!["grep", "-z", "-n", "-I", form, "--no-color"];
@@ -551,7 +565,9 @@ impl<'t> Source<'t> {
         asked.extend(paths.iter().map(String::as_str));
         let is_choice = matches!(sought, Sought::Choice(_));
         let done = match self.lent.git(&asked) {
-            Err(error @ RunError::TooMuch { .. }) if is_choice => {
+            Err(error @ RunError::TooMuch { .. })
+                if !matches!(sought, Sought::Texts(_)) =>
+            {
                 return Ok(Lines {
                     unread: Some(error.to_string()),
                     ..Lines::default()
