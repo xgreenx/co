@@ -1,7 +1,7 @@
 - **An answer by `--met` that a round of a review keeps goes once its reviewer gives a verdict elsewhere.** The number names another
   miss from then on, so `co` asks again.
-- **A refused `co verdict <link> approve` keeps its answers in the form, and none of its `--checks` and `--critical`,** as its
-  message says.
+- **A `co verdict <link> approve` that is refused once its form is whole keeps its answers there, and none of its `--checks` and
+  `--critical`,** as its message says. While the form still lacks something, it keeps them too.
 - **A finding that its author heard of off the request is asked for again** where its reviewer finds it not mended. The team lead
   gets its role, number and place, and its words stand in no draft. Neither do those of one marked `money`, `keys` or `design`
   whose author read of it in a comment.

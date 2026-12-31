@@ -315,7 +315,7 @@ pub enum OwedItem {
     Finding(Raised),
     /// To read that this one, which they were sent, is no longer asked for.
     TakenBack(Raised),
-    /// To read that this one, which they were sent, is not mended yet.
+    /// To read that this one, which they were told of, is not mended yet.
     StillOpen {
         /// The finding.
         raised: Raised,

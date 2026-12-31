@@ -421,7 +421,7 @@ impl HandIn {
     }
 
     /// The same, with what `line` says written into its file first. A draft and a push leave all of it there; a
-    /// verdict that is refused leaves what fills in the form, and takes out what is said beside it.
+    /// verdict that is refused leaves what fills in the form, and takes out what is said beside it where the form was whole.
     pub(crate) fn approving(
         forms: &Forms<'_>,
         pr: &PullRequestRef,
@@ -465,7 +465,8 @@ impl HandIn {
     /// Records the verdict and takes the form away; then prints what stands on the request and the conversation lacks. A
     /// review that is asked in rounds records it with the last one: before that its form keeps the round, and the next question
     /// is printed. What the call says beside the form goes into it first, so that no later call has to say it again; a verdict
-    /// that is refused takes it out, so that the next call can say it right. Refused naming every gap of the form.
+    /// that is refused once the form is whole takes it out, so that the next call can say it right. Refused naming every gap of
+    /// the form.
     pub(crate) fn record(
         self,
         place: &crate::Company<'_>,

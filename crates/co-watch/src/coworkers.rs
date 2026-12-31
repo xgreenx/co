@@ -82,6 +82,7 @@ use co_store::{
         Tasks as _,
         owed::{
             About,
+            Kept,
             Owed,
         },
     },
@@ -561,7 +562,8 @@ impl<G: GitHub> Coworkers<G> {
     fn ask(&self, open: &Open, owed: &[Owed]) -> Result<String, PassError> {
         let pr = &open.pr;
         let closed = self.build.kept_back()?;
-        let (mut goes, mut stays, mut words, mut back) = (0, Vec::new(), Vec::new(), 0);
+        let (mut goes, mut back) = (0, 0);
+        let (mut unsaid, mut stays, mut words) = (Vec::new(), Vec::new(), Vec::new());
         for one in owed {
             let (tags, raised, is) = match (&one.about, &one.item) {
                 (About::Word(word), _) => {
@@ -583,10 +585,14 @@ impl<G: GitHub> Coworkers<G> {
                 (Some(why), _) => {
                     let role = one.role.as_ref().map(|role| called(role.as_str()));
                     let role = role.map(|role| role.to_string()).unwrap_or_default();
-                    stays.push(format!(
-                        "- {role} {}, `{}`{is}: {why}",
-                        raised.finding, tags.place
-                    ));
+                    let line =
+                        format!("- {role} {}, `{}`{is}", raised.finding, tags.place);
+                    match why {
+                        Kept::Unsaid => unsaid.push(line),
+                        Kept::Marked(_) | Kept::Closed(_) | Kept::Apart => {
+                            stays.push(format!("{line}: {why}"));
+                        }
+                    }
                 }
                 (None, About::TakenBack(..)) => back += 1,
                 (None, _) => goes += 1,
@@ -605,6 +611,14 @@ impl<G: GitHub> Coworkers<G> {
         );
         if !words.is_empty() {
             let _ = writeln!(text, "Their words:\n{}", words.join("\n"));
+        }
+        if !unsaid.is_empty() {
+            let _ = writeln!(
+                text,
+                "Nobody said whether these may go out. Each stands in the draft with its words, and goes out once you write `yes` in \
+                 `stays` there; else say `kept`.\n{}",
+                unsaid.join("\n")
+            );
         }
         if !stays.is_empty() {
             let _ = writeln!(
