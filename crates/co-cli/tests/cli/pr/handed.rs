@@ -880,10 +880,7 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     let none = part("2");
     assert_ne!(none.code, Some(0));
     assert!(none.err.contains("there is no part 2"), "{}", none.err);
-    // No copy is there, and a command writes to none.
-    let own = format!(
-        "in a clone of {REPO}: `git fetch -q origin {head}; git show '{head}:<path>'`\n"
-    );
+    let own = format!("Type it in a clone of {REPO}, of which there is no copy here.\n");
     assert_eq!(told.matches(&own).count(), 2, "{told}");
     let form = |told: &str| {
         let mut lines = told.lines();
@@ -930,9 +927,8 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
 
 /// Breaks: leave out the merge and the checks at the commit under review, or tell those of another commit; show what others say of
 /// it, which its reader has after the code; say that the checks of a push did not read, as the daemon's copy is a bare
-/// repository; name no copy that a reader without a clone can read, or not at the start, or not at a file that is left out; leave
-/// a commit that was pushed since the copy was fetched out of it; print a line that shows no file as it stands; or send the reader
-/// of a repository without an index to `co code`, which refuses there.
+/// repository; name no command that a reader without a clone can type, or not at the start, or not at a file that is left out; leave
+/// a commit that was pushed since the copy was fetched out of it; or send the reader of a repository without an index to git.
 #[test]
 fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Error>> {
     let taken = |told: &dyn Fn(&str) -> String,
@@ -952,7 +948,6 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
         let base = checkout.commit("a.txt", "one\n");
         let id = StoreId::of(case.folder.root())?;
         let state = Home::at(case.home.path()).state_dir(&id);
-        let copy = state.join(format!("copies/callers/{REPO}.git"));
         let origin = case.home.path().join("origin");
         let served = origin.join(format!("{REPO}.git"));
         bare(&checkout.path(), &served)?;
@@ -1021,34 +1016,14 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
         let Opened { calls, marks, .. } = reader.takes(came, taken, &[])?;
         assert_eq!(marks.head.is_some(), is_indexed);
         let printed: String = calls.iter().map(|call| call.printed.as_str()).collect();
-        let left_out = format!(
-            "- long.txt, 25000 bytes: `git -C {} show {head}:long.txt`\n",
-            copy.display()
-        );
+        let left_out =
+            format!("- long.txt, 25000 bytes: `co code --at {REPO}@{head} long.txt`\n");
         assert!(printed.contains(&left_out), "{left_out}: {printed}");
-        let git = format!("git -C '{}'", copy.display());
-        let shows = format!("{git} show '{head}:<path>'");
-        let finds = format!("{git} grep -n '<text>' {head}");
-        let typed = format!("{shows}; {finds}")
-            .replace("<path>", "a.txt")
-            .replace("<text>", "two");
-        let ran = Command::new("sh").args(["-c", &typed]).output()?;
-        let ran = String::from_utf8(ran.stdout)?;
-        assert_eq!(
-            ran,
-            format!("two long.txt\n{head}:a.txt:1:two long.txt\n"),
-            "{typed}"
+        let line = format!(
+            "Code is searched and read with `co code --at {REPO}@{head} <name, file:lines or 'text'>…`, in any folder, several at \
+             once. Do not use `git grep`, `git show` or `sed` for it.\nIt lists a folder by its path with a `/` behind it, reads \
+             files that are no code too, and `--history <what>` tells which commits changed a name, a file or a text.\n"
         );
-        let line = match is_indexed {
-            true => format!(
-                "Code is searched and read with `co code --at {REPO}@{head} <name, file:lines or 'text'>…`, in any folder, \
-                     several at once. Do not use `git grep`, `git show` or `sed` for it.\nLists of places and files that are no \
-                     code are read as before, with no clone of your own: `{shows}`\n"
-            ),
-            false => format!(
-                "\nOther files at this commit are read with no clone of your own: `{shows}`, `{finds}`\n"
-            ),
-        };
         Ok((printed, line))
     };
 
@@ -1071,7 +1046,7 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
     for unread in [None, Some(unread)] {
         let (older, line) = taken(&|_| "c".repeat(40), unread)?;
         assert_eq!(older.matches(&line).count(), 2, "{line}: {older}");
-        assert!(!older.contains("co code --at"), "{older}");
+        assert!(!older.contains("git show '"), "{older}");
         assert!(!older.contains("checks: 9 passed"), "{older}");
     }
     Ok(())
@@ -1138,7 +1113,7 @@ fn a_function_too_long_for_one_review_stands_by_its_changed_lines()
             "{lines} lines"
         );
         assert_eq!(
-            told.contains(&format!("… in part: `git show {head}:a.rs`")),
+            told.contains(&format!("… in part: `co code --at {REPO}@{head} a.rs:")),
             is_cut,
             "{lines} lines"
         );
@@ -1412,7 +1387,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     };
     let led = reader.takes(came_to_lead, led, &[])?.calls;
     let led: String = led.iter().map(|call| call.printed.as_str()).collect();
-    let alone = "The change stands here without the code around it: `git show";
+    let alone = "The change stands here without the code around it: `co code --at ";
     assert!(led.contains(alone) && led.contains("+line 8999 of it\n"));
     assert!(led.contains("Your review's form: ") && !led.contains("not known here"));
     assert!(!all.contains(alone) && all.contains("not known here"));

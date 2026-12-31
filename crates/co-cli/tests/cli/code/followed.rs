@@ -655,18 +655,3 @@ fn what_an_answer_begins_with_is_told_once() -> Outcome {
     assert!(anew.contains(gap), "{anew}");
     Ok(())
 }
-
-/// Break: refuse a repository without an index and leave its reader without a way to the code.
-#[test]
-fn a_repository_without_an_index_is_read_with_git() -> Outcome {
-    let world = World::with(MAIN)?;
-    let ran = world.code(&["stop"])?;
-    assert_eq!(ran.code, Some(1), "{ran}");
-    assert!(
-        ran.stderr
-            .contains("`git show` and `git grep` are right here"),
-        "{ran}"
-    );
-    assert_eq!(ran.stderr.lines().count(), 1, "{ran}");
-    Ok(())
-}

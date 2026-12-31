@@ -330,6 +330,11 @@ impl Index {
         })
     }
 
+    /// One that knows nothing of what `commit` holds, for a repository of which none was made.
+    pub fn blank(commit: Sha) -> Index {
+        Index::new(commit, Vec::new())
+    }
+
     /// That of a commit without code: every reader looked, and found nothing.
     pub(crate) fn of_no_code(commit: Sha) -> Index {
         Index {

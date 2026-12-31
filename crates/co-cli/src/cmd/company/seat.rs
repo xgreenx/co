@@ -47,7 +47,6 @@ use co_review::{
     },
     reading::{
         Beside,
-        CodeBy,
         Part,
         Printed,
         Reading,
@@ -314,42 +313,26 @@ enum Reads<'c> {
 
 /// How a reader comes to all else that the repository holds at the commit under review.
 struct Code<'c> {
-    /// The copy that holds the commit; none where none does.
-    copy: Option<&'c Path>,
+    /// Whether the daemon has a copy of the repository.
+    has_copy: bool,
     at: CodeAt<'c>,
-    /// Whether `co code` can read it: a repository without an index has nothing to tell.
-    is_indexed: bool,
 }
 
 impl fmt::Display for Code<'_> {
-    /// The commit stands written out: of `$H:crates` zsh takes the letter behind the colon for an order on the variable.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Code {
-            copy,
-            at,
-            is_indexed,
-        } = self;
-        let CodeAt { repo, commit } = at;
-        f.write_str(&match is_indexed {
-            true => format!(
-                "{at}\nLists of places and files that are no code are read as before, "
-            ),
-            false => "Other files at this commit are read ".to_owned(),
-        })?;
-        let Some(copy) = copy else {
-            return writeln!(
-                f,
-                "in a clone of {repo}: `git fetch -q origin {commit}; git show '{commit}:<path>'`"
-            );
-        };
-        let git = format!("git -C '{}'", copy.display());
-        write!(
+        let Code { has_copy, at } = self;
+        writeln!(
             f,
-            "with no clone of your own: `{git} show '{commit}:<path>'`"
+            "{at}\nIt lists a folder by its path with a `/` behind it, reads files that are no code too, and `--history <what>` \
+             tells which commits changed a name, a file or a text."
         )?;
-        match is_indexed {
-            true => f.write_str("\n"),
-            false => writeln!(f, ", `{git} grep -n '<text>' {commit}`"),
+        match has_copy {
+            true => Ok(()),
+            false => writeln!(
+                f,
+                "Type it in a clone of {}, of which there is no copy here.",
+                at.repo
+            ),
         }
     }
 }
@@ -575,20 +558,15 @@ impl SeatArgs {
             })
         });
         let read = is_indexed.then(|| head.clone());
-        let reads_code = match is_indexed {
-            true => CodeBy::Index,
-            false => CodeBy::Git,
-        };
         let holding = copy.as_deref().filter(|_| holds(&[&head]));
         let role = role.map(|(_, role)| role);
-        let reader = Reader::of(role, callers, (reads_code, holding));
+        let reader = Reader::of(role, callers, holding);
         let code = Code {
-            copy: holding,
+            has_copy: copy.is_some(),
             at: CodeAt {
                 repo: &pr.repo,
                 commit: &head,
             },
-            is_indexed,
         };
         // At a first look they come behind the verdict, so that nothing leads its reader.
         let listing = store.tasks().map_err(Refusal::of)?;

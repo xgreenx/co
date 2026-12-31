@@ -70,6 +70,7 @@ use crate::{
 };
 
 mod followed;
+mod looks;
 mod sandbox;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -95,11 +96,18 @@ impl Rings for Kept {
 
 fn last() {}
 ";
+/// How many lines [`long`] gives a file.
+const LONG: usize = 420;
 const TESTS: &str = "#[test]
 fn it_starts() {
     start();
 }
 ";
+
+/// `main` with so much behind it that the file is told by its outline.
+fn long(main: &str) -> String {
+    main.to_owned() + &"// More.\n".repeat(LONG - main.lines().count())
+}
 
 /// An item of an index: its name, its file, its first line, that of its name, its last one, whether it is a type, whether it
 /// is a test, and who names it.
@@ -501,6 +509,7 @@ fn an_outline_that_stands_above_is_only_named() -> Outcome {
     let world = World::new()?;
     let asks = Asks(&world);
     asks.goes_on("{}")?;
+    fs::write(world.clone.join("src/main.rs"), long(MAIN))?;
     let first = asks.reads(&["src/main.rs"])?;
     assert!(first.contains("\nsrc/main.rs holds "), "{first}");
     assert!(first.contains("  `stop`, "), "{first}");
@@ -513,7 +522,7 @@ fn an_outline_that_stands_above_is_only_named() -> Outcome {
     let all = asks.told(&["--whole", "src/main.rs"])?;
     assert!(all.contains("  `stop`, "), "{all}");
     let moved = format!("use std::fs;\n\n{MAIN}");
-    fs::write(world.clone.join("src/main.rs"), moved)?;
+    fs::write(world.clone.join("src/main.rs"), long(&moved))?;
     let anew = asks.reads(&["src/main.rs"])?;
     assert!(anew.contains("     8  `stop`, "), "{anew}");
     Ok(())
@@ -556,13 +565,14 @@ fn a_list_is_the_same_as_the_last_one_alone() -> Outcome {
     let asks = Asks(&world);
     asks.goes_on("{}")?;
     let main = world.clone.join("src/main.rs");
+    fs::write(&main, long(MAIN))?;
     asks.reads(&["src/main.rs"])?;
-    fs::write(&main, format!("use std::fs;\n\n{MAIN}"))?;
+    fs::write(&main, long(&format!("use std::fs;\n\n{MAIN}")))?;
     let moved = asks.reads(&["src/main.rs"])?;
     assert!(moved.contains("     8  `stop`, "), "{moved}");
     let still = asks.reads(&["src/main.rs"])?;
     assert!(still.contains("still the same 7 as above"), "{still}");
-    fs::write(&main, MAIN)?;
+    fs::write(&main, long(MAIN))?;
     let back = asks.reads(&["src/main.rs"])?;
     assert!(back.contains("     6  `stop`, "), "{back}");
     let same = asks.reads(&["src/main.rs"])?;
@@ -1030,10 +1040,10 @@ fn a_word_names_a_file_a_line_or_an_item() -> Outcome {
         assert!(one.stdout.contains("\n## `Kept::ring`"), "{one}");
     }
     let path = world.clone.canonicalize()?.join("src/main.rs");
+    fs::write(&path, long(MAIN))?;
     for file in ["main.rs", path.to_str().ok_or("a path of letters")?] {
         let outline = world.code(&[file])?;
-        let told =
-            "src/main.rs holds 7:\n     2  `start`, function\n     6  `stop`, function\n";
+        let told = "src/main.rs holds 7; `co code src/main.rs:1-420` prints its text:\n     2  `start`, function\n     6  `stop`, function\n";
         assert!(outline.stdout.contains(told), "{outline}");
     }
     let none = world.code(&["nobody"])?;
@@ -1405,7 +1415,8 @@ fn a_text_brings_the_whole_functions_that_hold_it() -> Outcome {
     ] {
         assert_eq!(kept.stdout.matches(told).count(), 1, "{told}: {kept}");
     }
-    assert!(!kept.stdout.contains("     1  a = 1"), "{kept}");
+    let block = "     1  a = 1\n     2  let kept = 2\n";
+    assert!(kept.stdout.contains(block), "{kept}");
     let (places, code) = (kept.stdout.find("set.toml:2:"), kept.stdout.find(STOP));
     assert!(places < code, "{kept}");
     let block = world.code(&["impl Rings for"])?.stdout;
@@ -1566,7 +1577,7 @@ fn code_is_read_at_the_commit_that_is_asked_for() -> Outcome {
 
 /// Breaks: ask for a clone where the daemon has a copy; name commands that need one, or read another commit; refuse a commit that
 /// the copy lacks, whether the clone here holds it or the repository alone; or one that no index stands at or before, as a copy
-/// has no commit of its own; or take the beginning of an id, which another commit may share.
+/// has no commit of its own; or refuse the beginning of an id that one commit alone has.
 #[test]
 fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     let world = World::adding()?;
@@ -1584,7 +1595,8 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     for name in ["one", "two"] {
         fs::write(world.clone.join(format!("src/{name}.rs")), &long)?;
     }
-    let head = world.clone.commit_all("two that are long");
+    let message = format!("two that are long\n\n{}", "One more line.\n".repeat(14));
+    let head = world.clone.commit_all(&message);
     let apart = world
         .clone
         .run(&["commit-tree", "HEAD^{tree}", "-m", "apart"]);
@@ -1630,12 +1642,19 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     let again =
         format!("`co code --at this.computer/station@{head} src/two.rs:2-3` prints them");
     assert!(both.stdout.contains(&again), "{again}: {both}");
-    for (commit, code, why) in [
-        (&*"0".repeat(40), 1, "it was not fetched"),
-        (&head[..7], 2, "name the commit by its full id"),
+    let history = ran(elsewhere, &head, &["--history", "src/one.rs"])?;
+    let git = format!("`git -C {} show -s {}`", copy.display(), &head[..7]);
+    assert!(history.stdout.contains(&git), "{git}: {history}");
+    let short = ran(elsewhere, &head[..9], &["stop"])?;
+    assert!(short.stdout.contains(STOP), "{short}");
+    let whole = format!("The code of {head}");
+    assert!(short.stdout.starts_with(&whole), "{whole}: {short}");
+    for (commit, why) in [
+        (&*"0".repeat(40), "it was not fetched"),
+        (&"0".repeat(9), "by its full id it is fetched"),
     ] {
         let refused = ran(elsewhere, commit, &["stop"])?;
-        assert_eq!(refused.code, Some(code), "{refused}");
+        assert_eq!(refused.code, Some(1), "{refused}");
         assert!(refused.stderr.contains(why), "{why}: {refused}");
     }
     Ok(())
@@ -1792,8 +1811,8 @@ fn a_name_and_a_text_are_looked_for_in_one_place_alone() -> Outcome {
         none.stderr.contains("`--in nowhere` holds no file"),
         "{none}"
     );
-    let outline = world.code(&["--in", "duty.rs", "src/main.rs"])?;
-    assert!(outline.stdout.contains("src/main.rs holds 1:"), "{outline}");
+    let file = world.code(&["--in", "duty.rs", "src/main.rs"])?;
+    assert!(file.stdout.contains("     2      let one = 1;\n"), "{file}");
     for place in [
         "src/main.rs:1-2",
         "src/main.rs:2",
