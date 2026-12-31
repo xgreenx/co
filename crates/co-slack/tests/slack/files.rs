@@ -116,6 +116,13 @@ impl Came {
         file.content.clone()
     }
 
+    /// What there is of the files inside the e-mail of the one question.
+    fn inside(&self) -> Vec<FileContent> {
+        let read = &self.office.read()[0];
+        let inside = read[1..].iter();
+        inside.map(|file| file.content.clone()).collect()
+    }
+
     /// The files that went to the team.
     fn handed(&self) -> Vec<GivenFile> {
         let did = self.office.did();
@@ -567,35 +574,145 @@ fn the_team_gets_a_forwarded_mail_as_a_quote_of_somebody_else() {
     }
 }
 
-/// Breaks: leave the files inside an e-mail out; or send the token wherever it says that they lie.
+/// What asks Slack for the file `F0IN`.
+const INFO: &str = "files.info?file=F0IN";
+
+/// A file inside an e-mail as Slack lists it, with its id.
+fn inside(id: &str, size: usize) -> String {
+    format!(
+        r#"{{"filename":"in.png","mimetype":"image/png","size":{size},"url":"https://files-origin.slack.com/files-email-priv/T0-F1-0/in.png","slack_file_id":"{id}","metadata":{{}}}}"#
+    )
+}
+
+/// Slack's answer to a call for one file, which it lists as `file` says.
+fn info(file: &str) -> Reply {
+    Reply(200, "", format!(r#"{{"ok":true,"file":{file}}}"#).leak())
+}
+
+/// An e-mail with the files `inside`.
+fn holding(inside: &[String]) -> Reply {
+    let inside = inside.join(",");
+    mailed(&mail(&format!(r#"{ORDER},"attachments":[{inside}]"#)))
+}
+
+/// Breaks: go to the address in the e-mail's list; or lose one that has no id or another form.
 #[test]
-fn the_files_inside_a_mail_follow_the_rules_for_files() {
-    let size = PICTURE.len();
-    let more = format!(
-        r#"{ORDER},"attachments":[
-            {{"filename":"a.png","mimetype":"image/png","size":{size},"url":"https://files.slack.com/in/a.png"}},
-            {{"filename":"b.png","mimetype":"image/png","size":{size},"url":"https://evil.example/b.png"}},
-            7
-        ]"#
-    );
-    let slack = slack(&[(REPLIES, &[mailed(&mail(&more))])]).holding("in/a.png", PICTURE);
+fn a_file_inside_a_mail_is_read_where_slack_says_that_it_lies() {
+    let without_id = inside("F0IN", PICTURE.len()).replace("slack_file_id", "other");
+    let files = [inside("F0IN", PICTURE.len()), without_id, "7".to_owned()];
+    let kept = info(&kept("T0-F0IN/in.png", PICTURE));
+    let slack = slack(&[(REPLIES, &[holding(&files)]), (INFO, &[kept])])
+        .holding("T0-F0IN/in.png", PICTURE);
     let came = on_a_mail(slack, Office::that_reads(Ask::Question));
-    let contents: Vec<FileContent> = came.office.read()[0]
-        .iter()
-        .map(|file| file.content.clone())
-        .collect();
     let left = FileContent::Left(LeftOut::Unoffered);
-    assert_eq!(
-        contents,
-        [
-            FileContent::Read(MAIL.as_bytes().to_vec().into()),
-            FileContent::Read(PICTURE.to_vec().into()),
-            left.clone(),
-            left,
-        ]
+    let read = FileContent::Read(PICTURE.to_vec().into());
+    assert_eq!(came.inside(), [read, left.clone(), left]);
+    let asked = (
+        "T0-F0IN/in.png".to_owned(),
+        "Bearer xoxb-made-up".to_owned(),
     );
-    let asked: Vec<&str> = came.asked.iter().map(|(path, _)| path.as_str()).collect();
-    assert_eq!(asked, ["in/a.png"]);
+    assert_eq!(came.asked, [asked]);
+}
+
+/// Breaks: go by the size in the e-mail's list, which may count the file as the mail carried it; or ask for none without one.
+#[test]
+fn a_file_inside_a_mail_has_the_size_that_slack_says_of_it_alone() {
+    let size = PICTURE.len();
+    let without = inside("F0IN", size).replace(&format!(r#""size":{size},"#), "");
+    assert!(!without.contains("size"), "{without}");
+    for file in [[inside("F0IN", size * 4 / 3)], [without]] {
+        let kept = info(&kept("in.png", PICTURE));
+        let mail = holding(&file);
+        let slack =
+            slack(&[(REPLIES, &[mail]), (INFO, &[kept])]).holding("in.png", PICTURE);
+        let came = on_a_mail(slack, Office::that_reads(Ask::Question));
+        let read = FileContent::Read(PICTURE.to_vec().into());
+        assert_eq!(came.inside(), [read], "{file:?}");
+    }
+}
+
+/// Break: book the size in the e-mail's list alone, and a file that is larger is loaded past what one message has.
+#[test]
+fn a_file_inside_a_mail_that_is_larger_than_listed_is_left_out() {
+    let large = listed("https://files.slack.com/in.png", 8 * 1024 * 1024);
+    let mail = holding(&[inside("F0IN", PICTURE.len())]);
+    let slack = slack(&[(REPLIES, &[mail]), (INFO, &[info(&large)])]);
+    let came = on_a_mail(slack, Office::that_reads(Ask::Question));
+    assert_eq!(came.inside(), [FileContent::Left(LeftOut::Large)]);
+    assert_eq!(came.asked, []);
+}
+
+/// Break: take the address that Slack names for it unlooked at, and the token goes there.
+#[test]
+fn a_file_inside_a_mail_that_lies_elsewhere_gets_no_token() {
+    let elsewhere = listed("https://evil.example/in.png", PICTURE.len());
+    let external = kept("in.png", PICTURE)
+        .replace(r#""is_external":false"#, r#""is_external":true"#);
+    for file in [elsewhere, external] {
+        let mail = holding(&[inside("F0IN", PICTURE.len())]);
+        let slack = slack(&[(REPLIES, &[mail]), (INFO, &[info(&file)])])
+            .holding("in.png", PICTURE);
+        let came = on_a_mail(slack, Office::that_reads(Ask::Question));
+        let left = FileContent::Left(LeftOut::Unoffered);
+        assert_eq!(came.inside(), [left], "{file}");
+        assert_eq!(came.asked, [], "{file}");
+    }
+}
+
+/// Break: say of a file that Slack never shows that a later try may help, or of one that it shows later that none does.
+#[test]
+fn a_file_inside_a_mail_that_slack_does_not_show_says_why() {
+    let refused = |error: &str| {
+        let text = format!(r#"{{"ok":false,"error":"{error}"}}"#);
+        Reply(200, "", text.leak())
+    };
+    for (reply, why) in [
+        (refused("not_visible"), LeftOut::Refused),
+        (refused("file_not_found"), LeftOut::Refused),
+        (refused("access_denied"), LeftOut::Refused),
+        (refused("internal_error"), LeftOut::Unloaded),
+        (Reply(500, "", ""), LeftOut::Unloaded),
+        (Reply(429, "Retry-After: 9\r\n", ""), LeftOut::Unloaded),
+    ] {
+        let mail = holding(&[inside("F0IN", PICTURE.len())]);
+        let slack = slack(&[(REPLIES, &[mail]), (INFO, &[reply])]);
+        let came = on_a_mail(slack, Office::that_reads(Ask::Question));
+        assert_eq!(came.inside(), [FileContent::Left(why)], "{}", reply.2);
+    }
+}
+
+/// Break: count the files that came alone, and an e-mail full of files that Slack refuses costs a call for each.
+#[test]
+fn a_file_inside_a_mail_that_slack_refuses_takes_a_place() {
+    let refused = Reply(200, "", r#"{"ok":false,"error":"not_visible"}"#);
+    // The e-mail itself takes the first place.
+    let mut files = vec![inside("F0IN", PICTURE.len()); 3];
+    files.push(inside("F0FIFTH", PICTURE.len()));
+    let slack = slack(&[(REPLIES, &[holding(&files)]), (INFO, &[refused])]);
+    let came = on_a_mail(slack, Office::that_reads(Ask::Question));
+    let mut left = vec![FileContent::Left(LeftOut::Refused); 3];
+    left.push(FileContent::Left(LeftOut::Many));
+    assert_eq!(came.inside(), left);
+    let told = ": Slack refuses to show it to me.";
+    assert!(came.said[0].contains(told), "{:?}", came.said);
+}
+
+/// Break: ask Slack for each file that an e-mail names, also for those that there is no room for.
+#[test]
+fn slack_is_asked_for_no_file_inside_a_mail_that_has_no_room() {
+    let mut files = vec![inside("F0LARGE", 8 * 1024 * 1024)];
+    files.extend((0..3).map(|_| inside("F0IN", PICTURE.len())));
+    files.push(inside("F0FIFTH", PICTURE.len()));
+    let kept = info(&kept("in.png", PICTURE));
+    let slack = slack(&[(REPLIES, &[holding(&files)]), (INFO, &[kept])])
+        .holding("in.png", PICTURE);
+    let came = on_a_mail(slack, Office::that_reads(Ask::Question));
+    let read = FileContent::Read(PICTURE.to_vec().into());
+    let [large, many] = [LeftOut::Large, LeftOut::Many].map(FileContent::Left);
+    assert_eq!(
+        came.inside(),
+        [large, read.clone(), read.clone(), read, many]
+    );
 }
 
 /// Break: give the model a text of any length, or one with a credential, since nothing was downloaded.
@@ -676,13 +793,12 @@ fn a_file_that_did_not_load_says_which_way() {
 /// Breaks: hand an e-mail over as a file of whoever forwarded it; or let the team hear nothing of it.
 #[test]
 fn a_mail_beside_a_task_is_not_its_askers() {
-    let inside = format!(
-        r#"{ORDER},"attachments":[{{"filename":"in.png","size":{},"url":"https://files.slack.com/in.png"}}]"#,
-        PICTURE.len()
-    );
+    let inside = inside("F0IN", PICTURE.len()).replace("image/png", "image/other");
+    let inside = format!(r#"{ORDER},"attachments":[{inside}]"#);
     let files = [mail(&inside), kept("a.png", PICTURE)].join(",");
     let files = files.replace("text/html", "application/x-mail");
-    let slack = slack(&[(REPLIES, &[thread("U0ADA", &files)])])
+    let info = info(&kept("in.png", PICTURE));
+    let slack = slack(&[(REPLIES, &[thread("U0ADA", &files)]), (INFO, &[info])])
         .holding("in.png", PICTURE)
         .holding("a.png", PICTURE);
     let came = Came::of(

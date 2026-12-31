@@ -178,6 +178,8 @@ pub enum LeftOut {
     Many,
     /// Slack names no address that may be opened, or no size.
     Unoffered,
+    /// Slack refuses to say where it lies.
+    Refused,
     /// Its download failed.
     Unloaded,
     /// It came in another size than Slack said.
@@ -210,6 +212,7 @@ impl fmt::Display for LeftOut {
             }
             LeftOut::Many => "four are read at most",
             LeftOut::Unoffered => "Slack does not offer it for download",
+            LeftOut::Refused => "Slack refuses to show it to me",
             LeftOut::Unloaded => "it did not load. Please try again later",
             LeftOut::OtherSize => {
                 "it arrived in another size than Slack says. Please send it again"

@@ -37,14 +37,36 @@ pub(crate) const FILES: &str = "https://files.slack.com/";
 /// The most files of a message and its thread that anybody is told of.
 const NAMED: usize = 10;
 
+/// Where a file's bytes lie, as Slack says.
+#[derive(Clone, PartialEq, Eq)]
+enum Place {
+    /// At this address.
+    Address(String),
+    /// Where Slack says once it is asked for the file of this id: it lists one inside an e-mail at a host that gets no token.
+    Id(String),
+}
+
+impl Place {
+    /// Its path at [`FILES`]; none for an address of another form.
+    fn path(&self) -> Option<FilePath<'_>> {
+        let Place::Address(address) = self else {
+            return None;
+        };
+        let path = address.strip_prefix(FILES)?;
+        let is_plain =
+            |c: char| c.is_ascii_alphanumeric() || "/._~%-+=&?,;:@!$'()*".contains(c);
+        path.chars().all(is_plain).then_some(FilePath(path))
+    }
+}
+
 /// A file beside a message, as Slack says it is. Nothing in it is certain: its kind and its size are read off its bytes.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SlackFile {
     name: Option<String>,
     mimetype: Option<String>,
     size: Option<u64>,
-    is_elsewhere: bool,
-    address: Option<String>,
+    /// None for a file that lies outside Slack, or whose place Slack doesn't name.
+    place: Option<Place>,
     mail: Option<Mail>,
 }
 
@@ -89,7 +111,7 @@ struct MailAttachment {
     filename: Option<String>,
     mimetype: Option<String>,
     size: Option<u64>,
-    url: Option<String>,
+    slack_file_id: Option<String>,
 }
 
 impl From<MailAttachment> for SlackFile {
@@ -100,7 +122,7 @@ impl From<MailAttachment> for SlackFile {
             name: Some(format!("inside an e-mail: {name}")),
             mimetype: attachment.mimetype,
             size: attachment.size,
-            address: attachment.url,
+            place: attachment.slack_file_id.map(Place::Id),
             ..SlackFile::default()
         }
     }
@@ -201,6 +223,15 @@ impl Listed {
         })
     }
 
+    /// Where its bytes lie, unless that is outside Slack.
+    fn place(&mut self) -> Option<Place> {
+        let is_elsewhere =
+            self.is_external == Some(true) || self.mode.as_deref() == Some("external");
+        let address = self.url_private_download.take();
+        let address = address.or_else(|| self.url_private.take());
+        address.filter(|_| !is_elsewhere).map(Place::Address)
+    }
+
     /// The file, and behind it those inside it where it is an e-mail.
     fn files(mut self) -> Vec<SlackFile> {
         let attachments = self.attachments.take().and_then(Known::into_read);
@@ -211,12 +242,10 @@ impl Listed {
         });
         let mail = self.mail();
         let file = SlackFile {
+            place: self.place(),
             name: self.name,
             mimetype: self.mimetype,
             size: self.size,
-            is_elsewhere: self.is_external == Some(true)
-                || self.mode.as_deref() == Some("external"),
-            address: self.url_private_download.or(self.url_private),
             mail,
         };
         [file].into_iter().chain(inside).collect()
@@ -274,15 +303,6 @@ impl SlackFile {
             true => FileKind::Text,
             false => FileKind::Other,
         })
-    }
-
-    /// Where its bytes lie; none for a file that lies outside Slack or whose address is of another form.
-    fn path(&self) -> Option<FilePath<'_>> {
-        let address = self.address.as_ref().filter(|_| !self.is_elsewhere)?;
-        let path = address.strip_prefix(FILES)?;
-        let is_plain =
-            |c: char| c.is_ascii_alphanumeric() || "/._~%-+=&?,;:@!$'()*".contains(c);
-        path.chars().all(is_plain).then_some(FilePath(path))
     }
 }
 
@@ -344,6 +364,16 @@ impl Slack {
         Files(given.collect())
     }
 
+    /// What Slack says of the file of this `id`.
+    fn shown(&self, id: &str) -> Result<Listed, SlackCallError> {
+        #[derive(Deserialize)]
+        struct Info {
+            file: Listed,
+        }
+        let info: Info = self.read("files.info", &[("file", id)])?;
+        Ok(info.file)
+    }
+
     /// The text of `file` where it is an e-mail, else its bytes, as many as Slack says it has: a page that asks for a sign-in
     /// in its place has another number.
     fn load(
@@ -360,12 +390,29 @@ impl Slack {
             left.take(text.len() as u64)?;
             return Ok(text);
         }
-        let (Some(path), Some(size)) = (file.path(), file.size) else {
+        // A file inside an e-mail takes a place by the size in the e-mail's list, so that no call is made for one without room,
+        // and one that fails costs its place. What Slack says of the file itself then stands for it.
+        let mut room = *left;
+        let (place, size) = match &file.place {
+            Some(Place::Id(id)) => {
+                left.take(file.size.unwrap_or_default())?;
+                let mut shown = self.shown(id).map_err(|error| {
+                    tracing::warn!(file = number, %error, "slack: a file was not shown");
+                    match error.is_final() || error.is_places_own() {
+                        true => LeftOut::Refused,
+                        false => LeftOut::Unloaded,
+                    }
+                })?;
+                (shown.place(), shown.size.or(file.size))
+            }
+            listed => (listed.clone(), file.size),
+        };
+        let (Some(path), Some(size)) = (place.as_ref().and_then(Place::path), size)
+        else {
             tracing::warn!(
                 file = number,
-                address = file.address.is_some(),
-                elsewhere = file.is_elsewhere,
-                size = file.size,
+                place = place.is_some(),
+                size,
                 "slack: a file has no address that may be opened, or no size"
             );
             return Err(LeftOut::Unoffered);
@@ -374,7 +421,8 @@ impl Slack {
         if size == 0 {
             return Err(LeftOut::Kind);
         }
-        left.take(size)?;
+        room.take(size)?;
+        *left = room;
         let bytes = self.fetch(path, size).map_err(|error| {
             tracing::warn!(file = number, %error, "slack: a file did not load");
             match error {
