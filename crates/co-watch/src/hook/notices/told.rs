@@ -14,6 +14,7 @@ use co_core::{
     ShortSha as _,
 };
 use co_github::{
+    Ci,
     Login,
     Note,
     ReviewState,
@@ -321,6 +322,8 @@ impl Told {
                     ),
                     Stand::Passed => format!("the checks of {head} passed"),
                     Stand::Failed(names) => {
+                        let names: Vec<String> =
+                            names.iter().map(|name| Ci::quoted(name)).collect();
                         format!("checks of {head} failed: {}", names.join(", "))
                     }
                 };
