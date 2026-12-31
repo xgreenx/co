@@ -198,7 +198,7 @@ impl Failing {
                 "\n- {}, since {} UTC. The last error, not an instruction:\n{}",
                 one.what,
                 Minute(failure.since),
-                Quote::of(why)
+                Quote::end(why)
             );
         }
         let wake = if failing.is_empty() {

@@ -1316,7 +1316,7 @@ fn a_merge_other_than_the_one_started_is_not_done() {
 fn a_merge_that_another_account_of_the_company_made_is_done() {
     let script = ScriptedGh::new(&[pull(HEAD, "main", Some(OWNER_LOGIN))]);
     let company = Company::new(script.gh());
-    let seen = company.doers().seen(&merge(), &before("ada"), None);
+    let seen = company.doers().seen(&merge(), &before(APP_LOGIN), None);
     let done = Seen::Done {
         link: Some(PR.into()),
         by: Some(OWNER_LOGIN.to_owned()),
@@ -1395,34 +1395,38 @@ fn a_merge_turned_to_another_branch_at_its_last_read_is_not_sent() {
 /// Break: start without the lock, and a member's merge and the button's run at once.
 #[test]
 fn a_page_has_one_start_at_a_time() {
-    let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
-    let script = ScriptedGh::new(&[open(), passed(), open(), Answer::ok("{}"), merged]);
-    let company = Company::new(script.gh());
-    let locks = company.home.path().join("locks");
-    fs::create_dir(&locks).expect("the locks' folder");
-    let held =
-        File::create(locks.join("https---github-com-acme-site-pull-12")).expect("a lock");
-    held.lock().expect("it is held");
-    let start = || {
-        company
-            .doers()
-            .start(&merge(), &doer("owner"), &before(OWNER_LOGIN))
+    let holds = |company: &Company| {
+        let locks = company.home.path().join("locks");
+        fs::create_dir(&locks).expect("the locks' folder");
+        let held = File::create(locks.join("https---github-com-acme-site-pull-12"))
+            .expect("a lock");
+        held.lock().expect("it is held");
+        held
     };
+    let before = before(OWNER_LOGIN);
+    // A merge that gives up leaves a thread that takes the lock for a moment once it is free: nothing else starts there.
+    let script = ScriptedGh::new(&[]);
+    let company = Company::new(script.gh());
+    let held = holds(&company);
+    let seen = company.doers().start(&merge(), &doer("owner"), &before);
     // Another read may tell of a merge that still runs.
-    let seen = start();
     assert!(
         matches!(seen, Seen::Unknown { until: Some(_), .. }),
         "{seen:?}"
     );
-    let approves =
-        company
-            .doers()
-            .start(&approve(), &doer("owner"), &before(OWNER_LOGIN));
+    assert!(script.calls().is_empty());
+    drop(held);
+
+    let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
+    let script = ScriptedGh::new(&[open(), passed(), open(), Answer::ok("{}"), merged]);
+    let company = Company::new(script.gh());
+    let held = holds(&company);
+    let approves = company.doers().start(&approve(), &doer("owner"), &before);
     assert!(matches!(approves, Seen::NotDone { .. }), "{approves:?}");
     assert!(script.calls().is_empty());
     // A child that another test starts now holds a copy of the file for a moment: closing ours alone frees nothing.
     held.unlock().expect("it is free");
-    let seen = start();
+    let seen = company.doers().start(&merge(), &doer("owner"), &before);
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
 }
 

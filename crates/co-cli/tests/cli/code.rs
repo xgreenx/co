@@ -1037,6 +1037,67 @@ fn a_word_names_a_file_a_line_or_an_item() -> Outcome {
     Ok(())
 }
 
+/// Breaks: find a function that shares its name in its contract only by what it takes too; or a name only below its package, as
+/// the index writes it; take off a package that the item is not of; or lose such a function once the line of its name changed.
+#[test]
+fn a_name_is_found_without_what_it_takes_and_below_its_package() -> Outcome {
+    let world = World::new()?;
+    let main = "src/main.rs";
+    let gate = "crates/gate-keeper/src/lib.rs";
+    fs::create_dir_all(world.clone.join("crates/gate-keeper/src"))?;
+    fs::write(world.clone.join(gate), "fn opens() {}\n")?;
+    world.keeps(&[
+        Of("Shop::pay(address)", main, [2, 2, 4], false, false, &[]),
+        Of(
+            "Shop::pay(address,uint256)",
+            main,
+            [6, 6, 8],
+            false,
+            false,
+            &[],
+        ),
+        Of("Shop::payable", main, [10, 10, 10], false, false, &[]),
+        Of("door::opens", gate, [1, 1, 1], false, false, &[]),
+    ])?;
+    for name in ["pay", "Shop::pay", "crate::Shop::pay"] {
+        let told = world.code(&[name])?.stdout;
+        assert!(
+            told.contains("2 have a name that ends with "),
+            "{name}: {told}"
+        );
+        assert!(!told.contains("Shop::payable"), "{name}: {told}");
+    }
+    for name in [
+        "Shop::pay(address)",
+        "crate::door::opens",
+        "gate_keeper::door::opens",
+        "gate-keeper::opens",
+    ] {
+        let told = world.code(&["--callers", "0", name])?;
+        assert_eq!(told.code, Some(0), "{told}");
+        assert_eq!(told.stdout.matches("\n#### ").count(), 1, "{name}: {told}");
+    }
+    let other = world.code(&["shop::door::opens"])?;
+    assert_eq!(other.code, Some(1), "{other}");
+
+    world.keeps(&[Of(
+        "Kept::stop(address)",
+        main,
+        [6, 6, 8],
+        false,
+        false,
+        &[],
+    )])?;
+    let edited = MAIN.replace("fn stop() {", "fn stop(now: bool) {");
+    fs::write(world.clone.join(main), edited)?;
+    let stop = world.code(&["Kept::stop"])?;
+    assert!(
+        stop.stdout.contains("     6  fn stop(now: bool) {\n"),
+        "{stop}"
+    );
+    Ok(())
+}
+
 /// Breaks: print more than a session shows of one output; leave a function out for the callers of another; leave a caller of many without its line or its count; or print
 /// the outline of a file without an end; or name a command that reads the folder where a commit was asked for.
 #[test]

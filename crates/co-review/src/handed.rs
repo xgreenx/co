@@ -123,6 +123,11 @@ impl<'t> Others<'t> {
         }
         Others { asking }
     }
+
+    /// Whether nobody asks for a change.
+    pub fn is_empty(&self) -> bool {
+        self.asking.is_empty()
+    }
 }
 
 /// Empty where nobody asks for a change.

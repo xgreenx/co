@@ -85,6 +85,7 @@ use co_core::{
     PrSettled,
     PrState,
     PullRequestRef,
+    Ruling,
     RunError,
     Scope,
     Severity,
@@ -4156,10 +4157,15 @@ impl Case {
     fn unshown(&self) -> Unshown<'_> {
         let checkout = Checkout::on("main");
         checkout.commit("a.txt", "one\n");
+        let origin = format!("https://github.com/{REPO}");
+        checkout.path().run(&["remote", "add", "origin", &origin]);
+        self.unshown_in(checkout)
+    }
+
+    /// It in `checkout`, which stands on the main branch of its origin.
+    fn unshown_in(&self, checkout: Checkout) -> Unshown<'_> {
         let at = checkout.path();
         at.run(&["switch", "-q", "-c", BRANCH]);
-        let origin = format!("https://github.com/{REPO}");
-        at.run(&["remote", "add", "origin", &origin]);
         at.holds_origins("main", "main");
         let head = checkout.commit("b.txt", "two\n");
         self.gh(&head, &"b".repeat(40));
@@ -4171,8 +4177,9 @@ impl Case {
         assert!(
             ran.out
                 .contains("It needs the approve of: developer, team-lead."),
-            "{}",
-            ran.out
+            "{}{}",
+            ran.out,
+            ran.err
         );
         let review = self.tools.path().join("review.json");
         let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried", "shown": ["a.rs:1"]}]}"#;
@@ -4325,6 +4332,56 @@ fn the_lead_hears_once_when_the_last_review_of_a_branch_is_in() {
     assert_eq!(change.heard_after("peer"), ["local_team-lead"]);
 }
 
+/// Breaks: go by the merge gate alone, and the lead is sent to a command that refuses them; look for the changed files at a pull
+/// request, which a branch has none of; or name a member to ask where the owner did not say yes.
+#[test]
+fn the_word_that_every_review_is_in_says_who_merges_by_the_table()
+-> Result<(), Box<dyn Error>> {
+    let table = Build::compiled().text("approvals.toml")?;
+    let merger = "[gate.merge.merger]\n";
+    assert!(table.contains(merger), "{table}");
+    for (by, ending) in [
+        ("company", "merges it"),
+        ("manager", "merges it, for a manager of {id} alone. "),
+        ("owner", "merges it once "),
+    ] {
+        let row = format!("{merger}\"this.computer/shop\" = \"{by}\"\n");
+        let (case, company) =
+            Case::new().set("approvals.toml", &table.replacen(merger, &row, 1))?;
+        let place = "[[repository]]\nname = \"this.computer/shop\"\ncheckout = \"shop\"\nmain = \"main\"\n\n[owner]";
+        let settings = settings("company").replacen("[owner]", place, 1);
+        fs::write(company.path().join("bin/co-test.toml"), settings)?;
+        let shop = case.home.path().join("shop");
+        fs::create_dir(&shop)?;
+        shop.init("main");
+        fs::write(shop.join("a.txt"), "one\n")?;
+        shop.commit_paths(&["a.txt"], "a.txt");
+        let adds = ["task", "repos", &case.task, "add", "this.computer/shop"];
+        let ran = case.co("manager", &adds, &shop);
+        assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+        let clone = Checkout::on("main");
+        let origin = shop.display().to_string();
+        clone.path().run(&["remote", "add", "origin", &origin]);
+        clone.path().run(&["pull", "-q", "origin", "main"]);
+        let change = case.unshown_in(clone);
+        for key in ["developer", "team-lead", "peer"] {
+            change.heard_after(key);
+        }
+        let id = &case.task;
+        let begins = format!(
+            "{id}: every review of C-0001 is in. `co change merge C-0001` {}",
+            ending.replace("{id}", id)
+        );
+        let sent = case.sent.lock().expect("the messages");
+        let texts: Vec<&str> = sent.iter().map(|one| one.text.as_str()).collect();
+        let word = texts.iter().find(|text| text.starts_with(&begins));
+        let word = word.ok_or_else(|| format!("{by}: {texts:#?}"))?;
+        assert_eq!(by == "manager", word.contains("for a manager"), "{word}");
+        assert!(by != "owner" || !word.contains("ask "), "{word}");
+    }
+    Ok(())
+}
+
 /// Break: tell nobody where the author left while the task's lead and manager rest.
 #[test]
 fn the_managers_hear_of_the_last_review_while_nobody_of_the_task_is_at_work()
@@ -4367,6 +4424,7 @@ fn a_manager_outside_the_task_reads_who_merges_its_change() -> Result<(), Box<dy
             change: &change,
             to,
             owners: owners.to_vec(),
+            whose: Some(Ruling::Company),
             merges_here: true,
             roster: &roster,
             gone: &gone,
@@ -4376,7 +4434,11 @@ fn a_manager_outside_the_task_reads_who_merges_its_change() -> Result<(), Box<dy
     let merges =
         format!("{id}: every review of C-0001 is in. `co change merge C-0001` merges it");
     let owners = ["team-lead", "manager"];
-    assert_eq!(told("local_developer", &owners), format!("{merges}."));
+    let author = told("local_developer", &owners);
+    let refused = format!("{merges}, for a team-lead or manager of {id} alone. ");
+    assert!(author.starts_with(&refused), "{author}");
+    let may = told("local_developer", &["developer"]);
+    assert_eq!(may, format!("{merges}."));
     assert_eq!(
         told(MANAGER, &owners),
         format!(

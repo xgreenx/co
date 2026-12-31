@@ -233,14 +233,17 @@ fn a_watch_that_cannot_read_says_so_once_and_ends_no_alarm() {
     let blind = bench.told_at(4, None);
     let text = &one(&blind).text;
     assert!(
-        text.contains("the watch `site`, which can tell no alarm"),
+        text.contains(
+            "the reading of the watch `site`, without which it tells no alarm, since "
+        ),
         "{text}"
     );
     assert_eq!(bench.told_at(5, None), []);
 
     let sees = bench.told_at(6, Some("no answer"));
     let text = &one(&sees).text;
-    assert!(text.contains("Works again"), "{text}");
+    let works = "**Works again:**\n- the reading of the watch `site`, without which it tells no alarm, which failed from ";
+    assert!(text.contains(works), "{text}");
 }
 
 /// Break: leave a watch that failed due, and one at an hour runs at each pass of one at a minute.
@@ -681,4 +684,27 @@ fn a_lead_hears_each_change_of_an_alarm_for_a_role_that_nobody_has() {
         let sent = bench.sent_at(minute, text);
         assert_eq!(addresses(&sent), [TEAM_LEAD], "{text:?}: {sent:#?}");
     }
+}
+
+/// Break: quote the beginning of what a program that failed wrote, and its reader does not learn why.
+#[test]
+fn a_watch_that_cannot_read_is_told_with_the_last_line_of_its_error() {
+    let bench = Bench::new(
+        &SITE
+            .replace("\"show\"", "\"fails\"")
+            .replace("\"3m\"", "\"0s\""),
+    );
+    let lines = "for step in one two three four; do echo \"step $step\" >&2; done";
+    bench
+        .at("build/checks/fails")
+        .script(&format!(
+            "#!/bin/sh\n{lines}\necho 'no route' >&2\nexit 1\n"
+        ))
+        .expect("a program");
+    let mut duty = bench.duty(System::default());
+    duty.pass(&mut WatchesTold::default(), noon())
+        .expect("a pass");
+    let told = Failing::default().after(MANAGER, duty.tried(), noon());
+    let text = told.expect("a message").text;
+    assert!(text.ends_with("\n> no route"), "{text}");
 }
