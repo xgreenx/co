@@ -26,6 +26,8 @@ use co_core::{
     Home,
     Left,
     Live,
+    PrCoworkers,
+    PrOutside,
     PrRow,
     PrSettled,
     PrState,
@@ -71,6 +73,7 @@ use co_fixtures::{
         TaskFolder,
         URL,
         commit_id,
+        found,
         linked,
         pull,
         session,
@@ -126,6 +129,12 @@ use co_watch::{
         CallNews,
         Calls,
         Looked as CallsLooked,
+    },
+    coworkers::{
+        self,
+        CoworkerNews,
+        Coworkers,
+        Replying,
     },
     crowded::Crowded,
     duty::{
@@ -710,6 +719,26 @@ impl Company {
             settings: settings(StaffLimits::default()),
             ours: Default::default(),
             hidden: Default::default(),
+            strangers: Default::default(),
+        }
+    }
+
+    fn coworkers(&self) -> Coworkers<FakeGitHub> {
+        let set = settings(StaffLimits::default());
+        Coworkers {
+            staff: self.staff(),
+            sends: self.desk.duties.sends.clone(),
+            github: Arc::clone(&self.github),
+            replying: Arc::new(Replying {
+                store: Arc::clone(&self.desk.store),
+                acting: Arc::clone(&self.github) as Arc<_>,
+                settings: set.clone(),
+            }),
+            build: set.now().build.clone(),
+            carry: self.desk.carry(&self.github),
+            turns: none_carried(),
+            news: CoworkerNews::of(Arc::clone(&self.desk.room)),
+            looked: coworkers::Looked::default(),
         }
     }
 
@@ -1059,6 +1088,39 @@ fn the_rounds_duty_asks_for_all_requests_at_once() {
         company.turns(company.round_tells())
     });
     line(RoundTells::<Hands>::NAME).holds_costs(&few, &many);
+}
+
+/// Breaks: ask for the head of each request by a call of its own; read a task once more for each of its looks; or read what people wrote
+/// again though nothing happened.
+#[test]
+fn the_coworkers_duty_reads_a_request_again_only_once_something_happened() {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, Requests::Asked);
+        let tasks = company.desk.tasks.store().reading().tasks().unwrap();
+        for task in tasks.iter() {
+            for url in task.linked_prs().cloned() {
+                let outside = PrOutside {
+                    url: url.clone(),
+                    author: "bo".to_owned(),
+                };
+                let found = Verdict {
+                    subject: Subject::from(&url).into(),
+                    findings: vec![found()],
+                    ..verdict_of("developer", Decision::Changes)
+                };
+                let bodies: [Body; 3] =
+                    [outside.into(), PrCoworkers { url }.into(), found.into()];
+                for body in bodies {
+                    let written = &company.desk.tasks;
+                    written
+                        .append(&task.id, &session(MEMBER), body, None)
+                        .unwrap();
+                }
+            }
+        }
+        company.turns(company.coworkers())
+    });
+    line(Coworkers::<FakeGitHub>::NAME).holds_costs(&few, &many);
 }
 
 #[test]

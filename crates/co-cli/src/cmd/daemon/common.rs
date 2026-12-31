@@ -88,6 +88,7 @@ use co_watch::{
         ConflictsHeard,
     },
     conversations::stirs::Stirs,
+    coworkers::CoworkerNews,
     crowded::{
         Crowd,
         OpenPulls,
@@ -270,6 +271,8 @@ pub struct Common<'d> {
     pub merges: OfferNews,
     /// What hears of a push to a pull request and of a person's review.
     pub approvals: ApprovalNews,
+    /// What hears of anything that happens to a request, for what coworkers are owed there.
+    pub coworkers: CoworkerNews,
     /// What keeps each request from merging by itself, as it was judged last.
     pub merge_looks: MergeLooks<LiveLines>,
     /// What hears of the requests whose reviewers are called.
@@ -543,6 +546,7 @@ impl<'d> Common<'d> {
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
             approvals: ApprovalNews::of(Arc::clone(&room)),
+            coworkers: CoworkerNews::of(Arc::clone(&room)),
             merge_looks,
             calls,
             idle: Arc::new(idle),

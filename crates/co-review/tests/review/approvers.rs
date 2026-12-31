@@ -2,6 +2,14 @@
 
 use co_core::{
     Decision,
+    GoesOut,
+    Mend,
+    OwedEnd,
+    OwedEnded,
+    PrCoworkers,
+    PrOutside,
+    PullRequestRef,
+    Tags,
     Verdict,
 };
 use co_fixtures::{
@@ -10,6 +18,7 @@ use co_fixtures::{
         HEAD,
         URL,
         commit_id,
+        found,
         verdict_of,
     },
 };
@@ -19,6 +28,7 @@ use co_github::{
     ReviewDecision,
     ReviewState,
 };
+use co_store::task::Tasks as _;
 
 use crate::{
     fixture::{
@@ -162,5 +172,54 @@ fn the_approval_is_due_once_the_round_ends_and_undue_while_somebody_stops_it() -
     let veto = vec![review(1, ReviewState::ChangesRequested)];
     vetoed.posted.insert(URL.to_owned(), veto);
     assert_eq!(comes(&reviewed()?, &vetoed)?, undue);
+    Ok(())
+}
+
+/// Breaks: approve on GitHub before the coworker who opened the request read what was found; take an approval back for that; or wait on
+/// once they read it.
+#[test]
+fn a_coworkers_request_is_approved_once_its_author_was_sent_the_findings() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let url: PullRequestRef = URL.parse()?;
+    let outside = PrOutside {
+        url: url.clone(),
+        author: "bo".to_owned(),
+    };
+    desk.write_as("manager", outside)?;
+    desk.write_as("manager", PrCoworkers { url: url.clone() })?;
+    let github = unapproved()?;
+    let comes =
+        || -> Outcome<Approval> { Ok(desk.co("team-lead").approval(&github, &url)?) };
+    assert!(
+        matches!(comes()?, Approval::Due { .. }),
+        "nothing was found"
+    );
+    let later = Tags {
+        mend: Some(Mend::Later),
+        goes_out: Some(GoesOut::Yes),
+        ..found()
+    };
+    let approved = Verdict {
+        findings: vec![later],
+        ..approve(URL, "developer", &[])
+    };
+    desk.write_as("peer", approved)?;
+    assert_eq!(comes()?, Approval::Open);
+    let why = desk.refuses_approval(&github, "team-lead")?;
+    assert!(why.contains("co pr reply"), "{why}");
+    let owed = desk.store().load(&desk.task)?.owed(&url, &[]);
+    for one in owed {
+        let end = OwedEnd::Sent(format!("{URL}#issuecomment-9"));
+        let sent = OwedEnded {
+            url: url.clone(),
+            item: one.item,
+            end,
+        };
+        desk.write_as("manager", sent)?;
+    }
+    assert!(
+        matches!(comes()?, Approval::Due { .. }),
+        "all of it was sent"
+    );
     Ok(())
 }

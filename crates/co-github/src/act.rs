@@ -20,7 +20,10 @@ use co_core::{
     Repo,
     RunRef,
     Sha,
-    company::OWNER_LOGIN,
+    company::{
+        APP_LOGIN,
+        OWNER_LOGIN,
+    },
 };
 use co_sys::FileLock;
 use serde::{
@@ -42,6 +45,7 @@ use crate::{
 };
 
 pub(crate) mod action_file;
+mod comment;
 pub(crate) mod doers;
 pub(crate) mod folder;
 pub(crate) mod form;
@@ -73,6 +77,15 @@ pub enum Act {
         pr: PullRequestRef,
         /// The commit it ends at.
         head: Sha,
+    },
+    /// Writes a comment on a pull request.
+    Comment {
+        /// The pull request.
+        pr: PullRequestRef,
+        /// The commit that it speaks of.
+        head: Sha,
+        /// What it says.
+        text: String,
     },
     /// Starts a workflow on a branch. GitHub starts it on whatever the branch ends at by then.
     StartWorkflow {
@@ -184,13 +197,17 @@ impl Act {
                 Kind::Apply
             }
             Act::PublishRelease { .. } => Kind::Release,
+            // The App writes it, whoever does the other acts of the kind.
+            Act::Comment { .. } => Kind::Approve,
         }
     }
 
     /// The repository it is done in.
     pub fn repo(&self) -> &Repo {
         match self {
-            Act::Merge { pr, .. } | Act::Approve { pr, .. } => &pr.repo,
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } | Act::Comment { pr, .. } => {
+                &pr.repo
+            }
             Act::StartWorkflow { repo, .. } | Act::PublishRelease { repo, .. } => repo,
             Act::Rerun { run, .. }
             | Act::Cancel { run, .. }
@@ -201,7 +218,9 @@ impl Act {
     /// The pull request it is about; none for a run's, a workflow's or a release's.
     pub fn pr(&self) -> Option<&PullRequestRef> {
         match self {
-            Act::Merge { pr, .. } | Act::Approve { pr, .. } => Some(pr),
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } | Act::Comment { pr, .. } => {
+                Some(pr)
+            }
             Act::StartWorkflow { .. }
             | Act::Rerun { .. }
             | Act::Cancel { .. }
@@ -215,6 +234,7 @@ impl Act {
         match self {
             Act::Merge { head, .. }
             | Act::Approve { head, .. }
+            | Act::Comment { head, .. }
             | Act::StartWorkflow { head, .. }
             | Act::Rerun { head, .. }
             | Act::Cancel { head, .. }
@@ -229,6 +249,7 @@ impl Act {
         match &mut act {
             Act::Merge { head: at, .. }
             | Act::Approve { head: at, .. }
+            | Act::Comment { head: at, .. }
             | Act::StartWorkflow { head: at, .. }
             | Act::Rerun { head: at, .. }
             | Act::Cancel { head: at, .. }
@@ -242,7 +263,9 @@ impl Act {
     /// workflow's runs, the repository's releases.
     pub fn page(&self) -> String {
         match self {
-            Act::Merge { pr, .. } | Act::Approve { pr, .. } => pr.to_string(),
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } | Act::Comment { pr, .. } => {
+                pr.to_string()
+            }
             Act::Rerun { run, .. }
             | Act::Cancel { run, .. }
             | Act::ApproveRun { run, .. } => run.to_string(),
@@ -296,7 +319,7 @@ pub struct Before {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub program: bool,
     /// GitHub's number of the newest one there of what the act makes: a run of the workflow, a review of the pull
-    /// request.
+    /// request, a comment on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newest: Option<u64>,
     /// The approvals the run has that waits for one more.
@@ -315,6 +338,20 @@ pub struct Before {
 }
 
 impl Before {
+    /// What stood on a pull request at `at`, whose newest comment was `newest`, before the App wrote another one.
+    pub fn comment(at: At, newest: Option<u64>) -> Before {
+        Before {
+            at,
+            by: APP_LOGIN.get().map(str::to_owned),
+            program: false,
+            newest,
+            approvals: Vec::new(),
+            base: None,
+            draft: false,
+            pressed: false,
+        }
+    }
+
     /// Whether the owner's account does it; never where the company names none.
     fn by_owner(&self) -> bool {
         self.by.as_deref().is_some_and(|by| by == OWNER_LOGIN)

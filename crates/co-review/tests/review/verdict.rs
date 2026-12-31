@@ -831,6 +831,7 @@ fn a_seat_records_typed_fields_with_no_run_file() -> Outcome {
         place: "build/co/task.py:3".into(),
         severity: Some(Severity::Medium),
         mend: Some(Mend::Now),
+        goes_out: None,
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".into(),

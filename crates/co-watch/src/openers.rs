@@ -1,5 +1,6 @@
-//! Who opened the requests that rows of the open plans review: one that someone outside the company opened is recorded in
-//! the task whose plan names it, since the owner's stop holds no review of it.
+//! Who opened the requests that the open tasks link or review: one that someone outside the company opened is recorded in the
+//! task, since the owner's stop holds no review of it, and whether that is a coworker, whom GitHub names one of the
+//! repository's own people.
 
 use std::{
     collections::{
@@ -11,10 +12,14 @@ use std::{
 };
 
 use co_core::{
+    PrCoworkers,
     PrOutside,
     PullRequestRef,
 };
-use co_github::GitHub;
+use co_github::{
+    Answers,
+    GitHub,
+};
 use co_store::{
     settings::Settings,
     store::Store,
@@ -36,10 +41,10 @@ use crate::{
 
 /// How long a new row may wait for its request's opener.
 const PACE: Duration = Duration::from_secs(60);
-/// How long a request that GitHub does not show is not asked for again.
+/// How long a request that GitHub does not show, or a stranger's, is not asked for again.
 const HIDDEN: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The duty that asks GitHub who opened each request that a row reviews.
+/// The duty that asks GitHub who opened each request that a row reviews, and whether whoever did from outside is a coworker.
 pub struct Openers<G> {
     /// The store, whose plans it reads and whose logs it writes.
     pub store: Arc<Store>,
@@ -51,6 +56,8 @@ pub struct Openers<G> {
     pub ours: BTreeSet<PullRequestRef>,
     /// The requests that GitHub answered it does not show, as a mistyped link is, and when each was asked for.
     pub hidden: BTreeMap<PullRequestRef, Timestamp>,
+    /// The requests of strangers, and when each was looked at: a stranger may be invited later.
+    pub strangers: BTreeMap<PullRequestRef, Timestamp>,
 }
 
 impl<G> Openers<G> {
@@ -72,6 +79,62 @@ impl<G> Openers<G> {
         }
         Ok(unknown)
     }
+
+    /// Each open request that somebody outside opened and of whom it is not known whether they are a coworker, with its tasks.
+    fn unplaced(&self) -> Result<BTreeMap<PullRequestRef, BTreeSet<String>>, LoadError> {
+        let mut unplaced = BTreeMap::<_, BTreeSet<String>>::new();
+        for task in self.store.tasks()?.tasks.iter().filter(|task| task.open()) {
+            for (change, _) in &task.outside {
+                let Some(pr) = change.pull_request() else {
+                    continue;
+                };
+                if !task.settled.contains_key(change)
+                    && !task.is_coworkers(change)
+                    && !self.strangers.contains_key(pr)
+                {
+                    unplaced
+                        .entry(pr.clone())
+                        .or_default()
+                        .insert(task.id.clone());
+                }
+            }
+        }
+        Ok(unplaced)
+    }
+
+    /// Writes down which of the requests from outside are a coworker's, all asked in one call.
+    fn places(&mut self, now: Timestamp) -> Result<(), PassError>
+    where
+        G: GitHub,
+    {
+        let unplaced = self.unplaced()?;
+        if unplaced.is_empty() {
+            return Ok(());
+        }
+        let asked: Vec<PullRequestRef> = unplaced.keys().cloned().collect();
+        let heads = match self.github.heads(&asked).and_then(Answers::whole) {
+            Ok(heads) => heads,
+            Err(error) => {
+                tracing::warn!(%error, "co_watch::openers::Openers::places: whether coworkers opened the requests from outside is not known");
+                return Ok(());
+            }
+        };
+        for (pr, tasks) in unplaced {
+            if !heads.get(&pr).is_some_and(|head| head.member) {
+                self.strangers.insert(pr, now);
+                continue;
+            }
+            for task in tasks {
+                let theirs = PrCoworkers { url: pr.clone() };
+                self.store.came(
+                    &task,
+                    theirs.into(),
+                    &self.settings.now().config.routing,
+                )?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Openers<G> {
@@ -86,8 +149,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Openers<G> {
     /// A call that GitHub does not answer is made again at the next pass, one for a request that it does not show a day
     /// later; the stop holds the review until then.
     fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, PassError> {
-        self.hidden
-            .retain(|_, asked| now.duration_since(*asked).unsigned_abs() < HIDDEN);
+        let is_new =
+            |asked: &Timestamp| now.duration_since(*asked).unsigned_abs() < HIDDEN;
+        self.hidden.retain(|_, asked| is_new(asked));
+        self.strangers.retain(|_, asked| is_new(asked));
         for (pr, tasks) in self.unknown()? {
             let request = match self.github.pull_request(
                 Some(&pr.to_string()),
@@ -119,6 +184,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Openers<G> {
                 )?;
             }
         }
+        self.places(now)?;
         Ok(Vec::new())
     }
 }

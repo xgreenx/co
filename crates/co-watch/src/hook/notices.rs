@@ -633,7 +633,9 @@ impl<G: GitHub> Teller<G> {
             }
         };
         let mut untold = Ok(());
-        for told in &told {
+        // What people write on a coworker's request is its team lead's to answer, who hears of it by the duty `coworkers`.
+        let is_coworkers = self.linking(pr).iter().any(|task| task.is_coworkers(pr));
+        for told in told.iter().filter(|_| !is_coworkers) {
             untold = self.say(&linked, &url, told).and(untold);
         }
         self.tell_reviewers(pr, &told).and(untold)

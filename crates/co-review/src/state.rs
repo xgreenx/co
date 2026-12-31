@@ -177,6 +177,8 @@ struct Recorded {
     covers: Option<String>,
     /// Whether several members took open rows that it is for.
     is_of_several: bool,
+    /// Whether a coworker opened it.
+    is_coworkers: bool,
     asks_owner: bool,
 }
 
@@ -195,6 +197,8 @@ pub struct State {
     covers: Option<String>,
     /// Whether several members took open rows that it is for: each one's part has commits of its own.
     pub(crate) is_of_several: bool,
+    /// Whether a coworker opened it, who is owed what the reviews say.
+    pub(crate) is_coworkers: bool,
     /// Whether any task asks the owner about its merges.
     pub(crate) asks_owner: bool,
     /// The requests that its head joins, once somebody asked.
@@ -1075,6 +1079,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             tags,
             covers,
             is_of_several,
+            is_coworkers,
             asks_owner,
         } = self.recorded(pr, &standing.ci.head)?;
         let base = &tips.base.tip;
@@ -1100,6 +1105,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reviews,
             covers,
             is_of_several,
+            is_coworkers,
             asks_owner,
             joins,
             helps,
@@ -1312,6 +1318,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             tags,
             covers,
             is_of_several,
+            is_coworkers,
             asks_owner,
         } = self.recorded(pr, &kept.ci.head)?;
         let state = State {
@@ -1325,6 +1332,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reviews,
             covers,
             is_of_several,
+            is_coworkers,
             asks_owner,
             joins: Joins::default(),
             helps,
@@ -1490,6 +1498,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             tags: tags.collect(),
             covers: covers.flatten(),
             is_of_several: self.is_of_several(&listing, pr)?,
+            is_coworkers: task.is_some_and(|task| task.is_coworkers(pr)),
             asks_owner: listing.asks_owner(),
         })
     }

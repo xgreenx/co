@@ -422,6 +422,7 @@ fn link(number: u64, name: &str) -> Link {
         files: vec!["src/brakes.rs".to_owned()],
         default: None,
         pushed: None,
+        coworkers: false,
         from: LinkedFrom {
             branch: Some(name.to_owned()),
             head: Some(commit_id(HEAD)),

@@ -78,14 +78,19 @@ impl Case {
         };
         let begins = |session: &str| unmoved.iter().all(|one| one.session != session);
         let next = offers.next(keeps, begins)?;
-        assert!(next.iter().all(|next| next.apart));
+        assert!(next.iter().all(|next| next.room == Room::Apart));
         Ok(next.into_iter().map(|next| next.session).collect())
     }
 
     /// The chat of `chat` goes on with [`ASKED`] in a conversation that knows nothing else.
     fn asks(&self, chat: &Chat) -> Outcome {
         self.next_of(chat, ASKED)?;
-        self.set(|state| state.next.iter_mut().for_each(|next| next.apart = true));
+        self.set(|state| {
+            state
+                .next
+                .iter_mut()
+                .for_each(|next| next.room = Room::Apart)
+        });
         Ok(())
     }
 }

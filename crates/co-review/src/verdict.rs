@@ -37,6 +37,7 @@ use co_core::{
     TaskId,
     Verdict,
     VerdictAct,
+    WordAnswered,
     Work,
 };
 use co_store::{
@@ -515,6 +516,28 @@ impl Company<'_> {
         tried.err().filter(|_| !passes)
     }
 
+    /// Writes down what this session answers coworkers with: a team lead reads each before it goes out.
+    pub fn answers_words(
+        &mut self,
+        answers: Vec<WordAnswered>,
+    ) -> Result<(), CompanyError> {
+        for one in &answers {
+            self.clean(&one.text)?;
+        }
+        let store = self.store;
+        store.write(|write| {
+            for one in &answers {
+                let listing = write.tasks()?;
+                let Some(task) = listing.task_of(&(&one.url).into()) else {
+                    return Err(Refusal::new(format!("no task links {}", one.url)).into());
+                };
+                let task = task.id.clone();
+                self.append(write, &task, one.clone().into(), None)?;
+            }
+            Ok(())
+        })
+    }
+
     /// `write`'s result, the carry answering it from what it read before ([`Carries::hold`]) and from GitHub again
     /// after it.
     fn carried<T>(&mut self, write: impl FnOnce(&mut Self) -> T) -> T {
@@ -729,6 +752,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             if let Some(why) = typed.refusal(&head.files, &prior) {
                 return Err(why.into());
             }
+            if task.is_coworkers(on_pr.change) {
+                typed.may_go_out()?;
+            }
             let found = prior.last().map(|one| one.at);
             let times = task.verdict_times(on_pr.change, voice, &role);
             let lead = self.config.roles.holder(TEAM_LEAD);
@@ -854,6 +880,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let rendered = typed.text(since.as_ref().map(|base| &base.sha), &said);
             self.clean(&rendered)?;
             text = Some(rendered);
+        }
+        if let Some(on_pr) = pr
+            && decision == Decision::Changes
+            && asked.typed.is_none()
+            && task.is_coworkers(on_pr.change)
+        {
+            return Err(Refusal::new(format!(
+                "a coworker opened {subject}, and a team lead sends them each finding: write yours as typed fields and record `co \
+                 verdict {task_id} {subject} --sha <head> --findings <file.json>`"
+            ))
+            .into());
         }
         if let Some(on_pr) = pr
             && decision == Decision::Approve

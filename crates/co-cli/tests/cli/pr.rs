@@ -3227,6 +3227,7 @@ fn a_request_with_a_grave_finding_open_is_not_joined() {
             place: "c.txt:1".into(),
             severity: Some(Severity::Medium),
             mend: None,
+            goes_out: None,
             trigger: Trigger::Realistic,
             fix: Fix::Small,
             rule: "none".into(),

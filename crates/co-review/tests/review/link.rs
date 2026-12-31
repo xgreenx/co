@@ -128,6 +128,7 @@ impl Pr {
             files: files.iter().map(|file| (*file).to_owned()).collect(),
             default: None,
             pushed: None,
+            coworkers: false,
             from: LinkedFrom {
                 branch: Some(branch.to_owned()),
                 head: Some(commit_id(HEAD)),

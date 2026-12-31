@@ -23,6 +23,7 @@ use co_core::{
     Build,
     Env,
     Home,
+    Repo,
     company::PROGRAM_REPOSITORY,
 };
 use tempfile::TempDir;
@@ -598,6 +599,33 @@ fn a_public_repository_s_own_name_is_no_name() -> Outcome {
     assert_eq!(
         link(&format!("{}/other", login())),
         format!("text:1: {}\n", login())
+    );
+    Ok(())
+}
+
+/// A request's own repository is no secret to who reads it. Breaks: refuse its name there, or let out that of another one of its owner's,
+/// an id or a credential beside it.
+#[test]
+fn a_request_may_name_its_own_repository_and_no_other_of_its_owner_s() -> Outcome {
+    let names = Company::new()?.names()?;
+    let own: Repo = format!("{}/shop", login()).parse()?;
+    let on = |text: &str| names.text_on(text, &own).to_string();
+    assert_eq!(
+        on(&format!("see https://github.com/{own}/pull/9 there")),
+        ""
+    );
+    assert_eq!(on(&format!("the job of {}", login())), "");
+    assert_eq!(on(&PROGRAM_REPOSITORY), "");
+    let other = format!("{}/vault", login()).to_lowercase();
+    assert_eq!(
+        on(&format!("as {other}/src does")),
+        format!("text:1: {other}\n")
+    );
+    let id = format!("P-{}", 1234);
+    assert_eq!(on(&format!("{own} by {id}")), format!("text:1: {id}\n"));
+    assert_eq!(
+        on(&format!("{own} has {}", token())),
+        "text:1: a credential\n"
     );
     Ok(())
 }

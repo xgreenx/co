@@ -264,6 +264,7 @@ fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
         place: "build/co/task.py:3".to_owned(),
         severity: Some(Severity::Medium),
         mend: Some(Mend::Now),
+        goes_out: None,
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".to_owned(),

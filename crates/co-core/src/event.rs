@@ -211,6 +211,22 @@ pub enum Scope {
     Since,
 }
 
+/// Whether a finding goes out to the coworker whose request it is about, as its reviewer says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GoesOut {
+    /// It does.
+    Yes,
+    /// It stays with us: by it somebody takes funds.
+    Money,
+    /// It stays with us: it is about a key or a credential.
+    Keys,
+    /// It stays with us: it is about a design that is not told yet.
+    Design,
+}
+
+crate::named!(GoesOut);
+
 /// A finding of a typed verdict as its event keeps it: where it is, its tags and its text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tags {
@@ -223,6 +239,9 @@ pub struct Tags {
     /// What becomes of it, as its reviewer said; none in a line of an earlier version, of which [`Tags::mends`] tells it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mend: Option<Mend>,
+    /// Whether a coworker reads it on their request; none where its reviewer was not asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_out: Option<GoesOut>,
     /// Who can reach it.
     pub trigger: Trigger,
     /// What its fix costs.
@@ -269,6 +288,85 @@ pub struct Raised {
     pub at: At,
     /// The finding's number, from 1.
     pub finding: usize,
+}
+
+/// What the coworker is owed whose request is reviewed.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OwedItem {
+    /// To read this finding.
+    Finding(Raised),
+    /// To read that this one, which they were sent, is no longer asked for.
+    TakenBack(Raised),
+    /// An answer to what they wrote.
+    Word {
+        /// Its page.
+        page: String,
+        /// Since when it says what it says: an edited one is another.
+        since: At,
+    },
+}
+
+/// How an item that a coworker was owed ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OwedEnd {
+    /// They read it at this link.
+    Sent(String),
+    /// It stays off the request: how they were told of it, or why not.
+    Kept(String),
+    /// It needs no answer, and why.
+    NeedsNone(String),
+}
+
+/// An item that a coworker was owed ended. Each has one end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwedEnded {
+    /// Their request.
+    pub url: PullRequestRef,
+    /// The item.
+    pub item: OwedItem,
+    /// How it ended.
+    pub end: OwedEnd,
+}
+
+/// A comment for a coworker is about to be posted: from here on it is looked for on GitHub, and never posted a second time by
+/// itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyBegun {
+    /// Their request.
+    pub url: PullRequestRef,
+    /// The commit that the review judged.
+    pub head: Sha,
+    /// What it tells.
+    pub items: Vec<OwedItem>,
+    /// The comment.
+    pub text: String,
+    /// GitHub's number of the newest comment there before it; none without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<u64>,
+}
+
+/// The comment that was about to be posted is not on GitHub, so what it was to tell is owed as before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyUndone {
+    /// The request.
+    pub url: PullRequestRef,
+    /// Why.
+    pub why: String,
+}
+
+/// What a reviewer answers a coworker's words with: the team lead reads it before it is sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordAnswered {
+    /// The coworker's request.
+    pub url: PullRequestRef,
+    /// The page of their words.
+    pub page: String,
+    /// Since when they say what they say.
+    pub since: At,
+    /// The answer.
+    pub text: String,
 }
 
 /// What ended a finding, as a later verdict on its change says.
@@ -1280,6 +1378,13 @@ pub struct PrOutside {
     pub author: String,
 }
 
+/// GitHub names whoever outside the company opened a PR one of the repository's own people: it is a coworker's, no stranger's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrCoworkers {
+    /// The PR's link.
+    pub url: PullRequestRef,
+}
+
 /// The state on GitHub of a PR, linked or joined, once it settles or reopens: merged or closed is no one's turn after
 /// it; open is a closed PR reopened, whose turns start again.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1997,6 +2102,11 @@ bodies! {
     PrLook => "pr-look",
     PrHelped => "pr-helped",
     PrOutside => "outside",
+    PrCoworkers => "coworkers",
+    OwedEnded => "owed-ended",
+    ReplyBegun => "reply-begun",
+    ReplyUndone => "reply-undone",
+    WordAnswered => "word-answered",
     PrSettled => "settled",
     Published => "published",
     RunOver => "run-over",

@@ -21,6 +21,7 @@ mod hold;
 mod join;
 mod judged_by;
 pub(crate) mod land;
+mod latest;
 mod leave;
 mod link;
 mod look;
@@ -31,6 +32,7 @@ mod plan;
 mod point;
 mod propose;
 mod push;
+pub(crate) mod reply;
 mod resolve;
 mod rounds;
 mod route;
@@ -168,6 +170,7 @@ pub use join::{
     Reached,
 };
 pub use land::LandArgs;
+pub use latest::WordsArgs;
 pub use leave::LeaveArgs;
 pub use link::LinkArgs;
 pub use look::LookArgs;
@@ -181,6 +184,12 @@ pub use push::{
     Landing,
     PushArgs,
     Pushing,
+};
+pub use reply::{
+    Replies,
+    ReplyArgs,
+    ReplyAsk,
+    ReplyRoute,
 };
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
@@ -311,6 +320,8 @@ handed! {
         First(FirstArgs),
         Apart(ApartArgs),
         Says(SaysArgs),
+        Words(WordsArgs),
+        Reply(ReplyArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
         HandUp(HandUpArgs),

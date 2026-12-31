@@ -83,6 +83,7 @@ pub mod press;
 pub mod program;
 pub mod push;
 pub mod reading;
+pub mod reply;
 pub mod round;
 pub mod scope;
 pub mod sets;

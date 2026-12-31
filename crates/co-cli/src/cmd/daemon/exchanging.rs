@@ -43,6 +43,7 @@ use co_store::{
     assignments::{
         Assignments,
         Goes,
+        Room,
     },
     exchanges::Exchanges,
     roster::Roster,
@@ -403,7 +404,10 @@ impl Chats for LiveChats {
             next.push(Next {
                 session: session.clone(),
                 action: ahead.kept_by.clone(),
-                apart: matches!(ahead.goes, Some(Goes::Itself { apart: true })),
+                room: match ahead.goes {
+                    Some(Goes::Itself { room }) => room,
+                    Some(Goes::Along) | None => Room::Any,
+                },
                 // What it read for a review stays with the conversation, which it goes back to.
                 read: match is_row {
                     true => self.looks.read_since(session, ahead.took),

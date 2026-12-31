@@ -32,6 +32,7 @@ use crate::{
         main_ref,
     },
     git_dir::GitDir,
+    globs::Globs,
     heard::{
         Seen,
         heard,
@@ -55,6 +56,7 @@ use crate::{
         MANAGER,
         RoleNames,
     },
+    row_id::DecisionId,
     subject::Repo,
 };
 
@@ -501,6 +503,12 @@ impl Build {
         Ok(asked.collect())
     }
 
+    /// What stays with us of the reviews of coworkers' requests by a decision of the owner, as `reviews.toml` lists it.
+    pub fn kept_back(&self) -> Result<Vec<ClosedPaths>, ConfigError> {
+        let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
+        Ok(reviews.unwrap_or_default().kept_back)
+    }
+
     /// How long the printed text of a review is, as `reviews.toml` sets it.
     pub fn review_length(&self) -> Result<ReviewLength, ConfigError> {
         let reviews = self.read_if_there::<Reviews>(REVIEWS)?;
@@ -893,6 +901,20 @@ struct Reviews {
     printed: ReviewLength,
     #[serde(default)]
     round: Vec<AskedRound>,
+    #[serde(default)]
+    kept_back: Vec<ClosedPaths>,
+}
+
+/// What no coworker reads on a request before the owner says so, as `reviews.toml` lists it under `[[kept_back]]`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClosedPaths {
+    /// The repository.
+    pub repo: Repo,
+    /// The files whose findings stay with us.
+    pub paths: Globs,
+    /// The owner's decision that closes them.
+    pub decision: DecisionId,
 }
 
 /// One more round of a review, as `reviews.toml` lists it under `[[round]]`.

@@ -233,7 +233,8 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 approves,
             } => (pr, head, Some((base, *how)), *approves),
             Act::Approve { pr, head } => (pr, head, None, true),
-            Act::StartWorkflow { .. }
+            Act::Comment { .. }
+            | Act::StartWorkflow { .. }
             | Act::Rerun { .. }
             | Act::Cancel { .. }
             | Act::ApproveRun { .. }
@@ -304,6 +305,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 | StopKind::Veto { by_rule: false }
                 | StopKind::Owners(_)
                 | StopKind::Bond(_)
+                | StopKind::Owed
                 | StopKind::Review
                 | StopKind::Run
                 | StopKind::ToRead

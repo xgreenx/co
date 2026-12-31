@@ -1,0 +1,325 @@
+//! Coworkers' requests: when a team lead is asked for the comment, and a comment that a stop left open.
+
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::Ordering,
+    },
+    time::Duration,
+};
+
+use co_core::{
+    Body,
+    Decision,
+    GoesOut,
+    OwedEnd,
+    OwedEnded,
+    PrCoworkers,
+    PrOutside,
+    PrSettled,
+    PrState,
+    StaffLimits,
+    Tags,
+    Verdict,
+    WATCHER,
+    Whole as _,
+};
+use co_fixtures::{
+    github::{
+        FakeGitHub,
+        app,
+        head_by,
+    },
+    movers::none_carried,
+    settings::settings,
+    tasks::{
+        HEAD,
+        URL,
+        found,
+        pull,
+        session,
+        verdict_of,
+    },
+};
+use co_github::{
+    Activity,
+    GitHub as _,
+    Login,
+    Note,
+};
+use co_store::task::{
+    Task,
+    Tasks as _,
+};
+use co_watch::{
+    coworkers::{
+        CoworkerNews,
+        Coworkers,
+        CoworkersTold,
+        Looked,
+        Reply,
+        Replying,
+    },
+    duty::{
+        Duty as _,
+        Tell,
+    },
+};
+use jiff::Timestamp;
+
+use crate::duties::Desk;
+
+const LEAD: &str = "local_team-lead";
+
+/// A coworker's request on the staffed task, and the duty over it.
+struct Watched {
+    desk: Desk,
+    github: Arc<FakeGitHub>,
+    duty: Coworkers<FakeGitHub>,
+    told: CoworkersTold,
+}
+
+impl Watched {
+    /// Where the people of the repository wrote `notes` on it.
+    fn with(notes: Vec<Note>) -> Watched {
+        let desk = Desk::new();
+        let mut github = FakeGitHub::new();
+        github
+            .head_states
+            .insert(URL.to_owned(), head_by("bo", HEAD));
+        let wrote = Activity {
+            pushed: None,
+            notes: notes.clone(),
+            opener: Login::from("bo"),
+        };
+        github.activities.insert(URL.to_owned(), wrote);
+        *github.conversations.lock().whole() = BTreeMap::from([(URL.to_owned(), notes)]);
+        let github = Arc::new(github);
+        let duty = Watched::duty(&desk, &github);
+        let watched = Watched {
+            desk,
+            github,
+            duty,
+            told: CoworkersTold::default(),
+        };
+        let outside = PrOutside {
+            url: pull(URL),
+            author: "bo".to_owned(),
+        };
+        watched.writes(WATCHER, outside);
+        watched.writes(WATCHER, PrCoworkers { url: pull(URL) });
+        watched
+    }
+
+    fn duty(desk: &Desk, github: &Arc<FakeGitHub>) -> Coworkers<FakeGitHub> {
+        let set = settings(StaffLimits::default());
+        Coworkers {
+            staff: Arc::clone(&desk.staff),
+            sends: desk.duties.sends.clone(),
+            github: Arc::clone(github),
+            replying: Arc::new(Replying {
+                store: Arc::clone(&desk.store),
+                acting: Arc::clone(github) as Arc<_>,
+                settings: set.clone(),
+            }),
+            build: set.now().build.clone(),
+            carry: desk.carry(github),
+            turns: none_carried(),
+            news: CoworkerNews::of(Arc::clone(&desk.room)),
+            looked: Looked::default(),
+        }
+    }
+
+    fn task(&self) -> Task {
+        self.desk.store.load("T-0001").unwrap()
+    }
+
+    fn writes(&self, member: &str, body: impl Into<Body>) {
+        let tasks = &self.desk.tasks;
+        tasks
+            .append("T-0001", &session(member), body.into(), None)
+            .unwrap();
+    }
+
+    /// The auditor asks for these changes, each with whether it goes out.
+    fn finds(&self, findings: &[(&str, GoesOut)]) {
+        let findings = findings.iter().map(|(text, goes_out)| Tags {
+            text: (*text).to_owned(),
+            goes_out: Some(*goes_out),
+            ..found()
+        });
+        let verdict = Verdict {
+            findings: findings.collect(),
+            ..verdict_of("security-auditor", Decision::Changes)
+        };
+        self.writes("local_security-auditor", verdict);
+    }
+
+    /// When the last verdict was given, and `minutes` after it.
+    fn after(&self, minutes: u64) -> Timestamp {
+        let task = self.task();
+        let at = task.verdicts().next_back().unwrap().at;
+        Timestamp::from(at) + Duration::from_secs(minutes * 60)
+    }
+
+    fn pass(&mut self, now: Timestamp) -> Vec<Tell> {
+        self.duty.pass(&mut self.told, now).unwrap()
+    }
+
+    /// The one ask of a pass at `now`.
+    fn ask(&mut self, now: Timestamp) -> String {
+        let tells = self.pass(now);
+        let [tell] = &tells[..] else {
+            panic!("{tells:?}");
+        };
+        assert_eq!(tell.address, LEAD);
+        tell.text.clone()
+    }
+}
+
+fn wrote(n: u32, author: &str, text: &str) -> Note {
+    Note {
+        author: Login::from(author),
+        at: format!("2026-12-17T10:{n:02}:00+00:00").parse().unwrap(),
+        edited: None,
+        url: format!("{URL}#issuecomment-{n}"),
+        bot: false,
+        says: true,
+        agent: false,
+        member: true,
+        commit: false,
+        text: text.to_owned(),
+    }
+}
+
+/// Breaks: ask the lead before the round is over; not ask at all; put into the ask the words of what stays with us; ask twice for the
+/// same; keep on asking for what has its end; or drop what was found once the request merged.
+#[test]
+fn a_lead_is_asked_once_a_round_is_over_and_told_what_stays_with_us() {
+    let mut watched = Watched::with(Vec::new());
+    watched.finds(&[
+        ("The door opens to anyone.", GoesOut::Yes),
+        ("The key stands in the log.", GoesOut::Keys),
+    ]);
+    assert_eq!(watched.pass(watched.after(1)), []);
+    let over = watched.after(16);
+    assert!(watched.duty.next(over).unwrap() <= over);
+
+    let ask = watched.ask(over);
+    assert!(
+        ask.contains("Findings to read: 1. No longer asked for: 0."),
+        "{ask}"
+    );
+    assert!(
+        ask.contains(&format!("`co pr reply {URL} --send`")),
+        "{ask}"
+    );
+    assert!(
+        ask.contains("- security-auditor 2, `a.txt:3`: `keys`"),
+        "{ask}"
+    );
+    assert!(!ask.contains("The key stands in the log."), "{ask}");
+    assert_eq!(watched.pass(over), []);
+    // A daemon that starts anew has read nothing, and knows its asks.
+    watched.duty = Watched::duty(&watched.desk, &watched.github);
+    assert_eq!(watched.pass(over), []);
+
+    let owed = watched.task().owed(&pull(URL), &[]);
+    let [first, second] = [0, 1].map(|at| owed[at].item.clone());
+    let ends = |item, end| OwedEnded {
+        url: pull(URL),
+        item,
+        end,
+    };
+    watched.writes(
+        LEAD,
+        ends(first, OwedEnd::Sent(format!("{URL}#issuecomment-9"))),
+    );
+    let left = watched.ask(over);
+    assert!(left.contains("Findings to read: 0."), "{left}");
+    watched.writes(
+        LEAD,
+        ends(second, OwedEnd::Kept("told in a call".to_owned())),
+    );
+    assert_eq!(watched.pass(over), []);
+
+    // A merge ends no review: its author reads what was found all the same.
+    let merged = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    watched.desk.tasks.clock().set(watched.after(20));
+    watched.writes(LEAD, merged);
+    watched.finds(&[("It shuts too late.", GoesOut::Yes)]);
+    let ask = watched.ask(watched.after(16));
+    assert!(ask.contains("for a next change of theirs"), "{ask}");
+    let owed = watched.task().owed(&pull(URL), &[]).remove(0).item;
+    watched.writes(
+        LEAD,
+        ends(owed, OwedEnd::Sent(format!("{URL}#issuecomment-10"))),
+    );
+    assert_eq!(watched.pass(watched.after(17)), []);
+}
+
+/// Breaks: leave a coworker's word unasked; take the owner's word or ours for one; or ask for a word that our own comment behind it
+/// answered before the company looked.
+#[test]
+fn a_coworkers_word_waits_for_its_answer() {
+    let ours = Note {
+        author: app(),
+        bot: true,
+        member: false,
+        ..wrote(2, "ours", "It is made for that.")
+    };
+    let mut answered =
+        Watched::with(vec![wrote(1, "bo", "Shall we reuse the lock?"), ours]);
+    let now: Timestamp = "2026-12-17T12:00:00Z".parse().unwrap();
+    assert_eq!(answered.pass(now), []);
+    let answers = OwedEnd::Sent(format!("{URL}#issuecomment-2"));
+    let task = answered.task();
+    let word = Watched::with(vec![wrote(1, "bo", "Shall we reuse the lock?")]);
+    let spoken = word.github.spoken(&pull(URL)).unwrap();
+    let item = word.task().owed(&pull(URL), &spoken).remove(0).item;
+    assert_eq!(task.owed_end(&pull(URL), &item), Some(&answers));
+
+    let mut open = Watched::with(vec![wrote(1, "bo", "Shall we reuse the lock?")]);
+    let ask = open.ask(now);
+    assert!(
+        ask.contains(&format!("* bo, {URL}#issuecomment-1")),
+        "{ask}"
+    );
+    assert!(ask.contains("Their words without an answer: 1."), "{ask}");
+}
+
+/// Breaks: post a comment once more after a stop, or leave it owed though it is there; or keep what it was to tell from the author where it
+/// is not.
+#[test]
+fn a_comment_that_a_stop_left_open_is_looked_for_and_never_posted_again() {
+    for is_there in [true, false] {
+        let mut watched = Watched::with(Vec::new());
+        watched.finds(&[("The door opens to anyone.", GoesOut::Yes)]);
+        let owed = watched.task().owed(&pull(URL), &[]);
+        let reply = Reply {
+            url: pull(URL),
+            head: HEAD.parse().unwrap(),
+            items: vec![owed[0].item.clone()],
+            text: "The door opens to anyone.".to_owned(),
+        };
+        watched.github.is_silent.store(true, Ordering::SeqCst);
+        let replying = Arc::clone(&watched.duty.replying);
+        replying.post("T-0001", reply.clone()).unwrap_err();
+        watched.github.is_silent.store(false, Ordering::SeqCst);
+        if !is_there {
+            watched.github.comments.lock().whole().clear();
+        }
+        let now = watched.after(16);
+        let tells = watched.pass(now);
+        assert_eq!(tells.len(), usize::from(!is_there), "{tells:?}");
+        let task = watched.task();
+        assert!(task.reply_begun(&pull(URL)).is_none());
+        assert_eq!(task.owed(&pull(URL), &[]).is_empty(), is_there);
+        let posted = watched.github.comments.lock().whole().len();
+        assert_eq!(posted, usize::from(is_there));
+    }
+}

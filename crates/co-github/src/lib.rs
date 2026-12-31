@@ -198,6 +198,7 @@ pub use github::{
         Activity,
         Asked,
         Association,
+        AtLine,
         Base,
         BranchChecks,
         Carrier,

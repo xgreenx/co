@@ -1171,13 +1171,13 @@ fn a_review_is_handed_in_by_its_form_alone() {
 }
 
 /// PR 9, reviewed by an auditor in a conversation of its own, with what people wrote on it.
-struct Spoken {
-    desk: Desk,
+pub(super) struct Spoken {
+    pub(super) desk: Desk,
     transcript: PathBuf,
 }
 
 impl Spoken {
-    fn new() -> Spoken {
+    pub(super) fn new() -> Spoken {
         let mut desk = Desk::new();
         desk.case.hire("auditor", "security-auditor");
         let id = "7d0c1f9e-5b2a-4c3d-8e4f-000000000001";
@@ -1192,7 +1192,7 @@ impl Spoken {
     }
 
     /// What a person of the repository wrote, the `n`th.
-    fn note(n: u32, text: &str) -> Note {
+    pub(super) fn note(n: u32, text: &str) -> Note {
         Note {
             author: Login::from("bo"),
             at: format!("2026-12-17T10:{n:02}:00+00:00")
@@ -1209,7 +1209,7 @@ impl Spoken {
         }
     }
 
-    fn says(&mut self, notes: Vec<Note>) {
+    pub(super) fn says(&mut self, notes: Vec<Note>) {
         let github = &mut self.desk.github;
         github.conversations = Mutex::new([(URL.to_owned(), notes.clone())].into());
         let spoken = Activity {
@@ -1221,7 +1221,7 @@ impl Spoken {
     }
 
     /// Fills in the auditor's form with `blanks`, each with what stands in its place.
-    fn fills(&self, blanks: &[(&str, &str)]) {
+    pub(super) fn fills(&self, blanks: &[(&str, &str)]) {
         let form = self.desk.form("auditor").expect("a form");
         let mut text = fs::read_to_string(&form).expect("the form");
         let whole = (r#""read": """#, r#""read": "whole""#);
@@ -1233,7 +1233,7 @@ impl Spoken {
     }
 
     /// `co verdict <link> <words>` of the auditor, and what it printed.
-    fn hands_in(&self, words: &[&str]) -> (Result<Leaves, Refusal>, String) {
+    pub(super) fn hands_in(&self, words: &[&str]) -> (Result<Leaves, Refusal>, String) {
         let mut out = Vec::new();
         let line = [&["verdict", URL], words].concat();
         let handed = self.desk.verdict_by(&mut out, "auditor", &line);
@@ -1385,7 +1385,7 @@ impl Spoken {
     }
 
     /// Writes `said` over the one `blank` of the auditor's form.
-    fn edits(&self, blank: &str, said: &str) {
+    pub(super) fn edits(&self, blank: &str, said: &str) {
         let form = self.desk.form("auditor").expect("a form");
         let text = fs::read_to_string(&form).expect("the form");
         assert_eq!(text.matches(blank).count(), 1, "{blank} in {text}");
@@ -1401,7 +1401,7 @@ impl Spoken {
     }
 
     /// The last verdict of the auditor.
-    fn given(&self) -> Option<Verdict> {
+    pub(super) fn given(&self) -> Option<Verdict> {
         let store = self.desk.case.folder.store();
         let task = store.load(&self.desk.case.task).expect("the task");
         let mut verdicts = task.verdicts().rev();

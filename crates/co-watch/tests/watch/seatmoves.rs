@@ -57,7 +57,10 @@ use co_messages::{
 };
 use co_store::{
     action::Action,
-    assignments::Goes,
+    assignments::{
+        Goes,
+        Room,
+    },
     roster::{
         Assigned,
         Began,
@@ -156,7 +159,10 @@ impl Chats for AtRest {
             Some(Next {
                 session: session.to_owned(),
                 action: ahead.kept_by.clone(),
-                apart: ahead.goes == Some(Goes::Itself { apart: true }),
+                room: match ahead.goes {
+                    Some(Goes::Itself { room }) => room,
+                    Some(Goes::Along) | None => Room::Any,
+                },
                 read: Vec::new(),
             })
         });
@@ -443,7 +449,7 @@ fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
     let back = Next {
         session: AUTHOR.to_owned(),
         action: WORK.parse()?,
-        apart: false,
+        room: Room::Any,
         read: Vec::new(),
     };
     case.seats.leave(AUTHOR, URL)?;
@@ -552,7 +558,7 @@ fn an_author_goes_on_in_no_review_that_knows_other_things() -> Outcome {
     let other = Next {
         session: FIRST.to_owned(),
         action: OTHER.parse()?,
-        apart: false,
+        room: Room::Any,
         read: Vec::new(),
     };
     case.goes_on(other, 1)?;
@@ -688,7 +694,7 @@ fn a_review_taken_again_from_the_row_comes_back_to_its_own_conversation() -> Out
         let back = Next {
             session: key.to_owned(),
             action: row.parse()?,
-            apart: false,
+            room: Room::Any,
             read: Vec::new(),
         };
         case.goes_on(back, 3)?;
@@ -729,7 +735,7 @@ fn a_chat_that_just_came_to_a_review_is_there_while_others_read_the_staff() -> O
     let back = Next {
         session: FIRST.to_owned(),
         action: OTHER.parse()?,
-        apart: false,
+        room: Room::Any,
         read: Vec::new(),
     };
     case.goes_on(back, 3)?;

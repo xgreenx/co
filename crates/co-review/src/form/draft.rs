@@ -81,6 +81,8 @@ impl DraftWords {
             rounds: None,
             gave: None,
             unread: BTreeSet::new(),
+            is_coworkers: false,
+            coworker: Vec::new(),
             review: review.map_err(FormError::Unwritten)?,
         })
     }

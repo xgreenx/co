@@ -1042,6 +1042,7 @@ fn a_comment_on_a_line_is_read_with_its_review_and_its_place() {
 
     let spoken = |text: &str| Spoken {
         review: Some(7),
+        at_line: None,
         note: comment_note("bo", text),
     };
     assert_eq!(

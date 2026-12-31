@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeSet,
+    ops::Not,
     sync::Arc,
 };
 
@@ -16,6 +17,10 @@ use co_core::{
     NamesChange as _,
     TEAM_LEAD,
     TaskId,
+};
+use serde::{
+    Deserialize,
+    Serialize,
 };
 
 use crate::{
@@ -63,13 +68,54 @@ pub struct Assignment {
     pub goes: Option<Goes>,
 }
 
+/// Which conversation a piece of work goes on in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredRoom", into = "StoredRoom")]
+pub enum Room {
+    /// Any that knows it.
+    #[default]
+    Any,
+    /// One that knows nothing else: who wrote a change reviews it apart from the work, and a research is answered apart from any.
+    Apart,
+    /// The one that was begun for it, whatever the cache holds of that: the review of a coworker's request.
+    Own,
+}
+
+/// The same on disk, where a version that does not know the last one takes it for the one before.
+#[derive(Serialize, Deserialize)]
+struct StoredRoom {
+    #[serde(default, skip_serializing_if = "Not::not")]
+    apart: bool,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    own: bool,
+}
+
+impl From<StoredRoom> for Room {
+    fn from(StoredRoom { apart, own }: StoredRoom) -> Room {
+        match (apart, own) {
+            (_, true) => Room::Own,
+            (true, false) => Room::Apart,
+            (false, false) => Room::Any,
+        }
+    }
+}
+
+impl From<Room> for StoredRoom {
+    fn from(room: Room) -> StoredRoom {
+        StoredRoom {
+            apart: room != Room::Any,
+            own: room == Room::Own,
+        }
+    }
+}
+
 /// How a chat gets to a piece of work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Goes {
     /// In its own conversation.
     Itself {
-        /// Whether that one may know nothing else: its reader wrote a part of the change.
-        apart: bool,
+        /// Which one that is.
+        room: Room,
     },
     /// With the row that it was taken with.
     Along,
@@ -139,7 +185,7 @@ impl Assignments {
                 continue;
             }
             let mut at = seat.at;
-            let mut wrote = false;
+            let mut room = Room::Any;
             if let Some(change) = seat.action.act.change() {
                 // Without a task nothing tells how far it is.
                 let Some(task) = listing.task_of(&change.subject()) else {
@@ -149,14 +195,22 @@ impl Assignments {
                 if let Some((_, judged)) = task.gave((change, &group), &thread).next() {
                     at.retain(|at| *at >= judged);
                 }
-                wrote = task
-                    .names_of(change)
-                    .iter()
-                    .any(|name| listing.has_written(name, &seat.session))
-                    || store
-                        .plan(&task.id)?
-                        .workers_on(task.rows_of(change, Of::Any), roster)
-                        .any(|member| member.session == seat.session);
+                let has_written = || -> Result<bool, StoreError> {
+                    let by_log = task
+                        .names_of(change)
+                        .iter()
+                        .any(|name| listing.has_written(name, &seat.session));
+                    Ok(by_log
+                        || store
+                            .plan(&task.id)?
+                            .workers_on(task.rows_of(change, Of::Any), roster)
+                            .any(|member| member.session == seat.session))
+                };
+                room = match task.is_coworkers(change) {
+                    true => Room::Own,
+                    false if has_written()? => Room::Apart,
+                    false => Room::Any,
+                };
             }
             let (Some(since), Some(took)) = (at.first(), at.last()) else {
                 continue;
@@ -169,7 +223,7 @@ impl Assignments {
                 action: seat.action,
                 session: seat.session,
                 group,
-                wrote,
+                room,
                 since,
                 took,
             });
@@ -247,7 +301,7 @@ impl Assignment {
                 running.is_some_and(|running| task.leaves_for(plan, row.id(), running));
             leaves.then_some(Goes::Along)
         };
-        let itself = left.map(|_| Goes::Itself { apart: false });
+        let itself = left.map(|_| Goes::Itself { room: Room::Any });
         Some(Assignment {
             goes: itself.or_else(along),
             kept_by: action.clone(),
@@ -281,8 +335,8 @@ struct HasSeat {
     session: String,
     /// The positions that the seat is for.
     group: Group,
-    /// Whether it wrote a part of the change.
-    wrote: bool,
+    /// Which conversation it goes on in.
+    room: Room,
     /// Since when it has the seat.
     since: At,
     /// When it took the seat last.
@@ -328,7 +382,8 @@ impl HasSeat {
         let came_for = roster.came_for(member);
         let goes = running.is_some_and(|running| running.since < self.took)
             || !came_for.is_empty() && came_for.iter().all(is_over);
-        (kept_by, goes.then_some(Goes::Itself { apart: self.wrote }))
+        let itself = Goes::Itself { room: self.room };
+        (kept_by, goes.then_some(itself))
     }
 }
 

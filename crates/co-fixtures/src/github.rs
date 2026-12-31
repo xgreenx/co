@@ -156,6 +156,25 @@ pub fn opened(reference: PullRequestRef, head: impl AsRef<str>) -> PullRequest {
     }
 }
 
+/// The head at `sha` of an open request that `author` opened, one of the repository's own people, asking nobody's review.
+pub fn head_by(author: &str, sha: impl AsRef<str>) -> Head {
+    Head {
+        sha: commit_id(sha.as_ref()),
+        additions: 1,
+        deletions: 0,
+        files: 1,
+        state: PrState::Open,
+        draft: false,
+        fork: false,
+        author: Login::from(author),
+        member: true,
+        base: "main".to_owned(),
+        branch: "theirs".to_owned(),
+        deleted_base: None,
+        asked: Vec::new(),
+    }
+}
+
 /// How GitHub merges an open request into its repository's default branch, `status` as its `mergeStateStatus`, with nothing
 /// against it.
 pub fn open_state(status: MergeStatus) -> MergeState {
@@ -263,6 +282,10 @@ pub struct FakeGitHub {
     pub by_insiders: BTreeMap<PostId, bool>,
     /// How often one post was asked for its writer.
     pub writer_reads: AtomicUsize,
+    /// Each comment asked for: the PR's link and the text.
+    pub comments: Mutex<Vec<(String, String)>>,
+    /// Whether it takes each act without an answer, as over a line that breaks.
+    pub is_silent: AtomicBool,
     /// Each merge asked for: the PR's link, the head and the method.
     pub merged: Mutex<Vec<(String, String, MergeMethod)>>,
     /// The merged PR that each PR takes back and nothing else, both by their links.
@@ -962,7 +985,8 @@ pub struct Since {
     pub pushed: Option<Sha>,
 }
 
-/// Each start of a merge is kept in [`FakeGitHub::merged`] and done; no other act is.
+/// Each start of a merge is kept in [`FakeGitHub::merged`] and done, and each comment in [`FakeGitHub::comments`]; no other act
+/// is.
 impl Acting for FakeGitHub {
     fn before(
         &self,
@@ -1011,6 +1035,18 @@ impl Acting for FakeGitHub {
                 .whole()
                 .push((pr.to_string(), head.to_string(), *how));
         }
+        if let Act::Comment { pr, text, .. } = act {
+            self.comments
+                .lock()
+                .whole()
+                .push((pr.to_string(), text.clone()));
+        }
+        if self.is_silent.load(Ordering::SeqCst) {
+            return Seen::Unknown {
+                why: "no answer came".into(),
+                until: None,
+            };
+        }
         self.seen(act, before, None)
     }
 
@@ -1020,8 +1056,24 @@ impl Acting for FakeGitHub {
                 link: Some(pr.to_string()),
                 by: None,
             },
+            Act::Comment { pr, text, .. } => {
+                let comments = self.comments.lock().whole();
+                let mut numbered = (1..).zip(comments.iter());
+                let is_it = |(_, (on, said)): &(u32, &(String, String))| {
+                    *on == pr.to_string() && said == text
+                };
+                match numbered.find(is_it) {
+                    Some((number, _)) => Seen::Done {
+                        link: Some(format!("{pr}#issuecomment-{}", 1_000 + number)),
+                        by: None,
+                    },
+                    None => Seen::NotDone {
+                        why: "it is not there".into(),
+                    },
+                }
+            }
             _ => Seen::NotDone {
-                why: "the fake only merges".into(),
+                why: "the fake merges and comments alone".into(),
             },
         }
     }

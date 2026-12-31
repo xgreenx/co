@@ -148,6 +148,7 @@ use co_watch::{
         Looked as Approved,
         Rounds,
     },
+    coworkers::Replying,
     event::GitHubEvent,
     leftapprovals::LeftApprovalsDuty,
     lints::HeadLooks,
@@ -651,6 +652,7 @@ impl Looks for LiveLooks {
                 mended.map_err(Refusal::of)
             }
             Act::Approve { .. }
+            | Act::Comment { .. }
             | Act::StartWorkflow { .. }
             | Act::Rerun { .. }
             | Act::Cancel { .. }
@@ -857,6 +859,39 @@ impl Daemon {
             news,
             looked: Approved::default(),
         }))
+    }
+
+    /// What posts a comment for a coworker, from the App's account; none for a daemon over a copy of the store, which writes
+    /// nothing on GitHub, and none where the company has no App.
+    pub fn replying(&self) -> Option<Replying> {
+        if self.serves != Serves::Company {
+            return None;
+        }
+        let has_app = Acts::app_named(&self.build).unwrap_or_else(|error| {
+            tracing::error!(%error, "co daemon: nobody posts what coworkers are owed");
+            false
+        });
+        if !has_app {
+            return None;
+        }
+        let doers = CompanyDoers::installed(
+            &self.github(),
+            &self.build,
+            &self.settings,
+            (&self.home, &self.id),
+            self.mirrors(CopyUse::Reverts),
+        );
+        match doers {
+            Ok(doers) => Some(Replying {
+                store: Arc::clone(&self.store),
+                acting: Arc::new(doers),
+                settings: self.settings.clone(),
+            }),
+            Err(error) => {
+                tracing::error!(%error, "co daemon: nobody posts what coworkers are owed");
+                None
+            }
+        }
     }
 
     /// What takes back an approval that a dead run left; none where the company approves in no repository.

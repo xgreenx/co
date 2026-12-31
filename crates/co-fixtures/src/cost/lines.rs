@@ -79,6 +79,25 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "coworkers",
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Asked,
+                each: 5,
+                why: "the head of each coworker's request in one call, then what people wrote on it and whose verdicts a push carries",
+            },
+            Grows {
+                what: What::Calls,
+                each: 4,
+                why: "what people wrote on a request, and which verdicts a push carries, is read for it alone",
+            },
+            TALLY,
+        ],
+        again: &[],
+    },
+    Line {
         of: "lead-last",
         first: &[
             LOG,

@@ -47,9 +47,11 @@ use co_core::{
     MANAGER,
     MergesWithoutOwner,
     Never,
+    PrCoworkers,
     PrDecided,
     PrJoined,
     PrLinked,
+    PrOutside,
     PrRow,
     PrSettled,
     PrState,
@@ -3450,6 +3452,38 @@ fn a_member_s_comment_reaches_the_reviewers_who_judged_the_newest_commit() {
     assert_eq!(again.next(), (review.to_string(), given.1, Wake::Ride));
 }
 
+/// Breaks: tell whoever linked a coworker's request of the words there, whose answer is its team lead's; or keep them from its reviewers.
+#[test]
+fn a_coworker_s_comment_reaches_its_reviewers_and_not_who_linked_the_request() {
+    let judged = |folder: &TaskFolder, task: &Task| {
+        let url: PullRequestRef = URL.parse().unwrap();
+        let outside = PrOutside {
+            url: url.clone(),
+            author: "bo".to_owned(),
+        };
+        for body in [outside.into(), PrCoworkers { url }.into()] {
+            folder
+                .append(&task.id, &session("co-watch"), body, None)
+                .unwrap();
+        }
+        folder.approve(&task.id, "local_architect", HEAD);
+    };
+    let github = FakeGitHub {
+        conversations: conversation(vec![comment("bo", 50)]),
+        ..open_at(HEAD)
+    };
+    let watched = Watched::with(github, false, judged);
+    let review =
+        Action::review("architect", URL.parse::<PullRequestRef>().unwrap().into());
+    let read = [(review.to_string(), review.clone())];
+    watched.ground.places.lock().whole().extend(read);
+
+    watched.event(Kind::IssueComment, Some(9));
+
+    let told = watched.commented("bo", 50).1;
+    assert_eq!(watched.next(), (review.to_string(), told, Wake::Ride));
+}
+
 /// Break: log what a person wrote as it stands, and a key that they pasted outlasts its page.
 #[test]
 fn a_credential_in_a_comment_reaches_no_log() {
@@ -3478,6 +3512,7 @@ fn a_credential_in_a_comment_reaches_no_log() {
 fn a_review_is_told_with_its_words_at_single_lines() {
     let line = |review: u64, text: &str| Spoken {
         review: Some(review),
+        at_line: None,
         note: Note {
             url: format!("{URL}#discussion_r{review}"),
             text: text.to_owned(),
@@ -4013,6 +4048,7 @@ fn comments_too_long_for_one_notice_come_in_several() {
 fn a_review_too_long_for_one_notice_comes_in_several() {
     let lines = [2, 3].map(|minute| Spoken {
         review: Some(7),
+        at_line: None,
         note: Note {
             url: format!("{URL}#discussion_r{minute}"),
             text: long("Why? "),

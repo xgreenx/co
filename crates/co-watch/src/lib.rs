@@ -29,6 +29,7 @@ pub mod clonetexts;
 pub mod conflicts;
 pub mod conversations;
 pub mod costs;
+pub mod coworkers;
 pub mod crowded;
 mod day;
 pub mod dayreader;

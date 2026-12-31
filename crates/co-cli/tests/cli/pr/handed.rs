@@ -47,10 +47,14 @@ use co_core::{
     Env,
     Home,
     MergesWithoutOwner,
+    PrCoworkers,
+    PrOutside,
     PrRow,
     PullRequestRef,
     Refusal,
     Scope,
+    Subject,
+    Verdict,
     daemon::{
         Request,
         Route as _,
@@ -58,6 +62,7 @@ use co_core::{
     },
 };
 use co_fixtures::{
+    Program as _,
     github::Repo as _,
     store::git,
     tasks::{
@@ -65,6 +70,7 @@ use co_fixtures::{
         pull,
         session,
         takes,
+        verdict_of,
     },
 };
 use co_messages::{
@@ -82,6 +88,7 @@ use co_review::state::{
 };
 use co_store::{
     action::Action,
+    assignments::Room,
     log::LogRow as _,
     roster::{
         Began,
@@ -160,6 +167,42 @@ const SAID: &[(&str, &str)] = &[
 ];
 
 impl Case {
+    /// The daemon as it takes a review for the chat of the peer.
+    fn reader(&self, checkout: &Checkout) -> Reader {
+        let call = self.call("peer", &[], &checkout.path());
+        let env = call.get_envs();
+        let env =
+            env.filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
+        // The daemon's own names no session.
+        let env = env.filter(|(name, _)| !name.to_string_lossy().starts_with("CLAUDE"));
+        Reader {
+            store: Arc::clone(self.folder.shared()),
+            build: Build::compiled(),
+            env: Env(env.collect()),
+            copies: copies_of(self.home.path(), self.home.path().join("copies")),
+        }
+    }
+
+    /// Has the stand-in `gh`, as [`Case::gh`] wrote it, tell of these words of `ada` on [`NEW`], the first the oldest.
+    fn tells_words(&self, words: &[&str]) -> Result<(), Box<dyn Error>> {
+        let gh = self.tools.path().join("gh");
+        let script = fs::read_to_string(&gh)?;
+        let first = "case \"$*\" in\n";
+        assert_eq!(script.matches(first).count(), 1, "{script}");
+        let words = (1..).zip(words).map(|(n, text)| {
+            format!(
+                r#"{{"html_url":"{NEW}#issuecomment-{n}","user":{{"login":"ada","type":"User"}},"created_at":"2026-12-17T10:{n:02}:00Z","updated_at":"2026-12-17T10:{n:02}:00Z","author_association":"MEMBER","body":"{text}"}}"#
+            )
+        });
+        let words = words.collect::<Vec<_>>().join(",");
+        let activity = r#"{"data":{"p0":{"pullRequest":{"author":{"login":"ada","__typename":"User"},"authorAssociation":"MEMBER","commits":{"nodes":[]},"comments":{"nodes":[]},"reviews":{"nodes":[]}}}}}"#;
+        let more = format!(
+            "{first}*\"fragment Activity \"*) echo '{activity}' ;;\n*\"/issues/31/comments\"*) echo '[{words}]' ;;\n*\"/pulls/31/reviews\"*) echo '[]' ;;\n"
+        );
+        gh.script(&script.replacen(first, &more, 1))?;
+        Ok(())
+    }
+
     /// Has the stand-in `gh` tell of [`NEW`] as an open draft without a text, and take its text and that it is ready. Somebody
     /// edits the text as soon as it is written.
     fn tells_of_a_draft(&self) -> Result<(), Box<dyn Error>> {
@@ -1320,17 +1363,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     git(&checkout.path(), &["remote", "add", "origin", &origin]);
     let heard = Heard::peer(&case);
     heard.goes_on("{}")?;
-    let call = case.call("peer", &[], &checkout.path());
-    let env = call.get_envs();
-    let env = env.filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
-    // The daemon's own names no session.
-    let env = env.filter(|(name, _)| !name.to_string_lossy().starts_with("CLAUDE"));
-    let reader = Reader {
-        store: Arc::clone(case.folder.shared()),
-        build: Build::compiled(),
-        env: Env(env.collect()),
-        copies: copies_of(case.home.path(), case.home.path().join("copies")),
-    };
+    let reader = case.reader(&checkout);
     let action = Action::review("developer", pull(NEW).into());
     let folder = checkout.path();
     let session = heard.session();
@@ -1423,6 +1456,97 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
 
     fs::write(case.tools.path().join("gh"), "#!/bin/sh\nexit 1\n")?;
     assert_eq!(reader.takes(came(folder), taken, &[])?.calls, []);
+    Ok(())
+}
+
+/// Breaks: lay a coworker's words into the first look, where they would lead its reader; leave them out of the next one, or stand them behind
+/// the change; count them as read though the chat never got them; or tell them once more.
+#[test]
+fn a_coworkers_new_words_stand_before_the_change_once_it_is_read_again()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    case.gh(&checkout.commit("a.txt", "two\n"), &base);
+    case.tells_words(&["Shall we reuse the lock?"])?;
+    case.linked(NEW);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let heard = Heard::peer(&case);
+    heard.goes_on("{}")?;
+    let outside = PrOutside {
+        url: pull(NEW),
+        author: "ada".to_owned(),
+    };
+    let theirs = PrCoworkers { url: pull(NEW) };
+    let watcher = session("co-watch");
+    let folder = &case.folder;
+    folder.append(&case.task, &watcher, outside.into(), None)?;
+    folder.append(&case.task, &watcher, theirs.into(), None)?;
+
+    let reader = case.reader(&checkout);
+    let action = Action::review("developer", pull(NEW).into());
+    let (member, path) = (heard.session(), checkout.path());
+    let came = Came {
+        session: &member,
+        conversation: heard.conversation,
+        folder: path.to_str().ok_or("a path")?,
+        action: &action,
+    };
+    let taken = || Taken {
+        change: pull(NEW).into(),
+        said: TAKEN.to_owned(),
+        reads: Scope::Whole,
+        action: Some(action.clone()),
+        moves: false,
+    };
+    let laid = |opened: &Opened| -> String {
+        opened
+            .calls
+            .iter()
+            .map(|call| call.printed.as_str())
+            .collect()
+    };
+    let lands = |opened: Opened| -> Result<(), Box<dyn Error>> {
+        heard.goes_on("{}")?;
+        let calls = LaidCalls {
+            marks: opened.marks,
+            length: fs::metadata(heard.transcript())?.len(),
+            commands: Vec::new(),
+            left: Vec::new(),
+        };
+        Ok(reader.lands(came, &calls)?)
+    };
+    let first = reader.takes(came, taken(), &[])?;
+    let text = laid(&first);
+    assert!(text.contains("1+two"), "{text}{:?}", case.gh_calls());
+    assert!(!text.contains("Shall we reuse the lock?"), "{text}");
+    assert!(text.contains("Each says `goes_out`"), "{text}");
+    lands(first)?;
+    let changes = Verdict {
+        subject: Subject::from(&pull(NEW)).into(),
+        ..verdict_of("developer", Decision::Changes)
+    };
+    folder.append(&case.task, &session(&member), changes.into(), None)?;
+
+    case.gh(&checkout.commit("a.txt", "two\nthree\n"), &base);
+    case.tells_words(&["Shall we reuse the lock?", "It is mended now."])?;
+    let again = reader.takes(came, taken(), &[])?;
+    let text = laid(&again);
+    let new = text.find("## What is new on the request");
+    let [asked, mended, change] =
+        ["Shall we reuse the lock?", "It is mended now.", "+three"]
+            .map(|words| text.find(words));
+    assert!(new.is_some() && new < asked, "{text}");
+    assert!(asked < mended && mended < change, "{text}");
+
+    let unlaid = laid(&reader.takes(came, taken(), &[])?);
+    assert!(unlaid.contains("It is mended now."), "{unlaid}");
+    lands(again)?;
+    let own = heard.takes(&checkout.path());
+    assert!(!own.contains("It is mended now."), "{own}");
+    assert!(!own.contains("## What is new on the request"), "{own}");
     Ok(())
 }
 
@@ -1638,7 +1762,7 @@ impl Daemon {
                 next: Next {
                     session: chat.session(),
                     action: action.clone(),
-                    apart: false,
+                    room: Room::Any,
                     read: Vec::new(),
                 },
                 conversations: conversations.into(),

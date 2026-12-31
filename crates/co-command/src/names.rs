@@ -35,6 +35,7 @@ use co_core::{
     Home,
     IfThere as _,
     Refuses,
+    Repo,
     RunError,
     company::{
         BOT_LOGIN,
@@ -511,6 +512,38 @@ impl Names {
     pub fn text(&self, text: &str) -> Finds {
         let mut finds = Finds::default();
         self.read_text("text", text, &mut finds);
+        finds
+    }
+
+    /// The same of a text that goes onto a request of `repo`: that repository's own name is no secret there. Another one of its
+    /// owner's that no stranger reads is found.
+    pub fn text_on(&self, text: &str, repo: &Repo) -> Finds {
+        let mut finds = self.text(text);
+        let own: HashSet<String> = finds
+            .words()
+            .into_iter()
+            .filter(|word| repo.as_str().contains(&word.to_lowercase()))
+            .map(str::to_owned)
+            .collect();
+        finds = finds.without(&own);
+        for (number, line) in (1..).zip(text.lines()) {
+            let line = line.to_lowercase();
+            for (at, start) in line.match_indices(repo.owner()) {
+                let name = line[at + start.len()..].strip_prefix('/').unwrap_or("");
+                let end =
+                    name.find(|c: char| !(c.is_alphanumeric() || "-_.".contains(c)));
+                let name = name[..end.unwrap_or(name.len())].trim_end_matches('.');
+                let other = format!("{}/{name}", repo.owner());
+                let is_secret = !name.is_empty()
+                    && other != repo.as_str()
+                    && !PUBLIC_REPOSITORIES
+                        .iter()
+                        .any(|one| one.eq_ignore_ascii_case(&other));
+                if is_secret {
+                    finds.add(format!("text:{number}"), What::Word(other));
+                }
+            }
+        }
         finds
     }
 
