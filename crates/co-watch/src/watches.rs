@@ -386,13 +386,18 @@ impl<R> Watches<R> {
         Ok(tells)
     }
 
-    /// The alarm `text` for `role`: to each member of it at work that heard one since all was well, else to the role.
+    /// The alarm `text` for `role`: to each member of it at work that heard one since all was well, else to the role. Where
+    /// nobody but the managers can read it, it is for them by their own role, by which each hears what follows once.
     fn calls(
         &self,
         stands: &mut Stands,
         role: &str,
         text: &str,
     ) -> Result<Vec<Tell>, NoticeError> {
+        let role = match self.sends.reaches_managers(role)? {
+            true => MANAGER,
+            false => role,
+        };
         let directory = self.sends.staff.reach()?.directory;
         let mut holders = directory.holders(role);
         // A word for a role of workers that names no piece of work goes to a lead.

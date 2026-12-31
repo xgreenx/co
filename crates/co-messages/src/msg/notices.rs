@@ -26,6 +26,7 @@ use co_core::{
     Minute,
     Refusal,
     Refuses,
+    StaffLimits,
     TEAM_LEAD,
     WATCHER,
     Whole as _,
@@ -773,6 +774,47 @@ impl WatcherSends {
             .map(drop)
     }
 
+    /// Whether a word for `role` that names no piece of work reaches the managers, since nobody else can read it now.
+    pub fn reaches_managers(&self, role: &str) -> Result<bool, NoticeError> {
+        let GoesTo::Address(address) = self.goes_to(role, &About::default(), &[])? else {
+            return Ok(false);
+        };
+        let reach = self.staff.reach()?;
+        let limits = &self.settings.now().limits;
+        // An address that nobody has is refused as the word goes out, where its sender finds another reader.
+        let readers = WatcherSends::readers(&reach, &address, limits);
+        Ok(readers.is_ok_and(|(address, _)| address == MANAGER))
+    }
+
+    /// The address that a word for `address` goes to, with its members: the managers' own where a role of co's has nobody, and
+    /// where all that it names rest or are off by `limits`.
+    fn readers<'a>(
+        reach: &Reach,
+        address: &'a str,
+        limits: &StaffLimits,
+    ) -> Result<(&'a str, Vec<String>), Refusal> {
+        let managers = || {
+            let to = reach.directory.resolve(MANAGER)?;
+            Ok::<_, Refusal>((MANAGER, to))
+        };
+        let to = match reach.directory.resolve(address) {
+            Err(_) if CompanyRoles::known(address) => return managers(),
+            to => to?,
+        };
+        // By its name a notice waits for who rests; by a role that rests whole it would reach nobody.
+        let rests = |to: &[String]| {
+            reach.directory.is_role(address)
+                && !to.is_empty()
+                && to
+                    .iter()
+                    .all(|member| reach.directory.resting(member).is_some())
+        };
+        match reach.but_off(to, limits) {
+            Ok(to) if !rests(&to) => Ok((address, to)),
+            _ => managers(),
+        }
+    }
+
     /// Logs what `shaped` makes of the watcher's notice, with the record that goes with it. The staff is read before the
     /// mailroom's lock; under it, only the choice of recipient and the append run.
     fn log(
@@ -784,40 +826,24 @@ impl WatcherSends {
     ) -> Result<MessageId, NoticeError> {
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
-        // A duty names a role of co's own, which the company may lack or nobody may have today: the managers hear it, once
-        // where the duty tells them the same by their own role.
-        let (address, to) = match reach.directory.resolve(address) {
-            Err(_) if CompanyRoles::known(address) => {
-                let managers = reach.directory.resolve(MANAGER)?;
-                let told = |mailroom: &Mailroom| {
-                    let ids = managers.iter().map(|manager| {
-                        let mut unread = mailroom.inbox(manager).unread();
-                        unread
-                            .find(|sent| sent.sender == WATCHER && sent.text == text)
-                            .map(|sent| sent.id)
-                    });
-                    ids.collect::<Option<Vec<_>>>()?.into_iter().max()
-                };
-                if let Some(id) = self.room.read(told) {
-                    return Ok(id);
-                }
-                (MANAGER, managers)
-            }
-            to => (address, to?),
-        };
         let set = self.settings.now();
-        // By its name a notice waits for who rests; by a role that rests whole it would reach nobody.
-        let rests = |to: &[String]| {
-            reach.directory.is_role(address)
-                && !to.is_empty()
-                && to
-                    .iter()
-                    .all(|member| reach.directory.resting(member).is_some())
-        };
-        let (address, to) = match reach.but_off(to, &set.limits) {
-            Ok(to) if !rests(&to) => (address, to),
-            _ => (MANAGER, reach.directory.resolve(MANAGER)?),
-        };
+        // A role that nobody has: the managers hear it once where the duty tells them the same by their own role.
+        let is_nobodys = reach.directory.resolve(address).is_err();
+        let (address, to) = WatcherSends::readers(&reach, address, &set.limits)?;
+        if is_nobodys {
+            let told = |mailroom: &Mailroom| {
+                let ids = to.iter().map(|manager| {
+                    let mut unread = mailroom.inbox(manager).unread();
+                    unread
+                        .find(|sent| sent.sender == WATCHER && sent.text == text)
+                        .map(|sent| sent.id)
+                });
+                ids.collect::<Option<Vec<_>>>()?.into_iter().max()
+            };
+            if let Some(id) = self.room.read(told) {
+                return Ok(id);
+            }
+        }
         let staged = |mailroom: &Mailroom| {
             let notice = WatcherNotice {
                 address: address.to_owned(),
