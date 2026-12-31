@@ -3,7 +3,10 @@
 use std::{
     fs,
     num::NonZeroUsize,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_callers::{
@@ -868,6 +871,33 @@ fn a_change_can_stand_alone() -> Outcome {
     Ok(())
 }
 
+/// The change between two commits of the clone at `path` with its functions whole, and a review of it that has room for `left`
+/// bytes.
+fn read_within(
+    path: &Path,
+    (base, commit): (&str, &str),
+    left: usize,
+) -> Outcome<(String, String)> {
+    let clone = Checkout::at(path);
+    let plain = String::from_utf8(clone.tree_diff(base, commit)?)?;
+    let whole = clone.clone().by_function().tree_diff(base, commit)?;
+    let whole = String::from_utf8(whole)?;
+    let head = Head {
+        clone: &clone,
+        commit: &commit_id(commit),
+        pr: &"https://github.com/acme/shop/pull/7".parse()?,
+    };
+    let patches = Patches {
+        plain: &plain,
+        whole: &whole,
+    };
+    let taken = ReviewLength::default().bytes() - left;
+    let beside = head.beside(patches, None, room(taken), None)?;
+    let text = Reading::of("", &whole, &beside, self::whole());
+    let text = text.parts().concat();
+    Ok((whole, text))
+}
+
 /// Two short functions and a long one behind them, where one place changes the last line of the first and the head of the second.
 /// Breaks: part these two, and a changed line is lost or stands twice; or keep the long one with them, and none stands whole.
 #[test]
@@ -890,23 +920,7 @@ fn functions_that_change_in_one_place_stay_together() -> Outcome {
     let base = path.commit_all("the base");
     path.put("a.rs", &code("2"))?;
     let commit = path.commit_all("the head");
-    let clone = Checkout::at(&*path);
-    let plain = String::from_utf8(clone.tree_diff(&base, &commit)?)?;
-    let whole = clone.clone().by_function().tree_diff(&base, &commit)?;
-    let whole = String::from_utf8(whole)?;
-    let head = Head {
-        clone: &clone,
-        commit: &commit_id(&commit),
-        pr: &"https://github.com/acme/shop/pull/7".parse()?,
-    };
-    let patches = Patches {
-        plain: &plain,
-        whole: &whole,
-    };
-    let taken = ReviewLength::default().bytes() - 4000;
-    let beside = head.beside(patches, None, room(taken), None)?;
-    let text = Reading::of("", &whole, &beside, self::whole());
-    let text = text.parts().concat();
+    let (whole, text) = read_within(&path, (&base, &commit), 4000)?;
     let changed = |text: &str| -> Vec<String> {
         let lines = text.lines().filter(|line| line.starts_with(['+', '-']));
         lines.map(str::to_owned).collect()
@@ -1231,24 +1245,7 @@ fn a_new_file_keeps_its_head_where_another_place_is_cut() -> Outcome {
     path.put("new.rs", "fn new() {\n    step();\n}\n")?;
     fs::remove_file(path.join("gone.rs"))?;
     let commit = path.commit_all("the head");
-    let clone = Checkout::at(&*path);
-    let plain = String::from_utf8(clone.tree_diff(&base, &commit)?)?;
-    let whole = clone.clone().by_function().tree_diff(&base, &commit)?;
-    let whole = String::from_utf8(whole)?;
-    let head = Head {
-        clone: &clone,
-        commit: &commit_id(&commit),
-        pr: &"https://github.com/acme/shop/pull/7".parse()?,
-    };
-    let patches = Patches {
-        plain: &plain,
-        whole: &whole,
-    };
-    let left = room(ReviewLength::default().bytes() - 2500);
-    let beside = head.beside(patches, None, left, None)?;
-    let text = Reading::of("", &whole, &beside, self::whole())
-        .parts()
-        .concat();
+    let (_, text) = read_within(&path, (&base, &commit), 2500)?;
     for shown in ["… in part: ", "@@ -0,0 +1,3 @@", "@@ -1,2 +0,0 @@"] {
         assert!(text.contains(shown), "{shown}: {text}");
     }
