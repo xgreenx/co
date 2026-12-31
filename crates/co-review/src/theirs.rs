@@ -91,7 +91,7 @@ impl Company<'_> {
             let build = self.build;
             let id = write.create(created, &goal, self.writer(), build)?.id;
             let staff = self.staff()?;
-            let name = staff.by_session(lead).map(|member| member.name.to_string());
+            let name = staff.by_session(lead).map(|member| member.name.clone());
             let leads = Assigned {
                 role: TEAM_LEAD.to_owned(),
                 member: lead.to_owned(),
