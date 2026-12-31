@@ -201,7 +201,8 @@ pub struct ReviewForm {
     /// How far it is, for a review that is asked in rounds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rounds: Option<Rounds>,
-    /// How much of the change its reviewer was given at an earlier head, each part of it printed: an approve in one call at this one says the same of it.
+    /// How much of the change its reviewer was given at an earlier head, each part of it printed, where no push changed a file
+    /// since: an approve in one call at this one says the same of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gave: Option<Scope>,
     /// The parts of the change that its reviewer did not have printed yet, as the change lay beside it when it was read.
@@ -462,9 +463,11 @@ impl ReviewForm {
         moved: Option<&Moved>,
     ) -> Result<ReviewForm, FormError> {
         let gave = match moved {
-            // The parts that were not printed go with the text of the earlier head, and nobody could name them any more.
-            Some(_) if !old.unread.is_empty() => None,
-            Some(_) => old.review.read.says().or(old.gave),
+            // Where a file changed, or a part was not printed, nobody read the change as it is now.
+            Some(moved) if moved.is_none() && old.unread.is_empty() => {
+                old.review.read.says().or(old.gave)
+            }
+            Some(_) => None,
             None => old.gave,
         };
         let review = self.review.keeping(old.review, to_answer, moved);
@@ -909,6 +912,11 @@ pub enum Moved {
 }
 
 impl Moved {
+    /// Whether it is known to have changed no file.
+    fn is_none(&self) -> bool {
+        matches!(self, Moved::Files(files) if files.is_empty())
+    }
+
     /// Whether it changed a file that `text` names.
     fn touches(&self, text: &str) -> bool {
         match self {

@@ -162,31 +162,32 @@ pub struct Said<'w> {
 }
 
 impl Judgment<'_> {
-    /// The decision it gives; refused where it names none, or says beside its typed fields what those hold.
-    fn decided(&self) -> Result<Decision, Refusal> {
+    /// Refuses `checks` where one says a word on a decision and names none.
+    pub(crate) fn names_decisions(checks: &[String]) -> Result<(), Refusal> {
         let (covers, not_covered) = (Verdict::COVERS, Verdict::NOT_COVERED);
-        let named =
-            |check: &String, word| check.strip_prefix(word).map(str::parse::<DecisionId>);
         let misnamed = |check: &&String| {
-            let ids = [covers, not_covered].map(|word| named(check, word));
-            ids.into_iter().flatten().any(|id| id.is_err())
+            let ids = [covers, not_covered].map(|word| check.strip_prefix(word));
+            let mut ids = ids.into_iter().flatten();
+            ids.any(|id| id.parse::<DecisionId>().is_err())
         };
-        let bad: Vec<&str> = self
-            .checks
-            .iter()
-            .filter(misnamed)
-            .map(String::as_str)
-            .collect();
-        if !bad.is_empty() {
-            return Err(Refusal::new(format!(
+        let bad: Vec<&str> = checks.iter().filter(misnamed).map(String::as_str).collect();
+        match bad.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::new(format!(
                 "--checks {}: {covers} and {not_covered} name one decision id, as {covers}P-0001.",
                 bad.join(", ")
-            )));
+            ))),
         }
-        let mut covered = self
-            .checks
-            .iter()
-            .filter_map(|check| named(check, covers)?.ok());
+    }
+
+    /// The decision it gives; refused where it names none, or says beside its typed fields what those hold.
+    fn decided(&self) -> Result<Decision, Refusal> {
+        Judgment::names_decisions(self.checks)?;
+        let covered = self.checks.iter();
+        let mut covered = covered.filter_map(|check| {
+            let id = check.strip_prefix(Verdict::COVERS)?;
+            id.parse::<DecisionId>().ok()
+        });
         if let Some(id) = covered.find(|id| Verdict::denies(self.checks, *id)) {
             return Err(Refusal::new(format!(
                 "--checks says that {id} covers the change and that it does not: say one of the two."

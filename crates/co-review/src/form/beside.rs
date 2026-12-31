@@ -6,6 +6,10 @@ use std::path::{
     Path,
 };
 
+use co_core::{
+    Refusal,
+    Verdict,
+};
 use serde_json::value::to_raw_value;
 
 use super::{
@@ -15,7 +19,10 @@ use super::{
     ReviewForm,
     edited,
 };
-use crate::finish::MetAnswer;
+use crate::{
+    finish::MetAnswer,
+    verdict::Judgment,
+};
 
 /// The words of one call.
 #[derive(Clone, Copy, Debug)]
@@ -38,11 +45,41 @@ impl Beside<'_> {
             && self.met.is_empty()
             && self.clone.is_none()
     }
+
+    /// Whether it says the other of the two words on the decision that `check` speaks of.
+    fn denies(&self, check: &str) -> bool {
+        let words = [Verdict::COVERS, Verdict::NOT_COVERED];
+        let other = words
+            .iter()
+            .zip(words.iter().rev())
+            .find_map(|(word, other)| {
+                let id = check.strip_prefix(word)?;
+                Some(format!("{other}{id}"))
+            });
+        other.is_some_and(|other| self.checks.contains(&other))
+    }
 }
 
 impl ReviewForm {
-    /// Takes in what `said` says, in place of what an earlier call said of the same.
-    pub fn keeps(&mut self, said: Beside<'_>) -> Result<(), FormError> {
+    /// Takes in what `said` says, in place of what an earlier call said of the same. Refused where a word on a decision names
+    /// none.
+    pub fn keeps(&mut self, said: Beside<'_>) -> Result<(), Refusal> {
+        Judgment::names_decisions(said.checks)?;
+        self.checks.retain(|raw| {
+            let held: Option<Check> = raw.says();
+            held.is_none_or(|held| !said.denies(&held.check))
+        });
+        if said.critical.is_some() {
+            // The reason stands for what the same call leaves out.
+            edited(&mut self.checks, |_, check: &mut Check| {
+                let is_left = !check.named && !said.checks.contains(&check.check);
+                if is_left {
+                    check.passed = Some(false);
+                }
+                is_left
+            })
+            .map_err(FormError::Unwritten)?;
+        }
         let turned = edited(&mut self.checks, |_, check: &mut Check| {
             let turns = check.passed != Some(true) && said.checks.contains(&check.check);
             if turns {

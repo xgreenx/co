@@ -7,7 +7,9 @@ use std::{
 };
 
 use co_core::{
+    AskedRound,
     PullRequestRef,
+    RoundNeeds,
     Worked,
 };
 use co_session::transcript::Transcript;
@@ -22,8 +24,8 @@ use crate::cmd::hook::{
     searched::Searches as _,
 };
 
-/// The questions of a review of `pr`, each of which opens a round after the first. The last one has the findings sorted, so a
-/// form without any is not asked it.
+/// The questions of a review of `pr`, each of which opens a round after the first. One that needs a finding comes after all that
+/// need nothing, and a form without any is not asked it.
 pub(crate) struct Questions<'q> {
     pub(crate) pr: &'q PullRequestRef,
     /// The file of its form.
@@ -33,23 +35,27 @@ pub(crate) struct Questions<'q> {
     /// Whether the form holds a finding.
     pub(crate) has_findings: bool,
     /// What the settings ask.
-    pub(crate) texts: Vec<String>,
+    pub(crate) rounds: Vec<AskedRound>,
 }
 
 impl Questions<'_> {
     /// The one that opens `round`; none for the first, and past the last.
     pub(crate) fn opens(&self, round: usize) -> Option<Question<'_>> {
-        let of = self.texts.len() + 1;
-        if round == of && !self.has_findings {
-            return None;
-        }
+        let (on_findings, others): (Vec<&AskedRound>, Vec<&AskedRound>) = self
+            .rounds
+            .iter()
+            .partition(|round| round.needs == Some(RoundNeeds::Findings));
+        let waits = !self.has_findings && !on_findings.is_empty();
+        let on_findings = on_findings.into_iter().filter(|_| self.has_findings);
+        let asked: Vec<&AskedRound> = others.into_iter().chain(on_findings).collect();
         Some(Question {
             pr: self.pr,
             form: self.form,
             beside: &self.beside,
             round,
-            of,
-            text: self.texts.get(round.checked_sub(2)?)?,
+            of: asked.len() + 1,
+            waits,
+            text: &asked.get(round.checked_sub(2)?)?.text,
         })
     }
 }
@@ -62,6 +68,8 @@ pub(crate) struct Question<'q> {
     round: usize,
     /// How many rounds the review has.
     of: usize,
+    /// Whether one more comes once the form holds a finding.
+    waits: bool,
     text: &'q str,
 }
 
@@ -73,14 +81,15 @@ impl fmt::Display for Question<'_> {
             beside,
             round,
             of,
+            waits,
             text,
         } = self;
-        let ends = match of - round {
-            0 => "It is the last, and records your verdict.",
-            1 => {
-                "Another question comes after it where the form holds a finding; else it records your verdict."
+        let ends = match (round == of, waits) {
+            (true, false) => "It is the last, and records your verdict.",
+            (true, true) => {
+                "It records your verdict, but where the form holds a finding by then: another question comes for that."
             }
-            _ => "Another question comes after it.",
+            (false, _) => "Another question comes after it.",
         };
         let beside = match beside {
             [] => String::new(),

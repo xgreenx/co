@@ -463,10 +463,10 @@ fn a_form_names_each_part_of_the_change_that_was_not_printed() -> Outcome {
     text.write(&folder)?;
     assert_eq!(unread()?, all, "another text");
 
-    let says_read = || -> Outcome<bool> {
+    let says_read = |moved: &Moved| -> Outcome<bool> {
         let old = ReviewForm::of(&path, &pull(URL))?;
         let (fresh, to_answer) = case.form_asking("peer", &NoCallers)?;
-        let mut kept = fresh.keeping(old, &to_answer, Some(&files("src/other.rs")))?;
+        let mut kept = fresh.keeping(old, &to_answer, Some(moved))?;
         assert!(!kept.is_given(), "nobody read the new head yet");
         kept.approves(&Approves {
             sha: Some(case.head.clone()),
@@ -474,11 +474,15 @@ fn a_form_names_each_part_of_the_change_that_was_not_printed() -> Outcome {
         })?;
         Ok(kept.is_given())
     };
-    assert!(!says_read()?, "no part was printed");
+    let none = Moved::Files(BTreeSet::new());
+    assert!(!says_read(&none)?, "no part was printed");
     for number in 1..=3 {
         Reading::prints(&folder, number)?;
     }
-    assert!(says_read()?, "each part was printed");
+    assert!(says_read(&none)?, "each part was printed");
+    for moved in [files("src/other.rs"), Moved::Unknown] {
+        assert!(!says_read(&moved)?, "the push may have changed a file");
+    }
     Ok(())
 }
 
