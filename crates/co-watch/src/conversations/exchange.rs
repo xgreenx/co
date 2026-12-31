@@ -282,6 +282,11 @@ impl Move {
         matches!(self.action.act, Act::Review { .. } | Act::Work(_))
     }
 
+    /// Whether it goes on in a review, which is laid also in a conversation that the chat stays in.
+    fn is_review(&self) -> bool {
+        matches!(self.action.act, Act::Review { .. })
+    }
+
     /// Whether the conversation that the chat ran lies there still, and no other one that came up there.
     fn lies(&self) -> bool {
         fs::metadata(&self.file).is_ok_and(|file| file.ino() == self.inode)
@@ -1004,6 +1009,10 @@ impl<C: Chats> Exchange<C> {
             }
             self.step_aside(&conversations.stored(kept_by), now)?;
             conversations.write_under_way(MOVES, session, one)?;
+            // A chat whose process runs reads nothing of a review that is laid in its file.
+            if one.is_review() {
+                self.chats.end(session)?;
+            }
             return Ok(Some(Written {
                 begun,
                 knows: known,
@@ -1177,7 +1186,10 @@ impl<C: Chats> Exchange<C> {
         (session, one): (&str, &Move),
     ) -> Result<Option<LaidCalls>, Refusal> {
         let roster = self.store.reading().roster()?;
-        if roster.laid.get(session) != Some(&one.at) || self.chats.runs(session)? {
+        let is_laid = roster.laid.get(session) == Some(&one.at);
+        // A review lies in the conversation that the chat stays in, too.
+        let may_open = is_laid || (one.is_review() && one.is_written(session, &roster));
+        if !may_open || self.chats.runs(session)? {
             return Ok(None);
         }
         let conversation = &one.conversation;

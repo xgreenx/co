@@ -525,6 +525,40 @@ fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave a reader whose conversation knows the review to take it again by hand; lay it while the process runs, which reads
+/// nothing of it; or end a person's stop by it.
+#[test]
+fn a_reader_who_comes_back_finds_what_is_new_in_its_own_conversation() -> Outcome {
+    let mut case = Case::open()?;
+    let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
+    fs::write(case.build.path().join("begins.jsonl"), begins)?;
+    let shown = |printed: &str| {
+        Some(vec![ShownCall {
+            command: "co pr take".to_owned(),
+            printed: printed.to_owned(),
+        }])
+    };
+    case.set(|state| state.opens = shown("the change"));
+    case.next(READS)?;
+    assert_eq!(case.pass(NOW)?.len(), 1);
+    assert_eq!(case.pass("2026-12-17T12:11:00Z")?, []);
+    let before = fs::read_to_string(case.file())?;
+    let laid = case.folder.store().reading().roster()?.laid.clone();
+
+    case.set(|state| state.opens = shown("what is new"));
+    case.next(READS)?;
+    let tells = case.pass("2026-12-17T12:30:00Z")?;
+    assert_eq!(tells.len(), 1);
+    assert!(tells[0].text.contains("was run for you"), "{tells:?}");
+    let after = fs::read_to_string(case.file())?;
+    let new = after
+        .strip_prefix(&before)
+        .ok_or("what stood there stands first")?;
+    assert!(new.contains("what is new"), "{new}");
+    assert_eq!(case.folder.store().reading().roster()?.laid, laid);
+    Ok(())
+}
+
 /// A chat comes to a row, once with its rules alone and once with its take and its request too. Breaks: start it without them; put
 /// their text into the message, which is read as an order; name a command as run that was not, or none that was; or leave unsaid
 /// what is still to run, also behind a stop.

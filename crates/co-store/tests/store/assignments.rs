@@ -367,7 +367,7 @@ fn a_row_goes_before_a_review_and_an_end_moves_nobody() -> Outcome {
 }
 
 /// Breaks: send a reader who began another conversation by a `/clear` after the take away from it; let the author read where the
-/// work is known; or move a reader whose conversation knows the review.
+/// work is known; or leave a reader whose conversation knows the review to take it by hand.
 #[test]
 fn a_reader_goes_where_the_review_is_known_and_an_author_where_nothing_else_is() -> Outcome
 {
@@ -382,7 +382,11 @@ fn a_reader_goes_where_the_review_is_known_and_an_author_where_nothing_else_is()
     assert_eq!(goes(&case)?, None, "its member chose this one");
     case.knows(READER, "cleared", false, &["Bell", URL])?;
     case.assigns(READER, URL)?;
-    assert_eq!(goes(&case)?, None, "it knows the review");
+    assert_eq!(
+        goes(&case)?,
+        Some(Goes::Itself { apart: false }),
+        "what is new of it is laid there"
+    );
 
     case.knows(BUILDER, "first", false, &["Menu", URL])?;
     case.assigns(BUILDER, URL)?;
@@ -390,17 +394,47 @@ fn a_reader_goes_where_the_review_is_known_and_an_author_where_nothing_else_is()
     Ok(())
 }
 
-/// Break: ask only what the log gave a conversation, and a review begins over the memory of the row that its member took there.
+/// Breaks: leave a reader in a conversation that knows nothing yet, where nothing lays the review; or in one that only its member's
+/// take tells of, and the review begins over the memory of that row.
 #[test]
-fn a_reader_leaves_a_conversation_that_only_its_take_tells_of() -> Outcome {
+fn a_reader_goes_to_the_review_whatever_its_conversation_was_given() -> Outcome {
     let case = Case::open()?;
+    let review = case.action(URL)?.to_string();
     case.assigns(READER, URL)?;
-    assert_eq!(case.next(READER)?, None, "it knows nothing yet");
+    assert_eq!(case.next(READER)?.as_ref(), Some(&review), "it is new");
     case.begins(READER, "cleared")?;
+    assert_eq!(case.next(READER)?, None, "it began since");
     case.takes(READER, "Bell", None)?;
     case.assigns(READER, URL)?;
-    let review = case.action(URL)?.to_string();
-    assert_eq!(case.next(READER)?, Some(review));
+    assert_eq!(case.next(READER)?, Some(review), "it is on a row");
+    Ok(())
+}
+
+/// Breaks: lose the first of two reviews once the chat came to the second; go back and forth between them while both are open; or
+/// leave a conversation that its member began.
+#[test]
+fn a_reader_of_two_reviews_goes_to_the_first_after_the_second() -> Outcome {
+    let other = "https://github.com/acme/site/pull/8";
+    for is_cleared in [false, true] {
+        let case = Case::open()?;
+        case.write(BUILDER, linked(other))?;
+        case.assigns(READER, URL)?;
+        case.assigns(READER, other)?;
+        let [first, second] = [URL, other].map(|url| case.action(url));
+        assert_eq!(case.next(READER)?, Some(second?.to_string()));
+        case.begins(READER, "second")?;
+        case.knows(READER, "second", true, &[other])?;
+        assert_eq!(case.next(READER)?, None, "it reads the second");
+        if is_cleared {
+            case.begins(READER, "cleared")?;
+        }
+        case.releases(READER, other)?;
+        let goes = (!is_cleared).then_some(first?.to_string());
+        assert_eq!(case.next(READER)?, goes);
+        case.begins(READER, "back")?;
+        case.knows(READER, "back", true, &[URL])?;
+        assert_eq!(case.next(READER)?, None, "it is there");
+    }
     Ok(())
 }
 

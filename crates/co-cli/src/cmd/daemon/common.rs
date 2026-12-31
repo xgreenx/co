@@ -81,11 +81,13 @@ use co_watch::{
     calls::{
         CallBoard,
         CallNews,
+        KnowsIdle,
     },
     conflicts::{
         ConflictNews,
         ConflictsHeard,
     },
+    conversations::stirs::Stirs,
     crowded::{
         Crowd,
         OpenPulls,
@@ -136,6 +138,10 @@ use super::{
     },
     copies::CopyUse,
     deciding::LedgerDecides,
+    exchanging::{
+        ChatProcesses,
+        IdleChats,
+    },
     hearing::StoreHearing,
     now::Now,
     opening::{
@@ -268,6 +274,8 @@ pub struct Common<'d> {
     pub merge_looks: MergeLooks<LiveLines>,
     /// What hears of the requests whose reviewers are called.
     pub calls: CallNews,
+    /// In whose chat a review is opened, as the calls and a turn that ends ask it.
+    pub idle: Arc<dyn KnowsIdle>,
     /// Their open seats, by which an ask by hand is refused.
     pub board: CallBoard,
     /// Held while who runs which action is read, by [`Runs::turn`](co_messages::msg::runs::Runs::turn).
@@ -387,6 +395,24 @@ impl<'d> Common<'d> {
             })
             .ok();
         let calls = CallNews::of(Arc::clone(&room));
+        let hearing = Arc::new(hearing);
+        let looks_again = calls.clone();
+        let stirs = Stirs::of(SessionRecords(daemon.home.claude_sessions()), move || {
+            looks_again.all()
+        });
+        let stirs = stirs.map_err(|error| {
+            Refusal::new(format!(
+                "co daemon: nothing tells the calls of a chat's rest: {error}"
+            ))
+        })?;
+        let idle = IdleChats {
+            looks: daemon.looks(&room, &github, Arc::clone(&staff) as _),
+            processes: ChatProcesses {
+                hearing: Arc::clone(&hearing),
+                home: daemon.home.clone(),
+            },
+            stirs,
+        };
         let drafts = DraftBox::open(
             daemon.home.state_dir(&daemon.id).join(DraftBox::FILE),
             OnDuty {
@@ -518,6 +544,7 @@ impl<'d> Common<'d> {
             approvals: ApprovalNews::of(Arc::clone(&room)),
             merge_looks: daemon.merge_looks(&room, &staff)?,
             calls,
+            idle: Arc::new(idle),
             board,
             drafts: Arc::new(drafts),
             crowd: Arc::new(crowd),
@@ -529,7 +556,7 @@ impl<'d> Common<'d> {
             carry: Arc::clone(&daemon.carry),
             github,
             clock,
-            hearing: Arc::new(hearing),
+            hearing,
             sleepers,
             ringer,
             screens,

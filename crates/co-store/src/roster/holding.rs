@@ -233,6 +233,38 @@ impl Roster {
         holding.collect()
     }
 
+    /// When `conversation` was last given `action` in the chat of `session`; none where it does not know it there.
+    pub fn given_at(
+        &self,
+        (session, conversation): (&str, &str),
+        action: &Action,
+    ) -> Option<At> {
+        let known = self.holdings.known.get(conversation);
+        let known = known.filter(|one| one.holds.session == session)?;
+        Some(known.since.get(action)?.0)
+    }
+
+    /// What the conversation that the chat of `session` runs was given last, since the chat came there: several where nothing tells
+    /// which. None where its member began it or chose it.
+    pub fn came_for(&self, session: &str) -> Vec<&Action> {
+        let running = self.running.get(session);
+        let running = running.filter(|_| !self.lent.contains_key(session));
+        let known = running.and_then(|running| {
+            let known = self.holdings.known.get(&running.conversation)?;
+            let last = known.last()?;
+            let is_since = known.holds.session == session && last.0 >= running.since;
+            is_since.then_some((known, last))
+        });
+        let Some((known, last)) = known else {
+            return Vec::new();
+        };
+        let all = known.since.iter().filter(|(_, since)| **since == last);
+        let all: Vec<&Action> = all.map(|(action, _)| action).collect();
+        let given = all.iter().filter(|one| known.holds.given.contains(one));
+        let given: Vec<&Action> = given.copied().collect();
+        if given.is_empty() { all } else { given }
+    }
+
     /// Whether the last that `conversation` was given in the chat of `session` holds `action`, which no other one was given since.
     pub fn was_given_last(
         &self,
