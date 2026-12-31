@@ -42,6 +42,15 @@ case "$*" in
 *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
 esac
 "#;
+/// A stand-in for `cargo` that lays a program where cargo does. The program says its words.
+const CARGO: &str = r#"#!/bin/sh
+folder="target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}debug"
+mkdir -p "$folder"
+printf '#!/bin/sh\necho "$@"\n' > "$folder/co-trial"
+chmod +x "$folder/co-trial"
+"#;
+/// The action that builds and starts this program in a project's job.
+const ACTION: &str = include_str!("../../../../trial/action.yml");
 const SETTING: &str = r#"
 brings = "tools/next.txt"
 command = ["/bin/sh", "tools/try.sh", "one"]
@@ -237,6 +246,41 @@ fn a_try_without_the_step_before_it_fails() -> Outcome {
     assert_eq!(code, Some(1));
     assert!(said.contains("the step `versions` comes first"), "{said}");
     assert!(!world.at("ran").exists());
+    Ok(())
+}
+
+/// Break: build with the job's own `CARGO_BUILD_TARGET`.
+#[test]
+fn the_action_starts_what_it_built_in_a_job_that_builds_for_another_machine() -> Outcome {
+    let world = World::usual()?;
+    fs::create_dir(world.at("trial"))?;
+    fs::write(world.at("cargo"), CARGO)?;
+    fs::set_permissions(world.at("cargo"), fs::Permissions::from_mode(0o755))?;
+    let steps: Vec<&str> = ACTION
+        .lines()
+        .map(|line| line.trim_start().trim_start_matches("run: "))
+        .filter(|line| line.contains("cargo build") || line.contains("/debug/co-trial"))
+        .collect();
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    let mut said = String::new();
+    for step in steps {
+        let done = Command::new("/bin/sh")
+            .args(["-ec", step])
+            .current_dir(&world.folder)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", world.folder.path().display()),
+            )
+            .env("CARGO_BUILD_TARGET", "aarch64-unknown-linux-musl")
+            .env("GITHUB_ACTION_PATH", world.at("trial"))
+            .env("RUNNER_TEMP", "/runner")
+            .env("DO", "try")
+            .output()?;
+        let wrong = String::from_utf8(done.stderr)?;
+        assert!(done.status.success(), "{step}: {wrong}");
+        said = String::from_utf8(done.stdout)?;
+    }
+    assert_eq!(said, "try /runner/versions\n");
     Ok(())
 }
 
