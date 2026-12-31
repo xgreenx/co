@@ -2370,6 +2370,27 @@ fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let a line of prose that reads as a path, but as none that a disk can hold, end the look for the files beside it.
+#[test]
+fn a_line_that_names_no_possible_file_hides_no_other() -> Outcome {
+    let world = World::adding()?;
+    let long = format!("{} main.rs", "word ".repeat(60));
+    for path in [&*long, "src/main.rs/main.rs", "src/\0main.rs"] {
+        let answer = format!("{path}: told\nsrc/main.rs:7:    let kept = Kept;");
+        let plain = Plain::of(&world);
+        let told = plain.adds("grep -rn kept src docs", &answer)?;
+        let failed = Home::at(world.folder.path()).cache("co/plain/failed.jsonl");
+        let failed = fs::read_to_string(failed).unwrap_or_default();
+        assert_eq!(failed, "", "{path:?}");
+        let is_there = ["fn stop() {", "`stop` src/main.rs:6: still the same"];
+        assert!(
+            is_there.iter().any(|part| told.contains(part)),
+            "{path:?}: {told}"
+        );
+    }
+    Ok(())
+}
+
 /// Breaks: let the places of two names that stand at many take all the room, so that nothing is told.
 #[test]
 fn names_of_many_places_leave_each_other_room() -> Outcome {

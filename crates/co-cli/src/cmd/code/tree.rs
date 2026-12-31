@@ -6,6 +6,7 @@ use std::{
         BTreeSet,
     },
     fs,
+    io::ErrorKind,
     path::{
         Component,
         Path,
@@ -35,6 +36,13 @@ pub(crate) enum Tree {
 
 /// The most files that one question to git names: a system takes a command of some length alone.
 const NAMED: usize = 2_000;
+
+/// What the system says of a name that no file can have: one that is too long, that goes on below a file, or that holds a zero byte.
+const NO_NAME: [ErrorKind; 3] = [
+    ErrorKind::InvalidFilename,
+    ErrorKind::NotADirectory,
+    ErrorKind::InvalidInput,
+];
 
 /// Where alone somebody looks.
 pub(crate) struct Within {
@@ -245,7 +253,11 @@ impl<'t> Source<'t> {
         let top = self.top.canonicalize().map_err(failed(self.top))?;
         let text = |file: &&str| {
             let path = top.join(file);
-            let real = path.canonicalize().if_there().map_err(failed(&path))?;
+            let real = match path.canonicalize() {
+                // No disk holds a file of such a name.
+                Err(error) if NO_NAME.contains(&error.kind()) => None,
+                real => real.if_there().map_err(failed(&path))?,
+            };
             let real = real.filter(|real| real.starts_with(&top) && real.is_file());
             if let Some(real) = real.as_ref().filter(|real| **real != path) {
                 let own = real.strip_prefix(&top).ok().and_then(Path::to_str);
