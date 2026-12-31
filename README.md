@@ -533,11 +533,11 @@ A change that somebody who uses `co` notices adds a file to `changes/`, so that 
 `co pr merge` prints each `.do.md` that a change brings or changes and merges once `--done "<what you did>"` answers it: what was prepared, or who does what once the version serves. Such a change does not merge by itself: it waits for whoever merges by hand. A version stops at each such note that has no answer yet, as where a change merged on GitHub, until `co version next --done` gives it. The request of a version shows each such note with its answer.
 
 ```sh
-python3 -I changes/changes.py             # prints the next version's part
-python3 -I changes/changes.py cut 0.3.0   # writes it into CHANGELOG.md and deletes the files
+cargo run -p co-changes             # prints the next version's part
+cargo run -p co-changes cut 0.3.0   # writes it into CHANGELOG.md and deletes the files
 ```
 
-`python3 -I changes/number.py` gives `co` its next number: once a state of `main` with a note has served, it opens a draft with every note at the tip, and the draft's merge publishes the version. A note that ends with `.do.md` grows the middle number, any other the last one. The script's own text names the steps after it.
+`cargo run -p co-changes number` gives `co` its next number: once a state of `main` with a note has served, it opens a draft with every note at the tip, and the draft's merge publishes the version. A note that ends with `.do.md` grows the middle number, any other the last one. `cargo run -p co-changes -- --help` names the steps after it.
 
 ## Layout
 
