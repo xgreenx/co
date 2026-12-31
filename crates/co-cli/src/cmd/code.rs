@@ -9,7 +9,6 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    convert::Infallible,
     env,
     fmt::Write as _,
     fs,
@@ -182,14 +181,32 @@ pub(crate) enum At {
     Of(Repo, Sha),
 }
 
-impl FromStr for At {
-    type Err = Infallible;
+/// A repository is named with the beginning of a commit's id, which another commit may share.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("name the commit by its full id: `{commit}` is the beginning of one")]
+pub(crate) struct ShortId {
+    commit: String,
+}
 
-    fn from_str(text: &str) -> Result<At, Infallible> {
-        let named = text.split_once('@').and_then(|(repo, commit)| {
-            Some(At::Of(repo.parse().ok()?, commit.parse().ok()?))
-        });
-        Ok(named.unwrap_or_else(|| At::Here(text.to_owned())))
+impl FromStr for At {
+    type Err = ShortId;
+
+    fn from_str(text: &str) -> Result<At, ShortId> {
+        let named = text
+            .split_once('@')
+            .and_then(|(repo, commit)| Some((repo.parse().ok()?, commit)));
+        let Some((repo, commit)) = named else {
+            return Ok(At::Here(text.to_owned()));
+        };
+        let is_short = (7..40).contains(&commit.len())
+            && commit.bytes().all(|sign| sign.is_ascii_hexdigit());
+        match commit.parse() {
+            Ok(commit) => Ok(At::Of(repo, commit)),
+            Err(_) if is_short => Err(ShortId {
+                commit: commit.to_owned(),
+            }),
+            Err(_) => Ok(At::Here(text.to_owned())),
+        }
     }
 }
 
@@ -348,7 +365,8 @@ impl<'h> Shelves<'h> {
     pub(crate) fn can_read(&self, head: &Sha) -> Result<bool, Refusal> {
         let runner = SteadyGit::default();
         let has = |commit: &Sha| self.daemon.has_nearest(self.folder, commit, &runner);
-        if has(head)? {
+        // One that the copy lacks is fetched as it is read, and the index of the last commit is laid on it.
+        if Checkout::at(self.folder).holds_all(&[head]) && has(head)? {
             return Ok(true);
         }
         let last = Indexed::last(self.here)?;

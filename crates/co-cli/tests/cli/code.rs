@@ -1564,12 +1564,12 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     let again =
         format!("`co code --at this.computer/station@{head} src/two.rs:2-3` prints them");
     assert!(both.stdout.contains(&again), "{again}: {both}");
-    for (commit, why) in [
-        (&*"0".repeat(40), "it was not fetched"),
-        (&head[..7], "is in no clone of a repository"),
+    for (commit, code, why) in [
+        (&*"0".repeat(40), 1, "it was not fetched"),
+        (&head[..7], 2, "name the commit by its full id"),
     ] {
         let refused = ran(elsewhere, commit, &["stop"])?;
-        assert_eq!(refused.code, Some(1), "{refused}");
+        assert_eq!(refused.code, Some(code), "{refused}");
         assert!(refused.stderr.contains(why), "{why}: {refused}");
     }
     Ok(())

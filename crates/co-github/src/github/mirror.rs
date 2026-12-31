@@ -39,7 +39,10 @@ use co_core::{
     Wording,
     company::Place,
 };
-use co_sys::OwnFolder as _;
+use co_sys::{
+    FileLock,
+    OwnFolder as _,
+};
 
 use crate::{
     act::TakenBack,
@@ -211,6 +214,7 @@ impl Source {
             path,
             git,
             forks: None,
+            stays: BTreeSet::new(),
         }
     }
 
@@ -427,6 +431,8 @@ pub struct Mirror<'m> {
     git: Tool,
     /// Where it keeps what git tells of where two commits part.
     forks: Option<&'m Forks>,
+    /// The commits whose refs no fetch lets go.
+    stays: BTreeSet<Sha>,
 }
 
 impl Ancestry for Mirror<'_> {
@@ -446,7 +452,7 @@ impl Mirror<'_> {
         bases: &BTreeSet<String>,
         requests: &BTreeSet<u64>,
     ) -> Result<BTreeSet<String>> {
-        self.open()?;
+        let held = self.open()?;
         let branches = bases
             .iter()
             .map(|base| (format!("{BASES}{base}"), format!("{BASES}{base}")));
@@ -473,6 +479,7 @@ impl Mirror<'_> {
         if !wanted.is_empty() {
             self.weighed()?;
         }
+        drop(held);
         Ok(gone)
     }
 
@@ -481,26 +488,32 @@ impl Mirror<'_> {
     pub fn fetch_newest(mut self) -> Result<()> {
         // git notes there that this commit's parents are left out.
         self.git.env.0.remove(OsStr::new(SHALLOW));
-        self.open()?;
+        let held = self.open()?;
         let call = [&FETCH[..], &["--depth", "1"]].concat();
         self.asks(&call, &[format!("+{}:{}", self.tip, Mirror::NEWEST)])?;
-        self.weighed()
+        self.weighed()?;
+        drop(held);
+        Ok(())
     }
 
     /// Fetches the newest commit of the repository's main branch with what it stands on, as [`Mirror::NEWEST`].
     pub(crate) fn fetch_main(&self) -> Result<()> {
-        self.open()?;
+        let held = self.open()?;
         self.asks(&FETCH, &[format!("+{}:{}", self.tip, Mirror::NEWEST)])?;
-        self.weighed()
+        self.weighed()?;
+        drop(held);
+        Ok(())
     }
 
     /// Fetches every branch, and the newest commit of the main one as [`Mirror::NEWEST`].
     pub fn fetch_branches(&self) -> Result<()> {
-        self.open()?;
+        let held = self.open()?;
         let call = [&FETCH[..], &["--prune"]].concat();
         let newest = format!("+{}:{}", self.tip, Mirror::NEWEST);
         self.asks(&call, &[newest, format!("+{BASES}*:{BRANCHES}*")])?;
-        self.weighed()
+        self.weighed()?;
+        drop(held);
+        Ok(())
     }
 
     /// The newest commit of the main branch, as [`Mirror::fetch_branches`] found it last.
@@ -573,9 +586,36 @@ impl Mirror<'_> {
         }
     }
 
+    /// The same, whose fetches let go of no ref that holds one of `commits`.
+    pub fn keeping(self, commits: impl IntoIterator<Item = Sha>) -> Self {
+        Self {
+            stays: commits.into_iter().collect(),
+            ..self
+        }
+    }
+
     /// Fetches `commits` by their ids and holds them beside what it holds.
     pub fn hold(&self, commits: &[&Sha]) -> Result<()> {
-        self.open()?;
+        let held = self.open()?;
+        self.take(commits)?;
+        drop(held);
+        Ok(())
+    }
+
+    /// The same for who does not own the copy: one that does not stand yet, or grew by [`GROWN`], is left to its owner, whose
+    /// readers would lose it. Answers whether it holds them now.
+    pub fn adds(&self, commits: &[&Sha]) -> Result<bool> {
+        let held = self.locks()?;
+        let serves = self.serves()?;
+        if serves {
+            self.take(commits)?;
+        }
+        drop(held);
+        Ok(serves)
+    }
+
+    /// Fetches `commits` into the copy that stands.
+    fn take(&self, commits: &[&Sha]) -> Result<()> {
         let refs: Vec<String> = commits
             .iter()
             .map(|one| format!("+{one}:{COMMITS}{one}"))
@@ -782,10 +822,14 @@ impl Mirror<'_> {
             .map_err(|_| self.odd(base, head, printed.trim()))
     }
 
-    /// Lets go what it holds beside `wanted`.
+    /// Lets go what it holds beside `wanted` and the commits that stay.
     fn keep(&self, wanted: &BTreeMap<String, String>) -> Result<()> {
-        let held = self.git(&["for-each-ref", "--format=%(refname)"])?;
-        for gone in held.lines().filter(|held| !wanted.contains_key(*held)) {
+        let held = self.git(&["for-each-ref", "--format=%(objectname) %(refname)"])?;
+        let stays = |commit: &str| self.stays.iter().any(|one| one.as_str() == commit);
+        let held = held.lines().filter_map(|line| line.split_once(' '));
+        let gone =
+            held.filter(|(commit, name)| !wanted.contains_key(*name) && !stays(commit));
+        for (_, gone) in gone {
             self.git(&["update-ref", "-d", gone])?;
         }
         Ok(())
@@ -1141,20 +1185,46 @@ impl Mirror<'_> {
         self.stands().exists()
     }
 
-    /// Makes the copy where there is none, and anew where it grew by [`GROWN`] since its first fetch.
-    fn open(&self) -> Result<()> {
-        if self.made() {
-            let first = fs::read_to_string(self.path.join(FIRST)).unwrap_or_default();
-            if self.size()? < first.parse().unwrap_or(0) + GROWN {
-                return Ok(());
-            }
-            fs::remove_file(self.stands()).map_err(|error| self.unmade(&error))?;
+    /// The turn to write to the copy, which one has at a time: another's fetch may make it anew, or throw away what no ref holds
+    /// yet. It is waited for as long as one git may take. Its file lies beside the copy, which goes as a whole.
+    fn locks(&self) -> Result<FileLock> {
+        let path = self.path.with_extension("lock");
+        if let Some(folder) = path.parent() {
+            folder.make_own().map_err(|error| self.unmade(&error))?;
         }
+        let lock = FileLock::open_within(&path, self.git.deadline);
+        lock.map_err(|error| self.unmade(&error))?.ok_or_else(|| {
+            self.unmade(&io::Error::new(
+                io::ErrorKind::TimedOut,
+                "another fetch into it goes on",
+            ))
+        })
+    }
+
+    /// Whether the copy stands and did not grow by [`GROWN`] since its first fetch.
+    fn serves(&self) -> Result<bool> {
+        if !self.made() {
+            return Ok(false);
+        }
+        let first = fs::read_to_string(self.path.join(FIRST)).unwrap_or_default();
+        Ok(self.size()? < first.parse().unwrap_or(0) + GROWN)
+    }
+
+    /// Makes the copy where there is none, and anew where it grew by [`GROWN`] since its first fetch. Nobody else writes to it
+    /// until the lock goes.
+    fn open(&self) -> Result<FileLock> {
+        let held = self.locks()?;
+        if self.serves()? {
+            return Ok(held);
+        }
+        let stood = fs::remove_file(self.stands()).if_there();
+        stood.map_err(|error| self.unmade(&error))?;
         let gone = fs::remove_dir_all(&self.path).if_there();
         gone.map_err(|error| self.unmade(&error))?;
         self.path.make_own().map_err(|error| self.unmade(&error))?;
         self.git(&["init", "--quiet", "--bare", "--template=", "."])?;
-        Merging::prepare(&self.path).map_err(|error| self.unmade(&error))
+        Merging::prepare(&self.path).map_err(|error| self.unmade(&error))?;
+        Ok(held)
     }
 
     /// How much its objects take, in KiB.
