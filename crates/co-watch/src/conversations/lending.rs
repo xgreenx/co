@@ -44,7 +44,10 @@ use co_store::{
     },
     task::Tasks as _,
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -76,6 +79,8 @@ use crate::{
 
 /// The folder beside the conversations of a file for each chat that has a lent one, by its session, and of its own conversation.
 pub(crate) const LOANS: &str = ".loans";
+/// How long a chat has a lent conversation at most, where nothing keeps it: the pass after its turn takes that back.
+const ONE_TURN: SignedDuration = SignedDuration::from_mins(2);
 
 /// A conversation that lies in a chat for a summary, from before the end of the chat's process until its own one is back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,13 +155,29 @@ impl Loan {
         ))
     }
 
-    /// Whether the turn that the ask began is over, where none runs; or the cache ended before one began.
-    fn is_done(&self, now: Timestamp) -> Result<bool, Refusal> {
-        let begun = Transcript::at(self.file.clone()).begun_after(self.at.into());
-        let begun = begun.map_err(|error| {
+    /// Whether the turn that the ask began is over, where none runs; or the cache ended before one began. The model's answer
+    /// tells of a turn too: the prompt of another chat that started this one stands there as the app's own context.
+    fn is_done(
+        &self,
+        conversations: &Conversations,
+        now: Timestamp,
+    ) -> Result<bool, Refusal> {
+        let (transcript, lent) = (Transcript::at(self.file.clone()), self.at.into());
+        let begun = transcript.begun_after(lent).map_err(|error| {
             Refusal::new(format!("{} does not read: {error}", self.file.display()))
         })?;
-        Ok(!begun.prompts.is_empty() || Timestamp::from(self.end) <= now)
+        let answered = || conversations.last_call_in(&transcript);
+        Ok(!begun.prompts.is_empty()
+            || Timestamp::from(self.end) <= now
+            || answered().is_some_and(|call| call.at > lent))
+    }
+
+    /// Logs `why` the chat of `session` has the lent conversation still, once that is longer than one turn takes.
+    fn stays(&self, session: &str, why: &str, now: Timestamp) {
+        let lent = now.duration_since(self.at.into());
+        if lent > ONE_TURN {
+            tracing::info!(session, keeper = %self.keeper, ?lent, why, "a lent conversation stays in its chat");
+        }
     }
 
     /// The line of the staff log that lends the conversation, or takes it back.
@@ -464,6 +485,20 @@ impl<C: Chats> Exchange<C> {
         tells
     }
 
+    /// Whether something keeps the chat of `session` while it has the lent conversation of `loan`.
+    fn keeps_lent(
+        &self,
+        session: &str,
+        loan: &Loan,
+        now: Timestamp,
+    ) -> Result<bool, Refusal> {
+        let why = self.chats.keeps(session)?;
+        if let Some(why) = &why {
+            loan.stays(session, why, now);
+        }
+        Ok(why.is_some())
+    }
+
     /// Takes the loan of the chat of `session` from where it stands as far as it goes now; `is_asked` where the message to the
     /// chat is out.
     fn go_on(
@@ -483,7 +518,11 @@ impl<C: Chats> Exchange<C> {
                     if !is_asked {
                         return Ok(Step::Asks(loan.asks(session)));
                     }
-                    if self.is_kept(session)? || !loan.is_done(now)? {
+                    if self.keeps_lent(session, loan, now)? {
+                        return Ok(Step::Waits);
+                    }
+                    if !loan.is_done(conversations, now)? {
+                        loan.stays(session, "no turn began in it", now);
                         return Ok(Step::Waits);
                     }
                 }
@@ -538,7 +577,7 @@ impl<C: Chats> Exchange<C> {
     ) -> Result<Step, Refusal> {
         match loan.lies()? {
             Some(lies) if lies == loan.lent => {
-                if self.is_kept(session)? {
+                if self.keeps_lent(session, loan, now)? {
                     return Ok(Step::Waits);
                 }
                 self.chats.end(session)?;
