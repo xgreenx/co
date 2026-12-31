@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 /// What a line goes on with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     /// A text, or a statement.
     Text,
     /// A note.
@@ -14,9 +14,9 @@ pub(super) enum Kind {
 
 /// That a line goes on with what the line `from` began, both counted from 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Run {
-    pub(super) from: usize,
-    pub(super) kind: Kind,
+pub(crate) struct Run {
+    pub(crate) from: usize,
+    pub(crate) kind: Kind,
 }
 
 /// What stands between two signs.
@@ -98,7 +98,7 @@ enum Whole {
 
 /// How a language writes what may run over several lines.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Syntax {
+pub(crate) struct Syntax {
     /// What makes the rest of a line a note.
     notes: &'static [&'static str],
     /// The spans, one before those that its sign begins with.
@@ -246,13 +246,13 @@ const LANGUAGES: [(&str, Syntax); 20] = [
 
 impl Syntax {
     /// That of the files whose names end with `end`.
-    pub(super) fn of(end: &str) -> Option<&'static Syntax> {
+    pub(crate) fn of(end: &str) -> Option<&'static Syntax> {
         let language = LANGUAGES.iter().find(|(of, _)| *of == end);
         language.map(|(_, syntax)| syntax)
     }
 
     /// Of each line of `text` what it goes on with. A sign that nothing closes begins nothing.
-    pub(super) fn runs(&self, text: &str) -> Vec<Option<Run>> {
+    pub(crate) fn runs(&self, text: &str) -> Vec<Option<Run>> {
         let begins = text.split_inclusive('\n').scan(0, |at, line| {
             let begin = *at;
             *at += line.len();
@@ -276,14 +276,14 @@ impl Syntax {
     }
 
     /// Whether `line` goes on by its first word with the block above it at the same depth.
-    pub(super) fn joins(&self, line: &str) -> bool {
+    pub(crate) fn joins(&self, line: &str) -> bool {
         let is_word = |sign: char| sign.is_alphanumeric() || sign == '_';
         let word = line.trim_start().split(|sign| !is_word(sign)).next();
         word.is_some_and(|word| !word.is_empty() && self.joins.contains(&word))
     }
 
     /// Whether `line` begins the body of what `above` says, the nearest line above it that stands no deeper.
-    pub(super) fn is_body(&self, line: &str, above: &str) -> bool {
+    pub(crate) fn is_body(&self, line: &str, above: &str) -> bool {
         let ends = [',', ';', ':', '(', '[', '{', '}'];
         self.joins.contains(&"{")
             && line.trim_start().starts_with('{')
