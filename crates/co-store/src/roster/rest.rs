@@ -103,7 +103,7 @@ impl Roster {
     }
 
     /// Ends the rest of the member `name` at `at`, where one stands.
-    pub(super) fn ends_rest(&mut self, name: &str, at: At) {
+    pub(crate) fn ends_rest(&mut self, name: &str, at: At) {
         if let Some(rest) = self.rests.remove(name) {
             let ended = rest.at.into()..at.into();
             self.ended_rests
