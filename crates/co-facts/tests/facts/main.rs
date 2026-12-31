@@ -53,10 +53,10 @@ fn a_program_is_named_by_all_that_it_is_built_from() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// Breaks: have a file that only reads or keeps an index name it anew; leave out of the name a file that makes it, or a new one
-/// that nobody sorted yet; or name one while a folder that is to be left out stands nowhere, as after it got another name.
+/// Breaks: have a file of what is left out change the name; leave another one out of it, or a new one that nobody sorted yet; or
+/// name a program while a folder that is to be left out stands nowhere, as after it got another name.
 #[test]
-fn an_index_is_named_by_what_makes_it() -> Result<(), Box<dyn Error>> {
+fn a_program_is_named_without_what_is_left_out() -> Result<(), Box<dyn Error>> {
     let world = tempfile::tempdir()?;
     let own = world.path().join("crates/co-callers");
     let makes = [
@@ -81,7 +81,16 @@ fn an_index_is_named_by_what_makes_it() -> Result<(), Box<dyn Error>> {
         path.parent().map_or(Ok(()), fs::create_dir_all)?;
         fs::write(path, "one")?;
     }
-    let named = || Code::OF_INDEX.digest_from(&own);
+    let code = Code {
+        parts: &[
+            "src",
+            "../co-facts/src",
+            "../co-core/src/solidity.rs",
+            "../../clippy",
+        ],
+        without: &["src/apart.rs", "src/apart"],
+    };
+    let named = || code.digest_from(&own);
     let first = named()?;
     for part in reads {
         fs::write(own.join(part), "two")?;

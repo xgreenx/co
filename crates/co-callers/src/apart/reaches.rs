@@ -7,17 +7,12 @@ use crate::{
     Why,
 };
 use co_core::Sha;
-use serde::{
-    Deserialize,
-    Serialize,
-};
 use std::{
     collections::{
         BTreeMap,
         HashMap,
         HashSet,
     },
-    fmt,
     ops::Range,
     path::Path,
 };
@@ -325,13 +320,6 @@ pub struct Way {
     pub through: Vec<Step>,
     /// Whether a test goes through it.
     pub tested: bool,
-}
-
-impl Way {
-    /// Whether one of its steps is unsure.
-    pub fn unsure(&self) -> bool {
-        self.through.iter().any(|step| step.unsure)
-    }
 }
 
 /// Where a person or a program comes into the code.

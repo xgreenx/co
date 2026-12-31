@@ -33,7 +33,6 @@ use crate::{
         Record,
     },
     read_by::{
-        Limits,
         ReadBy,
         USUAL,
     },
@@ -87,7 +86,6 @@ use std::{
         Write as _,
     },
     iter,
-    ops::Not,
     path::{
         Path,
         PathBuf,

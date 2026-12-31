@@ -27,18 +27,6 @@ pub struct Code<'c> {
 }
 
 impl Code<'_> {
-    /// What makes an index of callers, for the package `co-callers`: its code but for `apart`, the facts' form, what tells
-    /// deployed contracts from others, and each clippy.
-    pub const OF_INDEX: Code<'static> = Code {
-        parts: &[
-            "src",
-            "../co-facts/src",
-            "../co-core/src/solidity.rs",
-            "../../clippy",
-        ],
-        without: &["src/apart.rs", "src/apart"],
-    };
-
     /// A digest of it, by which the build script goes again once it changes.
     pub fn digest(&self) -> Result<String, Box<dyn Error>> {
         println!("cargo::rerun-if-changed=build.rs");

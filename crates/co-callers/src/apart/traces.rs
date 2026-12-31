@@ -220,16 +220,6 @@ impl Traces {
         changed.map(|item| (item.name.as_str(), &item.at))
     }
 
-    /// How many functions and constants lie on the ways, and how many calls.
-    pub fn size(&self) -> (usize, usize) {
-        (self.items.len(), self.calls.len())
-    }
-
-    /// Whether `file` holds something that lies on a way.
-    pub fn passes(&self, file: &str) -> bool {
-        self.items.iter().any(|item| item.at.file == file)
-    }
-
     /// Every way from the changed names `of` up to an entry point, one after the other. A function stands once on a way.
     pub fn each<'t, 'p>(&'t self, of: impl Into<Pick<'p>>) -> Each<'t> {
         Each {
