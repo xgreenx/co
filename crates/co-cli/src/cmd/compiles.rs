@@ -60,6 +60,23 @@ pub struct Machine {
     /// How much one build may take.
     #[serde(default)]
     limits: Most,
+    /// How long what the builds made stays.
+    #[serde(default)]
+    keeps: Keeps,
+}
+
+/// How long what the builds made stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Keeps {
+    /// For how many days the index of a head that a review was given at, once its request merged or closed.
+    reviewed_days: u16,
+}
+
+impl Default for Keeps {
+    fn default() -> Keeps {
+        Keeps { reviewed_days: 3 }
+    }
 }
 
 /// The limits of the table.
@@ -175,6 +192,11 @@ impl Machine {
     /// Whether it names a folder of files.
     pub(crate) fn lends(&self) -> bool {
         !self.reads.is_empty()
+    }
+
+    /// How long the index of a reviewed head stays once its request is over.
+    pub(crate) fn keeps_reviewed(&self) -> SignedDuration {
+        SignedDuration::from_hours(24 * i64::from(self.keeps.reviewed_days))
     }
 
     /// How the code of `repo` is read.

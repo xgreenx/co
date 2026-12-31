@@ -17,7 +17,10 @@ use std::{
     time::Instant,
 };
 
-use crate::stranger::Stranger;
+use crate::{
+    interrupt::Interrupt,
+    stranger::Stranger,
+};
 
 /// The folders that co makes in the user's home.
 const KEPT: [&str; 2] = [".cache/co", ".local/state/co"];
@@ -35,6 +38,8 @@ pub struct Proof {
     pub refused: u32,
     /// The summary of a GitHub job, which gets each step too.
     pub summary: Option<PathBuf>,
+    /// What ends it before its last step.
+    pub interrupt: Interrupt,
 }
 
 impl Proof {

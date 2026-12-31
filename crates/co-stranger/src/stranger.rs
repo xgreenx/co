@@ -17,6 +17,7 @@ use std::{
     process::{
         Child,
         Command,
+        ExitStatus,
         Stdio,
     },
     thread,
@@ -34,6 +35,7 @@ use rustix::process::{
     Pid,
     Signal,
     kill_process,
+    kill_process_group,
 };
 use thiserror::Error;
 
@@ -59,6 +61,8 @@ const LOOKS: Duration = Duration::from_millis(200);
 pub(crate) enum Stopped {
     #[error("{0}")]
     Failed(String),
+    #[error("it was interrupted")]
+    Interrupted,
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -178,21 +182,50 @@ impl<'p> Stranger<'p> {
         )
     }
 
+    /// How `child` ended, which leads a process group of its own. None when it took longer than [`CALL`]: then, and at an
+    /// interrupt, it is killed with its group.
+    fn ends(&self, child: &mut Child) -> Result<Option<ExitStatus>, Stopped> {
+        let until = Instant::now() + CALL;
+        let mut exited = Exited::watch(child);
+        let in_time = loop {
+            match exited.within(LOOKS) {
+                Ok(_) => break true,
+                Err(_) if self.proof.interrupt.came() || Instant::now() > until => {
+                    break false
+                }
+                Err(still) => exited = still,
+            }
+        };
+        if !in_time {
+            // It is not waited for yet, so the number is still its own. The group may be gone already.
+            kill_process_group(Pid::from_child(child), Signal::KILL).ok();
+            child.kill()?;
+        }
+        let ended = child.wait()?;
+        self.goes_on()?;
+        Ok(in_time.then_some(ended))
+    }
+
+    /// Fails once the proof is interrupted.
+    fn goes_on(&self) -> Result<(), Stopped> {
+        match self.proof.interrupt.came() {
+            true => Err(Stopped::Interrupted),
+            false => Ok(()),
+        }
+    }
+
     /// Runs a command to its end and gives what it printed.
     fn run(&self, argv: &[&OsStr]) -> Result<String, Stopped> {
         let log = "command.log";
         fs::write(self.home.join(log), "")?;
         let said = typed(argv, &self.co);
         let mut child = self.begin_held(&[], argv, log)?;
-        if Exited::watch(&child).within(CALL).is_err() {
-            child.kill()?;
-            child.wait()?;
+        let Some(ended) = self.ends(&mut child)? else {
             return Err(Stopped::Failed(format!(
                 "`{said}` did not end within {CALL:?}:\n{}",
                 self.read(log)
             )));
-        }
-        let ended = child.wait()?;
+        };
         match ended.success() {
             true => Ok(self.read(log)),
             false => {
@@ -232,12 +265,10 @@ impl<'p> Stranger<'p> {
         bare.args(words)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let mut bare = bare.start_alone()?;
-        if Exited::watch(&bare).within(CALL).is_err() {
-            bare.kill()?;
-        }
-        if !bare.wait()?.success() {
+            .stderr(Stdio::null())
+            .process_group(0);
+        let ended = self.ends(&mut bare.start_alone()?)?;
+        if !ended.is_some_and(|ended| ended.success()) {
             return Err(Stopped::Failed(format!(
                 "`{}` fails without the sandbox too, so it proves nothing of it",
                 program.display()
@@ -308,7 +339,7 @@ impl<'p> Stranger<'p> {
             match self.asks(&["task", "list"]) {
                 Ok(listed) => break listed,
                 Err(why) if !self.serves()? || Instant::now() > until => return Err(why),
-                Err(_) => Self::waits(),
+                Err(_) => self.waits()?,
             }
         };
         match listed.contains(TASK) {
@@ -323,8 +354,9 @@ impl<'p> Stranger<'p> {
         clippy::disallowed_methods,
         reason = "what runs in the sandbox tells nobody outside but by its files"
     )]
-    fn waits() {
+    fn waits(&self) -> Result<(), Stopped> {
         thread::sleep(LOOKS);
+        self.goes_on()
     }
 
     /// Whether the daemon still runs.
@@ -378,7 +410,7 @@ impl<'p> Stranger<'p> {
                     "no end of the {roles} within {WORK:?}"
                 )));
             }
-            Self::waits();
+            self.waits()?;
         }
         let head = self.read("opened");
         self.runs(&["git", "merge-base", "--is-ancestor", &head, "main"])?;

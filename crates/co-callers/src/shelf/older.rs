@@ -184,11 +184,22 @@ impl Shelf {
         Ok(last.filter(|_| !has_head).unwrap_or_else(|| self.clone()))
     }
 
+    /// The file of the index of `head`: this one's, else that of the older maker that wrote last; none without one.
+    pub(crate) fn last_of(&self, head: &Sha) -> Result<Option<PathBuf>, ShelfError> {
+        let shelf = match self.holds(head)? {
+            true => Some(self.clone()),
+            false => self.older_with(head)?,
+        };
+        Ok(shelf.map(|shelf| shelf.path(head)))
+    }
+
     /// Lets go of the indexes that this program can't read, and of each older one but those of `needed`, once it has read
-    /// main's newest commit, `newest`. Before that the last one of each commit stays too, as far as there is room.
+    /// main's newest commit, `newest`. Before that the last one of each commit stays too, as far as there is room. That of a
+    /// `reviewed` head stays until this program has its own.
     pub(crate) fn drop_older(
         &self,
         needed: &Needed,
+        reviewed: &BTreeSet<&Sha>,
         newest: Option<&Sha>,
     ) -> Result<(), ShelfError> {
         let main_is_read = match newest {
@@ -215,6 +226,9 @@ impl Shelf {
         for (kept, commit) in readings {
             let is_last = commits.insert(commit.clone());
             if needed.older.contains(&kept.path) {
+                continue;
+            }
+            if is_last && reviewed.contains(&commit) && !self.holds(&commit)? {
                 continue;
             }
             if is_last && !main_is_read {

@@ -1069,6 +1069,7 @@ dependencies = [
  "co-core",
  "rustix",
  "shlex",
+ "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
 ]
