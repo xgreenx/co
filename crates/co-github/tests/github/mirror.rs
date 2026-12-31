@@ -1,6 +1,7 @@
 //! What git alone says of a merge, and the commits of a base.
 
 use std::{
+    collections::BTreeSet,
     env,
     fs::{
         self,
