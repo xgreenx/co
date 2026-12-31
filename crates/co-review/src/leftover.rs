@@ -3,17 +3,21 @@
 //! this runs.
 //!
 //! What was to be mended before the merge, over which a person merged, makes a row of the request's own task at once, first in
-//! its order. What the reviews left for later waits where it is stored until a row of it is due: [`FULL`] findings on one
-//! repository, or fewer once the oldest merged [`WAITS`] ago. That row is written whole, into the task that `later` of
-//! `reviews.toml` names, else into the request's own.
+//! its order. What the reviews left for later waits where it is stored until the oldest of a repository merged [`WAITS`] ago. One
+//! row then takes all that waits there, into the task that `later` of `reviews.toml` names, else into the request's own. What
+//! several reviewers of a request told of one place is one point of it, and what a finished row mended there stays out.
 
 use std::{
     cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
+        HashMap,
+        HashSet,
+        btree_map::Entry,
     },
     iter,
+    mem,
     sync::Arc,
 };
 
@@ -23,12 +27,18 @@ use co_core::{
     DEVELOPER,
     Leftover,
     MANAGER,
+    Raised,
     Refusal,
     Repo,
     ReposAdded,
+    Sha,
     TEAM_LEAD,
     TaskId,
     daemon::Route,
+};
+use co_github::{
+    GitHub,
+    GitHubError,
 };
 use co_store::{
     NewCell,
@@ -53,10 +63,15 @@ use co_store::{
     task::{
         LeftBy,
         MergedFinding,
+        MergedReview,
         Of,
         Task,
         Tasks as _,
     },
+};
+use indexmap::{
+    IndexMap,
+    IndexSet,
 };
 use jiff::{
     SignedDuration,
@@ -69,16 +84,16 @@ use crate::{
         CompanyError,
     },
     findings::Place,
+    kept::{
+        Chunk,
+        code::Moves as _,
+    },
 };
 
-/// How many findings that a merge by hand left make a row of one point; more make one of two.
-const ONE_POINT: usize = 3;
-/// The points of a row of findings for later.
-const LATER_POINTS: &str = "2";
-/// How many findings for later make a full row.
-const FULL: usize = 8;
-/// How long after its merge a finding for later waits for a full row.
+/// How long after its merge a finding for later waits for its row, which takes all that came meanwhile.
 const WAITS: SignedDuration = SignedDuration::from_hours(24);
+/// How GitHub names the newest commit of the main branch.
+const NEWEST: &str = "HEAD";
 /// `findings.row`: the daemon writes the findings for later that wait on a repository, or on all where none is named, into rows
 /// at once, for a team lead or the manager. It answers the rows.
 pub struct FindingsRowRoute;
@@ -127,15 +142,206 @@ impl<'t> Found<'t> {
         shown.map_or_else(|| self.change.to_string(), ToString::to_string)
     }
 
+    /// Its text on one line.
+    fn text(&self) -> String {
+        let text: Vec<&str> = self.one.tags.text.split_whitespace().collect();
+        text.join(" ")
+    }
+
+    /// Who found it.
+    fn finder(&self) -> &str {
+        self.task.reviewer(&self.one.raised.by, self.one.verdict)
+    }
+
     /// What it says, of which place, and who found it, on one line.
     fn says(&self) -> String {
-        let text: Vec<&str> = self.one.tags.text.split_whitespace().collect();
         format!(
             "{} At `{}`, found by {}",
-            text.join(" "),
+            self.text(),
             self.one.tags.place,
-            self.task.reviewer(&self.one.raised.by, self.one.verdict)
+            self.finder()
         )
+    }
+
+    /// Its place in its request, which those of other reviewers may share.
+    fn at(&self) -> PlaceIn<'t> {
+        (self.change.clone(), self.one.tags.place.trim())
+    }
+}
+
+/// A request and a place that its reviewers name.
+type PlaceIn<'t> = (ChangeName, &'t str);
+
+/// What the reviewers of one request told of one place.
+struct Point<'h, 't> {
+    first: &'h Found<'t>,
+    others: Vec<&'h Found<'t>>,
+}
+
+impl<'h, 't> Point<'h, 't> {
+    /// Each finding of it, the first one first.
+    fn told(&self) -> impl Iterator<Item = &'h Found<'t>> + '_ {
+        iter::once(self.first).chain(self.others.iter().copied())
+    }
+
+    /// All that was told, who found it and where, on one line.
+    fn says(&self, moved: &Moved) -> String {
+        let (first, request) = (self.first, self.first.request());
+        let mut says = match self.others.is_empty() {
+            true => format!("{} in {request}.", first.says()),
+            false => {
+                let each = self
+                    .told()
+                    .map(|one| format!("{}: {}", one.finder(), one.text()));
+                let each: Vec<String> = each.collect();
+                let finders: IndexSet<&str> = self.told().map(Found::finder).collect();
+                let finders: Vec<&str> = finders.into_iter().collect();
+                format!(
+                    "{} At `{}`, found by {} in {request}.",
+                    each.join(" "),
+                    first.at().1,
+                    finders.join(", ")
+                )
+            }
+        };
+        if self.told().any(|one| moved.holds(one)) {
+            says.push_str(
+                " This line changed since the review: look whether it is mended.",
+            );
+        }
+        says
+    }
+}
+
+/// The findings whose line another one took since their review, or whose file is gone.
+#[derive(Default)]
+struct Moved(HashSet<Raised>);
+
+impl Moved {
+    /// Those of `rows`, as `github` shows their files at the reviewed commits and now. One whose files it does not tell counts
+    /// as unmoved.
+    fn of(github: &impl GitHub, rows: &[Holds<'_>]) -> Moved {
+        let mut moved = Moved::default();
+        for holds in rows {
+            if let Err(error) = moved.look(github, holds) {
+                tracing::warn!(repo = %holds.repo, %error, "co: a row of findings does not say which of their lines changed since");
+            }
+        }
+        moved
+    }
+
+    /// Adds those that `holds`: one question for the files now, and one for each reviewed commit.
+    fn look(
+        &mut self,
+        github: &impl GitHub,
+        holds: &Holds<'_>,
+    ) -> Result<(), GitHubError> {
+        let mut by_commit: BTreeMap<&Sha, Vec<(&Found<'_>, &str, usize)>> =
+            BTreeMap::new();
+        for found in &holds.findings {
+            let place = Place(&found.one.tags.place).line();
+            if let (Some(sha), Some((path, line))) = (&found.one.verdict.sha, place) {
+                by_commit.entry(sha).or_default().push((found, path, line));
+            }
+        }
+        let paths: BTreeSet<&str> = by_commit
+            .values()
+            .flatten()
+            .map(|(_, path, _)| *path)
+            .collect();
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let paths: Vec<&str> = paths.into_iter().collect();
+        let now = github.file_texts(&holds.repo, &paths, NEWEST)?;
+        for (sha, found) in by_commit {
+            let paths: BTreeSet<&str> = found.iter().map(|(_, path, _)| *path).collect();
+            let paths: Vec<&str> = paths.into_iter().collect();
+            let then = github.file_texts(&holds.repo, &paths, sha.as_str())?;
+            for (one, path, line) in found {
+                let Some(Some(then)) = then.get(path) else {
+                    continue;
+                };
+                let now = now.get(path).and_then(Option::as_ref);
+                let stands = now.and_then(|now| Chunk::between(then, now).moved(line));
+                if stands.is_none() {
+                    self.0.insert(one.one.raised.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn holds(&self, found: &Found<'_>) -> bool {
+        self.0.contains(&found.one.raised)
+    }
+}
+
+/// The finished rows that held a finding, by its place in its request.
+struct Mended<'t>(HashMap<PlaceIn<'t>, Subtask>);
+
+impl<'t> Mended<'t> {
+    /// Those that held one at a place that a finding of `rows` names too.
+    fn of(rows: &[Holds<'t>], write: &Write<'_>) -> Result<Mended<'t>, CompanyError> {
+        let found = || rows.iter().flat_map(|holds| &holds.findings);
+        let waits: HashSet<PlaceIn<'t>> = found().map(Found::at).collect();
+        let tasks: BTreeMap<&str, &'t Task> = found()
+            .map(|one| (one.task.id.as_str(), one.task))
+            .collect();
+        let reviews = tasks.into_values().flat_map(|task| {
+            let reviews = task.merged_reviews().into_iter();
+            reviews.map(move |review| (task, review))
+        });
+        let held = reviews.flat_map(|(task, review)| {
+            let MergedReview {
+                change, findings, ..
+            } = review;
+            findings.into_iter().filter_map(move |one| {
+                let at = (change.clone(), one.tags.place.trim());
+                Some((task, at, one.held?))
+            })
+        });
+        let mut plans = BTreeMap::new();
+        let mut mended = HashMap::new();
+        for (task, at, held) in held.filter(|(_, at, _)| waits.contains(at)) {
+            let row = Subtask {
+                task: match &held.task {
+                    Some(task) => task.clone(),
+                    None => task.id.parse().map_err(Refusal::of)?,
+                },
+                row: held.row.clone(),
+            };
+            let plan = match plans.entry(row.task.clone()) {
+                Entry::Occupied(read) => read.into_mut(),
+                Entry::Vacant(new) => new.insert(write.plan(row.task.as_str())?),
+            };
+            if plan.of_id(&row.row).any(|row| row.done()) {
+                mended.insert(at, row);
+            }
+        }
+        Ok(Mended(mended))
+    }
+
+    /// Takes those that such a row mended out of `holds`, by the row.
+    fn out_of(&self, holds: &mut Holds<'t>) -> Vec<(Subtask, Holds<'t>)> {
+        let mut out: Vec<(Subtask, Holds<'t>)> = Vec::new();
+        for found in mem::take(&mut holds.findings) {
+            let Some(row) = self.0.get(&found.at()) else {
+                holds.findings.push(found);
+                continue;
+            };
+            match out.iter_mut().find(|(by, _)| by == row) {
+                Some((_, held)) => held.findings.push(found),
+                None => {
+                    let held = Holds {
+                        repo: holds.repo.clone(),
+                        findings: vec![found],
+                    };
+                    out.push((row.clone(), held));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -211,6 +417,33 @@ impl NewRow {
 }
 
 impl<'t> Holds<'t> {
+    /// The points of a row that mends so many places.
+    fn points(places: usize) -> Result<Points, Refusal> {
+        let points: u8 = match places {
+            ..=3 => 1,
+            4..=8 => 2,
+            9..=15 => 3,
+            16..=25 => 5,
+            _ => 8,
+        };
+        points.try_into().map_err(Refusal::of)
+    }
+
+    /// They, by their places, in the order of the first one of each.
+    fn by_place(&self) -> Vec<Point<'_, 't>> {
+        let mut places: IndexMap<PlaceIn<'t>, Point<'_, 't>> = IndexMap::new();
+        for found in &self.findings {
+            places
+                .entry(found.at())
+                .and_modify(|point| point.others.push(found))
+                .or_insert(Point {
+                    first: found,
+                    others: Vec::new(),
+                });
+        }
+        places.into_values().collect()
+    }
+
     /// The files that they name.
     fn files(&self) -> String {
         let named = self
@@ -224,10 +457,6 @@ impl<'t> Holds<'t> {
 
     /// The row `id` for those that a person merged over, the gravest first.
     fn over(&self, id: String, owner: String) -> Result<NewRow, Refusal> {
-        let points = match self.findings.len() {
-            ..=ONE_POINT => "1",
-            _ => "2",
-        };
         let findings = (1..).zip(&self.findings).map(|(number, found)| {
             format!("({number}) {}: {}.", found.one.severity, found.says())
         });
@@ -242,18 +471,36 @@ impl<'t> Holds<'t> {
             ),
             owner,
             files: self.files(),
-            points: points.parse().map_err(Refusal::of)?,
+            points: Self::points(self.findings.len())?,
             what: "Faults that a change went in with are mended.",
             why: "A person merged it while its reviews asked for the mend.",
         })
     }
 
-    /// The row `id` for those that the reviews left for later.
-    fn later(&self, id: String) -> Result<NewRow, Refusal> {
-        let findings = (1..).zip(&self.findings).map(|(number, found)| {
-            format!("({number}) {} in {}.", found.says(), found.request())
-        });
-        let findings: Vec<String> = findings.collect();
+    /// The row `id` for those that the reviews left for later, of which `moved` have another line now. It names those that
+    /// `out` leaves to the rows that mended their places.
+    fn later(
+        &self,
+        id: String,
+        moved: &Moved,
+        out: &[(Subtask, Holds<'t>)],
+    ) -> Result<NewRow, Refusal> {
+        let points = self.by_place();
+        let findings = (1..)
+            .zip(&points)
+            .map(|(number, point)| format!("({number}) {}", point.says(moved)));
+        let mut findings: Vec<String> = findings.collect();
+        findings.extend(out.iter().map(|(row, held)| {
+            let each = held.findings.iter().map(|found| {
+                let (place, finder) = (found.at().1, found.finder());
+                format!("`{place}` by {finder} in {}", found.request())
+            });
+            let each: Vec<String> = each.collect();
+            format!(
+                "Left out, since {row} mended these places: {}.",
+                each.join(", ")
+            )
+        }));
         Ok(NewRow {
             id,
             text: format!(
@@ -263,7 +510,7 @@ impl<'t> Holds<'t> {
             ),
             owner: format!("free ({DEVELOPER})"),
             files: self.files(),
-            points: LATER_POINTS.parse().map_err(Refusal::of)?,
+            points: Self::points(points.len())?,
             what: "Small faults that reviewers found in merged changes are mended.",
             why: "The changes went in with them written down.",
         })
@@ -310,40 +557,22 @@ impl<'t> Holds<'t> {
 /// Which findings for later go into rows.
 #[derive(Clone, Copy, Debug)]
 pub enum Which<'r> {
-    /// Those whose row is due.
+    /// Those of each repository whose oldest one waited a day.
     Due,
     /// All that wait on this repository, or on each where none is named.
     All(Option<&'r Repo>),
 }
 
 impl Which<'_> {
-    /// Those of `waiting`, of one repository and the oldest first, that go into rows at `now`, by their rows.
-    fn rows<'t>(
-        self,
-        repo: &Repo,
-        mut waiting: Vec<Found<'t>>,
-        now: Timestamp,
-    ) -> Vec<Holds<'t>> {
-        if let Which::All(Some(only)) = self
-            && only != repo
-        {
-            return Vec::new();
-        }
-        let full = waiting.len() - waiting.len() % FULL;
-        let is_due = match self {
+    /// Whether those that `waiting` holds, the oldest first, go into a row at `now`.
+    fn takes(self, waiting: &Holds<'_>, now: Timestamp) -> bool {
+        match self {
             Which::Due => waiting
-                .get(full)
+                .findings
+                .first()
                 .is_some_and(|oldest| now.duration_since(oldest.merged.into()) >= WAITS),
-            Which::All(_) => true,
-        };
-        if !is_due {
-            waiting.truncate(full);
+            Which::All(only) => only.is_none_or(|only| *only == waiting.repo),
         }
-        let rows = waiting.chunks(FULL).map(|findings| Holds {
-            repo: repo.clone(),
-            findings: findings.to_vec(),
-        });
-        rows.collect()
     }
 }
 
@@ -373,7 +602,7 @@ impl<'t> Later<'t> {
         Ok(Later(later))
     }
 
-    /// The rows for the plan of `target` at `now`.
+    /// What goes into the plan of `target` at `now`, a row for each repository.
     fn rows(
         &mut self,
         target: &TaskId,
@@ -382,7 +611,8 @@ impl<'t> Later<'t> {
     ) -> Vec<Holds<'t>> {
         let by_repo = self.0.remove(target).unwrap_or_default().into_iter();
         by_repo
-            .flat_map(|(repo, waiting)| which.rows(&repo, waiting, now))
+            .map(|(repo, findings)| Holds { repo, findings })
+            .filter(|waiting| which.takes(waiting, now))
             .collect()
     }
 }
@@ -472,17 +702,27 @@ impl Company<'_> {
         Ok(due.collect())
     }
 
-    /// Writes rows of `which` findings for later into the plan of `target`, each whole. Answers the rows.
+    /// Writes rows of `which` findings for later into the plan of `target`, each whole, and leaves what a finished row mended
+    /// to that one. `github` tells whose line changed since. Answers the rows.
     pub fn leave_for_later(
         &mut self,
         target: &TaskId,
         which: Which<'_>,
+        github: &impl GitHub,
     ) -> Result<Vec<String>, CompanyError> {
         let into = self.build.later_task()?;
+        // GitHub may take long, so it is asked before the store is locked.
+        let moved = {
+            let tasks = self.store.tasks()?.tasks;
+            let now = self.store.now();
+            let rows = Later::of(&tasks, into.as_ref())?.rows(target, which, now);
+            Moved::of(github, &rows)
+        };
         self.store.write(|write| {
             let tasks = write.tasks()?.tasks;
             // Read again under the lock: another write may have ended one of them or put it into a row.
-            let rows = Later::of(&tasks, into.as_ref())?.rows(target, which, write.now());
+            let mut rows =
+                Later::of(&tasks, into.as_ref())?.rows(target, which, write.now());
             if rows.is_empty() {
                 return Ok(Vec::new());
             }
@@ -494,8 +734,23 @@ impl Company<'_> {
                 ))
                 .into());
             }
+            let mended = Mended::of(&rows, write)?;
+            let out: Vec<Vec<(Subtask, Holds<'_>)>> =
+                rows.iter_mut().map(|holds| mended.out_of(holds)).collect();
+            for (row, held) in out.iter().flatten() {
+                tracing::info!(%row, findings = held.findings.len(), "co: this row mended the places of findings for later");
+                for (task, line) in held.lines(row) {
+                    self.append(write, &task, line.into(), None)?;
+                }
+            }
+            let rows = rows.into_iter().zip(out);
+            let rows: Vec<_> =
+                rows.filter(|(holds, _)| !holds.findings.is_empty()).collect();
+            if rows.is_empty() {
+                return Ok(Vec::new());
+            }
             // Whoever takes a row works in the repositories of its task.
-            let new: BTreeSet<&Repo> = rows.iter().map(|holds| &holds.repo).collect();
+            let new: BTreeSet<&Repo> = rows.iter().map(|(holds, _)| &holds.repo).collect();
             let new = new.into_iter().filter(|repo| !task.repos.contains(repo));
             let repos: Vec<String> = new.map(Repo::to_string).collect();
             if !repos.is_empty() {
@@ -503,7 +758,10 @@ impl Company<'_> {
             }
             let held = write.plan(target.as_str())?;
             let ids = held.free_ids((1..).map(|nth: usize| format!("Later{nth}")));
-            let new = rows.iter().zip(ids).map(|(holds, id)| holds.later(id));
+            let new = rows
+                .iter()
+                .zip(ids)
+                .map(|((holds, out), id)| holds.later(id, &moved, out));
             let new: Vec<NewRow> = new.collect::<Result<_, _>>()?;
             // One replacement: the next would find rows that no landed plan holds.
             self.replaces_plan(write, target, |plan| {
@@ -513,7 +771,7 @@ impl Company<'_> {
                 });
                 Ok(text.unwrap_or_default())
             })?;
-            for (holds, new) in rows.iter().zip(&new) {
+            for ((holds, _), new) in rows.iter().zip(&new) {
                 let row = Subtask {
                     task: target.clone(),
                     row: new.id.clone(),
@@ -530,6 +788,7 @@ impl Company<'_> {
         &mut self,
         asks: &str,
         repo: Option<&Repo>,
+        github: &impl GitHub,
     ) -> Result<Vec<String>, CompanyError> {
         let directory = Directory::load(self.store.as_ref())?;
         let mut held = directory.held_by(asks);
@@ -544,7 +803,7 @@ impl Company<'_> {
         let which = Which::All(repo);
         let mut rows = Vec::new();
         for target in self.later_of(which)? {
-            let written = self.leave_for_later(&target, which)?;
+            let written = self.leave_for_later(&target, which, github)?;
             rows.extend(written.into_iter().map(|row| format!("{target}/{row}")));
         }
         Ok(rows)

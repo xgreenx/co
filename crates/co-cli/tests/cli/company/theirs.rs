@@ -44,7 +44,7 @@ impl OpensReviews for Nothing {
     }
 }
 
-/// Break: answer whoever asks, and any member lets a request in.
+/// Breaks: answer whoever asks, and any member lets a request in; or refuse a manager whom the staff log does not name.
 #[test]
 fn a_lead_alone_reads_the_requests_of_people() {
     let case = Case::new();
@@ -69,5 +69,7 @@ fn a_lead_alone_reads_the_requests_of_people() {
     let refused = asks("local_dev-9").expect_err("a developer");
     assert!(refused.contains("you are neither"), "{refused}");
     let told = asks("local_lead-9").expect("a team lead");
+    assert!(told.contains("no `[theirs]`"), "{told}");
+    let told = asks("local_manager").expect("the manager of a task");
     assert!(told.contains("no `[theirs]`"), "{told}");
 }

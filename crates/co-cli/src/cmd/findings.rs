@@ -54,7 +54,7 @@ struct KnownArgs {
     /// request was sent back, and what each round of a review found and took.
     #[arg(long)]
     weeks: bool,
-    /// Write those that wait into rows now, in place of when enough of them wait or the oldest merge is a day old. A team lead
+    /// Write those that wait into rows now, one for each repository, in place of when the oldest merge is a day old. A team lead
     /// or the manager does it.
     #[arg(long, conflicts_with_all = ["since", "weeks"])]
     row: bool,

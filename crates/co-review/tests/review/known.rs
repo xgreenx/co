@@ -103,6 +103,37 @@ fn the_known_issues_are_told_apart_from_what_waits_for_a_row() -> Outcome {
     Ok(())
 }
 
+/// Breaks: list a place once for each of its reviewers; or leave out what one of them says.
+#[test]
+fn a_place_is_listed_once_with_all_that_its_reviewers_say() -> Outcome {
+    let desk = desk("")?;
+    let says = |text: &str| Tags {
+        text: text.to_owned(),
+        ..sorted(Mend::Leave, "src/gate.rs:3")
+    };
+    let lead = Verdict {
+        findings: vec![says("Nobody locks it.")],
+        ..approve(ONE, "team-lead", &[])
+    };
+    desk.write_as("team-lead", lead)?;
+    desk.merges_with(ONE, vec![says("It opens.")])?;
+    let told = desk
+        .co("manager")
+        .known_issues(Asked::default())?
+        .to_string();
+    let sha = approve(ONE, "team-lead", &[]).sha.ok_or("a commit")?;
+    let place = format!(
+        "- `src/gate.rs:3`, found 2 times:\n  - dry-team-lead at {sha}: Nobody locks it.\n  - dry-peer at {sha}: It opens.\n  \
+         {ONE}, merged 2026-12-17\n"
+    );
+    assert!(told.contains(&place), "{told}");
+    assert!(
+        told.starts_with("Known issues, which stay as they are: 1\n"),
+        "{told}"
+    );
+    Ok(())
+}
+
 /// Break: say of a finding that it waits for a row, while its task is closed and no other gathers any.
 #[test]
 fn what_no_row_can_take_does_not_wait_for_one() -> Outcome {
