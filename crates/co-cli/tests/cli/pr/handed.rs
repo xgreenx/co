@@ -865,10 +865,10 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
 /// Breaks: print a changed function whole where that is longer than a review; keep silent that it is not whole, or of what prints
 /// it; or print one that fits by its changed lines alone.
 #[test]
-fn a_request_too_long_for_one_review_comes_as_its_plain_diff()
+fn a_function_too_long_for_one_review_stands_by_its_changed_lines()
 -> Result<(), Box<dyn Error>> {
     const FAR: &str = "    let first = 1;\n";
-    for (lines, is_plain) in [(20, false), (20_000, true)] {
+    for (lines, is_cut) in [(20, false), (20_000, true)] {
         let case = Case::new();
         case.hires_developers()?;
         let checkout = Checkout::on(BRANCH);
@@ -881,13 +881,17 @@ fn a_request_too_long_for_one_review_comes_as_its_plain_diff()
         case.linked(NEW);
         let told = case.takes(&checkout.path());
         assert!(told.contains("-    end(1);\n+    end(2);"), "{lines} lines");
-        assert_eq!(told.contains(FAR), !is_plain, "{lines} lines");
+        assert_eq!(told.contains(FAR), !is_cut, "{lines} lines");
         assert_eq!(
-            told.contains("as its plain diff"),
-            is_plain,
+            told.contains("stand here by their changed lines alone"),
+            is_cut,
             "{lines} lines"
         );
-        assert_eq!(told.contains("`co code "), is_plain, "{lines} lines");
+        assert_eq!(
+            told.contains("… in part: `co code a.rs:1-"),
+            is_cut,
+            "{lines} lines"
+        );
         assert!(
             told.contains(" tokens, all of them here.\n"),
             "{lines} lines"

@@ -879,6 +879,10 @@ pub struct ReviewLength {
     tokens_per_1000_characters: NonZeroU32,
     /// Up to which step up the call stack callers stand whole.
     callers_whole: WholeSteps,
+    /// Whether the head of each changed file stands beside the change, with a line for each item that it leaves as it is.
+    outline: bool,
+    /// Whether one more function that uses it stands beside each that the change calls.
+    other_users: bool,
 }
 
 /// Up to which step up the call stack the callers of a change stand whole, with the types that they name; those above are told
@@ -952,6 +956,8 @@ impl Default for ReviewLength {
             tokens: 150_000,
             tokens_per_1000_characters: const { NonZeroU32::new(400).unwrap() },
             callers_whole: WholeSteps::UpTo(1),
+            outline: false,
+            other_users: false,
         }
     }
 }
@@ -960,6 +966,16 @@ impl ReviewLength {
     /// Up to which step up the call stack callers stand whole.
     pub fn callers_whole(self) -> WholeSteps {
         self.callers_whole
+    }
+
+    /// Whether the outline of each changed file stands beside the change.
+    pub fn outline(self) -> bool {
+        self.outline
+    }
+
+    /// Whether one more user stands beside each function that the change calls.
+    pub fn other_users(self) -> bool {
+        self.other_users
     }
 
     /// The most bytes of a review.

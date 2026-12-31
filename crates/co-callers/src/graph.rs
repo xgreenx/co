@@ -23,6 +23,7 @@ use co_core::SolidityPath as _;
 use std::{
     cmp::Reverse,
     collections::{
+        BTreeMap,
         BTreeSet,
         HashMap,
         HashSet,
@@ -313,6 +314,37 @@ impl Graph<'_> {
             }
         }
         by
+    }
+
+    /// What each changed file holds beside the changed names, tests left out, behind what comes before its first item.
+    pub(crate) fn outline(&self) -> Vec<Named> {
+        let mut files: BTreeMap<&str, Vec<(u32, &Item)>> = BTreeMap::new();
+        for (number, item) in (0..).zip(&self.index.items) {
+            let file = item.at.file.as_str();
+            if self.change.files.contains_key(file) {
+                files.entry(file).or_default().push((number, item));
+            }
+        }
+        let outlines = files.into_iter().flat_map(|(file, mut items)| {
+            items.sort_by_key(|(_, item)| (item.first, Reverse(item.last)));
+            let first = items.first().map_or(1, |(_, item)| item.first);
+            let head = (first > 1).then(|| Named {
+                name: Named::HEAD.to_owned(),
+                at: Place {
+                    file: file.to_owned(),
+                    line: 1,
+                },
+                body: 1..first,
+                added: false,
+                is_type: false,
+            });
+            let others = items
+                .into_iter()
+                .filter(|(number, item)| !item.test && !self.is_start(*number));
+            let others = others.map(|(number, item)| self.as_named(number, item, false));
+            head.into_iter().chain(others).collect::<Vec<Named>>()
+        });
+        outlines.collect()
     }
 
     /// The item as something that lines beside the change name.

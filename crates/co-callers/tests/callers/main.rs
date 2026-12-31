@@ -1067,6 +1067,38 @@ fn what_a_changed_function_uses_is_told_with_its_lines() {
     assert_eq!(named(&[calls, ("    1;", "    4;")]), [guard()]);
 }
 
+/// Breaks: tell a function that already calls what changed, or the changed one itself, as another user of what it calls; tell one
+/// where no added line calls anything; or name a changed item in the outline of its file.
+#[test]
+fn another_user_and_the_rest_of_the_file_are_told() {
+    let post = Post::new();
+    let calls = (
+        "        deliver();\n    }\n}\n\npub struct Watch",
+        "        deliver();\n        size();\n    }\n}\n\npub struct Watch",
+    );
+    let names: &[Name] = &[("        size();", "size().", None)];
+    let head = post.change_with(&[calls], names);
+    let reaches = post.reaches(&post.base, head);
+    let others = reaches.other_users.iter();
+    let others: Vec<String> = others
+        .map(|one| format!("{} > {}", one.step.name, one.uses.join(", ")))
+        .collect();
+    assert_eq!(others, ["checked > size"]);
+    let outline: Vec<&str> = reaches
+        .outline
+        .iter()
+        .map(|one| one.name.as_str())
+        .collect();
+    let changed = &reaches.changed[0].name;
+    assert!(outline.contains(&"checked"), "{outline:?}");
+    assert!(!outline.contains(&changed.as_str()), "{outline:?}");
+
+    let post = Post::new();
+    let head = post.change(&[("    1;", "    4;")]);
+    let reaches = post.reaches(&post.base, head);
+    assert!(reaches.other_users.is_empty(), "{:?}", reaches.other_users);
+}
+
 /// Breaks: leave out a step up the call stack, or name a function at two of them; tell what a caller calls that is not one
 /// step nearer; take who reads a constant for a caller; or leave that one out.
 #[test]
