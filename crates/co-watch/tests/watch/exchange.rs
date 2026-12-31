@@ -1341,11 +1341,16 @@ fn a_row_given_to_the_conversation_of_another_chat_leaves_it_there() -> Outcome 
 impl Case {
     /// The member of `chat` takes `row` of the first task.
     fn takes(&self, chat: &Chat, row: &str) -> Outcome {
-        self.takes_from(chat, row, None)
+        self.takes_from(chat, row, (None, None))
     }
 
-    /// The same, where the chat `leaves` a conversation for the row.
-    fn takes_from(&self, chat: &Chat, row: &str, leaves: Option<&str>) -> Outcome {
+    /// The same, where the chat `leaves` a conversation for the row, or the row `joins` another one.
+    fn takes_from(
+        &self,
+        chat: &Chat,
+        row: &str,
+        (leaves, joins): (Option<&str>, Option<&str>),
+    ) -> Outcome {
         let taken = Taken {
             role: "developer".to_owned(),
             member: chat.session.to_owned(),
@@ -1354,7 +1359,10 @@ impl Case {
             repos: Vec::new(),
             word: None,
             leaves: leaves.map(str::to_owned),
-            said: TakeSaid::default(),
+            said: TakeSaid {
+                joins: joins.map(str::to_owned),
+                ..TakeSaid::default()
+            },
         };
         self.folder
             .append("T-0001", &session(chat.session), taken.into(), None)?;
@@ -1364,7 +1372,8 @@ impl Case {
 
 /// The worker clears its conversation and works on in a new one, of which no line says what that knows. Breaks: store it by no
 /// name as the chat goes to a review or to another row, and the row goes on in the one from before; or let what was written for
-/// the next row keep the chat in the conversation that it leaves for that.
+/// the next row keep the chat in the conversation that it leaves for that; or say that this one knows a row which was taken with
+/// the next one.
 #[test]
 fn a_cleared_chat_comes_back_to_the_rows_that_it_worked_on() -> Outcome {
     const CLEARED: &str = "00000000-0000-4000-8000-00000000c1ea";
@@ -1378,7 +1387,13 @@ fn a_cleared_chat_comes_back_to_the_rows_that_it_worked_on() -> Outcome {
         let talk = found(&file)?;
         case.set(|state| state.live = Some(CLEARED.to_owned()));
         case.takes(&WORKER, "Menu")?;
-        case.takes_from(&WORKER, "Bell", Some(CLEARED))?;
+        let rows = ["Menu", "Bell", "Chime"].map(|row| {
+            format!("| {row} | dev-1 (took; was free (developer)) | open |\n")
+        });
+        let plan = format!("| row | owner | state |\n|---|---|---|\n{}", rows.concat());
+        fs::write(case.folder.root().join("T-0001/plan.md"), plan)?;
+        case.takes_from(&WORKER, "Bell", (Some(CLEARED), None))?;
+        case.takes_from(&WORKER, "Chime", (None, Some("Bell")))?;
         let later = LookLater {
             row: "Bell".to_owned(),
             requests: BTreeSet::new().into(),

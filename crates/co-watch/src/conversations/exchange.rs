@@ -816,16 +816,8 @@ impl<C: Chats> Exchange<C> {
         let Some((running, member)) = running.zip(roster.by_session(session)) else {
             return Ok(Vec::new());
         };
-        let tasks = self.store.reading().tasks()?.tasks;
-        let mut rows = WorkedOn::since(&tasks, session, running).rows;
-        rows.retain(|row, _| {
-            let task = tasks.iter().find(|task| task.id == row.task.as_str());
-            task.is_some_and(|task| task.left_for(&row.row, running).is_none())
-        });
-        let position = CompanyRoles::position_of(&member.role);
-        let work = rows
-            .into_iter()
-            .map(|(row, at)| (Action::work(position, row), at));
+        let store = self.store.reading();
+        let tasks = store.tasks()?.tasks;
         let has_own = |action: &Action| {
             let mut lent = roster.lent.values();
             lent.any(|lent| lent.actions.contains(action))
@@ -833,9 +825,23 @@ impl<C: Chats> Exchange<C> {
                     .kept_by(action)
                     .any(|keeper| conversations.stored(keeper).is_file())
         };
-        // What was done in this conversation is later than its beginning.
-        let work = work.filter(|(action, at)| *at > running.since || !has_own(action));
-        let mut work: Vec<(Action, At)> = work.collect();
+        let position = CompanyRoles::position_of(&member.role);
+        let mut work: Vec<(Action, At)> = Vec::new();
+        for (row, at) in WorkedOn::since(&tasks, session, running).rows {
+            let task = tasks.iter().find(|task| task.id == row.task.as_str());
+            let Some(task) = task else {
+                continue;
+            };
+            // Also one that was taken with the row that the chat leaves for.
+            if task.leaves_for(&*store.plan(&task.id)?, &row.row, running) {
+                continue;
+            }
+            let action = Action::work(position, row);
+            // What was done in this conversation is later than its beginning.
+            if at > running.since || !has_own(&action) {
+                work.push((action, at));
+            }
+        }
         work.sort_by_key(|(action, at)| (roster.is_stored(action), Reverse(*at)));
         self.but_for_others(
             session,
