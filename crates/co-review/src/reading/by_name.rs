@@ -46,6 +46,10 @@ const MOST: usize = 75_000;
 const MOST_ALONE: usize = 28_000;
 /// The most bytes of the places that are told beside code that stands alone: some 40 callers.
 const PLACES: usize = 4_000;
+/// The part of the room beside a plain answer that the names of what has none take at most, one of so many.
+const SHORT: usize = 4;
+/// What stands before these names.
+const NO_ROOM: &str = "\nNo room is left for the code of these. `co code <file>:<line>` prints it, of several places at once too.\n";
 /// The most places of a list whose line is read.
 const QUOTED: usize = 100;
 /// The most signs of the line at a place that stand there.
@@ -91,6 +95,13 @@ impl Wanted {
     /// The command that prints it by itself.
     fn again(&self) -> String {
         format!("{} {}", self.command, self.place)
+    }
+
+    /// Its line in the list of those that have no room beside a plain answer.
+    fn short(&self) -> String {
+        let own = self.around.reaches.changed.iter();
+        own.map(|one| format!("- `{}` {}\n", one.name, one.at))
+            .collect()
     }
 
     /// The line that stands for it where its reader has all of it.
@@ -286,11 +297,21 @@ impl<'a> ByName<'a> {
         if sizes.sum::<usize>() > telling.left {
             let lines = new().map(|wanted| {
                 let pieces = own(wanted).flat_map(|group| group.pieces);
-                let lines =
-                    pieces.map(|one| one.has_no_room(false, &wanted.again()).len());
-                wanted.head.len() + lines.sum::<usize>()
+                match self.plain {
+                    Some(_) => wanted.short().len(),
+                    None => {
+                        let lines = pieces
+                            .map(|one| one.has_no_room(false, &wanted.again()).len());
+                        wanted.head.len() + lines.sum::<usize>()
+                    }
+                }
             });
-            telling.left = telling.left.saturating_sub(lines.sum());
+            // Beside a plain answer their lines leave most of the room to code.
+            let lines = match self.plain {
+                Some(_) => lines.sum::<usize>().min(self.room / SHORT) + NO_ROOM.len(),
+                None => lines.sum(),
+            };
+            telling.left = telling.left.saturating_sub(lines);
         }
         let mut asked = Vec::new();
         for wanted in self.items {
@@ -318,7 +339,11 @@ impl<'a> ByName<'a> {
         let text = (1..)
             .zip(&asked)
             .map(|(nth, one)| self.one(one, count - nth, &mut telling))
-            .collect();
+            .collect::<String>();
+        let text = match self.plain {
+            Some(_) => text + &self.without_room(&asked),
+            None => text,
+        };
         let Shown {
             lines, printing, ..
         } = telling.shown;
@@ -352,6 +377,10 @@ impl<'a> ByName<'a> {
         let (own, groups): (Vec<_>, Vec<_>) = Group::around(around, self.level)
             .into_iter()
             .partition(|group| group.section == Section::Change);
+        if self.plain.is_some() && !asked.stands && around.is_alone {
+            // One list names all of these.
+            return String::new();
+        }
         let mut item = match asked.is_held {
             true => asked.wanted.names_held(),
             false => head.clone(),
@@ -361,11 +390,7 @@ impl<'a> ByName<'a> {
                 // It stands below its own name, and needs no other head.
                 item.extend(group.told(texts, shown, &[]).into_iter().skip(1));
             } else {
-                let most = match self.plain {
-                    Some(_) => MOST_ALONE,
-                    None => self.room,
-                };
-                let is_long = asked.size > most;
+                let is_long = asked.size > self.room;
                 item.extend(
                     group
                         .pieces
@@ -421,10 +446,10 @@ impl<'a> ByName<'a> {
                     },
                 ),
             };
-            if self.plain.is_some() {
-                if above.is_some_and(|above| !above.lacks_of(&list, item_at)) {
-                    continue;
-                }
+            if self.plain.is_some()
+                && above.is_some_and(|above| !above.lacks_of(&list, item_at))
+            {
+                continue;
             }
             let is_whole = list.lines.len() == list.count;
             let others = match self.level.around {
@@ -468,6 +493,27 @@ impl<'a> ByName<'a> {
 }
 
 impl ByName<'_> {
+    /// Those of `asked` that have no room beside a plain answer, by a line each, as many as their share takes.
+    fn without_room(&self, asked: &[Asked<'_>]) -> String {
+        let without = asked.iter().filter(|one| !one.stands);
+        let lines: Vec<String> = without.map(|one| one.wanted.short()).collect();
+        if lines.is_empty() {
+            return String::new();
+        }
+        let mut left = self.room / SHORT;
+        let named = lines.iter().take_while(|line| {
+            let rest = left.checked_sub(line.len());
+            left = rest.unwrap_or_default();
+            rest.is_some()
+        });
+        let named: Vec<&str> = named.map(String::as_str).collect();
+        let more = match lines.len() - named.len() {
+            0 => String::new(),
+            more => List::more(more),
+        };
+        format!("{NO_ROOM}{}{more}", named.concat())
+    }
+
     /// A line for each piece of `group`, as many as `left` bytes take: where it stands with the line there, or beside all that
     /// stands around an item what it uses.
     fn lines(&self, group: &Group<'_>, mut left: usize) -> Vec<String> {

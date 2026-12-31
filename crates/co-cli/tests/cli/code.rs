@@ -1855,9 +1855,48 @@ fn functions_without_room_are_named_with_their_command() -> Outcome {
     let told = Plain::of(&world).adds("grep -rn 'let found' src", &hits.join("\n"))?;
     assert!(told.encode_utf16().count() <= 10_000, "{}", told.len());
     let whole = told.matches("let found = ").count();
-    let named = told.matches("prints it by itself").count();
     assert!(whole >= 4, "{whole}: {told}");
+    let list = told.split("No room is left for the code of these.").nth(1);
+    let named = list.ok_or("no list")?.matches("- `one_of_many_").count();
     assert_eq!(whole + named, 30, "{told}");
+    // Of very many the names stay within their share, and the others are counted.
+    let long = |nth: usize| format!("{}{}", "n".repeat(150), name(nth));
+    let names: Vec<String> = (0..30).map(long).collect();
+    let text: String = names
+        .iter()
+        .map(|name| {
+            format!(
+                "fn {name}() {{\n    let found = 1;\n    // {}\n}}\n",
+                "x".repeat(900)
+            )
+        })
+        .collect();
+    fs::write(world.clone.join("src/main.rs"), text)?;
+    let items: Vec<Of<'_>> = (0..)
+        .zip(&names)
+        .map(|(nth, name)| {
+            let line = nth * 4 + 1;
+            Of(
+                name,
+                "src/main.rs",
+                [line, line, line + 3],
+                false,
+                false,
+                &[],
+            )
+        })
+        .collect();
+    let head = world.clone.commit_all("long names");
+    let world = World { head, ..world };
+    world.keeps(&items)?;
+    let hits: Vec<String> = (0..30)
+        .map(|nth| format!("src/main.rs:{}:    let found = 1;", nth * 4 + 2))
+        .collect();
+    let told =
+        Plain::of(&world).adds("grep -rn 'let found = 1' src", &hits.join("\n"))?;
+    assert!(told.contains("let found = 1;"), "{told}");
+    assert!(told.trim_end().ends_with(" more"), "{told}");
+    assert!(told.encode_utf16().count() <= 10_000, "{}", told.len());
     Ok(())
 }
 
