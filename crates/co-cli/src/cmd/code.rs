@@ -633,7 +633,7 @@ impl Indexed {
             Reads::Unread(why) => {
                 write!(
                     told,
-                    " It is read sign for sign alone, since git finds no choice in it: {why}. `\\(` is a bracket of the text."
+                    " It is read sign for sign alone, since git reads no choice in it: {why}. `\\(` is a bracket of the text."
                 )
                 .ok();
             }

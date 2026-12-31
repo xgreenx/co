@@ -20,6 +20,7 @@ use co_core::{
     Globs,
     IfThere as _,
     Refusal,
+    RunError,
     Sha,
     Wording,
 };
@@ -128,24 +129,47 @@ impl<'w> Choice<'w> {
         (!has_empty).then_some(Choice { word, form })
     }
 
-    /// Whether nothing stands at a side of one of the `|` by which `-P` reads `word` as a choice. It goes by the signs alone:
-    /// a line of code such as `if a || b {` is a pattern to git, though a stricter reader of patterns refuses its bracket.
+    /// Whether nothing stands at a side of one of the `|` by which `-P` reads `word` as a choice, or outside of all groups
+    /// spaces alone. It goes by the signs alone: a line of code such as `if a || b {` is a pattern to git, though a stricter
+    /// reader of patterns refuses its bracket.
     fn has_empty_side(word: &str) -> bool {
         let mut signs = word.chars().peekable();
-        let mut begins_side = true;
+        // Whether nothing stands yet at the side that is read, in the group around it, and in each group around that.
+        let mut is_empty = true;
+        let mut around = Vec::new();
+        // Whether the side outside of all groups holds spaces at most, and whether it is one of several.
+        let (mut is_blank, mut is_side) = (true, false);
         while let Some(sign) = signs.next() {
-            begins_side = match sign {
-                '|' if begins_side || matches!(signs.peek(), None | Some('|' | ')')) => {
+            if !matches!(sign, '|' | '(' | ')') && !sign.is_whitespace() {
+                is_blank = false;
+            }
+            is_empty = match sign {
+                '|' if is_empty || matches!(signs.peek(), None | Some('|' | ')')) => {
                     return true;
                 }
-                '|' => true,
-                '(' => {
-                    // What follows a `(?` says of what kind the group is.
-                    if signs.next_if_eq(&'?').is_some() {
-                        signs.find(|sign| matches!(sign, ':' | '=' | '!' | '>' | ')'));
+                '|' => {
+                    if around.is_empty() {
+                        if is_blank {
+                            return true;
+                        }
+                        (is_blank, is_side) = (true, true);
                     }
                     true
                 }
+                '(' => {
+                    // What follows a `(?` says of what kind the group is. One such as `(?i)` holds nothing, and ends there.
+                    let kind = signs.next_if_eq(&'?').and_then(|_| {
+                        signs.find(|sign| matches!(sign, ':' | '=' | '!' | '>' | ')'))
+                    });
+                    if kind == Some(')') {
+                        is_empty
+                    } else {
+                        around.push(is_empty);
+                        true
+                    }
+                }
+                // An empty group is nothing too.
+                ')' => around.pop().unwrap_or(false) && is_empty,
                 '\\' => {
                     signs.next();
                     false
@@ -166,7 +190,7 @@ impl<'w> Choice<'w> {
                 _ => false,
             };
         }
-        false
+        is_side && is_blank
     }
 }
 
@@ -174,7 +198,7 @@ impl<'w> Choice<'w> {
 #[derive(Default)]
 pub(crate) struct Lines {
     pub(crate) hits: Vec<Hit>,
-    /// Git's words where it could not read the choice.
+    /// Why the choice is not read, where it is not: git's words, or that its lines take more than may be held.
     pub(crate) unread: Option<String>,
 }
 
@@ -182,6 +206,10 @@ impl Lines {
     fn add(&mut self, more: Lines) {
         self.hits.extend(more.hits);
         self.unread = self.unread.take().or(more.unread);
+        // Those of some files alone are no answer.
+        if self.unread.is_some() {
+            self.hits.clear();
+        }
     }
 }
 
@@ -502,13 +530,22 @@ impl<'t> Source<'t> {
         asked.extend(of);
         asked.push("--");
         asked.extend(paths.iter().map(String::as_str));
-        let done = self.lent.git(&asked).map_err(Refusal::of)?;
+        let is_choice = matches!(sought, Sought::Choice(_));
+        let done = match self.lent.git(&asked) {
+            Err(error @ RunError::TooMuch { .. }) if is_choice => {
+                return Ok(Lines {
+                    unread: Some(error.to_string()),
+                    ..Lines::default()
+                });
+            }
+            done => done.map_err(Refusal::of)?,
+        };
         // It exits 1 where no line holds any of them.
         if done.code == Some(1) && done.stderr.is_empty() {
             return Ok(Lines::default());
         }
         let refused = String::from_utf8_lossy(&done.stderr);
-        if matches!(sought, Sought::Choice(_)) && Choice::UNREAD.is_in(&refused) {
+        if is_choice && Choice::UNREAD.is_in(&refused) {
             return Ok(Lines {
                 unread: Some(refused.trim().to_owned()),
                 ..Lines::default()

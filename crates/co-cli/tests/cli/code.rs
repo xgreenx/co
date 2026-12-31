@@ -1392,6 +1392,14 @@ fn a_choice_brings_the_places_of_each_of_its_texts() -> Outcome {
         ),
         ("kept(?=x)|", "nothing stands at one side of a `|`"),
         ("nowhere(?:|x)", "nothing stands at one side of a `|`"),
+        (" | None", "nothing stands at one side of a `|`"),
+        ("Some(_) | ", "nothing stands at one side of a `|`"),
+        ("() | None", "nothing stands at one side of a `|`"),
+        ("(?i) | None", "nothing stands at one side of a `|`"),
+        (
+            "nowhere( |x)|(nobody) | (none)",
+            "No line holds one of the texts of that choice.",
+        ),
         (
             "let kept|fn (ring",
             "in it: fatal: -e option, 'let kept|fn (ring': ",
@@ -1415,6 +1423,19 @@ fn a_choice_brings_the_places_of_each_of_its_texts() -> Outcome {
     let quoted = world.code(&["let kept|fn last"])?;
     let first = "3 lines hold one of the texts of that choice:\nnotes.md:1: grep 'let kept|fn last'\nsrc/main.rs:7:";
     assert!(quoted.stdout.contains(first), "{quoted}");
+    Ok(())
+}
+
+/// Break: end the whole call at a choice that stands on more lines than may be held, and the other names go without an answer.
+#[test]
+fn a_choice_on_too_many_lines_is_read_sign_for_sign() -> Outcome {
+    let world = World::new()?;
+    let line = format!("// {}\n", "x".repeat(997));
+    fs::write(world.clone.join("large.rs"), line.repeat(70_000))?;
+    let told = world.code(&["^|let kept", "stop"])?;
+    let why = "since git reads no choice in it: the lines that hold these words take more than 64 MB.";
+    assert!(told.stdout.contains(why), "{told}");
+    assert!(told.stdout.contains(STOP), "{told}");
     Ok(())
 }
 
