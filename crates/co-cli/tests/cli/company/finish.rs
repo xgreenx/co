@@ -1,10 +1,13 @@
 //! `co finish`: a row that ends, what it asks and what it frees.
 
 use super::*;
-use co_store::roster::{
-    Answers,
-    Began,
-    Holds,
+use co_store::{
+    action::Action,
+    roster::{
+        Answers,
+        Began,
+        Holds,
+    },
 };
 use std::io;
 
@@ -114,6 +117,35 @@ impl Case {
             given: Vec::new(),
         }));
     }
+
+    /// The chat of the member `key` runs `conversation` and answers the questions at the research told, beside a row.
+    fn answers_beside(&self, key: &str, conversation: &str) -> String {
+        let (at, session) = (At::from(Timestamp::UNIX_EPOCH), format!("local_{key}"));
+        let research = format!("developer/research/{}/Fees", self.task);
+        let asked: Action = research.parse().expect("an action");
+        let row = format!("developer/work/{}/Gone", self.task);
+        self.staff(Change::Began(Began {
+            at,
+            session: session.clone(),
+            conversation: conversation.to_owned(),
+            empty: true,
+        }));
+        self.staff(Change::Holds(Holds {
+            at,
+            session: session.clone(),
+            conversation: conversation.to_owned(),
+            actions: vec![row.parse().expect("an action"), asked.clone()],
+            begun: false,
+            given: Vec::new(),
+        }));
+        self.staff(Change::Answers(Answers {
+            at,
+            session,
+            conversation: conversation.to_owned(),
+            researches: vec![asked],
+        }));
+        research
+    }
 }
 
 /// Breaks: say nothing of what the chat runs; wake a member whose chat runs nothing; ask one at rest, which reads it once the
@@ -182,24 +214,7 @@ fn a_member_that_answers_beside_its_work_is_asked_at_the_question() {
     case.hire("dev-ring", "developer");
     let _running = Behind::of(&case, "dev-ring", "make count");
     case.begins("dev-ring");
-    let (at, session) = (At::from(Timestamp::UNIX_EPOCH), "local_dev-ring".to_owned());
-    let research = format!("developer/research/{}/Fees", case.task);
-    let asked = research.parse().expect("an action");
-    let row = format!("developer/work/{}/Gone", case.task);
-    case.staff(Change::Holds(Holds {
-        at,
-        session: session.clone(),
-        conversation: CHAT.to_owned(),
-        actions: vec![row.parse().expect("an action"), asked],
-        begun: false,
-        given: Vec::new(),
-    }));
-    case.staff(Change::Answers(Answers {
-        at,
-        session,
-        conversation: CHAT.to_owned(),
-        researches: vec![research.parse().expect("an action")],
-    }));
+    let research = case.answers_beside("dev-ring", CHAT);
     let args = ["staff", "rest", "dev-ring", "--because", "a test"];
     let ran = case.co("manager", &args, "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
@@ -545,4 +560,38 @@ fn a_row_the_lead_ends_is_printed_to_the_lead_and_sent_to_nobody() {
     assert_eq!(post.waiting(), 0, "{}", ran.out);
     let said = [other.out, ran.out].concat();
     assert!(!said.contains("dev-ring owns"), "{said}");
+}
+
+/// While the member rests another one takes on the question that it answers beside its row. Break: go by the question all the
+/// same, and the other one reads that the rest is over.
+#[test]
+fn the_end_of_a_rest_is_told_at_the_row_where_another_answers_the_question() {
+    let case = Case::new();
+    let post = case.daemon();
+    for key in ["dev-bell", "dev-ring"] {
+        case.hire(key, "developer");
+    }
+    let hand = InHand {
+        rows: vec!["T-0001/Menu".parse().expect("a row")],
+        ..InHand::default()
+    };
+    post.1.lock().expect("the queue").hands =
+        BTreeMap::from([("local_dev-ring".to_owned(), hand)]);
+    let research = case.answers_beside("dev-ring", CHAT);
+    let rests = |more: &[&str]| {
+        let args = [&["staff", "rest", "dev-ring"], more].concat();
+        let ran = case.co("manager", &args, "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+    };
+    let told = || {
+        let row = post.mail("developer/work/T-0001/Menu").len();
+        (row, post.mail(&research).len())
+    };
+    rests(&["--because", "a test"]);
+    rests(&["--end"]);
+    assert_eq!(told(), (0, 1), "it alone answers there");
+    rests(&["--because", "a test"]);
+    case.answers_beside("dev-bell", "7d0c1f9e-5b2a-4c3d-8e4f-a1b2c3d4e5f7");
+    rests(&["--end"]);
+    assert_eq!(told().0, 1, "the other one reads at the question");
 }

@@ -10,6 +10,7 @@ use std::{
 
 use co_core::{
     ChangeName,
+    CompanyRoles,
     DEVELOPER,
     PullRequestRef,
     RoleKey,
@@ -24,6 +25,7 @@ use co_store::{
     },
     order::Subtask,
     raised::TaskQuestions,
+    roster::Roster,
 };
 
 use super::Mailroom;
@@ -58,6 +60,27 @@ pub struct AskedResearch {
     pub action: Action,
     /// The sessions of those whose questions are open there: none gets a second view from itself.
     pub askers: BTreeSet<String>,
+}
+
+impl AskedResearch {
+    /// Whether the member of `session` may answer there: who asks there may only where no other member of the role comes, now or
+    /// once it is free. One whose conversation nobody wrote down does not, nor one of whose chat `comes` denies it.
+    pub fn may_answer(
+        &self,
+        session: &str,
+        roster: &Roster,
+        comes: impl Fn(&str) -> bool,
+    ) -> bool {
+        let mut members = roster.members().iter();
+        !self.askers.contains(session)
+            || !members.any(|member| {
+                CompanyRoles::position_of(&member.role) == self.action.role.as_str()
+                    && roster.rest_of(&member.name).is_none()
+                    && !self.askers.contains(&member.session)
+                    && roster.running.contains_key(&member.session)
+                    && comes(&member.session)
+            })
+    }
 }
 
 /// Who works on which action, and which reviews wait for a reader.

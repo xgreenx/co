@@ -111,8 +111,8 @@ struct Tasks {
     exchanged: BTreeSet<String>,
     /// What comes in as the rows of a task are read.
     beside: Option<Box<dyn Fn() + Send + Sync>>,
-    /// What the conversation of [`ME`] was begun for.
-    begun_for: Option<Action>,
+    /// What the conversation of [`ME`] is on.
+    works_on: Vec<Action>,
 }
 
 impl Staff for Tasks {
@@ -124,8 +124,9 @@ impl Staff for Tasks {
         Ok(self.exchanged.clone())
     }
 
-    fn begun_for(&self, member: &str) -> Result<Option<Action>, Refusal> {
-        Ok(self.begun_for.clone().filter(|_| member == ME))
+    fn works_on(&self, member: &str) -> Result<Vec<Action>, Refusal> {
+        let own = self.works_on.iter().filter(|_| member == ME);
+        Ok(own.cloned().collect())
     }
 
     fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
@@ -180,7 +181,7 @@ fn exchanging(exchanged: &'static [&'static str]) -> Desk {
         staff: Arc::clone(&desk.sending.staff),
         exchanged: exchanged.iter().map(ToString::to_string).collect(),
         beside: None,
-        begun_for: None,
+        works_on: Vec::new(),
     });
     desk
 }
@@ -247,7 +248,7 @@ impl Desk {
             staff: Arc::new(Fixed(reach)),
             exchanged: exchanged.expect("whose chats"),
             beside: None,
-            begun_for: None,
+            works_on: Vec::new(),
         });
         self
     }
@@ -788,7 +789,7 @@ fn of_two_spellings_of_a_research_at_once_one_goes_in() {
         beside: Some(Box::new(move || {
             Desk::ask::<SendRoute, _>(first.clone(), ME, &wire).expect("the first");
         })),
-        begun_for: None,
+        works_on: Vec::new(),
     });
     let second = Desk::ask::<SendRoute, _>(desk.sending, LEAD, &to("wire"));
     let refused = second.expect_err("the second");
@@ -1297,7 +1298,7 @@ fn a_lead_reads_the_words_of_a_message_to_a_review_from_a_row_that_its_sender_le
 
 /// [`ME`] has a row too that no conversation was given yet, and asks from the question that its chat answers. Breaks: go by the row
 /// that waits for the answer, or by the one that the text names, and the answer lies where the asker's conversation reads nothing;
-/// or go by the question once the chat answers it no more.
+/// look only at the first question of the conversation, which somebody else answers by now; or go by one once the chat answers it no more.
 #[test]
 fn an_answer_lies_at_the_question_that_its_asker_worked_on() {
     for (runs, to) in [
@@ -1309,7 +1310,7 @@ fn an_answer_lies_at_the_question_that_its_asker_worked_on() {
             staff: Arc::clone(&desk.sending.staff),
             exchanged: [ME.to_owned(), OTHER.to_owned()].into(),
             beside: None,
-            begun_for: Some(action_of(HELD)),
+            works_on: vec![action_of(RESEARCH), action_of(HELD)],
         });
         desk.room.runs(runs);
         let asks = Outgoing {
