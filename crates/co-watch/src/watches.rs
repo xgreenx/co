@@ -23,6 +23,7 @@ use co_core::{
     CompanyRoles,
     ConfigError,
     Env,
+    MANAGER,
     Minute,
     ProgramFile,
     TEAM_LEAD,
@@ -191,9 +192,24 @@ struct Stands {
     /// Its alarm, where that waits at a research.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asked: Option<Asked>,
-    /// The addresses that heard an alarm of it since all was well: each hears what it changes to, and its end.
+    /// The members, researches and roles that heard an alarm of it since all was well: each hears what it changes to, and its
+    /// end.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     heard: BTreeSet<String>,
+    /// The alarm that a role heard last, until it is read whom of that it reached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    called: Option<Called>,
+}
+
+/// An alarm told to a role, which one free member of it gets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Called {
+    /// The role.
+    role: String,
+    /// What it says.
+    text: String,
+    /// Since when the watch stood so: the alarm went out no earlier than in this minute.
+    since: Timestamp,
 }
 
 /// An alarm that waits at a research for a member of its role.
@@ -226,6 +242,7 @@ impl Stands {
             differ: None,
             asked: None,
             heard: BTreeSet::new(),
+            called: None,
         }
     }
 
@@ -332,8 +349,9 @@ impl<R> Watches<R> {
         if let Some(before) = stands.asked.take() {
             self.sends.take_back(&before.text)?;
         }
-        let mut heard = mem::take(&mut stands.heard);
+        self.finds_called(stands);
         if tell.notice {
+            let heard = mem::take(&mut stands.heard);
             // A record of before says nothing of who heard it.
             if heard.is_empty() {
                 return Ok(vec![tell]);
@@ -342,27 +360,81 @@ impl<R> Watches<R> {
             let over = over.map(|to| Tell::notice(to, &tell.text, tell.wake));
             return Ok(over.collect());
         }
-        let research = watch.research();
-        let waits_there = research.as_ref().is_some_and(|on| self.is_read_at(on));
-        let alarm = match (research, waits_there) {
-            (Some(_), true) => {
+        let before = stands.heard.clone();
+        let mut tells = match watch.research() {
+            Some(research) if self.is_read_at(&research) => {
                 stands.asked = Some(Asked {
                     text: tell.text.clone(),
                     at: now,
                     lead: false,
                 });
-                Tell::owed(&watch.to, &tell.text, tell.wake)
+                stands.heard.insert(watch.to.clone());
+                vec![Tell::owed(&watch.to, &tell.text, tell.wake)]
             }
-            (Some(_), false) => Tell::act(TEAM_LEAD, &tell.text, tell.wake),
-            (None, _) => tell.clone(),
+            Some(_) => self.calls(stands, TEAM_LEAD, &tell.text)?,
+            None => self.calls(stands, &watch.to, &tell.text)?,
         };
-        let others = heard.iter().filter(|to| **to != alarm.address);
-        let others = others.map(|to| Tell::notice(to, &tell.text, tell.wake));
-        let mut tells: Vec<Tell> = others.collect();
-        heard.insert(alarm.address.clone());
-        stands.heard = heard;
-        tells.insert(0, alarm);
+        let is_told = |to: &String| tells.iter().any(|alarm| alarm.address == *to);
+        let others = before.iter().filter(|to| !is_told(to));
+        let others: Vec<Tell> = others
+            .map(|to| Tell::notice(to, &tell.text, tell.wake))
+            .collect();
+        tells.extend(others);
         Ok(tells)
+    }
+
+    /// The alarm `text` for `role`: to each member at work that heard one since all was well, else to the role.
+    fn calls(
+        &self,
+        stands: &mut Stands,
+        role: &str,
+        text: &str,
+    ) -> Result<Vec<Tell>, NoticeError> {
+        let reach = self.sends.staff.reach()?;
+        let is_there = |to: &&String| {
+            *to != role && !Action::is_named(to) && reach.directory.resting(to).is_none()
+        };
+        let members = stands.heard.iter().filter(is_there);
+        let alarms: Vec<Tell> =
+            members.map(|to| Tell::act(to, text, Wake::Now)).collect();
+        if !alarms.is_empty() {
+            return Ok(alarms);
+        }
+        // Every manager hears what goes to that role.
+        if role != MANAGER {
+            stands.called = Some(Called {
+                role: role.to_owned(),
+                text: text.to_owned(),
+                since: stands.since,
+            });
+        }
+        stands.heard.insert(role.to_owned());
+        Ok(vec![Tell::act(role, text, Wake::Now)])
+    }
+
+    /// Puts the members that the alarm for a role reached in the place of that role, so that they hear what follows and no
+    /// other of the role does. The role stays where the log does not say whom it reached.
+    fn finds_called(&self, stands: &mut Stands) {
+        let Some(called) = stands.called.take() else {
+            return;
+        };
+        // A pass that failed after its messages were out tells them no second time, and began earlier in the same minute.
+        let since = called.since - SignedDuration::from_mins(1);
+        let lines = self
+            .sends
+            .room
+            .read(|mailroom| mailroom.watcher_lines(since.into()));
+        match lines.heard() {
+            Ok(mut heard) => {
+                if let Some(members) = heard.remove(&called.text) {
+                    stands.heard.remove(&called.role);
+                    stands.heard.extend(members);
+                }
+            }
+            Err(error) => {
+                tracing::warn!(role = %called.role, %error, "co daemon: any member of a role hears what follows an alarm, since the log does not read");
+            }
+        }
     }
 
     /// Whether somebody comes to an alarm at `research`: its task is open, and it is known who works on what. A lead hears it
@@ -388,7 +460,7 @@ impl<R> Watches<R> {
         watch: &Watch,
         asked: &mut Asked,
         now: Timestamp,
-    ) -> (Option<Tell>, Option<Duration>) {
+    ) -> (Option<String>, Option<Duration>) {
         let is_unread = |text: &str| {
             let room = &self.sends.room;
             room.read(|mailroom| mailroom.is_asked_unread(text))
@@ -409,7 +481,7 @@ impl<R> Watches<R> {
             Minute(asked.at),
             asked.text
         );
-        (Some(Tell::act(TEAM_LEAD, text, Wake::Now)), None)
+        (Some(text), None)
     }
 }
 
@@ -518,11 +590,10 @@ impl<R: CommandRunner + Send + Sync + 'static> Duty for Watches<R> {
                 continue;
             };
             if let Some(asked) = &mut stands.asked {
-                let (tell, left) = self.unread(watch, asked, now);
-                stands
-                    .heard
-                    .extend(tell.iter().map(|tell| tell.address.clone()));
-                tells.extend(tell);
+                let (text, left) = self.unread(watch, asked, now);
+                if let Some(text) = text {
+                    tells.extend(self.calls(stands, TEAM_LEAD, &text)?);
+                }
                 next = left.map_or(next, |left| next.min(left));
             }
         }
