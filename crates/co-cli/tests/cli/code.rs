@@ -1979,6 +1979,8 @@ struct Plain<'w> {
     calls: Cell<usize>,
     /// How many characters of an output its session shows; none where that does not say it.
     shows: Option<usize>,
+    /// A folder whose programs its hook starts before any other of their names.
+    programs: Option<PathBuf>,
     /// The folder that it stands in.
     cwd: PathBuf,
 }
@@ -1989,6 +1991,7 @@ impl Plain<'_> {
             world,
             calls: Cell::new(0),
             shows: None,
+            programs: None,
             cwd: world.clone.clone(),
         }
     }
@@ -2067,6 +2070,13 @@ impl Plain<'_> {
         let mut hook = self.world.command(&["hook", "post"]);
         if let Some(shows) = self.shows {
             hook.env("CO_OUTPUT_SHOWN", shows.to_string());
+        }
+        if let Some(programs) = &self.programs {
+            let path = env::var_os("PATH").unwrap_or_default();
+            let folders = [programs.clone()]
+                .into_iter()
+                .chain(env::split_paths(&path));
+            hook.env("PATH", env::join_paths(folders)?);
         }
         let mut hook = hook
             .stdin(Stdio::piped())
@@ -2392,6 +2402,36 @@ fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
     assert_eq!(told, "");
     let failed = Home::at(world.folder.path()).cache("co/plain/failed.jsonl");
     assert_eq!(fs::read_to_string(failed)?.lines().count(), 1);
+    Ok(())
+}
+
+/// Break: end the look alone where it is cut off, and a git that it started writes on in its folder, which then stays.
+#[test]
+fn what_a_cut_look_started_ends_with_it() -> Outcome {
+    let world = World::adding()?;
+    world.switches("[plain_code]\nwithin = \"1s\"\n")?;
+    let programs = world.folder.path().join("programs");
+    fs::create_dir_all(&programs)?;
+    let real = env::var_os("PATH").unwrap_or_default();
+    let mut real = env::split_paths(&real).map(|folder| folder.join("git"));
+    let real = real.find(|git| git.is_file()).ok_or("no git")?;
+    // That of the look, which has a folder of its own, writes until its folder is gone.
+    programs.join("git").script(&format!(
+        "#!/bin/sh\n\
+         [ \"$TMPDIR\" = \"$HOME/tmp\" ] && exec {} \"$@\"\n\
+         : > \"$HOME/began\"\n\
+         n=0\n\
+         while [ $n -lt 300000 ] && : > \"$TMPDIR/$n\"; do n=$((n + 1)); done\n",
+        real.display()
+    ))?;
+    let plain = Plain {
+        programs: Some(programs),
+        ..Plain::of(&world)
+    };
+    plain.adds("sed -n 3,7p src/main.rs", &cut(3..8))?;
+    assert!(world.folder.path().join("began").exists(), "no git began");
+    let left = fs::read_dir(world.folder.path().join("tmp"))?.count();
+    assert_eq!(left, 0);
     Ok(())
 }
 

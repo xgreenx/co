@@ -9,6 +9,9 @@
 # - `times`, 1 where it is left out, is how many readings in a row have to differ from what is told before that is told.
 # - A program that fails, or takes over 30 seconds, has not read, and what it watched stands as it was. Once it failed for
 #   `patience`, an hour where it is left out, that is told, and once more when it reads again.
+# - `to` is a role that leads work, `manager` or `team-lead`, or a research of any other role: its key names the role, an
+#   open task and a subject, such as "release-operator/research/T-0001/Watches". An alarm there calls a free member of the
+#   role, who answers it. Where nobody read it within `patience`, a lead hears it too.
 #
 # [[watch]]
 # name = "site"

@@ -36,11 +36,13 @@ use co_core::{
     ToolUseId,
 };
 use co_review::kept::PlainRead;
+use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
 };
+use tempfile::TempDir;
 
 use crate::{
     Context,
@@ -85,6 +87,10 @@ const LATE: &str = "co/plain/late.jsonl";
 const FAILED: &str = "co/plain/failed.jsonl";
 /// How long a look that takes too long has to end once told.
 const GRACE: Duration = Duration::from_millis(100);
+/// The most bytes that are read of what a look prints.
+const LONGEST: u64 = 16 << 20;
+/// How often the folder of a look is removed until it is gone.
+const REMOVALS: usize = 10;
 
 /// `co hook beside`.
 #[derive(Debug, Args)]
@@ -485,6 +491,19 @@ struct Failed {
     why: String,
 }
 
+/// The folder of a look's temporary files, which goes with it.
+struct LookFolder(TempDir);
+
+impl Drop for LookFolder {
+    /// A program that was killed ends its last call to the system first, which may put a file there while the folder is removed.
+    /// None can once it is gone.
+    fn drop(&mut self) {
+        if !(0..REMOVALS).any(|_| self.0.path().remove_own().is_ok()) {
+            tracing::warn!(folder = %self.0.path().display(), "co hook: the folder of a look stays");
+        }
+    }
+}
+
 impl HookAdditions<'_> {
     /// The look for the whole functions of which `call` showed a part; none where the settings do not switch it on, or where the
     /// call shows no code.
@@ -572,10 +591,15 @@ impl HookAdditions<'_> {
             asked = lock.holding(asked).map_err(Refusal::of)?;
         }
         // One that is ended leaves its folders behind: they go with this one.
-        let folder = tempfile::tempdir().map_err(Refusal::of)?;
-        let env = Env::current().with_folder_of_temporary_files(folder.path());
-        let command = Command::new(asked, look.within).input(text).env(env);
+        let folder = LookFolder(tempfile::tempdir().map_err(Refusal::of)?);
+        let env = Env::current().with_folder_of_temporary_files(folder.0.path());
+        // As a guest it takes with it each git that it started, which would write on in the folder.
+        let command = Command::new(asked, look.within)
+            .input(text)
+            .env(env)
+            .guest(LONGEST);
         let done = System { grace: GRACE }.run(&command);
+        drop(folder);
         if let Err(RunError::Timeout { .. }) = &done {
             let late = Late {
                 at: self.company.now(),
