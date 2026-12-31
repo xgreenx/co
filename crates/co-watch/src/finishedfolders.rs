@@ -1,10 +1,13 @@
-//! The duty that ends the members' folders of work that is done, and asks an owner once of each that only they can end.
+//! The duty that ends the members' folders of work that is done, and asks an owner who reads letters once of each that only
+//! they can end.
 
 use std::{
     collections::{
         BTreeMap,
         BTreeSet,
     },
+    ffi::OsStr,
+    path::Path,
     sync::Arc,
     time::Duration,
 };
@@ -20,6 +23,7 @@ use co_github::GitHub;
 use co_messages::{
     members::KeptStaff,
     messages::record::Wake,
+    msg::notices::WatcherSends,
 };
 use co_run::{
     Runs,
@@ -61,6 +65,8 @@ pub struct FinishedFolders {
     pub store: Arc<ReadStore>,
     /// The queue, whose runs read clones.
     pub runs: Runs,
+    /// Knows whose letters go to a lead, who can't judge another member's folder.
+    pub sends: WatcherSends,
 }
 
 /// What the duty keeps between passes.
@@ -95,6 +101,13 @@ impl Duty for FinishedFolders {
         _now: Timestamp,
     ) -> Result<Vec<Tell>, FinishedError> {
         let work = self.work()?;
+        let owners = self.owners()?;
+        // One of a member who reads no letters is listed at each round.
+        told.asked.retain(|name, _| {
+            let beside = Path::new(name).parent().and_then(Path::file_name);
+            let owner = beside.and_then(OsStr::to_str);
+            owner.is_some_and(|owner| owners.contains_key(owner))
+        });
         let round = self.ends.round(&work, &told.asked, &*self.github);
         let Some(round) = round.map_err(PassError::from)? else {
             return Ok(Vec::new());
@@ -108,21 +121,17 @@ impl Duty for FinishedFolders {
         for gone in &round.ends {
             told.asked.remove(&gone.name);
         }
-        let mut asks: BTreeMap<String, Vec<Asks>> = BTreeMap::new();
+        let mut asks: BTreeMap<&str, Vec<Asks>> = BTreeMap::new();
         for ask in round.asks {
-            if told.asked.get(&ask.name) != Some(&ask.ino) {
-                asks.entry(ask.owner.clone()).or_default().push(ask);
+            if let Some(session) = owners.get(&ask.owner)
+                && told.asked.get(&ask.name) != Some(&ask.ino)
+            {
+                asks.entry(session).or_default().push(ask);
             }
         }
-        let asks = self.staff.read(|_, roster| {
-            let of = asks.into_iter().filter_map(|(owner, asks)| {
-                Some((roster.member(&owner)?.session.clone(), owner, asks))
-            });
-            of.collect::<Vec<_>>()
-        });
         let mut tells = Vec::new();
-        for (session, owner, asks) in asks.map_err(PassError::from)? {
-            let text = FinishedFolders::text(&owner, &asks);
+        for (session, asks) in asks {
+            let text = FinishedFolders::text(&asks);
             tells.push(Tell::act(session, text, Wake::Ride));
             told.asked
                 .extend(asks.into_iter().map(|ask| (ask.name, ask.ino)));
@@ -160,8 +169,27 @@ impl FinishedFolders {
         })
     }
 
-    /// What is asked of the folders of `owner` in `asks`, of them or, by the name of a worker, of a lead.
-    fn text(owner: &str, asks: &[Asks]) -> String {
+    /// The session of each member who reads a letter about their folders, by name.
+    fn owners(&self) -> Result<BTreeMap<String, String>, FinishedError> {
+        let (names, sessions): (Vec<_>, Vec<_>) = self
+            .staff
+            .read(|_, roster| {
+                let members = roster.members().iter();
+                members
+                    .map(|member| (member.name.clone(), member.session.clone()))
+                    .unzip()
+            })
+            .map_err(PassError::from)?;
+        let workers = self.sends.workers(&sessions).map_err(PassError::from)?;
+        let owners = names.into_iter().zip(&sessions);
+        let owners = owners.filter(|(_, session)| !workers.contains(session.as_str()));
+        Ok(owners
+            .map(|(name, session)| (name, session.clone()))
+            .collect())
+    }
+
+    /// What an owner reads of their folders in `asks`.
+    fn text(asks: &[Asks]) -> String {
         let named = asks.iter().take(NAMED).map(|ask| {
             let unsaved = ask.unsaved.as_deref();
             let unsaved = unsaved.unwrap_or("no repository on GitHub has it");
@@ -172,7 +200,7 @@ impl FinishedFolders {
             more => format!("- and {more} smaller: `co disk --finished` names each\n"),
         };
         format!(
-            "**Say of each of these folders of {owner} whether it may go.** Its work is over, and what it holds is saved nowhere \
+            "**Say of each of these folders of yours whether it may go.** Its work is over, and what it holds is saved nowhere \
              else:\n{}{more}An empty file `{GIVEN_UP}` in it lets it go with all it holds. A line in its file `{REASON}` says \
              why it stays. Without either it stays too, and you are not asked again.",
             named.collect::<String>()

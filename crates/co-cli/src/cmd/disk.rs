@@ -59,8 +59,8 @@ pub struct DiskArgs {
     /// Give the machine the space that Docker no longer uses, and print how much that was.
     #[arg(long, conflicts_with = "stays")]
     give_back: bool,
-    /// Name the members' folders of finished work that went at the last round, those whose owners are asked, and why each
-    /// other one stays.
+    /// Name the members' folders of finished work that went at the last round, those that only their owner can end, and why
+    /// each other one stays.
     #[arg(long, conflicts_with_all = ["stays", "give_back"])]
     finished: bool,
     /// Delete all that could go, or the one entry of this name, as `co disk` prints it. For the manager alone. Each is

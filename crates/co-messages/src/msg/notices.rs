@@ -726,16 +726,26 @@ impl WatcherSends {
 
     /// Whether one of `to` is a worker whose chat changes its conversation: a word by its name is read at whatever that runs then.
     fn reaches_worker(&self, to: &[String]) -> Result<bool, NoticeError> {
+        Ok(!self.workers(to)?.is_empty())
+    }
+
+    /// Those of `members` who are workers whose chats change their conversation: a word by their name that names no piece of
+    /// work goes to a lead.
+    pub fn workers<'m>(
+        &self,
+        members: &'m [String],
+    ) -> Result<BTreeSet<&'m str>, NoticeError> {
         let directory = self.staff.reach()?.directory;
-        let mut workers = to
+        let mut workers = members
             .iter()
             .filter(|member| !Action::is_named(member) && !directory.leads_work(member))
             .peekable();
         if workers.peek().is_none() {
-            return Ok(false);
+            return Ok(BTreeSet::new());
         }
         let exchanged = self.staff.exchanged(&self.settings.now())?;
-        Ok(workers.any(|member| exchanged.contains(member)))
+        let workers = workers.filter(|member| exchanged.contains(*member));
+        Ok(workers.map(String::as_str).collect())
     }
 
     /// Logs the watcher's own merge line `merge`, which `text` tells a team lead of as a notice. One that stands on the
