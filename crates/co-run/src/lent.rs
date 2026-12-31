@@ -170,10 +170,15 @@ impl<'a> LentRepo<'a> {
         self.asks_by(&top.join(".git"), top, words)
     }
 
+    /// Git's own folder of the repository `at`, a clone or a bare one.
+    fn git_dir(at: &Path) -> PathBuf {
+        let own = at.join(".git");
+        if own.exists() { own } else { at.to_owned() }
+    }
+
     /// The folder with the objects of the repository `at`, a clone or a bare one; none where git knows no repository there.
     pub(crate) fn objects_of(&self, at: &Path) -> Result<Option<PathBuf>, LentError> {
-        let own = at.join(".git");
-        let git_dir = if own.exists() { own } else { at.to_owned() };
+        let git_dir = LentRepo::git_dir(at);
         let words = [
             "rev-parse",
             "--path-format=absolute",
@@ -200,13 +205,14 @@ impl<'a> LentRepo<'a> {
         self.runner.run(&self.asks(&words, folder, &[]))
     }
 
-    /// The same one, borrowing from the clone whose top folder is `top`, and the clone's commit; none before its first.
+    /// The same one, borrowing from the clone whose top folder is `top`, or from the bare repository there, and its commit; none
+    /// before its first.
     /// It lists the files of the clone's index, which git only reads.
     pub fn borrows_of(
         &self,
         top: &Path,
     ) -> Result<(LentRepo<'a>, Option<Sha>), LentError> {
-        let git = format!("--git-dir={}", top.join(".git").display());
+        let git = format!("--git-dir={}", LentRepo::git_dir(top).display());
         let paths = [
             "--path-format=absolute",
             "--git-path",

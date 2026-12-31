@@ -26,6 +26,7 @@ use co_core::{
     PullRequestRef,
     ReviewLength,
     Sha,
+    ShortSha as _,
     WholeSteps,
 };
 use co_fixtures::{
@@ -605,6 +606,11 @@ struct Shop {
 }
 
 impl Shop {
+    /// The command of its reviews that prints code of its head.
+    fn code(&self) -> String {
+        format!("co code --at acme/shop@{}", self.head.short_sha())
+    }
+
     fn of(code: &str) -> Outcome<Shop> {
         let suite = Suite::open()?;
         let path = suite.root().join("clone");
@@ -740,8 +746,8 @@ fn callers_stand_whole_up_to_the_level_that_is_set() -> Outcome {
             WholeSteps::UpTo(2) => "`co code top`",
             _ => "",
         };
-        let clone = format!(", typed in a clone of {} at {}", at.pr.repo, at.head);
-        let has_command = told.contains(&format!("{command}{clone}"));
+        let whole = command.replace("co code", &at.code());
+        let has_command = told.contains(&format!("{whole}, typed in any folder"));
         assert_eq!(has_command, !command.is_empty(), "{told}");
         let first = beside.callers_here;
         assert_eq!(
@@ -849,10 +855,8 @@ fn a_change_can_stand_alone() -> Outcome {
     ] {
         let beside = at.beside(diff, answer, room)?;
         let first = &beside.callers_here;
-        let at_head = format!(
-            "{command}, typed in a clone of {} at {}",
-            at.pr.repo, at.head
-        );
+        let command = command.replace("co code", &at.code());
+        let at_head = format!("{command}, typed in any folder");
         assert!(first.contains(&at_head), "{first}");
         let around = [
             &beside.called,
@@ -961,6 +965,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     let whole = String::from_utf8(whole)?;
     let commit = commit_id(&commit);
     let pr = "https://github.com/acme/shop/pull/7".parse()?;
+    let command = format!("co code --at acme/shop@{}", commit.short_sha());
     let head = Head {
         clone: &clone,
         commit: &commit,
@@ -1028,7 +1033,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     assert_eq!(count(&some), [20, 3, 30, 5], "{some}");
     for text in [
         "1 changed places in 1 files stand here by their changed lines alone",
-        "… in part: `co code a.rs:2026`\n",
+        &format!("… in part: `{command} a.rs:2026`\n"),
         "its functions whole as far as there is room",
         "whose code does not stand whole in the change: 1\n- `long` a.rs:26 uses `short`",
         "so search for none: `long`.",
@@ -1073,7 +1078,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     assert!(
         beside
             .too_long
-            .contains("For each `co code <file>:<line>` prints"),
+            .contains(&format!("For each `{command} <file>:<line>` prints")),
         "{}",
         beside.too_long
     );
@@ -1082,7 +1087,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     assert_eq!(count(&none), [3, 3, 3, 0], "{none}");
     assert!(!none.contains("in part:"), "{none}");
     assert!(
-        none.contains("`co code short long`, typed in a clone"),
+        none.contains(&format!("`{command} short long`, typed in any folder")),
         "{none}"
     );
     Ok(())

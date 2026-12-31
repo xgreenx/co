@@ -9,6 +9,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    convert::Infallible,
     env,
     fmt::Write as _,
     fs,
@@ -18,6 +19,7 @@ use std::{
         PathBuf,
     },
     process::ExitCode,
+    str::FromStr,
 };
 
 use clap::Args;
@@ -142,13 +144,40 @@ pub struct CodeArgs {
     /// Print too what stands around the code: the types that it names, its tests, what it calls, and who calls its callers.
     #[arg(long)]
     around: bool,
-    /// Read the code of this commit, branch or tag of the clone, and not the folder.
+    /// Read the code of this commit, branch or tag of the clone, and not the folder. As `<owner>/<name>@<commit>` it is read in
+    /// any folder, from the daemon's copy of that repository.
     #[arg(long, value_name = "commit")]
-    at: Option<String>,
+    at: Option<At>,
     /// Print too what stands in this conversation already, from a review or an earlier `co code`: for a subagent, which has
     /// not read it, and for an output that goes into a pipe or a file.
     #[arg(long)]
     whole: bool,
+}
+
+/// The commit whose code somebody asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum At {
+    /// One that the clone here knows by this name.
+    Here(String),
+    /// One of this repository, by its id or the beginning of that.
+    Of(Repo, String),
+}
+
+impl FromStr for At {
+    type Err = Infallible;
+
+    fn from_str(text: &str) -> Result<At, Infallible> {
+        let is_id = |commit: &str| {
+            (7..=40).contains(&commit.len())
+                && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+        };
+        let named = text.split_once('@').filter(|(_, commit)| is_id(commit));
+        let named = named.and_then(|(repo, commit)| Some((repo.parse().ok()?, commit)));
+        Ok(match named {
+            Some((repo, commit)) => At::Of(repo, commit.to_owned()),
+            None => At::Here(text.to_owned()),
+        })
+    }
 }
 
 /// What stands in the conversation that asks.
@@ -276,6 +305,8 @@ pub(crate) struct Indexed {
     index: Index,
     /// What is read.
     tree: Tree,
+    /// Whether the reader named the repository, and so may stand in no clone of it.
+    is_named: bool,
     /// The files that differ from the index's commit.
     differ: Vec<String>,
 }
@@ -291,14 +322,13 @@ impl Indexed {
     ) -> Result<Option<Indexed>, Refusal> {
         if GitDir::of(folder).is_none() {
             return Err(Refusal::new(format!(
-                "co code: {} is in no clone of a repository: run it in one",
+                "co code: {} is in no clone of a repository: run it in one, or name the commit as `--at \
+                 <owner>/<name>@<commit>`, which is read in any folder",
                 folder.display()
             )));
         }
         let here = Here::of(folder, &company.records_home()?)?;
-        let words = ["rev-parse", "--verify", "--quiet", "--end-of-options"];
-        let named = format!("{}^{{commit}}", at.unwrap_or("HEAD"));
-        let head = here.commit(&[&words[..], &[&named]].concat())?;
+        let head = Indexed::commit(&here, at.unwrap_or("HEAD"))?;
         if let (Some(at), None) = (at, &head) {
             return Err(Refusal::new(format!(
                 "co code: {} has no commit `{at}`: `git fetch origin` brings what was pushed",
@@ -308,6 +338,65 @@ impl Indexed {
         let Some(head) = head else {
             return Ok(None);
         };
+        let tree = match at {
+            Some(_) => Tree::Commit(head.clone()),
+            None => Tree::Folder,
+        };
+        Indexed::read(here, (head, tree), company, own)
+    }
+
+    /// That of `commit` of `repo`: from the daemon's copy, else from the clone of it that holds `folder`; none as
+    /// [`Indexed::at`] has none.
+    fn named(
+        (repo, commit): (&Repo, &str),
+        folder: &Path,
+        company: &Company<'_>,
+        own: impl FnOnce(&Here) -> Option<Shelf>,
+    ) -> Result<Option<Indexed>, Refusal> {
+        let copy = StateCopies::of(company.state_dir()?).read_by(repo);
+        let copy = copy.map(|clone| Here {
+            clone,
+            repo: repo.clone(),
+        });
+        let clone = Here::of(folder, &company.records_home()?).ok();
+        let clone = clone.filter(|here| here.repo == *repo);
+        for here in [copy, clone].into_iter().flatten() {
+            let Some(head) = Indexed::commit(&here, commit)? else {
+                continue;
+            };
+            let read = (head.clone(), Tree::Commit(head));
+            let indexed = Indexed::read(here, read, company, own)?;
+            return Ok(indexed.map(|indexed| Indexed {
+                is_named: true,
+                ..indexed
+            }));
+        }
+        Err(Refusal::new(format!(
+            "co code: the daemon's copy of {repo} does not hold {commit}, or there is none: in a clone of it `git fetch origin \
+             pull/<number>/head` brings the commits of a pull request, and there `co code --at {commit}` reads them"
+        )))
+    }
+
+    /// The commit that `name` stands for in `here`; none where there is none.
+    fn commit(here: &Here, name: &str) -> Result<Option<Sha>, Refusal> {
+        let named = format!("{name}^{{commit}}");
+        here.commit(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &named,
+        ])
+    }
+
+    /// The code of `tree` in `here`, whose commit is `head`; none where no commit at or before that, or the last one there, has
+    /// an index.
+    fn read(
+        here: Here,
+        (head, tree): (Sha, Tree),
+        company: &Company<'_>,
+        own: impl FnOnce(&Here) -> Option<Shelf>,
+    ) -> Result<Option<Indexed>, Refusal> {
         let daemon = Shelf::of(&company.state_dir()?, &here.repo);
         // Whatever folder it is asked in, git follows none of the settings there.
         let runner = SteadyGit::default();
@@ -329,7 +418,7 @@ impl Indexed {
         };
         let mut found = nearest(&head)?;
         // Few are kept: that of the folder's commit is laid on an older one as well.
-        if at.is_some()
+        if tree != Tree::Folder
             && found.is_none()
             && let Some(own) =
                 here.commit(&["rev-parse", "--verify", "--quiet", "HEAD"])?
@@ -344,10 +433,6 @@ impl Indexed {
         let lent = lent
             .over(&here.clone)
             .at_most("the lines that changed in this folder", MOST_TEXT);
-        let tree = match at {
-            Some(_) => Tree::Commit(head),
-            None => Tree::Folder,
-        };
         let to = match &tree {
             Tree::Commit(at) => Some(at),
             Tree::Folder => None,
@@ -362,6 +447,7 @@ impl Indexed {
             copy,
             index,
             tree,
+            is_named: false,
             differ,
         }))
     }
@@ -433,7 +519,11 @@ impl Indexed {
     fn command(&self, words: &[&str]) -> String {
         let mut command = "co code".to_owned();
         if let Tree::Commit(at) = &self.tree {
-            write!(command, " --at {}", at.short_sha()).ok();
+            command += " --at ";
+            if self.is_named {
+                write!(command, "{}@", self.repo).ok();
+            }
+            command += at.short_sha();
         }
         for word in words {
             write!(command, " {}", quoted(word)).ok();
@@ -1246,8 +1336,16 @@ impl Command for CodeArgs {
     ) -> Result<ExitCode, Refusal> {
         let folder = here()?;
         let own = |here: &Here| here.own(ctx).ok();
-        let Some(indexed) = Indexed::at(&folder, self.at.as_deref(), &ctx.company, own)?
-        else {
+        let indexed = match &self.at {
+            Some(At::Of(repo, commit)) => {
+                Indexed::named((repo, commit), &folder, &ctx.company, own)?
+            }
+            Some(At::Here(commit)) => {
+                Indexed::at(&folder, Some(commit), &ctx.company, own)?
+            }
+            None => Indexed::at(&folder, None, &ctx.company, own)?,
+        };
+        let Some(indexed) = indexed else {
             return Err(Refusal::new(
                 "co code: no commit at or before the last one here has an index: the daemon makes them of main and of the open \
                  requests of the repositories that it follows"

@@ -1291,6 +1291,55 @@ fn code_is_read_at_the_commit_that_is_asked_for() -> Outcome {
     Ok(())
 }
 
+/// Breaks: ask for a clone where the daemon has a copy; name commands that need one; read the clone's newer commit in place of the
+/// one that is named; or lack a commit that the clone alone holds.
+#[test]
+fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
+    let world = World::new()?;
+    let long = format!("fn long() {{\n    // {}\n}}\n", "x".repeat(18_000));
+    fs::write(world.clone.join("src/one.rs"), &long)?;
+    fs::write(world.clone.join("src/two.rs"), &long)?;
+    let head = world.clone.commit_all("two that are long");
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let state = Home::at(world.folder.path()).state_dir(&id);
+    let copies = state.join("copies/callers/acme");
+    fs::create_dir_all(&copies)?;
+    let copy = copies.join("station.git").display().to_string();
+    world.clone.run(&["clone", "-q", "--bare", ".", &copy]);
+    let ran = |folder: &Path, args: &[&str]| -> Outcome<Done> {
+        let mut command = world.command(&[&["code", "--at"], args].concat());
+        Done::of(command.current_dir(folder).output()?)
+    };
+    let at = format!("acme/station@{}", &head[..7]);
+
+    for folder in [world.folder.path(), Path::new(&copy)] {
+        let by_name = ran(folder, &[&at, "stop"])?;
+        assert!(by_name.stdout.contains(STOP), "{by_name}");
+        let by_place = ran(folder, &[&at, "--in", "src", "src/main.rs:7", "let kept"])?;
+        assert!(by_place.stdout.contains(STOP), "{by_place}");
+        let both = ran(folder, &[&at, "src/one.rs", "src/two.rs"])?;
+        let again = format!("`co code --at {at} src/two.rs:2-3` prints them");
+        assert!(both.stdout.contains(&again), "{again}: {both}");
+    }
+
+    fs::write(
+        world.clone.join("src/main.rs"),
+        MAIN.replace("kept", "held"),
+    )?;
+    let newer = world.clone.commit_all("another");
+    let newer = format!("acme/station@{newer}");
+    let own = ran(&world.clone, &[&newer, "stop"])?;
+    assert!(own.stdout.contains("let held = Kept;"), "{own}");
+    let older = ran(&world.clone, &[&at, "stop"])?;
+    assert!(older.stdout.contains(STOP), "{older}");
+    for lacks in [&*newer, "acme/depot@1234567"] {
+        let refused = ran(world.folder.path(), &[lacks, "stop"])?;
+        assert_eq!(refused.code, Some(1), "{refused}");
+        assert!(refused.stderr.contains("pull/<number>/head"), "{refused}");
+    }
+    Ok(())
+}
+
 /// Breaks: refuse a commit that no index stands at or before, as few are kept; print each function that holds a common text;
 /// leave out a line or the rest of a block without the command that prints it; or go past what a session shows.
 #[test]
