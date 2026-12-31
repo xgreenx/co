@@ -624,7 +624,7 @@ impl Desk {
     }
 
     /// The duties, of which `messages` go out from now on, and no other: the staff does not read then.
-    fn failing_after(&self, messages: u64) -> Duties {
+    pub(crate) fn failing_after(&self, messages: u64) -> Duties {
         self.over_staff(Arc::new(Unread {
             staff: Arc::clone(&self.staff),
             room: Arc::clone(&self.room),

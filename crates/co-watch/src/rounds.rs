@@ -13,7 +13,10 @@ use std::{
     },
     io,
     mem,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::Arc,
     time::Duration,
 };
@@ -21,8 +24,10 @@ use std::{
 use co_core::{
     At,
     ChangeName,
+    CommandRunner,
     Decision,
     Group,
+    Home,
     NamesChange as _,
     Refusal,
     Sha,
@@ -50,6 +55,7 @@ use co_store::{
     task::{
         Entry,
         HandedOver,
+        Handover,
         Needed,
         Needs,
         Of,
@@ -66,14 +72,17 @@ use serde::{
     Serialize,
 };
 
-use crate::duty::{
-    Duty,
-    News,
-    PassError,
-    STORE_REST,
-    Tell,
-    To,
-    news::CountNews,
+use crate::{
+    duty::{
+        Duty,
+        News,
+        PassError,
+        STORE_REST,
+        Tell,
+        To,
+        news::CountNews,
+    },
+    rowfree::clones::Clones,
 };
 
 /// How often the requests are read at least, though nothing tells of a change.
@@ -87,12 +96,13 @@ const AGAIN: Duration = Duration::from_secs(5 * 60);
 
 /// Who gives a request that was sent back to whoever is free.
 pub trait HandsOver: Send + 'static {
-    /// Lets go of the rows of `change` of `task`, with `left` to do, where its author is on another piece.
+    /// Lets go of the rows of `change` of `task`, where its author is on another piece; whoever takes them reads what `begins`
+    /// them.
     fn hand_over(
         &self,
         task: &TaskId,
         change: &ChangeName,
-        left: &str,
+        begins: &Handover,
     ) -> Result<HandedOver, Refusal>;
 }
 
@@ -110,6 +120,12 @@ pub struct RoundTells<H> {
     pub turns: Box<TellsCarried>,
     /// Who of the staff is gone.
     pub settings: Settings,
+    /// The folder of the members' work folders.
+    pub work: PathBuf,
+    /// The home that the checkouts of local projects stand below.
+    pub home: Home,
+    /// Asks git about the clones there.
+    pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// What the passes before found.
     pub looked: Looked,
 }
@@ -389,13 +405,38 @@ impl Open {
     }
 }
 
+impl<H> RoundTells<H> {
+    /// What whoever goes on with `open`, which was sent back at `head`, begins with, where `left` is still to do. The clone of its
+    /// author is named, as what is not pushed stands there alone.
+    fn begins(&self, open: &Open, head: Option<&Sha>, left: String) -> Handover {
+        let (task, change) = (&open.task, &open.change);
+        let author = task.self_reviewer(change);
+        let place = author
+            .and_then(|author| task.names.get(author))
+            .zip(task.repo_of(change))
+            .zip(head)
+            .and_then(|((name, repo), head)| {
+                let clones = Clones::of(&self.work, name, &self.home, &*self.runner);
+                clones.standing(&repo, head).unwrap_or_else(|error| {
+                    tracing::warn!(%error, %change, "co_watch::rounds: where the work of a request stands is not known");
+                    None
+                })
+            });
+        Handover {
+            left,
+            done: place.as_ref().map(ToString::to_string).unwrap_or_default(),
+            branch: place.and_then(|place| place.pushed.ok().flatten()),
+        }
+    }
+}
+
 impl Open {
     /// Those of `texts` that the author hears although whoever is free may go on with the request by now. `round` keeps
     /// whether they heard that somebody does: a daemon may end after the let-go and before its message.
     fn told_author(
         &self,
         round: &mut Round,
-        hands: &impl HandsOver,
+        duty: &RoundTells<impl HandsOver>,
         root: &Path,
         texts: Vec<String>,
     ) -> Vec<String> {
@@ -411,7 +452,10 @@ impl Open {
             thread.display()
         );
         let handed = match id.parse() {
-            Ok(task) => hands.hand_over(&task, change, &left),
+            Ok(task) => {
+                let begins = duty.begins(self, round.sha.as_ref(), left);
+                duty.hands.hand_over(&task, change, &begins)
+            }
             Err(_) => Ok(HandedOver::Stays),
         };
         let heard = mem::replace(
@@ -505,12 +549,9 @@ impl<H: HandsOver> Duty for RoundTells<H> {
             match one.look(round.clone(), &mut pass) {
                 Ok(mut found) => {
                     let texts = match found.sent_back {
-                        true => one.told_author(
-                            &mut found.round,
-                            &self.hands,
-                            &root,
-                            found.texts,
-                        ),
+                        true => {
+                            one.told_author(&mut found.round, self, &root, found.texts)
+                        }
                         false => found.texts,
                     };
                     told.rounds.insert(name, found.round.clone());

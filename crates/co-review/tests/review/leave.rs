@@ -68,6 +68,7 @@ use co_store::{
     },
     task::{
         HandedOver,
+        Handover,
         Of,
         Task,
         Tasks as _,
@@ -455,6 +456,18 @@ fn sent_back(owner: &str, next: bool) -> Outcome<(Desk, HandedOver)> {
     sent_back_for(&["A", "D"], owner, next)
 }
 
+/// What whoever goes on begins with: `left` to do on a branch in a clone.
+fn to_do(left: &str) -> Handover {
+    Handover {
+        left: left.to_owned(),
+        done: "branch `gate` at 1a2b3c4, in /work/dev-9/gate".to_owned(),
+        branch: Some(PushRef {
+            repo: pull(pr!(21)).repo,
+            branch: "gate".to_owned(),
+        }),
+    }
+}
+
 /// The same of a request for `rows`, each after the one before it.
 fn sent_back_for(rows: &[&str], owner: &str, next: bool) -> Outcome<(Desk, HandedOver)> {
     let desk = Desk::open()?;
@@ -492,14 +505,14 @@ fn sent_back_for(rows: &[&str], owner: &str, next: bool) -> Outcome<(Desk, Hande
         desk.co("dev-9").take(desk.id(), one("C"))?;
     }
     let change = ChangeName::from(pull(pr!(21)));
-    let handed = desk
-        .co("dev-9")
-        .hand_over(desk.id(), &change, "answer the changes")?;
+    let handed =
+        desk.co("dev-9")
+            .hand_over(desk.id(), &change, &to_do("answer the changes"))?;
     Ok((desk, handed))
 }
 
 /// Breaks: hand a request on while it is its author's only piece, and nobody mends it who knows it; give it with one of its
-/// rows alone, or refuse the one that waits for the other; leave it with its author, who then answers for what another one
+/// rows alone, or refuse the one that waits for the other; leave out where its work stands; leave it with its author, who then answers for what another one
 /// pushes; or hand on a row that is one member's alone.
 #[test]
 fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
@@ -510,7 +523,9 @@ fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
     let (desk, handed) = sent_back("dev-9", true)?;
     assert_eq!(handed, HandedOver::Now);
     let change = ChangeName::from(pull(pr!(21)));
-    let again = desk.co("dev-9").hand_over(desk.id(), &change, "the same")?;
+    let again = desk
+        .co("dev-9")
+        .hand_over(desk.id(), &change, &to_do("the same"))?;
     assert_eq!(again, HandedOver::Before);
     let took = desk.co("dev-10").take(desk.id(), "A")?;
     let along: Vec<&str> = took.joined.iter().map(Row::id).collect();
@@ -523,7 +538,15 @@ fn a_request_sent_back_goes_to_whoever_is_free() -> Outcome {
         .map(String::as_str)
         .collect();
     assert_eq!(rows, ["A", "D"].into());
-    assert_eq!(task.row_lefts["A"].left, "answer the changes");
+    for row in ["A", "D"] {
+        let left = &task.row_lefts[row];
+        let begins = Handover {
+            left: left.left.clone(),
+            done: left.done.clone(),
+            branch: left.branch.clone(),
+        };
+        assert_eq!(begins, to_do("answer the changes"), "{row}");
+    }
     Ok(())
 }
 
@@ -558,7 +581,10 @@ fn a_request_stays_with_the_author_whose_chat_is_on_it() -> Outcome {
     assert_eq!(handed, HandedOver::Now);
     desk.co("dev-9").take(desk.id(), one("A"))?;
     let change = ChangeName::from(pull(pr!(21)));
-    let hand_over = || desk.co("dev-9").hand_over(desk.id(), &change, "the next");
+    let hand_over = || {
+        desk.co("dev-9")
+            .hand_over(desk.id(), &change, &to_do("the next"))
+    };
     for row in ["A", "D"] {
         desk.runs(row)?;
         assert_eq!(hand_over()?, HandedOver::Stays, "{row}");
@@ -592,7 +618,9 @@ fn a_merged_row_takes_no_request_from_its_author() -> Outcome {
     };
     desk.write_to(&desk.task, "manager", merged)?;
     let change = ChangeName::from(pull(pr!(21)));
-    let handed = desk.co("dev-9").hand_over(desk.id(), &change, "the next")?;
+    let handed = desk
+        .co("dev-9")
+        .hand_over(desk.id(), &change, &to_do("the next"))?;
     assert_eq!(handed, HandedOver::Stays);
     Ok(())
 }
@@ -712,7 +740,9 @@ fn a_request_that_its_author_takes_again_is_theirs() -> Outcome {
     assert!(desk.store().load(&desk.task)?.is_let_go(&change));
     desk.co("dev-9").take(desk.id(), one("A"))?;
     assert!(!desk.store().load(&desk.task)?.is_let_go(&change));
-    let again = desk.co("dev-9").hand_over(desk.id(), &change, "the next")?;
+    let again = desk
+        .co("dev-9")
+        .hand_over(desk.id(), &change, &to_do("the next"))?;
     assert_eq!(again, HandedOver::Now);
     Ok(())
 }

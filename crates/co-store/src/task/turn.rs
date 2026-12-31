@@ -22,10 +22,12 @@ use co_core::{
     Event,
     Group,
     Groups as _,
+    Leftover,
     MANAGER,
     Message,
     NamesChange,
     PullRequestRef,
+    PushRef,
     Raised,
     Refusal,
     RoleKey,
@@ -263,6 +265,17 @@ pub const ROUND: Duration = Duration::from_secs(15 * 60);
 /// How long the newest `changes` at a commit rest before the author hears of them: their reviewer reads the thread once they
 /// are recorded, and may take a finding back.
 pub const TAKE_BACK: Duration = Duration::from_secs(2 * 60);
+
+/// What whoever goes on with a request that its reviewers sent back begins with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Handover {
+    /// What is still to do.
+    pub left: String,
+    /// Where its author's work stands: the commit, the clone and what is not committed there; empty where none was found.
+    pub done: String,
+    /// The branch of origin with that commit.
+    pub branch: Option<PushRef>,
+}
 
 /// What came of a request that its reviewers sent back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1063,6 +1076,28 @@ impl Task {
         }
         changes.retain(|change| !self.kept_findings(change).is_empty());
         changes.into_iter().collect()
+    }
+
+    /// The lines that say which findings a row of the plan holds, in order: a row that took more later has several.
+    pub fn held_in_rows(&self) -> impl Iterator<Item = &Leftover> {
+        let events = self.held.iter().filter_map(|&at| self.events.get(at));
+        events.filter_map(|event| match &event.body {
+            Body::Leftover(held) => Some(&**held),
+            _ => None,
+        })
+    }
+
+    /// Whether a medium or a high finding is among those that `held` names.
+    pub fn is_serious(&self, held: &Leftover) -> bool {
+        self.verdicts().any(|given| {
+            let by = self.member_id(given.session);
+            (1..).zip(&given.body.findings).any(|(number, tags)| {
+                tags.severity > Some(Severity::Low)
+                    && held.findings.iter().any(|one| {
+                        one.by == by && one.at == given.at && one.finding == number
+                    })
+            })
+        })
     }
 
     /// The verdicts in `role` on a PR of other members than its author that leave a finding open and are no standing

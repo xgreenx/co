@@ -40,6 +40,7 @@ use co_store::{
     store::Write,
     task::{
         HandedOver,
+        Handover,
         Of,
         Task,
         TaskFile,
@@ -417,14 +418,14 @@ impl Company<'_> {
     }
 
     /// Gives the rows of the open request `change` of `task_id` to whoever is free, once its reviewers sent it back and its
-    /// author has begun another piece: each is let go with the request and with `left`, what is still to do. It stays with
+    /// author has begun another piece: each is let go with the request and with what `begins` them. It stays with
     /// its author where their chat is on one of the rows, where that is their only piece, where another member has a row in
     /// it, and where a row is theirs alone.
     pub fn hand_over(
         &mut self,
         task_id: &TaskId,
         change: &ChangeName,
-        left: &str,
+        begins: &Handover,
     ) -> Result<HandedOver, CompanyError> {
         let Handing { known, moves } = self.handing_now()?;
         let store = self.store;
@@ -472,9 +473,9 @@ impl Company<'_> {
                     name: name.clone(),
                     row: id,
                     waits: Vec::new(),
-                    branch: None,
-                    done: String::new(),
-                    left: left.to_owned(),
+                    branch: begins.branch.clone(),
+                    done: begins.done.clone(),
+                    left: begins.left.clone(),
                     tried: String::new(),
                     known: String::new(),
                     changes: String::new(),

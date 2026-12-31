@@ -218,6 +218,15 @@ impl GitDir {
         Some(Address(url.trim().to_owned()))
     }
 
+    /// The commit that the checkout stands at, by its files; none where [`GitDir::commit`] gives none for its branch.
+    pub fn head(&self) -> Option<Sha> {
+        let head = fs::read_to_string(self.own.join("HEAD")).ok()?;
+        match head.trim_end().strip_prefix("ref: ") {
+            Some(branch) => self.commit(branch),
+            None => head.trim_end().parse().ok(),
+        }
+    }
+
     /// The commit a ref every work tree shares names, such as `refs/remotes/origin/main`, from its own file or else
     /// `packed-refs`. None where neither holds a commit id for it: a symbolic ref, an unreadable file, or a ref git
     /// keeps elsewhere.
