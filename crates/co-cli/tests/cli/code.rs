@@ -1815,88 +1815,48 @@ fn a_search_brings_the_function_around_each_hit() -> Outcome {
     Ok(())
 }
 
-/// Breaks: go past the room of a hook; print a part of a function; or leave one without its name and the command that prints it.
-#[test]
-fn functions_without_room_are_named_with_their_command() -> Outcome {
+/// What a search for `let found`, which each of thirty functions with these `names` holds, adds to its hits.
+fn told_of_thirty(names: impl Fn(usize) -> String) -> Outcome<String> {
+    let names: Vec<String> = (0..30).map(names).collect();
+    let line = "x".repeat(900);
+    let code = names
+        .iter()
+        .map(|name| format!("fn {name}() {{\n    // {line}\n    let found = 1;\n}}\n"));
     let world = World::adding()?;
-    let name = |nth: usize| format!("one_of_many_{nth}");
-    let one = |nth| {
-        format!(
-            "fn {}() {{\n    // {}\n    let found = {nth};\n}}\n",
-            name(nth),
-            "x".repeat(900)
-        )
-    };
-    fs::write(
-        world.clone.join("src/main.rs"),
-        (0..30).map(one).collect::<String>(),
-    )?;
-    let names: Vec<String> = (0..30).map(name).collect();
-    let items: Vec<Of<'_>> = (0..)
-        .zip(&names)
-        .map(|(nth, name)| {
-            let line = nth * 4 + 1;
-            Of(
-                name,
-                "src/main.rs",
-                [line, line, line + 3],
-                false,
-                false,
-                &[],
-            )
-        })
-        .collect();
+    fs::write(world.clone.join("src/main.rs"), code.collect::<String>())?;
     let head = world.clone.commit_all("many functions");
     let world = World { head, ..world };
-    world.keeps(&items)?;
-    let hits: Vec<String> = (0..30)
-        .map(|nth| format!("src/main.rs:{}:    let found = {nth};", nth * 4 + 3))
-        .collect();
+    let items = (0..).zip(&names).map(|(nth, name)| {
+        let line = nth * 4 + 1;
+        let lines = [line, line, line + 3];
+        Of(name, "src/main.rs", lines, false, false, &[])
+    });
+    world.keeps(&items.collect::<Vec<_>>())?;
+    let hits =
+        (0..30).map(|nth| format!("src/main.rs:{}:    let found = 1;", nth * 4 + 3));
+    let hits: Vec<String> = hits.collect();
     let told = Plain::of(&world).adds("grep -rn 'let found' src", &hits.join("\n"))?;
     assert!(told.encode_utf16().count() <= 10_000, "{}", told.len());
-    let whole = told.matches("let found = ").count();
+    Ok(told)
+}
+
+/// Breaks: go past the room of a hook, which then tells nothing; print a part of a function; leave one without its name; or let
+/// the names of very many take the room of the code.
+#[test]
+fn functions_without_room_are_named() -> Outcome {
+    let told = told_of_thirty(|nth| format!("one_of_many_{nth}"))?;
+    let whole = told.matches("let found = 1;").count();
     assert!(whole >= 4, "{whole}: {told}");
-    let list = told.split("No room is left for the code of these.").nth(1);
-    let named = list.ok_or("no list")?.matches("- `one_of_many_").count();
+    let list = told
+        .split("No room is left for the code of these.")
+        .nth(1)
+        .ok_or("no list")?;
+    let named = list.matches("- `one_of_many_").count();
     assert_eq!(whole + named, 30, "{told}");
-    // Of very many the names stay within their share, and the others are counted.
-    let long = |nth: usize| format!("{}{}", "n".repeat(150), name(nth));
-    let names: Vec<String> = (0..30).map(long).collect();
-    let text: String = names
-        .iter()
-        .map(|name| {
-            format!(
-                "fn {name}() {{\n    let found = 1;\n    // {}\n}}\n",
-                "x".repeat(900)
-            )
-        })
-        .collect();
-    fs::write(world.clone.join("src/main.rs"), text)?;
-    let items: Vec<Of<'_>> = (0..)
-        .zip(&names)
-        .map(|(nth, name)| {
-            let line = nth * 4 + 1;
-            Of(
-                name,
-                "src/main.rs",
-                [line, line, line + 3],
-                false,
-                false,
-                &[],
-            )
-        })
-        .collect();
-    let head = world.clone.commit_all("long names");
-    let world = World { head, ..world };
-    world.keeps(&items)?;
-    let hits: Vec<String> = (0..30)
-        .map(|nth| format!("src/main.rs:{}:    let found = 1;", nth * 4 + 2))
-        .collect();
-    let told =
-        Plain::of(&world).adds("grep -rn 'let found = 1' src", &hits.join("\n"))?;
+
+    let told = told_of_thirty(|nth| format!("{}{nth}", "n".repeat(150)))?;
     assert!(told.contains("let found = 1;"), "{told}");
     assert!(told.trim_end().ends_with(" more"), "{told}");
-    assert!(told.encode_utf16().count() <= 10_000, "{}", told.len());
     Ok(())
 }
 
