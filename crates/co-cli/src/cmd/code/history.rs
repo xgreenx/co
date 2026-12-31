@@ -12,6 +12,7 @@ use co_callers::{
 };
 use co_core::{
     Done,
+    Random as _,
     Refusal,
     Sha,
     ShortSha as _,
@@ -25,6 +26,7 @@ use super::{
     LINE,
     here,
     tree::{
+        self,
         Choice,
         Source,
         Tree,
@@ -40,10 +42,8 @@ const ITEMS: usize = 3;
 const MESSAGE: usize = 12;
 /// The most lines that a commit changed there: fewer where all of these have no room.
 const CHANGED: [usize; 3] = [30, 6, 0];
-/// The most files that git is asked about at once.
-const FILES: usize = 2_000;
-/// How git tells a commit: each part between signs that no text holds.
-const FORM: &str = "--format=%x01%H%x00%cs%x00%B%x02";
+/// How many commits more git is asked for at first: it counts the merges that brought nothing by themselves.
+const BESIDE: usize = 60;
 /// The lines of a message that say who sent it, and nothing of the change.
 const SENT_BY: [&str; 3] = ["Signed-off-by:", "Co-authored-by:", "Assisted-by:"];
 
@@ -68,7 +68,8 @@ impl Subject {
             }
             Subject::File(path) => format!("changed the file {}", path.escape_debug()),
             Subject::Folder(path) => {
-                format!("changed the folder {}", path.escape_debug())
+                let path = path.escape_debug();
+                format!("changed the folder {path}, merges passed over")
             }
             Subject::Text => format!("add or remove this text{place}"),
         }
@@ -83,11 +84,45 @@ struct Question<'q> {
     within: Option<&'q Within>,
     /// Whether it is looked for as a text, whatever else it is.
     is_text: bool,
+    /// How many of the newest commits are passed over.
+    skip: usize,
+}
+
+/// How git writes a commit of a history: its parts stand between words that nobody who wrote a commit can know.
+struct Form {
+    begins: String,
+    ends: String,
+}
+
+impl Form {
+    fn new() -> Result<Form, Refusal> {
+        let [begins, ends] = [<[u8; 16]>::random(), <[u8; 16]>::random()]
+            .map(|word| word.map(|word| format!("{:032x}", u128::from_be_bytes(word))));
+        Ok(Form {
+            begins: begins.map_err(Refusal::of)?,
+            ends: ends.map_err(Refusal::of)?,
+        })
+    }
+
+    /// The switch that has git write so.
+    fn switch(&self) -> String {
+        format!("--format={}%H%x00%cs%x00%P%x00%B{}", self.begins, self.ends)
+    }
+
+    /// The commits that `told` holds, with what each changed: of a text that is looked for the lines that `holds` it. None where
+    /// one of them does not read.
+    fn commits(&self, told: &str, holds: Option<&str>) -> Option<Vec<Commit>> {
+        let commits = told.split(&*self.begins).skip(1);
+        commits
+            .map(|one| Commit::read(one, &self.ends, holds))
+            .collect()
+    }
 }
 
 /// A commit of a history.
 struct Commit {
     id: Sha,
+    is_merge: bool,
     date: String,
     message: String,
     changes: Vec<Change>,
@@ -132,6 +167,7 @@ impl Indexed {
                 at,
                 within: within.as_ref(),
                 is_text: asked.text,
+                skip: asked.skip,
             };
             // What one leaves goes to the next.
             let left = room.saturating_sub(told.text.len());
@@ -231,8 +267,8 @@ impl Indexed {
         if let Some(folder) = folder(source)? {
             return Ok(folder);
         }
-        // A path that is gone has its history still.
-        let is_path = word.contains(['/', '.']) && !word.contains(char::is_whitespace);
+        // A path that is gone has its history still, one without an ending too.
+        let is_path = !word.contains(char::is_whitespace);
         if is_path && let Some(path) = self.gone(source, (question, &from))? {
             return Ok(vec![Subject::File(path)]);
         }
@@ -265,40 +301,35 @@ impl Indexed {
         room: usize,
     ) -> Result<Histories, Refusal> {
         let Question {
-            what, at, within, ..
+            what,
+            at,
+            within,
+            skip,
+            ..
         } = question;
-        let place = within.map(Within::told).unwrap_or_default();
+        let told_of = within.map(Within::told).unwrap_or_default();
         let mut text = format!(
             "\n## History of `{what}`\nThe commits up to {} that {}:\n",
             at.short_sha(),
-            subject.told(&place)
+            subject.told(&told_of)
         );
-        let files = within
-            .map(|within| &within.files)
-            .filter(|_| matches!(subject, Subject::Text));
-        if files.is_some_and(|files| files.len() > FILES) {
-            writeln!(
-                text,
-                "Not looked for: more than {FILES} files lie there. Name fewer by `--in`."
-            )
-            .ok();
-            return Ok(Histories {
-                text,
-                is_found: false,
-            });
-        }
-        let most = (COMMITS + 1).to_string();
+        let form = Form::new()?;
+        let switch = form.switch();
         let lines;
+        let place;
         let searched;
         let mut asked = vec![
-            "--literal-pathspecs",
+            "-c",
+            "core.quotePath=false",
             "log",
             "--no-color",
             "--no-ext-diff",
-            "-n",
-            &most,
-            FORM,
+            &switch,
         ];
+        // Of a merge what neither side has: of all that a side brought, its own commits tell. A folder's counts would hold that.
+        if !matches!(subject, Subject::Folder(_)) {
+            asked.push("--cc");
+        }
         match subject {
             Subject::Lines(file, of) => {
                 lines = format!(
@@ -309,26 +340,48 @@ impl Indexed {
                 asked.extend(["-U0", &lines, at.as_str()]);
             }
             Subject::File(path) => {
-                asked.extend(["-p", "-U0", "--follow", at.as_str(), "--", path]);
+                place = tree::literal(path);
+                asked.extend(["-p", "-U0", "--follow", at.as_str(), "--", &place]);
             }
             Subject::Folder(path) => {
-                asked.extend(["--numstat", at.as_str(), "--"]);
-                asked.push(if path == "./" { "." } else { path });
+                place = tree::literal(path);
+                asked.extend(["--numstat", at.as_str(), "--", &place]);
             }
             Subject::Text => {
                 searched = format!("-S{what}");
                 asked.extend(["-p", "-U0", &searched, at.as_str(), "--"]);
-                asked.extend(files.into_iter().flatten().map(String::as_str));
+                let places = within.iter().flat_map(|within| &within.paths);
+                asked.extend(places.map(String::as_str));
             }
         }
-        let done = source.asks(&asked).and_then(Done::checked);
-        let told = done.map_err(Refusal::of)?.stdout;
-        let told = String::from_utf8_lossy(&told);
         let holds = matches!(subject, Subject::Text).then_some(*what);
-        let commits: Vec<Commit> = told
-            .split('\u{1}')
-            .filter_map(|one| Commit::read(one, holds))
-            .collect();
+        // Of lines git names such a merge alone, and not what it changed there.
+        let is_lines = matches!(subject, Subject::Lines(..));
+        let reads = |asked: &[&str]| -> Result<(usize, Vec<Commit>), Refusal> {
+            let done = source.asks(asked).and_then(Done::checked);
+            let told = done.map_err(Refusal::of)?.stdout;
+            let commits = form.commits(&String::from_utf8_lossy(&told), holds);
+            let mut commits = commits.ok_or_else(|| {
+                Refusal::new(
+                    "co code: what git tells of these commits does not read".to_owned(),
+                )
+            })?;
+            let count = commits.len();
+            commits.retain(|one| is_lines || !one.is_merge || !one.changes.is_empty());
+            Ok((count, commits))
+        };
+        let needs = skip.saturating_add(COMMITS + 1);
+        let first = needs.saturating_add(BESIDE);
+        let most = first.to_string();
+        let mut bounded = asked.clone();
+        // Behind `log`, before the commit and the paths.
+        bounded.splice(3..3, ["-n", &most]);
+        let (count, mut commits) = reads(&bounded)?;
+        if count >= first && commits.len() < needs {
+            commits = reads(&asked)?.1;
+        }
+        // Git's own `--skip` counts commits that a history does not tell.
+        let commits: Vec<Commit> = commits.into_iter().skip(*skip).collect();
         if commits.is_empty() {
             let is_pattern =
                 matches!(subject, Subject::Text) && Choice::loose(what).is_pattern();
@@ -336,34 +389,40 @@ impl Indexed {
                 true => " A history looks for a text sign for sign, and as no pattern.",
                 false => "",
             };
-            writeln!(text, "None.{reads}{}", self.begins_late(source)?).ok();
+            let none = if *skip == 0 { "None." } else { "No others." };
+            writeln!(text, "{none}{reads}{}", self.begins_late(source)?).ok();
             return Ok(Histories {
                 text,
                 is_found: false,
             });
         }
-        let next = |commit: &Commit| {
+        let next = |nth: usize, commit: &Commit| {
             format!(
                 "Older ones: `{}` goes on with {}.\n",
-                self.goes_on(question, &commit.id),
+                self.goes_on(question, skip + nth),
                 commit.id.short_sha()
             )
         };
-        let longest = commits.iter().map(|commit| next(commit).len()).max();
-        let mut left = room.saturating_sub(text.len() + longest.unwrap_or_default());
+        let longest = commits
+            .iter()
+            .enumerate()
+            .map(|(nth, commit)| next(nth, commit).len());
+        let longest = longest.max().unwrap_or_default();
+        let mut left = room.saturating_sub(text.len() + longest);
+        let git = self.git();
         for (nth, commit) in commits.iter().enumerate() {
             let told = |most: &[usize]| {
-                let mut forms = most.iter().map(|most| commit.told(*most));
+                let mut forms = most.iter().map(|most| commit.told(*most, &git));
                 forms.find(|one| one.len() <= left)
             };
             // The newest one is told wherever it is asked for, by its message at least.
             let one = match nth {
                 COMMITS.. => None,
-                0 => Some(told(&CHANGED).unwrap_or_else(|| commit.told(0))),
+                0 => Some(told(&CHANGED).unwrap_or_else(|| commit.told(0, &git))),
                 _ => told(&CHANGED[..2]),
             };
             let Some(one) = one else {
-                text += &next(commit);
+                text += &next(nth, commit);
                 return Ok(Histories {
                     text,
                     is_found: true,
@@ -380,25 +439,36 @@ impl Indexed {
     }
 
     /// What is said where the clone holds the newer part of the history alone.
-    fn begins_late(&self, source: &Source<'_>) -> Result<&'static str, Refusal> {
+    fn begins_late(&self, source: &Source<'_>) -> Result<String, Refusal> {
         let asked = source.asks(&["rev-parse", "--is-shallow-repository"]);
         let done = asked.and_then(Done::checked).map_err(Refusal::of)?;
         Ok(match done.stdout.trim_ascii() {
-            b"true" => {
-                " This clone holds the newer part of the history alone, so older ones may be missing: `git fetch --unshallow` \
-                 brings them."
-            }
-            _ => "",
+            b"true" => format!(
+                " This clone holds the newer part of the history alone, so older ones may be missing: `{} fetch --unshallow` \
+                 brings them.",
+                self.git()
+            ),
+            _ => String::new(),
         })
     }
 
-    /// The command that asks the same from the commit `at` on.
-    fn goes_on(&self, question: &Question<'_>, at: &Sha) -> String {
+    /// How git is asked about its commits where the command is typed.
+    fn git(&self) -> String {
+        match self.is_named {
+            true => format!("git -C {}", super::quoted(&self.clone.to_string_lossy())),
+            false => "git".to_owned(),
+        }
+    }
+
+    /// The command that asks the same and passes over `skip` commits. It names the same commit: in an older one the file may
+    /// have another name, and the lines another place.
+    fn goes_on(&self, question: &Question<'_>, skip: usize) -> String {
+        let at = question.at;
         let at = match self.is_named {
             true => format!("{}@{at}", self.repo),
             false => at.short_sha().to_string(),
         };
-        let mut command = format!("co code --at {at}");
+        let mut command = format!("co code --at {at} --skip {skip}");
         if question.is_text {
             command += " --text";
         }
@@ -411,12 +481,13 @@ impl Indexed {
 }
 
 impl Commit {
-    /// The one that `told` holds, as [`FORM`] has git write it, with what it changed: of a text that is looked for the lines that
-    /// `holds` it.
-    fn read(told: &str, holds: Option<&str>) -> Option<Commit> {
+    /// The one that `told` holds, as [`Form`] has git write it up to the word that `ends` its message, with what it changed: of a
+    /// text that is looked for the lines that `holds` it.
+    fn read(told: &str, ends: &str, holds: Option<&str>) -> Option<Commit> {
         let (id, rest) = told.split_once('\0')?;
         let (date, rest) = rest.split_once('\0')?;
-        let (message, changed) = rest.split_once('\u{2}')?;
+        let (parents, rest) = rest.split_once('\0')?;
+        let (message, changed) = rest.split_once(ends)?;
         let mut changes = Change::all(changed);
         if let Some(text) = holds {
             for change in &mut changes {
@@ -426,18 +497,19 @@ impl Commit {
         }
         Some(Commit {
             id: id.parse().ok()?,
+            is_merge: parents.contains(' '),
             date: date.to_owned(),
             message: message.trim().to_owned(),
             changes,
         })
     }
 
-    /// Its lines in an answer, with `most` at most of those that it changed.
-    fn told(&self, most: usize) -> String {
+    /// Its lines in an answer, with `most` at most of those that it changed; `git` prints the others.
+    fn told(&self, most: usize, git: &str) -> String {
         let id = self.id.short_sha();
         let is_said = |line: &&str| !SENT_BY.iter().any(|sent| line.starts_with(sent));
         let mut message = self.message.lines().filter(is_said);
-        let first = message.next().unwrap_or_default();
+        let first = message.next().unwrap_or_default().within_line();
         let mut told = format!("- {id} {}: {first}\n", self.date);
         let message: Vec<&str> = message.filter(|line| !line.trim().is_empty()).collect();
         for line in message.iter().take(MESSAGE) {
@@ -447,7 +519,14 @@ impl Commit {
         if more > 0 {
             writeln!(
                 told,
-                "    [… {more} more lines of its message: `git show -s {id}`]"
+                "    [… {more} more lines of its message: `{git} show -s {id}`]"
+            )
+            .ok();
+        }
+        if self.is_merge && self.changes.is_empty() {
+            writeln!(
+                told,
+                "    [a merge, which differs there from each of its sides: `{git} show {id}`]"
             )
             .ok();
         }
@@ -469,7 +548,7 @@ impl Commit {
         if more > 0 {
             writeln!(
                 told,
-                "    [… {more} more lines of what it changed there: `git show {id}`]"
+                "    [… {more} more lines of what it changed there: `{git} show {id}`]"
             )
             .ok();
         }
@@ -483,26 +562,33 @@ impl Change {
         let mut all: Vec<Change> = Vec::new();
         let mut before = String::new();
         // The lines of a hunk, which may read as the head of the next file.
-        let mut left = 0;
+        let mut hunk = Hunk::default();
         for line in told.lines() {
-            if left > 0 && line.starts_with(['+', '-']) {
-                left -= 1;
-                if let Some(change) = all.last_mut() {
-                    change.lines.push(line.to_owned());
+            if hunk.goes_on() {
+                if let Some(line) = hunk.takes(line)
+                    && let Some(change) = all.last_mut()
+                {
+                    change.lines.push(line);
                 }
+            } else if line.starts_with("rename from ") || line.starts_with("copy from ") {
+                // From here on the history is that of the other file.
+                all.push(Change {
+                    file: String::new(),
+                    lines: vec![line.to_owned()],
+                });
             } else if let Some(path) = line.strip_prefix("--- ") {
-                before = path.strip_prefix("a/").unwrap_or(path).to_owned();
+                before = Change::path(path, "a/");
             } else if let Some(path) = line.strip_prefix("+++ ") {
                 let file = match path {
                     "/dev/null" => before.clone(),
-                    path => path.strip_prefix("b/").unwrap_or(path).to_owned(),
+                    path => Change::path(path, "b/"),
                 };
                 all.push(Change {
                     file,
                     lines: Vec::new(),
                 });
-            } else if let Some(hunk) = line.strip_prefix("@@ ") {
-                left = Change::length(hunk);
+            } else if line.starts_with("@@") {
+                hunk = Hunk::of(line);
             } else if let Some(counts) = Change::counted(line) {
                 let last = all.last_mut().filter(|last| last.file.is_empty());
                 match last {
@@ -517,14 +603,14 @@ impl Change {
         all
     }
 
-    /// How many lines the hunk has whose head goes on with `hunk`, as `-3,2 +4 @@`.
-    fn length(hunk: &str) -> usize {
-        let parts = hunk.split(' ').take(2);
-        let counts = parts.map(|part| match part.split_once(',') {
-            Some((_, count)) => count.parse().unwrap_or(0),
-            None => 1,
-        });
-        counts.sum()
+    /// The path that `written` holds behind `side`: git puts a tab behind one with a space, and quotes one with odd signs.
+    fn path(written: &str, side: &str) -> String {
+        let path = written.trim_end_matches('\t');
+        let bare = path
+            .strip_prefix('"')
+            .and_then(|path| path.strip_suffix('"'));
+        let path = bare.unwrap_or(path);
+        path.strip_prefix(side).unwrap_or(path).to_owned()
     }
 
     /// A line such as `3<tab>1<tab>src/main.rs`, in words.
@@ -532,6 +618,57 @@ impl Change {
         let mut parts = line.splitn(3, '\t');
         let (came, went, file) = (parts.next()?, parts.next()?, parts.next()?);
         Some(format!("{file}: +{came} -{went}"))
+    }
+}
+
+/// The part of a hunk that is still to come. That of a merge tells its lines beside each of its sides.
+#[derive(Default)]
+struct Hunk {
+    /// How many lines of each side.
+    sides: Vec<usize>,
+    /// How many of what came of them.
+    own: usize,
+}
+
+impl Hunk {
+    /// The one that `head` begins, as `@@ -3,2 +4 @@`, and of a merge as `@@@ -3,2 -3 +4 @@@`.
+    fn of(head: &str) -> Hunk {
+        let mut hunk = Hunk::default();
+        for part in head.split(' ').skip(1) {
+            let count = part
+                .split_once(',')
+                .map_or(Some(1), |(_, count)| count.parse().ok());
+            let count = count.unwrap_or_default();
+            match part.chars().next() {
+                Some('-') => hunk.sides.push(count),
+                Some('+') => hunk.own = count,
+                _ => break,
+            }
+        }
+        hunk
+    }
+
+    fn goes_on(&self) -> bool {
+        self.own > 0 || self.sides.iter().any(|left| *left > 0)
+    }
+
+    /// Takes the next `line`, and gives it behind one `-` or `+`; none for one that every side has too.
+    fn takes(&mut self, line: &str) -> Option<String> {
+        let (signs, text) = line.split_at_checked(self.sides.len())?;
+        // As git says of a file whose last line has no end.
+        if !signs.bytes().all(|sign| b"+- ".contains(&sign)) {
+            return None;
+        }
+        let is_gone = signs.contains('-');
+        let of_side = if is_gone { '-' } else { ' ' };
+        for (left, sign) in self.sides.iter_mut().zip(signs.chars()) {
+            *left = left.saturating_sub(usize::from(sign == of_side));
+        }
+        if is_gone {
+            return Some(format!("-{text}"));
+        }
+        self.own = self.own.saturating_sub(1);
+        signs.contains('+').then(|| format!("+{text}"))
     }
 }
 

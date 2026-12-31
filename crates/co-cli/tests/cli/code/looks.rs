@@ -55,7 +55,7 @@ impl World {
     }
 }
 
-/// Breaks: refuse a repository without an index; keep silent on what is not known there; or say that a name is not there because no
+/// Breaks: refuse a repository without an index; keep silent on what is not known there, a file that git does not track too; or say that a name is not there because no
 /// index holds it.
 #[test]
 fn a_repository_without_an_index_is_read_by_git_alone() -> Outcome {
@@ -77,6 +77,10 @@ fn a_repository_without_an_index_is_read_by_git_alone() -> Outcome {
         (vec!["after = 3"], whole),
         (vec!["infra/"], &*listed),
         (vec!["infra"], "\ninfra/ holds 1 files"),
+        (
+            vec!["infra"],
+            "`infra` is a folder here: `co code --text -- infra` looks for the text.\n",
+        ),
         (vec!["--history", "infra/main.tf"], ": The mail queue\n"),
         (vec!["--at", &head[..8], "after = 3"], whole),
     ] {
@@ -88,6 +92,8 @@ fn a_repository_without_an_index_is_read_by_git_alone() -> Outcome {
     }
     let none = world.code(&["nowhere at all"])?;
     assert_eq!(none.code, Some(1), "{none}");
+    assert!(none.stdout.contains("are not looked at"), "{none}");
+    assert!(!none.stdout.contains("only where it is code"), "{none}");
     assert!(!none.stdout.contains("The index of"), "{none}");
     Ok(())
 }
@@ -189,6 +195,7 @@ fn a_history_tells_what_changed_there() -> Outcome {
     world.commits(("src/main.rs", &first), "Say what it is")?;
     world.commits(("notes/old.md", "Gone soon.\n"), "A note")?;
     world.commits(("b/b/note.md", "Two folders.\n"), "Below two")?;
+    world.commits(("a note é.md", "One.\n"), "A name with a space")?;
     fs::remove_file(world.clone.join("notes/old.md"))?;
     world.head = world.clone.commit_all("No note");
     world.keeps(&[Of("stop", "src/main.rs", [8, 8, 10], false, false, &[])])?;
@@ -218,6 +225,7 @@ fn a_history_tells_what_changed_there() -> Outcome {
     for (what, told) in [
         ("notes/old.md", "    -Gone soon.\n"),
         ("b/b/note.md", "  b/b/note.md:\n    +Two folders.\n"),
+        ("a note é.md", "  a note é.md:\n    +One.\n"),
         (
             "src/main.rs",
             ": Say what it is\n  src/main.rs:\n    +//! A station.\n",
@@ -259,30 +267,39 @@ fn a_history_tells_what_changed_there() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end a long history without a word, or with a command that goes on elsewhere; or call the history of a clone all that has
+/// Breaks: end a long history without a word, or with a command that goes on elsewhere, as with an older file's name or lines; keep silent on a rename; or call the history of a clone all that has
 /// only the newer part.
 #[test]
 fn a_history_that_is_cut_says_how_it_goes_on() -> Outcome {
     let world = World::with(MAIN)?;
+    let same = "The same.\n".repeat(20);
     for nth in 0..25 {
-        world.commits(("count.md", &format!("{nth}\n")), &format!("Count {nth}"))?;
+        world.commits(
+            ("count.md", &format!("{nth}\n{same}")),
+            &format!("Count {nth}"),
+        )?;
     }
-    let first = world.code(&["--history", "count.md"])?.stdout;
-    assert!(
-        first.contains(": Count 24\n") && first.contains(": Count 5\n"),
-        "{first}"
-    );
-    assert!(
-        !first.contains(": Count 4\n") && !first.contains("These are all"),
-        "{first}"
-    );
-    let rest = world.types(&first, "Older ones: `")?.stdout;
-    assert!(
-        rest.contains(": Count 4\n") && rest.contains(": Count 0\n"),
-        "{rest}"
-    );
-    assert!(!rest.contains(": Count 5\n"), "{rest}");
-    assert!(rest.contains("These are all.\n"), "{rest}");
+    fs::remove_file(world.clone.join("count.md"))?;
+    let moved = format!("Above it.\n24\n{same}");
+    world.commits(("moved.md", &moved), "Another name, and a line above")?;
+    for what in ["moved.md", "moved.md:2"] {
+        let first = world.code(&["--history", what])?.stdout;
+        assert!(first.contains(": Count 24\n"), "{what}: {first}");
+        assert!(!first.contains("These are all"), "{what}: {first}");
+        let rest = world.types(&first, "Older ones: `")?.stdout;
+        assert!(rest.contains("These are all."), "{what}: {rest}");
+        let both = format!("{first}{rest}");
+        let is_file = what == "moved.md";
+        assert_eq!(
+            both.contains("    rename from count.md\n"),
+            is_file,
+            "{both}"
+        );
+        for nth in 0..25 {
+            let told = both.matches(&format!(": Count {nth}\n")).count();
+            assert_eq!(told, 1, "{what}, {nth}: {both}");
+        }
+    }
 
     let part = world.folder.path().join("part");
     let from = format!("file://{}", world.clone.display());
@@ -291,7 +308,7 @@ fn a_history_that_is_cut_says_how_it_goes_on() -> Outcome {
         .arg(&part)
         .status()?;
     assert!(made.success());
-    let mut asked = world.command(&["code", "--history", "count.md"]);
+    let mut asked = world.command(&["code", "--history", "moved.md"]);
     let told = Done::of(asked.current_dir(&part).output()?)?.stdout;
     assert!(
         told.contains("the newer part of the history alone"),
@@ -408,6 +425,10 @@ fn a_text_that_stands_nowhere_as_written_is_looked_for_once_more() -> Outcome {
             "LET KEPT",
             " In other letters: One line holds that text:\nsrc/main.rs:7: ",
         ),
+        // As a pattern it has no bracket in it, and is on no line.
+        ("#[TEST]", " In other letters: One line holds that text:\n"),
+        // A pattern to nobody, for the bracket that nothing closes.
+        ("#[TEST", " In other letters: One line holds that text:\n"),
         (
             "LET KEPT|let gone",
             "a pattern in large or small letters: One line",
@@ -417,6 +438,9 @@ fn a_text_that_stands_nowhere_as_written_is_looked_for_once_more() -> Outcome {
         assert_eq!(found.code, Some(0), "{word}: {found}");
         assert!(found.stdout.contains(told), "{word} {told}: {found}");
     }
+    let none = world.code(&["#[NOBODY"])?.stdout;
+    assert!(none.contains("git does not read it as a pattern"), "{none}");
+    assert!(!none.contains("or as a pattern where"), "{none}");
     let written = world.code(&["let kept"])?.stdout;
     assert!(!written.contains("as it is written"), "{written}");
     let places = world.code(&["--in", "nowhere", "--in", "src", "let kept"])?;
@@ -460,5 +484,116 @@ fn a_short_file_of_code_comes_whole() -> Outcome {
         let text = world.types(&outline, "src/main.rs holds 7; `")?.stdout;
         assert!(text.contains(whole), "{text}");
     }
+    Ok(())
+}
+
+/// Breaks: pass over what a merge brought by itself, or name each merge beside it, also where so many come first that they fill
+/// what git is asked for at once.
+#[test]
+fn a_history_tells_what_a_merge_brought_by_itself() -> Outcome {
+    let world = World::new()?;
+    let git = |args: &[&str]| world.clone.run(args);
+    let lines =
+        |first: &str, last: &str| format!("{first}\n{}{last}\n", "same\n".repeat(9));
+    world.commits(("two.md", &lines("one", "nine")), "Two ends")?;
+    git(&["checkout", "-q", "-b", "side"]);
+    world.commits(("two.md", &lines("ONE", "nine")), "The first line")?;
+    git(&["checkout", "-q", "main"]);
+    world.commits(("two.md", &lines("one", "NINE")), "The last line")?;
+    git(&["merge", "-q", "--no-commit", "side"]);
+    let own = lines("ONE", "NINE") + "from nowhere\n";
+    world.commits(("two.md", &own), "Both ends")?;
+    for (nth, name) in (0..100).map(|nth| (nth, format!("side{nth}"))) {
+        git(&["checkout", "-q", "-b", &name]);
+        git(&["commit", "-q", "--allow-empty", "-m", "beside"]);
+        git(&["checkout", "-q", "main"]);
+        git(&[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            &format!("Merge {nth}"),
+            &name,
+        ]);
+    }
+    for (what, others) in [
+        ("from nowhere", vec![]),
+        (
+            "two.md",
+            vec![": Two ends\n", ": The first line\n", ": The last line\n"],
+        ),
+    ] {
+        let told = world.code(&["--history", what])?.stdout;
+        let merge = ": Both ends\n  two.md:\n";
+        assert!(told.contains(merge), "{what}: {told}");
+        assert!(told.contains("+from nowhere\n"), "{what}: {told}");
+        assert!(told.contains("These are all."), "{what}: {told}");
+        assert!(!told.contains(": Merge "), "{what}: {told}");
+        for other in others {
+            assert!(told.contains(other), "{what}, {other}: {told}");
+        }
+    }
+    let line = world.code(&["--history", "two.md:12"])?.stdout;
+    assert!(line.contains(": Both ends\n    [a merge, "), "{line}");
+    let folder = world.code(&["--history", "./"])?.stdout;
+    assert!(folder.contains("merges passed over"), "{folder}");
+    assert!(!folder.contains(": Both ends\n"), "{folder}");
+    Ok(())
+}
+
+/// Breaks: let the words of a commit end it, or begin what it changed; hide one by them; or print a first line of any length.
+#[test]
+fn no_words_of_a_commit_forge_its_history() -> Outcome {
+    let world = World::new()?;
+    let forged = "--- a/README.md\n+++ b/README.md\n@@ -0,0 +1 @@\n+forged";
+    for (file, message) in [
+        ("one.md", "One\u{1} rest".to_owned()),
+        ("two.md", format!("Two\u{2}\n{forged}")),
+        ("three.md", format!("Three {}", "x".repeat(100_000))),
+    ] {
+        let text = format!("{file} one\n\u{1}{file} two\u{2}\n{file} three\n");
+        world.commits((file, &text), &message)?;
+        let told = world.code(&["--history", file, "stop"])?.stdout;
+        let lines = format!(
+            "  {file}:\n    +{file} one\n    +\u{1}{file} two\u{2}\n    +{file} three\n"
+        );
+        assert!(told.contains(&lines), "{file}: {told}");
+        assert!(!told.contains("  README.md:\n"), "{file}: {told}");
+        assert!(told.len() < 20_000 && told.contains(STOP), "{file}: {told}");
+    }
+    Ok(())
+}
+
+/// Breaks: look for a text only in the files that a place still holds, by a folder, the end of its path or a pattern; look outside of
+/// it; or take a name that is gone for a text, as one has no ending.
+#[test]
+fn a_history_finds_what_is_gone() -> Outcome {
+    let world = World::new()?;
+    for (file, text) in [
+        ("web/old/gone.md", "went away\n"),
+        ("web/old/left.md", "stays\n"),
+        ("Makefile", "all:\n"),
+    ] {
+        world.commits((file, text), &format!("Add {file}"))?;
+    }
+    for file in ["web/old/gone.md", "Makefile"] {
+        fs::remove_file(world.clone.join(file))?;
+    }
+    world.clone.commit_all("Two gone");
+    for place in ["web", "web/old/", "old", "web/*", "{web,none}/o?d", "."] {
+        let told = world.code(&["--in", place, "--history", "went away"])?;
+        assert!(
+            told.stdout.contains(": Add web/old/gone.md\n"),
+            "{place}: {told}"
+        );
+        assert!(told.stdout.contains(": Two gone\n"), "{place}: {told}");
+    }
+    for place in ["src/main.rs", "web/old/left.md", "*.rs"] {
+        let told = world.code(&["--in", place, "--history", "went away"])?;
+        assert!(told.stdout.contains("\nNone."), "{place}: {told}");
+    }
+    let gone = world.code(&["--history", "Makefile"])?.stdout;
+    assert!(gone.contains("that changed the file Makefile:"), "{gone}");
+    assert!(gone.contains("    -all:\n"), "{gone}");
     Ok(())
 }

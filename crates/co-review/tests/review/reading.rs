@@ -257,6 +257,12 @@ fn a_deleted_file_is_shown_unless_it_is_long() -> Outcome {
         pr: &"https://github.com/acme/shop/pull/7".parse()?,
         copy: Some(&copy),
     };
+    let alone = Room {
+        callers: None,
+        ..room(0)
+    };
+    let told = in_copy.beside(&*diff, None, alone, None)?.callers_here;
+    assert!(told.contains("typed in any folder"), "{told}");
     let beside = in_copy.beside(&*diff, None, room(0), None)?;
     let text = Reading::of("", &diff, &beside, whole()).parts().concat();
     let (_, command) = text.split_once("are left out: `").ok_or("a command")?;
@@ -827,7 +833,8 @@ fn callers_stand_whole_up_to_the_level_that_is_set() -> Outcome {
             _ => "",
         };
         let whole = command.replace("co code", &at.code());
-        let has_command = told.contains(&format!("{whole}, typed in any folder"));
+        let has_command =
+            told.contains(&format!("{whole}, typed in a clone of acme/shop"));
         assert_eq!(has_command, !command.is_empty(), "{told}");
         let first = beside.callers_here;
         assert_eq!(
@@ -936,7 +943,7 @@ fn a_change_can_stand_alone() -> Outcome {
         let beside = at.beside(diff, answer, room)?;
         let first = &beside.callers_here;
         let command = command.replace("co code", &at.code());
-        let at_head = format!("{command}, typed in any folder");
+        let at_head = format!("{command}, typed in a clone of acme/shop");
         assert!(first.contains(&at_head), "{first}");
         let around = [
             &beside.called,
@@ -1170,7 +1177,9 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     assert_eq!(count(&none), [3, 3, 3, 0], "{none}");
     assert!(!none.contains("in part:"), "{none}");
     assert!(
-        none.contains(&format!("`{command} short long`, typed in any folder")),
+        none.contains(&format!(
+            "`{command} short long`, typed in a clone of acme/shop"
+        )),
         "{none}"
     );
     Ok(())

@@ -2,6 +2,8 @@
 //! tables.
 
 use std::{
+    cell::RefCell,
+    collections::BTreeMap,
     ops::Range,
     path::Path,
 };
@@ -24,31 +26,44 @@ enum Shape {
     Prose,
 }
 
-/// The shape of the blocks in a file, by the end of its name.
-const SHAPES: [(&str, Shape); 23] = [
-    ("css", Shape::Indent),
-    ("go", Shape::Indent),
-    ("hcl", Shape::Indent),
-    ("js", Shape::Indent),
-    ("json", Shape::Indent),
-    ("jsx", Shape::Indent),
-    ("md", Shape::Prose),
-    ("mjs", Shape::Indent),
-    ("move", Shape::Indent),
-    ("nr", Shape::Indent),
-    ("proto", Shape::Indent),
-    ("py", Shape::Indent),
-    ("rs", Shape::Indent),
-    ("sh", Shape::Indent),
-    ("sol", Shape::Indent),
-    ("sql", Shape::Paragraph),
-    ("tf", Shape::Indent),
-    ("tfvars", Shape::Indent),
-    ("toml", Shape::Header),
-    ("ts", Shape::Indent),
-    ("tsx", Shape::Indent),
-    ("yaml", Shape::Indent),
-    ("yml", Shape::Indent),
+/// How a line begins that says something of the one below it alone, such as a comment or an attribute.
+type Signs = &'static [&'static str];
+
+const NONE: Signs = &[];
+const HASH: Signs = &["#"];
+const PYTHON: Signs = &["#", "@"];
+const RUST: Signs = &["//", "/*", "* ", "*/", "#[", "#!["];
+const SCRIPT: Signs = &["//", "/*", "* ", "*/", "@"];
+const SETTINGS: Signs = &["#", "//", "/*", "* ", "*/"];
+const SLASHES: Signs = &["//", "/*", "* ", "*/"];
+const SQL: Signs = &["--", "/*", "*/"];
+const STYLE: Signs = &["/*", "*/"];
+
+/// The shape of the blocks in a file and the signs of its notes, by the end of its name.
+const SHAPES: [(&str, Shape, Signs); 23] = [
+    ("css", Shape::Indent, STYLE),
+    ("go", Shape::Indent, SLASHES),
+    ("hcl", Shape::Indent, SETTINGS),
+    ("js", Shape::Indent, SCRIPT),
+    ("json", Shape::Indent, NONE),
+    ("jsx", Shape::Indent, SCRIPT),
+    ("md", Shape::Prose, NONE),
+    ("mjs", Shape::Indent, SCRIPT),
+    ("move", Shape::Indent, RUST),
+    ("nr", Shape::Indent, RUST),
+    ("proto", Shape::Indent, SLASHES),
+    ("py", Shape::Indent, PYTHON),
+    ("rs", Shape::Indent, RUST),
+    ("sh", Shape::Indent, HASH),
+    ("sol", Shape::Indent, SLASHES),
+    ("sql", Shape::Paragraph, SQL),
+    ("tf", Shape::Indent, SETTINGS),
+    ("tfvars", Shape::Indent, SETTINGS),
+    ("toml", Shape::Header, HASH),
+    ("ts", Shape::Indent, SCRIPT),
+    ("tsx", Shape::Indent, SCRIPT),
+    ("yaml", Shape::Indent, HASH),
+    ("yml", Shape::Indent, HASH),
 ];
 
 /// The most bytes that stand around a line of a file whose blocks have no shape.
@@ -66,20 +81,55 @@ pub struct Block {
 /// The lines of a file, for the blocks in it. Here they are counted from 0.
 pub struct Blocks<'t> {
     shape: Option<Shape>,
+    notes: Signs,
     lines: Vec<&'t str>,
     sizes: Sizes,
+    /// Of each line the nearest one above it that stands less deep, or of one that closes a block no deeper; for blocks by
+    /// indents alone.
+    above: Vec<Option<usize>>,
+    /// Where the blocks end that were looked at, by their first lines.
+    ends: RefCell<BTreeMap<usize, usize>>,
 }
 
 impl<'t> Blocks<'t> {
     /// Those of the file at `path`, which holds `text`.
     pub fn of(path: &str, text: &'t str) -> Blocks<'t> {
         let end = Path::new(path).extension().and_then(|end| end.to_str());
-        let shape = SHAPES.iter().find(|(of, _)| Some(*of) == end);
-        Blocks {
-            shape: shape.map(|(_, shape)| *shape),
+        let shape = SHAPES.iter().find(|(of, ..)| Some(*of) == end);
+        let mut blocks = Blocks {
+            shape: shape.map(|(_, shape, _)| *shape),
+            notes: shape.map_or(NONE, |(.., notes)| notes),
             lines: text.lines().collect(),
             sizes: Sizes::of(text),
+            above: Vec::new(),
+            ends: RefCell::default(),
+        };
+        if blocks.shape == Some(Shape::Indent) {
+            for at in 0..blocks.lines.len() {
+                let above = blocks.less_deep(at, blocks.depth(at));
+                blocks.above.push(above);
+            }
         }
+        blocks
+    }
+
+    /// The nearest line above `at` that stands less deep than `depth`, by what is known of the lines there.
+    fn less_deep(&self, at: usize, depth: usize) -> Option<usize> {
+        let mut above = at.checked_sub(1);
+        while let Some(line) = above {
+            above = match self.is_blank(line) || self.is_note(line) {
+                true => line.checked_sub(1),
+                false if self.indent(line) < depth => return Some(line),
+                // All that stand between the two are as deep as this one at least.
+                false => self.above.get(line).copied().flatten(),
+            };
+        }
+        None
+    }
+
+    /// How deep a line may not stand to hold this one: of one that closes a block, the line that opened it does.
+    fn depth(&self, at: usize) -> usize {
+        self.indent(at) + usize::from(self.closes(at) || self.is_blank(at))
     }
 
     /// The block around the line with the number `line`, the outermost one that is no longer than [`Outside::MOST`]; of one that
@@ -149,9 +199,7 @@ impl<'t> Blocks<'t> {
     /// Whether it says something of the line below it alone, as a comment or an attribute.
     fn is_note(&self, at: usize) -> bool {
         let line = self.line(at).trim_start();
-        ["#", "//", "/*", "* ", "*/", "--", "@"]
-            .iter()
-            .any(|sign| line.starts_with(sign))
+        self.notes.iter().any(|sign| line.starts_with(sign))
     }
 
     /// Whether it closes what a line above it opened.
@@ -169,31 +217,33 @@ impl<'t> Blocks<'t> {
         if own.len() > 1 && !self.closes(from) {
             found.push(self.with_notes(own));
         }
-        let mut depth = match self.closes(from) || self.is_blank(from) {
-            true => self.indent(from) + 1,
-            false => self.indent(from),
-        };
-        for above in (0..from).rev() {
-            if self.is_blank(above) || self.is_note(above) || self.indent(above) >= depth
-            {
-                continue;
+        let mut above = self.less_deep(from, self.depth(from));
+        while let Some(head) = above {
+            // One such as `) -> Kept {` opens nothing by itself: its block began further up at the same depth.
+            if !self.closes(head) {
+                let block = self.opened(head);
+                if block.contains(&at) {
+                    found.push(self.with_notes(block));
+                }
             }
-            // Such as `) -> Kept {`, whose block began further up at the same depth.
-            if self.closes(above) {
-                depth = self.indent(above) + 1;
-                continue;
-            }
-            depth = self.indent(above);
-            let block = self.opened(above);
-            if block.contains(&at) {
-                found.push(self.with_notes(block));
-            }
+            above = self.above.get(head).copied().flatten();
         }
         found
     }
 
     /// What the line `head` opens: all below it that stands deeper, and the signs that close it.
     fn opened(&self, head: usize) -> Range<usize> {
+        let known = self.ends.borrow().get(&head).copied();
+        let end = known.unwrap_or_else(|| {
+            let end = self.end_of(head);
+            self.ends.borrow_mut().insert(head, end);
+            end
+        });
+        head..end
+    }
+
+    /// The line behind the last one of what the line `head` opens.
+    fn end_of(&self, head: usize) -> usize {
         let depth = self.indent(head);
         // In YAML a list may stand as deep as its name.
         let is_item = |at: usize| self.line(at).trim_start().starts_with("- ");
@@ -211,7 +261,7 @@ impl<'t> Blocks<'t> {
                 break;
             }
         }
-        head..end
+        end
     }
 
     /// `block` with the notes that stand on it.

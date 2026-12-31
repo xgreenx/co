@@ -1,6 +1,12 @@
 //! The block around a line, by the lines of the file alone.
 
-use std::ops::Range;
+use std::{
+    ops::Range,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use co_review::reading::{
     Block,
@@ -85,12 +91,23 @@ fn pays(
 fn other() {}
 ";
 
+const STYLE: &str = "#main {
+  color: red;
+}
+
+@media print {
+  a {
+    color: blue;
+  }
+}
+";
+
 fn around(file: &str, text: &str, line: u32) -> Option<Range<u32>> {
     Blocks::of(file, text).around(line).map(|block| block.lines)
 }
 
 /// Breaks: end a block at a blank line or at the bracket of its head; leave out the comment that stands on it; take the one of the
-/// next; or lose a list that stands as deep as its name.
+/// next; take the head of a block for a comment, as in a style sheet; or lose a list that stands as deep as its name.
 #[test]
 fn a_block_is_whole_by_the_shape_of_its_file() {
     for (file, text, line, lines) in [
@@ -115,6 +132,8 @@ fn a_block_is_whole_by_the_shape_of_its_file() {
         ("lib.rs", RUST, 3, Some(3..10)),
         ("lib.rs", RUST, 8, Some(3..10)),
         ("lib.rs", RUST, 9, Some(3..10)),
+        ("page.css", STYLE, 1, Some(1..4)),
+        ("page.css", STYLE, 8, Some(5..10)),
         ("Dockerfile", "FROM one\nRUN two\n", 2, Some(1..3)),
         ("main.tf", TERRAFORM, 40, None),
         ("main.tf", "", 1, None),
@@ -163,4 +182,22 @@ fn of_a_block_above_the_bound_a_part_stands_that_names_it() {
         (Outside::MOST / 2..=Outside::MOST).contains(&size),
         "{size}"
     );
+}
+
+/// Break: read a file from its beginning, or a long block to its end, for each line that is asked for.
+#[test]
+fn many_lines_of_a_long_file_take_no_longer_each() {
+    let item = |nth: u32| format!("    {{\n      \"id\": {nth}\n    }},\n");
+    let items: String = (0..10_000).map(item).collect();
+    let text = format!("{{\n  \"all\": [\n{items}  ]\n}}\n");
+    let blocks = Blocks::of("all.json", &text);
+    let begins = Instant::now();
+    for nth in 0..10_000 {
+        let first = nth * 3 + 3;
+        let block = blocks.around(first + 1).expect("a block");
+        assert_eq!(block.lines, first..first + 3);
+        assert_eq!(block.of, Some(1..30_005));
+    }
+    let took = begins.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
 }

@@ -368,9 +368,6 @@ impl Parts {
     }
 }
 
-/// Where a command that prints code at a commit is typed.
-const TYPED_IN: &str = "typed in any folder";
-
 /// Git as a command begins with it, which finds the commit in the daemon's copy at this place, else in the clone where it is typed.
 #[derive(Clone, Copy, Debug, Default)]
 struct Git<'a>(Option<&'a Path>);
@@ -1185,8 +1182,9 @@ impl Head<'_> {
             let _ = write!(
                 told,
                 "For the length of a review {pieces} changed places in {} files stand here by their changed lines alone. \
-                 {command} prints its functions whole, {TYPED_IN}.\n\n",
-                cut.len()
+                 {command} prints its functions whole, {}.\n\n",
+                cut.len(),
+                self.typed_in()
             );
         }
         told
@@ -1258,7 +1256,16 @@ impl Head<'_> {
         .command()
     }
 
-    /// The command that prints the file at `path`: of code that has an index its `lines`, or where none are given all of a short one and the outline of a long one.
+    /// Where a command that prints code at the commit is typed: without a copy there it reads a clone alone.
+    fn typed_in(&self) -> String {
+        match self.copy {
+            Some(_) => "typed in any folder".to_owned(),
+            None => format!("typed in a clone of {}", self.pr.repo),
+        }
+    }
+
+    /// The command that prints the file at `path`: of code that has an index its `lines`, or where none are given all of a short
+    /// one and the outline of a long one.
     /// The change named the file, so the shell gets it as one word; none where it can't be one.
     fn prints(&self, path: &str, lines: Option<&str>) -> Option<String> {
         let lines = lines.map(|lines| format!(":{lines}"));
@@ -1281,7 +1288,7 @@ impl Head<'_> {
             true => "<name>".to_owned(),
             false => names.join(" "),
         };
-        format!("`{} {names}`, {TYPED_IN}", self.code())
+        format!("`{} {names}`, {}", self.code(), self.typed_in())
     }
 
     /// That nothing of the code around the change stands here, and what prints it for the names that `known` has.

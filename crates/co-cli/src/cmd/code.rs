@@ -191,6 +191,14 @@ pub struct CodeArgs {
     /// may stand several times, beside names or alone, and `--in`, `--at` and `--text` hold for it too.
     #[arg(long, value_name = "what")]
     history: Vec<String>,
+    /// Pass over so many of the newest commits of a history: the line behind a long one names it.
+    #[arg(
+        long,
+        default_value_t = 0,
+        requires = "history",
+        value_name = "commits"
+    )]
+    skip: usize,
     /// Look for the names and texts there alone: in a file, by its path or the end of that, in a folder, or in what a pattern
     /// such as `crates/*/src` matches. It may stand several times. A file or lines of one are read wherever they lie.
     #[arg(long = "in", value_name = "path")]
@@ -471,6 +479,8 @@ impl fmt::Display for Shas<'_> {
 /// The code of a clone with the index that tells who calls whom in it.
 pub(crate) struct Indexed {
     folder: PathBuf,
+    /// The clone or the daemon's copy that stays when this has gone.
+    clone: PathBuf,
     repo: Repo,
     /// The daemon's copy of its repository, which holds the commits of reviews; none where it keeps none.
     copy: Option<PathBuf>,
@@ -696,6 +706,7 @@ impl Indexed {
         let Some(index) = found else {
             return Ok(Indexed {
                 folder,
+                clone: here.clone.clone(),
                 repo: here.repo.clone(),
                 copy,
                 index: Index::blank(head),
@@ -722,6 +733,7 @@ impl Indexed {
             .map_err(Refusal::of)?;
         Ok(Indexed {
             folder,
+            clone: here.clone.clone(),
             repo: here.repo.clone(),
             copy,
             index,
@@ -780,16 +792,23 @@ impl Indexed {
         let commit = self.index.commit().short_sha();
         let read = match &self.tree {
             Tree::Folder => "as it stands in this folder".to_owned(),
+            // Of a named repository the id may have been completed, and another commit was meant.
+            Tree::Commit(at) if self.is_named => format!("of {at}"),
             Tree::Commit(at) => format!("of {}", at.short_sha()),
         };
         if self.is_blank {
+            let untracked = match &self.tree {
+                Tree::Folder => " Files that git does not track are not looked at.",
+                Tree::Commit(_) => "",
+            };
             return format!(
                 "The code {read}, by git alone: {} has no index at or before {commit}, so names and callers are not known. A \
-                 name is looked for as a text.\n",
+                 name is looked for as a text.{untracked}\n",
                 self.repo
             );
         }
         let mut told = match self.differ.len() {
+            0 if self.is_named => format!("The code {read}, by its index.\n"),
             0 => format!("The code of {commit}, by its index.\n"),
             differ => format!(
                 "The code {read}. Who calls whom is read at {commit}: calls that came or went since are not known. \
@@ -841,6 +860,20 @@ impl Indexed {
             Reads::Sided => {
                 told += " It is read sign for sign alone, since nothing stands at one side of a `|`."
             }
+            Reads::NotOtherwise(why) => {
+                write!(
+                    told,
+                    " Whether one holds it in other letters is not known: {why}."
+                )
+                .ok();
+            }
+            Reads::NoPattern(why) => {
+                write!(
+                    told,
+                    " It is read sign for sign, in other letters too, since git does not read it as a pattern: {why}."
+                )
+                .ok();
+            }
             Reads::Unread(why) => {
                 write!(
                     told,
@@ -869,7 +902,10 @@ impl Indexed {
                 told += " Nor does one hold it in other letters, or as a pattern where it has the signs of one. `one|other` is a \
                          choice of two.";
             }
-            told += " A file that git does not track is searched only where it is code.";
+            if !self.is_blank {
+                told +=
+                    " A file that git does not track is searched only where it is code.";
+            }
         }
         told + "\n"
     }
@@ -953,6 +989,11 @@ impl Indexed {
         let mut plain: BTreeMap<(u32, u32), Option<Range<u32>>> =
             loose.into_iter().map(|part| (part, None)).collect();
         for line in bare {
+            // What was found for a line before it may hold it: its text is read once for all of these.
+            let mut before = plain.range(..=(line, u32::MAX));
+            if before.next_back().is_some_and(|((_, to), _)| line < *to) {
+                continue;
+            }
             // A line such as `impl Kept {` is in no item, and what it opens holds some.
             let known = self.index.between(file, line).and_then(|between| {
                 let around = text.opened(line).or_else(|| text.trimmed(between));
@@ -1209,21 +1250,36 @@ impl Indexed {
             let own = exact.iter().filter(|hit| hit.text.contains(word));
             let mut all: Vec<&Hit> = own.collect();
             let choice = Choice::of(word);
+            // One that fails says so for its word, and the others have their answers.
+            let search = |sought: Sought<'_>| {
+                let lines = source.search(sought, within);
+                lines.unwrap_or_else(|error| Lines {
+                    unread: Some(error.to_string()),
+                    ..Lines::default()
+                })
+            };
             let chosen = match choice {
-                Some(choice) => source.search(Sought::Choice(choice), within)?,
+                Some(choice) => search(Sought::Choice(choice)),
                 None => Lines::default(),
             };
             // Those that hold it sign for sign stand first.
             let more = chosen.hits.iter().filter(|hit| !hit.text.contains(word));
             all.extend(more);
-            let loose = Choice::loose(word);
-            let others = match all.is_empty() {
-                true => source.search(Sought::Loose(loose), within)?.hits,
-                false => Vec::new(),
+            let mut loose = Choice::loose(word);
+            let mut others = match all.is_empty() {
+                true => search(Sought::Loose(loose)),
+                false => Lines::default(),
             };
-            all.extend(&others);
+            let no_pattern = others.unread.take();
+            if all.is_empty() && others.hits.is_empty() && loose.is_pattern() {
+                loose = Choice::text(word);
+                others = search(Sought::Loose(loose));
+            }
+            all.extend(&others.hits);
             let read = match (choice, &chosen.unread) {
-                _ if !others.is_empty() => Reads::Loose(loose.is_pattern()),
+                _ if !others.hits.is_empty() => Reads::Loose(loose.is_pattern()),
+                (None, _) if let Some(why) = &others.unread => Reads::NotOtherwise(why),
+                (None, _) if let Some(why) = &no_pattern => Reads::NoPattern(why),
                 (_, Some(why)) => Reads::Unread(why),
                 (Some(_), None) => Reads::Choice,
                 (None, None) if word.contains('|') => Reads::Sided,
@@ -1595,6 +1651,12 @@ impl Indexed {
                     Ok(None) => match source.folder(word, &here()?)? {
                         Some(folder) => {
                             is_found = true;
+                            writeln!(
+                                found.told,
+                                "\n`{word}` is a folder here: `{}` looks for the text.",
+                                self.searches(&source, word, &[])
+                            )
+                            .ok();
                             found.add_folder(self, &folder);
                         }
                         None => texts.push(word),
@@ -1833,6 +1895,10 @@ enum Reads<'w> {
     Unread(&'w str),
     /// In large or small letters, since no line holds it as it is written; and whether as a pattern.
     Loose(bool),
+    /// Sign for sign, in large and small letters, for this reason why it is no pattern.
+    NoPattern(&'w str),
+    /// Sign for sign alone, since for this reason no other way was looked for.
+    NotOtherwise(&'w str),
 }
 
 /// The lines that hold a text, by file, each with whether its place tells all of it.

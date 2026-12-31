@@ -1595,7 +1595,8 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     for name in ["one", "two"] {
         fs::write(world.clone.join(format!("src/{name}.rs")), &long)?;
     }
-    let head = world.clone.commit_all("two that are long");
+    let message = format!("two that are long\n\n{}", "One more line.\n".repeat(14));
+    let head = world.clone.commit_all(&message);
     let apart = world
         .clone
         .run(&["commit-tree", "HEAD^{tree}", "-m", "apart"]);
@@ -1641,8 +1642,13 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     let again =
         format!("`co code --at this.computer/station@{head} src/two.rs:2-3` prints them");
     assert!(both.stdout.contains(&again), "{again}: {both}");
+    let history = ran(elsewhere, &head, &["--history", "src/one.rs"])?;
+    let git = format!("`git -C {} show -s {}`", copy.display(), &head[..7]);
+    assert!(history.stdout.contains(&git), "{git}: {history}");
     let short = ran(elsewhere, &head[..9], &["stop"])?;
     assert!(short.stdout.contains(STOP), "{short}");
+    let whole = format!("The code of {head}");
+    assert!(short.stdout.starts_with(&whole), "{whole}: {short}");
     for (commit, why) in [
         (&*"0".repeat(40), "it was not fetched"),
         (&"0".repeat(9), "by its full id it is fetched"),

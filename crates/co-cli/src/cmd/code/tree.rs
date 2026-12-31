@@ -56,8 +56,23 @@ pub(crate) struct Within {
     pub(crate) empty: Vec<String>,
     /// The files of the tree that these hold.
     pub(crate) files: BTreeSet<String>,
+    /// The same places as git reads them, of a commit too that holds other files there.
+    pub(crate) paths: Vec<String>,
     /// Those of the files that git does not track, which are code.
     untracked: BTreeSet<String>,
+}
+
+/// What a place holds.
+struct Held<'l> {
+    /// Files of the tree.
+    files: Vec<&'l str>,
+    /// The place as git reads it.
+    paths: Vec<String>,
+}
+
+/// `path` from the top as git reads it, with no sign in it a pattern.
+pub(crate) fn literal(path: &str) -> String {
+    format!(":(top,literal){}", path.trim_start_matches("./"))
 }
 
 /// A folder of a tree.
@@ -218,6 +233,11 @@ impl<'w> Choice<'w> {
             "-F"
         };
         Choice::of(word).unwrap_or(Choice { word, form })
+    }
+
+    /// `word` as a text, whatever signs it has.
+    pub(crate) fn text(word: &'w str) -> Choice<'w> {
+        Choice { word, form: "-F" }
     }
 
     /// Whether it is read as a pattern.
@@ -421,11 +441,10 @@ impl<'t> Source<'t> {
     /// The files that `path` may name, as somebody types it in the folder `from`.
     pub(crate) fn places(&self, path: &str, from: &Path) -> impl Iterator<Item = String> {
         let below = from.below(self.top).unwrap_or_default();
-        let starts = [Path::new(&below), Path::new("")];
-        starts
-            .map(|start| Source::plain(&start.join(path)))
-            .into_iter()
-            .flatten()
+        let near = Source::plain(&Path::new(&below).join(path));
+        // Typed at the top both are the same, and git is asked once.
+        let top = Source::plain(Path::new(path)).filter(|top| near.as_ref() != Some(top));
+        near.into_iter().chain(top)
     }
 
     /// Reads at once whatever each path of `asked` may name in its folder; each is a file with code.
@@ -466,6 +485,7 @@ impl<'t> Source<'t> {
         let whole = Path::new(path).below(self.top);
         let starts = match &whole {
             Some(whole) => vec![PathBuf::from(whole)],
+            None if below.is_empty() => vec![PathBuf::from(path)],
             None => vec![Path::new(&below).join(path), PathBuf::from(path)],
         };
         for start in starts {
@@ -570,15 +590,20 @@ impl<'t> Source<'t> {
         let below = from.below(self.top).unwrap_or_default();
         let mut files = BTreeSet::new();
         let (mut full, mut empty) = (Vec::new(), Vec::new());
+        let mut paths = Vec::new();
         for place in places {
             // A whole path is told from the top, wherever it is typed.
-            let held = match Path::new(place).below(self.top) {
+            let Held {
+                files: held,
+                paths: of_place,
+            } = match Path::new(place).below(self.top) {
                 Some(place) => Source::held(&listed, &place, Path::new(""))?,
                 None => Source::held(&listed, place, Path::new(&below))?,
             };
             let of = if held.is_empty() {
                 &mut empty
             } else {
+                paths.extend(of_place);
                 &mut full
             };
             of.push(place.clone());
@@ -594,6 +619,7 @@ impl<'t> Source<'t> {
         Ok(Some(Within {
             places: full,
             empty,
+            paths,
             untracked: &files & &untracked,
             files,
         }))
@@ -606,27 +632,44 @@ impl<'t> Source<'t> {
         listed: &'l BTreeSet<String>,
         place: &str,
         below: &Path,
-    ) -> Result<Vec<&'l str>, Refusal> {
+    ) -> Result<Held<'l>, Refusal> {
         let all = || listed.iter().map(String::as_str);
         for start in [below, Path::new("")] {
             let path = start.join(place);
             if path.components().all(|part| part == Component::CurDir) {
-                return Ok(all().collect());
+                return Ok(Held {
+                    files: all().collect(),
+                    paths: vec![literal("")],
+                });
             }
             let Some(path) = Source::plain(&path) else {
                 continue;
             };
             if let Some(file) = listed.get(&path) {
-                return Ok(vec![file]);
+                return Ok(Held {
+                    files: vec![file],
+                    paths: vec![literal(file)],
+                });
             }
             let folder = format!("{path}/");
             let held: Vec<&str> =
                 all().filter(|file| file.starts_with(&folder)).collect();
             if !held.is_empty() {
-                return Ok(held);
+                return Ok(Held {
+                    files: held,
+                    paths: vec![literal(&path)],
+                });
             }
         }
         let place = place.trim_start_matches("./").trim_end_matches('/');
+        let paths = Source::spread(&place.replace('\\', r"\\"));
+        let paths = paths.iter().flat_map(|one| {
+            [
+                format!(":(top,glob)**/{one}"),
+                format!(":(top,glob)**/{one}/**"),
+            ]
+        });
+        let paths = paths.collect();
         if place.contains(['*', '?', '[', '{']) {
             let globs = Globs::new(vec![place.to_owned(), format!("**/{place}")]);
             let globs = globs.map_err(Refusal::of)?;
@@ -634,11 +677,30 @@ impl<'t> Source<'t> {
                 let mut paths = Path::new(file).ancestors().filter_map(Path::to_str);
                 paths.any(|path| !path.is_empty() && globs.holds(path))
             };
-            return Ok(all().filter(is_held).collect());
+            return Ok(Held {
+                files: all().filter(is_held).collect(),
+                paths,
+            });
         }
         let (end, folder) = (format!("/{place}"), format!("/{place}/"));
         let is_held = |file: &&str| file.ends_with(&end) || file.contains(&folder);
-        Ok(all().filter(is_held).collect())
+        Ok(Held {
+            files: all().filter(is_held).collect(),
+            paths,
+        })
+    }
+
+    /// The patterns that `glob` stands for, one for each choice such as `{a,b}`: git reads none.
+    fn spread(glob: &str) -> Vec<String> {
+        let Some((head, behind)) = glob.split_once('}') else {
+            return vec![glob.to_owned()];
+        };
+        let Some((before, choices)) = head.rsplit_once('{') else {
+            return vec![glob.to_owned()];
+        };
+        let all = choices.split(',');
+        all.flat_map(|one| Source::spread(&format!("{before}{one}{behind}")))
+            .collect()
     }
 
     /// The files of the tree.
