@@ -16,7 +16,6 @@ use std::{
         HashSet,
     },
     convert::Infallible,
-    fs,
     io,
     path::PathBuf,
     sync::Arc,
@@ -25,7 +24,6 @@ use std::{
 
 use co_core::{
     Build,
-    Command,
     CommandRunner,
     ConfigError,
     Env,
@@ -58,7 +56,12 @@ use crate::{
         RETRY,
         Tell,
     },
+    ownprograms::{
+        OwnPrograms,
+        ProgramError,
+    },
     tried::{
+        PATIENCE,
         Tried,
         TryKey,
     },
@@ -95,14 +98,10 @@ pub use same_copy::SameCopy;
 
 /// The table in the build folder.
 const FILE: &str = "checks.toml";
-/// The folder of the checks' programs, from the main checkout's root.
-const PROGRAMS: &str = "build/checks";
 /// How long a check has to end before it is stopped.
 const DEADLINE: Duration = Duration::from_secs(120);
 /// How many characters of what a check prints are sent.
 const LONGEST: usize = 4_000;
-/// The daemon's variables a check gets: whose home, where programs are, and the locale.
-const KEPT: [&str; 5] = ["HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE"];
 
 /// A row of `checks.toml`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -123,7 +122,7 @@ pub struct Check {
 pub enum Work {
     /// Runs a program of the company's, and says what it prints.
     Run {
-        /// The program, in the folder [`PROGRAMS`].
+        /// The program, in `build/checks`.
         program: ProgramFile,
         /// What has to answer before it runs; none for one that runs once it is due.
         needs: Option<Needs>,
@@ -233,6 +232,19 @@ pub enum Needs {
 #[serde(try_from = "String")]
 pub struct Every(Duration);
 
+impl Every {
+    /// What is left of it at `now` for what last ran at `last`; none once the next run is due.
+    pub(crate) fn left(self, last: Timestamp, now: Timestamp) -> Option<Duration> {
+        let since = Duration::try_from(now.duration_since(last)).unwrap_or_default();
+        self.0.checked_sub(since).filter(|left| !left.is_zero())
+    }
+
+    /// The whole of it.
+    pub(crate) fn whole(self) -> Duration {
+        self.0
+    }
+}
+
 /// Text that is no pace.
 #[derive(Debug, thiserror::Error)]
 pub enum NoPace {
@@ -315,12 +327,10 @@ impl Room {
 pub struct Checks<R> {
     /// The checks.
     checks: Vec<Check>,
-    /// The main checkout, which each runs in.
-    main: PathBuf,
+    /// The programs that they run.
+    programs: OwnPrograms,
     /// What starts them.
     runner: R,
-    /// Their environment.
-    env: Env,
     /// What is heard of Docker; none where nobody keeps its machine.
     docker: Option<DockerHeard>,
     /// What co's own checks look at.
@@ -332,21 +342,19 @@ pub struct Checks<R> {
 }
 
 impl<R> Checks<R> {
-    /// The duty that runs `checks` in the checkout `main` by `runner`, each program with [`KEPT`] of `env`; co's own look
-    /// at what `own` names.
+    /// The duty that runs `checks` in the checkout `main` by `runner`, each program with little of `env`; co's own look at
+    /// what `own` names.
     pub fn new(
         checks: Vec<Check>,
         main: PathBuf,
         runner: R,
-        mut env: Env,
+        env: Env,
         own: OwnChecks,
     ) -> Checks<R> {
-        env.0.retain(|name, _| KEPT.iter().any(|kept| name == kept));
         Checks {
             checks,
-            main,
+            programs: OwnPrograms::new(main, DEADLINE, env),
             runner,
-            env,
             docker: None,
             own,
             next: None,
@@ -385,18 +393,10 @@ impl<R> Checks<R> {
 /// Why a check told nothing.
 #[derive(Debug, thiserror::Error)]
 enum CheckError {
-    /// Its program is not there.
-    #[error("{path}: {source}")]
-    Missing {
-        /// The program.
-        path: PathBuf,
-        /// Why.
-        source: io::Error,
-    },
-    /// Its program is a link, a folder or another thing that is no file: a link leads out of the reviewed folder.
-    #[error("{} is no plain file", .0.display())]
-    NoFile(PathBuf),
-    /// It did not start, was stopped at its deadline, or ended with a failure.
+    /// Its program gave no text.
+    #[error(transparent)]
+    Program(#[from] ProgramError),
+    /// What one of co's own runs did not start, was stopped at its deadline, or ended with a failure.
     #[error(transparent)]
     Run(#[from] RunError),
     /// Docker answers, but not what it was asked.
@@ -444,23 +444,32 @@ impl<R: CommandRunner> Checks<R> {
     ) -> Result<Found, CheckError> {
         Ok(match &check.work {
             Work::Run { program, .. } => {
-                Found::Said(self.printed(program)?, Ran::At(now))
+                let text = self.programs.printed(&self.runner, program, &[])?;
+                Found::Said(cut(&text), Ran::At(now))
             }
-            Work::RolePin(pin) => {
-                Found::Said(pin.trailing(&self.main, &*self.own.github)?, Ran::At(now))
-            }
+            Work::RolePin(pin) => Found::Said(
+                pin.trailing(&self.programs.main, &*self.own.github)?,
+                Ran::At(now),
+            ),
             Work::McpServer(server) => {
                 let home = self.own.tests.home.path();
-                let text = server.lacking(home, &self.main, &self.runner, &self.env)?;
+                let text = server.lacking(
+                    home,
+                    &self.programs.main,
+                    &self.runner,
+                    &self.programs.env,
+                )?;
                 Found::Said(cut(&text), Ran::At(now))
             }
             Work::DeployedImage(image) => {
-                let text = image.wrong(&self.runner, &self.env, &*self.own.github, now);
+                let text =
+                    image.wrong(&self.runner, &self.programs.env, &*self.own.github, now);
                 Found::Said(cut(&text), Ran::At(now))
             }
             Work::SameCopy(copy) => {
                 let home = self.own.tests.home.path();
-                let text = copy.differing(home, &self.runner, &self.env, DEADLINE)?;
+                let text =
+                    copy.differing(home, &self.runner, &self.programs.env, DEADLINE)?;
                 Found::Said(cut(&text), Ran::At(now))
             }
             Work::DockerTests(tests) => {
@@ -507,22 +516,6 @@ impl<R: CommandRunner> Checks<R> {
             }
         })
     }
-
-    /// What `program` prints, cut to [`LONGEST`].
-    fn printed(&self, program: &ProgramFile) -> Result<String, CheckError> {
-        let path = program.within(&self.main.join(PROGRAMS));
-        match fs::symlink_metadata(&path) {
-            Ok(found) if found.is_file() => {}
-            Ok(_) => return Err(CheckError::NoFile(path)),
-            Err(source) => return Err(CheckError::Missing { path, source }),
-        }
-        let command = Command::new([path.display().to_string()], DEADLINE)
-            .cwd(&self.main)
-            .env(self.env.clone());
-        let done = self.runner.run(&command)?.checked()?;
-        let printed = String::from_utf8_lossy(&done.stdout);
-        Ok(cut(printed.trim()))
-    }
 }
 
 /// `text`, cut to [`LONGEST`].
@@ -568,7 +561,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
     /// remembers of a bar stops no check of that version.
     const NAME: &'static str = "company-checks";
     const EVERY: Duration = DAY;
-    /// The settings name who hears it; a word for a worker waits in its record.
+    /// The settings name who hears it; a word for a worker goes to a lead.
     const WAITS: bool = false;
     type Told = ChecksTold;
     type Error = Infallible;
@@ -594,15 +587,8 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
         let mut next = Duration::MAX;
         let mut tried = Vec::new();
         for check in &self.checks {
-            let Every(every) = check.every;
             let last = told.0.get(&check.name).copied();
-            let since = last.map(|ran| {
-                Duration::try_from(now.duration_since(ran.at())).unwrap_or_default()
-            });
-            if let Some(left) = since
-                .and_then(|since| every.checked_sub(since))
-                .filter(|left| !left.is_zero())
-            {
+            if let Some(left) = last.and_then(|ran| check.every.left(ran.at(), now)) {
                 next = next.min(left);
                 continue;
             }
@@ -622,6 +608,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 key: TryKey::of("check", &check.name),
                 what: format!("the check `{}`", check.name),
                 to: check.to.clone(),
+                patience: PATIENCE,
                 failed: ran.as_ref().err().map(ToString::to_string),
             });
             match ran {
@@ -629,7 +616,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                     // What it needs went while it ran: it stays due.
                     if self.met(check) {
                         told.0.insert(check.name.clone(), ran);
-                        next = next.min(every);
+                        next = next.min(check.every.whole());
                     }
                     if !text.is_empty() {
                         tells.push(Tell::notice(&check.to, text, Wake::Now));

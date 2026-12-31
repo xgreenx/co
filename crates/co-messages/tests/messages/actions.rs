@@ -1147,6 +1147,18 @@ fn a_worker_is_told_nothing_before_it_is_known_who_works_on_what() {
     assert_eq!(desk.room.logged(sent).to, [ROW]);
 }
 
+/// Break: hold it as one of a piece until it is known who works on what, and it holds up each word behind it, though a lead
+/// reads it either way.
+#[test]
+fn a_word_to_a_worker_that_names_no_piece_goes_to_a_lead_at_once() {
+    let desk = desk().of_workers();
+    let word = (ME, &About::default(), &[][..]);
+    let sent = desk
+        .sends()
+        .tell(word, "It is late.", Wake::Now, |sent| sent);
+    assert_eq!(desk.room.logged(sent.expect("a word")).to, [LEAD]);
+}
+
 /// Breaks: tell the worker by name that its merge line ended, whose chat runs something else; or do so while the seats of the
 /// reviews are not known.
 #[test]

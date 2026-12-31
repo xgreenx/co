@@ -77,6 +77,7 @@ mod trials;
 mod unbuilt;
 mod unjudged;
 mod unseated;
+mod watches;
 mod weekly;
 
 use std::sync::Arc;
@@ -424,6 +425,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["unseated"],
         start: |starting| starting.unseated(),
+    },
+    Timed {
+        names: &["watches"],
+        start: |starting| starting.watches(),
     },
     Timed {
         names: &["weekly"],
