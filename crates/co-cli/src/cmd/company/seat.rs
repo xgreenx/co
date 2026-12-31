@@ -30,6 +30,7 @@ use co_github::{
 };
 use co_messages::queue::QueueCheck;
 use co_review::{
+    change::Checkout,
     findings::{
         COMPONENT,
         FINDING,
@@ -66,6 +67,7 @@ use serde::{
 };
 
 use super::{
+    StateArgs,
     diff::{
         DiffArgs,
         Reader,
@@ -83,6 +85,7 @@ use crate::{
     Context,
     Output,
     cmd::{
+        daemon::copies::StateCopies,
         doers::FetchesAs as _,
         hook::{
             long::Whole,
@@ -307,8 +310,13 @@ pub(crate) struct Prints {
 }
 
 impl Written {
-    /// What stands behind the change: the form of the review, and how it is handed in.
-    fn behind(&self, pr: &PullRequestRef) -> Result<String, Refusal> {
+    /// What stands behind the change: the form of the review, how it is handed in, and how other code reads, in the
+    /// repository `copy` where one holds the head.
+    fn behind(
+        &self,
+        pr: &PullRequestRef,
+        copy: Option<&Path>,
+    ) -> Result<String, Refusal> {
         let path = self.path.display();
         let filled = fs::read_to_string(&self.path)
             .map_err(|e| Refusal::new(format!("{path} does not read: {e}")))?;
@@ -321,13 +329,21 @@ impl Written {
         let line = self.line().map(|line| {
             format!("With nothing to change, one call does it without an edit:\n{line}\n")
         });
+        let head = self.head();
+        let other = match copy {
+            Some(copy) => {
+                let git = format!("git -C {}", copy.display());
+                format!(
+                    "Other code at this head, with no clone of your own: `{git} show '{head}:<path>'`, `{git} grep -n '<text>' {head}`"
+                )
+            }
+            None => format!("Other code at this head: `git show '{head}:<path>'`"),
+        };
         Ok(format!(
             "{FORM}Your review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
-             {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{ToAdd}\n{ANSWERS}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\nOther code at this head: `git \
-             show '{}:<path>'`\n",
+             {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{ToAdd}\n{ANSWERS}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\n{other}\n",
             self.look_again(),
             line.unwrap_or_default(),
-            self.head()
         ))
     }
 }
@@ -458,6 +474,11 @@ impl SeatArgs {
                 return Ok(None);
             }
         };
+        let copy = StateCopies::of(place.state_dir()?).read_by(&pr.repo);
+        let copy =
+            copy.filter(|copy| Checkout::at(copy.clone()).holds_all(&[&pull.head_sha]));
+        let copy = copy.as_deref();
+        let facts = StateArgs::facts(place, pr, &pull.head_sha).unwrap_or_default();
         let folder = forms.text(pr);
         let first = Reading::part(&folder, NonZeroUsize::MIN).map_err(Refusal::of)?;
         let earlier = Earlier {
@@ -470,9 +491,9 @@ impl SeatArgs {
             Reads::Chat => earlier.holds(form.head()),
         };
         if form.again && first.is_some() && !whole && has {
-            let last = form.behind(pr)?;
+            let last = form.behind(pr, copy)?;
             out.print(format_args!(
-                "{said}\nThe change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
+                "{said}\n{facts}The change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
             ))?;
             return Ok(Some(Gave(None)));
         }
@@ -486,8 +507,8 @@ impl SeatArgs {
         let summary = summary.filter(|_| earlier.look.is_none());
         let summary =
             summary.map_or_else(String::new, |of| format!("How far it was, {of}\n\n"));
-        let said = format!("{}{said}\n\n{summary}", earlier.lost);
-        let follows = form.behind(pr)?.len();
+        let said = format!("{}{said}\n\n{facts}{summary}", earlier.lost);
+        let follows = form.behind(pr, copy)?.len();
         let text = DiffArgs::to_read(
             place,
             pull,
@@ -514,7 +535,7 @@ impl SeatArgs {
         if let Some((scope, ..)) = &given {
             form.gives(*scope)?;
         }
-        let text = text.ending(&form.behind(pr)?, printed);
+        let text = text.ending(&form.behind(pr, copy)?, printed);
         text.write(&folder).map_err(Refusal::of)?;
         let length = place.build().review_length()?;
         let mut gave = given.is_some().then_some(Gave(None));

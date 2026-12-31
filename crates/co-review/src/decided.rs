@@ -12,6 +12,7 @@ use co_core::{
     Critical,
     DecisionId,
     HeldBy,
+    OneLine as _,
     PullRequestRef,
     PushRef,
     Refusal,
@@ -305,8 +306,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Wider(&holding).to_string())
     }
 
-    /// The owner's decisions that hold for `rows` of `task` in `repo`: a line for each that names one of the rows, and one
-    /// that counts those of the whole task, of the repository, its projects and the company, with the commands that print
+    /// The owner's decisions that hold for `rows` of `task` in `repo`: a line with his words for each that names one of the
+    /// rows, and one that counts those of the whole task, of the repository, its projects and the company, with the commands that print
     /// them. None where their log does not read.
     pub(crate) fn decided_in(
         &self,
@@ -322,7 +323,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let holding =
             ledger.holding(task, &projects, &Moment::at(store, store.now().utc_day()));
         let line = |held: &Held<'_>| {
-            format!("- {}: {}\n", held.decision.id, held.decision.settles)
+            let Decision {
+                id, words, settles, ..
+            } = held.decision;
+            format!("- {id}: \"{}\" It settles: {settles}\n", words.one_line())
         };
         let (whole, own): (Vec<&Held<'_>>, Vec<&Held<'_>>) =
             holding.for_rows(rows).partition(

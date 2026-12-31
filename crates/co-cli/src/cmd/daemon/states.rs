@@ -77,6 +77,7 @@ impl Answer<StateRoute> for States {
             next: self.movers.mover(&pr),
             at: state.at,
             head: Some(Head::from(&state.standing.ci)),
+            facts: Some(state.facts()),
         }))
     }
 }

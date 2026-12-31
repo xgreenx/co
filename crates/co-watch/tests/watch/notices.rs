@@ -2065,6 +2065,37 @@ fn a_reviewer_the_head_left_behind_hears_nothing_beside_its_call() {
     }
 }
 
+/// Breaks: tell nothing of a push or of the checks to who reads a review, and they ask by hand; tell a role whose review nobody
+/// has in a chat; or tell the same twice.
+#[test]
+fn who_reads_a_review_hears_of_a_new_head_and_how_its_checks_ended() {
+    let watched = Watched::with(passed_ci(false), false, |_, _| {});
+    let review =
+        Action::review("architect", URL.parse::<PullRequestRef>().unwrap().into());
+    let to = review.to_string();
+    let reads = (to.clone(), review);
+    watched.ground.places.lock().whole().extend([reads]);
+    let task = &watched.task;
+    let news = |new: &str| {
+        let text = format!("{task}: the latest updates on {URL}:\n- {new}");
+        (to.clone(), text, Wake::Ride)
+    };
+
+    assert_eq!(
+        watched.ask(&changed(9, PrChange::Pushed, HEAD)),
+        Reply::Answer(())
+    );
+    let new =
+        format!("it is at 0123456 now: `co pr take {URL}` prints what is new to you");
+    assert_eq!(watched.next(), news(&new));
+    watched.event(Kind::CheckSuite, Some(9));
+    assert_eq!(watched.next(), news("the checks of 0123456 passed"));
+
+    watched.event(Kind::CheckSuite, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed());
+}
+
 /// Break: look at the CI of the company's own PRs alone.
 #[test]
 fn passed_ci_of_a_pr_a_person_opened_tells_the_reviewers_its_head_left_behind() {
@@ -3968,7 +3999,7 @@ fn a_review_too_long_for_one_notice_comes_in_several() {
     let [two, three] = lines
         .each_ref()
         .map(|line| Words(&line.note).to_string().trim_end().to_owned());
-    assert!(first.contains(&long("No. ").trim_end()) && first.ends_with(&two));
+    assert!(first.contains(long("No. ").trim_end()) && first.ends_with(&two));
     assert!(!first.contains(&three) && second.ends_with(&three));
     assert!(!second.contains(&two), "{second}");
 }

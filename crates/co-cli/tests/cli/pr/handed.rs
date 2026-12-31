@@ -47,7 +47,11 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Scope,
-    daemon::StoreId,
+    daemon::{
+        Request,
+        Route as _,
+        StoreId,
+    },
 };
 use co_fixtures::{
     github::Repo as _,
@@ -66,7 +70,12 @@ use co_messages::{
         MessageId,
     },
 };
-use co_review::state::Brief;
+use co_review::state::{
+    Brief,
+    Head,
+    Remembered,
+    StateRoute,
+};
 use co_store::{
     action::Action,
     log::LogRow as _,
@@ -99,6 +108,7 @@ use co_watch::{
     },
 };
 use jiff::Timestamp;
+use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
 use super::{
@@ -113,6 +123,10 @@ use super::{
 };
 use crate::{
     ran::Ran,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
     wholeway::Unopened,
 };
 
@@ -859,6 +873,91 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
         "{told}"
     );
     assert_eq!(fs::read_to_string(&path)?, filled);
+    Ok(())
+}
+
+/// Breaks: leave out the merge and the checks at the commit under review, or tell those of another commit; show what others say of
+/// it, which its reader has after the code; say that the checks of a push did not read, as the daemon's copy is a bare
+/// repository; or name no copy that a reader without a clone can read.
+#[test]
+fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Error>> {
+    let taken =
+        |told: &dyn Fn(&str) -> String| -> Result<(String, String), Box<dyn Error>> {
+            let case = Case::alone();
+            case.hires_developers()?;
+            let checkout = Checkout::on(BRANCH);
+            let base = checkout.commit("a.txt", "one\n");
+            let head = checkout.commit("a.txt", "two\n");
+            case.gh(&head, &base);
+            case.linked(NEW);
+            let kept = Remembered {
+                next: None,
+                text: format!("{NEW}: open\ntitle: It is safe\n"),
+                at: "2026-12-17T10:00:00+00:00".parse()?,
+                head: Some(Head {
+                    sha: told(&head).parse()?,
+                    branch: BRANCH.to_owned(),
+                }),
+                facts: Some("mergeable: yes (CLEAN)\nchecks: 9 passed\n".to_owned()),
+            };
+            let id = StoreId::of(case.folder.root())?;
+            let state = Home::at(case.home.path()).state_dir(&id);
+            let copy = state.join(format!("copies/callers/{REPO}.git"));
+            fs::create_dir_all(copy.parent().ok_or("a folder")?)?;
+            let from = checkout.path().display().to_string();
+            let copy = copy.display().to_string();
+            git(case.home.path(), &["clone", "-q", "--bare", &from, &copy]);
+
+            let call = case.call("peer", &[], case.tools.path());
+            let env = call.get_envs();
+            let env = env
+                .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
+            let reader = Reader {
+                store: Arc::clone(case.folder.shared()),
+                build: Build::compiled(),
+                env: Env(env.collect()),
+            };
+            let stand_in = StandIn {
+                home: case.home.path(),
+                tasks: case.folder.root(),
+            };
+            stand_in.serve(move |asked: Request<IgnoredAny>| {
+                match asked.route == StateRoute::NAME {
+                    true => Answer::of(&Some(&kept)),
+                    false => Answer::refused("nobody knows"),
+                }
+            });
+            let action = Action::review("developer", pull(NEW).into());
+            let heard = Heard::peer(&case);
+            let session = heard.session();
+            let folder = case.tools.path().to_str().ok_or("a path")?.to_owned();
+            let came = Came {
+                session: &session,
+                conversation: heard.conversation,
+                folder: &folder,
+                action: &action,
+            };
+            let taken = Taken {
+                change: pull(NEW).into(),
+                said: TAKEN.to_owned(),
+                reads: Scope::Whole,
+                action: Some(action.clone()),
+                moves: false,
+            };
+            let calls = reader.takes(came, taken, &[])?.calls;
+            let printed = calls.iter().map(|call| call.printed.as_str()).collect();
+            let shows = format!("`git -C {copy} show '{head}:<path>'`");
+            Ok((printed, shows))
+        };
+
+    let (told, shows) = taken(&str::to_owned)?;
+    let facts = "mergeable: yes (CLEAN)\nchecks: 9 passed\nas GitHub told it at 2026-12-17T10:00:00+00:00\n";
+    assert!(told.contains(facts), "{told}");
+    assert!(!told.contains("It is safe"), "{told}");
+    assert!(told.contains(&shows), "{shows}: {told}");
+    assert!(!told.contains("did not read"), "{told}");
+    let (older, _) = taken(&|_| "c".repeat(40))?;
+    assert!(!older.contains("checks: 9 passed"), "{older}");
     Ok(())
 }
 

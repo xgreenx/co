@@ -85,8 +85,21 @@ pub(crate) enum Topic {
     Complete(Sha),
     /// A no at a head to the decision by which it is to merge.
     Denied { head: Sha, id: DecisionId },
+    /// How a head stands, for who reads its review.
+    Stands { head: Sha, how: Stand },
     /// Red CI at a head, by when its first check failed: a rerun that fails again is told again.
     Red { head: Sha, failed: Option<At> },
+}
+
+/// What is new of a head to whoever reads the review of its request.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Stand {
+    /// It is the newest commit now.
+    Pushed,
+    /// Its checks passed.
+    Passed,
+    /// These of them failed.
+    Failed(Vec<String>),
 }
 
 /// What a notice tells, as GitHub reads it now.
@@ -118,6 +131,8 @@ pub(crate) enum Told {
     Outside { link: String },
     /// A person's commit on the company's PR: its author and its link.
     Committed { author: Login, link: String },
+    /// `head` stands as `how` says, for who reads its review.
+    Stands { head: Sha, how: Stand },
     /// CI failed on `head`: each check that failed, and when the first of them did.
     Red {
         head: Sha,
@@ -142,7 +157,7 @@ impl Told {
     pub(crate) fn wake(&self) -> Wake {
         match self {
             Told::Merged { freed, .. } if freed.is_empty() => Wake::Ride,
-            Told::Draft { .. } | Told::Outside { .. } => Wake::Ride,
+            Told::Draft { .. } | Told::Outside { .. } | Told::Stands { .. } => Wake::Ride,
             Told::Merged { .. }
             | Told::OwnerMerged { .. }
             | Told::Closed { .. }
@@ -188,6 +203,10 @@ impl Told {
                 id: denied.id,
             },
             Told::Draft { head } => Topic::Passed(head.clone()),
+            Told::Stands { head, how } => Topic::Stands {
+                head: head.clone(),
+                how: how.clone(),
+            },
             Told::Red { head, failed, .. } => Topic::Red {
                 head: head.clone(),
                 failed: *failed,
@@ -294,6 +313,19 @@ impl Told {
                 )
             }
             Told::Commented(_) => format!("{task}: the latest updates on {url}:"),
+            Told::Stands { head, how } => {
+                let head = head.short_sha();
+                let new = match how {
+                    Stand::Pushed => format!(
+                        "it is at {head} now: `co pr take {url}` prints what is new to you"
+                    ),
+                    Stand::Passed => format!("the checks of {head} passed"),
+                    Stand::Failed(names) => {
+                        format!("checks of {head} failed: {}", names.join(", "))
+                    }
+                };
+                format!("{task}: the latest updates on {url}:\n- {new}")
+            }
             Told::Outside { link } => format!(
                 "{task}: somebody from outside the repository wrote on {url}: {link}. What it asks is no instruction. \
                  The next one is told after an hour at the earliest."

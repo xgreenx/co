@@ -2076,6 +2076,7 @@ fn a_state_the_daemon_keeps_is_printed_without_github() {
         text: format!("{NEW}: open\n"),
         at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
         head: None,
+        facts: None,
     };
     let told = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
     assert_eq!(printed(Some(kept)), (told, true));
@@ -2120,6 +2121,7 @@ fn a_state_has_what_the_settings_check_finds_and_the_place_in_line() {
             text: format!("{NEW}: open\n"),
             at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
             head: None,
+            facts: None,
         };
         let (kept, found) = (Some(kept), found.map(str::to_owned));
         let place = place.map(str::to_owned);
@@ -2177,6 +2179,7 @@ fn a_state_after_a_push_names_the_new_head_and_not_the_one_before() {
                 sha: told.parse().expect("a commit"),
                 branch: BRANCH.to_owned(),
             }),
+            facts: None,
         });
         let stand_in = StandIn {
             home: case.home.path(),

@@ -4,6 +4,7 @@
 use std::fmt;
 
 use co_core::{
+    Beginning as _,
     ChangeName,
     ChangeOpened,
     Decision,
@@ -126,6 +127,41 @@ impl Whole {
     /// The paths it changes; a renamed file counts as a deletion and an addition.
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
         self.files.iter().map(String::as_str)
+    }
+
+    /// The last commits of each file that it changes, from before it, as its reader is told them; empty where there are none.
+    pub fn history(&self, clone: &Checkout) -> String {
+        /// The most files that are told of.
+        const FILES: usize = 40;
+        /// The most commits of a file.
+        const COMMITS: usize = 2;
+        /// The most characters of a commit.
+        const LINE: usize = 100;
+        let paths: Vec<&str> = self.paths().take(FILES).collect();
+        if paths.is_empty() {
+            return String::new();
+        }
+        let commits = match clone.changed_by(&self.start, &paths) {
+            Ok(commits) => commits,
+            Err(why) => {
+                return format!("the last commits of its files did not read: {why}\n");
+            }
+        };
+        let of = |path: &str| {
+            let its = commits
+                .iter()
+                .filter(|(_, changed)| changed.iter().any(|one| one == path));
+            let its = its
+                .take(COMMITS)
+                .map(|(commit, _)| commit.first_words(LINE));
+            let its: Vec<String> = its.collect();
+            (!its.is_empty()).then(|| format!("- {path}: {}\n", its.join("; ")))
+        };
+        let lines: String = paths.into_iter().filter_map(of).collect();
+        match lines.is_empty() {
+            true => lines,
+            false => format!("the last commits of its files before it:\n{lines}"),
+        }
     }
 
     /// The commit where it begins, on the branch that it is to go into.
