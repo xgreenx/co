@@ -126,6 +126,7 @@ mod trial;
 mod triggers;
 mod unlisted;
 mod unreleased;
+mod unsorted;
 mod unwound;
 mod watch;
 mod whole_task;

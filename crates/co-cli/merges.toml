@@ -1,0 +1,16 @@
+# Where a merge comes into this code: `co callers unsorted` walks down the calls from here and names each file that a merge
+# reaches. A merge asks the daemon by a route, where that walk ends, so the daemon's part begins anew here.
+
+commands = ["change merge", "pr merge", "pr push", "self-merge"]
+duties = ["lints", "selfmerge"]
+routes = ["carry", "pr.lint-stops"]
+# Files whose every function the daemon runs for a merge: they bind its routes, merge on this computer, and tell what GitHub
+# says, whether the tests of the head passed, and whether the owner said yes to a point that was built otherwise.
+files = [
+    "crates/co-cli/src/cmd/daemon/headtests.rs",
+    "crates/co-cli/src/cmd/daemon/localmerge.rs",
+    "crates/co-cli/src/cmd/daemon/reads.rs",
+    "crates/co-cli/src/cmd/daemon/routes/merges.rs",
+    "crates/co-messages/src/msg/question.rs",
+    "crates/co-messages/src/msg/question/change.rs",
+]
