@@ -312,30 +312,30 @@ impl HookAdditions<'_> {
                 tracing::warn!(%error, "co hook: what people wrote is not noted as told");
             }
             let lines = Lines::of(self.home);
-            let (beside, behind) = shown.clone().apart();
-            let [beside, behind] = [beside, behind].map(|shown| {
-                (!shown.is_empty()).then(|| lines.messages(self.conversation, &shown))
+            let behind = shown.text_behind();
+            let is_behind = behind.as_ref().is_none_or(|text| {
+                roomy.as_mut().is_some_and(|roomy| roomy.take(text.clone()))
             });
-            if let Some(beside) = &beside {
-                room.take(&format!("{beside}{GAP}"));
+            let mut beside = shown.clone();
+            if !is_behind {
+                // It comes again, as the transcript shows none of it.
+                tracing::warn!("co hook: a long message had no room behind the output");
+                beside.behind.clear();
             }
-            let texts: Vec<&str> =
-                beside.iter().chain(&behind).map(String::as_str).collect();
+            let messages = (!beside.is_empty())
+                .then(|| lines.messages(self.conversation, &beside))
+                .unwrap_or_default();
+            room.take(&format!("{messages}{GAP}"));
+            let said = [messages.as_str(), behind.as_deref().unwrap_or_default()];
             let heard = lines.heard(
                 self.company.build(),
                 self.conversation,
-                &texts.join(GAP),
+                &said.join(GAP),
                 room,
             );
             room.take(&format!("{}{GAP}", heard.as_deref().unwrap_or_default()));
-            added.extend(beside);
+            added.extend((!messages.is_empty()).then_some(messages));
             added.extend(heard);
-            // One that does not arrive comes again.
-            if let Some(behind) = behind
-                && !roomy.as_mut().is_some_and(|roomy| roomy.take(behind))
-            {
-                tracing::warn!("co hook: a long message had no room behind the output");
-            }
         }
         let texts = || brought().map(|one| &*one.message.text);
         let named = Named::of(prompt.into_iter().chain(texts()));

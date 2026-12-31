@@ -1591,9 +1591,10 @@ fn a_long_message_comes_whole_behind_a_command() {
     let free = TooLongFor::Hook(Behind { left: most, most });
     let brought = desk.posted_with(free);
     assert_eq!(brought.shown.ids().collect::<Vec<_>>(), [id(1)]);
-    let (beside, behind) = brought.shown.apart();
-    assert!(beside.is_empty());
-    let output = format!("built{}", FromCo::around(&behind.to_string()));
+    let said = brought.said();
+    assert!(said.contains("M-0001 from ") && !said.contains(&long));
+    let behind = brought.shown.text_behind().expect("it stands there");
+    let output = format!("built{}", FromCo::around(&behind));
     desk.transcribe(&[Line::result(output), Line::answer("msg_2")]);
     desk.open();
     assert!(!desk.unread().contains(&id(1)));
