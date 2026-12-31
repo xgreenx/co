@@ -14,7 +14,10 @@ use std::{
         Stdio,
     },
     slice,
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_cli::cmd::{
@@ -28,6 +31,9 @@ use co_cli::cmd::{
         fresh::Freshness,
         hearing::StoreHearing,
         locked::LockedSessions,
+        moving::Moving,
+        own_runs::OwnRuns,
+        pieces::Pieces,
         pressing::LiveLooks,
         ringer::{
             LiveRinger,
@@ -102,6 +108,10 @@ use co_review::{
         FreshRoute,
         Over,
     },
+    next_piece::{
+        PieceAsk,
+        PieceRoute,
+    },
     own_piece::{
         ActOn,
         GoesOn,
@@ -155,7 +165,7 @@ use tempfile::TempDir;
 
 use crate::{
     ran::short_home,
-    ten_rows::link_sample,
+    ten_rows::naming,
     writes::{
         CALLER,
         Seat,
@@ -220,7 +230,7 @@ impl Case {
         git(folder.suite().root(), &["init", "-q", "-b", "tasks"]);
         fs::write(folder.root().join(".git"), "gitdir: ../.git\n")?;
         let build = folder.suite().root().join("settings");
-        link_sample(&build);
+        naming(&build);
         let exchange = build.join("exchange.toml");
         // A write through a link would change the sample of all tests.
         fs::remove_file(&exchange)?;
@@ -905,6 +915,48 @@ fn a_review_opens_in_the_chat_of_who_has_nothing_in_hand() -> Outcome {
         case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
         assert_eq!(look()?, (false, false), "{name}, and it has a review");
     }
+    Ok(())
+}
+
+/// Break: name a row to a member whose chat is on its way to a review, and the turn that goes on for it keeps the chat.
+#[test]
+fn a_member_on_its_way_to_a_review_hears_of_no_next_row() -> Outcome {
+    let case = Case::open()?;
+    let plan = "| row | owner | after | points | state |\n|---|---|---|---|---|\n\
+         | **Page. one** | dry-developer (took; was free (developer)) | Wire | 1 | open |\n\
+         | **Menu. three** | dry-developer (took; was free (developer)) | Wire | 1 | open |\n\
+         | **Wire. two** | free (developer) | | 1 | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    case.runs()?;
+    // Its linked request names no row, and counts for one of them.
+    for row in ["Page", "Menu"] {
+        case.folder
+            .append(&case.task, &session(DEV), takes(row), None)?;
+    }
+    let next = || -> Outcome<Option<String>> {
+        let pieces = Pieces {
+            looks: case.looks(),
+            store: Arc::clone(case.folder.shared()),
+            moving: Moving {
+                room: Arc::clone(&case.room),
+                runs: Arc::new(OwnRuns::of(Home::at(case.home.path()))),
+            },
+            identify: Arc::new(Runs),
+            on_the_way: Mutex::default(),
+        };
+        let ask = to_raw_value(&PieceAsk::Ended)?;
+        match pieces.handle(&CALLER, PieceRoute::NAME, &ask) {
+            Reply::Answer(answer) => {
+                let piece: <PieceRoute as Route>::Answer =
+                    serde_json::from_str(answer.get())?;
+                Ok(piece.map(|piece| piece.named.row))
+            }
+            Reply::Refused(why) => Err(why.into()),
+        }
+    };
+    assert_eq!(next()?.as_deref(), Some("Wire"));
+    case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
+    assert_eq!(next()?, None);
     Ok(())
 }
 

@@ -514,7 +514,7 @@ pub(crate) fn link_sample(at: &Path) {
 }
 
 /// The sample's settings in the new folder `at`, with a next piece named to every member.
-fn naming(at: &Path) -> Build {
+pub(crate) fn naming(at: &Path) -> Build {
     link_sample(at);
     let routing = at.join("routing.toml");
     let table = fs::read_to_string(&routing).expect("the routing table");
