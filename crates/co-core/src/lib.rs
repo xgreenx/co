@@ -14,6 +14,7 @@ mod ancestry;
 mod at;
 pub mod attached;
 pub mod blank;
+mod build_machine;
 mod change_notes;
 mod chat;
 mod clock;
@@ -85,6 +86,7 @@ pub use at::{
     AtError,
     Minute,
 };
+pub use build_machine::MachineFolder;
 pub use change_notes::{
     NOTE_ASKS,
     NOTES,

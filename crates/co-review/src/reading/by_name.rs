@@ -313,12 +313,10 @@ impl<'a> ByName<'a> {
             Some(ItemAt {
                 name: piece.name,
                 file: &piece.at.file,
-                text: texts.get(&piece.at.file)?,
+                text: texts.get(&piece.at.file).map(String::as_str),
                 line: usize::try_from(piece.at.line).ok()?,
             })
         });
-        // Of an item whose file does not read nothing says which list above is its own.
-        let above = shown.above.filter(|_| item_at.is_some());
         let mut lines = String::new();
         let mut room = match self.level.around {
             true => left / LINES,
@@ -348,7 +346,7 @@ impl<'a> ByName<'a> {
                 true => None,
                 false => asked.wanted.others(group, list.lines.len()),
             };
-            let list = shown.printing.list(above, item_at, list);
+            let list = shown.printing.list(shown.above, item_at, list);
             // Beside all that stands around an item, where one of them has no line, none behind it has.
             room = if is_whole || !self.level.around {
                 room.saturating_sub(list.len())

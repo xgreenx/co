@@ -18,7 +18,6 @@ use shlex::QuoteError;
 use crate::{
     folder::{
         FolderError,
-        HOST,
         ServerFolder,
     },
     host::{
@@ -107,7 +106,7 @@ impl Setup<'_> {
 
     /// The public key that hands in runs, by its private one; none before that was made.
     pub fn known_run_key(&self) -> Result<Option<String>, SetupError> {
-        let path = self.folder.run_key();
+        let path = self.folder.opens().run_key();
         if !path.is_file() {
             return Ok(None);
         }
@@ -123,7 +122,7 @@ impl Setup<'_> {
         if let Some(key) = self.known_run_key()? {
             return Ok(key);
         }
-        let path = self.folder.run_key().display().to_string();
+        let path = self.folder.opens().run_key().display().to_string();
         let words = [
             "ssh-keygen",
             "-q",
@@ -205,42 +204,15 @@ impl Setup<'_> {
 
     /// The call that has root's shell there run `script`.
     fn call(&self, script: String, deadline: Duration) -> Command<'static> {
-        let known = self.folder.known_hosts();
-        let mut words = [
-            "ssh",
-            "-F",
-            "none",
-            "-T",
-            "-a",
-            "-x",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "HostKeyAlgorithms=ssh-ed25519",
-            "-o",
-            "ClearAllForwardings=yes",
-            "-o",
-            "ServerAliveInterval=30",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        words.extend([
-            "-o".to_owned(),
-            format!("HostKeyAlias={HOST}"),
-            "-o".to_owned(),
-            format!("UserKnownHostsFile=\"{}\"", known.display()),
-        ]);
+        let opens = self.folder.opens();
         let key = match self.login.is_of_runs() {
-            true => Some(self.folder.run_key()),
+            true => Some(opens.run_key()),
             false => self.setup_key.clone(),
         };
-        if let Some(key) = key {
-            words.extend(["-o", "IdentitiesOnly=yes"].map(str::to_owned));
-            words.extend(["-i".to_owned(), key.display().to_string()]);
+        let mut words = vec!["ssh".to_owned()];
+        words.extend(opens.ssh(key.as_deref()));
+        for setting in ["ClearAllForwardings=yes", "ServerAliveInterval=30"] {
+            words.extend(["-o", setting].map(str::to_owned));
         }
         let shell = match self.login.user.as_str() {
             "root" | RUNS => "bash -c",

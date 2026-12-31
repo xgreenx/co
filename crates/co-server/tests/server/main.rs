@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    os::unix::fs::PermissionsExt as _,
     path::Path,
 };
 
@@ -275,6 +276,73 @@ fn a_move_that_was_cut_off_goes_on() {
         let held = moved.known_run_key().expect("a key");
         assert_eq!(held, Some(shown), "cut at {cut}");
     }
+}
+
+/// Break: ask for the public key, and a key that `ssh-keygen` made without it never moves; or keep the old machine's beside
+/// the new private one.
+#[test]
+fn a_key_without_its_public_file_moves() {
+    let company = Company::open();
+    let new: Login = "ubuntu@192.0.2.8".parse().expect("a login");
+    let at = company.home.path().join("machine");
+    let next = company.folder.next();
+    next.trust(&key(OTHER)).expect("the new one");
+    next.let_in(&new).expect("who sets it up");
+    next.open(&new).expect("its address");
+    fs::write(at.join("run-key.pub"), "old").expect("the old one's");
+    fs::write(at.join("next/run-key"), "new").expect("its key");
+    company.folder.replace_by(&next).expect("its turn");
+    assert_eq!(company.folder.address().expect("one"), Some(new.address));
+    assert_eq!(fs::read_to_string(at.join("run-key")).expect("one"), "new");
+    assert!(!at.join("run-key.pub").exists());
+}
+
+/// Runs what a call has the machine run in a shell here, with the firewall's file and the programs of `bin` in this folder.
+struct Under<'a>(&'a Path);
+
+impl CommandRunner for Under<'_> {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let at = self.0.display();
+        let script = format!(
+            "script=$(cat); export PATH={at}/bin:$PATH; eval \"${{script//\\/etc\\/nftables.conf/{at}/nftables.conf}}\""
+        );
+        let shell = ["bash".to_owned(), "-c".to_owned(), script];
+        System::default().run(&command.clone().with_argv(shell))
+    }
+}
+
+/// Breaks: take the old file away where the new one does not come into force, and the machine starts open the next time; leave
+/// one that never came into force; or leave the old one beside one that did.
+#[test]
+fn a_file_that_does_not_come_into_force_leaves_the_old_one() {
+    let company = Company::open();
+    let at = company.home.path();
+    let program = |name: &str, code: i32| {
+        let path = at.join("bin").join(name);
+        fs::create_dir_all(at.join("bin")).expect("a folder");
+        fs::write(&path, format!("#!/bin/sh\nexit {code}\n")).expect("a program");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("its mode");
+    };
+    let runner = Under(at);
+    let server = company.server(&runner, "root@192.0.2.7");
+    let needs = company.needs("touch");
+    let mut each = needs.each().iter();
+    let firewall = each.find(|need| need.name == "the firewall");
+    let firewall = firewall.expect("the firewall");
+    let (file, before) = (at.join("nftables.conf"), at.join("nftables.conf.old"));
+
+    program("nft", 0);
+    program("systemctl", 1);
+    server.bring(firewall).expect_err("nothing restarts");
+    assert!(!file.exists());
+    fs::write(&file, "closed").expect("the old one");
+    server.bring(firewall).expect_err("nothing restarts");
+    assert_eq!(fs::read_to_string(&file).expect("the file"), "closed");
+
+    program("systemctl", 0);
+    server.bring(firewall).expect("it comes");
+    assert_ne!(fs::read_to_string(&file).expect("the file"), "closed");
+    assert!(!before.exists());
 }
 
 /// The fingerprint is what `ssh-keygen -lf -` prints for the line.
