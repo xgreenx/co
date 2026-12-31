@@ -593,10 +593,24 @@ fn uncalled_says_since_when_and_why_the_chat_does_not_start() {
             ),
         ),
         (
-            Unstarted::Unheard { processes: 19 },
-            "no call through another chat started it: the app hears none of the 19 chats whose processes run, as after it \
-             was away, or this one does not start. Write in one of them in the app, and it is called through that one at its \
-             next message. Where it still does not start, open it: what it shows is the reason."
+            Unstarted::Unheard {
+                processes: 19,
+                write_in: session("local_other"),
+            },
+            "no call through another chat started it: the app hears none of the 19 chats whose processes run and can call \
+             it, as after it was away, or this one does not start. Write in the chat of local_other in the app, and it is \
+             called through that one at its next message. Where it still does not start, open it: what it shows is the \
+             reason."
+                .to_owned(),
+        ),
+        (
+            Unstarted::Silent {
+                processes: 19,
+                reload_in: session("local_other"),
+            },
+            "nothing calls it: 19 chats run, and each began before its plugin could start another one. Whoever sits at the \
+             app types `/reload-plugins` in the chat of local_other, once, and any words after it: closed chats are called \
+             through that one from then on."
                 .to_owned(),
         ),
     ];

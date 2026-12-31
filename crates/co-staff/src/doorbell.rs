@@ -1,6 +1,7 @@
 //! The doorbell: one line on the socket a member's session listens on, which a mod that delivers reads as a
 //! ring and answers by delivering the member's unread messages between turns. A ring for another chat, whose process
-//! ended, the mod passes on by a message of the app's, which starts that chat.
+//! ended, the mod passes on by a message of the app's, which starts that chat. A mod that does so says it when asked: one
+//! from before that drops such a ring, and closes the connection of who asks.
 
 use std::{
     fs::{
@@ -9,6 +10,8 @@ use std::{
     },
     io::{
         self,
+        BufRead as _,
+        BufReader,
         ErrorKind,
         Write,
     },
@@ -56,7 +59,10 @@ use nix::sys::{
         TimeValLike,
     },
 };
-use serde::Serialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// The ring's format, which the mod checks before it delivers.
 pub const RING_VERSION: u32 = 1;
@@ -81,6 +87,27 @@ const SOCKET: SockFlag = SockFlag::empty();
 struct Bell<'s> {
     v: u32,
     to: &'s str,
+}
+
+/// What a mod is asked.
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Asks {
+    /// Whether it passes a ring on.
+    Passes,
+}
+
+/// The line that asks a mod something: `{"v": 1, "asks": "passes"}`.
+#[derive(Serialize)]
+struct Question {
+    v: u32,
+    asks: Asks,
+}
+
+/// The line of a mod that passes a ring on: `{"v":1,"passes":true}`.
+#[derive(Deserialize)]
+struct Answer {
+    passes: bool,
 }
 
 /// The folder of the sessions' sockets and of their message waits, in the home's cache.
@@ -155,6 +182,38 @@ impl Doorbell {
         self.open(session).is_ok()
     }
 
+    /// Asks the mod of `session`, and reads its line, which it writes within the timeout.
+    fn asks(&self, session: &CompanySession) -> io::Result<bool> {
+        let question = Question {
+            v: RING_VERSION,
+            asks: Asks::Passes,
+        };
+        let line = (StoreJson { ascii: true })
+            .write(&question)
+            .map_err(io::Error::other)?;
+        let mut socket = self.open(session)?;
+        setsockopt(&socket, sockopt::ReceiveTimeout, &self.timeout)?;
+        let mut answer = String::new();
+        let read = socket
+            .write_all((line + "\n").as_bytes())
+            .and_then(|()| BufReader::new(socket).read_line(&mut answer));
+        match read {
+            Ok(_) => {
+                Ok(serde_json::from_str(&answer).is_ok_and(|Answer { passes }| passes))
+            }
+            // It closed before the line was through.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// The connection a ring to `session` writes its line on, close-on-exec as std and Python make theirs. Its send
     /// timeout is set before the connect: Linux holds a connect to a listener whose backlog is full that long before
     /// it fails, where macOS refuses it at once, and the write waits no longer.
@@ -188,6 +247,18 @@ impl Doorbell {
 impl Ring for Doorbell {
     fn ring(&self, session: &CompanySession) -> bool {
         Doorbell::ring(self, session)
+    }
+
+    fn passes(&self, by: &CompanySession) -> Option<bool> {
+        self.asks(by)
+            .inspect_err(|error| {
+                tracing::info!(
+                    session = %by,
+                    %error,
+                    "co_staff::doorbell::Doorbell::passes: it did not say whether it passes a ring on"
+                );
+            })
+            .ok()
     }
 
     fn pass(&self, by: &CompanySession, chat: &CompanySession) -> bool {
