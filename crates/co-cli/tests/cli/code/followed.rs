@@ -280,12 +280,15 @@ fn with_long(long: usize) -> Outcome<World> {
     let world = World::new()?;
     let text = format!("fn long() {{\n    // {}\n}}\n", "x".repeat(long));
     fs::write(world.clone.join("src/long.rs"), text)?;
-    world.keeps(&[
-        Of("long", "src/long.rs", [1, 1, 3], false, false, &[]),
-        Of("stop", "src/main.rs", [6, 6, 8], false, false, &[]),
-    ])?;
+    world.keeps(&LONG)?;
     Ok(world)
 }
+
+/// What the index of [`with_long`] holds.
+const LONG: [Of<'static>; 2] = [
+    Of("long", "src/long.rs", [1, 1, 3], false, false, &[]),
+    Of("stop", "src/main.rs", [6, 6, 8], false, false, &[]),
+];
 
 /// Breaks: print the answer where the line can cut it; look for the command's own line in the output; bring it twice; or take what
 /// the hook brought for unread, or what it did not bring yet for read.
@@ -433,8 +436,8 @@ fn an_answer_without_room_waits_for_the_next_call() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let an answer that is longer than the session shows of any call wait for one, and all later ones behind it; or cut it
-/// without the file that holds the rest.
+/// Breaks: let an answer that is longer than the session shows of any call wait for one, and all later ones behind it; cut it
+/// without the file that holds the rest; or take what was cut for read.
 #[test]
 fn an_answer_longer_than_any_call_shows_blocks_no_other() -> Outcome {
     let world = with_long(60_000)?;
@@ -456,6 +459,44 @@ fn an_answer_longer_than_any_call_shows_blocks_no_other() -> Outcome {
     assert!(whole.contains(&"x".repeat(60_000)), "{file}");
     let twice = chat.behind("ls", "", None)?.updated_tool_output.stdout;
     assert_eq!(twice, "");
+
+    let line = "\"$CO\" code --around long";
+    wide.runs(line)?;
+    let again = chat.behind(line, "", None)?.updated_tool_output.stdout;
+    assert!(again.contains("fn long()"), "{again}");
+    assert!(!again.contains("still the same as above"), "{again}");
+    Ok(())
+}
+
+/// Break: count the first lines as read where the cut took their end, and no later answer tells what the index did not read.
+#[test]
+fn first_lines_that_were_cut_come_again() -> Outcome {
+    const LAST: &str = "Nor was `win/`.";
+    let world = with_long(60_000)?;
+    let gap = format!(
+        "The code below `{}/` was not read. {LAST}",
+        "m".repeat(3_000)
+    );
+    world.keeps_with_gap(&LONG.each_ref().map(Of::written), &gap)?;
+    let chat = Chat::open(&world)?;
+    let wide = Chat {
+        shown: "128000",
+        ..chat
+    };
+    let line = "\"$CO\" code --around long; \"$CO\" code stop";
+    wide.runs(line)?;
+    let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
+    let (cut, stop) = told
+        .split_once("more characters; all of the output: ")
+        .ok_or("nothing is cut")?;
+    assert!(!cut.contains(LAST), "{cut}");
+    assert!(stop.contains(LAST) && stop.contains(STOP), "{stop}");
+
+    let line = "\"$CO\" code last";
+    chat.runs(line)?;
+    let known = chat.behind(line, "", None)?.updated_tool_output.stdout;
+    assert!(known.contains("fn last() {}"), "{known}");
+    assert!(!known.contains(LAST), "{known}");
     Ok(())
 }
 

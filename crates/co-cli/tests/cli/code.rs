@@ -239,8 +239,13 @@ impl World {
 
     /// The same of items that are written already.
     fn keeps_written(&self, items: &[String]) -> Outcome {
+        self.keeps_with_gap(items, "The code below `mac/` was not read.")
+    }
+
+    /// The same, by an index that says `gap` of what it did not read.
+    fn keeps_with_gap(&self, items: &[String], gap: &str) -> Outcome {
         let index = format!(
-            r#"{{"commit":"{}","items":[{}],"gaps":["The code below `mac/` was not read."]}}"#,
+            r#"{{"commit":"{}","items":[{}],"gaps":["{gap}"]}}"#,
             self.head,
             items.join(",")
         );
