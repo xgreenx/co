@@ -265,6 +265,7 @@ fn the_end_of_a_workflow_run_has_the_duty_look() {
         branch: None,
         workflow: Some("linux.yml".to_owned()),
         base: None,
+        draft: None,
     };
     let rings = |events: &[GitHubEvent]| {
         let (hears, heard) = HostedNews::of(desk.runs.clone());

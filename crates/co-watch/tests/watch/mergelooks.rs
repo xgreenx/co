@@ -461,6 +461,7 @@ fn event(kind: Kind, number: Option<u64>, change: Option<PrChange>) -> GitHubEve
         branch: None,
         workflow: None,
         base: None,
+        draft: None,
     }
 }
 

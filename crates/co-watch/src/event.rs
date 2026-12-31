@@ -55,6 +55,9 @@ pub struct GitHubEvent {
     /// What the pull request merges into, as its own event names it; none for any other event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<Base>,
+    /// Whether the pull request is a draft, as its own event names it; none for any other event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<bool>,
 }
 
 /// What an event of a pull request did to it.
@@ -115,6 +118,17 @@ impl GitHubEvent {
         })
     }
 
+    /// Whether it names its pull request at `head`, merging into the branch `base`. An event that names no base tells of none.
+    pub(crate) fn finds(&self, head: &Sha, base: &str) -> bool {
+        let named = self.base.as_ref();
+        self.head.as_ref() == Some(head) && named.is_none_or(|named| named.branch == base)
+    }
+
+    /// The same, and whether it is a `draft` there. An event that does not say so counts as one of no draft.
+    pub(crate) fn finds_as(&self, head: &Sha, base: &str, draft: bool) -> bool {
+        self.finds(head, base) && self.draft.unwrap_or_default() == draft
+    }
+
     /// The news that `pr` merged at `head`, from the command that merged it.
     pub fn merged(pr: &PullRequestRef, head: &Sha) -> GitHubEvent {
         GitHubEvent {
@@ -129,6 +143,7 @@ impl GitHubEvent {
             branch: None,
             workflow: None,
             base: None,
+            draft: None,
         }
     }
 }

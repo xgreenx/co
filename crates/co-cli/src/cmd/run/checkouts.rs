@@ -19,6 +19,9 @@ const LOADERS: [&str; 2] = ["DYLD_", "LD_"];
 
 /// The keys at the top of cargo's settings that start nothing in a light command and are not read here. A key that is neither
 /// among them nor in [`Settings`] is refused, as a later cargo may start a program by it.
+///
+/// `net` alone has cargo start one: by `net.git-fetch-with-cli` the `git` of PATH fetches a dependency, the one that whoever
+/// calls the command starts too. It passes, as the home above a checkout often sets it for all of them.
 const HARMLESS: [&str; 16] = [
     "build",
     "cache",

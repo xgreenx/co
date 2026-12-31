@@ -229,6 +229,7 @@ impl Board {
             branch: None,
             workflow: None,
             base: None,
+            draft: None,
         }
     }
 

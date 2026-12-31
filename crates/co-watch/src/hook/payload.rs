@@ -1,6 +1,6 @@
 //! A signed delivery's body, read only for the repository, the number and the head commit its kind names. Every
 //! other field is skipped unread, but for who wrote a comment or a review, the branch a push went to, what a pull
-//! request merges into and the file of a run's workflow, so no title, body or login leaves the listener.
+//! request merges into, whether it is a draft and the file of a run's workflow, so no title, body or login leaves the listener.
 
 use crate::{
     event::{
@@ -127,6 +127,7 @@ struct PullRequest {
     number: u64,
     head: Commit,
     base: Option<MergesInto>,
+    draft: Option<bool>,
 }
 
 /// The branch a pull request merges into, and the commit GitHub compares it with.
@@ -243,6 +244,7 @@ impl Payload {
             .as_mut()
             .and_then(|pr| pr.base.take())
             .map(Base::from);
+        let draft = self.pull_request.as_ref().and_then(|pr| pr.draft);
         let (number, head) = match kind {
             Kind::PullRequest
             | Kind::PullRequestReview
@@ -273,6 +275,7 @@ impl Payload {
             branch,
             workflow,
             base,
+            draft,
         })
     }
 }

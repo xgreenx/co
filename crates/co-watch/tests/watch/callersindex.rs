@@ -778,6 +778,7 @@ impl Desk {
             branch: Some(branch.to_owned()),
             workflow: None,
             base: None,
+            draft: None,
         }
     }
 

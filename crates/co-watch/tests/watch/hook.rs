@@ -340,6 +340,7 @@ fn a_signed_delivery_reaches_the_daemon_as_its_kind_repo_number_and_head() {
         (base.branch.as_str(), base.tip.as_str()),
         ("main", "5bd3dd7ef4d3042d9befce18ff7bb417f0f84dd4")
     );
+    assert_eq!(event.draft, Some(true));
     assert_eq!(
         event.head.as_ref().map(ToString::to_string).as_deref(),
         Some("fc6977918744db647f795427d83340b4bfc294fa")
@@ -1068,6 +1069,7 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
         branch: None,
         workflow: None,
         base: None,
+        draft: None,
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
     for one in [prs, buttons] {
