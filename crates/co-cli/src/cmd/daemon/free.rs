@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeMap,
+    fmt::Write as _,
     path::PathBuf,
     sync::Arc,
 };
@@ -64,14 +65,14 @@ impl Answer<FreeRoute> for Free {
         let member = company.standing(&roster)?;
         let free = company.free_rows(member, &self.moving.of(member)?)?;
         let role = CompanyRoles::position_of(&member.role);
-        let waiting = self
-            .looks
-            .unrun_research()
-            .into_iter()
-            .map(|one| one.action);
-        let waiting = waiting.filter(|action| action.role.as_str() == role);
-        let waiting =
-            waiting.fold(String::new(), |told, action| format!("{told}\n- {action}"));
+        let mut waiting = String::new();
+        for one in self.looks.unrun_research() {
+            if one.action.role.as_str() == role
+                && self.looks.may_answer(&one, &member.session, &roster)?
+            {
+                let _ = write!(waiting, "\n- {}", one.action);
+            }
+        }
         Ok(match waiting.is_empty() {
             true => free.to_string(),
             false => format!(

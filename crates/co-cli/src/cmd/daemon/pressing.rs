@@ -28,6 +28,7 @@ use co_core::{
     At,
     Build,
     ChangeName,
+    CompanyRoles,
     Config,
     Env,
     Home,
@@ -307,6 +308,27 @@ impl LiveLooks {
     /// The messages `ids` as a session receives them.
     pub fn received(&self, ids: &[MessageId]) -> Result<Vec<Received>, Refusal> {
         self.room.received(ids, &self.staff.reach()?.directory)
+    }
+
+    /// Whether the member of `session` may answer at `one`: who asks there may only where no other member of the role can come,
+    /// now or once it is free.
+    pub fn may_answer(
+        &self,
+        one: &AskedResearch,
+        session: &str,
+        roster: &Roster,
+    ) -> Result<bool, Refusal> {
+        if !one.askers.contains(session) {
+            return Ok(true);
+        }
+        let chats = Exchanges::chats(&self.settings(), roster).map_err(Refusal::of)?;
+        let mut members = roster.members().iter();
+        Ok(!members.any(|member| {
+            CompanyRoles::position_of(&member.role) == one.action.role.as_str()
+                && roster.rest_of(&member.name).is_none()
+                && !one.askers.contains(&member.session)
+                && chats.contains(&member.session)
+        }))
     }
 
     /// Each research that something waits at and nobody works on, the one that waits longest first.

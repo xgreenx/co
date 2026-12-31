@@ -970,6 +970,10 @@ impl Giver<'_> {
                     roster::Change::Lent(_) => {
                         return self.holds(Hands::Daemon, path, "lent");
                     }
+                    // It gives the mail of a research.
+                    roster::Change::Answers(_) => {
+                        return self.holds(Hands::Daemon, path, "answers");
+                    }
                     // It gives the mail of a review.
                     roster::Change::Assigned(_) => {
                         return self.holds(Hands::Daemon, path, "assigned");

@@ -194,9 +194,13 @@ impl Answer<NextRoute> for Nexts {
         };
         let next = Next::of(asking.session.as_str(), &reads, items)?;
         let next = next.asked(self.questions.waiting(asking.member.as_str()));
+        let unanswered = self.unanswered.unanswered(asking.member.as_str());
+        let unanswered = unanswered.inspect_err(|error| {
+            tracing::warn!(%error, "co_watch::next::Nexts::answer: the questions that nobody works on were not read");
+        });
         Ok(Next {
             taken: self.taken.taken(asking.member.as_str())?,
-            unanswered: self.unanswered.unanswered(asking.member.as_str())?,
+            unanswered: unanswered.unwrap_or_default(),
             ..next
         })
     }

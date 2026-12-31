@@ -2,6 +2,7 @@
 
 use super::*;
 use co_messages::messages::mailroom::AskedResearch;
+use co_store::roster::Answers;
 use co_watch::conversations::research::Offers;
 
 const ASKED: &str = "developer/research/T-0001/Bell";
@@ -268,5 +269,27 @@ fn a_conversation_that_took_a_row_answers_no_more() -> Outcome {
     case.pass("2026-12-17T13:00:00Z")?;
     assert_eq!(case.knows()?, [ASKED]);
     assert!(case.offers(&[&WORKER], &[], None)?.is_empty());
+    Ok(())
+}
+
+/// The exchange looked before another member took the question on in its own conversation. Break: go by that look alone, and two
+/// chats answer it.
+#[test]
+fn a_chat_stays_where_another_member_took_the_question_on() -> Outcome {
+    let mut case = Case::open()?;
+    let talk = found(&case.file())?;
+    case.asks(&WORKER)?;
+    let answers = Change::Answers(Answers {
+        at: "2026-12-17T11:59:00+00:00".parse()?,
+        session: READER.session.to_owned(),
+        conversation: READER.conversation.to_owned(),
+        researches: vec![ASKED.parse()?],
+    });
+    let knows = holds_line(READER.session, READER.conversation, &[READS, ASKED])?;
+    case.logs(&[knows, answers.line()?])?;
+    assert_eq!(case.pass("2026-12-17T12:00:00Z")?, []);
+    assert_eq!(found(&case.file())?, talk);
+    assert_eq!(case.chats.0.lock().expect("no panic").ended, 0);
+    assert!(!case.is_under_way()?);
     Ok(())
 }

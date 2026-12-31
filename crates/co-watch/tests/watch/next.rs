@@ -1530,10 +1530,19 @@ impl WaitingQuestions for OneResearch {
     }
 }
 
+/// The questions that wait do not read.
+struct UnreadResearch;
+
+impl WaitingQuestions for UnreadResearch {
+    fn unanswered(&self, _: &str) -> Result<Vec<Action>, Refusal> {
+        Err(Refusal::new("a move does not read"))
+    }
+}
+
 /// The daemon answers `co next` from its last look, as a process with a carry of its own reads it, and asks GitHub
 /// nothing, however long ago the look was: neither a `co next` nor a `co queue` after it compares two commits again.
-/// Break: read the checks, a merge state or a carry at the ask, or leave out that nothing is
-/// read yet.
+/// Break: read the checks, a merge state or a carry at the ask, leave out that nothing is
+/// read yet, or refuse the whole answer where the questions of others do not read.
 #[test]
 fn an_ask_after_a_look_asks_github_nothing() {
     let desk = Desk::open();
@@ -1663,6 +1672,15 @@ fn an_ask_after_a_look_asks_github_nothing() {
         "nothing waits, and nothing is untold or old"
     );
     assert!(github.asked.lock().expect("the reads").is_empty());
+    let unread = Nexts {
+        unanswered: Arc::new(UnreadResearch),
+        ..nexts
+    };
+    let without = Next {
+        unanswered: Vec::new(),
+        ..first
+    };
+    assert_eq!(next(&unread), without);
 }
 
 /// Before the first look one line says how many requests are untold. Each that GitHub does not tell of then has a line of

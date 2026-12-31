@@ -8,6 +8,7 @@ use co_core::{
 use co_store::{
     action::Action,
     roster::{
+        Answers,
         Change,
         Holds,
         Roster,
@@ -21,28 +22,30 @@ use crate::company::{
 
 impl Company<'_> {
     /// Writes down, by the daemon's word, that the chat of `session` answers the questions at `research` in its `conversation`,
-    /// beside what that knows and the researches that it answers already. Refused where another chat does by now.
+    /// beside what that knows and the researches that it answers already. Refused where another chat does by now, or is on its
+    /// way there as `goes` tells. That is asked within the write: an exchange that begins looks at the log after it wrote its
+    /// move down.
     pub fn answers_beside(
         &self,
         (session, conversation): (&str, &str),
         research: &Action,
+        goes: impl FnOnce() -> Result<bool, Refusal>,
     ) -> Result<(), CompanyError> {
         self.store.write(|write| {
             let roster: Roster = Roster::of(write)?;
-            let mut members = roster.members().iter();
-            if let Some(other) = members.find(|member| {
-                member.session != session
-                    && roster.rest_of(&member.name).is_none()
-                    && roster.answers(&member.session).any(|one| one == research)
-            }) {
+            if let Some(other) = roster.other_answers(research, session) {
                 let why = format!("{} works on {research}", other.name);
                 return Err(Refusal::new(why).into());
             }
-            let mut given: Vec<Action> = roster.answers(session).cloned().collect();
-            if given.contains(research) {
+            let mut researches: Vec<Action> = roster.answers(session).cloned().collect();
+            if researches.contains(research) {
                 return Ok(());
             }
-            given.push(research.clone());
+            if goes()? {
+                let why = format!("another chat is on its way to {research}");
+                return Err(Refusal::new(why).into());
+            }
+            researches.push(research.clone());
             let mut actions = Vec::new();
             for action in roster.known_to(session, conversation) {
                 if action != research && !action.is_anothers(write, session)? {
@@ -50,15 +53,22 @@ impl Company<'_> {
                 }
             }
             actions.push(research.clone());
+            let at = write.now().into();
             let holds = Change::Holds(Holds {
-                at: write.now().into(),
+                at,
                 session: session.to_owned(),
                 conversation: conversation.to_owned(),
                 actions,
-                begun: true,
-                given,
+                begun: false,
+                given: vec![research.clone()],
             });
-            Ok(write.add_rows(&[holds], "holds")?)
+            let answers = Change::Answers(Answers {
+                at,
+                session: session.to_owned(),
+                conversation: conversation.to_owned(),
+                researches,
+            });
+            Ok(write.add_rows(&[holds, answers], "holds")?)
         })
     }
 

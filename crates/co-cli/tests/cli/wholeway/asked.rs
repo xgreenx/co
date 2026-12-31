@@ -1,5 +1,7 @@
 //! A question at a research, from its send to the chat that reads it there.
 
+use std::os::unix::fs::symlink;
+
 use co_cli::cmd::daemon::questions::{
     Questions,
     TakeResearchRoute,
@@ -116,6 +118,16 @@ impl Way {
 
     /// What the lead is answered who asks `text` at `research`, and whether that rang for a free chat.
     fn asks(&self, research: &Action, text: &str) -> Outcome<(SentTo, bool)> {
+        self.asks_as(("dry-manager", LEAD), research, text)
+    }
+
+    /// The same of the member `name` with this `session`.
+    fn asks_as(
+        &self,
+        (name, session): (&str, &str),
+        research: &Action,
+        text: &str,
+    ) -> Outcome<(SentTo, bool)> {
         let takes = self.case.seat_takes()?;
         let (offers, news) = Bell::hung();
         let called = CalledSends {
@@ -133,9 +145,9 @@ impl Way {
             offers,
         };
         let asking = Asking {
-            name: "dry-manager".parse()?,
-            member: LEAD.parse()?,
-            session: LEAD.parse()?,
+            name: name.parse()?,
+            member: session.parse()?,
+            session: session.parse()?,
         };
         let ask = Outgoing {
             address: research.to_string(),
@@ -277,5 +289,40 @@ fn a_question_that_a_chat_is_on_its_way_to_is_nobody_else_s() -> Outcome {
     let to: Vec<&str> = tells.iter().map(|tell| &*tell.address).collect();
     assert_eq!(to, [PEER]);
     assert_eq!(way.unread_by(PEER)?, ["Which fee?"]);
+    Ok(())
+}
+
+/// Breaks: let who asks take its own question, which waits there for its asker; keep it from the only one of the role; read the
+/// moves of the chats where no question waits; or take a move that ended since the folder was listed for one that does not read.
+#[test]
+fn who_asks_leaves_the_question_to_the_others_of_the_role() -> Outcome {
+    let mut way = Way::open(false)?;
+    way.has_rows()?;
+    way.case.hires(THIRD, "dry-third")?;
+    way.begins(THIRD, "the third's own")?;
+    let fees: Action = format!("developer/research/{}/Fees", way.case.task).parse()?;
+    assert_eq!(way.unread_by(PEER)?, [""; 0], "who works on what is known");
+
+    let (home, id) = (&way.duty.home, &way.duty.id);
+    let stored = Conversations::of(home, id, &way.duty.build)?.stored(&fees);
+    let all = stored.ancestors().nth(4).ok_or("the store's folder")?;
+    let moves = all.join(".moves");
+    fs::create_dir_all(&moves)?;
+    let broken = moves.join("local_gone.json");
+    fs::write(&broken, "{")?;
+    assert_eq!(way.questions(THIRD).unanswered(THIRD)?, [], "nothing waits");
+    way.asks_as(("dry-peer", PEER), &fees, "Which fee?")?;
+    assert!(way.questions(THIRD).unanswered(THIRD).is_err());
+    assert_eq!(way.questions(PEER).unanswered(PEER)?, [], "it asks");
+    fs::remove_file(&broken)?;
+    symlink("nowhere", &broken)?;
+    assert_eq!(
+        way.questions(THIRD).unanswered(THIRD)?,
+        slice::from_ref(&fees)
+    );
+
+    let why = way.takes_on(PEER, &fees)?.ok_or("its own question")?;
+    assert!(why.contains("you ask at"), "{why}");
+    assert_eq!(way.takes_on(THIRD, &fees)?, None);
     Ok(())
 }

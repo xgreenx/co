@@ -2,6 +2,7 @@
 
 use super::*;
 use co_store::roster::{
+    Answers,
     Began,
     Holds,
 };
@@ -171,6 +172,39 @@ fn a_member_about_to_rest_is_asked_to_end_what_its_chat_runs() {
         "{out}"
     );
     assert!(!out.contains(&secret), "{out}");
+}
+
+/// Break: look only for what the conversation was begun for, and nobody asks a member that answers a question beside its row.
+#[test]
+fn a_member_that_answers_beside_its_work_is_asked_at_the_question() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-ring", "developer");
+    let _running = Behind::of(&case, "dev-ring", "make count");
+    case.begins("dev-ring");
+    let (at, session) = (At::from(Timestamp::UNIX_EPOCH), "local_dev-ring".to_owned());
+    let research = format!("developer/research/{}/Fees", case.task);
+    let asked = research.parse().expect("an action");
+    let row = format!("developer/work/{}/Gone", case.task);
+    case.staff(Change::Holds(Holds {
+        at,
+        session: session.clone(),
+        conversation: CHAT.to_owned(),
+        actions: vec![row.parse().expect("an action"), asked],
+        begun: false,
+        given: Vec::new(),
+    }));
+    case.staff(Change::Answers(Answers {
+        at,
+        session,
+        conversation: CHAT.to_owned(),
+        researches: vec![research.parse().expect("an action")],
+    }));
+    let args = ["staff", "rest", "dev-ring", "--because", "a test"];
+    let ran = case.co("manager", &args, "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(ran.out.contains("asked to end them first"), "{}", ran.out);
+    assert_eq!(post.mail(&research).len(), 1);
 }
 
 /// Breaks: refuse a rest over a command's file that does not read, or say nothing of it; or read one that a hook never put in its

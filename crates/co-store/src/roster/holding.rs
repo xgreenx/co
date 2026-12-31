@@ -54,6 +54,20 @@ pub struct Holds {
     pub given: Vec<Action>,
 }
 
+/// The researches whose questions a conversation answers beside what it knows. The daemon alone writes it, behind the
+/// [`Holds`] that names them too. It stands until the conversation is given something else or goes to another chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answers {
+    /// When.
+    pub at: At,
+    /// The chat, by its member's session.
+    pub session: String,
+    /// The conversation, by the name that its transcript has.
+    pub conversation: String,
+    /// All of them.
+    pub researches: Vec<Action>,
+}
+
 /// Who tells which conversation runs a command.
 pub trait TellsConversation {
     /// The conversation, as the processes above the command name it; one that a `/clear` began counts by the word of `roster`.
@@ -89,6 +103,8 @@ struct Known {
     began: Option<At>,
     /// Since when it knows each action in its chat, and by which line of the log: two may be of one moment.
     since: BTreeMap<Action, (At, usize)>,
+    /// The researches that its member took on beside the rest, by the daemon's own word.
+    beside: Vec<Action>,
 }
 
 impl Known {
@@ -155,6 +171,12 @@ impl Holdings {
             };
             self.contents.insert(keeper.clone(), content);
         }
+        // A take of the same questions again gives it nothing else.
+        let beside = before.as_ref().filter(|one| {
+            one.holds.actions == holds.actions
+                && holds.given.iter().all(|action| one.beside.contains(action))
+        });
+        let beside = beside.map(|one| one.beside.clone()).unwrap_or_default();
         // What it knew before it knows since then.
         let before = before.map(|one| one.since).unwrap_or_default();
         let new = (holds.at, self.lines);
@@ -168,8 +190,17 @@ impl Holdings {
             since: since.collect(),
             began,
             holds,
+            beside,
         };
         self.known.insert(known.holds.conversation.clone(), known);
+    }
+
+    /// Notes which questions a conversation answers beside the rest; nothing of one that lies in another chat.
+    pub(crate) fn answers(&mut self, answers: Answers) {
+        let known = self.known.get_mut(&answers.conversation);
+        if let Some(known) = known.filter(|one| one.holds.session == answers.session) {
+            known.beside = answers.researches;
+        }
     }
 
     /// The content of `conversation` was laid there, which `began` then, `Some(None)` where nobody knows when; none where the line
@@ -188,12 +219,18 @@ impl Holdings {
     /// The chat of `session` runs `conversation` since `at`, if another one did.
     pub(crate) fn runs(&mut self, conversation: &str, session: &str, at: At) {
         self.lines += 1;
-        if let Some(Known { holds, since, .. }) = self.known.get_mut(conversation)
+        if let Some(Known {
+            holds,
+            since,
+            beside,
+            ..
+        }) = self.known.get_mut(conversation)
             && holds.session != session
         {
             session.clone_into(&mut holds.session);
             // The daemon began it for the other chat.
             holds.begun = false;
+            beside.clear();
             since
                 .values_mut()
                 .for_each(|since| *since = (at, self.lines));
@@ -427,14 +464,19 @@ impl Roster {
         let running = running.filter(|_| !self.lent.contains_key(session));
         let known =
             running.and_then(|running| self.holdings.known.get(&running.conversation));
-        let holds = known.map(|known| &known.holds);
-        let holds = holds.filter(|holds| holds.begun && holds.session == session);
-        holds.into_iter().flat_map(|holds| {
-            let is_alone = holds.actions.len() == 1;
-            holds.actions.iter().filter(move |action| {
-                matches!(action.act, Act::Research(_))
-                    && (is_alone || holds.given.contains(action))
-            })
+        let known = known.filter(|known| known.holds.session == session);
+        let beside = known.into_iter().flat_map(|known| &known.beside);
+        let begun = self.begun_for(session);
+        let begun = begun.filter(|action| matches!(action.act, Act::Research(_)));
+        begun.into_iter().chain(beside)
+    }
+
+    /// The member at work whose chat answers the questions at `research`, but for that of `session`.
+    pub fn other_answers(&self, research: &Action, session: &str) -> Option<&Member> {
+        self.members().iter().find(|member| {
+            member.session != session
+                && self.rest_of(&member.name).is_none()
+                && self.answers(&member.session).any(|one| one == research)
         })
     }
 

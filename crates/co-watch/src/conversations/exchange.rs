@@ -549,7 +549,11 @@ impl Conversations {
             let Some(session) = path.file_stem().and_then(OsStr::to_str) else {
                 continue;
             };
-            let text = fs::read(&path).map_err(|error| unread(&path, &error))?;
+            let text = match fs::read(&path) {
+                // It ended since the folder was listed.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                text => text.map_err(|error| unread(&path, &error))?,
+            };
             let one =
                 serde_json::from_slice(&text).map_err(|error| unread(&path, &error))?;
             all.insert(session.to_owned(), one);
@@ -1130,6 +1134,27 @@ impl<C: Chats> Exchange<C> {
         Ok(false)
     }
 
+    /// Writes `one` down as under way for the chat of `session`. Not so where another member took the questions at its research
+    /// on since the exchange looked: a take looks for the moves within its write, so one of the two sees the other.
+    fn goes_off(
+        &self,
+        conversations: &Conversations,
+        (session, one): (&str, &Move),
+    ) -> Result<bool, Refusal> {
+        conversations.write_under_way(MOVES, session, one)?;
+        if !matches!(one.action.act, Act::Research(_)) {
+            return Ok(true);
+        }
+        let is_taken = self.store.write(|write| {
+            let roster: Roster = Roster::of(write)?;
+            Ok::<_, Refusal>(roster.other_answers(&one.action, session).is_some())
+        })?;
+        if is_taken {
+            conversations.end_under_way(MOVES, session)?;
+        }
+        Ok(!is_taken)
+    }
+
     /// Puts the conversation that the chat of `session` ran into the store, and says what the log has to have of the one that
     /// comes in its place. None where something keeps the chat as it is.
     fn put_away(
@@ -1151,7 +1176,9 @@ impl<C: Chats> Exchange<C> {
                 return Ok(None);
             }
             self.step_aside(&conversations.stored(kept_by), now)?;
-            conversations.write_under_way(MOVES, session, one)?;
+            if !self.goes_off(conversations, (session, one))? {
+                return Ok(None);
+            }
             // A chat whose process runs reads nothing of a review that is laid in its file.
             if one.is_review() {
                 self.chats.end(session)?;
@@ -1184,7 +1211,9 @@ impl<C: Chats> Exchange<C> {
             if self.is_kept(session)? {
                 return Ok(None);
             }
-            conversations.write_under_way(MOVES, session, one)?;
+            if !self.goes_off(conversations, (session, one))? {
+                return Ok(None);
+            }
             self.chats.end(session)?;
         }
         let place =
