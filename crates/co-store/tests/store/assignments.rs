@@ -394,6 +394,22 @@ fn a_reader_goes_where_the_review_is_known_and_an_author_where_nothing_else_is()
     Ok(())
 }
 
+/// Breaks: leave a reader in a conversation that knows nothing yet, where nothing lays the review; or in one that only its member's
+/// take tells of, and the review begins over the memory of that row.
+#[test]
+fn a_reader_goes_to_the_review_whatever_its_conversation_was_given() -> Outcome {
+    let case = Case::open()?;
+    let review = case.action(URL)?.to_string();
+    case.assigns(READER, URL)?;
+    assert_eq!(case.next(READER)?.as_ref(), Some(&review), "it is new");
+    case.begins(READER, "cleared")?;
+    assert_eq!(case.next(READER)?, None, "it began since");
+    case.takes(READER, "Bell", None)?;
+    case.assigns(READER, URL)?;
+    assert_eq!(case.next(READER)?, Some(review), "it is on a row");
+    Ok(())
+}
+
 /// Breaks: read who has a review off what a conversation knows, which a member writes itself; or let the end of the row make
 /// its builder's conversation one that knows nothing of it.
 #[test]

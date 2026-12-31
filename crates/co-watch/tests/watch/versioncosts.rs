@@ -228,6 +228,51 @@ impl Kitchen {
     }
 }
 
+/// A duty that looks at the commands' times every ten seconds, in one stretch.
+struct Looks {
+    kitchen: Kitchen,
+    duty: Costs<FakeGitHub>,
+    told: CostsTold,
+    now: Timestamp,
+}
+
+impl Looks {
+    /// After the first look, which makes the folder of the times.
+    fn begun() -> Looks {
+        let kitchen = Kitchen::open();
+        let duty = kitchen.duty("1.0", at(0));
+        let mut looks = Looks {
+            kitchen,
+            duty,
+            told: CostsTold::default(),
+            now: at(0),
+        };
+        looks.pass();
+        looks
+    }
+
+    fn pass(&mut self) {
+        self.now += Duration::from_secs(10);
+        let tells = self.duty.pass(&mut self.told, self.now);
+        assert_eq!(tells.expect("a pass"), []);
+    }
+
+    /// The folder of the times.
+    fn costs(&self) -> PathBuf {
+        let kitchen = &self.kitchen;
+        kitchen.home().members_dir(&kitchen.id).join("costs")
+    }
+
+    /// The times counted so far.
+    fn counted(&self) -> BTreeMap<String, Vec<u32>> {
+        let stretches = self.kitchen.stretches();
+        let [stretch] = stretches.as_slice() else {
+            panic!("{stretches:?}");
+        };
+        stretch.commands.clone()
+    }
+}
+
 /// A folder of stretches, as an earlier daemon left them.
 struct Folder(PathBuf);
 
@@ -492,17 +537,9 @@ fn a_stretch_goes_on_after_a_restart_until_it_is_full() {
 #[test]
 fn what_does_not_read_as_times_stops_no_later_pass() {
     let meter = meter();
-    let kitchen = Kitchen::open();
-    let mut told = CostsTold::default();
-    let ran = kitchen.ran();
-    let mut duty = kitchen.duty("1.0", at(0));
-    let mut now = at(0);
-    let mut pass = || {
-        now += Duration::from_secs(10);
-        assert_eq!(duty.pass(&mut told, now).expect("a pass"), []);
-    };
-    pass();
-    let costs = kitchen.home().members_dir(&kitchen.id).join("costs");
+    let mut looks = Looks::begun();
+    let ran = looks.kitchen.ran();
+    let costs = looks.costs();
     let lines = costs.join("commands.log");
     let time = |ms| {
         ran.note("1.0", "next", Duration::from_millis(ms), true)
@@ -511,14 +548,14 @@ fn what_does_not_read_as_times_stops_no_later_pass() {
 
     fs::write(&lines, b"\xff\n").expect("a byte that is no text");
     time(30);
-    pass();
-    pass();
+    looks.pass();
+    looks.pass();
 
     symlink("/dev/zero", &lines).expect("a link");
     ran.note("1.0", "next", MINUTE, true)
         .expect_err("no link is written through");
-    pass();
-    pass();
+    looks.pass();
+    looks.pass();
 
     let pipe = ["/usr/bin/mkfifo", lines.to_str().expect("a path")].map(str::to_owned);
     System::default()
@@ -526,8 +563,8 @@ fn what_does_not_read_as_times_stops_no_later_pass() {
         .expect("a pipe");
     ran.note("1.0", "next", MINUTE, true)
         .expect_err("no pipe is waited on");
-    pass();
-    pass();
+    looks.pass();
+    looks.pass();
 
     // The bound of 4 MiB falls behind the first digit of the time.
     let cut = "1.0\tnext\t7";
@@ -535,21 +572,101 @@ fn what_does_not_read_as_times_stops_no_later_pass() {
     long.push_str(cut);
     long.push_str("77\n");
     fs::write(&lines, long).expect("a long file");
-    pass();
-    pass();
+    looks.pass();
+    looks.pass();
 
     time(40);
-    pass();
-    pass();
+    looks.pass();
+    looks.pass();
+    assert_eq!(
+        looks.counted(),
+        BTreeMap::from([("next".to_owned(), vec![30, 40])])
+    );
+    drop(meter);
+}
+
+/// Break: leave a folder that lies in the place of the times, or of those of the last look.
+#[test]
+fn a_folder_in_the_place_of_the_times_goes() {
+    let meter = meter();
+    let mut looks = Looks::begun();
+    let costs = looks.costs();
+    for (name, ms) in [("commands.log", 30), ("commands.taken", 40)] {
+        let deep = costs.join(name).join("deep");
+        fs::create_dir_all(&deep).expect("the folders");
+        fs::write(deep.join("one"), "1.0\tnext\t7\n").expect("a file");
+        looks.pass();
+        looks
+            .kitchen
+            .ran()
+            .note("1.0", "next", Duration::from_millis(ms), true)
+            .expect("a time");
+        looks.pass();
+        looks.pass();
+    }
+    assert_eq!(
+        looks.counted(),
+        BTreeMap::from([("next".to_owned(), vec![30, 40])])
+    );
+    drop(meter);
+}
+
+/// Breaks: read a file with a second name; or rename the times onto their own second name, which leaves both.
+#[test]
+fn times_with_a_second_name_are_counted_once() {
+    let meter = meter();
+    let mut looks = Looks::begun();
+    looks
+        .kitchen
+        .ran()
+        .note("1.0", "next", Duration::from_millis(30), true)
+        .expect("a time");
+    let costs = looks.costs();
+    fs::hard_link(costs.join("commands.log"), costs.join("commands.taken"))
+        .expect("a second name");
+    for _ in 0..4 {
+        looks.pass();
+    }
+    assert_eq!(
+        looks.counted(),
+        BTreeMap::from([("next".to_owned(), vec![30])])
+    );
+    drop(meter);
+}
+
+/// Break: end the pass where the folder of the commands' times can't be made.
+#[test]
+fn a_file_in_the_place_of_their_folder_stops_no_count_of_the_daemon() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    let members = kitchen.home().members_dir(&kitchen.id);
+    fs::create_dir_all(&members).expect("the members' folder");
+    fs::write(members.join("costs"), "").expect("a file");
+    let mut told = CostsTold::default();
+    let mut duty = kitchen.duty("1.0", at(0));
+    duty.pass(&mut told, at(0) + MINUTE).expect("a pass");
     let stretches = kitchen.stretches();
     let [stretch] = stretches.as_slice() else {
         panic!("{stretches:?}");
     };
-    assert_eq!(
-        stretch.commands,
-        BTreeMap::from([("next".to_owned(), vec![30, 40])])
-    );
+    assert_eq!(stretch.served_ms, 60_000);
     drop(meter);
+}
+
+/// Break: go by the whole path to add a time.
+#[test]
+fn no_time_is_written_through_a_link_in_the_place_of_their_folder() {
+    let kitchen = Kitchen::open();
+    let members = kitchen.home().members_dir(&kitchen.id);
+    fs::create_dir_all(&members).expect("the members' folder");
+    let outside = kitchen.folder.path().join("outside");
+    fs::create_dir(&outside).expect("a folder");
+    symlink(&outside, members.join("costs")).expect("a link");
+    kitchen
+        .ran()
+        .note("1.0", "next", MINUTE, true)
+        .expect_err("no link is followed");
+    assert_eq!(fs::read_dir(&outside).expect("it stands").count(), 0);
 }
 
 /// Breaks: keep the stretches, or the commands' times, in one folder for all companies of a home; let other users into the

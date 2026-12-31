@@ -460,7 +460,8 @@ fn a_forgotten_message_leaves_no_words_and_the_application_hears_of_it() -> Outc
 }
 
 /// Slack returns the forgotten reply no longer, and what was said after it may repeat it. Breaks: go by the names that Slack
-/// returns alone; look in threads alone; or let go of every talk of the conversation.
+/// returns alone; look in threads alone; let go of every talk of the conversation; or of another thread's where
+/// the link names the reply's own.
 #[test]
 fn nothing_said_since_a_reply_deleted_in_slack_too_is_kept() -> Outcome {
     let task = |n: u32, thread: u32| {
@@ -473,8 +474,9 @@ fn nothing_said_since_a_reply_deleted_in_slack_too_is_kept() -> Outcome {
         };
         task
     };
-    let forgets = |desk: &Desk| -> Outcome<Vec<ChatTaskId>> {
-        let reply = "https://acme.slack.com/archives/C0TEAM/p1766000012000100".parse()?;
+    let forgets_in = |desk: &Desk, query: &str| -> Outcome<Vec<ChatTaskId>> {
+        let link = "https://acme.slack.com/archives/C0TEAM/p1766000012000100";
+        let reply = format!("{link}{query}").parse()?;
         let manager = member(MANAGER)?;
         Ok(Answer::<ForgetRoute>::answer(
             &desk.members,
@@ -482,6 +484,7 @@ fn nothing_said_since_a_reply_deleted_in_slack_too_is_kept() -> Outcome {
             reply,
         )?)
     };
+    let forgets = |desk: &Desk| forgets_in(desk, "");
     let seen = |desk: &Desk| -> Outcome<Vec<Seen>> {
         let handed = desk.tasks().file.read()?;
         let given = handed.given()[1..].iter();
@@ -507,5 +510,31 @@ fn nothing_said_since_a_reply_deleted_in_slack_too_is_kept() -> Outcome {
         assert_eq!(taken, Some(Handover::Taken), "{what}");
         assert_eq!(seen(&desk)?, [left], "{what}");
     }
+    // The link names the reply's thread, so another one that ran then keeps its talk, before and after.
+    let hands = |desk: &Desk, n, thread| -> Outcome {
+        // A day takes two tasks.
+        desk.office.clock.on(SignedDuration::from_hours(25));
+        let taken = desk.tasks().hand(&task(n, thread))?;
+        assert_eq!(taken, Some(Handover::Taken), "{n} in {thread}");
+        Ok(())
+    };
+    let desk = Desk::open()?;
+    hands(&desk, 14, 10)?;
+    hands(&desk, 15, 11)?;
+    let quoted = forgets_in(&desk, "?thread_ts=1766000011.000100&cid=C0TEAM")?;
+    assert_eq!(quoted, ["S-0003".parse()?]);
+    hands(&desk, 16, 9)?;
+    assert_eq!(seen(&desk)?, [Seen::Thread, Seen::Forgotten, Seen::Thread]);
+    // So does one whose thread is told later, or is known from the reply itself, which came as a task.
+    let told_later = Desk::open()?;
+    forgets(&told_later)?;
+    forgets_in(&told_later, "?thread_ts=1766000011.000100")?;
+    hands(&told_later, 16, 9)?;
+    assert_eq!(seen(&told_later)?, [Seen::Thread]);
+    let known = Desk::open()?;
+    hands(&known, 12, 11)?;
+    forgets(&known)?;
+    hands(&known, 16, 9)?;
+    assert_eq!(seen(&known)?, [Seen::Unsaid, Seen::Thread]);
     Ok(())
 }

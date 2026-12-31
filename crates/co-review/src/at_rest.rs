@@ -465,8 +465,7 @@ impl Company<'_> {
         if fresh.next(store, &tasks, session)?.is_some() {
             return Ok(BTreeMap::new());
         }
-        let worked = fresh.worked_in(&tasks, Some(session)).remove(session);
-        let worked = worked.unwrap_or_default();
+        let worked = fresh.worked_in(&tasks, session);
         let elsewhere = strange.into_iter().filter_map(|row| {
             let left = fresh.goes_back((member, &worked), &row)?;
             Some((row, left))

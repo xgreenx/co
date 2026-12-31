@@ -40,6 +40,7 @@ pub mod steps;
 pub mod store;
 pub mod task;
 mod template;
+pub mod worked_on;
 
 pub use plan::{
     Comes,

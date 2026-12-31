@@ -843,6 +843,24 @@ fn a_review_that_goes_on_elsewhere_is_named_while_the_turn_runs() -> Outcome {
     Ok(())
 }
 
+/// Break: read the records again to await them, and the end of a turn between the two reads waits for the timer.
+#[test]
+fn the_end_of_the_turn_that_keeps_a_chat_rings_with_no_second_look() -> Outcome {
+    let case = Case::open()?;
+    let (bell, rung) = Bell::hung();
+    let mut news = rung.taken().ok_or("a bell")?;
+    let records = SessionRecords(Home::at(case.home.path()).claude_sessions());
+    let chats = LiveChats {
+        stirs: Stirs::of(records, move || bell.ring())?,
+        ..case.chats()
+    };
+    case.records(process::id(), (DEV, RUNS), "busy")?;
+    assert!(chats.keeps(DEV)?.is_some());
+    case.records(process::id(), (DEV, RUNS), "idle")?;
+    news.wait()?;
+    Ok(())
+}
+
 /// Breaks: open a review in the chat of a member with a row in hand, that is not exchanged or that has a review; take one whose turn
 /// runs for one that can go now, or for none that can go as that ends; or pass over who only waits for others.
 #[test]

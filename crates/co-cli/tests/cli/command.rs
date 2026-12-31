@@ -1339,6 +1339,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "disk --stays",
                 "disk --give-back",
                 "disk --finished",
+                "disk --free",
+                "disk --free .cargo/registry/src",
                 "docker",
                 "docker hold T-0001 --because tests --for 20m",
                 "docker extend T-0001",

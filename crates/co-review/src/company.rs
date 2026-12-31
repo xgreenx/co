@@ -126,6 +126,7 @@ use co_store::{
         Tasks,
         Telling,
     },
+    worked_on::WorkedOn,
 };
 use jiff::{
     SignedDuration,
@@ -152,7 +153,6 @@ use crate::{
     fresh::{
         Begins,
         FreshStart,
-        WorkedOn,
     },
     holds::{
         HeadLints,
@@ -1152,8 +1152,7 @@ impl Company<'_> {
             let (mut worked, mut next) = (WorkedOn::default(), None);
             if wanted.said.joins.is_none() {
                 let session = &member.session;
-                let all = fresh.worked_in(&listing.tasks, Some(session));
-                worked.rows.extend(all.into_values().flat_map(|one| one.rows));
+                worked = fresh.worked_in(&listing.tasks, session);
                 next = fresh.next(&*write, &listing.tasks, session)?;
             }
             let known = Known {

@@ -340,7 +340,7 @@ impl Above<'_, '_> {
                     place.insert(more);
                 }
                 btree_map::Entry::Occupied(mut known) => {
-                    known.get_mut().uses.extend(more.uses)
+                    known.get_mut().joins(more.step, more.uses)
                 }
             }
         }
@@ -373,14 +373,12 @@ impl Above<'_, '_> {
         let mut over: BTreeMap<u32, Namer> = BTreeMap::new();
         for item in items {
             for names in self.callers(*item).iter().filter(|names| counts(names)) {
+                let step = self.graph.step(*item, names);
                 let one = over.entry(names.by).or_insert_with(|| Namer {
-                    step: self.graph.step(*item, names),
+                    step: step.clone(),
                     uses: Vec::new(),
                 });
-                one.uses.push(self.graph.name(*item).to_owned());
-                if names.line < one.step.at.line {
-                    one.step = self.graph.step(*item, names);
-                }
+                one.joins(step, [self.graph.name(*item).to_owned()]);
             }
         }
         over

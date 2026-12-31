@@ -119,10 +119,7 @@ impl Reaches {
                     step: step.clone(),
                     uses: Vec::new(),
                 });
-                known.uses.push(one.name.clone());
-                if step.at.line < known.step.at.line {
-                    known.step = step.clone();
-                }
+                known.joins(step.clone(), [one.name.clone()]);
             }
         }
         let mut callers: Vec<Namer> = callers.into_values().collect();
@@ -298,10 +295,22 @@ pub struct Upward {
 /// What names others.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Namer {
-    /// It, at the first line that names one of them.
+    /// It, at the first line that names one of them, and unsure where it is so for any of them.
     pub step: Step,
     /// The names that it uses, of those one step nearer to the change.
     pub uses: Vec<String>,
+}
+
+impl Namer {
+    /// Adds that it uses `uses` too, as `step` tells of it.
+    pub(crate) fn joins(&mut self, step: Step, uses: impl IntoIterator<Item = String>) {
+        let unsure = self.step.unsure || step.unsure;
+        self.uses.extend(uses);
+        if step.at.line < self.step.at.line {
+            self.step = step;
+        }
+        self.step.unsure = unsure;
+    }
 }
 
 /// What names a changed name by itself.

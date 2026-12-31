@@ -234,6 +234,7 @@ impl<'a> ByName<'a> {
         let item_at = own.iter().flat_map(|group| &group.pieces).next();
         let item_at = item_at.and_then(|piece| {
             Some(ItemAt {
+                name: piece.name,
                 file: &piece.at.file,
                 text: texts.get(&piece.at.file)?,
                 line: usize::try_from(piece.at.line).ok()?,
@@ -281,7 +282,7 @@ impl<'a> ByName<'a> {
                      what stands at a line.\n";
             // Each kind has its share, so that many callers leave the tests theirs.
             let share = left / LINES / short.len();
-            let short = short.iter().flat_map(|group| group.in_lines(share));
+            let short = short.iter().flat_map(|group| group.in_lines(share).told);
             told.extend(short.map(|line| line.text));
         }
         told += &lines;

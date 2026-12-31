@@ -307,9 +307,9 @@ pub struct RingState {
     /// By member's session, its chat that has no process.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub down: BTreeMap<CompanySession, Down>,
-    /// The processes that run through which the last call started nothing.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub lost: BTreeSet<Passer>,
+    /// The processes that run through which the last call started nothing, the one it was longest ago for first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<Passer>,
 }
 
 /// A wake not ended yet, as the ringer claimed it, and once its claude started, that process.
@@ -497,7 +497,7 @@ impl RingState {
         self.down.remove(member);
         let called = self.called.remove(member);
         if let Some(by) = called.and_then(|called| called.by) {
-            self.lost.remove(&by);
+            self.lost.retain(|one| *one != by);
         }
     }
 
@@ -865,7 +865,7 @@ impl Ringer {
         found.sort_by_key(|f| (f.late, f.oldest));
         for Found { wake, chat, .. } in found {
             let now = self.clock.now();
-            let starting = kept.state.called.values().filter(|one| one.waits(now));
+            let starting = kept.state.called.values().filter(|one| one.starts(now));
             if kept.state.wakes.len() + starting.count() >= WAKES_AT_ONCE {
                 break;
             }
@@ -1065,8 +1065,7 @@ impl Ringer {
     }
 
     /// The next time a timed rule changes what a tick does: a failed wake's retry, a running wake's time limit, the end
-    /// of a called chat's time to start, the
-    /// kill of a wake the owner's hold asked to end. One that came since the last tick began is due now; one before it
+    /// of a called chat's time to start and of the wait after its call, the kill of a wake the owner's hold asked to end. One that came since the last tick began is due now; one before it
     /// was answered by that tick. None while no such time is left.
     pub fn next(&self) -> Option<Timestamp> {
         let (ticked, timed): (Option<Timestamp>, Vec<Timestamp>) = {
@@ -1083,7 +1082,7 @@ impl Ringer {
                     .checked_add(HOLD_GRACE)
                     .ok()
             });
-            let calls = kept.state.called.values().filter_map(Called::over);
+            let calls = kept.state.called.values().flat_map(Called::ends);
             (
                 kept.ticked,
                 retries.chain(limits).chain(kills).chain(calls).collect(),

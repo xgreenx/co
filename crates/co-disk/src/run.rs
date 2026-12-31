@@ -14,6 +14,7 @@ use std::{
 use co_core::{
     Clock,
     IfThere as _,
+    MemberName,
 };
 use co_sys::{
     FreeSpace as _,
@@ -53,6 +54,8 @@ pub(crate) const ASIDE: &str = ".co-disk-goes";
 pub struct Run<'a> {
     /// The disk under the rules as they stand now.
     pub disk: &'a Disk<'a>,
+    /// The member who asked for it; none for a press and for a run by itself.
+    pub asked_by: Option<&'a MemberName>,
     /// Where each step is written down first.
     pub log: &'a RunLog,
     /// Who uses what at this moment.
@@ -83,6 +86,7 @@ impl Run<'_> {
             at: self.clock.now().into(),
             free: self.disk.home.free_space()?,
             by_itself,
+            asked_by: self.asked_by.cloned(),
             lost: lost.into_iter().map(Path::to_owned).collect(),
         })?;
         if !idle {

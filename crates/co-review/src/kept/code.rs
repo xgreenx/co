@@ -127,6 +127,8 @@ impl List {
 pub(crate) struct KnownList {
     /// The file and the line then of the item that it is about; none where it is about none.
     of: Option<(String, usize)>,
+    /// The name of that item; a list that was written without it may be about any of the file.
+    name: Option<String>,
     list: List,
 }
 
@@ -255,29 +257,38 @@ impl CodeAbove {
         self.files.is_empty() && self.lists.is_empty()
     }
 
-    /// The last list there under `title` of the item `of`, wherever that stood then.
+    /// The last list there under `title` of the item `of`, wherever that stood then. There is none where a later one may
+    /// be its own: one of its name whose line went since.
     fn list(&self, title: &str, of: Option<ItemAt<'_>>) -> Option<&List> {
         let mut lists = self.lists.iter().filter(|(one, _)| one.list.title == title);
-        let last = lists.find(|(one, mark)| match (of, &one.of) {
-            (None, None) => true,
-            (Some(of), Some((file, line))) => {
-                let mark = mark.as_deref();
-                of.file == file && mark.is_some_and(|mark| self.stood(of, mark, *line))
+        let Some(of) = of else {
+            let last = lists.find(|(one, _)| one.of.is_none());
+            return last.map(|(one, _)| &one.list);
+        };
+        for (one, mark) in lists {
+            let Some((_, line)) = one.of.as_ref().filter(|(file, _)| file == of.file)
+            else {
+                continue;
+            };
+            let mark = mark.as_deref();
+            match mark.and_then(|mark| self.line_now(of, mark, *line)) {
+                Some(now) if now == of.line => return Some(&one.list),
+                None if one.name.as_deref().is_none_or(|name| name == of.name) => {
+                    return None;
+                }
+                _ => {}
             }
-            _ => false,
-        });
-        last.map(|(one, _)| &one.list)
+        }
+        None
     }
 
-    /// Whether the item `of` stood at `line` in the text of its file that has the mark `then`.
-    fn stood(&self, of: ItemAt<'_>, then: &str, line: usize) -> bool {
+    /// Where `line` of the text with the mark `then` stands now in the file of the item `of`; none where it went.
+    fn line_now(&self, of: ItemAt<'_>, then: &str, line: usize) -> Option<usize> {
         let mut read = self.files.get(of.file).into_iter().flatten();
-        let Some(read) = read.find(|read| read.mark == then) else {
-            return false;
-        };
+        let read = read.find(|read| read.mark == then)?;
         let now = self.mark_now(of.file, of.text);
         let changes = self.changes((&read.mark, &read.text), (&now, of.text));
-        changes.moved(line) == Some(of.line)
+        changes.moved(line)
     }
 
     /// The mark of the file at `path`, which holds `text` now.
@@ -466,6 +477,7 @@ impl Numbers {
 /// Where an item stands now.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ItemAt<'a> {
+    pub(crate) name: &'a str,
     pub(crate) file: &'a str,
     /// The text of the file.
     pub(crate) text: &'a str,
@@ -502,6 +514,7 @@ impl Printing {
         self.spares |= told != whole;
         self.lists.push(KnownList {
             of: of.map(|of| (of.file.to_owned(), of.line)),
+            name: of.map(|of| of.name.to_owned()),
             list,
         });
         told

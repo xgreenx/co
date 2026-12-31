@@ -15,6 +15,7 @@ use co_slack::{
     QuestionNewsKind,
     TalkBefore,
     TeamQuestion,
+    Threaded,
 };
 use jiff::{
     SignedDuration,
@@ -116,7 +117,7 @@ impl Question {
     }
 
     /// Lets go of what was said and posted before it where `message` stood in that talk; whether it did.
-    pub fn forget_before(&mut self, message: &ChatMessage) -> bool {
+    pub fn forget_before(&mut self, message: &Threaded) -> bool {
         let talk = TalkBefore {
             message: self.message.clone(),
             thread: self.thread.clone(),
@@ -124,7 +125,7 @@ impl Question {
         let Some(said) = &mut self.said else {
             return false;
         };
-        let rests = talk.holds(message) && said.context.forget();
+        let rests = message.stood_in(&talk) && said.context.forget();
         if rests {
             said.files.retain(|file| !file.earlier);
         }

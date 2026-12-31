@@ -117,10 +117,18 @@ impl ChatProcesses {
 
     /// What keeps the chat of `session` as it is now; none where nothing does.
     pub fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
-        let live = self.live(session)?;
-        match ChatProcesses::work(&live) {
+        self.keeps_of(session, &self.live(session)?)
+    }
+
+    /// The same of its processes `live`.
+    fn keeps_of(
+        &self,
+        session: &str,
+        live: &[SessionRecord],
+    ) -> Result<Option<String>, Refusal> {
+        match ChatProcesses::work(live) {
             true => Ok(Some("a turn runs in it".to_owned())),
-            false => self.keeps_past_turn(session, &live),
+            false => self.keeps_past_turn(session, live),
         }
     }
 
@@ -301,12 +309,14 @@ impl KnowsIdle for IdleChats {
     fn idle(&self, roster: &Roster) -> Result<Idle, Refusal> {
         let mut idle = Idle::default();
         for session in self.unbusy(roster)? {
-            if self.processes.keeps(&session)?.is_none() {
+            // Awaited as they were judged: a turn may end between two reads.
+            let live = self.processes.live(&session)?;
+            if self.processes.keeps_of(&session, &live)?.is_none() {
                 idle.free.insert(session);
                 continue;
             }
             idle.kept = true;
-            for record in self.processes.live(&session)? {
+            for record in live {
                 self.stirs.awaits(record);
             }
         }
@@ -370,14 +380,22 @@ impl Chats for LiveChats {
                 free,
                 going,
             };
-            let keeps = |session: &str| Ok(self.keeps(session)?.is_some());
+            let keeps = |session: &str| Ok(self.processes.keeps(session)?.is_some());
             next.extend(offers.next(keeps, begins)?);
         }
         Ok(next)
     }
 
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal> {
-        self.processes.keeps(session)
+        let live = self.processes.live(session)?;
+        let why = self.processes.keeps_of(session, &live)?;
+        if why.is_some() {
+            // Not read again: a turn that ended since would look as if it had rested all along.
+            for record in live {
+                self.stirs.awaits(record);
+            }
+        }
+        Ok(why)
     }
 
     fn awaits(&self, session: &str) -> Result<(), Refusal> {

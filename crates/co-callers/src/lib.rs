@@ -31,6 +31,7 @@ mod fenced;
 mod graph;
 mod index;
 mod known;
+mod last_build;
 mod libraries;
 mod lines;
 mod links;
@@ -105,6 +106,7 @@ pub use index::{
     MAKER,
     What,
 };
+pub use last_build::LastBuild;
 pub use lints::{
     IN_LOOP,
     NOT_KNOWN,
