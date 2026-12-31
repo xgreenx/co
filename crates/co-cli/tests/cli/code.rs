@@ -2590,7 +2590,7 @@ fn only_lines_that_the_answer_shows_bring_more() -> Outcome {
 }
 
 /// Breaks: take the clone's folder off a full path as it is typed alone, so that a path through a link to the clone, which its
-/// folder has not, names no file; or follow a link in the clone, whose file has a name of its own there.
+/// folder has not, names no file.
 #[test]
 fn a_path_through_a_link_to_the_clone_names_its_file() -> Outcome {
     let world = World::adding()?;
@@ -2630,6 +2630,34 @@ fn a_path_through_a_link_to_the_clone_names_its_file() -> Outcome {
     let none = linked.join("src/gone.rs").display().to_string();
     let told = world.code(&["--in", &none, "state"])?;
     assert_eq!(told.code, Some(1), "{told}");
+    Ok(())
+}
+
+/// Breaks: follow a link in the clone where the path begins with the clone's folder; or follow a file that is a link, or keep the
+/// name of a linked folder, where the path comes through a link to the clone.
+#[test]
+fn a_link_in_the_clone_keeps_its_name_but_for_a_folder_behind_a_link() -> Outcome {
+    let world = of_places()?;
+    let clone = world.clone.canonicalize()?;
+    let linked = world.folder.path().canonicalize()?.join("linked");
+    symlink(&clone, &linked)?;
+    symlink("parts/duty/src/duty.rs", clone.join("named.rs"))?;
+    symlink("parts/duty", clone.join("near"))?;
+    let (file, folder, real) = ("named.rs", "near/src/duty.rs", "parts/duty/src/duty.rs");
+    for (top, typed, named) in [
+        (&clone, file, file),
+        (&clone, folder, folder),
+        (&linked, file, file),
+        (&linked, folder, real),
+    ] {
+        let place = format!("{}:2", top.join(typed).display());
+        let told = world.code(&[&place])?;
+        assert!(told.stdout.contains("let two = 2;"), "{place}: {told}");
+        for name in [file, folder, real] {
+            let is_told = told.stdout.contains(name);
+            assert_eq!(is_told, name == named, "{place}, {name}: {told}");
+        }
+    }
     Ok(())
 }
 

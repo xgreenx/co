@@ -64,6 +64,9 @@ jobs:
               (cd "clippy/$RUST" && cargo "+$NIGHTLY" fmt -- --check)
               # By our clippy, which refuses a free function that belongs on a type too.
               clippy/check.sh "$RUST" --locked --all-targets
+              # What makes an index of callers uses nothing of `apart`: the index's name leaves that code out, so an index made
+              # otherwise by a change there would pass for one made alike. What `apart` alone uses is dead code then.
+              cargo check --locked -p co-callers --lib --no-default-features --config 'build.warnings="allow"'
               # What only macOS compiles, its tests too. A check links nothing, so the C code of `ring` needs no compiler.
               sh .github/again.sh rustup target add aarch64-apple-darwin
               CC_aarch64_apple_darwin=true AR_aarch64_apple_darwin=true \
