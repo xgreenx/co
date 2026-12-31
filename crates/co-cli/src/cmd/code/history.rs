@@ -570,7 +570,7 @@ impl Change {
                 {
                     change.lines.push(line);
                 }
-            } else if line.starts_with("rename from ") || line.starts_with("copy from ") {
+            } else if let Some(("rename" | "copy", _)) = line.split_once(" from ") {
                 // From here on the history is that of the other file.
                 all.push(Change {
                     file: String::new(),
