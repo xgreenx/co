@@ -191,7 +191,7 @@ fn a_block_is_whole_across_what_stands_at_the_left_edge() {
     let terraform = "resource \"a\" \"b\" {\n  policy = <<EOF\n{\n# it's\n\n}\nEOF\n  name = \"<<EOT\"\n}\n";
     is_whole("main.tf", TERRAFORM, terraform, "locals {\n  a = 1\n}\n");
     is_whole("main.tf", "", &terraform.replace("<<EOF", "<<-EOF"), "");
-    let shell = "pays() {\n  cat <<'END' | sed \"s/a/b/\"\n}\nit's\nEND\n  psql -c \"\nSELECT 1\n\" # it's\n}\n";
+    let shell = "pays() {\n  cat <<'END' | sed \"s/a/b/\"\n  END\n}\nit's\nEND\n  psql -c \"\nSELECT 1\n\" # it's\n}\n";
     is_whole("run.sh", "set -e\n", shell, "echo $((1 << two))\n");
     let looped = "for a in 1 2\ndo\n  if b; then\n    c\n  else\n    d\n  fi\ndone\n";
     for line in [1, 2, 8] {

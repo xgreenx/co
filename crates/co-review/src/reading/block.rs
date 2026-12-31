@@ -237,8 +237,10 @@ impl<'t> Blocks<'t> {
 
     /// The first line in the block `lines` that opens something which nothing closes.
     fn unclosed(&self, lines: &Range<u32>) -> Option<u32> {
-        let mut signs = self.runs.unclosed.iter().map(|at| numbered(*at..*at).start);
-        signs.find(|line| lines.contains(line)).or_else(|| {
+        let at = |line: u32| usize::try_from(line).ok()?.checked_sub(1);
+        let mut signs = self.runs.unclosed.range(at(lines.start)?..at(lines.end)?);
+        let sign = signs.next().map(|at| numbered(*at..*at).start);
+        sign.or_else(|| {
             let head = self.head_at(lines)?;
             let last = usize::try_from(lines.end).ok()?.checked_sub(2)?;
             let is_open = self.shape == Some(Shape::Indent)

@@ -382,6 +382,16 @@ struct Open {
     is_routine: bool,
 }
 
+/// A document in a script.
+struct Document<'t> {
+    /// The byte that names it.
+    from: usize,
+    /// The line that ends it.
+    name: &'t str,
+    /// Whether that line may stand deeper.
+    is_deep: bool,
+}
+
 /// One reading of a text.
 struct Scan<'t> {
     syntax: &'t Syntax,
@@ -393,8 +403,8 @@ struct Scan<'t> {
     runs: Runs,
     /// The signs that nothing further down closes.
     missing: BTreeSet<&'t str>,
-    /// The documents that begin on the next line, each by the byte that names it and the line that ends it.
-    documents: Vec<(usize, &'t str)>,
+    /// The documents that begin on the next line.
+    documents: Vec<Document<'t>>,
     open: Open,
 }
 
@@ -558,11 +568,17 @@ impl<'t> Scan<'t> {
         if self.syntax.is_shell && sum.is_some_and(|(_, sum)| !sum.contains("))")) {
             return None;
         }
+        // In Terraform it may in each form.
+        let is_deep = !self.syntax.is_shell || named.starts_with('-');
         let named = named.trim_start_matches(['-', '~', ' ', '\\', '\'', '"']);
         let is_name = |sign: char| sign.is_ascii_alphanumeric() || sign == '_';
         let end = named.find(|sign| !is_name(sign)).unwrap_or(named.len());
         let name = named.get(..end).filter(|name| !name.is_empty())?;
-        self.documents.push((self.at, name));
+        self.documents.push(Document {
+            from: self.at,
+            name,
+            is_deep,
+        });
         let behind = named.get(end..)?.trim_start_matches(['\'', '"']);
         Some(rest.len() - behind.len())
     }
@@ -570,7 +586,12 @@ impl<'t> Scan<'t> {
     /// The bytes of the documents that begin `skipped` bytes from here, with these.
     fn documents(&mut self, skipped: usize) -> usize {
         let mut read = skipped;
-        for (from, name) in std::mem::take(&mut self.documents) {
+        for Document {
+            from,
+            name,
+            is_deep,
+        } in std::mem::take(&mut self.documents)
+        {
             if self.missing.contains(name) {
                 self.lacks_end(from);
                 continue;
@@ -579,7 +600,7 @@ impl<'t> Scan<'t> {
             let mut until = read;
             let last = rest.split_inclusive('\n').find(|line| {
                 until += line.len();
-                line.trim() == name
+                line.trim() == name && (is_deep || line.starts_with(name))
             });
             if last.is_some() {
                 self.mark(from, self.at + until, Kind::Text);
