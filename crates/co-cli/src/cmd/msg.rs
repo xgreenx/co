@@ -128,27 +128,13 @@ impl fmt::Display for StaysOpen {
 pub enum MsgArgs {
     /// The company's messages: send to a session, a role or the manager; read; wait.
     #[command(subcommand, name = "msg")]
-    Msg(MsgCommand),
-}
-
-/// `co msg`'s subcommands.
-#[derive(Debug, Subcommand)]
-pub enum MsgCommand {
-    /// The caller's own mail, asked of the store's daemon.
-    #[command(flatten)]
-    Mail(Box<Msg>),
-    /// Stays until it is stopped and rings nobody: the daemon does.
-    // `co commands` names no command without help: whoever tries this program knows by it that the daemon rings.
-    #[command(hide = true, disable_help_flag = true)]
-    Ring(ring::Ring),
+    Msg(Box<Msg>),
 }
 
 impl Command for MsgArgs {
     fn queue(&self) -> QueueCheck {
         match self {
-            MsgArgs::Msg(MsgCommand::Mail(msg)) => msg.queue(),
-            // A server launchd starts, which waits on no one's queue.
-            MsgArgs::Msg(MsgCommand::Ring(_)) => QueueCheck::Read,
+            MsgArgs::Msg(msg) => msg.queue(),
         }
     }
 
@@ -158,7 +144,7 @@ impl Command for MsgArgs {
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         match self {
-            MsgArgs::Msg(MsgCommand::Mail(msg)) => {
+            MsgArgs::Msg(msg) => {
                 let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
                 let company = &ctx.company;
                 let github =
@@ -218,7 +204,6 @@ impl Command for MsgArgs {
                 }
                 Ok(code)
             }
-            MsgArgs::Msg(MsgCommand::Ring(ring)) => Ok(ring.run(ctx.company.build())),
         }
     }
 }

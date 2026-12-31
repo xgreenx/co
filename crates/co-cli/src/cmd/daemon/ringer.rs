@@ -87,7 +87,7 @@ use crate::{
 const LOCK: &str = "ring.lock";
 /// How soon an opening that failed is tried again. A lock that another process lets go tells nobody.
 const AGAIN: Duration = Duration::from_secs(2);
-/// How long none opens before the managers hear of it: an older ringer that an update ends lets go sooner.
+/// How long none opens before the managers hear of it: the ringer of a daemon that an update ends lets go sooner.
 const TOLD_AFTER: Duration = Duration::from_secs(60);
 
 /// The ringer of a daemon that rings: opened before it serves anybody, else as soon as nothing stands against it.
@@ -124,7 +124,7 @@ struct Opened {
 pub struct LiveRinger(Arc<Mutex<Option<Arc<Ringer>>>>);
 
 impl LiveRinger {
-    /// Whether a wake of `member` may be claimed or run: while no ringer is open here, an older one's may.
+    /// Whether a wake of `member` may be claimed or run: while no ringer is open here, one that ends may.
     pub fn may_wake(&self, member: &str) -> bool {
         let live = self.0.lock().whole().clone();
         live.is_none_or(|ringer| ringer.wakes(member))

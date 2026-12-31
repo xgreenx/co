@@ -638,10 +638,10 @@ fn no_copy_rings_in_the_home_of_the_company() {
 }
 
 /// One ringer runs per home: a second would take the first one's wakes for those of a ringer that stopped. An update meets that:
-/// the ringer of the version before may still end as the daemon starts. Breaks: ring without the lock; let the daemon end over
+/// the daemon before may still end as the next one starts. Breaks: ring without the lock; let the daemon end over
 /// it, and nobody is served; or try it at the start alone, and nobody is rung until the next one.
 #[test]
-fn a_daemon_beside_an_older_ringer_serves_and_rings_once_that_ended() {
+fn a_daemon_beside_another_ringer_serves_and_rings_once_that_ended() {
     let daemon = Rings::over(&[&HIRED]);
     fs::create_dir_all(daemon.lock().parent().expect("a folder")).expect("the folder");
     let held = FileLock::open(&daemon.lock()).expect("another ringer's lock");

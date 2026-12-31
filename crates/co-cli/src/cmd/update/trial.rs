@@ -101,6 +101,8 @@ use crate::{
 const FOLDER: &str = ".cache/co-trial";
 /// Where its processes find the system's tools.
 pub(crate) const TOOLS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+/// The log of its daemon, below it.
+const LOG: &str = "daemon.log";
 /// The folder of its [`Samples`], below it.
 const SAMPLES: &str = "samples";
 /// How long one call may take.
@@ -116,10 +118,7 @@ const REVIEWS: Duration = Duration::from_secs(45);
 /// How long either may take to end once told.
 const END: Duration = Duration::from_secs(10);
 
-/// The two that run beside the steps.
-const DAEMON: [&str; 1] = ["daemon"];
-const RINGER: [&str; 2] = ["msg", "ring"];
-/// What has the daemon of a program ring by itself where that has no [`RINGER`].
+/// What has the daemon ring, which it does in a trial with this word alone.
 const RINGS: &str = "--rings";
 
 /// The task that the manager opens first.
@@ -521,22 +520,13 @@ impl Place<'_> {
         Ok(())
     }
 
-    /// The last lines of its daemon and its ringer, each line named by its log.
+    /// The last lines of its daemon, each named by its log.
     fn logs(&self) -> String {
-        let of = |args: &[&str]| {
-            let name = Place::log(args);
-            let text = fs::read(self.folder.join(&name)).unwrap_or_default();
-            let text = Tail(&String::from_utf8_lossy(&text)).to_string();
-            text.lines()
-                .map(|line| format!("{name}: {line}\n"))
-                .collect::<String>()
-        };
-        [of(&DAEMON), of(&RINGER)].concat()
-    }
-
-    /// The file of the log of `co <args>` in its folder.
-    fn log(args: &[&str]) -> String {
-        format!("{}.log", args.join("-"))
+        let text = fs::read(self.folder.join(LOG)).unwrap_or_default();
+        let text = Tail(&String::from_utf8_lossy(&text)).to_string();
+        text.lines()
+            .map(|line| format!("{LOG}: {line}\n"))
+            .collect()
     }
 
     /// The whole environment of its processes: nothing of the caller's.
@@ -646,31 +636,24 @@ impl Place<'_> {
         Ok(base)
     }
 
+    /// Starts its daemon over the store, whose log goes into the folder too, and waits until that serves.
     fn daemon(&self) -> Result<Running<'_>, Refusal> {
-        let rings = (!self.knows(&RINGER)?).then_some(RINGS);
-        let mut daemon = self.starts(&DAEMON, rings)?;
-        daemon.until(&[SERVES])?;
-        Ok(daemon)
-    }
-
-    /// Starts `co <args>` over the store, with `flag` where one is given; its log goes into the folder too.
-    fn starts(&self, args: &[&str], flag: Option<&str>) -> Result<Running<'_>, Refusal> {
         let mut command = Process::new(&self.program);
         command
-            .args(args)
-            .arg("--tasks")
+            .args(["daemon", "--tasks"])
             .arg(self.store())
-            .args(flag)
+            .arg(RINGS)
             .current_dir(&self.folder)
             .env_clear()
             .envs(self.env().0);
-        let name = format!("co {}", args.join(" "));
-        Running::start(
-            name,
+        let mut daemon = Running::start(
+            "co daemon".to_owned(),
             command,
-            &self.folder.join(Place::log(args)),
+            &self.folder.join(LOG),
             &self.unwound,
-        )
+        )?;
+        daemon.until(&[SERVES])?;
+        Ok(daemon)
     }
 
     /// The manager opens a task with one free row, and turns the gate on.
@@ -776,18 +759,12 @@ impl Place<'_> {
         })
     }
 
-    /// The ringer sees the message of a member that no wake reaches. It says so in its log and nowhere else. A program without
-    /// a command for it rings from its `daemon`.
+    /// The ringer sees the message of a member that no wake reaches. The `daemon` says so
+    /// in its log and nowhere else.
     fn ringer(&self, daemon: &mut Running<'_>) -> Result<(), Refusal> {
         let says = ["no wake reaches this member", Who::Second.name()];
-        let own = self.knows(&RINGER)?.then(|| self.starts(&RINGER, None));
-        let own = own.transpose()?;
         self.asked(Who::Second)?;
-        let said = match own {
-            Some(mut own) => own.until(&says),
-            None => daemon.until(&says),
-        };
-        said.map(drop)
+        daemon.until(&says).map(drop)
     }
 
     /// The manager's message to `who`: its id.
