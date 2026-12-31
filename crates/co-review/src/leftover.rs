@@ -232,15 +232,10 @@ impl<'t> Left<'t> {
             }
         }
         let plan = Plan::from(plan.with_line(&before, &line).as_str());
-        let held: usize = self
-            .task
-            .events
-            .iter()
-            .filter_map(|event| match &event.body {
-                Body::Leftover(made) if made.row == id => Some(made.findings.len()),
-                _ => None,
-            })
-            .sum();
+        // What two reviewers say alike has one number.
+        let held = (1..)
+            .take_while(|number| line.contains(&format!("({number}) ")))
+            .count();
         let more = (!new.findings.is_empty())
             .then(|| format!("From {}: {}", self.request(), new.listed(held + 1)));
         let is_small = plan
@@ -366,20 +361,28 @@ impl Company<'_> {
             let held = Plan::from(write.text(task_id.as_str(), file.file())?.as_str());
             let id = left.row_id(&held);
             let joining = left.joining(&held);
-            for (id, part) in &joining {
-                self.replaces_plan(write, task_id, |plan| Ok(part.beside(plan, id)?))?;
-            }
+            let has_own = !left.findings.is_empty();
+            // One replacement: the next would find rows that no landed plan holds.
+            self.replaces_plan(write, task_id, |plan| {
+                let mut plan = plan.clone();
+                let mut text = String::new();
+                for (id, part) in &joining {
+                    text = part.beside(&plan, id)?;
+                    plan = Plan::from(text.as_str());
+                }
+                if has_own {
+                    text = left.over(&plan, &id, &staff)?.0;
+                }
+                Ok(text)
+            })?;
             for (id, part) in &joining {
                 self.append(write, task_id.as_str(), part.held_by(id).into(), None)?;
             }
             let mut rows: Vec<String> = joining.into_keys().collect();
-            if left.findings.is_empty() {
+            if !has_own {
                 return Ok(rows);
             }
             let (_, points) = left.over(&held, &id, &staff)?;
-            self.replaces_plan(write, task_id, |plan| {
-                Ok(left.over(plan, &id, &staff)?.0)
-            })?;
             let row = Subtask {
                 task: task_id.clone(),
                 row: id.clone(),

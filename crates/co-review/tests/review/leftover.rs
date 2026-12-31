@@ -333,7 +333,7 @@ fn a_finding_after_the_row_goes_into_a_row_of_its_own() -> Outcome {
 }
 
 /// Three merges leave findings in one file. Breaks: write a row for each; leave one out that says something else of a line that the
-/// row names; say twice what two of them say alike; put one of another file, or a grave one, into the row; or leave it at the
+/// row names; say twice what two of them say alike, or leave a number out for it; put one of another file, or a grave one, into the row; or leave it at the
 /// points of one.
 #[test]
 fn small_findings_on_one_file_go_into_one_row() -> Outcome {
@@ -357,11 +357,14 @@ fn small_findings_on_one_file_go_into_one_row() -> Outcome {
         ],
     )?;
     assert_eq!(second.as_deref(), Some("Left21, Left22"));
+    let line = desk.row_line("Left21");
+    assert!(line.contains("| open | 1 | none |"), "two findings: {line}");
     let third = desk.merges_with(
         pr!(23),
         "peer",
         vec![
             other("it leaks."),
+            other("it waits."),
             finding(Severity::Medium, "src/gate.rs:3"),
         ],
     )?;
@@ -371,11 +374,12 @@ fn small_findings_on_one_file_go_into_one_row() -> Outcome {
     let same = "the text of src/gate.rs:3 is wrong. At `src/gate.rs:3`, found by ";
     assert_eq!(line.matches(same).count(), 1, "{line}");
     for part in [
-        &format!("{same}team-lead and peer."),
+        &format!("{same}dry-team-lead and dry-peer."),
         &format!("From {}: ", pr!(22)),
-        "a \\| b At `src/gate.rs:3`, found by team-lead.",
+        "(2) a \\| b At `src/gate.rs:3`, found by dry-team-lead.",
         &format!("From {}: ", pr!(23)),
-        "it leaks. At `src/gate.rs:3`, found by peer.",
+        "(3) it leaks. At `src/gate.rs:3`, found by dry-peer.",
+        "(4) it waits.",
         "| open | 2 | none |",
     ] {
         assert!(line.contains(part), "no {part:?} in {line}");
