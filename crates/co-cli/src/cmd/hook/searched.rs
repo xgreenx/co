@@ -120,6 +120,40 @@ impl Searches for ToolCall {
     }
 }
 
+/// What a search is given behind its options and its pattern.
+#[derive(Default)]
+pub(crate) struct Sought<'w> {
+    /// The words before `--`: files, and commits for git.
+    pub named: Vec<&'w str>,
+    /// The files behind `--`; none without it.
+    pub files: Option<Vec<&'w str>>,
+}
+
+impl<'w> Sought<'w> {
+    /// That of the `words` behind the program.
+    pub(crate) fn of(mut words: impl Iterator<Item = &'w str>) -> Sought<'w> {
+        let mut has_pattern = false;
+        let mut sought = Sought::default();
+        while let Some(word) = words.next() {
+            match (word, &mut sought.files) {
+                ("--", None) => sought.files = Some(Vec::new()),
+                (_, None) if word.starts_with('-') => {
+                    // `-e` names the pattern.
+                    let names = !word.starts_with("--") && word.ends_with('e');
+                    has_pattern |= names;
+                    if names || is_valued(word) {
+                        words.next();
+                    }
+                }
+                _ if !has_pattern => has_pattern = true,
+                (_, Some(files)) => files.push(word),
+                (_, None) => sought.named.push(word),
+            }
+        }
+        sought
+    }
+}
+
 /// A call of git.
 pub(crate) struct Git<'w> {
     /// The folder that `-C` names.
@@ -159,26 +193,13 @@ impl<'w> Git<'w> {
 
     /// The words of a `git grep` that may name a commit: those between its pattern and `--`. Without that, nothing tells one from
     /// a folder, but its form or `is_commit`.
-    pub(crate) fn searched_at(
-        mut self,
-        is_commit: impl Fn(&str) -> bool,
-    ) -> Vec<&'w str> {
-        let mut has_pattern = false;
-        let mut commits = Vec::new();
-        while let Some(word) = self.words.next() {
-            match word {
-                "--" => return commits,
-                _ if word.starts_with('-') => {
-                    // `-e` names the pattern.
-                    let names = !word.starts_with("--") && word.ends_with('e');
-                    has_pattern |= names;
-                    if names || is_valued(word) {
-                        self.words.next();
-                    }
-                }
-                _ if !has_pattern => has_pattern = true,
-                _ => commits.push(word),
-            }
+    pub(crate) fn searched_at(self, is_commit: impl Fn(&str) -> bool) -> Vec<&'w str> {
+        let Sought {
+            named: mut commits,
+            files,
+        } = Sought::of(self.words);
+        if files.is_some() {
+            return commits;
         }
         commits.retain(|word| is_like_a_commit(word) || is_commit(word));
         commits

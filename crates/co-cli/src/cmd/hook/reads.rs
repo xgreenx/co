@@ -5,6 +5,8 @@ use std::{
     mem,
 };
 
+use co_core::Globs;
+
 use crate::cmd::hook::{
     call::ToolInput,
     plain::{
@@ -15,6 +17,7 @@ use crate::cmd::hook::{
         GREP,
         Git,
         SEARCHES,
+        Sought,
         is_like_a_commit,
     },
     values::{
@@ -38,6 +41,21 @@ const PASSED_OVER: [&[&str]; 5] = [
 const SHOW_NOTHING: [&str; 8] =
     ["echo", "printf", "cd", "ls", "mkdir", "test", "[", "sleep"];
 
+/// Whether the shell may put `file`, a path from the clone's top, in the place of `wide`, which it may read in a folder of the
+/// clone, or behind a path that leads there. A `*` alone tells nothing: it may be a multiplication.
+fn may_be(wide: &str, file: &str) -> bool {
+    let mut ways = vec![format!("**/{wide}")];
+    if wide.starts_with(['/', '~', '$', '.']) {
+        let behind = wide
+            .match_indices('/')
+            .filter_map(|(at, _)| wide.get(at + 1..));
+        ways.extend(behind.map(str::to_owned));
+    }
+    let ways = ways.into_iter().filter(|way| way != "*" && way != "**/*");
+    ways.map(|way| Globs::new(vec![way]))
+        .any(|globs| globs.is_ok_and(|globs| globs.holds(file)))
+}
+
 /// What a line reads, by its words.
 #[derive(Default)]
 pub(crate) struct Named {
@@ -57,6 +75,8 @@ pub(crate) struct Named {
     takes_given: bool,
     /// Whether a command reads a file by a name whose value the line does not tell, as it stands in the folder.
     reads_untold: bool,
+    /// The words for which the shell puts files, as `src/*.rs`, that a command reads as they stand in the folder.
+    wide: BTreeSet<String>,
 }
 
 /// Where a command reads the files that it names alone.
@@ -110,10 +130,13 @@ impl Named {
             true => named.at_commit.extend(given),
             false => named.in_folder.extend(given),
         }
-        // A file that the line does not tell may be each of those that it reads at a commit.
-        if named.reads_untold {
-            named.in_folder.extend(named.at_commit.iter().cloned());
-        }
+        // A file that the line does not tell may be each of those that it reads at a commit, and `src/*.rs` each that fits.
+        let may_be_read = |file: &&String| {
+            named.reads_untold || named.wide.iter().any(|wide| may_be(wide, file))
+        };
+        let files = named.at_commit.iter().filter(may_be_read);
+        let files: Vec<String> = files.cloned().collect();
+        named.in_folder.extend(files);
         named
     }
 
@@ -133,7 +156,7 @@ impl Named {
         let reads = match git {
             _ if gives => Where::Given,
             None => {
-                self.takes_program(program, words, command.is_piped);
+                self.takes_program(program, words, command);
                 Where::InFolder
             }
             Some(git) if git.command == GREP => {
@@ -166,29 +189,41 @@ impl Named {
         }
     }
 
-    /// Takes a program other than git, by what it reads without naming it.
-    fn takes_program(&mut self, program: &str, words: &[String], is_piped: bool) {
+    /// Takes a program other than git, by what `command` has it read without naming it.
+    fn takes_program(&mut self, program: &str, words: &[String], command: &Typed) {
         let is_search = SEARCHES.contains(&program);
         let is_deep = |word: &String| {
             let is_short = word.starts_with('-') && !word.starts_with("--");
             is_short && word.contains(['r', 'R']) || word == "--recursive"
         };
-        // The first of a search is its pattern. Behind an option of another program stands its value.
-        let named = words.windows(2).filter_map(|pair| match pair {
-            [before, word] if is_search || !before.starts_with('-') => Some(word),
-            _ => None,
-        });
-        let named = named.filter(|word| !word.starts_with('-'));
-        let files: Vec<_> = named.skip(usize::from(is_search)).collect();
-        // `src/*.rs` names files that the line does not tell.
-        let is_wide = files.iter().any(|file| file.contains('*'));
-        let is_of_folder = !is_piped && (program == "rg" || is_wide);
+        let is_wide = |word: &str| command.wide.contains(word);
+        let files: Vec<&str> = match is_search {
+            true => {
+                let given = words.iter().skip(1).map(String::as_str);
+                let Sought { named, files } = Sought::of(given);
+                named.into_iter().chain(files.unwrap_or_default()).collect()
+            }
+            // Behind an option of another program may stand its value, which is no file unless the shell makes files of it.
+            false => words
+                .windows(2)
+                .filter_map(|pair| match pair {
+                    [before, word] if !before.starts_with('-') || is_wide(word) => {
+                        Some(word.as_str())
+                    }
+                    _ => None,
+                })
+                .collect(),
+        };
+        let wide = files.iter().filter(|file| is_wide(file));
+        let wide: Vec<String> = wide.map(|&file| file.to_owned()).collect();
+        let is_of_folder = !wide.is_empty() || program == "rg" && !command.is_piped;
         self.searches_folder |= is_search && (is_of_folder || words.iter().any(is_deep));
-        let is_untold = |word: &&String| {
+        let is_untold = |word: &&str| {
             let name = word.strip_prefix('$');
             name.is_some_and(|name| !name.is_empty() && name.chars().all(is_of_name))
         };
         self.reads_untold |= files.iter().any(is_untold);
+        self.wide.extend(wide);
     }
 
     /// Takes `<commit>:<path>`, whose path a function or a loop may be given.
