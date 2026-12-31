@@ -568,23 +568,26 @@ fn a_folder_of_clones_at_the_homes_top_has_nothing_beside_it_read() {
     assert_eq!(shop.goes(TRIED), [""; 0]);
 }
 
-/// Break: look for who borrows below the folder that holds a link alone, and the walk enters none.
+/// Break: look for who borrows below the folder that holds a link alone, and the walk enters none; or ask of the path with
+/// its slash at the end, and the system follows the link.
 #[test]
 fn a_clone_from_which_one_in_a_linked_folder_of_clones_borrows_stays() {
-    let mut shop = Shop::new(PrState::Merged);
-    shop.home.rules.clones.push("work/bob".into());
-    assert_eq!(shop.goes(LEFT), [TREE]);
-    let borrower = "../../../elsewhere/borrower";
-    shop.home
-        .git(&["clone", "--quiet", "--shared", ".", borrower]);
-    symlink(shop.home.path("elsewhere"), shop.home.path("work/bob")).expect("a link");
-    let round = shop.round(TRIED, false);
-    let stays = round.stays.iter().find(|stay| stay.name == CLONE);
-    assert_eq!(
-        stays.map(|stay| stay.why.as_str()),
-        Some("another clone borrows its objects"),
-        "{round:?}"
-    );
+    for clones in ["work/bob", "work/bob/"] {
+        let mut shop = Shop::new(PrState::Merged);
+        shop.home.rules.clones.push(clones.into());
+        assert_eq!(shop.goes(LEFT), [TREE]);
+        let borrower = "../../../elsewhere/borrower";
+        shop.home
+            .git(&["clone", "--quiet", "--shared", ".", borrower]);
+        symlink(shop.home.path("elsewhere"), shop.home.path("work/bob")).expect("a link");
+        let round = shop.round(TRIED, false);
+        let stays = round.stays.iter().find(|stay| stay.name == CLONE);
+        assert_eq!(
+            stays.map(|stay| stay.why.as_str()),
+            Some("another clone borrows its objects"),
+            "{clones}: {round:?}"
+        );
+    }
 }
 
 /// Break: ask git in the clone itself, and a program that its settings name runs as whoever looks.
