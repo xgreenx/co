@@ -591,3 +591,22 @@ fn an_alarm_goes_to_the_new_address_of_its_watch() {
     over.sort_unstable();
     assert_eq!(over, [LEAD, MANAGER]);
 }
+
+/// An alarm for a role that nobody has, or whose members all rest, reaches the managers. Break: take who heard it for no
+/// member of the role, and each change after it reaches a manager twice, as an alarm and as a word to who heard the last one.
+#[test]
+fn the_managers_hear_each_change_of_an_alarm_once_while_nobody_else_can() {
+    for to in [TEAM_LEAD, "release-operator"] {
+        let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{to:?}")));
+        if to == TEAM_LEAD {
+            bench.desk.hire(LEAD, LEAD, TEAM_LEAD);
+            let rest = staff::rest(LEAD, "2026-12-08T12:00:00+00:00");
+            bench.desk.roster(Change::Rest(rest), "staff rest");
+        }
+        let texts = ["no answer", "no disk", "no network", ""];
+        for (minute, text) in (0..).zip(texts) {
+            let sent = bench.sent_at(minute, text);
+            assert_eq!(addresses(&sent), [MANAGER], "{to}, {text:?}: {sent:#?}");
+        }
+    }
+}
