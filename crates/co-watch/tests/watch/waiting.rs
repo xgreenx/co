@@ -142,7 +142,7 @@ impl Case {
     fn tries(&self) -> Result<(), NeedsError> {
         self.waiting.look(Outside {
             store: self.folder.store().reading(),
-            merge: &self.config.approvals.merge,
+            config: &self.config,
             github: &self.github,
             checks: &|prs| self.github.checks(prs),
             follows: &|_, age| age < self.stands,
@@ -162,7 +162,9 @@ impl Case {
 
     /// The links under Merge.
     fn to_merge(&self) -> Result<Vec<String>, NeedsError> {
-        let needs = self.waiting.needs(self.folder.store().reading())?;
+        let needs = self
+            .waiting
+            .needs(self.folder.store().reading(), &self.config)?;
         Ok(needs.merge.into_iter().map(|item| item.url).collect())
     }
 
@@ -418,7 +420,7 @@ fn what_a_used_up_limit_left_unread_is_named_and_asked_for_again() {
     case.look();
     let board = |case: &Case| {
         case.waiting
-            .needs(case.folder.store().reading())
+            .needs(case.folder.store().reading(), &case.config)
             .expect("the board")
     };
     assert_eq!(board(&case).unread, [pull(APPROVED)].into());
@@ -444,7 +446,9 @@ fn a_failed_look_leaves_the_last_board_for_ten_minutes() {
         .insert(APPROVED.to_owned(), conflicted);
     case.look();
     let merge = |case: &Case| {
-        let needs = case.waiting.needs(case.folder.store().reading());
+        let needs = case
+            .waiting
+            .needs(case.folder.store().reading(), &case.config);
         needs.map(|needs| needs.merge)
     };
     let before = merge(&case).expect("the board");
@@ -487,7 +491,9 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     case.writes("developer", linked(APPROVED), None);
     case.look();
     let unread = || {
-        let board = case.waiting.needs(case.folder.store().reading());
+        let board = case
+            .waiting
+            .needs(case.folder.store().reading(), &case.config);
         board.expect("the board").unread
     };
     assert_eq!(unread(), [].into());

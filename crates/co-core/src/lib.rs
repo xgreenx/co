@@ -18,6 +18,7 @@ mod build_machine;
 mod change_notes;
 mod chat;
 mod clock;
+mod code_at;
 mod code_language;
 pub mod company;
 mod conclusion;
@@ -104,6 +105,7 @@ pub use clock::{
     Clock,
     SystemClock,
 };
+pub use code_at::CodeAt;
 pub use code_language::CodePath;
 pub use conclusion::{
     Conclusion,

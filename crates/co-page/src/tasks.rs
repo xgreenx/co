@@ -364,7 +364,7 @@ impl Serves for OpenTasks {
         let carried = (self.carried)();
         let judged = Judged {
             movers: &*self.movers,
-            carried: (*carried).as_ref(),
+            carried: &*carried,
             now: self.store.now().into(),
         };
         let heads = open

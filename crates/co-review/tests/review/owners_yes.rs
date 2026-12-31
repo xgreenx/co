@@ -11,6 +11,7 @@ use co_review::{
     owners_yes::OwnersYes,
 };
 use co_store::task::{
+    ByThread,
     NoCarry,
     Tasks as _,
     Turn,
@@ -47,7 +48,10 @@ impl Shop {
 
     fn turn_of(&self, change: ChangeId) -> Outcome<Turn> {
         let task = self.desk.store().load(&self.desk.task)?;
-        let turn = task.turns(&mut NoCarry).turn(&ChangeName::from(change))?;
+        let turn = task
+            .turns(&mut NoCarry)
+            .by(&ByThread)
+            .turn(&ChangeName::from(change))?;
         turn.ok_or_else(|| "no turn".into())
     }
 }

@@ -72,9 +72,7 @@ jobs:
               sh .github/again.sh sh clippy/fetch.sh "$RUST"
               python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
               # Fails for a change whose file has another name or shape than CHANGELOG.md takes.
-              python3 -I changes/changes.py > /dev/null
-              # What gives `co` its next number, with a stand-in for GitHub.
-              python3 -I changes/number_test.py
+              cargo run --locked --quiet -p co-changes > /dev/null
               # The script of our lints for JavaScript and TypeScript, on the compiler that its lock file names.
               (cd crates/co-callers/script && npm ci --ignore-scripts --no-audit --no-fund && node --test)
     steps: &steps
@@ -148,7 +146,8 @@ jobs:
 
       - name: Choose the tests
         # A pull request tests the crates it touches and all that depend on them, on every other change the whole. The
-        # test of the layers reads every crate's manifest. No test reads the texts named here. A `Cargo.lock`
+        # test of the layers reads every crate's manifest. Of the texts named here a test reads the notes in `changes/`
+        # alone, which the lints read too. A `Cargo.lock`
         # where only names in lists of dependencies change follows the manifest of the crate they belong to; any other
         # line, a name with its version among them, may change every crate.
         if: matrix.nextest

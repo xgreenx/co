@@ -59,6 +59,7 @@ mod looktells;
 mod mcpserver;
 mod mergelooks;
 mod moves;
+mod needed;
 mod news;
 mod next;
 mod notesources;

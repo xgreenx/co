@@ -180,6 +180,12 @@ impl Standing {
     }
 }
 
+/// What hears that the daemon goes by other settings.
+pub trait HearsSettings: Send + Sync {
+    /// Looks again at what goes by them.
+    fn settings_moved(&self);
+}
+
 /// What hears each of GitHub's events as it arrives.
 pub trait Hears: Send + Sync {
     /// Takes `event` in.

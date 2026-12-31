@@ -73,6 +73,7 @@ use co_store::{
     },
     task::{
         Ahead as _,
+        ByThread,
         Carries,
         LoadError,
         NoCarry,
@@ -283,7 +284,8 @@ impl Case {
 
     /// The queue now, its standing members `standing`, read with `carry`.
     fn queue(&self, standing: &Seating, carry: &mut impl Carries) -> Queue {
-        Queue::of(&self.store, standing, carry, &|_| false).expect("the queue")
+        Queue::of(&self.store, standing, (carry, &ByThread), &|_| false)
+            .expect("the queue")
     }
 
     /// The queue now, with no standing member and the carry of a merge of main.
@@ -444,8 +446,11 @@ fn a_read_ahead_reads_several_prs_at_once() {
         Carry::monotonic(),
     );
     carry.read_ahead(&store).expect("the tasks");
-    let queue = carry
-        .lend(|carry| Queue::read(&store, &StaffLimits::default(), carry, &|_| false));
+    let queue = carry.lend(|carry| {
+        Queue::read(&store, &StaffLimits::default(), (carry, &ByThread), &|_| {
+            false
+        })
+    });
     let queue = queue.expect("the queue");
     assert_eq!(queue.unread, []);
     assert_eq!(

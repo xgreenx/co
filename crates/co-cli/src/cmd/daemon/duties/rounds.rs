@@ -24,6 +24,7 @@ impl Starting<'_> {
             room: Arc::clone(&self.duties.sends.room),
             carry: Arc::clone(&daemon.carry),
             settings: daemon.settings.clone(),
+            turns: self.common.tells_carried(),
             looked: Looked::default(),
         };
         self.start(rounds)
