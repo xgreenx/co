@@ -620,14 +620,14 @@ fn a_file_inside_a_mail_has_the_size_that_slack_says_of_it_alone() {
     let size = PICTURE.len();
     let without = inside("F0IN", size).replace(&format!(r#""size":{size},"#), "");
     assert!(!without.contains("size"), "{without}");
-    for file in [inside("F0IN", size * 4 / 3), without] {
+    for file in [[inside("F0IN", size * 4 / 3)], [without]] {
         let kept = info(&kept("in.png", PICTURE));
-        let mail = holding(&[file.clone()]);
+        let mail = holding(&file);
         let slack =
             slack(&[(REPLIES, &[mail]), (INFO, &[kept])]).holding("in.png", PICTURE);
         let came = on_a_mail(slack, Office::that_reads(Ask::Question));
         let read = FileContent::Read(PICTURE.to_vec().into());
-        assert_eq!(came.inside(), [read], "{file}");
+        assert_eq!(came.inside(), [read], "{file:?}");
     }
 }
 
