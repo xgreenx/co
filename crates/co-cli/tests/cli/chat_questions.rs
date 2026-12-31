@@ -34,6 +34,7 @@ use co_cli::cmd::slack::{
         TellsForgotten,
         TellsForgottenTalk,
         TellsNews,
+        TellsWhichForgotten,
     },
 };
 use co_core::{
@@ -88,6 +89,7 @@ use co_slack::{
     TalkBefore,
     Team,
     TeamQuestion,
+    WhichForgottenRoute,
 };
 use co_store::roster::Directory;
 use jiff::SignedDuration;
@@ -692,6 +694,10 @@ impl Daemon for Through {
                 let tells = TellsForgotten(Arc::clone(&self.0));
                 ForgottenRoute::reply(ask, |messages| tells.serve(messages))
             }
+            WhichForgottenRoute::NAME => {
+                let tells = TellsWhichForgotten(Arc::clone(&self.0));
+                WhichForgottenRoute::reply(ask, |messages| tells.serve(messages))
+            }
             ForgottenTalkRoute::NAME => {
                 let tells = TellsForgottenTalk(Arc::clone(&self.0));
                 ForgottenTalkRoute::reply(ask, |talk| tells.serve(talk))
@@ -736,6 +742,8 @@ fn a_question_goes_through_the_door_and_its_answer_comes_back() -> Outcome {
         .file
         .change(|handed| handed.forget([unthreaded(ask.message.clone())], now))?;
     assert!(door.forgot_any(&messages).expect("an answer"));
+    let forgotten = door.forgotten(&messages).expect("an answer");
+    assert_eq!(forgotten, [ask.message.clone()]);
     for (n, is_forgotten) in [(9, true), (1, false)] {
         let talk = TalkBefore {
             message: message(n),

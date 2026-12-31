@@ -74,6 +74,7 @@ pub use door::{
     RulesRoute,
     SettingsRoute,
     ShelfRoute,
+    WhichForgottenRoute,
 };
 pub use event::{
     Heard,

@@ -262,6 +262,7 @@ use super::{
             TellsForgotten,
             TellsForgottenTalk,
             TellsNews,
+            TellsWhichForgotten,
         },
         try_answers::{
             BasisRoute,
@@ -1080,6 +1081,7 @@ impl Daemon {
             kept(TakesQuestions(Arc::clone(&tasks))),
             kept(CancelsTasks(Arc::clone(&tasks))),
             kept(TellsForgotten(Arc::clone(&tasks))),
+            kept(TellsWhichForgotten(Arc::clone(&tasks))),
             kept(TellsForgottenTalk(Arc::clone(&tasks))),
             kept(TellsNews(Arc::clone(&tasks))),
         ];
