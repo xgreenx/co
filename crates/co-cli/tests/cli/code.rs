@@ -1268,7 +1268,7 @@ fn lines_bring_the_whole_functions_that_hold_them() -> Outcome {
         Of("stop", "other/main.rs", [6, 6, 8], false, false, &[]),
     ])?;
     let files = world.code(&["main.rs:3-7"])?;
-    let told = "2 files end with `main.rs:3-7`:\n- other/main.rs\n- src/main.rs\n";
+    let told = "2 files end with `main.rs:3-7`: ask for one by more of its path.\n- other/main.rs\n- src/main.rs\n";
     assert!(files.stdout.contains(told), "{files}");
     Ok(())
 }
