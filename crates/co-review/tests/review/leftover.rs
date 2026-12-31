@@ -1,6 +1,9 @@
 //! The row for what a merged request left open: what stands in it, and that no finding stands in two.
 
-use std::fs;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
 use co_core::{
     Body,
@@ -104,8 +107,7 @@ impl Desk {
     fn left_over_of(&self, url: &str) -> Outcome<Option<String>> {
         let change = ChangeName::from(pull(url));
         let rows = self.co("manager").leave_over(self.id(), &change)?;
-        let ids: Vec<&str> = rows.iter().map(|one| one.row.as_str()).collect();
-        Ok((!ids.is_empty()).then(|| ids.join(", ")))
+        Ok((!rows.is_empty()).then(|| rows.join(", ")))
     }
 
     /// The request `url` of dev-9 for the row `row`.
@@ -134,7 +136,17 @@ impl Desk {
         by: &str,
         findings: Vec<Tags>,
     ) -> Outcome<Option<String>> {
-        self.requests(url, "A")?;
+        self.merges_for((url, "A"), by, findings)
+    }
+
+    /// The same of the request `url` for the row `row`.
+    fn merges_for(
+        &self,
+        (url, row): (&str, &str),
+        by: &str,
+        findings: Vec<Tags>,
+    ) -> Outcome<Option<String>> {
+        self.requests(url, row)?;
         let left = Verdict {
             findings,
             ..approve(url, "developer", &["developer"])
@@ -412,37 +424,35 @@ fn a_row_under_review_or_over_takes_no_finding() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out who has the row that takes a finding, and its builder never hears of it; or name somebody for a new row.
+/// Break: put a finding of the row's own request into that row, which this merge ends, so nobody mends it.
 #[test]
-fn a_row_that_takes_a_finding_names_who_has_it() -> Outcome {
+fn a_row_that_its_own_merge_ends_takes_no_finding() -> Outcome {
     let desk = desk("")?;
-    let gate = || finding(Severity::Low, "src/gate.rs:3");
-    desk.merges_with(ONE, "peer", vec![gate()])?;
-    let line = desk.row_line("Left21");
-    let taken = line.replace("| dev-9 |", "| dev-9 (took; was dev-9) |");
-    assert_ne!(taken, line);
-    let plan = desk.file("plan.md").replace(&line, &taken);
-    fs::write(desk.path("plan.md"), plan)?;
+    let gate = || vec![finding(Severity::Low, "src/gate.rs:3")];
+    desk.merges_with(ONE, "peer", gate())?;
+    let own = pr!(22);
+    let took = desk.merges_for((own, "Left21"), "peer", gate())?;
+    assert_eq!(took.as_deref(), Some("Left22"));
 
-    let url = pr!(22);
-    desk.requests(url, "A")?;
-    let left = Verdict {
-        findings: vec![gate(), finding(Severity::Low, "src/lock.rs:9")],
-        ..approve(url, "developer", &["developer"])
-    };
-    desk.write_as("peer", left)?;
-    let merged = PrSettled {
-        url: pull(url).into(),
-        state: PrState::Merged,
-    };
-    desk.write_as("manager", merged)?;
-    let change = ChangeName::from(pull(url));
-    let rows = desk.co("manager").leave_over(desk.id(), &change)?;
-    let rows: Vec<(&str, Option<&str>)> = rows
-        .iter()
-        .map(|one| (one.row.as_str(), one.taker.as_deref()))
-        .collect();
-    assert_eq!(rows, [("Left21", Some("dev-9")), ("Left22", None)]);
+    let merged = BTreeSet::from([ChangeName::from(pull(own))]);
+    desk.co("manager")
+        .end_merged(desk.id(), "Left21", &merged)?;
+    let line = desk.row_line("Left21");
+    assert!(line.contains("| done |"), "{line}");
+    let line = desk.row_line("Left22");
+    assert!(line.contains("| open |"), "{line}");
+    assert!(line.contains("src/gate.rs:3"), "{line}");
+    Ok(())
+}
+
+/// Break: put a small finding into the row of what a person merged over.
+#[test]
+fn a_row_of_a_grave_finding_takes_no_small_one() -> Outcome {
+    let desk = desk("")?;
+    let gate = |severity| vec![finding(severity, "src/gate.rs:3")];
+    desk.merges_with(ONE, "peer", gate(Severity::Medium))?;
+    let took = desk.merges_with(pr!(22), "peer", gate(Severity::Low))?;
+    assert_eq!(took.as_deref(), Some("Left22"));
     Ok(())
 }
 

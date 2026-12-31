@@ -22,6 +22,7 @@ use co_core::{
     Event,
     Group,
     Groups as _,
+    Leftover,
     MANAGER,
     Message,
     NamesChange,
@@ -274,15 +275,6 @@ pub struct Handover {
     pub done: String,
     /// The branch of origin with that commit.
     pub branch: Option<PushRef>,
-}
-
-/// A row of the plan that took findings which a merge left open.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TookFindings {
-    /// Its id.
-    pub row: String,
-    /// The name of the member who had taken it before; none for a new row, and for one that nobody has.
-    pub taker: Option<String>,
 }
 
 /// What came of a request that its reviewers sent back.
@@ -1084,6 +1076,28 @@ impl Task {
         }
         changes.retain(|change| !self.kept_findings(change).is_empty());
         changes.into_iter().collect()
+    }
+
+    /// The lines that say which findings a row of the plan holds, in order: a row that took more later has several.
+    pub fn held_in_rows(&self) -> impl Iterator<Item = &Leftover> {
+        let events = self.held.iter().filter_map(|&at| self.events.get(at));
+        events.filter_map(|event| match &event.body {
+            Body::Leftover(held) => Some(&**held),
+            _ => None,
+        })
+    }
+
+    /// Whether a medium or a high finding is among those that `held` names.
+    pub fn is_serious(&self, held: &Leftover) -> bool {
+        self.verdicts().any(|given| {
+            let by = self.member_id(given.session);
+            (1..).zip(&given.body.findings).any(|(number, tags)| {
+                tags.severity > Some(Severity::Low)
+                    && held.findings.iter().any(|one| {
+                        one.by == by && one.at == given.at && one.finding == number
+                    })
+            })
+        })
     }
 
     /// The verdicts in `role` on a PR of other members than its author that leave a finding open and are no standing

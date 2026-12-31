@@ -220,7 +220,6 @@ pub use turn::{
     Seated,
     SinceSize,
     TAKE_BACK,
-    TookFindings,
     Turn,
     Turns,
 };
@@ -575,6 +574,8 @@ pub struct Task {
     pub went_into: ByChange<ChangeName>,
     /// The findings of each merged change that a row of the plan holds.
     pub left_over: ByChange<Vec<Raised>>,
+    /// Where in `events` the lines stand that say which findings a row of the plan holds, in order.
+    pub held: Vec<usize>,
     /// Where in `events` the verdicts stand, in order.
     pub judged: Vec<usize>,
     /// Where in `events` the notes to the owner stand, in order.
@@ -1004,6 +1005,7 @@ impl Task {
                 self.links_repo(link.as_ref());
             }
             Body::Leftover(left) => {
+                self.held.push(self.events.len());
                 let change = left.url.of(&*self).first().into_owned();
                 let mut held = self.left_over.get(&change).cloned().unwrap_or_default();
                 held.extend(left.findings.iter().cloned());

@@ -5,7 +5,6 @@ use co_core::{
     Refusal,
     TaskId,
 };
-use co_store::task::TookFindings;
 use co_watch::leftover::{
     LeftoverDuty,
     WritesLeftover,
@@ -21,11 +20,7 @@ use crate::cmd::daemon::{
 struct LiveLeftover(LiveLooks);
 
 impl WritesLeftover for LiveLeftover {
-    fn write(
-        &self,
-        task: &TaskId,
-        change: &ChangeName,
-    ) -> Result<Vec<TookFindings>, Refusal> {
+    fn write(&self, task: &TaskId, change: &ChangeName) -> Result<Vec<String>, Refusal> {
         let set = self.0.settings();
         Ok(self.0.company(&set).leave_over(task, change)?)
     }

@@ -2,7 +2,7 @@
 //! somebody mends it. With a medium or a high one, which a person merged over, the row stands first in its task. The row and
 //! the line that says which findings it holds are one write, so a finding stands in one row alone, however often this runs. A
 //! small finding on a file that an open row of small findings names already goes into that row, while none of its requests is
-//! open. Any other that comes later makes a row of its own.
+//! open and no merged one ends it. Any other that comes later makes a row of its own.
 
 use std::{
     cmp::Reverse,
@@ -15,7 +15,6 @@ use std::{
 };
 
 use co_core::{
-    Body,
     Cell as _,
     ChangeName,
     DEVELOPER,
@@ -46,7 +45,6 @@ use co_store::{
         OpenFinding,
         Task,
         Tasks as _,
-        TookFindings,
     },
 };
 
@@ -152,30 +150,22 @@ impl<'t> Left<'t> {
         }
     }
 
-    /// Takes out the small findings that open rows of small findings of `plan` take, by the row that takes them: each names the
-    /// finding's file in the same repository, and none of its requests is open, whose reviews would not have read it.
+    /// Whether the row `id` takes a small finding: `co` made it for small ones alone, no request of it is open, whose reviews
+    /// would not have read the finding, and none that merged ends it, with which the finding would be over unmended.
+    fn is_joined(&self, id: &str) -> bool {
+        let task = self.task;
+        let mut held = task.held_in_rows().filter(|held| held.row == id).peekable();
+        held.peek().is_some()
+            && !held.any(|held| task.is_serious(held))
+            && task.open_requests_of(id, Of::Any).next().is_none()
+            && !task.ends_by(id, &task.merged_for(id))
+    }
+
+    /// Takes out the small findings that open rows of `plan` take, by the row that [takes](Left::is_joined) them: each names
+    /// the finding's file in the same repository.
     fn joining(&mut self, plan: &Plan) -> BTreeMap<String, Left<'t>> {
-        let made = self
-            .task
-            .events
-            .iter()
-            .filter_map(|event| match &event.body {
-                Body::Leftover(made) => Some(made.row.as_str()),
-                _ => None,
-            });
-        let made: BTreeSet<&str> = made.collect();
-        let rows: Vec<Row> = plan
-            .open_rows()
-            .into_iter()
-            .filter(|row| {
-                made.contains(row.id())
-                    && self
-                        .task
-                        .open_requests_of(row.id(), Of::Any)
-                        .next()
-                        .is_none()
-            })
-            .collect();
+        let mut rows = plan.open_rows();
+        rows.retain(|row| self.is_joined(row.id()));
         let mut joining: BTreeMap<String, Left<'t>> = BTreeMap::new();
         for one in mem::take(&mut self.findings) {
             let file = Place(&one.tags.place).word();
@@ -331,7 +321,7 @@ impl Company<'_> {
         &mut self,
         task_id: &TaskId,
         change: &ChangeName,
-    ) -> Result<Vec<TookFindings>, CompanyError> {
+    ) -> Result<Vec<String>, CompanyError> {
         let store = self.store;
         let staff = self.staff()?;
         let steps: Vec<StepText> = STEPS
@@ -379,14 +369,7 @@ impl Company<'_> {
             for (id, part) in &joining {
                 self.append(write, task_id.as_str(), part.held_by(id).into(), None)?;
             }
-            let taker = |id: &str| held.open_row(id)?.taker().map(str::to_owned);
-            let mut rows: Vec<TookFindings> = joining
-                .into_keys()
-                .map(|row| TookFindings {
-                    taker: taker(&row),
-                    row,
-                })
-                .collect();
+            let mut rows: Vec<String> = joining.into_keys().collect();
             if !has_own {
                 return Ok(rows);
             }
@@ -402,10 +385,7 @@ impl Company<'_> {
                 self.put_within(write, &Put::Row { row, at }, None)?;
             }
             self.append(write, task_id.as_str(), left.held_by(&id).into(), None)?;
-            rows.push(TookFindings {
-                row: id,
-                taker: None,
-            });
+            rows.push(id);
             Ok(rows)
         })
     }

@@ -10,9 +10,11 @@ use std::{
 };
 
 use co_core::{
+    Body,
     ChangeName,
     Decision,
     Fix,
+    Leftover,
     PrSettled,
     PrState,
     Refusal,
@@ -29,6 +31,7 @@ use co_fixtures::{
         pull,
         session,
         subject,
+        takes,
         verdict_of,
     },
 };
@@ -36,7 +39,6 @@ use co_messages::{
     members::KeptStaff,
     messages::mailroom::Runners,
 };
-use co_store::task::TookFindings;
 use co_watch::{
     duty::Passed,
     leftover::{
@@ -58,23 +60,17 @@ const NOW: &str = "2026-12-18T00:00:00Z";
 struct Asked {
     changes: Arc<Mutex<Vec<String>>>,
     refuses: bool,
-    /// The rows that took them.
-    rows: Vec<TookFindings>,
 }
 
 impl WritesLeftover for Asked {
-    fn write(
-        &self,
-        task: &TaskId,
-        change: &ChangeName,
-    ) -> Result<Vec<TookFindings>, Refusal> {
+    fn write(&self, task: &TaskId, change: &ChangeName) -> Result<Vec<String>, Refusal> {
         self.changes
             .lock()
             .unwrap()
             .push(format!("{task} {change}"));
         match self.refuses {
             true => Err(Refusal::new("the plan is locked")),
-            false => Ok(self.rows.clone()),
+            false => Ok(Vec::new()),
         }
     }
 }
@@ -162,32 +158,53 @@ fn a_write_that_fails_is_kept_as_tried() {
     assert_eq!(error, Some("the plan is locked"));
 }
 
-/// Breaks: say nothing to who has the row that took a finding; or say it of a new row, or of one that nobody has.
+/// Breaks: say nothing to who has the row that took a finding, or lose it with a turn that failed or a write of another request
+/// that did; say it twice; or say it of the finding that a row was made for, or of a row that nobody has.
 #[test]
 fn who_has_a_row_hears_of_the_findings_that_came_to_it() {
     let desk = desk();
-    let work = format!("developer/work/{TASK}/Left9");
-    desk.hire("local_peer", "dry-peer", "developer");
-    desk.works(&[(&work, "local_peer")], &[(&work, "local_peer")]);
-    let row = |row: &str, taker: Option<&str>| TookFindings {
-        row: row.to_owned(),
-        taker: taker.map(str::to_owned),
+    desk.hire("local_developer", "dry-developer", "developer");
+    let work = format!("developer/work/{TASK}/Left31");
+    desk.works(&[(&work, "local_developer")], &[(&work, "local_developer")]);
+    let writes = |body: Body| {
+        let by = session("local_developer");
+        desk.tasks.append(TASK, &by, body, None).unwrap();
     };
-    let asked = Asked {
-        rows: vec![row("Left9", Some("dry-peer")), row("Left31", None)],
-        ..Asked::default()
+    let holds = |row: &str, url: &str| {
+        let held = Leftover {
+            url: ChangeName::from(pull(url)).into(),
+            row: row.to_owned(),
+            findings: Vec::new(),
+        };
+        writes(held.into());
     };
-    desk.at(NOW);
-    let Passed::Told(ids) = desk.duties.turn(&mut desk.hands_over(asked)) else {
-        panic!("the turn did not run")
-    };
-    // One for each of the two requests that merged.
-    assert_eq!(ids.len(), 2);
-    for (id, url) in ids.into_iter().zip([SMALL, LARGE]) {
-        let sent = desk.room.logged(id);
-        assert_eq!(sent.to, slice::from_ref(&work));
-        for part in [url, "your row Left9", "`co take T-0001 Left9`"] {
-            assert!(sent.text.contains(part), "{part}: {}", sent.text);
-        }
+    for (row, url) in [("Left31", SMALL), ("Left32", LARGE)] {
+        holds(row, url);
     }
+    writes(takes("Left31"));
+    let mut duty = desk.hands_over(Asked {
+        refuses: true,
+        ..Asked::default()
+    });
+    desk.at(NOW);
+    let told = |passed: Passed| match passed {
+        Passed::Told(ids) => ids,
+        _ => panic!("the turn did not run"),
+    };
+    assert!(told(desk.duties.turn(&mut duty)).is_empty());
+
+    for row in ["Left31", "Left32"] {
+        holds(row, OPEN);
+    }
+    assert_eq!(desk.failing_after(0).turn(&mut duty), Passed::Failed);
+    let ids = told(desk.duties.turn(&mut duty));
+    let [id] = ids[..] else {
+        panic!("{} messages", ids.len())
+    };
+    let sent = desk.room.logged(id);
+    assert_eq!(sent.to, slice::from_ref(&work));
+    for part in [OPEN, "your row Left31", "`co take T-0001 Left31`"] {
+        assert!(sent.text.contains(part), "{part}: {}", sent.text);
+    }
+    assert!(told(desk.duties.turn(&mut duty)).is_empty());
 }
