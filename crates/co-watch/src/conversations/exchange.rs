@@ -944,6 +944,22 @@ impl<C: Chats> Exchange<C> {
         Ok(Some(one))
     }
 
+    /// The same. A chat that runs may name another conversation for a moment: it is awaited then, and looked at again after that,
+    /// since what it corrected before rings nothing.
+    fn begin_or_await(
+        &self,
+        roster: &Roster,
+        next: &Next,
+        now: Timestamp,
+    ) -> Result<Option<Move>, Refusal> {
+        let one = self.begin(roster, next, now)?;
+        if one.is_some() || !self.chats.runs(&next.session)? {
+            return Ok(one);
+        }
+        self.chats.awaits(&next.session)?;
+        self.begin(roster, next, now)
+    }
+
     /// Whether something keeps the chat of `session` as it is. The duty looks again as that ends.
     pub(crate) fn is_kept(&self, session: &str) -> Result<bool, Refusal> {
         let why = self.chats.keeps(session)?;
@@ -1468,20 +1484,14 @@ impl<C: Chats> Duty for Exchange<C> {
                 }
                 let one = match ended {
                     Some(one) => Some(one),
-                    None => self.begin(&roster, &next, now)?,
+                    None => self.begin_or_await(&roster, &next, now)?,
                 };
                 match one {
                     Some(one) => {
                         moves.insert(next.session, one);
                     }
-                    // Its process may name another conversation for a moment. Looked at again once it is awaited: it may name the
-                    // right one since.
-                    None if self.chats.runs(&next.session)? => {
-                        self.chats.awaits(&next.session)?;
-                        if let Some(one) = self.begin(&roster, &next, now)? {
-                            moves.insert(next.session, one);
-                        }
-                    }
+                    // It is awaited.
+                    None if self.chats.runs(&next.session)? => {}
                     None => asleep.push((next.session, next.action)),
                 }
             }
