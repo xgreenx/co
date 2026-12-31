@@ -447,7 +447,7 @@ impl<H: HandsOver> Duty for RoundTells<H> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(CountNews::of_the_reviews(&self.room))))
+        Ok(Some(CountNews::of_the_reviews(&self.room)))
     }
 
     fn pass(

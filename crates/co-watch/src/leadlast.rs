@@ -374,7 +374,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(CountNews::of_the_reviews(&self.sends.room))))
+        Ok(Some(CountNews::of_the_reviews(&self.sends.room)))
     }
 
     fn pass(
