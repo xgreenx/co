@@ -50,6 +50,7 @@ use crate::{
             Indexed,
             Plain,
             Reader,
+            Unread,
         },
         hook::{
             call::ToolCall,
@@ -64,6 +65,7 @@ use crate::{
                 HookAdditions,
                 Kept,
             },
+            reads::Named,
             searched::Searches as _,
             seen::{
                 Seen,
@@ -118,21 +120,22 @@ trait ShowsCode {
     /// Whether it may have: a cheap look, so that no other call waits for more.
     fn may_show_code(&self) -> bool;
 
-    /// The files that its words name, with the commit that they are read at where one stands before each.
-    fn names_files(&self) -> (Option<String>, BTreeSet<String>);
+    /// What it reads, by its words.
+    fn names(&self) -> Named;
 
-    /// The files that the lines of its answer name, as those of a search do.
-    fn hit_files(&self) -> impl Iterator<Item = &str>;
+    /// The lines of its answer that name a file, as those of a search do.
+    fn hits(&self) -> impl Iterator<Item = Line<'_>>;
 
     /// What it showed.
     fn showed(&self) -> &str;
 }
 
 /// Whether the end of `path` is that of a file, which no option and no number has.
-fn is_file(path: &str) -> bool {
+pub(crate) fn is_file(path: &str) -> bool {
     let end = Path::new(path).extension().and_then(|end| end.to_str());
     end.is_some_and(|end| end.chars().all(|sign| sign.is_ascii_alphabetic()))
         && !path.contains(['$', '*', '{'])
+        && !path.starts_with("//")
 }
 
 impl ShowsCode for ToolCall {
@@ -147,43 +150,25 @@ impl ShowsCode for ToolCall {
                 "Bash" | "Grep" => {
                     !self.showed().is_empty()
                         && !self.tool_input.programs().any(is_elsewhere)
-                        && !(self.names_files().1.is_empty()
-                            && self.hit_files().next().is_none())
+                        && (self.hits().next().is_some() || self.names().has_files())
                 }
                 _ => false,
             }
     }
 
-    fn names_files(&self) -> (Option<String>, BTreeSet<String>) {
-        if let Some(path) = &self.tool_input.file_path {
-            return (None, BTreeSet::from([path.clone()]));
-        }
+    fn names(&self) -> Named {
+        let given = &self.tool_input;
         // Grep's lines name no file where it looks in one alone.
-        if let Some(path) = self.tool_input.path.as_ref().filter(|path| is_file(path)) {
-            return (None, BTreeSet::from([path.clone()]));
+        let alone = given.path.as_ref().filter(|path| is_file(path));
+        if let Some(path) = given.file_path.as_ref().or(alone) {
+            return Named::in_folder(path);
         }
-        let mut commits = BTreeSet::new();
-        let mut files = BTreeSet::new();
-        // A sign in a quoted pattern may part a file from its command, so each word counts.
-        for word in self.tool_input.typed() {
-            let (commit, path) = match word.split_once(':') {
-                Some((commit, path)) => (Some(commit), path),
-                None => (None, word),
-            };
-            if is_file(path) {
-                commits.insert(commit);
-                files.insert(path.to_owned());
-            }
-        }
-        // Of several commits none tells which one a line is of.
-        match commits.len() {
-            0 | 1 => (commits.pop_first().flatten().map(str::to_owned), files),
-            _ => (None, BTreeSet::new()),
-        }
+        Named::of(&given.valued(), &self.hits().collect::<Vec<_>>())
     }
 
-    fn hit_files(&self) -> impl Iterator<Item = &str> {
-        self.showed().lines().filter_map(|line| Line::of(line).path)
+    fn hits(&self) -> impl Iterator<Item = Line<'_>> {
+        let lines = self.showed().lines().map(Line::of);
+        lines.filter(|line| line.path.is_some())
     }
 
     fn showed(&self) -> &str {
@@ -198,7 +183,9 @@ impl ShowsCode for ToolCall {
 }
 
 /// A line of an answer, as `grep`, `grep -n`, `cat -n` or `sed` writes it.
-struct Line<'l> {
+pub(crate) struct Line<'l> {
+    /// The commit before the file, as `git grep` writes it.
+    pub commit: Option<&'l str>,
     /// The file, where it names one.
     path: Option<&'l str>,
     /// Its number there, where it tells that.
@@ -211,6 +198,7 @@ impl<'l> Line<'l> {
         if let Some((number, text)) = Line::numbered(line) {
             let number = Some(number);
             return Line {
+                commit: None,
                 path: None,
                 number,
                 text,
@@ -226,13 +214,19 @@ impl<'l> Line<'l> {
             Some((path, rest)) => (Some(path), rest),
             None => (None, line),
         };
+        let (commit, path) = match path.and_then(|path| path.split_once(':')) {
+            Some((commit, path)) => (Some(commit), Some(path)),
+            None => (None, path),
+        };
         match Line::numbered(rest).filter(|_| path.is_some()) {
             Some((number, text)) => Line {
+                commit,
                 path,
                 number: Some(number),
                 text,
             },
             None => Line {
+                commit,
                 path,
                 number: None,
                 text: rest,
@@ -241,7 +235,7 @@ impl<'l> Line<'l> {
     }
 
     /// The number that `line` begins with, and what stands behind it.
-    fn numbered(line: &'l str) -> Option<(usize, &'l str)> {
+    pub(crate) fn numbered(line: &'l str) -> Option<(usize, &'l str)> {
         let line = line.trim_start();
         let digits = line.find(|sign: char| !sign.is_ascii_digit())?;
         let (number, rest) = line.split_at(digits);
@@ -394,6 +388,7 @@ impl BesideHook {
         if !call.may_show_code() {
             return Ok(None);
         }
+        let call = &call.with_values();
         let home = ctx.company.home()?;
         let conversation: Conversation = session_id.parse().map_err(Refusal::of)?;
         let Some(folder) = call.works_in(cwd.as_deref(), home) else {
@@ -405,9 +400,25 @@ impl BesideHook {
             false => folder.parent().map(Path::to_owned).unwrap_or_default(),
         };
         let names = call.searched();
-        let (commit, mut files) = call.names_files();
+        let hits: Vec<Line<'_>> = call.hits().collect();
+        let mut named = call.names();
+        named.takes_hits(&hits);
         let answer = call.showed();
-        files.extend(call.hit_files().map(str::to_owned));
+        let is_told = named.commits.iter().all(|commit| !commit.contains('$'));
+        // Of several commits none tells which one a line is of.
+        if named.commits.len() > 1 || !is_told {
+            return Ok(None);
+        }
+        let is_searched = named.is_searched_at_commit();
+        let commit = named.commits.pop_first();
+        let (mut files, others) = match commit {
+            Some(_) => (named.at_commit, named.in_folder),
+            None => (named.in_folder, BTreeSet::new()),
+        };
+        let is_read =
+            |hit: &&Line<'_>| commit.is_none() || hit.commit.is_some() || is_searched;
+        let hits = hits.iter().filter(is_read).filter_map(|hit| hit.path);
+        files.extend(hits.map(str::to_owned));
         // Grep names files from where the conversation stands, whatever folder it looks in.
         if call.tool_name == "Grep"
             && let Some(cwd) = cwd.as_deref().map(Path::new)
@@ -415,12 +426,21 @@ impl BesideHook {
             let whole = |file: &String| cwd.join(file).to_string_lossy().into_owned();
             files = files.iter().map(whole).collect();
         }
-        let indexed = Indexed::at(&folder, commit.as_deref(), &ctx.company, |_| None)?;
+        let indexed =
+            match Indexed::at(&folder, commit.as_deref(), &ctx.company, |_| None) {
+                // A conversation may stand anywhere, and a word before a `:` may be no commit, as that of an address.
+                Err(Unread::NoClone(_) | Unread::NoCommit { .. }) => return Ok(None),
+                indexed => indexed?,
+            };
         let Some(indexed) = indexed else {
             return Ok(None);
         };
         let runner = SteadyGit::default();
         let mut source = indexed.source(&runner)?;
+        // Nor does one tell whether a line is of the commit or of the folder.
+        if !indexed.texts(&mut source, (&others, &folder))?.is_empty() {
+            return Ok(None);
+        }
         let texts = indexed.texts(&mut source, (&files, &folder))?;
         let read = shown_in(answer, &texts);
         // Nothing is looked for in a clone of which the answer shows no line.

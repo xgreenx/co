@@ -30,7 +30,13 @@ impl Quote {
         if quoted.chars().count() > CHARS {
             quoted = quoted.chars().take(CHARS - 1).chain(['…']).collect();
         }
-        let marked: Vec<String> = quoted
+        Quote::whole(&quoted)
+    }
+
+    /// The quote of all of `text`, for one whose length its caller bounds.
+    pub fn whole(text: &str) -> Quote {
+        let marked: Vec<String> = text
+            .trim()
             .every_line()
             .into_iter()
             .map(|line| format!("> {line}"))

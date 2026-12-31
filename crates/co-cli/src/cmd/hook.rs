@@ -25,6 +25,7 @@ pub mod mac;
 pub mod notes;
 pub mod plain;
 pub mod post;
+mod reads;
 pub mod refused;
 pub mod searched;
 pub mod seen;
@@ -32,6 +33,7 @@ pub mod settings;
 pub mod shelltoml;
 pub mod triggers;
 pub mod unlisted;
+pub mod values;
 pub mod workplace;
 pub mod write;
 
