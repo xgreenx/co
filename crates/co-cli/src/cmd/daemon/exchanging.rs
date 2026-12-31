@@ -384,10 +384,6 @@ impl Chats for LiveChats {
                 continue;
             };
             let is_row = ahead.group.is_none();
-            // The exchange starts the chat again, and nobody wakes a member at rest.
-            if is_row && roster.rest_of(&member.name).is_some() {
-                continue;
-            }
             // Also while a turn runs there, which keeps the chat: the exchange looks again soon only for one that is named.
             next.push(Next {
                 session: session.clone(),

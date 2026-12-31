@@ -130,11 +130,6 @@ impl Freshness {
         let have = self.looks.assignments(&roster)?;
         let left_open = || self.room.read(|mailroom| mailroom.left_open(session));
         if let Some(ahead) = have.next(session) {
-            // One at rest goes on with its next row once its rest ended.
-            let is_row = ahead.group.is_none();
-            if is_row && roster.rest_of(&member.name).is_some() {
-                return Ok(None);
-            }
             if clears {
                 // The chat keeps the name of its conversation: a clear would give it another.
                 self.next.ring();

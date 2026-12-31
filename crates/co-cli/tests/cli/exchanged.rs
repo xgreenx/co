@@ -535,7 +535,8 @@ fn a_chat_whose_member_is_being_woken_does_not_end() -> Outcome {
 }
 
 /// The member worked on a row, took the next one and has a review too. Breaks: answer the review first, and nothing starts the
-/// chat again; wake a member at rest for its next piece; or move a chat that nobody exchanges.
+/// chat again; wake a member at rest for its next row; keep it from the review that it still ends; or move a chat that nobody
+/// exchanges.
 #[test]
 fn a_next_row_goes_on_before_a_review() -> Outcome {
     for is_exchanged in [true, false] {
@@ -576,8 +577,9 @@ fn a_next_row_goes_on_before_a_review() -> Outcome {
         let now = jiff::Timestamp::now();
         let rest = (now, &StaffLimits::default());
         case.logs(roster.put_to_rest("dry-developer", "local_lead", "a test", rest)?)?;
-        assert_eq!(case.due(RUNS, false)?, None, "one at rest is asked nothing");
-        assert_eq!(moves()?, [""; 0], "nobody wakes one at rest");
+        assert_eq!(moves()?, moving, "it ends its review");
+        let due = case.due(RUNS, false)?;
+        assert_eq!(due.is_some(), is_exchanged, "{due:?}");
     }
     Ok(())
 }

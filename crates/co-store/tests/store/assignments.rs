@@ -45,6 +45,7 @@ use co_store::{
         FOLDER,
         Holds,
         Released,
+        Rest,
         Roster,
         Why,
     },
@@ -363,6 +364,27 @@ fn a_row_goes_before_a_review_and_an_end_moves_nobody() -> Outcome {
         have.iter().any(|one| one.session == BUILDER),
         "it has the row"
     );
+    Ok(())
+}
+
+/// Breaks: go to the row while its member rests, and the review that it still ends is not reached; or go nowhere.
+#[test]
+fn a_member_at_rest_goes_to_its_review_and_to_no_row() -> Outcome {
+    let case = Case::open()?;
+    let first = format!("{BUILDER}-first");
+    case.takes(BUILDER, "Menu", Some(&first))?;
+    case.knows(BUILDER, "first", false, &["Bell"])?;
+    case.staff(Change::Rest(Rest {
+        at: case.now(),
+        name: "builder".to_owned(),
+        by: "local_manager".to_owned(),
+        why: "a test".to_owned(),
+        size: None,
+    }))?;
+    assert_eq!(case.next(BUILDER)?, None);
+    case.assigns(BUILDER, URL)?;
+    let review = case.action(URL)?.to_string();
+    assert_eq!(case.next(BUILDER)?, Some(review));
     Ok(())
 }
 
