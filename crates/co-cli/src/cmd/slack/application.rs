@@ -57,7 +57,7 @@ use jiff::Timestamp;
 
 use crate::Context;
 
-/// What makes Slack's calls: the system's own, which its sandbox lets run.
+/// What makes the calls of Slack and of the API: the system's own, which its sandbox lets run.
 const CURL: &str = "/usr/bin/curl";
 /// The variables that name the two other programs by their real paths, as a sandbox lets no link be followed.
 const GIT: &str = "CO_GIT";
@@ -158,6 +158,15 @@ impl Mind for Answers {
         })
     }
 
+    fn weigh(&self, files: &mut [GivenFile], settings: &SlackSettings) {
+        let prices = Prices::of(&self.build).unwrap_or_else(|error| {
+            tracing::warn!(%error, "slack: files are weighed at the list's prices");
+            Prices::default()
+        });
+        let dollars = settings.limits.dollars_an_answer;
+        self.answerer(settings).weigh(files, dollars, &prices);
+    }
+
     fn clean(&self, files: &mut [GivenFile], settings: &SlackSettings) {
         let dollars = settings.limits.dollars_an_answer;
         self.answerer(settings).clean(files, dollars);
@@ -191,6 +200,7 @@ impl Application {
                 key: ApiKey::read(&folder)
                     .map_err(|error| refused(&format_args!("the API key: {error}")))?,
                 home: home.clone(),
+                curl: PathBuf::from(CURL),
             },
             folder: home,
             env: env.clone(),

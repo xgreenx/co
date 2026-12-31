@@ -460,8 +460,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-changes"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "co-cli"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "cargo_metadata",
  "clap",
@@ -484,6 +495,7 @@ dependencies = [
  "co-review",
  "co-roles",
  "co-run",
+ "co-server",
  "co-session",
  "co-shown",
  "co-slack",
@@ -525,14 +537,17 @@ dependencies = [
  "co-shlex",
  "co-store",
  "co-sys",
+ "hex",
  "indexmap",
  "jiff 0.2.46",
  "nix",
  "percent-encoding",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sha1",
+ "sha2",
  "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
@@ -575,6 +590,7 @@ dependencies = [
  "co-core",
  "co-docker",
  "co-fixtures",
+ "co-github",
  "co-run",
  "co-sys",
  "jiff 0.2.46",
@@ -688,10 +704,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-licences"
+version = "0.1.0"
+dependencies = [
+ "cargo_metadata",
+ "indexmap",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "co-lints"
 version = "0.1.0"
 dependencies = [
  "cargo_metadata",
+ "co-changes",
  "co-core",
  "co-facts",
  "cpd-core",
@@ -785,12 +814,14 @@ name = "co-reader"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "co-command",
  "co-core",
  "co-fixtures",
  "co-github",
  "co-ledger",
  "co-store",
  "co-usage",
+ "flate2",
  "indexmap",
  "jiff 0.2.46",
  "pulldown-cmark",
@@ -920,6 +951,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-server"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "co-core",
+ "co-run",
+ "serde",
+ "sha2",
+ "shlex",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "co-session"
 version = "0.1.0"
 dependencies = [
@@ -1030,12 +1076,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-stranger"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "rustix",
+ "shlex",
+ "signal-hook",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "co-sys"
 version = "0.1.0"
 dependencies = [
+ "co-sys",
  "libc",
+ "objc2-core-foundation",
+ "objc2-disk-arbitration",
  "rustix",
  "tempfile",
+]
+
+[[package]]
+name = "co-trial"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -2244,6 +2317,16 @@ dependencies = [
  "bitflags",
  "dispatch2",
  "objc2",
+]
+
+[[package]]
+name = "objc2-disk-arbitration"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee6933800935dccff2b811f1c5b804eb9b3d3347face044712188624bf547b45"
+dependencies = [
+ "libc",
+ "objc2-core-foundation",
 ]
 
 [[package]]

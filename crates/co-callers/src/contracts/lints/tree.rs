@@ -2,8 +2,10 @@
 
 use serde::Deserialize;
 
-/// The number by which one compile knows a declaration. Those of the language itself are negative.
-pub(crate) type Id = i64;
+pub(crate) use crate::contracts::tree::{
+    Id,
+    Span,
+};
 
 /// The name solc gives a kind of type or call, with its parts: `t_function_barecall_payable$_t_bytes…`.
 #[derive(Debug, Default, Deserialize)]
@@ -68,60 +70,10 @@ impl Kind {
     }
 }
 
-/// Where a node stands: its first byte, its length and the source it is in.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
-#[serde(try_from = "String")]
-pub(crate) struct Place {
-    /// The source, by its number in the compile.
-    pub(crate) source: i64,
-    /// The first byte.
-    pub(crate) start: usize,
-    /// How many bytes it takes.
-    pub(crate) length: usize,
-}
-
-impl Place {
-    /// Whether `other` stands within it.
-    pub(crate) fn holds(self, other: Place) -> bool {
-        self.source == other.source
-            && self.start <= other.start
-            && other.end() <= self.end()
-    }
-
-    /// The first byte behind it.
-    pub(crate) fn end(self) -> usize {
-        self.start + self.length
-    }
-}
-
-/// A place that is no `start:length:source`.
-#[derive(Debug, thiserror::Error)]
-#[error("solc gives the place {0:?}")]
-pub(crate) struct NoPlace(String);
-
-impl TryFrom<String> for Place {
-    type Error = NoPlace;
-
-    fn try_from(text: String) -> Result<Place, NoPlace> {
-        let mut parts = text.split(':');
-        let start = parts.next().and_then(|start| start.parse().ok());
-        let length = parts.next().and_then(|length| length.parse().ok());
-        let source = parts.next().and_then(|source| source.parse().ok());
-        match (start, length, source) {
-            (Some(start), Some(length), Some(source)) => Ok(Place {
-                source,
-                start,
-                length,
-            }),
-            _ => Err(NoPlace(text)),
-        }
-    }
-}
-
 /// A file.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Unit {
-    pub(crate) src: Place,
+    pub(crate) src: Span,
     /// What it declares.
     pub(crate) nodes: Vec<Declared>,
 }
@@ -155,7 +107,7 @@ impl Declared {
 pub(crate) struct Contract {
     pub(crate) id: Id,
     pub(crate) name: String,
-    pub(crate) src: Place,
+    pub(crate) src: Span,
     #[serde(rename = "abstract")]
     pub(crate) is_abstract: bool,
     pub(crate) contract_kind: ContractKind,
@@ -185,7 +137,7 @@ pub(crate) struct Struct {
 pub(crate) struct Function {
     pub(crate) id: Id,
     pub(crate) name: String,
-    pub(crate) src: Place,
+    pub(crate) src: Span,
     /// None for a modifier.
     #[serde(default)]
     pub(crate) kind: Option<FunctionKind>,
@@ -296,7 +248,7 @@ pub(crate) enum Changes {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Invocation {
-    pub(crate) src: Place,
+    pub(crate) src: Span,
     pub(crate) modifier_name: Path,
     #[serde(default)]
     pub(crate) arguments: Option<Vec<Expression>>,
@@ -306,7 +258,7 @@ pub(crate) struct Invocation {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Path {
-    pub(crate) src: Place,
+    pub(crate) src: Span,
     pub(crate) referenced_declaration: Id,
 }
 
@@ -341,7 +293,7 @@ pub(crate) enum Statement {
     },
     #[serde(rename = "ForStatement")]
     For {
-        src: Place,
+        src: Span,
         initialization_expression: Option<Box<Statement>>,
         condition: Option<Expression>,
         loop_expression: Option<Box<Statement>>,
@@ -349,13 +301,13 @@ pub(crate) enum Statement {
     },
     #[serde(rename = "WhileStatement")]
     While {
-        src: Place,
+        src: Span,
         condition: Expression,
         body: Box<Statement>,
     },
     #[serde(rename = "DoWhileStatement")]
     DoWhile {
-        src: Place,
+        src: Span,
         condition: Expression,
         body: Box<Statement>,
     },
@@ -404,24 +356,24 @@ pub(crate) struct Clause {
 #[serde(tag = "nodeType", rename_all_fields = "camelCase")]
 pub(crate) enum Expression {
     Assignment {
-        src: Place,
+        src: Span,
         operator: String,
         left_hand_side: Box<Expression>,
         right_hand_side: Box<Expression>,
     },
     BinaryOperation {
         operator: String,
-        src: Place,
+        src: Span,
         left_expression: Box<Expression>,
         right_expression: Box<Expression>,
     },
     UnaryOperation {
-        src: Place,
+        src: Span,
         operator: String,
         sub_expression: Box<Expression>,
     },
     Conditional {
-        src: Place,
+        src: Span,
         condition: Box<Expression>,
         true_expression: Box<Expression>,
         false_expression: Box<Expression>,
@@ -434,7 +386,7 @@ pub(crate) enum Expression {
         type_descriptions: Kind,
     },
     Identifier {
-        src: Place,
+        src: Span,
         name: String,
         #[serde(default)]
         referenced_declaration: Option<Id>,
@@ -442,7 +394,7 @@ pub(crate) enum Expression {
         type_descriptions: Kind,
     },
     IndexAccess {
-        src: Place,
+        src: Span,
         base_expression: Box<Expression>,
         index_expression: Option<Box<Expression>>,
         #[serde(default)]
@@ -456,7 +408,7 @@ pub(crate) enum Expression {
         type_descriptions: Kind,
     },
     MemberAccess {
-        src: Place,
+        src: Span,
         expression: Box<Expression>,
         member_name: String,
         #[serde(default)]
@@ -466,7 +418,7 @@ pub(crate) enum Expression {
     },
     #[serde(rename = "TupleExpression")]
     Tuple {
-        src: Place,
+        src: Span,
         /// None for a place that is left out.
         components: Vec<Option<Expression>>,
         #[serde(default)]
@@ -480,7 +432,7 @@ pub(crate) enum Expression {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Call {
-    pub(crate) src: Place,
+    pub(crate) src: Span,
     pub(crate) kind: CallKind,
     pub(crate) expression: Box<Expression>,
     pub(crate) arguments: Vec<Expression>,
@@ -528,7 +480,7 @@ impl Expression {
 
 impl Expression {
     /// Where one stands that can be a condition; none for a literal.
-    pub(crate) fn place(&self) -> Option<Place> {
+    pub(crate) fn place(&self) -> Option<Span> {
         match self {
             Expression::Assignment { src, .. }
             | Expression::BinaryOperation { src, .. }

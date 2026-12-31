@@ -40,7 +40,7 @@ use std::{
 pub struct Hand {
     /// The ask of yours, `M-…`.
     pub item: MessageId,
-    /// The member who takes it on, by name or session.
+    /// The team lead or manager who takes it on, by name or session.
     pub to: String,
     /// Your words to that member; - reads standard input.
     #[arg(long)]

@@ -120,6 +120,7 @@ fn answers(
         payer: Payer::Key {
             key: "made-up-key".parse()?,
             home: home.to_owned(),
+            curl: "curl".into(),
         },
         folder: home.to_owned(),
         env: Env::current(),

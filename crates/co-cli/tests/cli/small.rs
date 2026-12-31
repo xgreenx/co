@@ -116,11 +116,11 @@ use co_store::{
         StoreError,
     },
     task::{
+        ByThread,
         NoCarry,
         NoReviews,
         TaskFile,
         Tasks as _,
-        Who,
     },
 };
 use serde::de::IgnoredAny;
@@ -485,6 +485,7 @@ impl Office {
             questions: Box::new(Quiet),
             stages: Box::new(Untold),
             moves: Box::new(Untold),
+            conversation: Box::new(Untold),
         }
     }
 
@@ -683,11 +684,12 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     let judged = office.store.load(task)?;
     let turn = judged
         .turns(&mut NoCarry)
+        .by(&ByThread)
         .turn(&pull(FIRST))?
         .ok_or("no turn")?;
     assert_eq!(
-        (turn.who, turn.notify),
-        (Who::Merge, vec!["local_manager".to_owned()])
+        (turn.is_complete(), turn.notify),
+        (true, vec!["local_manager".to_owned()])
     );
 
     assert_eq!(

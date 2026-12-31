@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeSet,
     fmt,
+    ptr,
     sync::Arc,
 };
 
@@ -15,12 +16,14 @@ use co_core::{
     Tags,
     TaskId,
     Trigger,
+    Verdict,
 };
 use co_store::{
     roster::Directory,
     task::{
         Given,
         Listing,
+        TAKE_BACK,
         Task,
         Tasks as _,
     },
@@ -118,26 +121,35 @@ impl Missed for Task {
             let Some(pr) = no.body.subject.of(self).link() else {
                 continue;
             };
-            if at < since
-                || at > until
-                || no.body.decision != Decision::Changes
-                || self.self_reviewer(pr) == Some(own)
-            {
+            if at < since || at > until || no.body.decision != Decision::Changes {
                 continue;
             }
-            let before = given[..place].iter().rev().find(|mine| {
+            // An author's word on its own work is no review; what it said before the change was its own is one.
+            let thread = self.thread(&pr.into());
+            let is_own = |mine: &Verdict| {
+                let mut own = thread.iter().filter(|entry| entry.is_own());
+                own.any(|entry| entry.verdict().is_some_and(|given| ptr::eq(given, mine)))
+            };
+            let before = given[..place].iter().rev().filter(|mine| {
                 self.member_id(mine.session) == own
                     && mine.body.subject.of(self).link() == Some(pr)
                     && mine.body.role == no.body.role
+                    && !is_own(mine.body)
             });
-            if before.is_none_or(|mine| {
-                mine.body.decision != Decision::Approve || mine.body.sha != no.body.sha
-            }) {
+            let standing = before.take_while(|mine| {
+                mine.body.decision == Decision::Approve && mine.body.sha == no.body.sha
+            });
+            // The first yes of those in a row: the same one said again stands no shorter.
+            let Some(first) = standing.last() else {
                 continue;
-            }
+            };
             let pr = pr.clone();
             let by = self.member_id(no.session);
             let what = if by == own {
+                // The reviewer read the thread once its yes was recorded, and mends that.
+                if at <= Timestamp::from(first.at) + TAKE_BACK {
+                    continue;
+                }
                 What::OwnBack { pr }
             } else {
                 let mut findings = no.body.findings.iter();

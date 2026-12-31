@@ -52,6 +52,9 @@ pub struct MainRow {
     /// How many of its drafts are open at most beside those, before a further change goes into one of them.
     #[serde(default = "MainRow::most_drafts")]
     pub most_drafts: usize,
+    /// Whether a change goes into an open request of the same files or the same feature below those numbers too.
+    #[serde(default)]
+    pub same_files: bool,
     /// How many points the rows of one request have together at most, where several finished changes go into it.
     #[serde(default = "MainRow::most_points")]
     pub most_points: u32,

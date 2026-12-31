@@ -29,8 +29,6 @@ use co_core::{
     At,
     Blocker,
     Config,
-    Every,
-    ForWhom,
     Home,
     HookRoom,
     Joined,
@@ -56,10 +54,7 @@ use co_messages::{
     messages::record::Wake,
     queue::Item,
 };
-use co_review::{
-    fresh::FreshStart,
-    new_features::Touches,
-};
+use co_review::new_features::Touches;
 use co_staff::{
     card::Pinned,
     doorbell::Doorbell,
@@ -109,7 +104,10 @@ struct Said {
     decided: Result<Option<String>, String>,
     questions: Result<TaskQuestions, String>,
     overview: Result<Overview, String>,
+    requests: Result<Part, String>,
     asked: Cell<u32>,
+    /// Whether the last look for decisions was of a conversation that goes on.
+    goes_on: Cell<bool>,
 }
 
 impl Stands for Said {
@@ -126,13 +124,24 @@ impl Stands for Said {
         self.questions.clone().map_err(Refusal::new)
     }
 
-    fn decided(&self, _: HookRoom) -> Result<Option<String>, Refusal> {
+    fn decided(&self, _: HookRoom, goes_on: bool) -> Result<Option<String>, Refusal> {
+        self.goes_on.set(goes_on);
         self.decided.clone().map_err(Refusal::new)
     }
 
     fn overview(&self) -> Result<Overview, Refusal> {
         self.overview.clone().map_err(Refusal::new)
     }
+
+    fn requests(&self) -> Result<Part, Refusal> {
+        self.requests.clone().map_err(Refusal::new)
+    }
+}
+
+/// How a member's own requests stand.
+fn own_requests(lines: &[&str]) -> Part {
+    let lines = lines.iter().map(|line| (*line).to_owned()).collect();
+    Part::of("Your requests", Some("pr state <link>"), Ok(lines))
 }
 
 /// The staffed task folder, an empty home, which holds no live session and no transcript, and the daemon's word on a
@@ -155,7 +164,9 @@ impl Hall {
             decided: Ok(None),
             questions: Ok(TaskQuestions::default()),
             overview: Ok(Overview::default()),
+            requests: Ok(own_requests(&[])),
             asked: Cell::new(0),
+            goes_on: Cell::new(false),
         };
         Hall {
             folder,
@@ -175,7 +186,9 @@ impl Hall {
             decided: Ok(None),
             questions: Ok(TaskQuestions::default()),
             overview: Ok(Overview::default()),
+            requests: Ok(own_requests(&[])),
             asked: Cell::new(0),
+            goes_on: Cell::new(false),
         };
         Hall { daemon, ..self }
     }
@@ -765,6 +778,70 @@ fn a_lead_s_empty_conversation_begins_with_what_goes_on() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a conversation in which nothing was said for one that goes on, and it begins without the decisions for its rows;
+/// or put them all in again where one goes on.
+#[test]
+fn a_start_puts_the_decisions_into_a_conversation_that_holds_none() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let member = session("local_developer");
+    for (hook, start, began_empty, goes_on) in [
+        (true, Start::Same, false, true),
+        (true, Start::Same, true, false),
+        (true, Start::Compacted, false, false),
+        (true, Start::Other, false, false),
+        (false, Start::Same, false, false),
+    ] {
+        let case = format!("{hook}, {start:?}, {began_empty}");
+        hall.begun(&member, hook, (start, began_empty))?;
+        assert_eq!(hall.daemon.goes_on.get(), goes_on, "{case}");
+    }
+    Ok(())
+}
+
+/// A member reads at each start how its own requests stand, so that it asks for none of them.
+/// Breaks, each in turn: print them in an empty conversation alone; print a head where it has none; take the room of the owner's
+/// decisions, or go past one hook's output; leave out why they did not read; or print them to a lead beside the page, which has
+/// them.
+#[test]
+fn a_member_reads_at_each_start_how_its_requests_stand() -> Outcome {
+    let mut hall = Hall::open();
+    let hired: At = "2026-12-17T10:00:00+00:00".parse()?;
+    hall.hire(hired)?;
+    hall.hire_as("lead-1", TEAM_LEAD, hired)?;
+    let (member, lead) = (session("local_developer"), session("local_team-lead"));
+    assert!(!hall.card("developer", true)?.text.contains("requests"));
+
+    hall.daemon.requests = Ok(own_requests(&["the oven: at 0123456; checks: passed"]));
+    let block = "\nYour requests:\n  the oven: at 0123456; checks: passed\n";
+    for start in [Start::Same, Start::Compacted, Start::Other, Start::Empty] {
+        let card = hall.started(&member, true, start.clone())?.text;
+        assert_eq!(card.matches(block).count(), 1, "{start:?}: {card}");
+    }
+    let goes_on = hall.started(&lead, true, Start::Same)?.text;
+    assert!(goes_on.contains(block), "{goes_on}");
+    let page = hall.begun(&lead, true, (Start::Empty, true))?.text;
+    assert!(!page.contains(block), "{page}");
+
+    let long = "word ".repeat(70);
+    hall.daemon.requests = Ok(own_requests(&[long.as_str(); 100]));
+    hall.daemon.decided = Ok(Some("the owner's decisions".to_owned()));
+    let card = hall.card("developer", true)?.text;
+    let length = card.encode_utf16().count();
+    assert!(length <= HookRoom::KEPT, "{length} characters");
+    assert!(
+        card.contains(&format!(" more: `{CO} pr state <link>`\n")),
+        "{card}"
+    );
+    assert!(card.contains("the owner's decisions"), "{card}");
+
+    hall.daemon.requests = Err("the daemon is down".to_owned());
+    let card = hall.card("developer", true)?.text;
+    let why = format!("not read: the daemon is down. `{CO} pr state <link>`");
+    assert!(card.contains(&why), "{card}");
+    Ok(())
+}
+
 /// One whose new conversation the staff log does not hold hears it. Break: leave the failed write out, and nobody knows why
 /// no row reaches the member.
 #[test]
@@ -813,8 +890,8 @@ fn an_empty_conversation_is_told_of_no_file() -> Outcome {
     Ok(())
 }
 
-/// Breaks, each in turn: take a resumed conversation for an empty one, or a compaction for a new one; write it for a
-/// member the settings do not name, for one whose conversation is not known, or for the conversation that runs.
+/// Breaks, each in turn: take a resumed conversation for an empty one, or a compaction for a new one; leave out a team
+/// lead, whose next long one would never end; or write it for a member whose conversation is not known, or for the conversation that runs.
 #[test]
 fn a_session_s_start_tells_which_conversation_began() -> Outcome {
     let hall = Hall::open();
@@ -826,19 +903,13 @@ fn a_session_s_start_tells_which_conversation_began() -> Outcome {
         conversation: conversation.to_owned(),
         empty,
     };
-    let start = |json: &str, served: &ForWhom| -> Result<Option<Began>, Box<dyn Error>> {
+    let start = |json: &str| -> Result<Option<Began>, Box<dyn Error>> {
         let roster = Roster::of(&**hall.folder.shared().reading())?;
-        let fresh = FreshStart {
-            served,
-            roster: &roster,
-            reviews: None,
-        };
         let input: StartInput = serde_json::from_str(json)?;
-        Ok(input.began(&fresh, "local_developer", at))
+        Ok(input.began(&roster, "local_developer", at))
     };
-    let all = ForWhom::Every(Every::All);
     let clear = r#"{"session_id": "c-2", "source": "clear"}"#;
-    assert_eq!(start(clear, &all)?, None, "no conversation of it is known");
+    assert_eq!(start(clear)?, None, "no conversation of it is known");
 
     hall.staff(Change::Began(began("c-1", false)), "began")?;
     for (source, empty) in [
@@ -851,24 +922,28 @@ fn a_session_s_start_tells_which_conversation_began() -> Outcome {
     ] {
         let json = format!(r#"{{"session_id": "c-2", "source": "{source}"}}"#);
         assert_eq!(
-            start(&json, &all)?,
+            start(&json)?,
             empty.map(|empty| began("c-2", empty)),
             "{source}"
         );
     }
-    assert_eq!(start(r#"{"session_id": "c-2"}"#, &all)?, None, "no source");
+    assert_eq!(start(r#"{"session_id": "c-2"}"#)?, None, "no source");
     assert_eq!(
-        start(r#"{"session_id": "c-1", "source": "clear"}"#, &all)?,
+        start(r#"{"session_id": "c-1", "source": "clear"}"#)?,
         None,
         "the same one"
     );
-    let named = |entry: &str| ForWhom::Members(vec![entry.to_owned()]);
-    assert_eq!(start(clear, &named("dev-3"))?, None, "not named");
-    assert_eq!(
-        start(clear, &named("developer"))?,
-        Some(began("c-2", true)),
-        "its role is"
-    );
+    hall.staff(
+        Change::Hired {
+            at,
+            session: "local_developer".to_owned(),
+            name: "lead-1".to_owned(),
+            role: TEAM_LEAD.to_owned(),
+            harness: "claude".to_owned(),
+        },
+        "hired",
+    )?;
+    assert_eq!(start(clear)?, Some(began("c-2", true)), "a team lead's too");
     Ok(())
 }
 

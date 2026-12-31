@@ -5,7 +5,6 @@ use std::{
     slice,
 };
 
-use co_core::RoleKey;
 use co_github::GitHub;
 use co_store::store::Store;
 use indexmap::IndexMap;
@@ -65,6 +64,7 @@ impl ToCompare<'_> {
         let puts = self.open().map(|(number, point)| Asks {
             number,
             asks: Asks::words(&point.place, self.text),
+            before: None,
         });
         puts.collect()
     }
@@ -94,7 +94,7 @@ impl Company<'_, Store> {
         asker: &Asker,
     ) -> Option<ToCompare<'q>> {
         let asked = questions.bonds()?;
-        match self.put_sides(texts, questions, &asker.role) {
+        match self.put_sides(texts, questions, asker) {
             Ok(points) => (!points.is_empty()).then(|| ToCompare {
                 points,
                 compared: Vec::new(),
@@ -107,13 +107,13 @@ impl Company<'_, Store> {
         }
     }
 
-    /// The other sides that this session has not compared at their newest commits, recorded as put to it in `role`. What
+    /// The other sides that this session has not compared as `asker` at their newest commits, recorded as put to it. What
     /// stands there already keeps its numbers.
     fn put_sides<G: GitHub>(
         &self,
         texts: &HeadTexts<'_, G>,
         questions: &Questions,
-        role: &RoleKey,
+        asker: &Asker,
     ) -> Result<Vec<AskedPoint>, CompanyError> {
         let Some(asked) = questions.bonds() else {
             return Ok(Vec::new());
@@ -124,16 +124,17 @@ impl Company<'_, Store> {
             return Ok(sides);
         }
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let points = log.open_to(&self.session.id, sides);
-        let put = log.sides_put(&self.session.id, at.sha);
+        let who = self.answerer(asker.act);
+        let points = log.open_to(who, sides);
+        let put = log.sides_put(who, at.sha);
         if points.is_empty() || put == Some(&points) {
             return Ok(points);
         }
         let row = RowBody::SidesPut {
-            role: role.clone(),
+            role: asker.role.clone(),
             points: points.clone(),
         };
-        let row = self.row(at, row);
+        let row = self.answer_row(at, asker, row);
         self.store.write(|write| {
             write.add_answers(at.task_id, slice::from_ref(&row), "sides-put")
         })?;
@@ -147,19 +148,20 @@ impl Company<'_, Store> {
         texts: &mut HeadTexts<'_, G>,
         asked: &Judgment<'_>,
         questions: &Questions,
-        role: &RoleKey,
+        asker: &Asker,
     ) -> Result<Part, CompanyError> {
         let (at, mut part): (AskedAt<'_>, Part) = (texts.at, Part::default());
         let mut given = asked.typed.map_or(&[][..], |typed| typed.bonds());
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let put = log.sides_put(&self.session.id, at.sha).cloned();
+        let who = self.answerer(asker.act);
+        let put = log.sides_put(who, at.sha).cloned();
         if put.is_none() && !given.is_empty() {
             part.said = "no other side was put to you at this head before, so no answer about one is recorded\n".to_owned();
             given = &[];
         }
         let points = match put {
             Some(points) => points,
-            None => self.put_sides(texts, questions, role)?,
+            None => self.put_sides(texts, questions, asker)?,
         };
         let Some(settings) = questions.bonds().filter(|_| !points.is_empty()) else {
             return Ok(part);
@@ -183,7 +185,7 @@ impl Company<'_, Store> {
                 part.takes(&mut answers, *number, answer);
             }
         }
-        let open = log.open_to(&self.session.id, points.clone());
+        let open = log.open_to(who, points.clone());
         let numbered = (1..).zip(&points);
         let compared = numbered
             .filter(|(number, point)| {
@@ -192,14 +194,16 @@ impl Company<'_, Store> {
             .map(|(number, _)| number)
             .collect();
         // A verdict given anew with the same file repeats its answers.
-        let before = log.sides_answered(&self.session.id);
+        let before = log.sides_answered(who);
         let new = answers.into_values();
         let answers: Vec<SideAnswered> =
             new.filter(|answer| !before.contains(&answer)).collect();
         if !answers.is_empty() {
-            let role = role.clone();
-            part.rows
-                .push(self.row(at, RowBody::SidesAnswered { role, answers }));
+            let compared = RowBody::SidesAnswered {
+                role: asker.role.clone(),
+                answers,
+            };
+            part.rows.push(self.answer_row(at, asker, compared));
         }
         let left = ToCompare {
             points,

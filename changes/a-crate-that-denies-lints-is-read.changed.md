@@ -1,1 +1,0 @@
-- **A crate that denies lints has its call paths.** `#![deny(clippy::all)]`, `#![deny(warnings)]`, `forbid` or `deny` in the manifest no longer ends the crate at a lint. A push is still told each find.

@@ -33,6 +33,6 @@ impl Search for NameSearch {
             Readers::Within => names.secrets(clone, base.as_str(), commit.as_str()),
         };
         let finds = finds.map_err(|error| error.to_string())?;
-        Ok((!finds.is_empty()).then(|| finds.to_string()))
+        Ok(finds.stops())
     }
 }

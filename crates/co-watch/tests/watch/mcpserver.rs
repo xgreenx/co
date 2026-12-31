@@ -33,6 +33,8 @@ use co_watch::{
 };
 use tempfile::TempDir;
 
+use crate::duties::store_id;
+
 const ROW: &str = r#"
 [[check]]
 name = "menu"
@@ -122,7 +124,7 @@ impl Kitchen {
                 store: Arc::new(ReadStore::folder("/nowhere")),
                 labels: Box::new(|| Ok(None)),
             },
-            costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
+            costs: Box::new(OwnCosts::of(&Home::at("/nowhere"), &store_id('0'))),
             github: Arc::new(FakeGitHub::default()),
         };
         let checks =

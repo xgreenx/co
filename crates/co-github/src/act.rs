@@ -337,6 +337,12 @@ impl Before {
             .as_deref()
             .is_none_or(|by| Login::from(by) == Login::from(login))
     }
+
+    /// Whether `login` is the doer's or another one that the company acts by: a member, the daemon and the owner may press one
+    /// merge in the same seconds.
+    fn is_ours(&self, login: &str) -> bool {
+        self.names(login) || Login::from(login).opened_by_us()
+    }
 }
 
 /// An answer to a run that waited for an approval.

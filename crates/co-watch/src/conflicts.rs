@@ -78,6 +78,7 @@ use crate::{
         News,
         PassError,
         Tell,
+        To,
         news::{
             Bell,
             BellNews,
@@ -377,6 +378,8 @@ struct Owned {
     author: String,
     /// Whether an open block of the task links it.
     blocked: bool,
+    /// Whether it went with its rows to whoever is free: the member who takes it hears of its conflict then.
+    let_go: bool,
 }
 
 impl Owned {
@@ -397,6 +400,7 @@ impl Owned {
                     task: task.id.clone(),
                     author: author.to_owned(),
                     blocked,
+                    let_go: task.is_let_go(pr),
                     to: task.developer(pr, gone).unwrap_or(MANAGER).to_owned(),
                 });
             }
@@ -496,8 +500,8 @@ impl<G: GitHub> Conflicts<G> {
         })
     }
 
-    /// The requests of `repo` that newly conflict with ready ones, but for the `untried` and those that a block holds; none
-    /// where git does not try them.
+    /// The requests of `repo` that newly conflict with ready ones, but for the `untried`, those that a block holds and those
+    /// that nobody has since they were let go; none where git does not try them.
     fn meetings(
         &self,
         repo: &Repo,
@@ -505,8 +509,8 @@ impl<G: GitHub> Conflicts<G> {
         owned: &BTreeMap<PullRequestRef, Owned>,
         told: &mut ConflictsTold,
     ) -> Meetings {
-        let blocked = owned.iter().filter(|(_, one)| one.blocked);
-        let aside = blocked.map(|(pr, _)| pr).chain(untried).cloned().collect();
+        let waiting = owned.iter().filter(|(_, one)| one.blocked || one.let_go);
+        let aside = waiting.map(|(pr, _)| pr).chain(untried).cloned().collect();
         let met = told.meet(repo, &self.mirrors.of(repo), &aside);
         met.unwrap_or_else(|error| {
             tracing::warn!(%error, %repo, "co daemon: the requests of a repository were not tried with each other");
@@ -710,8 +714,9 @@ impl<G: GitHub> Conflicts<G> {
                 continue;
             };
             let news = conflict.untold || found.contains(pr);
-            conflict.untold =
-                owned.get(pr).is_some_and(|owned| owned.blocked) && button(pr).is_none();
+            conflict.untold = owned.get(pr).is_some_and(|owned| {
+                owned.let_go || owned.blocked && button(pr).is_none()
+            });
             if news && !conflict.untold {
                 tells.push(pr.clone());
             }
@@ -740,9 +745,10 @@ impl<G: GitHub> Conflicts<G> {
                 item: button(&pr),
             }
             .to_string();
+            let to = To::piece(owned.to.as_str(), [pr]);
             Some(match request.draft {
-                true => Tell::notice(owned.to.as_str(), text, Wake::Ride),
-                false => Tell::act(owned.to.as_str(), text, Wake::Now),
+                true => Tell::notice(to, text, Wake::Ride),
+                false => Tell::act(to, text, Wake::Now),
             })
         };
         let mut all: Vec<Tell> = tells.into_iter().filter_map(tell).collect();
@@ -772,7 +778,8 @@ impl<G: GitHub> Conflicts<G> {
                     .and_then(|(ready, ..)| told.0.get(*ready)?.branch.as_deref()),
                 meets,
             };
-            all.push(Tell::notice(own.to.as_str(), text.to_string(), Wake::Ride));
+            let to = To::piece(own.to.as_str(), [pr.clone()]);
+            all.push(Tell::notice(to, text.to_string(), Wake::Ride));
         }
         Ok(all)
     }

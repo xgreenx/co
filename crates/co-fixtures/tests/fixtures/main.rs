@@ -6,3 +6,4 @@ mod logs;
 mod prepared;
 mod program;
 mod suite;
+mod two_chats;

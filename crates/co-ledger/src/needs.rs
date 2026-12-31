@@ -42,7 +42,6 @@ use co_github::{
     Activity,
     Answers,
     Beside as _,
-    Carried,
     GitHub,
     GitHubError,
     Login,
@@ -58,6 +57,7 @@ use co_store::{
     task::{
         Said,
         Tasks,
+        TellsTurns,
     },
 };
 use jiff::{
@@ -154,7 +154,7 @@ pub struct Reads<'r> {
     /// What GitHub says, asked from several threads at once.
     pub github: &'r (dyn Tells + Sync),
     /// Which verdicts of earlier commits count, as GitHub last told.
-    pub carried: &'r Carried,
+    pub carried: &'r dyn TellsTurns,
 }
 
 /// Tells what GitHub says of the open PRs and issues that can wait on the owner.

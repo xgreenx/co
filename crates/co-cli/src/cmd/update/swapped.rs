@@ -32,6 +32,7 @@ use co_core::{
     CommandRunner as _,
     Env,
     IfThere as _,
+    Loaded,
     RunError,
     System,
     company::LAUNCHD_PREFIX,
@@ -108,8 +109,6 @@ impl Built {
 pub enum Job {
     /// `co webhook`, which hands GitHub's deliveries to the daemon.
     Webhook,
-    /// `co msg ring`, which rings members who are down.
-    Ring,
     /// `co page`, the server of the owner's page.
     Page,
     /// `co slack`, the company's application in Slack.
@@ -121,14 +120,12 @@ pub enum Job {
 impl Job {
     /// Every job, in restart order. The daemon answers only a client of its own tree, so it restarts last: the
     /// managers hear of another job's failed restart through the daemon the update started with.
-    pub(crate) const ALL: [Job; 5] =
-        [Job::Webhook, Job::Ring, Job::Page, Job::Slack, Job::Daemon];
+    pub(crate) const ALL: [Job; 4] = [Job::Webhook, Job::Page, Job::Slack, Job::Daemon];
 
     /// Its launchd label.
     fn label(self) -> String {
         let job = match self {
             Job::Webhook => "webhook",
-            Job::Ring => "ring",
             Job::Page => "page",
             Job::Slack => "slack",
             Job::Daemon => "daemon",
@@ -142,7 +139,6 @@ impl Job {
     pub(crate) fn marker(self) -> &'static str {
         match self {
             Job::Webhook => ".co-restart-webhook",
-            Job::Ring => ".co-restart-ring",
             Job::Page => ".co-restart-page",
             Job::Slack => ".co-restart-slack",
             Job::Daemon => ".co-restart-daemon",
@@ -153,7 +149,6 @@ impl Job {
     pub fn notes(self) -> &'static str {
         match self {
             Job::Webhook => ".co-settings-webhook",
-            Job::Ring => ".co-settings-ring",
             Job::Page => ".co-settings-page",
             Job::Slack => ".co-settings-slack",
             Job::Daemon => ".co-settings-daemon",
@@ -283,35 +278,6 @@ impl fmt::Display for Job {
     }
 }
 
-/// What `launchctl print` says of a loaded job that decides its restart.
-#[derive(Debug, PartialEq, Eq)]
-struct Printed {
-    /// launchd pinned a code requirement for the job's program that the binary now at its path no longer meets
-    /// (`needs LWCR update` among its properties).
-    stale: bool,
-    /// The plist launchd loaded the job from.
-    plist: Option<String>,
-}
-
-impl Printed {
-    /// The print's text read for the job's own properties and path, its first of each.
-    fn of(text: &str) -> Printed {
-        let field = |name: &str| {
-            text.lines()
-                .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(" = "))
-                .map(str::to_owned)
-        };
-        Printed {
-            stale: field("properties").is_some_and(|properties| {
-                properties
-                    .split(" | ")
-                    .any(|property| property == "needs LWCR update")
-            }),
-            plist: field("path"),
-        }
-    }
-}
-
 /// Why a job did not restart.
 #[derive(Debug, Error)]
 enum KickError {
@@ -433,17 +399,18 @@ impl Update<'_> {
             launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
             return Ok(true);
         }
-        match Printed::of(&String::from_utf8_lossy(&printed.stdout)) {
-            Printed {
+        match Loaded::of(&String::from_utf8_lossy(&printed.stdout)) {
+            Loaded {
                 stale: true,
                 plist: Some(plist),
+                ..
             } => {
                 loads()?;
                 fs::write(marker, &plist)?;
                 launchctl(&["bootout", &target])?.checked()?;
                 launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
             }
-            Printed { .. } => {
+            Loaded { .. } => {
                 launchctl(&["kickstart", "-k", &target])?.checked()?;
             }
         }

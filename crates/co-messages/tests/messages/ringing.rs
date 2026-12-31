@@ -1,10 +1,18 @@
-//! `msg.due` through its handler: every member's due set by id, an ask that waits for the mailroom's next record with
-//! its lock let go, and an ask whose time passed answering at once.
+//! What is due: every member's due set by id, an ask that waits for the mailroom's next record with its lock let go, and an
+//! ask whose time passed answering at once.
 
 use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::{
         Arc,
         Mutex,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
         mpsc::{
             self,
             Receiver,
@@ -21,27 +29,22 @@ use std::{
 use co_core::{
     At,
     Clock,
+    Refusal,
     SystemClock,
-    daemon::{
-        Caller,
-        Handler,
-        Reply,
-        Route,
-    },
 };
-use co_fixtures::member_name;
+use co_fixtures::{
+    member_name,
+    staff::rest,
+};
 use co_messages::{
     envelope::{
-        Due,
-        DueAsk,
-        DueRoute,
-        DueSet,
         OVERDUE,
-        Overdue,
-        Prompting,
         Seq,
     },
-    members::Reach,
+    members::{
+        Reach,
+        Staff,
+    },
     messages::{
         WATCHER,
         mailroom::{
@@ -49,20 +52,37 @@ use co_messages::{
             Mailroom,
         },
         record::{
+            EXCHANGE,
+            Read,
             Record,
             Sent,
+            Teller,
             Wake,
         },
-        room::Room,
+        room::{
+            Part,
+            Room,
+        },
     },
-    msg::due::Ringing,
+    msg::{
+        asleep::Sleepers,
+        due::{
+            Due,
+            DueAsk,
+            DueSet,
+            Dues,
+            Overdue,
+            Prompting,
+            TellsDue as _,
+        },
+        held::HaveRows,
+    },
 };
-use co_store::roster::Directory;
+use co_store::roster::{
+    Directory,
+    InHand,
+};
 use jiff::Timestamp;
-use serde_json::value::{
-    RawValue,
-    to_raw_value,
-};
 use tempfile::TempDir;
 
 use crate::{
@@ -79,10 +99,9 @@ const GONE: &str = "local_gone";
 const PAST: &str = "local_past";
 /// A recipient key from before members had ids.
 const LEGACY: &str = "dev-1";
-const CALLER: Caller = Caller {
-    pid: 4242,
-    pid_version: 7,
-};
+/// Before and after the messages of [`history`] were sent.
+const BEFORE: &str = "2026-12-17T19:00:00+00:00";
+const AFTER: &str = "2026-12-17T21:00:00+00:00";
 /// Far enough ahead that only a record, never the ask's time, answers it.
 const LONG: Duration = Duration::from_secs(10);
 /// Within this an ask has answered on a loaded machine too, and one that waits out [`LONG`] has not.
@@ -153,6 +172,7 @@ fn sent(n: u32, sender: &str, to: &str) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        from: None,
         teller: None,
     }
 }
@@ -182,29 +202,62 @@ fn history() -> Vec<Sent> {
     ]
 }
 
-/// An ask as its peer sends it.
+/// An ask that has an answer.
 trait Ask {
-    /// The handler's answer to `ask`, through JSON as the socket carries it.
+    /// The answer to `ask`.
     fn served(&self, ask: &DueAsk) -> DueSet;
 }
 
-impl Ask for Ringing {
+impl Ask for Dues {
     fn served(&self, ask: &DueAsk) -> DueSet {
-        let ask = to_raw_value(ask).unwrap_or_else(|e| panic!("{e}"));
-        match self.handle(&CALLER, DueRoute::NAME, &ask) {
-            Reply::Answer(answer) => {
-                serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"))
-            }
-            Reply::Refused(reason) => panic!("refused: {reason}"),
-        }
+        self.due(*ask).unwrap_or_else(|e| panic!("{e}"))
     }
 }
 
-/// A mailroom whose history holds [`history`], and the `msg.due` handler over it.
+/// Those with a row in work; none where the plans do not read.
+struct Rows(Option<&'static [&'static str]>);
+
+impl HaveRows for Rows {
+    fn with_rows(&self) -> Result<BTreeSet<String>, Refusal> {
+        panic!(
+            "a ring asks for the rows in work, not for those that a plan means for a member"
+        )
+    }
+
+    fn in_hand(&self) -> Result<BTreeMap<String, InHand>, Refusal> {
+        let rows = self
+            .0
+            .ok_or_else(|| Refusal::new("the plan does not read"))?;
+        let writes = |member: &&str| {
+            let hand = InHand {
+                rows: vec!["T-0001/Menu".parse().unwrap_or_else(|e| panic!("{e}"))],
+                ..InHand::default()
+            };
+            ((*member).to_owned(), hand)
+        };
+        Ok(rows.iter().map(writes).collect())
+    }
+}
+
+/// Nobody has a row in work, and each reading of the plans counts.
+struct Counted(Arc<AtomicUsize>);
+
+impl HaveRows for Counted {
+    fn with_rows(&self) -> Result<BTreeSet<String>, Refusal> {
+        Rows(None).with_rows()
+    }
+
+    fn in_hand(&self) -> Result<BTreeMap<String, InHand>, Refusal> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(BTreeMap::new())
+    }
+}
+
+/// A mailroom whose history holds [`history`], and what is due by it.
 struct Desk {
     _folder: TempDir,
     room: Arc<Room>,
-    ringing: Arc<Ringing>,
+    ringing: Arc<Dues>,
     asked: Receiver<()>,
 }
 
@@ -215,6 +268,43 @@ impl Desk {
 
     /// A mailroom whose history holds `lines`.
     fn of(lines: Vec<Sent>) -> Desk {
+        Desk::with(lines, directory(), Rows(Some(&[])))
+    }
+
+    /// The desk whose developer and lead rest since `since`, and of whom `rows` have one in work.
+    fn resting(rows: impl HaveRows + 'static, since: &str) -> Desk {
+        let rest = |member: &str| (member.to_owned(), rest(member, since));
+        let directory = Directory {
+            rests: [rest(ME), rest(LEAD)].into(),
+            ..directory()
+        };
+        Desk::with(history(), directory, rows)
+    }
+
+    /// What is due now, by the member's name, and whose notice is overdue.
+    fn now(&self) -> (Vec<String>, Vec<String>) {
+        let answer = self.ringing.served(&DueAsk {
+            after: Seq::default(),
+            served: 0,
+            stored: 0,
+            until: SystemClock.now() + LONG,
+        });
+        (
+            answer.due.iter().map(|due| due.name.to_string()).collect(),
+            answer
+                .overdue
+                .iter()
+                .map(|one| one.name.to_string())
+                .collect(),
+        )
+    }
+
+    /// A mailroom whose history holds `lines`, among the members of `directory`, of whom `rows` have one in work.
+    fn with(
+        lines: Vec<Sent>,
+        directory: Directory,
+        rows: impl HaveRows + 'static,
+    ) -> Desk {
         let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let log: String = lines
             .into_iter()
@@ -230,11 +320,12 @@ impl Desk {
             .unwrap_or_else(|e| panic!("{e}"));
         let room = Arc::new(Room::of(mailroom));
         let (told, asked) = mpsc::channel();
-        let ringing = Arc::new(Ringing {
+        let ringing = Arc::new(Dues {
             room: Arc::clone(&room),
             staff: Arc::new(Fixed(Reach {
-                directory: Arc::new(directory()),
+                directory: Arc::new(directory),
             })),
+            sleepers: Sleepers::of(Arc::clone(&room), Arc::new(rows)),
             clock: Arc::new(Told(Mutex::new(Some(told)))),
         });
         Desk {
@@ -288,6 +379,7 @@ fn an_ask_behind_the_log_answers_every_member_s_due_set_by_name_at_once() {
     let answer = desk.ringing.served(&DueAsk {
         after: Seq::default(),
         served: 0,
+        stored: 0,
         until: SystemClock.now() + LONG,
     });
     assert!(started.elapsed() < WOKEN, "{:?}", started.elapsed());
@@ -296,6 +388,7 @@ fn an_ask_behind_the_log_answers_every_member_s_due_set_by_name_at_once() {
         DueSet {
             seq: desk.seq(),
             served: 0,
+            stored: 0,
             due: vec![
                 due(GONE, GONE, vec![prompting(4, true)]),
                 due(ME, "me", vec![prompting(1, true), prompting(3, false)]),
@@ -304,6 +397,119 @@ fn an_ask_behind_the_log_answers_every_member_s_due_set_by_name_at_once() {
             opens: None,
         }
     );
+}
+
+/// Breaks: ring for a member at rest, by an ask or by an old notice, also for one with a row, which waits; or leave one at rest
+/// without its ring while nobody can tell what it has in hand.
+#[test]
+fn a_member_that_sleeps_is_due_nothing_and_its_row_waits() {
+    let both = |due: &[&str], overdue: &[&str]| {
+        let owned = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+        (owned(due), owned(overdue))
+    };
+    let of = |rows| Desk::resting(Rows(rows), BEFORE).now();
+    assert_eq!(of(Some(&[])), both(&[GONE], &[]));
+    assert_eq!(of(Some(&[ME])), both(&[GONE], &[]));
+    assert_eq!(of(None), both(&[GONE, "me"], &["lead-1"]));
+}
+
+/// Breaks: let a member at rest sleep with an ask that it read and has not answered, such as a review; or with one that was
+/// sent before its rest, whose sender nobody told that it waits.
+#[test]
+fn a_member_at_rest_is_awake_until_it_answered_the_ask_in_its_hands() {
+    let add = |desk: &Desk, record: Record| {
+        desk.room
+            .add(vec![record])
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    let asked = |since| {
+        let desk = Desk::resting(Rows(Some(&[])), since);
+        add(&desk, Record::Sent(sent(200_000, LEAD, ME)));
+        desk
+    };
+    let before = asked(AFTER).now().0;
+    assert_eq!(before, [GONE, "me"], "the ask came before the rest");
+    let desk = asked(BEFORE);
+    assert_eq!(desk.now().0, [GONE], "it has not read the ask");
+    let read = Read {
+        id: id(200_000),
+        reader: ME.to_owned(),
+        at: at(),
+    };
+    add(&desk, Record::Read(read));
+    assert_eq!(desk.now().0, [GONE, "me"], "it owes an answer");
+}
+
+/// Those of [`directory`], of whom some hold a lent conversation.
+struct Lends(BTreeMap<String, At>);
+
+impl Staff for Lends {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        Ok(Reach {
+            directory: Arc::new(directory()),
+        })
+    }
+
+    fn lent(&self) -> Result<BTreeMap<String, At>, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
+/// Breaks: ring a chat with a lent conversation for a message or an old notice of its member's own, and the ringer counts them as
+/// heard once that one is back; keep from it what the lent one is asked; or look again only at the next record.
+#[test]
+fn a_lent_chat_is_due_what_it_is_asked_alone() {
+    let asks = Sent {
+        teller: Some(Teller {
+            duty: EXCHANGE.to_owned(),
+            of: None,
+        }),
+        ..sent(1, WATCHER, ME)
+    };
+    let notice = Sent {
+        notice: true,
+        ..sent(3, LEAD, ME)
+    };
+    let desk = Desk::of(vec![asks, sent(2, LEAD, ME), notice]);
+    let served = |lent: &[&str]| {
+        let lent = lent.iter().map(|one| ((*one).to_owned(), at()));
+        let ringing = Dues {
+            staff: Arc::new(Lends(lent.collect())),
+            ..(*desk.ringing).clone()
+        };
+        let answer = ringing.served(&DueAsk {
+            after: Seq::default(),
+            served: 0,
+            stored: 0,
+            until: SystemClock.now() + LONG,
+        });
+        let ids = answer.due.iter().flat_map(|due| &due.ids);
+        let ids: Vec<_> = ids.map(|one| one.id).collect();
+        let looks = answer
+            .opens
+            .is_some_and(|at| at <= SystemClock.now() + LONG);
+        (ids, answer.overdue.len(), looks)
+    };
+    assert_eq!(served(&[ME]), (vec![id(1)], 0, true));
+    assert_eq!(served(&[]), (vec![id(1), id(2)], 1, false));
+}
+
+/// Breaks: read the plans at each look, though nothing moved; or keep what was read past a move of the store or of the log.
+#[test]
+fn two_looks_with_nothing_moved_between_them_read_the_plans_once() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let desk = Desk::resting(Counted(Arc::clone(&reads)), BEFORE);
+    let after_look = || {
+        desk.now();
+        reads.load(Ordering::SeqCst)
+    };
+    assert_eq!([after_look(), after_look()], [1, 1]);
+    desk.room.moved(Part::Store);
+    assert_eq!([after_look(), after_look()], [2, 2]);
+    desk.room
+        .add(vec![Record::Sent(sent(200_000, LEAD, ME))])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!([after_look(), after_look()], [3, 3]);
 }
 
 /// Breaks: give the ringer a member that only a closed task names, with its asks or its old notices.
@@ -317,6 +523,7 @@ fn a_member_that_only_a_closed_task_names_is_due_nothing() {
     let answer = desk.ringing.served(&DueAsk {
         after: Seq::default(),
         served: 0,
+        stored: 0,
         until: SystemClock.now() + LONG,
     });
     assert_eq!(answer.due, [due(ME, "me", vec![prompting(3, true)])]);
@@ -330,6 +537,7 @@ fn a_record_wakes_an_ask_waiting_for_it() {
     let answer = desk.aside(DueAsk {
         after: seq,
         served: 0,
+        stored: 0,
         until: SystemClock.now() + LONG,
     });
     let appended = Instant::now();
@@ -356,6 +564,7 @@ fn a_read_mark_alone_wakes_an_ask_and_leaves_the_message_due_no_more() {
     let answer = desk.aside(DueAsk {
         after: seq,
         served: 0,
+        stored: 0,
         until: SystemClock.now() + LONG,
     });
     let marked = Instant::now();
@@ -378,6 +587,7 @@ fn a_turn_end_alone_wakes_an_ask_with_the_count_of_turn_ends() {
     let answer = desk.aside(DueAsk {
         after: seq,
         served: before,
+        stored: 0,
         until: SystemClock.now() + LONG,
     });
     let asked = Instant::now();
@@ -394,6 +604,7 @@ fn an_ask_whose_time_passed_answers_at_once_however_far_its_after() {
     let answer = desk.ringing.served(&DueAsk {
         after: Seq(desk.seq().0 + 100),
         served: 0,
+        stored: 0,
         until: SystemClock.now() - Duration::from_millis(1),
     });
     assert!(started.elapsed() < WOKEN, "{:?}", started.elapsed());
@@ -410,6 +621,7 @@ fn with_nothing_new_an_ask_answers_at_its_time_and_not_before() {
     let answer = desk.aside(DueAsk {
         after: seq,
         served: 0,
+        stored: 0,
         until: SystemClock.now() + wait,
     });
     let answer = answer.recv_timeout(LONG).unwrap_or_else(|e| panic!("{e}"));
@@ -448,6 +660,7 @@ fn a_manager_is_due_only_once_its_window_ends_and_a_developer_at_once() {
         desk.ringing.served(&DueAsk {
             after: desk.seq(),
             served: 0,
+            stored: 0,
             until: SystemClock.now(),
         })
     };
@@ -505,6 +718,7 @@ fn a_notice_is_overdue_after_its_time_unread() {
         desk.ringing.served(&DueAsk {
             after: desk.seq(),
             served: 0,
+            stored: 0,
             until: SystemClock.now(),
         })
     };
@@ -520,11 +734,18 @@ fn a_notice_is_overdue_after_its_time_unread() {
     assert_eq!(ask().overdue, []);
 }
 
+/// The owner's hold is a line of the staff log. Break: wait for messages alone, and a wake goes on under a hold.
 #[test]
-fn an_ask_that_is_no_due_ask_is_refused() {
+fn a_write_to_the_store_answers_an_ask_that_waits() {
     let desk = Desk::new();
-    let reply = desk.ringing.handle(&CALLER, DueRoute::NAME, RawValue::NULL);
-    assert!(
-        matches!(reply, Reply::Refused(reason) if reason.starts_with("no msg.due ask"))
-    );
+    let answer = desk.aside(DueAsk {
+        after: desk.seq(),
+        served: 0,
+        stored: 0,
+        until: SystemClock.now() + LONG,
+    });
+    desk.room.moved(Part::Seats);
+    desk.room.moved(Part::Store);
+    let answer = answer.recv_timeout(LONG).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(answer.stored, 1);
 }

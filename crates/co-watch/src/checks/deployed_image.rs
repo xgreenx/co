@@ -4,7 +4,6 @@
 use std::{
     cmp::Reverse,
     fmt,
-    sync::LazyLock,
     time::{
         Duration,
         Instant,
@@ -20,7 +19,6 @@ use co_core::{
     Repo,
     RunError,
     Sha,
-    pattern,
 };
 use co_github::{
     GitHub,
@@ -38,14 +36,12 @@ use serde::{
     de::DeserializeOwned,
 };
 
+use crate::ownprograms::why;
+
 /// How long all reads have together.
 const READS: Duration = Duration::from_secs(100);
-/// How many characters of a program's own words are told: the last ones, which say why.
-const WORDS: usize = 300;
 /// How a moment is told.
 const MINUTE: &str = "%Y-%m-%d %H:%MZ";
-/// What stays out of what is told: an endpoint with its key, an account's number.
-static PRIVATE: LazyLock<Regex> = pattern!(r"\w+://\S+|\b\d{12}\b");
 
 /// The deployment, where its image comes from, and how long each step may take.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -193,9 +189,7 @@ enum Unread {
 impl Unread {
     /// The end of `words` without what is private in them.
     fn said(words: &str) -> Unread {
-        let told = PRIVATE.replace_all(words, "<removed>");
-        let skipped = told.chars().count().saturating_sub(WORDS);
-        Unread::Said(told.chars().skip(skipped).collect())
+        Unread::Said(why(words))
     }
 }
 

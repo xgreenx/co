@@ -61,6 +61,8 @@ pub enum SlowBuildsError {
 impl Duty for SlowBuilds {
     const NAME: &'static str = "slow-builds";
     const EVERY: Duration = EVERY;
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = ();
     type Error = SlowBuildsError;
 

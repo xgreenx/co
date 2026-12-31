@@ -12,7 +12,7 @@ use crate::{
 
 use super::{
     code::Code,
-    tree::Place,
+    tree::Span,
     walk::{
         Origin,
         Picked as _,
@@ -57,7 +57,7 @@ impl Hole {
         code: &Code<'_>,
         calls: impl IntoIterator<Item = &'s Seen>,
         limits: &Limits<'_>,
-    ) -> Result<Vec<(Place, Hole, String)>, NoPart> {
+    ) -> Result<Vec<(Span, Hole, String)>, NoPart> {
         let mut holes = BTreeSet::new();
         for call in calls {
             limits.hold(0)?;

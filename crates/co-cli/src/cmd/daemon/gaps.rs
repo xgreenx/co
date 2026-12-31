@@ -54,6 +54,8 @@ pub struct LockGaps {
 impl Duty for LockGaps {
     const NAME: &'static str = "lock-gaps";
     const EVERY: Duration = EVERY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
 
     /// The sum of each one's words that was told of, for as long as it stands.
     type Told = BTreeSet<String>;

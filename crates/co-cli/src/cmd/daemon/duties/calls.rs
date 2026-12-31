@@ -72,11 +72,13 @@ impl Starting<'_> {
             board,
             drafts,
             checks,
+            next,
+            idle,
             ..
         } = self.common;
         let calls = Calls {
             staff: Arc::clone(staff),
-            store: Arc::clone(daemon.store.reading()),
+            store: Arc::clone(&daemon.store),
             sends: self.duties.sends.clone(),
             github: daemon.github(),
             checks: Arc::clone(checks),
@@ -102,6 +104,8 @@ impl Starting<'_> {
             yes: daemon.yes(),
             drafts: Arc::clone(drafts),
             sizes: Arc::new(daemon.machine(staff)),
+            idle: Arc::clone(idle),
+            exchange: next.clone(),
             // The standard library seeds its hashers by chance.
             seed: RandomState::new().build_hasher().finish(),
             looked: calls::Looked::default(),

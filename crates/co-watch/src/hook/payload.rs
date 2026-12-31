@@ -44,7 +44,7 @@ pub(crate) struct Payload {
     /// What an edit of a pull request changed.
     #[serde(default)]
     changes: Changes,
-    /// A push's new head.
+    /// A push's new head; forty zeros where it deleted its branch.
     after: Option<Sha>,
     /// The ref a push moved.
     #[serde(rename = "ref")]
@@ -249,7 +249,11 @@ impl Payload {
             Kind::CheckSuite => self.check_suite.map(Suite::named)?,
             Kind::CheckRun => self.check_run.map(Suite::named)?,
             Kind::WorkflowRun => self.workflow_run.map(Suite::named)?,
-            Kind::Push => (None, Some(self.after?)),
+            Kind::Push => {
+                let after = self.after?;
+                let is_deleted = after.as_str().bytes().all(|digit| digit == b'0');
+                (None, (!is_deleted).then_some(after))
+            }
         };
         Some(GitHubEvent {
             delivery: Some(delivery),

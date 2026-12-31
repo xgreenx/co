@@ -10,15 +10,15 @@ use co_core::{
     Refusal,
     TaskId,
 };
-use co_messages::{
-    envelope::Kind,
-    queue::QueueCheck,
-};
+use co_messages::queue::QueueCheck;
 use co_review::last_look::{
     BuiltBeside,
     Failed,
 };
-use co_store::order::Subtask;
+use co_store::{
+    order::Subtask,
+    task::Tasks as _,
+};
 
 use super::Post;
 use crate::{
@@ -125,12 +125,14 @@ impl Command for LookArgs {
                     let meant = meant.iter().filter_map(|name| roster.member(name));
                     for member in meant.filter(|one| one.session != co.session.id) {
                         let text = format!(
-                            "{row}, which was meant for you, is done: {} built it with {}/{}. There is nothing for you to do.",
+                            "{row}, which was meant for {}, is done: {} built it with {}/{}. There is nothing left to do.",
+                            member.name,
                             closed.results.join(", "),
                             at.id,
                             at.row
                         );
-                        let told = post.tell(&member.session, text, Kind::Notice);
+                        let task = co.store.load(row.task.as_str())?;
+                        let told = post.tell_over(&co, &task, (row, &member.session), text);
                         Post::landed(told, format!("the word to {}", member.name));
                     }
                 }

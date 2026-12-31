@@ -28,7 +28,10 @@ use co_review::{
     },
 };
 use jiff::Timestamp;
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    fs,
+};
 
 use crate::{
     answers::{
@@ -150,6 +153,21 @@ fn one_find_is_mended_and_the_other_is_answered() -> Outcome {
         open: 0,
     };
     assert_eq!(case.count()?, Some(came));
+    Ok(())
+}
+
+/// Break: read `answers.jsonl` for the counts where each request has a file of its own.
+#[test]
+fn the_counts_read_the_own_file_of_each_request_alone() -> Outcome {
+    let case = found("told")?;
+    case.link("developer", None)?;
+    // Whoever reads it fails.
+    fs::write(case.desk.path("answers.jsonl"), "no line\n")?;
+    let open = LintCount {
+        open: 2,
+        ..LintCount::default()
+    };
+    assert_eq!(case.count()?, Some(open));
     Ok(())
 }
 

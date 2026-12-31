@@ -123,10 +123,11 @@ impl<G: GitHub> Crowd<G> {
         look.any_draft(sized, key, waits)
     }
 
-    /// Why the change of `ask`, which has no request yet, goes into one of the `open` ones, a draft too: one of them fits it by
-    /// its files or serves the same feature. One that stands in line for a request of its own is sent into none, nor is one
-    /// that nothing goes in with, and one that says why it needs one is sent into no ready one. One draft more than `few` lets
-    /// there be beside the `drafts` is opened for none of them.
+    /// Why the change of `ask`, which has no request yet, goes into one of the `open` ones, a draft too. One draft more than
+    /// `few` lets there be beside the `drafts` is opened for none. Below that a change is sent into another only where the
+    /// repository's row says `same_files`: into one that fits it by its files or serves the same feature. One that stands in
+    /// line for a request of its own is not sent so, nor is one that nothing goes in with, and one that says why it needs one is
+    /// sent into no ready one.
     fn sent_into(
         &self,
         asking: &Asking,
@@ -155,7 +156,10 @@ impl<G: GitHub> Crowd<G> {
             };
             let repo = &ask.repo;
             let fits = |one: &&OpenPull| fits(one) && (one.draft || !change.may_wait());
-            if !stands && let Some(nearest) = look.nearest(sized, all().filter(fits)) {
+            if few.same_files
+                && !stands
+                && let Some(nearest) = look.nearest(sized, all().filter(fits))
+            {
                 let else_ = match nearest.into.draft {
                     true => String::new(),
                     false => format!(

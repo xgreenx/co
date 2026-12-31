@@ -297,7 +297,8 @@ fn what_waits_for_a_version_is_what_the_notes_of_main_add() {
 #[test]
 fn a_trial_past_its_end_asks_its_lead_once() {
     let desk = Desk::new();
-    desk.hire("local_ann", "ann", "developer");
+    desk.hire("local_ann", "ann", "team-lead");
+    desk.hire("local_bob", "bob", "developer");
     let build = desk.entries(ENTRIES);
     let mut told = BTreeSet::new();
     let pass = |told: &mut BTreeSet<Asked>, day: &str| -> Vec<Tell> {
@@ -339,7 +340,7 @@ fn a_trial_past_its_end_asks_its_lead_once() {
     assert_eq!(pass(&mut told, "2026-12-24"), []);
     let asks = pass(&mut told, "2026-12-25");
     assert_eq!(asks.len(), 1);
-    assert_eq!(asks[0].address, TEAM_LEAD, "bob is no member");
+    assert_eq!(asks[0].address, TEAM_LEAD, "bob leads nothing");
 
     let without: String = ENTRIES
         .lines()

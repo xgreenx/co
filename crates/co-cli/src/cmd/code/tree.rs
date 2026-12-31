@@ -1,0 +1,625 @@
+//! The files that `co code` reads: those of a folder as they stand, or those of a commit.
+
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    io::ErrorKind,
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
+    slice,
+};
+
+use co_callers::MOST_TEXT;
+use co_core::{
+    Globs,
+    IfThere as _,
+    Refusal,
+    RunError,
+    Sha,
+    Wording,
+};
+use co_run::LentRepo;
+
+/// Whose files are read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Tree {
+    /// The clone's folder.
+    Folder,
+    /// A commit of it.
+    Commit(Sha),
+}
+
+/// The most files that one question to git names: a system takes a command of some length alone.
+const NAMED: usize = 2_000;
+
+/// What the system says of a name that no file can have: one that is too long, that goes on below a file, or that holds a zero byte.
+const NO_NAME: [ErrorKind; 3] = [
+    ErrorKind::InvalidFilename,
+    ErrorKind::NotADirectory,
+    ErrorKind::InvalidInput,
+];
+
+/// Where alone somebody looks.
+pub(crate) struct Within {
+    /// The files, folders and patterns, as they were typed.
+    pub(crate) places: Vec<String>,
+    /// The files of the tree that these hold.
+    pub(crate) files: BTreeSet<String>,
+    /// Those of the files that git does not track, which are code.
+    untracked: BTreeSet<String>,
+}
+
+/// The files of a tree.
+#[derive(Default)]
+struct Files {
+    /// Those of a commit, or of a folder those that git tracks.
+    tracked: BTreeSet<String>,
+    /// Those of a folder that git does not track, where they are code: any other may hold a secret.
+    untracked: BTreeSet<String>,
+}
+
+/// A line that holds a text.
+pub(crate) struct Hit {
+    pub(crate) file: String,
+    pub(crate) line: u32,
+    pub(crate) text: String,
+}
+
+impl Hit {
+    /// Whether it holds `word` as a word of its own, and not only as a part of a longer one.
+    pub(crate) fn is_word(&self, word: &str) -> bool {
+        let goes_on = |sign: char| sign.is_alphanumeric() || sign == '_';
+        self.text.match_indices(word).any(|(at, _)| {
+            let (before, rest) = self.text.split_at(at);
+            !before.ends_with(goes_on)
+                && !rest
+                    .strip_prefix(word)
+                    .is_some_and(|behind| behind.starts_with(goes_on))
+        })
+    }
+
+    /// One of the lines that `git grep -z -n` prints, below the commit `at`.
+    fn read<'t>(told: &'t str, at: Option<&Sha>) -> Option<(Hit, &'t str)> {
+        let (file, rest) = told.split_once('\0')?;
+        let (line, rest) = rest.split_once([':', '\0'])?;
+        let (text, rest) = rest.split_once('\n').unwrap_or((rest, ""));
+        let file = match at {
+            Some(at) => file.strip_prefix(at.as_str())?.strip_prefix(':')?,
+            None => file,
+        };
+        let hit = Hit {
+            file: file.to_owned(),
+            line: line.parse().ok()?,
+            text: text.to_owned(),
+        };
+        Some((hit, rest))
+    }
+}
+
+/// What is looked for in the files of a tree.
+#[derive(Clone, Copy)]
+pub(crate) enum Sought<'w> {
+    /// Any of these texts, sign for sign.
+    Texts(&'w [&'w str]),
+    /// The same of names whose code is told all the same: where git does not read each file, the answer says why.
+    Names(&'w [&'w str]),
+    /// One of those that a text names with a `|` between them.
+    Choice(Choice<'w>),
+}
+
+/// A text such as `a|b` or `a\|b`, read as `git grep` reads it.
+#[derive(Clone, Copy)]
+pub(crate) struct Choice<'w> {
+    word: &'w str,
+    /// The switch by which git reads its `|` as a choice.
+    form: &'static str,
+}
+
+impl<'w> Choice<'w> {
+    /// Git's word for a pattern that does not read, such as one with an open bracket.
+    const UNREAD: Wording =
+        Wording::new("-e option, ", "git ends with 128 for every failure");
+
+    /// None without a `|`, and where nothing stands at a side of one, as in `a || b` and `map(|one| one)`: such a choice is on
+    /// every line.
+    pub(crate) fn of(word: &'w str) -> Option<Choice<'w>> {
+        let (form, has_empty) = if word.contains(r"\|") {
+            let is_empty = |side: &str| {
+                side.trim().is_empty() || side.ends_with(r"\(") || side.starts_with(r"\)")
+            };
+            ("-G", word.split(r"\|").any(is_empty))
+        } else if word.contains('|') {
+            // By `-E` git finds no `\b` on a Mac, and says nothing of it.
+            ("-P", Choice::has_empty_side(word))
+        } else {
+            return None;
+        };
+        (!has_empty).then_some(Choice { word, form })
+    }
+
+    /// Whether nothing stands at a side of one of the `|` by which `-P` reads `word` as a choice, or outside of all groups
+    /// spaces alone. It goes by the signs alone: a line of code such as `if a || b {` is a pattern to git, though a stricter
+    /// reader of patterns refuses its bracket.
+    fn has_empty_side(word: &str) -> bool {
+        let mut signs = word.chars().peekable();
+        // Whether nothing stands yet at the side that is read, in the group around it, and in each group around that.
+        let mut is_empty = true;
+        let mut around = Vec::new();
+        // Whether the side outside of all groups holds spaces at most, and whether it is one of several.
+        let (mut is_blank, mut is_side) = (true, false);
+        while let Some(sign) = signs.next() {
+            if !matches!(sign, '|' | '(' | ')') && !sign.is_whitespace() {
+                is_blank = false;
+            }
+            is_empty = match sign {
+                '|' if is_empty || matches!(signs.peek(), None | Some('|' | ')')) => {
+                    return true;
+                }
+                '|' if around.is_empty() && is_blank => return true,
+                '|' => {
+                    if around.is_empty() {
+                        (is_blank, is_side) = (true, true);
+                    }
+                    true
+                }
+                '(' => {
+                    // What follows a `(?` says of what kind the group is. One such as `(?i)` holds nothing, and ends there.
+                    let kind = signs.next_if_eq(&'?').and_then(|_| {
+                        signs.find(|sign| matches!(sign, ':' | '=' | '!' | '>' | ')'))
+                    });
+                    if kind == Some(')') {
+                        is_empty
+                    } else {
+                        around.push(is_empty);
+                        true
+                    }
+                }
+                // An empty group is nothing too.
+                ')' => around.pop().unwrap_or(false) && is_empty,
+                '\\' => {
+                    signs.next();
+                    false
+                }
+                '[' => {
+                    // A `]` that stands first is one of the signs.
+                    signs.next_if_eq(&'^');
+                    signs.next_if_eq(&']');
+                    while let Some(sign) = signs.next() {
+                        match sign {
+                            '\\' => signs.next(),
+                            ']' => break,
+                            _ => None,
+                        };
+                    }
+                    false
+                }
+                _ => false,
+            };
+        }
+        is_side && is_blank
+    }
+}
+
+/// The lines that hold what was sought.
+#[derive(Default)]
+pub(crate) struct Lines {
+    pub(crate) hits: Vec<Hit>,
+    /// Why nothing is read, where a choice or names are not: git's words, or why it did not end well.
+    pub(crate) unread: Option<String>,
+}
+
+impl Lines {
+    fn add(&mut self, more: Lines) {
+        self.hits.extend(more.hits);
+        self.unread = self.unread.take().or(more.unread);
+        // Those of some files alone are no answer.
+        if self.unread.is_some() {
+            self.hits.clear();
+        }
+    }
+}
+
+/// A path as somebody types it.
+pub(crate) trait Typed {
+    /// What it names below the folder `top`, which has no link in its path; none where it is no full path into that. One that
+    /// begins with `top` keeps each name as typed. In one that comes to the clone through a link, each folder before the last
+    /// name is followed, one in the clone too. The last name, a file's or a folder's, stays as typed, but where it is itself the
+    /// link that leads into the clone: then it is followed as well.
+    fn below(&self, top: &Path) -> Option<String>;
+}
+
+impl Typed for Path {
+    fn below(&self, top: &Path) -> Option<String> {
+        let below = |path: &Path| Some(path.strip_prefix(top).ok()?.to_str()?.to_owned());
+        if !self.is_absolute() {
+            return None;
+        }
+        below(self)
+            .or_else(|| {
+                let folder = self.parent()?.canonicalize().ok()?;
+                below(&folder.join(self.file_name()?))
+            })
+            .or_else(|| below(&self.canonicalize().ok()?))
+    }
+}
+
+/// The files of a tree, each read once.
+pub(crate) struct Source<'t> {
+    tree: &'t Tree,
+    /// The top folder of the clone.
+    top: &'t Path,
+    lent: LentRepo<'t>,
+    /// How the names of files with code end. In a folder a file that git does not track is read only where it is one: any
+    /// other may hold a secret that stands there by itself.
+    languages: BTreeSet<&'t str>,
+    read: BTreeMap<String, Option<String>>,
+}
+
+impl<'t> Source<'t> {
+    /// Those of `tree` in the clone at `top`, by way of `lent`, which borrows from it.
+    pub(crate) fn of(
+        (tree, top): (&'t Tree, &'t Path),
+        lent: LentRepo<'t>,
+        languages: BTreeSet<&'t str>,
+    ) -> Source<'t> {
+        Source {
+            tree,
+            top,
+            lent: lent
+                .over(top)
+                .at_most("the lines that hold these words", MOST_TEXT),
+            languages,
+            read: BTreeMap::new(),
+        }
+    }
+
+    /// The text of each of `files` that is there.
+    pub(crate) fn texts(
+        &mut self,
+        files: BTreeSet<&str>,
+    ) -> Result<BTreeMap<String, String>, Refusal> {
+        let new = files.iter().copied();
+        let new: Vec<&str> = new.filter(|file| !self.read.contains_key(*file)).collect();
+        let texts = match self.tree {
+            _ if new.is_empty() => Vec::new(),
+            Tree::Folder => self.in_folder(&new)?,
+            Tree::Commit(at) => {
+                let asked: Vec<(&Sha, &str)> =
+                    new.iter().map(|file| (at, *file)).collect();
+                self.lent.texts(&asked).map_err(Refusal::of)?
+            }
+        };
+        let new: Vec<String> = new.into_iter().map(str::to_owned).collect();
+        self.read.extend(new.into_iter().zip(texts));
+        let there = files.into_iter().filter_map(|file| {
+            Some((file.to_owned(), self.read.get(file)?.as_ref()?.clone()))
+        });
+        Ok(there.collect())
+    }
+
+    /// The text of `file`; none where it is not there.
+    pub(crate) fn text(&mut self, file: &str) -> Result<Option<String>, Refusal> {
+        Ok(self.texts(BTreeSet::from([file]))?.remove(file))
+    }
+
+    /// A link that leads out of the folder is no file of it, and neither is one to a file that may not be read by its own name.
+    fn in_folder(&self, files: &[&str]) -> Result<Vec<Option<String>>, Refusal> {
+        let failed = |path: &Path| {
+            let path = path.display().to_string();
+            move |error| Refusal::new(format!("{path}: {error}"))
+        };
+        let top = self.top.canonicalize().map_err(failed(self.top))?;
+        let text = |file: &&str| {
+            let path = top.join(file);
+            let real = match path.canonicalize() {
+                // No disk holds a file of such a name.
+                Err(error) if NO_NAME.contains(&error.kind()) => None,
+                real => real.if_there().map_err(failed(&path))?,
+            };
+            let real = real.filter(|real| real.starts_with(&top) && real.is_file());
+            if let Some(real) = real.as_ref().filter(|real| **real != path) {
+                let own = real.strip_prefix(&top).ok().and_then(Path::to_str);
+                if !own.map_or(Ok(false), |own| self.may_read(own))? {
+                    return Ok(None);
+                }
+            }
+            let text = real.map(|real| fs::read(&real).map_err(failed(&real)));
+            let text = text.transpose()?;
+            Ok(text.map(|text| String::from_utf8_lossy(&text).into_owned()))
+        };
+        files.iter().map(text).collect()
+    }
+
+    /// The files that `path` may name, as somebody types it in the folder `from`.
+    fn places(&self, path: &str, from: &Path) -> impl Iterator<Item = String> {
+        let below = from.below(self.top).unwrap_or_default();
+        let starts = [Path::new(&below), Path::new("")];
+        starts
+            .map(|start| Source::plain(&start.join(path)))
+            .into_iter()
+            .flatten()
+    }
+
+    /// Reads at once whatever each path of `asked` may name in its folder; each is a file with code.
+    pub(crate) fn reads(&mut self, asked: &[(&str, &Path)]) -> Result<(), Refusal> {
+        let places = asked
+            .iter()
+            .flat_map(|(path, from)| self.places(path, from));
+        let places: BTreeSet<String> = places.collect();
+        self.texts(places.iter().map(String::as_str).collect())?;
+        Ok(())
+    }
+
+    /// The file that `path` names, as somebody types it in the folder `from`, else at the top; none where there is none.
+    pub(crate) fn file(
+        &mut self,
+        path: &str,
+        from: &Path,
+    ) -> Result<Option<String>, Refusal> {
+        let places: Vec<String> = self.places(path, from).collect();
+        for file in places {
+            if self.may_read(&file)? && self.text(&file)?.is_some() {
+                return Ok(Some(file));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether `file` is one with code, by its name.
+    pub(crate) fn is_code(&self, file: &str) -> bool {
+        let end = Path::new(file).extension().and_then(|end| end.to_str());
+        end.is_some_and(|end| self.languages.contains(end))
+    }
+
+    fn may_read(&self, file: &str) -> Result<bool, Refusal> {
+        if *self.tree != Tree::Folder || self.is_code(file) {
+            return Ok(true);
+        }
+        let literal = format!(":(literal){file}");
+        let listed = self.lent.git(&["ls-files", "--cached", "--", &literal]);
+        let listed = listed
+            .map_err(Refusal::of)?
+            .checked()
+            .map_err(Refusal::of)?;
+        Ok(!listed.stdout.is_empty())
+    }
+
+    /// The files that `places` hold, each typed in the folder `from`; none where there are no places. A place that holds no file
+    /// is refused.
+    pub(crate) fn within(
+        &self,
+        places: &[String],
+        from: &Path,
+    ) -> Result<Option<Within>, Refusal> {
+        if places.is_empty() {
+            return Ok(None);
+        }
+        let Files { tracked, untracked } = self.listed()?;
+        let listed = &tracked | &untracked;
+        let below = from.below(self.top).unwrap_or_default();
+        let mut files = BTreeSet::new();
+        for place in places {
+            // A whole path is told from the top, wherever it is typed.
+            let held = match Path::new(place).below(self.top) {
+                Some(place) => Source::held(&listed, &place, Path::new(""))?,
+                None => Source::held(&listed, place, Path::new(&below))?,
+            };
+            if held.is_empty() {
+                return Err(Refusal::new(format!(
+                    "co code: `--in {place}` holds no file here: it takes a file, the end of its path, a folder, or a pattern such as \
+                     `crates/*/src`"
+                )));
+            }
+            files.extend(held.into_iter().map(str::to_owned));
+        }
+        Ok(Some(Within {
+            places: places.to_vec(),
+            untracked: &files & &untracked,
+            files,
+        }))
+    }
+
+    /// Those of the files `listed` that `place` holds, as it is typed in the folder `below` the top: one by its path, all of a
+    /// folder, those that a pattern matches or whose folder it matches, else each whose path has `place` as its last parts or
+    /// lies in a folder with these.
+    fn held<'l>(
+        listed: &'l BTreeSet<String>,
+        place: &str,
+        below: &Path,
+    ) -> Result<Vec<&'l str>, Refusal> {
+        let all = || listed.iter().map(String::as_str);
+        for start in [below, Path::new("")] {
+            let path = start.join(place);
+            if path.components().all(|part| part == Component::CurDir) {
+                return Ok(all().collect());
+            }
+            let Some(path) = Source::plain(&path) else {
+                continue;
+            };
+            if let Some(file) = listed.get(&path) {
+                return Ok(vec![file]);
+            }
+            let folder = format!("{path}/");
+            let held: Vec<&str> =
+                all().filter(|file| file.starts_with(&folder)).collect();
+            if !held.is_empty() {
+                return Ok(held);
+            }
+        }
+        let place = place.trim_start_matches("./").trim_end_matches('/');
+        if place.contains(['*', '?', '[', '{']) {
+            let globs = Globs::new(vec![place.to_owned(), format!("**/{place}")]);
+            let globs = globs.map_err(Refusal::of)?;
+            let is_held = |file: &&str| {
+                let mut paths = Path::new(file).ancestors().filter_map(Path::to_str);
+                paths.any(|path| !path.is_empty() && globs.holds(path))
+            };
+            return Ok(all().filter(is_held).collect());
+        }
+        let (end, folder) = (format!("/{place}"), format!("/{place}/"));
+        let is_held = |file: &&str| file.ends_with(&end) || file.contains(&folder);
+        Ok(all().filter(is_held).collect())
+    }
+
+    /// The files of the tree.
+    fn listed(&self) -> Result<Files, Refusal> {
+        if let Tree::Commit(at) = self.tree {
+            let form = ["ls-tree", "-r", "-z", "--name-only", "--full-tree"];
+            return Ok(Files {
+                tracked: self.names(&[&form[..], &[at.as_str()]].concat())?,
+                ..Files::default()
+            });
+        }
+        let code = self.code();
+        let mut others = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
+        others.extend(code.iter().map(String::as_str));
+        Ok(Files {
+            tracked: self.names(&["ls-files", "-z", "--cached"])?,
+            // With no pattern git would name each file.
+            untracked: match code.is_empty() {
+                true => BTreeSet::new(),
+                false => self.names(&others)?,
+            },
+        })
+    }
+
+    /// The files that git names for `asked`.
+    fn names(&self, asked: &[&str]) -> Result<BTreeSet<String>, Refusal> {
+        let done = self.lent.git(asked).map_err(Refusal::of)?;
+        let done = done.checked().map_err(Refusal::of)?;
+        let files = String::from_utf8_lossy(&done.stdout);
+        let files = files.split('\0').filter(|file| !file.is_empty());
+        Ok(files.map(str::to_owned).collect())
+    }
+
+    /// The patterns of the files with code.
+    fn code(&self) -> Vec<String> {
+        let ends = self.languages.iter();
+        ends.map(|end| format!("*.{end}")).collect()
+    }
+
+    /// The lines that hold what is `sought`, by file and line, of the files `within` where these are some.
+    pub(crate) fn search(
+        &self,
+        sought: Sought<'_>,
+        within: Option<&Within>,
+    ) -> Result<Lines, Refusal> {
+        if let Some(Within {
+            files, untracked, ..
+        }) = within
+        {
+            // Git reads a pattern or the end of a path otherwise, so it gets each file by its name.
+            let named = |files: &mut dyn Iterator<Item = &String>| -> Vec<String> {
+                files.map(|file| format!(":(literal){file}")).collect()
+            };
+            let mut lines = Lines::default();
+            for files in named(&mut files.difference(untracked)).chunks(NAMED) {
+                lines.add(match self.tree {
+                    Tree::Commit(at) => {
+                        self.grep(sought, &[at.as_str()], files, Some(at))?
+                    }
+                    Tree::Folder => self.grep(sought, &[], files, None)?,
+                });
+            }
+            for files in named(&mut untracked.iter()).chunks(NAMED) {
+                lines.add(self.grep(sought, &["--untracked"], files, None)?);
+            }
+            // A name also means all below a folder that has it now.
+            lines.hits.retain(|hit| files.contains(&hit.file));
+            return Ok(lines);
+        }
+        let code = self.code();
+        let others: Vec<String> =
+            code.iter().map(|end| format!(":(exclude){end}")).collect();
+        let mut lines = match self.tree {
+            Tree::Commit(at) => self.grep(sought, &[at.as_str()], &[], Some(at))?,
+            Tree::Folder => self.grep(sought, &[], &others, None)?,
+        };
+        if *self.tree == Tree::Folder && !code.is_empty() {
+            lines.add(self.grep(sought, &["--untracked"], &code, None)?);
+        }
+        let hits = &mut lines.hits;
+        hits.sort_by(|one, other| (&one.file, one.line).cmp(&(&other.file, other.line)));
+        Ok(lines)
+    }
+
+    fn grep(
+        &self,
+        sought: Sought<'_>,
+        of: &[&str],
+        paths: &[String],
+        at: Option<&Sha>,
+    ) -> Result<Lines, Refusal> {
+        let (form, words) = match &sought {
+            Sought::Texts(words) | Sought::Names(words) => ("-F", *words),
+            Sought::Choice(Choice { word, form }) => (*form, slice::from_ref(word)),
+        };
+        let mut asked = vec!["grep", "-z", "-n", "-I", form, "--no-color"];
+        asked.extend(words.iter().flat_map(|word| ["-e", word]));
+        asked.extend(of);
+        asked.push("--");
+        asked.extend(paths.iter().map(String::as_str));
+        let is_choice = matches!(sought, Sought::Choice(_));
+        let is_names = matches!(sought, Sought::Names(_));
+        let unread = |why: String| {
+            Ok(Lines {
+                unread: Some(why),
+                ..Lines::default()
+            })
+        };
+        let done = match self.lent.git(&asked) {
+            Err(error @ RunError::TooMuch { .. }) if is_choice => {
+                return unread(error.to_string());
+            }
+            Err(error) if is_names => return unread(error.to_string()),
+            done => done.map_err(Refusal::of)?,
+        };
+        // It exits 1 where no line holds any of them.
+        if done.code == Some(1) && done.stderr.is_empty() {
+            return Ok(Lines::default());
+        }
+        let refused = String::from_utf8_lossy(&done.stderr);
+        if is_choice && Choice::UNREAD.is_in(&refused) {
+            return unread(refused.trim().to_owned());
+        }
+        // Of a file whose text the clone lacks git says so there alone, and goes on with the others.
+        if is_names && let Some(why) = refused.lines().next() {
+            return unread(why.to_owned());
+        }
+        let done = match done.checked() {
+            Err(error) if is_names => return unread(error.to_string()),
+            done => done.map_err(Refusal::of)?,
+        };
+        let told = String::from_utf8_lossy(&done.stdout);
+        let mut rest = &*told;
+        let mut hits = Vec::new();
+        while let Some((hit, behind)) = Hit::read(rest, at) {
+            hits.push(hit);
+            rest = behind;
+        }
+        Ok(Lines { hits, unread: None })
+    }
+
+    /// `path` without `.` and `..`; none where it leads out of the folder that it begins in, or is that.
+    fn plain(path: &Path) -> Option<String> {
+        let mut plain = PathBuf::new();
+        for part in path.components() {
+            match part {
+                Component::Normal(part) => plain.push(part),
+                Component::CurDir => {}
+                Component::ParentDir if plain.pop() => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return None;
+                }
+            }
+        }
+        let plain = plain.to_str()?;
+        (!plain.is_empty()).then(|| plain.to_owned())
+    }
+}

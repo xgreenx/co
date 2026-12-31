@@ -3,21 +3,27 @@
 
 use std::{
     collections::BTreeMap,
-    fs::{
-        self,
-        OpenOptions,
-    },
+    fs,
     io::{
         self,
-        Write as _,
+        Read as _,
     },
-    path::PathBuf,
+    os::unix::fs::MetadataExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
     time::Duration,
 };
 
 use co_core::{
     Home,
     IfThere as _,
+    daemon::StoreId,
+};
+use co_sys::{
+    OwnFolder as _,
+    PlainFolder,
 };
 
 use super::FOLDER;
@@ -28,6 +34,8 @@ const LINES: &str = "commands.log";
 const TAKEN: &str = "commands.taken";
 /// The last word of a line whose command did not do its work.
 const REFUSED: &str = "refused";
+/// How many bytes of the lines one look reads. What a command wrote past them is not counted.
+const MOST: u64 = 4 * 1024 * 1024;
 
 /// The times in milliseconds of the commands that ran, by command.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -41,19 +49,46 @@ pub(crate) struct Times {
 /// Where the commands' times are.
 #[derive(Clone, Debug)]
 pub struct Ran {
-    folder: PathBuf,
+    /// The folder of what co keeps, which no member's command changes.
+    state: PathBuf,
+    /// Where in it the times lie, in the folder of what members' commands keep.
+    part: PathBuf,
 }
 
 impl Ran {
-    /// Those of the commands under `home`.
-    pub fn of(home: &Home) -> Ran {
-        Ran {
-            folder: home.state().join(FOLDER),
+    /// Those of the commands of the company whose store is `id`, under `home`: in its members' folder, since a member's
+    /// command writes there.
+    pub fn of(home: &Home, id: &StoreId) -> Ran {
+        let (state, members) = (home.state(), home.members_dir(id));
+        // A look refuses a part that is a whole path.
+        let part = members
+            .strip_prefix(&state)
+            .unwrap_or(&members)
+            .join(FOLDER);
+        Ran { state, part }
+    }
+
+    /// Makes the folder, from when on commands add to it. What a member's command laid in its place is no error of the duty.
+    pub(crate) fn open(&self) {
+        if let Err(error) = self.folder().make_own() {
+            tracing::warn!(%error, "costs: the folder of the commands' times is not made");
         }
     }
 
+    fn folder(&self) -> PathBuf {
+        self.state.join(&self.part)
+    }
+
+    /// Removes the lines in `folder`, which no command adds to any more.
+    pub(crate) fn clear(folder: &Path) -> io::Result<()> {
+        for lines in [LINES, TAKEN] {
+            fs::remove_file(folder.join(lines)).if_there()?;
+        }
+        Ok(())
+    }
+
     /// Adds that `command` of the program `version` ran for `time`, and whether it ended `well`. Without a daemon that made
-    /// the folder nothing is added.
+    /// the folder nothing is added. No link is followed there, and no pipe waited on.
     pub fn note(
         &self,
         version: &str,
@@ -61,13 +96,8 @@ impl Ran {
         time: Duration,
         well: bool,
     ) -> io::Result<()> {
-        let lines = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(self.folder.join(LINES))
-            .if_there()?;
-        let Some(mut lines) = lines else {
-            return Ok(())
+        let Some(folder) = PlainFolder::below(&self.state, &self.part).if_there()? else {
+            return Ok(());
         };
         let mut line = format!("{version}\t{command}\t{}", time.as_millis());
         if !well {
@@ -75,15 +105,62 @@ impl Ran {
         }
         line.push('\n');
         // One write, so that two commands that end at once leave two lines.
-        lines.write_all(line.as_bytes())
+        folder.append(LINES.as_ref(), line.as_bytes())
     }
 
-    /// The times of the commands of `version` that ended before the last look.
-    pub(crate) fn take(&self, version: &str) -> io::Result<Times> {
-        let taken = self.folder.join(TAKEN);
-        let text = fs::read_to_string(&taken).if_there()?.unwrap_or_default();
+    /// The times of the commands of `version` that ended before the last look. Any member's command may write there, so what
+    /// does not read is passed over, and no error of it reaches the duty.
+    pub(crate) fn take(&self, version: &str) -> Times {
+        self.looked(version).unwrap_or_else(|error| {
+            tracing::warn!(%error, "costs: the commands' times are not counted");
+            Times::default()
+        })
+    }
+
+    fn looked(&self, version: &str) -> io::Result<Times> {
+        let Some(folder) = PlainFolder::below(&self.state, &self.part).if_there()? else {
+            return Ok(Times::default());
+        };
+        for name in [LINES, TAKEN] {
+            // Only a folder has no time here, and no file is renamed onto one.
+            if let Some(None) = folder.written(name.as_ref()).if_there()? {
+                self.folder().join(name).remove_own()?;
+            }
+        }
+        let text = Ran::text(&folder).unwrap_or_else(|error| {
+            tracing::warn!(%error, "costs: the commands' times of the last look do not read");
+            String::new()
+        });
+        // Before a line is counted, so that none is counted twice where this fails. The old ones go first: a rename onto a
+        // second name of the same file leaves both.
+        folder.remove(TAKEN.as_ref()).if_there()?;
+        folder.rename(LINES.as_ref(), TAKEN.as_ref()).if_there()?;
+        Ok(Times::of(&text, version))
+    }
+
+    /// The lines of the last look, as far as [`MOST`]; none where no regular file has them, or one with a second name, whose
+    /// lines another look may read.
+    fn text(folder: &PlainFolder) -> io::Result<String> {
+        let Some(file) = folder.open_plain(TAKEN.as_ref()).if_there()?.flatten() else {
+            return Ok(String::new());
+        };
+        if file.metadata()?.nlink() > 1 {
+            return Ok(String::new());
+        }
+        let mut text = Vec::new();
+        file.take(MOST).read_to_end(&mut text)?;
+        Ok(String::from_utf8_lossy(&text).into_owned())
+    }
+}
+
+impl Times {
+    /// Those that the lines of `text` tell of `version`. A line without its end was cut, its time as well.
+    fn of(text: &str, version: &str) -> Times {
         let mut times = Times::default();
-        for line in text.lines() {
+        let whole = text
+            .split_inclusive('\n')
+            .filter_map(|line| line.strip_suffix('\n'));
+        for line in whole {
             let mut parts = line.split('\t');
             if let (Some(of), Some(command), Some(time)) =
                 (parts.next(), parts.next(), parts.next())
@@ -97,10 +174,6 @@ impl Ran {
                 ended.entry(command.to_owned()).or_default().push(time);
             }
         }
-        match fs::rename(self.folder.join(LINES), &taken).if_there()? {
-            Some(()) => {}
-            None => drop(fs::remove_file(&taken).if_there()?),
-        }
-        Ok(times)
+        times
     }
 }

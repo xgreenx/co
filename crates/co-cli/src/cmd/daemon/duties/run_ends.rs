@@ -14,13 +14,7 @@ use co_watch::{
 };
 
 use super::Starting;
-use crate::cmd::{
-    daemon::common::Common,
-    update::{
-        BUILDS,
-        version::Way,
-    },
-};
+use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`RunsOver`], [`LeftBranches`], [`LeftCopies`], [`HostedEnds`] and [`RunEnds`].
@@ -50,11 +44,7 @@ impl Starting<'_> {
                 runs: runs.clone(),
                 runner: Arc::new(System::default()),
             })?;
-            self.start(LeftCopies {
-                build: daemon.build.clone(),
-                runs: runs.clone(),
-                beside: Way::kept_builds(&daemon.home.work().join(BUILDS)).into(),
-            })?;
+            self.start(LeftCopies { runs: runs.clone() })?;
             if let Some(heard) = hosted_heard {
                 self.start(HostedEnds {
                     github: daemon.github(),

@@ -11,11 +11,8 @@ use std::{
 
 use co_core::At;
 use co_messages::{
-    envelope::{
-        LimitedAsk,
-        UnheardAsk,
-    },
     messages::record::MessageId,
+    msg::notices::UnheardOf,
 };
 use co_watch::ring::{
     IDLE_LIMIT,
@@ -100,10 +97,7 @@ impl Bench {
     /// How many times `local_peer` was told to go on.
     fn told_to_go_on(&self) -> usize {
         let limited = self.notices.limited.lock().unwrap();
-        assert!(limited.iter().all(|ask| *ask
-            == LimitedAsk {
-                member: member(PEER)
-            }));
+        assert!(limited.iter().all(|ask| *ask == member(PEER)));
         limited.len()
     }
 }
@@ -128,7 +122,7 @@ fn a_session_idle_on_a_rung_message_is_rung_again_and_then_its_sender_is_told() 
     assert_eq!(*bench.notices.unheard.lock().unwrap(), []);
     bench.tick_at(&ringer, 2 * limit());
     bench.tick_at(&ringer, 4 * limit());
-    let told = UnheardAsk {
+    let told = UnheardOf {
         member: member(PEER),
         ids: vec![id("M-200001")],
     };

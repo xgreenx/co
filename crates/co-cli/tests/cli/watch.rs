@@ -285,3 +285,25 @@ fn two_companies_hear_their_webhooks_side_by_side() -> Result<(), Box<dyn Error>
     }
     Ok(())
 }
+
+/// Break: add it to the folder that all companies of a home shared.
+#[test]
+fn a_command_s_time_lies_in_the_folder_of_its_company() {
+    let case = Case::new();
+    case.daemon(Vec::new());
+    let home = Home::at(case.home.path());
+    let id = StoreId::of(case.folder.root()).expect("the store's id");
+    let shared = home.state().join("costs");
+    let own = home.members_dir(&id).join("costs");
+    for folder in [&shared, &own] {
+        fs::create_dir_all(folder).expect("the folder");
+    }
+    let ran = case.next("developer");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let lines = fs::read_to_string(own.join("commands.log")).expect("its time");
+    assert!(
+        lines.lines().count() == 1 && lines.contains("\tnext\t"),
+        "{lines}"
+    );
+    assert!(!shared.join("commands.log").exists());
+}

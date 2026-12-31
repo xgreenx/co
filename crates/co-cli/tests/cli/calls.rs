@@ -1,8 +1,8 @@
 //! The daemon's door to the other machine: for whom it starts a call, and which.
 
 use std::{
+    env,
     error::Error,
-    fs,
     io::{
         self,
         Read as _,
@@ -36,6 +36,7 @@ use co_cli::cmd::daemon::{
 use co_core::{
     Clock as _,
     Refusal,
+    Sha,
     StaffLimits,
     daemon::Caller,
 };
@@ -60,8 +61,8 @@ use co_messages::{
     msg::notices::WatcherSends,
 };
 use co_run::{
-    JOB,
     Relayed,
+    Stays,
 };
 use co_store::store::Store;
 use tempfile::TempDir;
@@ -125,6 +126,10 @@ fn door_of(script: &str) -> Outcome<(TempDir, Arc<Room>)> {
             identify: Arc::new(Nobody),
         },
         program,
+        brings: Arc::new(|co: &Sha| match co.as_str().starts_with('5') {
+            true => Ok(()),
+            false => Err(Stays::Shut("it is of another version".to_owned())),
+        }),
     };
     thread::spawn(move || {
         // The staff's folder stands as long as the door.
@@ -153,12 +158,36 @@ impl Heard for TempDir {
     }
 }
 
-/// Breaks: start another command; read past the word; start one for any word.
+/// Breaks: start another command; read past the word; start one for any word, or for one that names no commit.
 #[test]
 fn a_run_s_own_process_gets_its_call_and_no_other() -> Outcome {
     let door = door()?;
-    assert_eq!(door.heard(JOB)?, "run call the job\n");
-    assert_eq!(door.heard(b"any\n")?, "");
+    for word in ["any\n", "job\n"] {
+        assert_eq!(door.heard(word.as_bytes())?, "");
+    }
+    let commit = "5e".repeat(20);
+    let called = format!("run call --program {commit} the job\n");
+    assert_eq!(door.heard(format!("run\n{commit}").as_bytes())?, called);
+    let no_commit = format!("run\n{}", "--help; true".repeat(4));
+    assert_eq!(door.heard(no_commit.as_bytes())?, "");
+    Ok(())
+}
+
+/// Break: say of a program that it came where it did not, or leave its caller without the reason.
+#[test]
+fn a_run_s_own_process_hears_whether_the_program_came() -> Outcome {
+    let door = door()?;
+    let asks = |commit: &str| format!("has\n{}", commit.repeat(20));
+    let ends = |code: i32| [[0; 4], code.to_be_bytes()].concat();
+    let came = door.heard(asks("5e").as_bytes())?;
+    assert_eq!(came.as_bytes(), ends(0));
+    let why = "it is of another version";
+    let stays = door.heard(asks("6e").as_bytes())?;
+    let length = u32::try_from(why.len())?.to_be_bytes();
+    assert_eq!(
+        stays.as_bytes(),
+        [&length, why.as_bytes(), &ends(1)].concat()
+    );
     Ok(())
 }
 
@@ -166,19 +195,32 @@ fn a_run_s_own_process_gets_its_call_and_no_other() -> Outcome {
 #[test]
 fn another_program_gets_no_call() -> Outcome {
     let door = door()?;
-    let asks = "import socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.connect(sys.argv[1])\ntry:\n s.sendall(b'job\\nthe \
-                job\\n')\n print(s.recv(100))\nexcept OSError: print(b'')";
-    let program = fs::canonicalize("/usr/bin/python3")?;
-    let out = Command::new(program)
-        .args(["-I", "-c", asks])
-        .arg(door.path().join("door"))
+    // The door knows its callers by the folder of their program, and that of these tests is its own.
+    let elsewhere = tempfile::tempdir()?;
+    let program = elsewhere.path().join("another");
+    program.copy_of(&env::current_exe()?)?;
+    let asks = Command::new(program)
+        .args(["--exact", "calls::another_program", "--ignored"])
+        .env(DOOR, door.path().join("door"))
         .output()?;
-    assert_eq!(
-        String::from_utf8(out.stdout)?,
-        "b''\n",
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let said = String::from_utf8(asks.stdout)?;
+    assert!(said.contains("1 passed"), "{said}");
+    Ok(())
+}
+
+/// The door that [`another_program`] asks at.
+const DOOR: &str = "CO_CALLS_DOOR";
+
+#[test]
+#[ignore = "a program that is no co, which the test of the door starts"]
+fn another_program() -> Outcome {
+    let mut door = UnixStream::connect(env::var(DOOR)?)?;
+    let mut heard = Vec::new();
+    // The door may close before it read a word. A `co` that starts nonetheless reads a line, and then answers.
+    let _ = door
+        .write_all(format!("run\n{}\n", "5e".repeat(20)).as_bytes())
+        .and_then(|()| door.read_to_end(&mut heard));
+    assert_eq!(String::from_utf8_lossy(&heard), "");
     Ok(())
 }
 
@@ -214,12 +256,42 @@ fn the_door_tells_of_a_call_that_ends_refused() -> Outcome {
     let (door, room) =
         door_of(&format!("read heard\nexit {}\n", Relayed::Refused.code()))?;
     let first = room.read(|mailroom| mailroom.next_id());
-    door.heard(JOB)?;
+    door.heard(format!("run\n{}", "5e".repeat(20)).as_bytes())?;
     let logged = |mailroom: &Mailroom| (mailroom.next_id() != first).then_some(());
     assert_eq!(
         room.wait(Instant::now() + BOUND, logged),
         Some(()),
         "no lead heard"
+    );
+    Ok(())
+}
+
+/// What `co server run --memory 40` does where `systemd-run` runs `script`: its exit code and what it prints.
+fn serves_within(script: &str) -> Outcome<(Option<i32>, String)> {
+    let programs = tempfile::tempdir()?;
+    programs.path().join("systemd-run").script(script)?;
+    let path = format!("{}:/usr/bin:/bin", programs.path().display());
+    let ran = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["server", "run", "--memory", "40"])
+        .env("PATH", path)
+        .output()?;
+    Ok((ran.status.code(), String::from_utf8(ran.stdout)?))
+}
+
+/// Breaks: run a job without a limit where the machine sets none, and one job takes the memory of all; or let the kernel's end of
+/// one process end the whole run.
+#[test]
+fn a_run_gets_a_memory_limit_of_its_own_or_is_refused() -> Outcome {
+    let none = "#!/bin/sh\necho 'Failed to connect to bus' >&2\necho 'No medium found' >&2\nexit 1\n";
+    let why = "refused: a run gets no memory limit of its own: Failed to connect to bus No medium found\n";
+    assert_eq!(serves_within(none)?, (Some(2), why.to_owned()));
+    let sets = "#!/bin/sh\n[ \"$*\" != \"${*%true}\" ] || echo \"$*\"\n";
+    let (code, within) = serves_within(sets)?;
+    let limits = "-p MemoryMax=40% -p MemorySwapMax=0 -p OOMPolicy=continue ";
+    assert_eq!(code, Some(0));
+    assert!(
+        within.contains(limits) && within.ends_with(" server run\n"),
+        "{within}"
     );
     Ok(())
 }

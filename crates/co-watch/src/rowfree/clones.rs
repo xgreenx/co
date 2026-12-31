@@ -20,6 +20,7 @@ use co_core::{
     PushRef,
     Refusal,
     Repo,
+    Sha,
     company::places,
 };
 use co_github::NotFound;
@@ -220,6 +221,38 @@ impl<'r> Clones<'r> {
             last,
             changed,
         })
+    }
+
+    /// Where the clone of `repo` stands that holds the work with the commit `head`: one that stands at it, else one whose
+    /// commits go on from it, and of several the one that changed last. None where no clone holds it.
+    pub(crate) fn standing(
+        &self,
+        repo: &Repo,
+        head: &Sha,
+    ) -> Result<Option<Place>, Refusal> {
+        let clones = self.paths()?.clones.into_iter().filter_map(|path| {
+            let git = GitDir::of(&path)?;
+            let its = git.repository(places(), self.home)?;
+            (its == *repo).then_some((path, git))
+        });
+        let (at, others): (Vec<_>, Vec<_>) =
+            clones.partition(|(_, git)| git.head().as_ref() == Some(head));
+        let mut holding: Vec<PathBuf> = at.into_iter().map(|(path, _)| path).collect();
+        if holding.is_empty() {
+            let within = ["merge-base", "--is-ancestor", head.as_str(), "HEAD"];
+            for (path, _) in others {
+                // Each is a repository of its own, which no one call of git asks.
+                if self.git(&path, &within)?.is_some() {
+                    holding.push(path);
+                }
+            }
+        }
+        let worked = holding
+            .into_iter()
+            .map(|path| self.read(path, repo.clone()));
+        let worked: Vec<Worked> = worked.collect::<Result<_, _>>()?;
+        let newest = worked.iter().max_by_key(|clone| clone.last);
+        newest.map(|clone| self.place(clone)).transpose()
     }
 
     /// Where `clone` stands.

@@ -31,6 +31,7 @@ use self::{
         Finishes,
         Forgets,
         Say,
+        Threads,
     },
     try_answers::TriesAnswers,
 };
@@ -43,6 +44,7 @@ use crate::{
 
 pub mod answer;
 pub mod application;
+pub mod context;
 pub mod handed;
 pub mod key;
 pub mod members;
@@ -89,7 +91,14 @@ pub enum SlackCommand {
     /// Turn down a task from Slack that is not open yet, or a question, and tell its thread: the manager.
     #[command(name = "drop")]
     Drops(Drops),
-    /// Delete a message's record and the application's answer to it: the manager.
+    /// Print what was said before a task or a question from Slack. The words of whom the settings leave out are counted, and
+    /// an assistant reads them too.
+    #[command(name = "thread")]
+    Threads(Threads),
+    /// Delete a message's record and the application's answer to it: the manager. What was said before a later message goes
+    /// too: in its own thread where that is known, else in each of the conversation that had begun by then, and for a day in
+    /// new ones. A copy that a later message passed on goes where Slack named its source, and what was said of it stays;
+    /// any other copy goes only when that later message is forgotten too.
     #[command(name = "forget")]
     Forgets(Forgets),
 }
@@ -110,7 +119,10 @@ impl Command for SlackArgs {
         match self.act {
             None
             | Some(
-                SlackCommand::Look(_) | SlackCommand::Key | SlackCommand::TriesAnswers(_),
+                SlackCommand::Look(_)
+                | SlackCommand::Key
+                | SlackCommand::TriesAnswers(_)
+                | SlackCommand::Threads(_),
             ) => QueueCheck::Read,
             Some(
                 SlackCommand::Say(_)
@@ -133,6 +145,7 @@ impl Command for SlackArgs {
             (Some(SlackCommand::Say(say)), _) => say.run(ctx),
             (Some(SlackCommand::Finishes(finishes)), _) => finishes.run(ctx),
             (Some(SlackCommand::Drops(drops)), _) => drops.run(ctx),
+            (Some(SlackCommand::Threads(threads)), _) => threads.run(ctx),
             (Some(SlackCommand::Forgets(forgets)), _) => forgets.run(ctx),
             (None, Some(door)) => {
                 Job::Slack.begin(ctx.company.build());

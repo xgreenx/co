@@ -14,6 +14,7 @@ use std::{
     collections::BTreeSet,
     fmt,
     path::PathBuf,
+    slice,
 };
 
 use clap::{
@@ -83,6 +84,7 @@ use co_review::{
 };
 use co_store::{
     log::LogRow as _,
+    order::Subtask,
     roster::{
         Directory,
         Roster,
@@ -363,9 +365,9 @@ impl fmt::Display for Unbuilt<'_> {
 pub struct Recorded {
     /// The decision.
     pub decision: Decision,
-    /// The members, by session, with an open row under the decision it replaces and none that it holds for itself: no
+    /// An open row under the decision it replaces, for each member who has one and none that it holds for itself: no
     /// list of new decisions tells them.
-    pub released: Vec<String>,
+    pub released: Vec<Released>,
     /// The shown notes that rest on the decision it replaces, which went back to their reader.
     pub rechecked: Vec<NoteId>,
     /// The other shown notes nearest to it by their words, best first, each with its text on one line.
@@ -379,6 +381,15 @@ pub struct Recorded {
     pub lead: Option<String>,
     /// The owner's sentences on its line that no point takes up.
     pub untaken: Untaken,
+}
+
+/// An open row that a replaced decision held for, and the new one does not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Released {
+    /// The row.
+    pub row: Subtask,
+    /// Where its member reads a word about it.
+    pub address: String,
 }
 
 impl fmt::Display for Recorded {
@@ -717,6 +728,7 @@ impl Pen<'_> {
             questions: Box::new(Untold),
             stages: Box::new(Untold),
             moves: Box::new(Untold),
+            conversation: Box::new(Untold),
         }
     }
 
@@ -725,9 +737,10 @@ impl Pen<'_> {
         if let Some(task) = task {
             let task = self.store.load(task.as_str())?;
             let roster = Roster::of(&**self.store)?;
+            let gone = self.gone()?;
             if task
                 .member_of(self.session)
-                .is_some_and(|member| task.decided_by(member, &roster))
+                .is_some_and(|member| task.decided_by(member, &roster, &gone))
             {
                 return Ok(());
             }
@@ -782,14 +795,14 @@ impl Office<'_> {
             .collect())
     }
 
-    /// The members with an open row under `old` for whom `new` does not hold, by all their open tasks, but the caller.
+    /// An open row under `old` of each member for whom `new` does not hold, by all their open tasks, but the caller.
     /// An `old` wider than a task has none.
     fn released(
         &self,
         old: &Decision,
         new: &Decision,
         projects: &Projects,
-    ) -> Result<Vec<String>, Refusal> {
+    ) -> Result<Vec<Released>, Refusal> {
         let level = |decision: &Decision| {
             decision.reach.as_ref().map(|reach| reach.level().clone())
         };
@@ -806,7 +819,7 @@ impl Office<'_> {
         });
         let mut under: Vec<String> = under.map(|(member, _)| member.clone()).collect();
         let Some(now) = level(new).filter(|_| !under.is_empty()) else {
-            return Ok(under);
+            return Ok(Vec::new());
         };
         let listing = self.store.tasks()?;
         let mut open = Vec::new();
@@ -816,6 +829,20 @@ impl Office<'_> {
                 open.push((id, task, self.store.plan(&task.id)?));
             }
         }
+        let of = |member: &String| {
+            let name = task.names.get(member)?;
+            let rows = plan.every().iter();
+            let mut rows = rows.filter(|row| {
+                let mut own = OwnRows::default();
+                own.add(id, slice::from_ref(row), name);
+                own.under(before)
+            });
+            let row = Subtask {
+                task: id.clone(),
+                row: rows.next()?.id().to_owned(),
+            };
+            Some((member.clone(), row))
+        };
         under.retain(|member| {
             let on = || {
                 open.iter().filter_map(|(id, task, plan)| {
@@ -827,7 +854,12 @@ impl Office<'_> {
             let work = Work::of(on().map(|(_, task, ..)| task), projects);
             !own.under(&now) && !work.within(&now)
         });
-        Ok(under)
+        let directory = Directory::load(self.store)?;
+        let released = under.iter().filter_map(of).map(|(member, row)| {
+            let address = self.reads_of(&directory, &member, &row)?;
+            Ok(Released { row, address })
+        });
+        released.collect()
     }
 }
 
@@ -843,12 +875,12 @@ impl Recorded {
             ..
         } = &self.decision;
         let released = supersedes.iter().flat_map(|old| {
-            self.released.iter().map(move |member| {
+            self.released.iter().map(move |Released { row, address }| {
                 let text = format!(
-                    "{old} held for your open row and is over: {OWNER} replaced it by {id}, which holds for others: \
+                    "{old} held for {row} and is over: {OWNER} replaced it by {id}, which holds for others: \
                      `co decision show {id}`."
                 );
-                Outgoing::notice(member, text)
+                Outgoing::notice(address, text)
             })
         });
         let lead = self.lead.iter().map(|lead| {

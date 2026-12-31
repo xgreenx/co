@@ -174,7 +174,7 @@ impl Index {
             return;
         }
         let handed = || {
-            let inbox = self.inboxes.get(&sent.sender);
+            let inbox = self.inboxes.get(self.address_of(reply, &sent.sender));
             let ask = inbox.filter(|_| sent.moved_from.is_none())?.ask(reply)?;
             Some(FirstAsk {
                 asker: ask.sender.clone(),

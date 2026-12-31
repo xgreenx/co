@@ -37,7 +37,7 @@ pub(crate) struct Tool {
     lead: &'static [&'static str],
     pub(crate) env: Env,
     pub(crate) process: System,
-    deadline: Duration,
+    pub(crate) deadline: Duration,
 }
 
 impl Tool {

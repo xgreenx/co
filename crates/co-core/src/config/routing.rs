@@ -162,11 +162,9 @@ pub struct Routing {
     pub next_piece: ForWhom,
     /// Whom `co` names, as a turn ends, each task it runs with news the owner has not been told.
     pub news: ForWhom,
-    /// Whose session begins an empty conversation once a row of its own has ended.
-    pub fresh_start: ForWhom,
     /// From when a row that names a member is open to the others of its role; never where nothing says it.
     pub named_rows_free: Option<At>,
-    /// `co` calls the reviewers of each pull request linked from then on; of none where nothing says it.
+    /// From when `co` calls the reviewers of each open pull request, whenever it was linked; of none where nothing says it.
     pub reviewers_called: Option<At>,
     /// How many members hear of an open review or a free row before `co` waits for a take and asks the next ones.
     pub calls_at_once: NonZeroUsize,
@@ -231,9 +229,10 @@ impl Routing {
             .is_some_and(|from| Timestamp::from(from) <= now)
     }
 
-    /// Whether `co` calls the reviewers of a pull request linked at `linked`.
-    pub fn calls_reviewers(&self, linked: At) -> bool {
-        self.reviewers_called.is_some_and(|from| from <= linked)
+    /// Whether `co` calls the reviewers of the open pull requests at `now`.
+    pub fn calls_reviewers(&self, now: Timestamp) -> bool {
+        self.reviewers_called
+            .is_some_and(|from| Timestamp::from(from) <= now)
     }
 }
 
@@ -268,7 +267,6 @@ impl Switches for Routing {
             asks_steps,
             next_piece,
             news,
-            fresh_start,
             named_rows_free,
             reviewers_called,
             questions: _,
@@ -288,7 +286,6 @@ impl Switches for Routing {
             ("asks_steps", *asks_steps),
             ("next_piece", next_piece.is_anybody()),
             ("news", news.is_anybody()),
-            ("fresh_start", fresh_start.is_anybody()),
             ("named_rows_free", named_rows_free.is_some()),
             ("reviewers_called", reviewers_called.is_some()),
         ]
@@ -409,6 +406,14 @@ impl Routing {
         rules.flat_map(|rule| self.importance.get(&rule.importance).into_iter().flatten())
     }
 
+    /// Whether a path rule gives a PR of `repo` that changes `file` one of `importances`.
+    pub fn gives(&self, repo: &str, file: &str, importances: &[String]) -> bool {
+        let repo = repo.to_lowercase();
+        self.paths.iter().any(|rule| {
+            importances.contains(&rule.importance) && rule.matches(&repo, file)
+        })
+    }
+
     /// Whom `role` escalates to, or the topic's owner where a topic is named.
     pub fn escalate(
         &self,
@@ -449,9 +454,6 @@ pub(crate) struct RoutingFile {
     /// For nobody where the file does not hold it.
     #[serde(default)]
     news: ForWhom,
-    /// For nobody where the file does not hold it.
-    #[serde(default)]
-    fresh_start: ForWhom,
     named_rows_free: Option<At>,
     reviewers_called: Option<At>,
     /// One where the file does not hold it.
@@ -568,7 +570,6 @@ impl TryFrom<RoutingFile> for Routing {
             asks_steps: raw.asks_steps,
             next_piece: raw.next_piece,
             news: raw.news,
-            fresh_start: raw.fresh_start,
             named_rows_free: raw.named_rows_free,
             reviewers_called: raw.reviewers_called,
             calls_at_once: raw.calls_at_once,

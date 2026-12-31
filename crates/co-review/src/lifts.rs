@@ -7,7 +7,8 @@
 //! A review of the whole change judges each other verdict of its role that leaves a finding open the same way: what it ends
 //! is over, and the verdict stands. One of what changed since judges only what was open when its member last read.
 //! Only a `changes` of an earlier commit ends so: at its own commit nothing is mended yet, and its findings would lead the
-//! look of whoever has not judged that commit. The review is given in the very role of the `changes`, and is by nobody who has a part in the change.
+//! look of whoever has not judged that commit. The review is given in the very role of the `changes`, and is by nobody who has a part in the change,
+//! but for a review apart from that work.
 //! The manager's `changes` holds a merge and is no review, so its giver alone ends it.
 
 use std::collections::BTreeSet;
@@ -21,6 +22,7 @@ use co_core::{
     RoleKey,
     Scope,
     Sha,
+    VerdictAct,
 };
 use co_store::{
     Plan,
@@ -29,6 +31,7 @@ use co_store::{
         Asking,
         Of,
         Task,
+        Voice,
     },
 };
 
@@ -43,7 +46,7 @@ pub(crate) struct Lifter<'a> {
     /// The task's plan.
     pub(crate) plan: &'a Plan,
     pub(crate) pr: &'a ChangeName,
-    pub(crate) member: &'a str,
+    pub(crate) voice: Voice<'a>,
     /// The member's name, as a plan has it.
     pub(crate) name: &'a str,
     pub(crate) role: &'a RoleKey,
@@ -131,7 +134,7 @@ impl<'a> Lifter<'a> {
         }
         let mut leaving = self.task.leaving(self.pr, self.role).into_iter();
         let left = leaving.find(|one| {
-            one.member != self.member
+            one.member != self.voice.member
                 && Lifter::before(one, head)
                 && !ended
                     .iter()
@@ -147,15 +150,18 @@ impl<'a> Lifter<'a> {
     }
 
     /// Whether the member opened the change or linked it once, or owns a plan row that it is for. Who linked an outside person's
-    /// request is not its author.
+    /// request is not its author, and a review apart from the member's own work is none of these.
     fn has_a_part(&self) -> bool {
         let Lifter {
             task,
             pr,
-            member,
+            voice: Voice { member, act },
             name,
             ..
         } = *self;
+        if act == VerdictAct::Review && task.has_written(pr, member) {
+            return false;
+        }
         let linked = task.self_reviewer(pr).is_some()
             && task.events.iter().any(|event| {
                 task.brings(&event.body, pr) && task.member_id(&event.session) == member
@@ -170,7 +176,7 @@ impl<'a> Lifter<'a> {
     /// The verdict that `lift` names: a standing `changes`, or another one that leaves a finding open.
     fn ended(&self, lift: &Lift) -> Result<Asking<'a>, Refusal> {
         let (task, by) = (self.task, lift.by());
-        let mut others = Lifter::judged(task, self.pr, self.member, self.role);
+        let mut others = Lifter::judged(task, self.pr, self.voice.member, self.role);
         let its = |one: &Asking<'_>| task.reviewer(one.member, one.verdict) == by;
         let named = |one: &Asking<'_>| its(one) && one.at == lift.given();
         let Some(at) = others
@@ -216,7 +222,7 @@ impl<'a> Lifter<'a> {
         if self.barred().is_some() {
             return Vec::new();
         }
-        let mut others = Lifter::judged(self.task, self.pr, self.member, self.role);
+        let mut others = Lifter::judged(self.task, self.pr, self.voice.member, self.role);
         others.retain(|one| Lifter::before(one, head));
         others
     }

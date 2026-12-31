@@ -22,12 +22,15 @@ use co_core::{
     Build,
     Live,
     Pid,
+    PrState,
     Presence,
     SessionRecord,
     SessionRecords,
     StaffRow,
 };
 use co_store::{
+    Does,
+    Mover,
     board::{
         Listed,
         ListedStep,
@@ -35,9 +38,9 @@ use co_store::{
         Pr,
     },
     task::{
+        Asks,
         Step,
         Turn,
-        Who,
     },
 };
 use co_usage::{
@@ -524,6 +527,7 @@ impl Company {
         let root = self.root();
         Places {
             projects: root.join("projects"),
+            stored: root.join("conversations"),
             sessions: SessionRecords(root.join("sessions")),
             harness: root.join("co-harness"),
             jobs: Jobs::of(&root.join("members"), root),
@@ -720,14 +724,16 @@ pub(crate) fn linked(url: &str) -> Pr {
         url: url.parse().expect("a pull request"),
         author: String::new(),
         linked: opened(),
-        turn: Turn {
-            who: Who::Author,
+        state: PrState::Open,
+        mover: Some(Mover::Author(Does::Review)),
+        turn: Some(Turn {
+            asks: Some(Asks::Own),
             since: opened(),
             sha: None,
             notify: Vec::new(),
             missing: Vec::new(),
             decide: Vec::new(),
-        },
+        }),
         seats: Vec::new(),
         rounds: Vec::new(),
     }

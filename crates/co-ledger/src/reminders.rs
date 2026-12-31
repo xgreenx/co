@@ -3,6 +3,7 @@
 
 use co_core::{
     At,
+    CompanyRoles,
     Found,
     Refusal,
     ReminderId,
@@ -10,6 +11,10 @@ use co_core::{
     pattern,
 };
 use co_store::{
+    action::{
+        Act,
+        Action,
+    },
     log::LogRow,
     order::Subtask,
     task::Tasks,
@@ -70,6 +75,16 @@ pub struct Look {
     pub by: String,
     /// Their role: another member of it looks where they are gone.
     pub role: String,
+}
+
+impl Look {
+    /// What whoever looks does.
+    pub fn action(&self) -> Action {
+        Action {
+            role: CompanyRoles::position_of(&self.role).into(),
+            act: Act::Look(self.row.clone()),
+        }
+    }
 }
 
 /// The open reminders, each one added less each one done, by id, and how many were ever added.

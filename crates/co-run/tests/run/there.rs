@@ -57,15 +57,17 @@ use super::{
     },
 };
 
-pub(crate) const STARTED: &str = "echo 'started 7 0123456789abcdef0123456789abcdef'";
+pub(crate) const STARTED: &str = "echo begins";
 const PASSED: &str = "report=$(printf '%s' \"$order\" | grep -o 'report on [0-9a-f]*:' | head -n 1)\necho \"$report starts cargo\"\n\
                       echo 'test result: ok. 3 passed; 0 failed; 0 ignored'\necho \"$report ended 0\"";
 
 impl Bench {
-    /// What reads the words of an order into `order` and keeps them in `sent`, on one line before the files.
+    /// What keeps an order in `sent`, on one line before a tar of its files.
     pub(crate) fn hears(&self) -> String {
         format!(
-            "{TAKES}\n{{ printf '%s\\n' \"${{order//$'\\n'/ }}\"; head -c \"$size\"; }} > '{}'",
+            "{TAKES}\nfiles=$(mktemp -d); git init --quiet --bare \"$files\"; cd \"$files\"\n\
+             head -c \"$size\" | git index-pack --stdin > /dev/null\n\
+             {{ printf '%s\\n' \"$order\"; git archive \"$tree\"; }} > '{}'; cd /; rm -rf \"$files\"",
             self.folder().join("sent").display()
         )
     }
@@ -101,7 +103,7 @@ impl Bench {
         let queue = Queue::new();
         let closed = self.folder().join("closed");
         let call = format!(
-            "[ -e '{}' ] && exit 255\n{}\n{STARTED}\necho 'the image lacks its compiler'\nexit 75",
+            "[ -e '{}' ] && exit 255\n{}\n{STARTED}\necho 'the image lacks its compiler'\nexit 255",
             closed.display(),
             self.hears()
         );
@@ -143,9 +145,9 @@ impl Bench {
     }
 }
 
-/// The line and the exit code by which a job ends with `code`.
+/// How a job ends with `code`.
 pub(crate) fn ends(code: i32) -> String {
-    format!("echo 'ended 0123456789abcdef0123456789abcdef {code} 9'\nexit {code}")
+    format!("exit {code}")
 }
 
 /// What a Clippy run of [`TOOL`] printed, `cargo clippy --all-targets --message-format=json --keep-going -- -D warnings`: an
@@ -750,7 +752,9 @@ fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
     }
     .run(&queue, &bench, "")?;
     assert!(
-        order.contains("cargo|clippy|--message-format=json|--keep-going|--workspace"),
+        order.contains(
+            r#""cargo","clippy","--message-format=json","--keep-going","--workspace""#
+        ),
         "{order}"
     );
     let log = queue.output(id);
@@ -1143,8 +1147,7 @@ fn a_job_ended_past_its_time_ends_in_the_command_under_way() -> Outcome {
         "{}\n{}\n{STARTED}\necho \"$mark 1 begins\"\necho \"$mark 1 ended 0 3\"\necho \"$mark 2 begins\"\necho 'of the test'\n{}",
         bench.hears(),
         Bench::marks(),
-        "echo 'ended 0123456789abcdef0123456789abcdef time 9'
-exit 252"
+        ends(252)
     );
     let id = queue.sent_by(&bench, what, &call)?;
     assert_eq!(
@@ -1300,6 +1303,42 @@ fn a_run_taken_out_takes_those_of_its_job_along() -> Outcome {
             return Err(format!("run {id}: {}", queue.output(id)).into());
         };
         assert_eq!(said, out);
+    }
+    Ok(())
+}
+
+/// Breaks: send a run what other words need, or leave out what its own do; lay the usual row over that of the repository; or start
+/// the script where there are rows, or rows where there are none.
+#[test]
+fn a_run_takes_along_what_its_words_need() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let says = Clippy { told: "", code: 0 };
+    let order = |command: &[&str]| -> Outcome<String> {
+        Ok(says.run_as(command, &queue, &bench, "")?.1)
+    };
+    let check = ["cargo", "check"];
+    assert!(order(&check)?.contains("\"row\":null"));
+
+    let rows = bench.folder().join("rows");
+    let usual = "[usual]\ntools = { loom = \"1.0\", shed = \"2.0\" }\n\
+                 [[usual.made]]\nfrom = [\"lock\"]\nrun = \"installs\"\n";
+    fs::write(&rows, usual)?;
+    let sent = order(&check)?;
+    assert!(sent.contains("\"loom\":\"1.0\""), "{sent}");
+    assert!(sent.contains("\"run\":\"installs\""), "{sent}");
+
+    let own = "[\"acme/Tool\"]\ntools = { loom = \"1.5\" }\nalone = \"port-1\"\nalone_when = \"^cargo test\"\n\
+               [[\"acme/Tool\".made]]\nfrom = [\".\"]\nrun = \"builds\"\n\
+               [[\"acme/Tool\".made]]\nfrom = [\".\"]\nrun = \"fills\"\nwhen = \"^cargo test\"\n";
+    fs::write(&rows, format!("{usual}{own}"))?;
+    for (command, tests) in [(check, false), (["cargo", "test"], true)] {
+        let sent = order(&command)?;
+        assert!(sent.contains(r#"{"loom":"1.5","shed":"2.0"}"#), "{sent}");
+        assert!(sent.contains("\"run\":\"builds\""), "{sent}");
+        assert!(!sent.contains("installs"), "{sent}");
+        for word in ["\"run\":\"fills\"", "\"alone\":\"port-1\""] {
+            assert_eq!(sent.contains(word), tests, "{word}: {sent}");
+        }
     }
     Ok(())
 }

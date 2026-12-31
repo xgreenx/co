@@ -30,6 +30,7 @@ use std::{
 };
 
 use co_core::{
+    IfThere as _,
     Refusal,
     SessionRecords,
 };
@@ -39,6 +40,7 @@ use co_ledger::notes::{
     On,
 };
 use co_store::{
+    action::STORED,
     roster::Directory,
     store::ReadStore,
 };
@@ -463,6 +465,8 @@ pub(crate) struct Tail {
 pub struct Transcripts {
     /// Claude Code's folder of transcripts.
     pub projects: PathBuf,
+    /// The folder of the conversations that no chat holds, by the key of the action of each.
+    pub stored: PathBuf,
     /// The members' conversations.
     pub members: BTreeSet<String>,
 }
@@ -478,8 +482,57 @@ impl Transcripts {
             .map_err(|e| Refusal::new(format!("the members: {e}")))?;
         Ok(Transcripts {
             projects: home.claude_projects(),
+            stored: company.state_dir()?.join(STORED),
             members: directory.conversations(&SessionRecords(home.claude_sessions()))?,
         })
+    }
+
+    /// The transcripts that no chat holds and that name any of the steps `entries`, each with those that it names. The
+    /// conversation of a chat goes there once the chat goes on with something else, under the same name. It reads each of them
+    /// once, and none for no step.
+    pub(crate) fn of_steps<'e>(
+        &self,
+        entries: &BTreeSet<&'e str>,
+    ) -> io::Result<Vec<(PathBuf, BTreeSet<&'e str>)>> {
+        let mut found = Vec::new();
+        if entries.is_empty() {
+            return Ok(found);
+        }
+        let mut folders = vec![self.stored.clone()];
+        while let Some(folder) = folders.pop() {
+            for file in fs::read_dir(&folder).if_there()?.into_iter().flatten() {
+                let file = file?;
+                let path = file.path();
+                if file.file_type()?.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|kind| kind == "jsonl") {
+                    let named = Transcripts::named(&path, entries)?;
+                    found.push((path, named));
+                }
+            }
+        }
+        found.retain(|(_, named)| !named.is_empty());
+        Ok(found)
+    }
+
+    /// Those of `entries` that a line of the file at `path` holds.
+    fn named<'e>(
+        path: &Path,
+        entries: &BTreeSet<&'e str>,
+    ) -> io::Result<BTreeSet<&'e str>> {
+        let mut named = BTreeSet::new();
+        // It may have gone back to a chat meanwhile.
+        let Some(file) = File::open(path).if_there()? else {
+            return Ok(named);
+        };
+        for line in BufReader::with_capacity(1 << 20, file).lines() {
+            let line = line?;
+            named.extend(entries.iter().filter(|entry| line.contains(**entry)));
+            if named.len() == entries.len() {
+                break;
+            }
+        }
+        Ok(named)
     }
 
     /// Whether `path` is a member's transcript.

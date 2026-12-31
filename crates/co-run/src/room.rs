@@ -1,5 +1,4 @@
-//! The room that the build output of the copies leaves on the disk. No run removes any: it goes between the runs, the one
-//! that was used longest ago first.
+//! The room that a run over a copy needs on the disk. What was compiled for the next runs never goes for it.
 
 use std::{
     fs,
@@ -19,9 +18,6 @@ use co_sys::{
     FreeSpace as _,
 };
 use serde::Deserialize;
-
-/// With this many GB beyond what a run needs, output goes before a run is refused.
-const BEYOND_GB: u64 = 5;
 
 /// How much of the disk the copies leave free.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
@@ -70,16 +66,6 @@ pub(crate) struct Output {
 }
 
 impl Room {
-    /// Whether the disk of `folder` holds less than a run needs, or than that and `BEYOND_GB` where none waits for it.
-    pub(crate) fn is_short(self, folder: &Path, waits: bool) -> Result<bool, RoomError> {
-        let wanted = match (self.least_gb, waits) {
-            (0, _) => return Ok(false),
-            (least, true) => least,
-            (least, false) => least.saturating_add(BEYOND_GB),
-        };
-        Ok(Room::free(folder)? < wanted)
-    }
-
     /// Refused where the disk of `folder` holds less than a run needs.
     pub(crate) fn has(self, folder: &Path) -> Result<(), RoomError> {
         let (free, least) = (Room::free(folder)?, self.least_gb);

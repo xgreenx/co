@@ -63,16 +63,12 @@ use crate::{
     cache::PORT,
     entry::What,
     folders::ProgramFolders,
-    left::Waiting,
     room::{
         Output,
         Room,
         RoomError,
     },
-    runs::{
-        Runs,
-        RunsError,
-    },
+    runs::Runs,
     standing::{
         OfLine,
         PACKAGES,
@@ -132,9 +128,6 @@ pub enum CopyError {
     /// The disk has no room for the run.
     #[error(transparent)]
     Room(#[from] RoomError),
-    /// The queue, asked to make room.
-    #[error("no room is made on the disk: {0}")]
-    Runs(#[from] Box<RunsError>),
     /// The folder of the commit's work does not begin.
     #[error("the folder of a run of a commit: {0}")]
     NotBegun(#[from] NotBegun),
@@ -168,7 +161,6 @@ impl Refuses for CopyError {}
 /// The copies of one repository's files, one for each place of a lane.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Copies {
-    runs: Runs,
     folder: PathBuf,
     repo: Repo,
     building: Building,
@@ -230,14 +222,12 @@ pub(crate) struct Copy {
     commit: Option<Sha>,
     /// The folder of the work that the commit is of. Without one a run of a commit meets nothing that another run left.
     line: Option<OfLine>,
-    runs: Runs,
 }
 
 impl Copies {
     /// Those of `repo` beside the queue `runs`.
     pub(crate) fn of(runs: &Runs, repo: &Repo, building: Building) -> Copies {
         Copies {
-            runs: runs.clone(),
             folder: runs.folder().with_file_name(FOLDER),
             repo: repo.clone(),
             building,
@@ -297,7 +287,6 @@ impl Copies {
             line: line.map(|line| {
                 Standing::of(&self.folder, &what.copy_name(place)).line(&self.repo, line)
             }),
-            runs: self.runs.clone(),
             place: folder,
             jobs: self
                 .building
@@ -361,7 +350,7 @@ impl Copy {
                 path: path.to_string_lossy().into_owned(),
             });
         }
-        self.make_room()?;
+        self.has_room()?;
         if let Some(line) = &self.line {
             writeln!(io::stdout(), "{}", line.begin()?)
                 .map_err(CopyError::io(&self.place))?;
@@ -442,27 +431,11 @@ impl Copy {
         ))
     }
 
-    /// Has output of other places go where the disk is short of what a run needs; refused where it is so all the same.
-    fn make_room(&self) -> Result<(), CopyError> {
+    /// Refused where the disk is short of what a run needs. What other runs compiled stays all the same.
+    fn has_room(&self) -> Result<(), CopyError> {
         let copies = self.place.parent().unwrap_or(&self.place);
         fs::create_dir_all(copies).map_err(CopyError::io(copies))?;
-        let room = self.building.room;
-        if room.is_short(copies, true)? {
-            let copy = self.place.file_name().unwrap_or_default();
-            let waiting = Waiting {
-                copy: copy.to_string_lossy().into_owned(),
-                keeps: self.line.as_ref().map(OfLine::own),
-            };
-            let went = self
-                .runs
-                .give_room(room, Some(&waiting))
-                .map_err(Box::new)?;
-            for folder in went {
-                writeln!(io::stdout(), "removed for its room: {}", folder.display())
-                    .map_err(CopyError::io(copies))?;
-            }
-        }
-        Ok(room.has(copies)?)
+        Ok(self.building.room.has(copies)?)
     }
 
     /// All that decides which packages of others the command of `words` compiles there: the lock file, the manifests and

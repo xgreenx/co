@@ -119,6 +119,9 @@ pub enum ToolchainError {
     },
 }
 
+/// The folder of the compilers in that of the update.
+pub(crate) const TOOLCHAINS: &str = "toolchains";
+
 /// The compilers in a folder that this program alone writes, each in a folder of its version's name.
 #[derive(Clone, Debug)]
 pub struct OwnToolchains {
@@ -144,7 +147,7 @@ impl OwnToolchains {
     /// own compiler serves.
     pub fn of(builds: &Path) -> Option<OwnToolchains> {
         cfg!(all(target_os = "macos", target_arch = "aarch64")).then(|| OwnToolchains {
-            folder: builds.join("toolchains"),
+            folder: builds.join(TOOLCHAINS),
             compiler: Compiler::SERVES,
             archives: Archive::parts(Compiler::SERVES),
         })
@@ -185,6 +188,32 @@ impl OwnToolchains {
             root: laid.canonicalize().map_err(io_at(&laid))?,
             home: folder.join("cargo-home"),
         })
+    }
+
+    /// Removes each compiler from the folder but the one that serves and those of `named`. Whoever needs one of them again
+    /// lays it anew.
+    pub fn keep(&self, named: &[Compiler]) -> Result<(), ToolchainError> {
+        let Some(folders) = fs::read_dir(&self.folder)
+            .if_there()
+            .map_err(io_at(&self.folder))?
+        else {
+            return Ok(());
+        };
+        let lock = self.folder.join("lock");
+        let held = FileLock::open(&lock).map_err(io_at(&lock))?;
+        for folder in folders {
+            let folder = folder.map_err(io_at(&self.folder))?.file_name();
+            let stays = |compiler: &Compiler| folder == compiler.version();
+            let is_one = folder
+                .to_str()
+                .is_some_and(|name| name.split('.').all(|n| n.parse::<u32>().is_ok()));
+            if is_one && !named.iter().chain([&Compiler::SERVES]).any(stays) {
+                let old = self.folder.join(&folder);
+                fs::remove_dir_all(&old).map_err(io_at(&old))?;
+            }
+        }
+        drop(held);
+        Ok(())
     }
 }
 

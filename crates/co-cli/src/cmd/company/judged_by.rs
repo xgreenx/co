@@ -76,7 +76,11 @@ use co_store::{
         TaskQuestions,
         TellsQuestions,
     },
-    roster::Session,
+    roster::{
+        Roster,
+        Session,
+        TellsConversation,
+    },
     store::{
         ReadStore,
         Store,
@@ -158,6 +162,15 @@ impl AsksOwner for crate::Company<'_> {
 impl TellsStages for &crate::Company<'_> {
     fn stages(&self) -> Option<Stages> {
         crate::Company::stages(self, None).ok()
+    }
+}
+
+impl TellsConversation for &crate::Company<'_> {
+    fn conversation(&self, roster: &Roster) -> Option<String> {
+        self.conversation_by(roster)
+            .inspect_err(|error| tracing::warn!(%error, "co: which conversation runs the command is not known"))
+            .ok()
+            .flatten()
     }
 }
 
@@ -265,6 +278,7 @@ impl crate::Company<'_> {
             questions: Box::new(self),
             stages: Box::new(self),
             moves: Box::new(self),
+            conversation: Box::new(self),
         })
     }
 

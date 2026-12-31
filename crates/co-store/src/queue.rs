@@ -27,6 +27,7 @@ use crate::{
     },
     task::{
         Carries,
+        Needs,
         Seated,
         Task,
         Tasks,
@@ -76,16 +77,16 @@ pub enum QueueError {
 
 impl Queue {
     /// The queue of `store`, its seats held by each task's members or else the standing staff, with the earlier heads
-    /// `carry` hands to each PR's head; `limits` keep a standing member from the seats it never takes. Each PR
+    /// `carry` hands to each PR's head and the reviews that `needs` tells it needs; `limits` keep a standing member from the seats it never takes. Each PR
     /// that `skips` names waits for nobody: a draft.
     pub fn read<C: Carries + ?Sized>(
         store: &ReadStore,
         limits: &StaffLimits,
-        carry: &mut C,
+        (carry, needs): (&mut C, &dyn Needs),
         skips: &dyn Fn(&PullRequestRef) -> bool,
     ) -> Result<Queue, QueueError> {
         let standing = store.roster()?.seating(limits);
-        Queue::of(store, &standing, carry, skips)
+        Queue::of(store, &standing, (carry, needs), skips)
     }
 
     /// The seats waiting on each open task's PRs that neither merged nor closed, each held by the task's members or
@@ -95,7 +96,7 @@ impl Queue {
     pub fn of<C: Carries + ?Sized>(
         store: &ReadStore,
         standing: &Seating,
-        carry: &mut C,
+        (carry, needs): (&mut C, &dyn Needs),
         skips: &dyn Fn(&PullRequestRef) -> bool,
     ) -> Result<Queue, QueueError> {
         let listing = store.tasks()?;
@@ -104,7 +105,7 @@ impl Queue {
         let open = || listing.iter().filter(|task| task.open());
         carry.expect(&open().flat_map(Task::unsettled_prs).collect::<Vec<_>>());
         for task in open() {
-            let mut turns = task.turns(carry);
+            let mut turns = task.turns(carry).by(needs);
             for url in task.unsettled_prs().filter(|url| !skips(url)) {
                 let seats = match turns.seats(url, standing) {
                     Ok(seats) => seats,

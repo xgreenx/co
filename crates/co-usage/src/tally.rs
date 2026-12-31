@@ -40,6 +40,7 @@ use co_core::{
     daemon::Serves,
 };
 use co_store::{
+    action::STORED,
     store::Store,
     task::TaskFile,
 };
@@ -95,6 +96,8 @@ struct Served {
 pub struct Places {
     /// Claude Code's transcripts, `~/.claude/projects`.
     pub projects: PathBuf,
+    /// The transcripts of the conversations that no chat holds, by the key of the action of each.
+    pub stored: PathBuf,
     /// Claude Code's records of its running processes, `~/.claude/sessions`.
     pub sessions: SessionRecords,
     /// The harness launchers' folders, `~/.cache/co-harness`: Kimi Code's session logs and the launchers' records.
@@ -123,6 +126,7 @@ impl Places {
     ) -> Places {
         Places {
             projects: home.claude_projects(),
+            stored: state.join(STORED),
             sessions: SessionRecords(home.claude_sessions()),
             harness: home.launchers(),
             jobs: Jobs::of(members, state),
@@ -156,6 +160,18 @@ impl Held {
             log: Log::new(kind),
             entries: 0,
             unsaved: Vec::new(),
+        }
+    }
+
+    /// The Claude id of the session whose transcript lies at `path`: one that no chat holds has the name of its action, and
+    /// is of the session that wrote in it last. None for any other log.
+    fn session<'h>(&'h self, path: &'h Path, stored: &Path) -> Option<&'h str> {
+        let Cursor::Session { read, .. } = &self.log.cursor else {
+            return None;
+        };
+        match path.starts_with(stored) {
+            true => read.session.as_deref(),
+            false => path.file_stem()?.to_str(),
         }
     }
 }
@@ -451,7 +467,7 @@ impl Tally {
         listing
     }
 
-    /// Lists the logs: a log gone is forgotten, a new one held, a shorter one read again from its start; one under a
+    /// Lists the logs: a log gone is forgotten, a new one held, a shorter one or another file read from its start; one under a
     /// folder or file the listing could not read stands as last read. Returns those with bytes past what was read, and
     /// the new ones.
     fn look(&self, inner: &mut Inner, at: Timestamp) -> Vec<PathBuf> {
@@ -478,13 +494,15 @@ impl Tally {
                 todo.push(found.path.clone());
                 Held::new(found.kind)
             });
-            held.log.changed = found.changed;
-            let offset = held.log.cursor.offset();
-            if found.size < offset {
+            let another = held.log.file.is_some_and(|file| file != found.file);
+            if another || found.size < held.log.cursor.offset() {
                 *held = Held::new(found.kind);
-                held.log.changed = found.changed;
-                todo.push(found.path);
-            } else if found.size > offset && todo.last() != Some(&found.path) {
+            }
+            held.log.file = Some(found.file);
+            held.log.changed = found.changed;
+            if (another || found.size != held.log.cursor.offset())
+                && todo.last() != Some(&found.path)
+            {
                 todo.push(found.path);
             }
         }

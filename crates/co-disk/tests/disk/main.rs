@@ -1,5 +1,6 @@
 //! co-disk's suite: what a look lets go, and each reason for which a folder stays.
 
+mod finished;
 mod images;
 mod run;
 mod unpressed;
@@ -72,6 +73,7 @@ impl Home {
                 images: Vec::new(),
                 keep: Vec::new(),
                 by_itself: None,
+                finished: None,
             },
         };
         let clone = home.path("work/ada/engine");

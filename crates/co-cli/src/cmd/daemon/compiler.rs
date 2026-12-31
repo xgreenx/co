@@ -16,7 +16,10 @@ use std::{
         File,
         OpenOptions,
     },
-    io,
+    io::{
+        self,
+        Write as _,
+    },
     os::unix::{
         fs::OpenOptionsExt as _,
         process::ExitStatusExt as _,
@@ -29,6 +32,7 @@ use std::{
         self,
         Child,
         Command as Process,
+        ExitCode,
         ExitStatus,
         Stdio,
     },
@@ -58,6 +62,7 @@ use co_callers::{
     Compiler,
     Index,
     LeftIn,
+    Limits,
     MAKER,
     ReadBy,
     STOP,
@@ -72,7 +77,6 @@ use co_core::{
     Refusal,
     Replace as _,
     Repo,
-    Sha,
     Stand,
     StartsAlone as _,
     System,
@@ -100,6 +104,7 @@ use co_watch::{
         Left,
         Ours,
         Place,
+        ToRead,
         Unmade,
     },
     openchanges::Here,
@@ -107,7 +112,12 @@ use co_watch::{
 };
 use flate2::read::GzDecoder;
 use jiff::SignedDuration;
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
+pub mod away;
 pub mod beside;
 
 use beside::{
@@ -199,6 +209,12 @@ impl Carried {
         profile: env!("CO_PROFILE"),
     };
 
+    /// Prints the SHA-256 of the packed clippy.
+    pub(crate) fn tell(self) -> ExitCode {
+        let sum = hex::encode(Sha256::digest(self.packed));
+        writeln!(io::stdout(), "{sum}").map_or(ExitCode::FAILURE, |()| ExitCode::SUCCESS)
+    }
+
     /// The clippy for a build by `program`: the one that `CO_CLIPPY` names in `env`, else this one, laid in `folder`, else
     /// the one beside `program`.
     pub fn serves(
@@ -260,7 +276,7 @@ impl Carried {
 
 impl OwnCompiler {
     /// The repositories whose code is ours, as the settings name them now.
-    fn ours(&self) -> Result<Ours, Refusal> {
+    pub(crate) fn ours(&self) -> Result<Ours, Refusal> {
         let projects = Projects::if_there(&self.build).map_err(Refusal::of)?;
         Ok(Ours {
             hooks: self.hooks.clone(),
@@ -284,12 +300,17 @@ impl Compiles for OwnCompiler {
         }
     }
 
+    /// Each repository has one place where its builds stand.
+    fn goes_beside(&self, _: &Repo) -> bool {
+        false
+    }
+
     fn index(
         &self,
         repo: &Repo,
         place: Place,
         copy: &Path,
-        read: (&Sha, &ReadBy),
+        read: ToRead<'_>,
     ) -> Result<Index, Unmade> {
         let for_now = |error: Refusal| Unmade::ForNow(error.to_string());
         let site = Site::of(self.folder.join(repo.to_string()));
@@ -323,6 +344,14 @@ impl Compiles for OwnCompiler {
                 BTreeMap::new()
             }
         }
+    }
+
+    fn keeps_reviewed(&self) -> SignedDuration {
+        let table = Machine::of(&self.build).unwrap_or_else(|error| {
+            tracing::warn!(%error, "the indexes of reviewed heads stay as long as without the settings");
+            Machine::default()
+        });
+        table.keeps_reviewed()
     }
 
     fn yields(&self, repo: &Repo) {
@@ -549,8 +578,26 @@ impl Site {
 }
 
 impl OwnCompiler {
+    /// The words by which `co callers make` reads the code as `by` says.
+    fn words(by: &ReadBy) -> Vec<String> {
+        let Limits { part, facts_mb } = by.limits;
+        let part = SignedDuration::try_from(part).unwrap_or(SignedDuration::MAX);
+        let limits = [format!("--part={part:#}"), format!("--facts-mb={facts_mb}")];
+        limits
+            .into_iter()
+            .chain(OwnCompiler::features(by))
+            .collect()
+    }
+
+    /// Those that turn its features on.
+    fn features(by: &ReadBy) -> impl Iterator<Item = String> {
+        by.features
+            .iter()
+            .map(|feature| format!("--feature={feature}"))
+    }
+
     /// What the folder of `place` is called.
-    fn name(place: Place) -> String {
+    pub(crate) fn name(place: Place) -> String {
         match place {
             Place::Main => MAIN.to_owned(),
             Place::Request(number) => number.to_string(),
@@ -570,7 +617,7 @@ impl OwnCompiler {
         (site, turn): (&Site, &File),
         repo: &Repo,
         place: Place,
-        (copy, (commit, read_by)): (&Path, (&Sha, &ReadBy)),
+        (copy, ToRead { commit, by, .. }): (&Path, ToRead<'_>),
     ) -> Result<Index, Unmade> {
         let for_now = |error: Refusal| Unmade::ForNow(error.to_string());
         let main = site.of_repo.join(MAIN);
@@ -614,8 +661,6 @@ impl OwnCompiler {
             }
         }
         let laid = self.lays().map_err(for_now)?;
-        let features = read_by.features.iter();
-        let features = features.map(|feature| format!("--feature={feature}"));
         let asked = Asked {
             commit: commit.clone(),
             others: is_others,
@@ -630,8 +675,12 @@ impl OwnCompiler {
             gives_way: matches!(place, Place::Pointed { .. }),
             clippy: laid.clippy,
             maker: MAKER.to_owned(),
-            lent: given.words().into_iter().chain(features).collect(),
-            limits: read_by.limits,
+            lent: given
+                .words()
+                .into_iter()
+                .chain(OwnCompiler::features(by))
+                .collect(),
+            limits: by.limits,
             daemon: process::id(),
         };
         let beside = Beside::of(&folder);

@@ -1,7 +1,10 @@
 //! `disk.look`: what could go from the machine's disk because it can be built or fetched again, as the last look
-//! found it, and what the last run deleted. A run begins at a press of the owner's, or by itself where the settings say so.
+//! found it, and what the last run deleted. A run begins at a press of the owner's, at the manager's command, or by itself
+//! where the settings say so.
 
 use std::{
+    collections::BTreeMap,
+    fmt,
     io,
     panic::{
         self,
@@ -22,7 +25,9 @@ use co_core::{
     Clock,
     CommandRunner,
     Home,
+    MemberName,
     Refusal,
+    Replace as _,
     Whole as _,
     daemon::{
         Route,
@@ -34,12 +39,15 @@ use co_disk::{
     Closes,
     Disk,
     DiskRules,
+    EndsFolders,
+    Finished,
     FreesItself,
     Gone,
     Kind,
     KindName,
     Look,
     Ran,
+    Round,
     Run,
     RunLog,
     Stay,
@@ -47,13 +55,17 @@ use co_disk::{
     Unpressed,
     Users,
     UsersError,
+    Work,
 };
 use co_docker::{
     GaveBack,
     Machine,
     OwnersMachine,
 };
-use co_github::Part as Worker;
+use co_github::{
+    GitHub,
+    Part as Worker,
+};
 use co_messages::{
     button::Mark,
     messages::room::{
@@ -62,6 +74,7 @@ use co_messages::{
     },
     msg::press::routes::OwnersDisk,
 };
+use co_run::GITHUB;
 use co_shown::{
     Line,
     PageScreen,
@@ -75,6 +88,8 @@ use serde::{
 };
 
 use crate::machine::ShownMachine;
+
+pub mod asked;
 
 /// `disk.look`: the last look at the machine's disk.
 pub struct DiskRoute;
@@ -194,6 +209,7 @@ impl ShownKind {
             KindName::Caches => ("Downloaded packages", true, false),
             KindName::Packages => ("Installed packages", true, true),
             KindName::Images => ("Docker images", false, true),
+            KindName::Folders => ("Finished folders", false, false),
         };
         let names: Vec<&str> =
             kind.goes.iter().map(|thing| thing.name.as_str()).collect();
@@ -227,8 +243,18 @@ struct Looks {
 #[derive(Clone, Copy)]
 struct Going {
     began: At,
-    /// Whether no press asked for it.
-    by_itself: bool,
+    cause: Cause,
+}
+
+/// What began a run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    /// The owner's press.
+    Press,
+    /// The manager's command.
+    Command,
+    /// The settings.
+    Itself,
 }
 
 impl Looks {
@@ -290,7 +316,7 @@ pub struct DiskLooker {
     pub screens: Arc<dyn Screens>,
     /// The machine that Docker runs in; none where no settings describe one.
     pub docker: Option<Arc<dyn OwnersMachine>>,
-    /// What no member may delete, which no run without a press deletes either.
+    /// What no member may delete. A run by itself leaves it; the owner's press and the manager's command delete it.
     pub closes: Arc<dyn Closes>,
 }
 
@@ -342,13 +368,18 @@ impl OwnersDisk for DiskLooks {
     fn free(&self, marks: &[Mark]) -> Result<At, Refusal> {
         let looker = &self.0.looker;
         let looks = self.0.looks();
-        match looks.freeing {
-            Some(going) if going.by_itself => {
+        match looks.freeing.map(|going| (going.cause, going.began)) {
+            Some((Cause::Press, began)) => return Ok(began),
+            Some((Cause::Command, _)) => {
+                return Err(Refusal::new(
+                    "the manager frees the disk right now. Choose again once it is done",
+                ));
+            }
+            Some((Cause::Itself, _)) => {
                 return Err(Refusal::new(
                     "co frees the disk by itself right now. Choose again once it is done",
                 ));
             }
-            Some(going) => return Ok(going.began),
             None => {}
         }
         let chosen = looks.chosen(marks)?;
@@ -358,9 +389,11 @@ impl OwnersDisk for DiskLooks {
         }
         let going = Going {
             began,
-            by_itself: false,
+            cause: Cause::Press,
         };
-        self.runs(looks, going, move |looker| looker.free(&chosen, began))?;
+        self.runs(looks, going, move |looker| {
+            looker.free(&chosen, Some(began), None)
+        })?;
         Ok(began)
     }
 
@@ -395,7 +428,7 @@ impl FreesItself for DiskLooks {
         let began = looker.clock.now().into();
         let going = Going {
             began,
-            by_itself: true,
+            cause: Cause::Itself,
         };
         self.runs(looks, going, move |looker| looker.free_unpressed(began))?;
         Ok(Some(began))
@@ -403,7 +436,11 @@ impl FreesItself for DiskLooks {
 
     fn came_to(&self, began: At) -> Result<CameTo, Refusal> {
         let looks = self.0.looks();
-        if looks.looking || looks.freeing.is_some_and(|going| going.by_itself) {
+        if looks.looking
+            || looks
+                .freeing
+                .is_some_and(|going| going.cause == Cause::Itself)
+        {
             return Ok(CameTo::GoesOn);
         }
         if let Some(why) = &looks.unpressed_failed {
@@ -432,6 +469,47 @@ impl FreesItself for DiskLooks {
                 })
                 .collect(),
         )
+    }
+}
+
+impl EndsFolders for DiskLooks {
+    fn round(
+        &self,
+        work: &Work,
+        asked: &BTreeMap<String, u64>,
+        github: &dyn GitHub,
+    ) -> Result<Option<Round>, Refusal> {
+        let looker = &self.0.looker;
+        let rules = DiskRules::on_main(&looker.build, &*looker.runner)?;
+        let Some(finished) = &rules.finished else {
+            return Ok(None);
+        };
+        if looker.stopped(None) {
+            return Ok(None);
+        }
+        let closed = looker.closes.closed()?;
+        let round = Finished {
+            disk: &looker.disk(&rules, None),
+            rules: finished,
+            github,
+            address: GITHUB,
+            users: &|| looker.users(),
+            closed: &*closed,
+            stopped: &|| looker.stopped(None),
+            work,
+            now: looker.clock.now(),
+        };
+        let log = RunLog::at(looker.log.with_file_name(Round::LOG));
+        let round = round
+            .round(asked, (!finished.only_names).then_some(&log))
+            .map_err(DiskLooker::unread)?;
+        let unkept = |error: &dyn fmt::Display| {
+            Refusal::new(format!("what became of the folders is not kept: {error}"))
+        };
+        let text = serde_json::to_vec(&round).map_err(|error| unkept(&error))?;
+        let file = looker.log.with_file_name(Round::FILE);
+        file.replace_with(&text).map_err(|error| unkept(&error))?;
+        Ok(Some(round))
     }
 }
 
@@ -489,7 +567,8 @@ impl Kept {
             tracing::error!(%error, "co disk: a run came to nothing");
             error.to_string()
         });
-        if looks.freeing.take().is_some_and(|going| going.by_itself) {
+        let going = looks.freeing.take();
+        if going.is_some_and(|going| going.cause == Cause::Itself) {
             looks.unpressed_failed = looks.run_failed.clone();
         }
         drop(looks);
@@ -543,10 +622,15 @@ impl DiskLooker {
         Refusal::new(format!("the runs' log does not read: {error}"))
     }
 
-    /// Deletes `chosen` for the press at `pressed`.
-    fn free(&self, chosen: &[Kind], pressed: At) -> Result<(), Refusal> {
+    /// Deletes `chosen` for the press at `pressed`, or for the member `asked_by`.
+    fn free(
+        &self,
+        chosen: &[Kind],
+        pressed: Option<At>,
+        asked_by: Option<&MemberName>,
+    ) -> Result<(), Refusal> {
         let rules = DiskRules::on_main(&self.build, &*self.runner)?;
-        self.run(&self.disk(&rules, None), chosen, Some(pressed))
+        self.run(&self.disk(&rules, None), chosen, pressed, asked_by)
     }
 
     /// Deletes what the settings let go without a press, as a look at `now` finds it, and what a run that was cut off moved
@@ -564,7 +648,7 @@ impl DiskLooker {
         };
         let disk = self.disk(&rules, Some(unpressed));
         let look = disk.look(now, &self.users()).map_err(DiskLooker::unread)?;
-        self.run(&disk, &look.kinds, None)
+        self.run(&disk, &look.kinds, None, None)
     }
 
     fn run(
@@ -572,9 +656,11 @@ impl DiskLooker {
         disk: &Disk<'_>,
         chosen: &[Kind],
         pressed: Option<At>,
+        asked_by: Option<&MemberName>,
     ) -> Result<(), Refusal> {
         let run = Run {
             disk,
+            asked_by,
             log: &self.log(),
             users: &|| self.users(),
             stopped: &|| self.stopped(pressed),

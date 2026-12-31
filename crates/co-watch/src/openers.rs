@@ -77,6 +77,8 @@ impl<G> Openers<G> {
 impl<G: GitHub + Send + Sync + 'static> Duty for Openers<G> {
     const NAME: &'static str = "openers";
     const EVERY: Duration = PACE;
+    /// It tells nobody.
+    const WAITS: bool = false;
 
     type Told = ();
     type Error = PassError;

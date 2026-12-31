@@ -1,6 +1,9 @@
 //! Whose merge a change is, by the sample's `[gate.merge]`.
 
-use std::slice;
+use std::{
+    collections::BTreeSet,
+    slice,
+};
 
 use co_core::{
     Build,
@@ -427,4 +430,19 @@ fn a_path_names_the_checks_that_its_merge_waits_for() {
     ] {
         assert_eq!(asks(repo, path), [], "{path}");
     }
+}
+
+/// Breaks: pass over a row that names `lines`; name its role though another line than those changes; or name one that let the
+/// change go.
+#[test]
+fn a_change_waits_for_each_role_that_may_let_it_go() {
+    let repo = INFRA.parse().expect("a repo");
+    let table = table();
+    let awaited = |lines: &[&str], said: bool| {
+        table.awaited(&repo, &[edited(SHOP, lines)], |_, _| said)
+    };
+    let operator = BTreeSet::from(["release-operator".to_owned()]);
+    assert_eq!(awaited(&[IMAGE], false), operator);
+    assert_eq!(awaited(&[IMAGE], true), BTreeSet::new());
+    assert_eq!(awaited(&[IMAGE, "replicas: 3"], false), BTreeSet::new());
 }

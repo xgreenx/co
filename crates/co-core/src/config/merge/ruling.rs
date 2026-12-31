@@ -2,7 +2,10 @@
 //! `marked`, `asked` and `reasons`.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     sync::Arc,
 };
@@ -452,6 +455,34 @@ impl MergeTable {
         let rows = self.rulings.asked.iter();
         rows.filter(move |row| !never && row.lines.is_none() && row.names(repo, path))
             .map(|row| (row.role.as_str(), row.check.as_str()))
+    }
+
+    /// Whether an approve may let go of `path`, by any row of `asked`.
+    pub fn is_asked(&self, repo: &Repo, path: &str) -> bool {
+        let mut rows = self.rulings.asked.iter();
+        rows.any(|row| row.names(repo, path))
+    }
+
+    /// The roles whose approve `files` still wait for, when `said` tells whether an approve of a role at the head carries a
+    /// check. Of a row that names `lines`, where each changed line is one of those. What else holds a file is not looked at.
+    pub fn awaited(
+        &self,
+        repo: &Repo,
+        files: &[Changed<'_>],
+        said: impl Fn(&str, &str) -> bool,
+    ) -> BTreeSet<String> {
+        let mut roles = BTreeSet::new();
+        for file in files {
+            for path in file.paths() {
+                let rows = self.rulings.asked.iter();
+                let named = rows.filter(|row| row.names(repo, path));
+                roles.extend(named.filter_map(|row| match row.holds(file, &said) {
+                    Some(HeldBy::Asked { role, .. }) => Some(role),
+                    _ => None,
+                }));
+            }
+        }
+        roles
     }
 
     /// The checks that the merge of a change of `files` asks an approve of `role` for, each with the files that ask for it.

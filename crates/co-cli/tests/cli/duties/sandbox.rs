@@ -3,6 +3,7 @@
 use std::{
     fs,
     net::TcpListener,
+    os::unix::fs::PermissionsExt as _,
     path::{
         Path,
         PathBuf,
@@ -16,11 +17,14 @@ use std::{
 
 use co_cli::cmd::update::duties::{
     Company,
+    CopyInto as _,
     Fault,
     Handover,
+    PACE,
     PROFILE,
     Pace,
     Rehearsed,
+    Seats,
 };
 use co_core::{
     Home,
@@ -30,6 +34,7 @@ use co_fixtures::{
     Program as _,
     github::Repo as _,
     renamed::Renamed,
+    tasks::TaskFolder,
 };
 use tempfile::TempDir;
 
@@ -151,8 +156,8 @@ fn a_rehearsal_that_does_not_run_through_blames_the_daemon_alone_where_it_ended(
 
 /// The daemon of this build serves the copy in the sandbox and takes the ask. Ten minutes are not over, so nobody was
 /// told of it, which it says; the owner's hold stands in the store, and ends in the copy. Breaks: copy the
-/// whole folder; copy links; leave the hold;
-/// name the store's author for the copy's first commit alone.
+/// whole folder; copy links; leave the hold; name the store's author for the copy's first commit alone; or let git's upkeep
+/// of a large copy run on behind the commit.
 #[test]
 fn a_rehearsal_serves_a_copy_and_says_what_it_found() {
     let company = Renamed::open().expect("a company");
@@ -179,6 +184,51 @@ fn a_rehearsal_serves_a_copy_and_says_what_it_found() {
         fs::read_to_string(copy.join("staff/events.jsonl")).expect("the copy's staff");
     assert!(staff.contains("\"lifted\""), "{staff}");
     assert_eq!(copy.run(&["config", "--local", "user.name"]), "rehearsal");
+    assert_eq!(
+        copy.run(&["config", "--local", "maintenance.auto"]),
+        "false"
+    );
+}
+
+/// The daemon of this build goes through the request of the store's task, and GitHub's silence is the reason why no seat is
+/// open. Breaks: end before the duty's second turn, the first that knows the seats; take a daemon whose seats are never
+/// known for one that found nothing; leave the copy lying; or stop at one that stayed with a closed folder in it.
+#[test]
+fn a_version_goes_through_the_open_requests_of_the_store() {
+    let company = Renamed::open().expect("a company");
+    // The sample calls no reviewers, which would be a reason of its own.
+    let routing = company.at("build/routing.toml");
+    let rules = fs::read_to_string(&routing).expect("the routing");
+    let calls = "reviewers_called = \"2026-12-01T00:00:00+00:00\"\n";
+    fs::write(&routing, format!("{calls}{rules}")).expect("the calls go out");
+    let program = company.at("bin/co");
+    program
+        .copy_of(env!("CARGO_BIN_EXE_co").as_ref())
+        .expect("the program");
+    let (home, store) = (short_home(), store());
+    let tasks = TaskFolder::open();
+    let task = tasks.staffed().id;
+    let folder = home.path().join("s");
+    let (from, to) = (tasks.root().join(&task), store.path().join(&task));
+    from.copy_into(&to).expect("the task");
+    let held = folder.join("held");
+    fs::create_dir_all(held.join("in")).expect("a folder");
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o500)).expect("it closes");
+    let over = Company {
+        home: &Home::at(home.path()),
+        store: store.path(),
+        pace: PACE,
+    };
+
+    let seats = over.seats(&program, &folder, Duration::from_secs(90));
+
+    let found = Seats {
+        looked: 1,
+        unread: 1,
+        unseated: Vec::new(),
+    };
+    assert_eq!(seats.expect("it ran"), Some(found));
+    assert!(!folder.exists());
 }
 
 /// A record that this build's daemon left, as an older one may have written it, stops the next one's trial by its

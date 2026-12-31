@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use co_core::DEVELOPER;
+use co_core::TEAM_LEAD;
 use co_fixtures::github::{
     Answer,
     ScriptedGh,
@@ -250,7 +250,7 @@ fn a_day_older_than_a_week_goes() {
 
 /// Break: tell at each pass; tell of a limit that begins anew before it is used up; or tell after one minute.
 #[test]
-fn a_developer_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
+fn a_lead_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
     // 300 a minute: 6000 are used up at the 20th minute, long before the 60th.
     let answers = (2..=6).map(|minute| spent(minute * 300));
     let mut lab = Lab::new(
@@ -268,7 +268,7 @@ fn a_developer_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
     let counts: Vec<usize> = tells.iter().map(Vec::len).collect();
     assert_eq!(counts, [0, 0, 0, 0, 1, 0]);
     let tell = &tells[4][0];
-    assert_eq!((tell.address.as_str(), tell.notice), (DEVELOPER, false));
+    assert_eq!((tell.address.as_str(), tell.notice), (TEAM_LEAD, false));
     for said in [
         "the login gh holds: GraphQL runs out in 15 minutes",
         "1500 of 6000 are used, and it begins anew at 02:00 UTC",
@@ -363,21 +363,19 @@ impl ReadTokens for Installed {
     }
 }
 
-/// Breaks: name the daemon's own largest reader where a member's gh asked more; leave that member without a word; or send them
-/// to look where their calls are a small part of what went, and nobody after the rest; or send a developer after calls that
-/// nothing counted, where all were.
+/// Breaks: name the daemon's own largest reader where a member's gh asked more; write to that member, whose
+/// chat works on something else; or call it the cause where its calls are a small part of what went.
 #[test]
-fn a_member_whose_gh_used_most_is_named_and_hears_of_it() {
+fn a_lead_hears_whose_gh_used_most() {
     let most = "Of the 2222 counted calls the largest caller is member dev-3: 2200; graphql Mine 2200. What these";
     let least = "3000 went. No counted call accounts for 2648 of them: they went to queries that cost more than one, or to others \
                  on this login, whose calls `co github` does not show. Find who that is and mend it. Of the 352 counted calls \
                  the largest caller is member dev-3: 330; graphql Mine 330.";
     let all = "Of the 3300 counted calls the largest caller is member dev-3: 1210; graphql Mine 1210. What these";
-    let both = &[("dev-3", false), (DEVELOPER, true)][..];
-    for (times, others, hears, said) in [
-        (200, [2, 0], both, most),
-        (30, [2, 0], &[(DEVELOPER, false)], least),
-        (110, [100, 90], both, all),
+    for (times, others, said) in [
+        (200, [2, 0], most),
+        (30, [2, 0], least),
+        (110, [100, 90], all),
     ] {
         let mut lab = Lab::new(&[limits(300), limits(3300)]);
         let github = lab.script.gh().counted_in(lab.counts.clone());
@@ -403,7 +401,7 @@ fn a_member_whose_gh_used_most_is_named_and_hears_of_it() {
             .iter()
             .map(|tell| (tell.address.as_str(), tell.notice))
             .collect();
-        assert_eq!(to, hears);
+        assert_eq!(to, [(TEAM_LEAD, false)]);
         for tell in &tells {
             assert!(
                 tell.text.contains("the App on o: GraphQL runs out"),

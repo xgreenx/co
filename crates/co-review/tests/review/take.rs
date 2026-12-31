@@ -147,6 +147,7 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
         row: "A".into(),
         repos: vec![SECOND_REPO.into()],
         word: None,
+        leaves: None,
         said: TakeSaid::default(),
     });
     assert_alike!(task.events.last().map(|e| &e.body), Some(&taken));

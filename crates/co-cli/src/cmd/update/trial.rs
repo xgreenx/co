@@ -16,6 +16,7 @@ use std::{
         Write as _,
     },
     os::unix::fs::symlink,
+    panic,
     path::{
         Path,
         PathBuf,
@@ -36,6 +37,7 @@ use std::{
     },
 };
 
+use co_callers::Compiler;
 use co_core::{
     At,
     Command,
@@ -45,7 +47,6 @@ use co_core::{
     Env,
     HOST_SESSION,
     Home,
-    IfThere as _,
     Refusal,
     StartsAlone as _,
     System,
@@ -61,10 +62,16 @@ use co_store::{
         self,
         Change,
     },
-    store::ReadStore,
+    store::{
+        ReadStore,
+        Store,
+    },
     task::Tasks as _,
 };
-use co_sys::FileLock;
+use co_sys::{
+    FileLock,
+    OwnFolder as _,
+};
 use jiff::Timestamp;
 use rustix::process::{
     Pid,
@@ -73,25 +80,44 @@ use rustix::process::{
 };
 
 use super::{
+    BUILDS,
     CURRENT,
+    CommandPath,
     FIRST,
     duties::{
+        self,
         Handover,
         Left,
         Messages,
+        PACE,
+        Passes as _,
         Sandbox,
+        Seats,
     },
     version::Tail,
 };
 use crate::{
-    cmd::hook::Block,
+    cmd::{
+        daemon::compiler::Carried,
+        hook::Block,
+        toolchain::TOOLCHAINS,
+    },
     unwound::Unwound,
+};
+
+pub mod station;
+
+use station::{
+    Indexed,
+    Station,
 };
 
 /// Its folder under the home folder: short, for the address of the daemon's socket lies below it.
 const FOLDER: &str = ".cache/co-trial";
 /// Where its processes find the system's tools.
 pub(crate) const TOOLS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+/// The log of its daemon, below it.
+const LOG: &str = "daemon.log";
 /// The folder of its [`Samples`], below it.
 const SAMPLES: &str = "samples";
 /// How long one call may take.
@@ -101,12 +127,14 @@ pub(crate) const CALL: Duration = Duration::from_secs(120);
 pub(crate) const SERVES: &str = "co daemon: serving on ";
 /// How long the daemon of each version runs for the records of its duties, which each opens at its first turn, at once.
 const TURNS: Duration = Duration::from_secs(20);
+/// How long the daemon of a version may take to go through the reviews of the open requests: it learns of the seats first, and
+/// rests between two turns.
+const REVIEWS: Duration = Duration::from_secs(45);
 /// How long either may take to end once told.
 const END: Duration = Duration::from_secs(10);
 
-/// The two that run beside the steps.
-const DAEMON: [&str; 1] = ["daemon"];
-const RINGER: [&str; 2] = ["msg", "ring"];
+/// What has the daemon ring, which it does in a trial with this word alone.
+const RINGS: &str = "--rings";
 
 /// The task that the manager opens first.
 const TASK: &str = "T-0001";
@@ -122,21 +150,61 @@ pub trait Tries {
 }
 
 /// What a program that passed its trial read of the records that the duties of the version before left.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Passed {
-    /// All of them, so many.
-    Read(usize),
+    /// All of them.
+    Read {
+        /// How many.
+        records: usize,
+        /// What it found of the reviews of the company's open requests.
+        reviews: Reviews,
+        /// What came of the index of callers that it was to make.
+        index: Indexed,
+    },
     /// None: no version serves here.
     NoneServes,
     /// None: this system has no sandbox to run the duties in.
     NoSandbox,
 }
 
+/// What a program under trial found of the reviews of the company's open requests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reviews {
+    /// Nothing: there is no store of a company here.
+    NoStore,
+    /// Nothing: neither it nor the version before got to them.
+    Unreached,
+    /// It went through them.
+    Found(Seats),
+}
+
+impl fmt::Display for Reviews {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Reviews::NoStore => f.write_str(
+                "looked at no review of an open request, for no company has its store here",
+            ),
+            Reviews::Unreached => f.write_str(
+                "did not get to the reviews of the open requests, nor does the version before: whether one waits for \
+                 nobody is not known",
+            ),
+            Reviews::Found(seats) => seats.fmt(f),
+        }
+    }
+}
+
 impl fmt::Display for Passed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Passed::Read(records) => {
-                write!(f, "read the {records} records that the version before left")
+            Passed::Read {
+                records,
+                reviews,
+                index,
+            } => {
+                write!(
+                    f,
+                    "read the {records} records that the version before left, and it {reviews}; {index}"
+                )
             }
             Passed::NoneServes => {
                 f.write_str("read no record, for no version serves here")
@@ -158,15 +226,27 @@ pub(crate) struct Samples;
 impl Samples {
     /// The words of the call by which a program lays its own, before the folder.
     const CALL: [&str; 2] = ["update", "samples"];
+    /// The number of the compiler that the program reads code with; empty where it carries no clippy of its own for that.
+    const COMPILER: &str = "compiler.txt";
     const GITHUB: &str = "gh.sh";
+    /// How the program is asked for an index.
+    const INDEX: &str = "index.sh";
     const PLAN: &str = "plan.md";
     const REVIEW: &str = "review.json";
     const SPLIT: &str = "split.toml";
     const TURN: &str = "turn.json";
 
     /// Each file of this version.
-    const FILES: [(&str, &str); 5] = [
+    const FILES: [(&str, &str); 7] = [
+        (
+            Samples::COMPILER,
+            match Carried::OURS.packed {
+                [] => "",
+                _ => Compiler::SERVES.version(),
+            },
+        ),
         (Samples::GITHUB, GITHUB),
+        (Samples::INDEX, include_str!("trial/index.sh")),
         (Samples::PLAN, include_str!("trial/plan.md")),
         (Samples::REVIEW, include_str!("trial/review.json")),
         (Samples::SPLIT, include_str!("trial/split.toml")),
@@ -190,6 +270,9 @@ pub struct Trial {
     pub github: Option<String>,
     /// The program that serves, whose records the next one has to read; none there on a machine that no version serves.
     pub before: PathBuf,
+    /// The company's store, over a copy of which the program looks for requests that nobody was called for; none for a
+    /// trial that has no company.
+    pub store: Option<PathBuf>,
 }
 
 impl Trial {
@@ -199,21 +282,26 @@ impl Trial {
             home,
             github: None,
             before: main.join("bin").join(CURRENT),
+            store: Some(Store::company_folder(main)),
         }
     }
 
-    /// What the program of `place` reads of the one that serves; none where that could not be tried.
-    fn reads(&self, place: &Place) -> Result<Option<Passed>, Refusal> {
+    /// Whether the duties of a version run here.
+    fn duties(&self) -> Result<Duties, Refusal> {
         if !self.before.exists() {
-            return Ok(Some(Passed::NoneServes));
+            return Ok(Duties::Without(Passed::NoneServes));
         }
         let sandbox = Handover::sandbox()
             .map_err(|why| Refusal::new(format!("records: the sandbox: {why}")))?;
-        match sandbox {
-            Sandbox::Starts => {}
-            Sandbox::Within => return Ok(None),
-            Sandbox::Unknown => return Ok(Some(Passed::NoSandbox)),
-        }
+        Ok(match sandbox {
+            Sandbox::Starts => Duties::Run,
+            Sandbox::Within => Duties::Untried,
+            Sandbox::Unknown => Duties::Without(Passed::NoSandbox),
+        })
+    }
+
+    /// How many records of the version that serves the program of `place` reads.
+    fn records(&self, place: &Place) -> Result<usize, Refusal> {
         let handover = Handover {
             home: &self.home,
             store: &place.store(),
@@ -222,8 +310,90 @@ impl Trial {
         let left =
             handover.left_by(&self.before, &place.program, &place.folder.join("r"));
         left.and_then(Left::read)
-            .map(|records| Some(Passed::Read(records)))
             .map_err(|why| Refusal::new(format!("records: {why}")))
+    }
+
+    /// What came of the index that the program of `place` was to make.
+    fn index(&self, place: &Place) -> Result<Indexed, Refusal> {
+        let folder = place.folder.join("i");
+        let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
+        fs::create_dir(&folder).map_err(at)?;
+        let station = Station {
+            program: place.program.clone(),
+            folder: folder.clone(),
+            samples: place.folder.join(SAMPLES),
+            toolchains: self.home.work().join(BUILDS).join(TOOLCHAINS),
+            env: place.env(),
+            hosts: Station::HOSTS.map(str::to_owned).to_vec(),
+            longest: Station::LONGEST,
+        };
+        station.run(&place.unwound)
+    }
+
+    /// What the duties of the program of `place` read and found, and then its other steps. The open requests are gone through
+    /// beside all that, for a daemon takes its time over them, and so is the index made.
+    fn beside(&self, place: &Place) -> Result<Passed, Refusal> {
+        let (reviews, index, records) = thread::scope(|scope| {
+            let reviews = scope.spawn(|| self.reviews(place));
+            let index = scope.spawn(|| self.index(place));
+            let records = self
+                .records(place)
+                .and_then(|records| place.steps().map(|()| records));
+            let reviews = reviews
+                .join()
+                .unwrap_or_else(|panic| panic::resume_unwind(panic));
+            let index = index
+                .join()
+                .unwrap_or_else(|panic| panic::resume_unwind(panic));
+            (reviews, index, records)
+        });
+        Ok(Passed::Read {
+            records: records?,
+            reviews: reviews.map_err(|why| Refusal::new(format!("reviews: {why}")))?,
+            index: index.map_err(|why| Refusal::new(format!("index: {why}")))?,
+        })
+    }
+}
+
+/// Whether the duties of a version run in a trial.
+enum Duties {
+    /// They do.
+    Run,
+    /// They need not, and the trial passes so.
+    Without(Passed),
+    /// They could not be tried: a sandbox starts nowhere inside another one.
+    Untried,
+}
+
+impl Trial {
+    /// What the program of `place` finds of the reviews of the company's open requests, which stops no version: one may
+    /// lack a seat for a reason outside of it. Refused where it gets to them in neither of two looks and the version before does.
+    fn reviews(&self, place: &Place) -> Result<Reviews, Refusal> {
+        let there = self.store.as_ref().filter(|store| store.exists());
+        let Some(store) = there else {
+            return Ok(Reviews::NoStore);
+        };
+        let company = duties::Company {
+            home: &self.home,
+            store,
+            pace: PACE,
+        };
+        let of =
+            |program: &Path| company.seats(program, &place.folder.join("s"), REVIEWS);
+        if let Some(seats) = of(&place.program)? {
+            return Ok(Reviews::Found(seats));
+        }
+        // The name that serves is a link, and the settings lie beside what it leads to.
+        let before = self.before.canonicalize().map_err(Refusal::of)?;
+        match of(&before)? {
+            None => Ok(Reviews::Unreached),
+            // The other steps ran beside the first look, and maybe not beside that of the version before.
+            Some(_) => of(&place.program)?.map(Reviews::Found).ok_or_else(|| {
+                Refusal::new(
+                    "it did not get to the reviews of the open requests in two looks, and the version before does",
+                )
+            }),
+        }
     }
 }
 
@@ -240,7 +410,7 @@ impl Tries for Trial {
                 folder.display()
             )));
         };
-        fs::remove_dir_all(&folder).if_there().map_err(at)?;
+        folder.remove_own().map_err(at)?;
         let place = Place {
             unwound: Unwound::hold().map_err(at)?,
             claude: program.with_file_name("claude"),
@@ -257,9 +427,22 @@ impl Tries for Trial {
                 folder.display()
             ))
         };
-        let passed = self.reads(&place).map_err(stays)?;
-        place.steps().map_err(stays)?;
-        fs::remove_dir_all(&folder).map_err(at)?;
+        // Before all other steps: some run beside each other, and read them.
+        place
+            .samples()
+            .map_err(|why| stays(Refusal::new(format!("samples: {why}"))))?;
+        let passed = match self.duties().map_err(stays)? {
+            Duties::Run => Some(self.beside(&place).map_err(stays)?),
+            Duties::Without(passed) => {
+                place.steps().map_err(stays)?;
+                Some(passed)
+            }
+            Duties::Untried => {
+                place.steps().map_err(stays)?;
+                None
+            }
+        };
+        folder.goes();
         passed.ok_or_else(|| {
             Refusal::new(
                 "not tried: the records that the version before left. Their duties run in a sandbox, and none starts \
@@ -398,22 +581,13 @@ impl Place<'_> {
         Ok(())
     }
 
-    /// The last lines of its daemon and its ringer, each line named by its log.
+    /// The last lines of its daemon, each named by its log.
     fn logs(&self) -> String {
-        let of = |args: &[&str]| {
-            let name = Place::log(args);
-            let text = fs::read(self.folder.join(&name)).unwrap_or_default();
-            let text = Tail(&String::from_utf8_lossy(&text)).to_string();
-            text.lines()
-                .map(|line| format!("{name}: {line}\n"))
-                .collect::<String>()
-        };
-        [of(&DAEMON), of(&RINGER)].concat()
-    }
-
-    /// The file of the log of `co <args>` in its folder.
-    fn log(args: &[&str]) -> String {
-        format!("{}.log", args.join("-"))
+        let text = fs::read(self.folder.join(LOG)).unwrap_or_default();
+        let text = Tail(&String::from_utf8_lossy(&text)).to_string();
+        text.lines()
+            .map(|line| format!("{LOG}: {line}\n"))
+            .collect()
     }
 
     /// The whole environment of its processes: nothing of the caller's.
@@ -425,13 +599,13 @@ impl Place<'_> {
 
     fn steps(&self) -> Result<(), Refusal> {
         let in_step = |step: &str, why: Refusal| Refusal::new(format!("{step}: {why}"));
-        self.samples().map_err(|why| in_step("samples", why))?;
         let base = self.first_commit().map_err(|why| in_step("store", why))?;
-        let daemon = self.daemon().map_err(|why| in_step("daemon", why))?;
+        let mut daemon = self.daemon().map_err(|why| in_step("daemon", why))?;
         self.plan(&base).map_err(|why| in_step("plan", why))?;
         self.gate().map_err(|why| in_step("gate", why))?;
         self.verdict().map_err(|why| in_step("verdict", why))?;
-        self.ringer().map_err(|why| in_step("ringer", why))?;
+        self.ringer(&mut daemon)
+            .map_err(|why| in_step("ringer", why))?;
         // Last: its answer takes five seconds, which the failure of another step need not wait for.
         self.wait().map_err(|why| in_step("wait", why))?;
         drop(daemon);
@@ -440,21 +614,27 @@ impl Place<'_> {
 
     /// Has the program lay its own samples over those of this version. One from before that call is tried with these.
     fn samples(&self) -> Result<(), Refusal> {
-        let asks = |words: &[&str]| {
-            let program = self.program.display().to_string();
-            let words = [program]
-                .into_iter()
-                .chain(words.iter().map(|word| (*word).to_owned()));
-            let ask = Command::new(words, CALL).cwd(&self.folder).env(self.env());
-            let told = System::default().run(&ask).and_then(Done::checked);
-            told.map(|told| String::from_utf8_lossy(&told.stdout).into_owned())
-        };
-        let call = Samples::CALL.join(" ");
-        if asks(&["commands"])?.lines().any(|line| line == call) {
+        if self.knows(&Samples::CALL)? {
             let folder = self.file(SAMPLES);
-            asks(&[&Samples::CALL[..], &[&folder]].concat())?;
+            self.asks(&[&Samples::CALL[..], &[&folder]].concat())?;
         }
         Ok(())
+    }
+
+    /// Whether the program names the command `call` among its own.
+    fn knows(&self, call: &[&str]) -> Result<bool, Refusal> {
+        Ok(CommandPath::is_listed(&self.asks(&["commands"])?, call))
+    }
+
+    /// What the program prints at `words`, asked by nobody of the staff.
+    fn asks(&self, words: &[&str]) -> Result<String, Refusal> {
+        let program = self.program.display().to_string();
+        let words = [program]
+            .into_iter()
+            .chain(words.iter().map(|word| (*word).to_owned()));
+        let ask = Command::new(words, CALL).cwd(&self.folder).env(self.env());
+        let told = System::default().run(&ask).and_then(Done::checked)?;
+        Ok(String::from_utf8_lossy(&told.stdout).into_owned())
     }
 
     /// The path of the sample `name`.
@@ -516,29 +696,24 @@ impl Place<'_> {
         Ok(base)
     }
 
+    /// Starts its daemon over the store, whose log goes into the folder too, and waits until that serves.
     fn daemon(&self) -> Result<Running<'_>, Refusal> {
-        let mut daemon = self.starts(&DAEMON)?;
-        daemon.until(&[SERVES])?;
-        Ok(daemon)
-    }
-
-    /// Starts `co <args>` over the store; its log goes into the folder too.
-    fn starts(&self, args: &[&str]) -> Result<Running<'_>, Refusal> {
         let mut command = Process::new(&self.program);
         command
-            .args(args)
-            .arg("--tasks")
+            .args(["daemon", "--tasks"])
             .arg(self.store())
+            .arg(RINGS)
             .current_dir(&self.folder)
             .env_clear()
             .envs(self.env().0);
-        let name = format!("co {}", args.join(" "));
-        Running::start(
-            name,
+        let mut daemon = Running::start(
+            "co daemon".to_owned(),
             command,
-            &self.folder.join(Place::log(args)),
+            &self.folder.join(LOG),
             &self.unwound,
-        )
+        )?;
+        daemon.until(&[SERVES])?;
+        Ok(daemon)
     }
 
     /// The manager opens a task with one free row, and turns the gate on.
@@ -644,13 +819,12 @@ impl Place<'_> {
         })
     }
 
-    /// The ringer sees the message of a member that no wake reaches. It says so in its log and nowhere else.
-    fn ringer(&self) -> Result<(), Refusal> {
-        let mut ringer = self.starts(&RINGER)?;
+    /// The ringer sees the message of a member that no wake reaches. The `daemon` says so
+    /// in its log and nowhere else.
+    fn ringer(&self, daemon: &mut Running<'_>) -> Result<(), Refusal> {
+        let says = ["no wake reaches this member", Who::Second.name()];
         self.asked(Who::Second)?;
-        ringer
-            .until(&["no wake reaches this member", Who::Second.name()])
-            .map(drop)
+        daemon.until(&says).map(drop)
     }
 
     /// The manager's message to `who`: its id.

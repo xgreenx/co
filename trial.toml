@@ -1,4 +1,4 @@
-# How a change is tried as the versions that may serve would try it before they install it (`trial/trial.py`).
+# How a change is tried as the versions that may serve would try it before they install it (`crates/co-trial`).
 
 # The file by which a version tries the next one, as each version's tag holds it.
 brings = "crates/co-cli/src/cmd/update/trial/gh.sh"

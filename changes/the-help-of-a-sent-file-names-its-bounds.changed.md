@@ -1,1 +1,0 @@
-- **`co msg send --help` names the size at which a file is refused:** it says 53 MB, as the refusal does, and no longer 50 MB.

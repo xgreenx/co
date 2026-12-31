@@ -117,6 +117,8 @@ impl LockedSessions {
 impl Duty for LockedSessions {
     const NAME: &'static str = "locked sessions";
     const EVERY: Duration = EVERY;
+    /// It tells nobody.
+    const WAITS: bool = false;
     type Told = ();
     type Error = Refusal;
 

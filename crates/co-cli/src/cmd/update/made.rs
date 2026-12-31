@@ -130,7 +130,7 @@ impl Update<'_> {
         let tree = &sources.tree;
         let rust = self.checkout.join(WORKSPACE);
         let target = match sources.pin() {
-            Some(_) => self.builds.join("target"),
+            Some(_) => self.compiled_in(),
             None => rust.join("target"),
         };
         // Of two commits of one repository cargo takes the crates its target folder already holds for both.
@@ -243,6 +243,21 @@ impl Update<'_> {
             argv.extend(["--manifest-path".to_owned(), manifest]);
         }
         Ok((argv, PathBuf::from("/")))
+    }
+
+    /// Removes what cargo left of a pinned commit's build, whose program is laid by then: the next build takes nothing of
+    /// it.
+    pub(crate) fn clear_builds(&self, err: &mut dyn Write) {
+        for folder in [self.compiled_in(), self.installed()] {
+            if let Err(e) = fs::remove_dir_all(&folder).if_there() {
+                writeln!(err, "co update: {} stays: {e}", folder.display()).ok();
+            }
+        }
+    }
+
+    /// The folder cargo compiles a pinned commit in.
+    fn compiled_in(&self) -> PathBuf {
+        self.builds.join("target")
     }
 
     /// The folder cargo installs a pinned commit's `co` into.

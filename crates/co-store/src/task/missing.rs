@@ -13,8 +13,11 @@ use co_core::{
     Group,
     MANAGER,
     MergeTable,
+    NamesChange,
     PullRequestRef,
+    Repo,
     Sha,
+    Verdict,
 };
 use co_github::{
     CarryError,
@@ -27,6 +30,7 @@ use thiserror::Error as Thrown;
 use super::{
     Carries,
     Cast,
+    Facts,
     Task,
     Turns,
 };
@@ -57,13 +61,7 @@ pub trait ChangedPaths {
 impl<G: GitHub> ChangedPaths for G {
     fn paths(&self, pr: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
         let files = self.whole_files(pr)?;
-        Ok(files.map(|files| {
-            files
-                .iter()
-                .flat_map(FileDiff::paths)
-                .map(str::to_owned)
-                .collect()
-        }))
+        Ok(files.as_deref().map(FileDiff::all_paths))
     }
 }
 
@@ -76,6 +74,8 @@ pub struct OwnChecks<'a, F> {
     pub files: &'a F,
     /// Whether the merge table lets its tasks do so ([`OwnChecks::allowed`]).
     pub allowed: bool,
+    /// Whether it is merged: it needed what its reviews wrote down, whatever the settings ask for since.
+    pub is_merged: bool,
 }
 
 impl<F> OwnChecks<'_, F> {
@@ -92,42 +92,39 @@ impl<F> OwnChecks<'_, F> {
     }
 }
 
-impl<F: ChangedPaths> OwnChecks<'_, F> {
-    /// The groups `pr` of `task` needs whatever it changes, without those a path of it, a pinned line's file among them,
-    /// or a tag asks for. None where GitHub's list of its files may be cut short.
-    fn whatever_it_changes(
+impl Task {
+    /// The groups that `change` of `repo`, which changes `paths`, needs to merge: by the settings `config` and by the tags as
+    /// both stand now. A merge takes no manager's verdict.
+    pub(crate) fn needs(
         &self,
-        pr: &PullRequestRef,
-        task: &Task,
-    ) -> Result<Option<Vec<&Group>>, GitHubError> {
-        let Some(paths) = self.files.paths(pr)? else {
-            return Ok(None);
-        };
-        let pins = self.config.approvals.merge.pins.iter();
-        let pinned = pins.filter(|pin| pin.repo == pr.repo && paths.contains(&pin.path));
-        let mut asked = task.tagged_groups(pr);
-        asked.extend(pinned.map(|pin| &pin.requires));
-        Ok(Some(
-            self.config.whatever_it_changes(&pr.repo, &paths, &asked),
-        ))
-    }
-
-    /// The groups `pr` of `task` needs by the paths it changes now and by its tags, as [`Task::required_at`] tells them where
-    /// they were recorded. None where GitHub's list of its files may be cut short.
-    fn required(
-        &self,
-        pr: &PullRequestRef,
-        task: &Task,
-    ) -> Result<Option<Vec<Group>>, GitHubError> {
-        let Some(paths) = self.files.paths(pr)? else {
-            return Ok(None);
-        };
-        let tags: Vec<Group> = task.tagged_groups(pr).into_iter().cloned().collect();
-        let mut groups = self
-            .config
-            .required(&pr.repo, &paths, GateName::Merge, &tags);
+        config: &Config,
+        (change, repo): (&impl NamesChange, &Repo),
+        paths: &[String],
+    ) -> Vec<Group> {
+        let tags: Vec<Group> = self.tagged_groups(change).into_iter().cloned().collect();
+        let mut groups = config.required(repo, paths, GateName::Merge, &tags);
         groups.retain(|group| *group != [MANAGER]);
-        Ok(Some(groups))
+        groups
+    }
+}
+
+impl<'a, F: ChangedPaths> OwnChecks<'a, F> {
+    /// What is known of `pr`, which changes `paths`; none where GitHub's list of them may be cut short.
+    pub fn facts<'f>(
+        &self,
+        pr: &'f PullRequestRef,
+        paths: Option<&'f [String]>,
+    ) -> Facts<'f>
+    where
+        'a: 'f,
+    {
+        Facts {
+            config: self.config,
+            repo: &pr.repo,
+            paths,
+            own: self.allowed,
+            is_merged: self.is_merged,
+        }
     }
 
     /// The `missing` groups of `pr` in `task`, those a path of it or a tag asks for before those every PR needs.
@@ -137,21 +134,22 @@ impl<F: ChangedPaths> OwnChecks<'_, F> {
         task: &Task,
         mut missing: Vec<Group>,
     ) -> Result<Vec<Group>, GitHubError> {
-        if missing.len() > 1
-            && let Some(every) = self.whatever_it_changes(pr, task)?
-        {
+        if missing.len() > 1 {
+            let paths = self.files.paths(pr)?;
+            let facts = self.facts(pr, paths.as_deref());
+            let every = facts.whatever_it_changes(task, pr);
             missing.sort_by_key(|group| every.contains(&group));
         }
         Ok(missing)
     }
 }
 
-impl<C: Carries + ?Sized> Turns<'_, '_, C> {
-    /// The review groups `pr` needs that no approve counted at `sha` meets: those recorded there, else those recorded
-    /// where the last approve counted there was given, since a merge of the base records none. An approve
-    /// given on the push that the request was opened from names no group: where no other names one, the files tell them.
-    /// None while no approve counts there or the groups are not known. Where `own` allows it, the author's approve meets
-    /// the groups every PR needs, but for those a path it changes or a tag asks for too.
+impl<C: Carries + ?Sized, N> Turns<'_, '_, C, N> {
+    /// The review groups `pr` needs that no approve counted at `sha` meets, by [`Task::needed`]. None while no
+    /// approve counts there, or none was given that names a group, or that was given on the push that the request was opened
+    /// from. Where `own` allows it, the author's approve meets the groups every PR needs, but for those a path it changes or a
+    /// tag asks for too. None too where its files are not all known and nothing was written down; and where the settings ask
+    /// for no review, until somebody else than its author approves.
     pub fn missing<F: ChangedPaths>(
         &mut self,
         pr: &PullRequestRef,
@@ -165,35 +163,42 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
             .ballots(&subject, Some(sha), None)
             .map_err(MissingError::Carry)?;
         let approves = || {
-            let ballots = ballots.iter().rev();
+            let ballots = ballots.everyones().rev();
             ballots.filter(|(_, verdict)| verdict.decision == Decision::Approve)
         };
-        let required = iter::once(Some(sha))
+        let recorded = iter::once(Some(sha))
             .chain(approves().map(|(_, verdict)| verdict.sha.as_ref()))
             .map(|sha| task.required_at(&subject, &thread, sha))
-            .find(|required| !required.is_empty());
-        let required = match required {
-            Some(required) => required,
-            None if approves().any(|(_, verdict)| verdict.subject.push().is_some()) => {
-                own.required(pr, task)?.unwrap_or_default()
-            }
-            None => Vec::new(),
-        };
-        if required.is_empty() {
+            .find(|recorded| !recorded.is_empty());
+        let of_push = || approves().any(|(_, verdict)| verdict.subject.push().is_some());
+        if recorded.is_none() && !of_push() {
             return Ok(None);
         }
+        let recorded = recorded.unwrap_or_default();
+        // What a merged one needed was written down, so its files tell nothing more.
+        let paths = match own.is_merged && !recorded.is_empty() && !own.allowed {
+            true => None,
+            false => own.files.paths(pr)?,
+        };
+        // One of its files may ask for a review that nobody wrote down.
+        if paths.is_none() && recorded.is_empty() {
+            return Ok(None);
+        }
+        let facts = own.facts(pr, paths.as_deref());
+        let needed = task.needed(pr, recorded, Some(facts));
         let reviews = self.reviews(pr, Some(sha)).map_err(MissingError::Carry)?;
+        let approved = |given: &&Verdict| given.decision == Decision::Approve;
+        if needed.groups().is_empty() && !reviews.values().any(approved) {
+            return Ok(None);
+        }
+        // What its author said as a peer, before it was theirs, stands for no review.
+        let word = self.own(pr, Some(sha)).map_err(MissingError::Carry)?;
         let reviews = Cast(reviews.into_values().collect());
-        let mut missing = reviews.unmet(&required, &[]);
-        let author = task.self_reviewer(pr);
-        let stands =
-            own.allowed && approves().any(|((member, _), _)| Some(*member) == author);
-        if !stands || missing.is_empty() {
-            return Ok(Some(missing));
-        }
-        if let Some(met) = own.whatever_it_changes(pr, task)? {
-            missing.retain(|group| !met.contains(&group));
-        }
-        Ok(Some(missing))
+        let approves = word.is_some_and(|word| word.decision == Decision::Approve);
+        let due = match approves {
+            true => needed.of_others(),
+            false => needed.groups().to_vec(),
+        };
+        Ok(Some(reviews.unmet(&due, &[])))
     }
 }

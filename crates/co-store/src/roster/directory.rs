@@ -31,6 +31,7 @@ use thiserror::Error;
 use super::{
     Hire,
     Left,
+    Rest,
     Roster,
     RosterError,
     Session,
@@ -65,8 +66,10 @@ pub struct Directory {
     pub aliases: IndexMap<String, String>,
     /// The standing members, each with the role it has on the staff.
     pub staff: BTreeMap<String, String>,
-    /// The standing members put to rest, each with its rest in words, as [`Roster::rest_of`] tells of each.
-    pub rests: BTreeMap<String, String>,
+    /// The standing members put to rest, each with its rest, as [`Roster::rest_of`] tells of each.
+    pub rests: BTreeMap<String, Rest>,
+    /// The standing members, by session, in another vendor's program, whose chat `co` never exchanges.
+    pub launched: BTreeSet<String>,
     /// The sessions that left the staff, as [`Roster::left`] tells of each.
     pub former: BTreeMap<String, Former>,
     /// What the company calls its roles.
@@ -171,10 +174,11 @@ impl Directory {
             directory
                 .staff
                 .insert(member.session.clone(), member.role.clone());
+            if member.is_launched() {
+                directory.launched.insert(member.session.clone());
+            }
             if let Some(rest) = roster.rest_of(&member.name) {
-                directory
-                    .rests
-                    .insert(member.session.clone(), rest.to_string());
+                directory.rests.insert(member.session.clone(), rest.clone());
             }
         }
         directory
@@ -316,6 +320,15 @@ impl Directory {
         staff.find(|member| self.names.get(*member).is_some_and(|held| held == name))
     }
 
+    /// The session at which `caller` hears, as [`Directory::caller`] names one: a member's, or one that a task names and the
+    /// staff never hired, such as the first one of a new company. None for whoever is no member.
+    pub fn hears(&self, caller: &str) -> Option<&str> {
+        self.names
+            .iter()
+            .find(|(session, name)| *session == caller || *name == caller)
+            .map(|(session, _)| session.as_str())
+    }
+
     /// The session, other than the one `hire` names, that has its name in an open task and no place on the staff: the
     /// hire would take its messages.
     pub fn loses(&self, hire: &Hire<'_>) -> Option<&str> {
@@ -347,6 +360,12 @@ impl Directory {
         self.roles
             .get(MANAGER)
             .is_some_and(|managers| managers.contains(member))
+    }
+
+    /// The manager whose session `session` is; none where it is anybody else's.
+    pub fn manager_in(&self, session: &Session) -> Option<&str> {
+        self.member(session)
+            .filter(|member| self.is_manager(member))
     }
 
     /// The company's manager: the standing one, else one of an open task.
@@ -466,6 +485,12 @@ impl Directory {
             .iter()
             .filter(move |(_, members)| members.contains(member))
             .map(|(role, _)| role.as_str())
+    }
+
+    /// Whether `member` is a team lead or a manager.
+    pub fn leads_work(&self, member: &str) -> bool {
+        let mut held = self.held_by(member);
+        held.any(|role| role == MANAGER || role == TEAM_LEAD)
     }
 
     /// Whether closed tasks alone name `member`: it has work no more, and it does not stand on the staff.

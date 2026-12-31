@@ -111,6 +111,7 @@ use crate::{
     },
 };
 
+mod apart_push;
 mod format;
 mod formatters;
 pub(crate) mod git;

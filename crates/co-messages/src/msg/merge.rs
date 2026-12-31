@@ -224,7 +224,9 @@ impl Sending {
             ),
         };
         let at = self.clock.now().into();
-        self.told_once(WatcherNotice::to_member(by, text, at, Wake::Now), sent.at)
+        let notice = WatcherNotice::to_member(by, text, at, Wake::Now);
+        let placed = |mailroom: &Mailroom| mailroom.of_request(notice, by, pr);
+        self.told_once(self.room.read(placed), sent.at)
     }
 
     /// Takes the merge that `line` asks for off the owner's list, where a merge line put it, and answers the message that

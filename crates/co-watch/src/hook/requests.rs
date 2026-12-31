@@ -124,10 +124,10 @@ impl<G: GitHub> Requests<G> {
         self.searched = self.tell(log, &prs).is_ok();
     }
 
-    /// Tells the review task's team lead through `log` of each of `prs` that requests the owner's review, unless an
-    /// open task links it, a task, a closed one too, holds a verdict at its head later than the request, or the request
-    /// was told at that head: one read of GitHub for them all, none when every one is linked. Untold when a read or a
-    /// notice failed.
+    /// Tells the review task's team lead, or the managers at work while nobody of that task is, through `log` of each of
+    /// `prs` that requests the owner's review, unless an open task links it, a task, a closed one too, holds a verdict at
+    /// its head later than the request, or the request was told at that head: one read of GitHub for them all, none when
+    /// every one is linked. Untold when a read or a notice failed.
     pub(crate) fn tell(
         &self,
         log: &mut Logged,
@@ -154,22 +154,25 @@ impl<G: GitHub> Requests<G> {
             });
             let judged: Vec<(PullRequestRef, Sha, At)> = judged.collect();
             let review = index.open().find(|open| open.id == *task);
-            let lead = review.and_then(|review| {
-                review.lead(&roster.gone(&self.settings.now().limits))
-            });
-            (unlinked, judged, lead.map(str::to_owned))
+            let gone = roster.gone(&self.settings.now().limits);
+            let leads: Option<Vec<String>> =
+                review.map(|review| match review.lead(&gone) {
+                    Some(lead) => vec![lead.to_owned()],
+                    None => roster.managers_at_work(&gone).map(str::to_owned).collect(),
+                });
+            (unlinked, judged, leads.unwrap_or_default())
         });
-        let (unlinked, judged, lead) = read.map_err(|e| {
+        let (unlinked, judged, leads) = read.map_err(|e| {
             tracing::warn!(error = %e, "co watch.github: the tasks linking a review request were not read");
             Untold
         })?;
         if unlinked.is_empty() {
             return Ok(());
         }
-        let Some(lead) = lead else {
-            tracing::warn!(%task, "co watch.github: no open review task has a team lead to tell of a review request");
+        if leads.is_empty() {
+            tracing::warn!(%task, "co watch.github: no open review task has anybody at work to tell of a review request");
             return Ok(());
-        };
+        }
         let answers = self.github.heads(&unlinked).map_err(|e| {
             tracing::warn!(prs = unlinked.len(), error = %e, "co watch.github: unlinked PRs were not read");
             Untold
@@ -189,7 +192,10 @@ impl<G: GitHub> Requests<G> {
             };
             let opening = Reviews::opening(task, pr, &head.sha, asked);
             if !log.opened(&opening)? {
-                log.once(&lead, &Reviews::text(task, &opening, head), Wake::Now)?;
+                let text = Reviews::text(task, &opening, head);
+                for lead in &leads {
+                    log.once(lead, &text, Wake::Now)?;
+                }
             }
         }
         if !unread.is_empty() {

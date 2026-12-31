@@ -7,6 +7,7 @@ use co_core::{
     Changed,
     Config,
     DecisionId,
+    Group,
     PullRequestRef,
     Refusal,
     Repo,
@@ -84,6 +85,26 @@ impl Words<'_> {
             self.yes.pin(&pr.repo, files)
         })?;
         Ok(ruling.is_owners())
+    }
+
+    /// The roles that may still leave the merge of `pr`, which changes `files`, to the company, by what the approves `said`. None
+    /// for a proven move of a pinned line, which waits for no check.
+    pub(crate) fn awaited(
+        &self,
+        pr: &PullRequestRef,
+        files: Option<&[FileDiff]>,
+        said: &Said,
+    ) -> Result<Vec<Group>, GitHubError> {
+        let table = &self.config.approvals.merge;
+        let ruling = said.ruled(table, &pr.repo, files, |files| {
+            self.yes.pin(&pr.repo, files)
+        })?;
+        if !ruling.is_owners() {
+            return Ok(Vec::new());
+        }
+        let files = files.unwrap_or_default();
+        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+        Ok(said.awaited(table, &pr.repo, &changed))
     }
 
     /// Who has yet to say at `head` that the decision which `pr` of `task` names covers it, by what the approves there

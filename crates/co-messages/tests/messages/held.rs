@@ -2,7 +2,10 @@
 //! members that run, and asked by a manager alone.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     sync::{
         Arc,
@@ -73,6 +76,7 @@ use co_store::{
     roster::{
         Directory,
         Except,
+        InHand,
     },
     store::ReadStore,
 };
@@ -222,6 +226,10 @@ impl HaveRows for Rows {
             .0
             .ok_or_else(|| Refusal::new("the plan does not read"))?;
         Ok(rows.iter().map(|member| (*member).to_owned()).collect())
+    }
+
+    fn in_hand(&self) -> Result<BTreeMap<String, InHand>, Refusal> {
+        panic!("a lift asks who has a row to go on with")
     }
 }
 

@@ -274,6 +274,27 @@ fn a_message_pattern_fires_on_a_message_a_hook_brought_and_on_one_a_command_prin
     );
 }
 
+/// Breaks: read the code that `co` put behind an output as the command's words, also where the Read tool's numbers stand before
+/// its lines; or lose what stands before or behind it.
+#[test]
+fn an_output_pattern_skips_what_co_put_behind_the_output() {
+    let printed = "before\\n\\n[co adds the lines from here on, the command did not print them]\\nadded\\n[co's lines end here]\\nbehind";
+    let numbered = "8\\tbefore\\n9\\t\\n10\\t[co adds the lines from here on, the command did not print them]\\n11\\tadded\\n12\\t[co's lines end here]\\nbehind";
+    for (tool, input, output) in [
+        ("Bash", r#"{"command":"ls"}"#, printed),
+        ("Read", r#"{"file_path":"/repo/src/lib.rs"}"#, numbered),
+    ] {
+        for (word, fires) in [("before", true), ("added", false), ("behind", true)] {
+            let transcript = Transcript::default()
+                .call("a", tool, input)
+                .result("a", output);
+            let rule = table(&format!("{{ output = \"{word}\" }}"));
+            let fired = transcript.fires(&rule, 0..usize::MAX);
+            assert_eq!(!fired.is_empty(), fires, "{tool} {word}: {fired:?}");
+        }
+    }
+}
+
 /// Break: let every rule that says a line speak at one result; both fire at the first.
 #[test]
 fn a_replay_says_one_line_a_result() {
@@ -390,7 +411,7 @@ fn the_build_s_task_rule_fires_on_co_s_merge_notice_to_the_pr_s_author() {
     let table = Table::of(&Build::compiled()).unwrap();
     let merged = "https://github.com/o/r/pull/876 merged at 5d6395c4db721eeb22837cd9eb4f2b3072f7acde";
     let another_head = " from head 8bd703318f4182bba17bd3cc2bebd6f545510869, not \
-                        e30e155b3c0dba3eb7446f2edf914e7b403ec725 as your merge line named: check what merged.";
+                        e30e155b3c0dba3eb7446f2edf914e7b403ec725 as the merge line M-0012 named: check what merged.";
     for rest in [".", another_head] {
         let transcript = Transcript::default()
             .call("a", "Bash", r#"{"command":"co msg inbox"}"#)

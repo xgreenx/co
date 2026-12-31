@@ -27,7 +27,9 @@ use co_core::{
     CompanySession,
     Home,
     MANAGER,
+    Presence,
     Refusal,
+    SessionRecord,
     SessionRecords,
     Sessions,
     SessionsError,
@@ -44,6 +46,7 @@ use co_messages::{
         record::Sent,
     },
     msg::{
+        asleep::Sleepers,
         held::Present,
         prompt::SLOW_POST,
         stands::Stops,
@@ -59,6 +62,7 @@ use co_session::{
         Reads,
     },
     cuts::{
+        Cuts,
         Spent,
         Stopped,
     },
@@ -68,6 +72,7 @@ use co_session::{
 };
 use co_staff::wakes::Wakes;
 use co_watch::{
+    cacheends::Idling,
     ring::RingState,
     state::StateError,
 };
@@ -83,6 +88,19 @@ enum Stop {
     Stands(Stopped, Arc<Members>),
     /// It cannot be told: a fact it is judged from does not read.
     Unread(Untold),
+}
+
+impl Stop {
+    /// What it says of itself, each member named as the directory names it; none while none stands.
+    fn line(self) -> Option<String> {
+        match self {
+            Stop::Free => None,
+            Stop::Unread(why) => Some(Stopped::unread(why)),
+            Stop::Stands(stopped, company) => {
+                Some(stopped.line(|one| company.directory.label(one).to_owned()))
+            }
+        }
+    }
 }
 
 /// Why a person's stop cannot be told.
@@ -173,6 +191,8 @@ pub struct StoreHearing {
     reads: Reads,
     /// The wakes the session records' processes run, each process's environment read once.
     wakes: Wakes,
+    /// Which members sleep; none outside the daemon, where nobody is told to.
+    sleepers: Option<Sleepers>,
 }
 
 impl StoreHearing {
@@ -191,12 +211,21 @@ impl StoreHearing {
             clock,
             reads: Reads::default(),
             wakes: Wakes::default(),
+            sleepers: None,
         }
     }
 
     /// The hearing with `reads` as what earlier looks read of the transcripts, as [`StoreHearing::save`] left them.
     pub fn keeping(self, reads: Reads) -> StoreHearing {
         StoreHearing { reads, ..self }
+    }
+
+    /// The hearing with `sleepers` to tell which members sleep.
+    pub fn knowing(self, sleepers: Sleepers) -> StoreHearing {
+        StoreHearing {
+            sleepers: Some(sleepers),
+            ..self
+        }
     }
 
     /// Saves what its looks read of the transcripts to `file`, for the next daemon to keep.
@@ -228,13 +257,14 @@ impl StoreHearing {
     /// What `msg.stands` says of a person's stop of `member`: the stop's line, each member named as the
     /// directory names it; a line saying so when the stop cannot be read; none while no stop stands.
     pub fn stop_line(&self, member: &CompanySession) -> Option<String> {
-        match self.stop(member) {
-            Stop::Free => None,
-            Stop::Unread(why) => Some(Stopped::unread(why)),
-            Stop::Stands(stopped, company) => {
-                Some(stopped.line(|one| company.directory.label(one).to_owned()))
-            }
-        }
+        self.stop(member).line()
+    }
+
+    /// The same line, also of a stop of this moment, of which nobody can tell yet whether the whole staff was cut with it.
+    pub fn newest_stop_line(&self, member: &CompanySession) -> Option<String> {
+        let settled = SystemTime::from(self.clock.now()) + Cuts::SETTLE;
+        self.stop_in(self.company(), self.records.all().as_ref(), member, settled)
+            .line()
     }
 
     /// When a person's stop of `member`, named `name`, began; none while no stop stands. Refused while it cannot be
@@ -259,6 +289,15 @@ impl StoreHearing {
                 "cannot tell whether a stop of {name} stands: {why}"
             ))),
         }
+    }
+
+    /// The conversations that the session of `member` left for an empty one.
+    pub fn left(&self, member: &str) -> Result<BTreeSet<String>, Refusal> {
+        let staff = self.staff.members()?;
+        let running = staff.roster.running.get(member);
+        Ok(running
+            .map(|running| running.ended.clone())
+            .unwrap_or_default())
     }
 
     /// What a person typed into `member`'s current Claude conversation, oldest first, each prompt once: the whole of
@@ -290,16 +329,18 @@ impl StoreHearing {
 
     /// A person's stop of `member`, judged over the company as it stands now.
     fn stop(&self, member: &CompanySession) -> Stop {
-        self.stop_in(self.company(), self.records.all().as_ref(), member)
+        let now = SystemTime::from(self.clock.now());
+        self.stop_in(self.company(), self.records.all().as_ref(), member, now)
     }
 
-    /// A person's stop of `member`, judged over `company`'s standing members and managers, each in its current Claude
+    /// A person's stop of `member` as it can be told at `now`, judged over `company`'s standing members and managers, each in its current Claude
     /// session as `records` name it; unread when either did not read.
     fn stop_in(
         &self,
         company: Option<Arc<Members>>,
         records: Result<&Sessions, &SessionsError>,
         member: &CompanySession,
+        now: SystemTime,
     ) -> Stop {
         let Some(company) = company else {
             return Stop::Unread(Untold::Store(self.staff.root().to_owned()));
@@ -324,7 +365,6 @@ impl StoreHearing {
         parts.ring = parts.lap();
         let staff =
             counted.staff(&company.roster, self.projects.clone(), self.co.clone());
-        let now = SystemTime::from(self.clock.now());
         parts.staff = parts.lap();
         let cuts = staff.at(now, &self.reads);
         let stopped = cuts.stopped(member.as_str());
@@ -373,11 +413,15 @@ impl Look<'_> {
 
 impl Heard for Look<'_> {
     /// Every message, or while the owner's hold stands the owner's, the managers' and the watcher's word of the hold
-    /// alone; none while the store does not read.
-    fn heard(&self, sent: &Sent) -> bool {
+    /// alone; of a chat with a lent conversation, what reaches that; none while the store does not read.
+    fn heard(&self, member: &CompanySession, sent: &Sent) -> bool {
         let Some(company) = &self.company else {
             return false;
         };
+        let lent = company.roster.lent.get(member.as_str());
+        if lent.is_some_and(|lent| !sent.reaches_lent(lent.at)) {
+            return false;
+        }
         if company.roster.full_hold().is_none() || sent.word().is_some() {
             return true;
         }
@@ -401,11 +445,18 @@ impl Heard for Look<'_> {
 
     /// A stop that stands, or one that cannot be told: the member is kept from its mail either way.
     fn stopped(&self, member: &CompanySession) -> bool {
-        !matches!(
-            self.hearing
-                .stop_in(self.company.clone(), self.records(), member),
-            Stop::Free
-        )
+        let now = SystemTime::from(self.hearing.clock.now());
+        let (company, records) = (self.company.clone(), self.records());
+        let stop = self.hearing.stop_in(company, records, member, now);
+        !matches!(stop, Stop::Free)
+    }
+
+    fn asleep(&self, member: &CompanySession) -> bool {
+        let sleepers = self.hearing.sleepers.as_ref().zip(self.company.as_ref());
+        sleepers.is_some_and(|(sleepers, company)| {
+            let one = [member.as_str()];
+            !sleepers.among(&company.directory, one).is_empty()
+        })
     }
 
     /// A wake that runs, or one that cannot be told: the member is kept from its mail either way.
@@ -442,6 +493,23 @@ impl Present for StoreHearing {
     fn wakes(&self) -> Result<BTreeSet<String>, Refusal> {
         let state = RingState::read(&self.ringer)?;
         Ok(state.wakes.into_keys().map(String::from).collect())
+    }
+}
+
+impl Idling for StoreHearing {
+    fn idle(&self, sessions: &BTreeSet<&str>) -> Result<BTreeSet<String>, Refusal> {
+        let records = self.records.all()?;
+        let look = self.look();
+        let idles = |session: &str| {
+            let works = matches!(
+                records.presence(session, SessionRecord::alive, false),
+                Presence::Working | Presence::Stuck
+            );
+            let member = session.parse::<CompanySession>();
+            !works && member.is_ok_and(|member| !look.kept(&member))
+        };
+        let idle = sessions.iter().filter(|session| idles(session));
+        Ok(idle.map(|session| (*session).to_owned()).collect())
     }
 }
 

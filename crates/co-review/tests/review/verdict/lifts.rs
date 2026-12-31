@@ -26,6 +26,7 @@ use co_review::{
     round::HasSeat,
     verdict::Judgment,
 };
+use co_store::task::Voice;
 
 use super::{
     Bench,
@@ -362,7 +363,12 @@ fn what_a_replaced_reader_asked_is_shown_to_nobody() -> Outcome {
     let auditor = RoleKey::from("security-auditor");
     let shown = || -> Outcome<String> {
         let task = bench.load()?;
-        let others = Others::on(&task, &pull(URL), "local_security-auditor", &auditor);
+        let others = Others::on(
+            &task,
+            &pull(URL),
+            Voice::review("local_security-auditor"),
+            &auditor,
+        );
         Ok(others.to_string())
     };
     assert!(shown()?.contains("keeps a stale row."));
@@ -632,7 +638,7 @@ fn a_review_of_the_whole_change_judges_what_another_approve_left_open() -> Outco
     bench.gives("dev-8", &approve().lifting("dry-peer", &[FIXED]))?;
     let task = bench.load()?;
     assert!(task.open_findings(&pr()).is_empty());
-    let last = task.verdicts_of(&pr(), "local_dev-8", &"developer".into());
+    let last = task.verdicts_of(&pr(), Voice::review("local_dev-8"), &"developer".into());
     assert!(
         last.iter().all(|verdict| verdict.lifts.is_empty()),
         "{last:?}"

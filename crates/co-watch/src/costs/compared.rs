@@ -16,14 +16,10 @@ use co_github::{
     Arrived,
     GitHubError,
 };
-use co_messages::{
-    members::KeptStaff,
-    messages::record::Wake,
-};
+use co_messages::messages::record::Wake;
 
 use super::{
     Cost,
-    CostsError,
     Stretch,
 };
 use crate::{
@@ -354,56 +350,33 @@ impl Compared {
         }
     }
 
-    /// The messages: to each member the costlier parts whose code their requests, some of `brought`, changed, and to a
-    /// team lead those that nobody's did.
-    pub(crate) fn tells(
-        &self,
-        brought: &[Brought],
-        staff: &KeptStaff,
-    ) -> Result<Vec<Tell>, CostsError> {
+    /// The message to a team lead: the costlier parts, each with those of `brought` that changed its code. None where nothing
+    /// costs more.
+    pub(crate) fn tells(&self, brought: &[Brought]) -> Option<Tell> {
         let costlier = self.costlier();
-        let mut to: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for one in &costlier {
+        if costlier.is_empty() {
+            return None;
+        }
+        let lines = costlier.iter().map(|one| {
             let of = |brought: &&Brought| {
                 brought.files.iter().any(|file| one.what.is_of(file))
             };
-            let changed: Vec<&Brought> = brought.iter().filter(of).collect();
-            let authors = staff.read(|index, roster| {
-                let author = |brought: &&Brought| {
-                    let task = index.task_of(&(&brought.pr).into()).ok().flatten()?;
-                    let member = task.member_id(task.prs.get(&brought.pr)?);
-                    let here = roster.by_session(member).is_some();
-                    here.then(|| {
-                        (
-                            member.to_owned(),
-                            format!("{one}\n  Changed by {}", brought.pr),
-                        )
-                    })
-                };
-                changed.iter().filter_map(author).collect::<Vec<_>>()
-            })?;
-            if authors.is_empty() {
-                to.entry(TEAM_LEAD.to_owned())
-                    .or_default()
-                    .push(one.to_string());
-            }
-            for (author, line) in authors {
-                to.entry(author).or_default().push(line);
-            }
-        }
+            let changed = brought.iter().filter(of);
+            let changed: String = changed
+                .map(|brought| format!("\n  Changed by {}", brought.pr))
+                .collect();
+            format!("{one}{changed}")
+        });
+        let lines = lines.collect::<Vec<_>>().join("\n");
         let aside = self.aside().map(|aside| format!("\n{aside}"));
-        let aside = aside.unwrap_or_default();
-        let tell = |(address, lines): (String, Vec<String>)| {
-            let text = format!(
-                "co {} costs clearly more in its first eight minutes than each version before it ({}) in any that \
-                 it served:\n{}{aside}\nFind out why, and mend it or answer why it is worth that. `co costs` shows all of it.",
-                self.now.version,
-                self.earlier(),
-                lines.join("\n")
-            );
-            Tell::act(address, text, Wake::Now)
-        };
-        Ok(to.into_iter().map(tell).collect())
+        let text = format!(
+            "co {} costs clearly more in its first eight minutes than each version before it ({}) in any that \
+             it served:\n{lines}{}\nFind out why, and mend it or answer why it is worth that. `co costs` shows all of it.",
+            self.now.version,
+            self.earlier(),
+            aside.unwrap_or_default(),
+        );
+        Some(Tell::act(TEAM_LEAD, text, Wake::Now))
     }
 }
 

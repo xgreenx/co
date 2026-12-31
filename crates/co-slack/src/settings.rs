@@ -54,6 +54,20 @@ enum Right {
     Write,
 }
 
+/// Whose messages in a thread the manager reads beside a question or a task from it. The bot's and those of whoever wrote that
+/// come always, and the rest is counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagerReads {
+    /// Those of whoever may ask.
+    #[default]
+    Askers,
+    /// Those of every full member of a workspace that is listed, too.
+    Members,
+    /// Everybody's: those of guests and programs, linked pages and messages passed on, too.
+    Everybody,
+}
+
 /// What somebody may do where they write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlackGrant {
@@ -115,6 +129,8 @@ pub struct SlackSettings {
     pub sources: Vec<SlackSource>,
     /// Our own sites, whose addresses a text may name.
     pub sites: OwnSites,
+    /// Whose messages in a thread the manager reads.
+    pub manager_reads: ManagerReads,
     /// What answering may cost.
     pub limits: SlackLimits,
     /// Who answers.
@@ -131,6 +147,7 @@ impl Switches for SlackSettings {
             channels: _,
             sources: _,
             sites: _,
+            manager_reads: _,
             limits: _,
             answers: _,
         } = self;
@@ -228,6 +245,8 @@ struct SlackFile {
     source: Vec<SlackSource>,
     #[serde(default)]
     sites: OwnSites,
+    #[serde(default)]
+    manager_reads: ManagerReads,
     limits: SlackLimits,
     answers: SlackAnswers,
 }
@@ -416,6 +435,7 @@ impl TryFrom<SlackFile> for SlackSettings {
             channels,
             sources,
             sites: file.sites,
+            manager_reads: file.manager_reads,
             limits,
             answers: file.answers,
         })
@@ -445,8 +465,7 @@ impl SlackSettings {
         standing: SlackStanding,
         place: &SlackPlace,
     ) -> SlackRight {
-        let member = standing == SlackStanding::Member
-            && self.workspaces.contains(person.workspace());
+        let member = self.is_member(person, standing);
         let default = Right::from(match member {
             true => self.default.company,
             false => self.default.outside,
@@ -480,6 +499,21 @@ impl SlackSettings {
                 level,
                 tasks: right == Right::Write,
             }),
+        }
+    }
+
+    fn is_member(&self, person: &SlackPerson, standing: SlackStanding) -> bool {
+        standing == SlackStanding::Member && self.workspaces.contains(person.workspace())
+    }
+
+    /// Whether the manager reads what `person` said in a thread. A channel that lowers their right changes nothing here.
+    pub fn shows(&self, person: &SlackPerson, standing: SlackStanding) -> bool {
+        let may_ask =
+            self.grant(person, standing, &SlackPlace::Direct) != SlackRight::Nothing;
+        match self.manager_reads {
+            ManagerReads::Askers => may_ask,
+            ManagerReads::Members => may_ask || self.is_member(person, standing),
+            ManagerReads::Everybody => true,
         }
     }
 

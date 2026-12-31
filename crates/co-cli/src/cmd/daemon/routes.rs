@@ -2,6 +2,7 @@
 
 mod cargo;
 mod company;
+mod disk;
 mod docker;
 mod events;
 mod mail;
@@ -56,6 +57,7 @@ use co_messages::{
     },
 };
 use co_page::tasks::OpenTasks;
+use co_store::board::TellsCarried;
 use co_watch::hook::Misses;
 
 use super::{
@@ -125,7 +127,13 @@ impl Common<'_> {
             written: Arc::clone(&self.written),
             ledger: Arc::clone(&self.ledger),
             movers: Arc::new(self.merge_looks.clone()),
+            carried: self.tells_carried(),
         }
+    }
+
+    /// Which verdicts of earlier commits count and which reviews the open requests need, as they stand at each ask.
+    pub(crate) fn tells_carried(&self) -> Box<TellsCarried> {
+        self.standings.turns(&self.daemon.settings)
     }
 
     /// What carries out the owner's words and sends them to who reads them; `wakes` tells what tends to them.
@@ -222,6 +230,7 @@ impl Common<'_> {
         for group in [
             self.cargo(),
             self.company(),
+            self.disk_frees(),
             self.docker_holds(),
             self.mail(),
             self.merges(),

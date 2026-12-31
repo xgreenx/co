@@ -91,12 +91,6 @@ const FIRST_LINES: [&str; 8] = [
     "diff.contract.xfuncname=^[ \t]*((import|function|modifier|constructor|fallback|receive|contract|library|interface|struct|enum|event|error)[ \t(].*)$",
 ];
 
-/// Whether git knows where a function of the file at `path` begins.
-pub(crate) fn has_functions(path: &str) -> bool {
-    let ending = path.rsplit_once('.').map_or("", |(_, ending)| ending);
-    LANGUAGES.contains(&format!("\n*.{ending} "))
-}
-
 /// How much a patch shows around what changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Around {
@@ -393,16 +387,34 @@ impl Checkout {
     /// Every path that `start..head` changes, renames as a deletion and an addition, whatever the clone's settings or a
     /// `.gitmodules` leave out of a diff.
     pub fn files(&self, start: &str, head: &str) -> Result<Vec<String>, ChangeError> {
-        let args = [
+        self.changed(&[], start, head)
+    }
+
+    /// Those of them that `start` holds.
+    pub(crate) fn files_before(
+        &self,
+        start: &str,
+        head: &str,
+    ) -> Result<Vec<String>, ChangeError> {
+        self.changed(&["--diff-filter=a"], start, head)
+    }
+
+    /// The paths that `start..head` changes, of those that `filter` leaves.
+    fn changed(
+        &self,
+        filter: &[&str],
+        start: &str,
+        head: &str,
+    ) -> Result<Vec<String>, ChangeError> {
+        let all = [
             "diff-tree",
             "-r",
             "-z",
             "--name-only",
             "--no-renames",
             "--ignore-submodules=none",
-            start,
-            head,
         ];
+        let args = [&all[..], filter, &[start, head]].concat();
         let done = self.git(&args, Env::current().real().for_repo())?;
         if !done.succeeded() {
             return Err(ChangeError::Failed {
@@ -477,6 +489,37 @@ impl Checkout {
                 source,
             })?;
         Ok(At::from(made))
+    }
+
+    /// The newest commits up to `commit` that changed one of `paths`, newest first, merges aside, each with those of them that
+    /// it changed.
+    pub(crate) fn changed_by(
+        &self,
+        commit: &str,
+        paths: &[&str],
+    ) -> Result<Vec<(String, Vec<String>)>, ChangeError> {
+        let before = [
+            "--literal-pathspecs",
+            "-c",
+            "core.quotePath=false",
+            "log",
+            "--no-merges",
+            "--max-count=400",
+            "--date=short",
+            "--format=%x01%h %ad %s",
+            "--name-only",
+            commit,
+            "--",
+        ];
+        let args = [&before[..], paths].concat();
+        let done = self.git(&args, Env::current().real().for_repo())?;
+        let said = String::from_utf8_lossy(&done.checked()?.stdout).into_owned();
+        let commits = said.split('\u{1}').skip(1).filter_map(|told| {
+            let (commit, changed) = told.split_once('\n')?;
+            let changed = changed.lines().filter(|line| !line.is_empty());
+            Some((commit.to_owned(), changed.map(str::to_owned).collect()))
+        });
+        Ok(commits.collect())
     }
 
     /// Where `head` left `base`'s branch, as GitHub diffs a PR: a base tip ahead of it shows none of its own commits.
@@ -589,6 +632,42 @@ impl Checkout {
             to,
         ];
         self.git(&numstat, Checkout::literal())
+    }
+
+    /// The changed lines alone of each of `paths` that differs between the commits `from` and `to`. A file that git takes for
+    /// a binary one has its lines too, and a submodule its commits, whatever the settings or a `.gitmodules` say.
+    pub(crate) fn lines_between(
+        &self,
+        from: &Sha,
+        to: &Sha,
+        paths: &BTreeSet<&str>,
+    ) -> Result<String, ChangeError> {
+        let fixed = [
+            "--no-replace-objects",
+            "-c",
+            "core.quotePath=false",
+            "--literal-pathspecs",
+            "diff-tree",
+            "-r",
+            "-p",
+            "-U0",
+            "--inter-hunk-context=0",
+            "--ignore-submodules=none",
+            "--submodule=short",
+            "--text",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            from.as_str(),
+            to.as_str(),
+            "--",
+        ];
+        let args: Vec<&str> = fixed.into_iter().chain(paths.iter().copied()).collect();
+        let patch = self.plain(&args, Vec::new())?;
+        Ok(String::from_utf8_lossy(&patch).into_owned())
     }
 
     /// Whether it is a clone of `repo`, by its origin.
@@ -810,10 +889,7 @@ impl Checkout {
                 let info = self.path.join("info");
                 fs::create_dir_all(&info)?;
                 fs::write(info.join("attributes"), LANGUAGES)?;
-                (
-                    &FIRST_LINES,
-                    &["--function-context", "--irreversible-delete"],
-                )
+                (&FIRST_LINES, &["--function-context"])
             }
         };
         let args: Vec<&str> = settings
@@ -1054,14 +1130,6 @@ impl AtHand {
     ) -> AtHand {
         AtHand {
             checkout: self.checkout.marked_for(github, repo, into),
-            ..self
-        }
-    }
-
-    /// The same, as [`Checkout::by_function`] shows a change.
-    pub fn by_function(self) -> AtHand {
-        AtHand {
-            checkout: self.checkout.by_function(),
             ..self
         }
     }

@@ -25,6 +25,7 @@ mod keys;
 mod layout;
 mod leaving;
 mod look;
+mod pages;
 mod picture;
 mod programs;
 mod reading;
@@ -36,6 +37,7 @@ mod session;
 mod sites;
 mod source;
 mod sources;
+mod weigh;
 
 pub use asks::{
     Answerer,

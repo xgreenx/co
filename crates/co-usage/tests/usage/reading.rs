@@ -8,6 +8,7 @@ use std::{
 use co_store::board::Listed;
 use co_usage::{
     Ask,
+    Tally,
     Tokens,
     log::{
         Cursor,
@@ -23,6 +24,7 @@ use co_usage::{
     },
 };
 use jiff::Timestamp;
+use serde::Serialize;
 
 use crate::fixture::{
     Company,
@@ -178,6 +180,93 @@ fn a_rewritten_transcript_is_read_from_the_start() {
         tally.answer(&ask, Timestamp::UNIX_EPOCH).inputs(),
         vec![("T-0001".to_owned(), 5)]
     );
+}
+
+/// Breaks: tell a log by its path and length alone, and what the conversation before cost stays with the one that took its
+/// place; or forget which file was read once the daemon starts again.
+#[test]
+fn another_file_under_the_same_name_is_another_transcript() {
+    let company = Company::new();
+    let transcript = company.transcript("d");
+    transcript.write(&[
+        Line::user("T-0001", "12:00"),
+        Line::assistant("a1", 1, vec![], ""),
+    ]);
+    let ask = developer();
+    let first = company.tally();
+    first.first_pass();
+    let inputs = |tally: &Tally| tally.answer(&ask, Timestamp::UNIX_EPOCH).inputs();
+    assert_eq!(inputs(&first), vec![("T-0001".to_owned(), 1)]);
+
+    let longer = Log(transcript.0.with_extension("new"));
+    longer.write(&[
+        Line::user("T-0002", "12:00"),
+        Line::assistant("b1", 5, vec![], ""),
+        Line::assistant("b2", 7, vec![], ""),
+    ]);
+    fs::rename(&longer.0, &transcript.0).expect("moved");
+    let other = vec![("T-0002".to_owned(), 12)];
+    let again = company.tally();
+    again.first_pass();
+    assert_eq!(inputs(&again), other);
+    assert_eq!(inputs(&first), other);
+}
+
+/// A line as `session` wrote it.
+#[derive(Serialize)]
+struct Written {
+    #[serde(rename = "sessionId")]
+    session: &'static str,
+    #[serde(flatten)]
+    line: Line,
+}
+
+/// A prompt on `task` and an answer of `tokens` tokens, by `session`.
+fn told(session: &'static str, task: &str, tokens: u64) -> [Written; 2] {
+    let id = format!("{session}{task}{tokens}");
+    let lines = [
+        Line::user(task, "12:00"),
+        Line::assistant(&id, tokens, vec![], ""),
+    ];
+    lines.map(|line| Written { session, line })
+}
+
+/// Breaks: leave a conversation out while no chat holds it; count it twice as it moves; or give a member that of another whose
+/// row has the same name.
+#[test]
+fn a_conversation_that_no_chat_holds_is_counted_once() {
+    let company = Company::new();
+    let ask = developer();
+    let first = company.tally();
+    let transcript = company.transcript("d");
+    transcript.write(&told("d", "T-0001", 3));
+    first.first_pass();
+    let holds = |tasks: &[(&str, u64)]| {
+        let again = company.tally();
+        again.first_pass();
+        let tasks: Vec<_> = tasks.iter().map(|(id, n)| ((*id).to_owned(), *n)).collect();
+        for tally in [&first, &again] {
+            assert_eq!(tally.answer(&ask, Timestamp::UNIX_EPOCH).inputs(), tasks);
+        }
+    };
+    holds(&[("T-0001", 3)]);
+
+    let stored = company.places().stored;
+    let row = Log(stored.join("developer/work/T-0001/Menu.jsonl"));
+    fs::create_dir_all(row.0.parent().expect("a folder")).expect("made");
+    fs::rename(&transcript.0, &row.0).expect("moved");
+    holds(&[("T-0001", 3)]);
+    transcript.write(&told("d", "T-0002", 5));
+    holds(&[("T-0001", 3), ("T-0002", 5)]);
+
+    Log(stored.join("architect/work/T-0002/Menu.jsonl")).write(&told("x", "T-0002", 11));
+    Log(stored.join(".unnamed/local_d/1.jsonl")).write(&told("d", "T-0002", 20));
+    holds(&[("T-0001", 3), ("T-0002", 25)]);
+
+    // A look finds the same file in both places where it moves in between.
+    fs::remove_file(&transcript.0).expect("removed");
+    fs::hard_link(&row.0, &transcript.0).expect("linked");
+    holds(&[("T-0001", 3), ("T-0002", 20)]);
 }
 
 #[test]

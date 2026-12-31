@@ -16,6 +16,7 @@ use std::{
 use co_core::{
     At,
     IfThere as _,
+    MemberName,
 };
 use serde::{
     Deserialize,
@@ -46,6 +47,9 @@ pub(crate) enum Record {
         /// Whether no press asked for it; an older line is of a press.
         #[serde(default)]
         by_itself: bool,
+        /// The member who asked for it; none for a press and for a run by itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked_by: Option<MemberName>,
         /// Missing folders named in keep when the run began.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         lost: Vec<PathBuf>,
@@ -114,6 +118,9 @@ pub struct Ran {
     /// Whether no press asked for it. The page does not say so.
     #[serde(skip)]
     pub by_itself: bool,
+    /// The member who asked for it; none for a press and for a run by itself. The page does not say so.
+    #[serde(skip)]
+    pub asked_by: Option<MemberName>,
     /// Missing folders named in keep when the run began.
     #[serde(skip)]
     pub lost: Vec<PathBuf>,
@@ -226,12 +233,14 @@ impl RunLog {
                 at,
                 free,
                 by_itself,
+                asked_by,
                 lost,
             } = record
             {
                 runs.push(Ran {
                     began: at,
                     by_itself,
+                    asked_by,
                     lost,
                     ended: None,
                     free_before: free,

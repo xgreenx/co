@@ -68,7 +68,10 @@ use co_messages::{
         record::Wake,
         room::Part,
     },
-    msg::notices::WatcherSends,
+    msg::notices::{
+        About,
+        WatcherSends,
+    },
     send::Secrets,
 };
 use co_store::{
@@ -551,11 +554,26 @@ impl Keeper {
             let Holder::Member { name, task } = &hold.holder else {
                 continue;
             };
-            self.tell(name.as_str(), &Self::reminder(hold, task, &running));
+            // Only the holder's own chat can extend the hold or end it, whatever it works on now.
+            let text = Self::reminder(hold, name, task, &running);
+            let sent = self.keeping.sends.tell(
+                (name.as_str(), &About::Chat, &[]),
+                &text,
+                Wake::Now,
+                |sent| sent,
+            );
+            if let Err(error) = sent {
+                tracing::error!(holder = %name, %error, "docker: a reminder did not go out");
+            }
         }
     }
 
-    fn reminder(hold: &Hold, task: &TaskId, running: &[Container]) -> String {
+    fn reminder(
+        hold: &Hold,
+        name: &MemberName,
+        task: &TaskId,
+        running: &[Container],
+    ) -> String {
         let until = hold.until.strftime("%H:%M UTC");
         let since = running
             .iter()
@@ -569,7 +587,7 @@ impl Keeper {
             ),
         };
         format!(
-            "Your hold of Docker's machine for {task} ends at {until}.\n\
+            "The hold of {name} of Docker's machine for {task} ends at {until}.\n\
              - Still working: `co docker extend {task}`.\n\
              - Finished: stop your containers, copy out their results and remove the ones you made, each by its name, \
              never a volume; then `co docker done {task}`.{started}"

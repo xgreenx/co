@@ -220,6 +220,95 @@ fn an_older_index_answers_until_its_commit_is_read_again() {
     assert!(case.answers());
 }
 
+/// Breaks: let the index of a reviewed head go once its request is closed, by an update, its age or the room; have it take the
+/// room of the others; keep an older one beside this version's; or keep a stranger's other heads with it.
+#[test]
+fn the_index_of_a_reviewed_head_stays_without_its_request() {
+    let case = Case::new();
+    let stranger_s = case.shelf.stranger_s(7);
+    for commit in [&case.head, &case.main] {
+        let index = case.post.index_now(commit);
+        stranger_s.keep(&index, None).expect("kept");
+    }
+    let none = (&BTreeSet::new(), &BTreeMap::new());
+    let reviewed = BTreeMap::from([(7, BTreeSet::from([case.head.clone()]))]);
+    let drop_rest = || {
+        case.shelf
+            .keep_with_reviewed(none, &reviewed)
+            .expect("kept");
+    };
+    case.folder().update("before");
+    case.folder().join("strangers/7").update("before");
+    case.keep(&case.main);
+    drop_rest();
+    assert_eq!(case.older("before"), [case.head.clone()].into());
+    assert!(case.answers());
+    let its = case.folder().join("strangers/7").names();
+    assert_eq!(its.len(), 1, "{its:?}");
+    assert!(its.iter().all(|name| name.starts_with(case.head.as_str())));
+
+    case.keep(&case.head);
+    case.keep(&case.base);
+    let names = case.folder().names();
+    let mut own = names
+        .iter()
+        .filter(|name| name.starts_with(case.head.as_str()) && !name.contains("before"));
+    let own = case.folder().join(own.next().expect("it is kept"));
+    let file = fs::File::options().write(true).open(&own).expect("a file");
+    file.set_len(300 << 20).expect("grown");
+    file.set_modified(SystemTime::now() - Duration::from_secs(200 * 3600))
+        .expect("set back");
+    drop_rest();
+    assert_eq!(case.older("before"), BTreeSet::new());
+    assert!(own.exists());
+    assert!(case.shelf.holds(&case.base).expect("a look"), "it has room");
+
+    case.shelf.keep_only(none.0, none.1).expect("kept");
+    assert!(!own.exists() && !case.folder().join("strangers/7").exists());
+}
+
+/// Breaks: let the indexes of reviewed heads take any room, those of an older maker too, and a busy repository fills the disk; or
+/// let the newest go first.
+#[test]
+fn the_indexes_of_reviewed_heads_have_a_room_of_their_own() {
+    let case = Case::new();
+    let index_of = |commit: &Sha| {
+        let names = case.folder().names().into_iter();
+        let mut its = names.filter(|name| name.starts_with(commit.as_str()));
+        case.folder().join(its.next().expect("it is kept"))
+    };
+    let judged = [&case.base, &case.head];
+    let files = judged.map(index_of);
+    for (hours, file) in [2, 1].into_iter().zip(&files) {
+        let file = fs::File::options().write(true).open(file).expect("a file");
+        file.set_len(400 << 20).expect("grown");
+        let written = SystemTime::now() - Duration::from_secs(hours * 3600);
+        file.set_modified(written).expect("set back");
+    }
+    let reviewed = BTreeMap::from([(7, judged.map(Sha::clone).into())]);
+    let stay = || {
+        let none = (&BTreeSet::new(), &BTreeMap::new());
+        case.shelf
+            .keep_with_reviewed(none, &reviewed)
+            .expect("kept");
+        files.each_ref().map(|file| file.exists())
+    };
+    assert_eq!(stay(), [true, true]);
+    let newer = fs::File::options().write(true).open(&files[1]);
+    newer.expect("a file").set_len(700 << 20).expect("grown");
+    assert_eq!(stay(), [false, true], "the oldest goes");
+
+    // Those of an older maker are in the same room.
+    case.folder().update("before");
+    case.keep(&case.main);
+    case.keep(&case.base);
+    let own = fs::File::options().write(true).open(index_of(&case.base));
+    own.expect("a file").set_len(400 << 20).expect("grown");
+    stay();
+    assert_eq!(case.older("before"), BTreeSet::new());
+    assert!(case.shelf.holds(&case.base).expect("a look"));
+}
+
 /// Writes `text` to `file`, packed as an index is.
 fn write(file: &Path, text: &str) {
     let mut packed =
@@ -245,27 +334,27 @@ fn an_older_index_that_does_not_read_is_none() {
     assert!(case.answers());
 
     let head = |form: u32| folder.join(format!("{}.{form}-second.gz", case.head));
-    let index = fs::read(head(9)).expect("an index");
+    let index = fs::read(head(10)).expect("an index");
     let note = r#"{"v1":{"base":null,"reading":{"index":{"unread":{}}}}}"#;
     for text in [
         "{\"v2\":[]}\n{}".to_owned(),
         format!("{note}\n{{\"v2\":[]}}"),
     ] {
-        write(&head(9), &text);
+        write(&head(10), &text);
         assert!(!case.answers(), "{text}");
     }
     for length in [0, index.len() / 2] {
-        fs::write(head(9), &index[..length]).expect("written");
+        fs::write(head(10), &index[..length]).expect("written");
         case.drop_rest();
         assert!(!case.answers(), "{length} bytes, as a power cut leaves it");
     }
-    fs::write(head(9), &index).expect("written");
+    fs::write(head(10), &index).expect("written");
     write(
-        &folder.join(format!("{}.9-second.gz", case.base)),
+        &folder.join(format!("{}.10-second.gz", case.base)),
         "{\"v2\":[]}\n{}",
     );
     assert!(case.answers(), "the head reads, and its base does not");
-    fs::remove_file(head(9)).expect("gone");
+    fs::remove_file(head(10)).expect("gone");
     fs::write(head(6), index).expect("written");
     assert!(!case.answers());
     case.drop_rest();
@@ -331,7 +420,7 @@ fn the_older_indexes_have_as_much_room_as_the_others() {
     let case = Case::new();
     case.folder().update("before");
     let file = |commit: &Sha| {
-        let path = case.folder().join(format!("{commit}.9-before.gz"));
+        let path = case.folder().join(format!("{commit}.10-before.gz"));
         fs::File::options()
             .write(true)
             .create(true)
@@ -383,7 +472,7 @@ fn a_head_is_answered_by_any_maker_that_has_its_base() {
     case.folder().update("before");
     assert!(answers(&case.head), "by the version before");
     assert!(!answers(&"c".repeat(40).parse().expect("a commit")));
-    let base = format!("{}.9-before.gz", case.base);
+    let base = format!("{}.10-before.gz", case.base);
     fs::remove_file(case.folder().join(base)).expect("gone");
     assert!(!answers(&case.head), "without its base");
 }
@@ -414,6 +503,27 @@ fn a_repository_is_new_until_something_of_it_was_read() {
     let newest = "c".repeat(40).parse().expect("a commit");
     case.shelf.keep_main(&newest).expect("kept");
     assert!(!is_new(&case.shelf), "an earlier commit was read");
+}
+
+/// Breaks: take an index that was compiled for one system for that of another; or call what a command points at, which this
+/// machine alone builds, one of the other machine's.
+#[test]
+fn an_index_of_another_system_is_none_of_this_one() {
+    let case = Case::new();
+    let read_by = ReadBy {
+        target: Some("x86_64-unknown-linux-gnu".to_owned()),
+        ..ReadBy::default()
+    };
+    case.shelf.keep_settings(&read_by).expect("kept");
+    let repo = "a/post".parse().expect("a repository");
+    let there = Shelf::of(case.state.path(), &repo);
+    let now = Timestamp::UNIX_EPOCH;
+    assert!(there.is_due(&case.base, None, now).expect("a look"));
+    assert!(!there.takes(&case.shelf, &case.base, now).expect("a look"));
+    let pointed = there.pointed();
+    assert_eq!(pointed.read_by(), &ReadBy::default());
+    assert!(!pointed.takes(&there, &case.base, now).expect("a look"));
+    assert!(pointed.takes(&case.shelf, &case.base, now).expect("a look"));
 }
 
 /// Breaks: compare a head read with one set of features to a base read with another; answer nothing until both are read anew;

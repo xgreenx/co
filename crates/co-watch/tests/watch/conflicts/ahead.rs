@@ -117,7 +117,7 @@ fn ahead() -> Tell {
          `main` goes in without the same conflict: where it needs a command, you hear it. Or leave these lines until then, and take `main` in once.",
         OTHER.1
     );
-    Tell::notice(AUTHOR, text, Wake::Ride)
+    Tell::notice(at_its_work(), text, Wake::Ride)
 }
 
 /// Breaks: tell the author of the ready one; tell a pair at each look or each push; wake for it; or forget at a new read of

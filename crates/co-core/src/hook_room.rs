@@ -20,9 +20,24 @@ impl HookRoom {
         HookRoom(HookRoom::KEPT)
     }
 
+    /// The room of a text that may have `units`.
+    pub fn of(units: usize) -> HookRoom {
+        HookRoom(units)
+    }
+
+    /// The room of a text that nobody reads.
+    pub fn none() -> HookRoom {
+        HookRoom(0)
+    }
+
     /// The room of a text no hook prints.
     pub fn endless() -> HookRoom {
         HookRoom(usize::MAX)
+    }
+
+    /// How many units are left.
+    pub fn left(self) -> usize {
+        self.0
     }
 
     /// Whether `text` fits, taking its room when it does.

@@ -1,11 +1,16 @@
 //! The tests that a run of every one keeps to: those that its change can affect.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
+    str::FromStr,
 };
 
 use base64::{
+    DecodeError,
     Engine as _,
     prelude::BASE64_STANDARD,
 };
@@ -13,6 +18,7 @@ use co_core::Refuses;
 use serde::{
     Deserialize,
     Serialize,
+    de::IgnoredAny,
 };
 use sha2::{
     Digest as _,
@@ -221,11 +227,8 @@ impl PickedTests {
     }
 
     pub(crate) fn digests_of(names: &BTreeSet<String>) -> String {
-        let mut digests = Vec::with_capacity(names.len() * DIGEST);
-        for name in names {
-            digests.extend(Sha256::digest(name).into_iter().take(DIGEST));
-        }
-        BASE64_STANDARD.encode(digests)
+        let digests: Vec<_> = names.iter().map(|name| Digests::of(name)).collect();
+        BASE64_STANDARD.encode(digests.concat())
     }
 
     /// What picks them behind the words of a `cargo test`.
@@ -238,5 +241,134 @@ impl PickedTests {
 impl fmt::Display for PickedTests {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} of {} tests", self.names.count(), self.all)
+    }
+}
+
+/// The digests of the tests that a run keeps to, as they reach the machine that built them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Digests(BTreeSet<[u8; DIGEST]>);
+
+/// A word that holds no digests.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NoDigests {
+    /// It is no base64.
+    #[error("the digests of the tests do not read: {0}")]
+    Encoding(#[from] DecodeError),
+    /// Its last digest is cut off.
+    #[error("the last digest of the tests is cut off")]
+    Cut,
+}
+
+impl FromStr for Digests {
+    type Err = NoDigests;
+
+    fn from_str(word: &str) -> Result<Digests, NoDigests> {
+        let bytes = BASE64_STANDARD.decode(word)?;
+        match bytes.as_chunks() {
+            (digests, []) => Ok(Digests(digests.iter().copied().collect())),
+            _ => Err(NoDigests::Cut),
+        }
+    }
+}
+
+impl Digests {
+    fn of(name: &str) -> [u8; DIGEST] {
+        let whole: [u8; 32] = Sha256::digest(name).into();
+        let [a, b, c, ..] = whole;
+        [a, b, c]
+    }
+
+    /// Those of the tests `built` that they stand for.
+    pub fn among(&self, built: BTreeSet<String>) -> BuiltTests {
+        let mut lacking = self.0.clone();
+        let names = built.into_iter().filter(|name| {
+            let digest = Digests::of(name);
+            lacking.remove(&digest);
+            self.0.contains(&digest)
+        });
+        BuiltTests {
+            names: names.collect(),
+            lacking: lacking.len(),
+            asked: self.0.len(),
+        }
+    }
+}
+
+/// The tests that a run keeps to, as the machine built them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltTests {
+    /// Their names.
+    pub names: BTreeSet<String>,
+    lacking: usize,
+    asked: usize,
+}
+
+impl BuiltTests {
+    /// That some of those asked for are not built there; none where each is.
+    pub fn lacks(&self) -> Option<String> {
+        (self.lacking > 0).then(|| {
+            format!(
+                "{} of the {} tests that this run keeps to are not built here by that name and do not run: code for another \
+                 system, or a test that a macro names",
+                self.lacking, self.asked
+            )
+        })
+    }
+}
+
+/// The program that lists the built tests, in a form of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lister {
+    /// `cargo test -- --list`.
+    Cargo,
+    /// `cargo nextest list --message-format json`.
+    Nextest,
+}
+
+/// No program that lists tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("tests are listed by `cargo` or by `nextest`")]
+pub struct NoLister;
+
+impl FromStr for Lister {
+    type Err = NoLister;
+
+    fn from_str(name: &str) -> Result<Lister, NoLister> {
+        match name {
+            "cargo" => Ok(Lister::Cargo),
+            "nextest" => Ok(Lister::Nextest),
+            _ => Err(NoLister),
+        }
+    }
+}
+
+/// What nextest tells of the tests, as far as it is read.
+#[derive(Deserialize)]
+struct NextestList {
+    #[serde(rename = "rust-suites")]
+    suites: BTreeMap<String, NextestSuite>,
+}
+
+#[derive(Deserialize)]
+struct NextestSuite {
+    testcases: BTreeMap<String, IgnoredAny>,
+}
+
+impl Lister {
+    /// The names of the tests in `list`.
+    pub fn names(self, list: &str) -> Result<BTreeSet<String>, serde_json::Error> {
+        match self {
+            Lister::Cargo => {
+                let named = list.lines().filter_map(|line| line.strip_suffix(": test"));
+                Ok(named.map(str::to_owned).collect())
+            }
+            Lister::Nextest => {
+                let list: NextestList = serde_json::from_str(list)?;
+                let suites = list.suites.into_values();
+                Ok(suites
+                    .flat_map(|suite| suite.testcases.into_keys())
+                    .collect())
+            }
+        }
     }
 }

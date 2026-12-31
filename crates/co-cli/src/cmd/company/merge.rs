@@ -347,11 +347,8 @@ impl MergeArgs {
             staff: &OfPlace(place),
         };
         let builds = place.home()?.work().join(BUILDS);
-        let notes = MergeNotes::of(
-            (&checkout, place.env(), &builds),
-            self.done.as_deref(),
-            AskAgain::default(),
-        );
+        let notes =
+            MergeNotes::of((&checkout, place.env(), &builds), self.done.as_deref());
         let by = Merging {
             github: &**github,
             acting: &doers,
@@ -424,7 +421,6 @@ impl MergeArgs {
                     approved,
                     trunk,
                     files,
-                    answered,
                 }) => {
                     for line in told.into_iter().chain(files).chain(trunk) {
                         out.print(format_args!("{line}\n"))?;
@@ -439,9 +435,6 @@ impl MergeArgs {
                     out.print(format_args!("merged {pr} at {sha} by {method}{login}\n"))?;
                     if let Some(yes) = yes {
                         out.print(format_args!("{yes}\n"))?;
-                    }
-                    if let Some(answered) = answered {
-                        out.print(format_args!("{answered}\n"))?;
                     }
                 }
                 Err(why) => {

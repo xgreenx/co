@@ -30,6 +30,8 @@ use co_core::{
     Sha,
     StepTaken,
     Subject,
+    TakeSaid,
+    Taken,
     Verdict,
 };
 use co_store::{
@@ -368,6 +370,21 @@ pub fn assigned(role: &str, member: &str, name: &str) -> Body {
     .into()
 }
 
+/// The staffed task's developer takes `row`.
+pub fn takes(row: &str) -> Body {
+    Taken {
+        role: "developer".to_owned(),
+        member: "local_developer".to_owned(),
+        name: "dry-developer".to_owned(),
+        row: row.to_owned(),
+        repos: Vec::new(),
+        word: None,
+        leaves: None,
+        said: TakeSaid::default(),
+    }
+    .into()
+}
+
 /// The pull request at `url`, linked to the task.
 pub fn linked(url: &str) -> Body {
     PrLinked {
@@ -434,6 +451,7 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         judged: Vec::new(),
         answered: Vec::new(),
         back: Vec::new(),
+        act: None,
         taken: None,
     }
 }

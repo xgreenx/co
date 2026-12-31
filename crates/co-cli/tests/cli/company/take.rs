@@ -1,6 +1,23 @@
 //! `co take`: what it gives, prints and tells.
 
-use co_core::RowsDesigned;
+use co_core::{
+    Decision,
+    Fix,
+    RowsDesigned,
+    Severity,
+    Tags,
+    Trigger,
+    Verdict,
+};
+use co_fixtures::tasks::verdict_of;
+use co_store::{
+    LastMover,
+    Mover,
+    roster::{
+        Began,
+        Holds,
+    },
+};
 use co_watch::alsochanged::Changing;
 
 use super::*;
@@ -27,6 +44,27 @@ fn a_take_prints_the_steps_of_its_row() {
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let told = format!(
         "\n{}/A: 0 of 2 steps done\n1. open: draft\n2. open: merged: it\n",
+        case.task
+    );
+    assert!(ran.out.contains(&told), "{}", ran.out);
+}
+
+/// Break: say nothing of an ask that an earlier conversation read at the row, and nobody answers it.
+#[test]
+fn a_take_prints_the_asks_that_were_read_at_its_row_and_not_answered() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    post.1.lock().expect("the queue").owed = vec![Owed {
+        id: "M-0014".parse().expect("an id"),
+        from: "lead-1".to_owned(),
+        text: "Which base?".to_owned(),
+    }];
+    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let told = format!(
+        "\nAsks at {}/A that were read and not answered. They wait for you now:\nM-0014 from lead-1:\n> Which base?\n",
         case.task
     );
     assert!(ran.out.contains(&told), "{}", ran.out);
@@ -219,7 +257,8 @@ fn a_stopped_member_takes_no_row() {
     assert_eq!(case.file("plan.md"), PLAN);
 }
 
-/// Breaks: tell nobody, and the member that the row named goes on to begin it; leave the row as it is
+/// Breaks: tell nobody, and the member that the row named goes on to begin it; tell it again at the second take of a row that
+/// begins in an empty conversation; say nothing of a command that keeps the chat from that one; leave the row as it is
 /// without a moment in the settings, and nobody but that member ever takes it.
 #[test]
 fn who_a_taken_row_named_hears_who_took_it() {
@@ -235,7 +274,9 @@ fn who_a_taken_row_named_hears_who_took_it() {
             company: co_cli::Company::new(&env, Build::at(&desk.build), SystemClock),
             out: &mut out,
         };
-        ctx.run(action(&["take", &desk.case.task, "A"]))
+        let ended = ctx.run(action(&["take", &desk.case.task, "A"]))?;
+        assert_eq!(ended, ExitCode::SUCCESS);
+        Ok::<_, Refusal>(String::from_utf8(out).expect("words"))
     };
     take().expect_err("a row that waits for dev-8");
     assert_eq!(desk.inbox("dev-8"), Vec::<String>::new());
@@ -245,11 +286,62 @@ fn who_a_taken_row_named_hears_who_took_it() {
     fs::remove_file(&routing).expect("the link to it");
     let opened = format!("named_rows_free = \"2026-01-01T00:00:00+00:00\"\n{shipped}");
     fs::write(&routing, opened).expect("a table that opens such rows");
-    assert_eq!(take().expect("the row"), ExitCode::SUCCESS);
+    let exchange = desk.build.join("exchange.toml");
+    fs::remove_file(&exchange).expect("the link to it");
+    fs::write(&exchange, "for = \"all\"\nbegins = \"begins.jsonl\"\n").expect("a rule");
+    // Its conversation knows another row, so this one begins in its own.
+    let (at, session) = (At::from(Timestamp::UNIX_EPOCH), "local_dev-9");
+    let other = format!("developer/work/{}/B", desk.case.task);
+    desk.case.staff(Change::Began(Began {
+        at,
+        session: session.to_owned(),
+        conversation: "c-1".to_owned(),
+        empty: true,
+    }));
+    desk.case.staff(Change::Holds(Holds {
+        at,
+        conversation: "c-1".to_owned(),
+        session: session.to_owned(),
+        actions: vec![other.parse().expect("an action")],
+        begun: false,
+        given: Vec::new(),
+    }));
+    let said = take().expect("the row");
+    assert!(!said.contains("in its background"), "{said}");
 
-    let told = format!("{}: dev-9 took row A. It named you.", desk.case.task);
-    assert_eq!(desk.inbox("dev-8"), [told]);
-    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
+    let told = [format!(
+        "{}: dev-9 took row A. It named dev-8.",
+        desk.case.task
+    )];
+    assert_eq!(desk.inbox("team-lead"), told);
+    assert_eq!(desk.inbox("dev-8"), Vec::<String>::new());
+    let last = || {
+        let task = desk
+            .case
+            .folder
+            .store()
+            .load(&desk.case.task)
+            .expect("the task");
+        let last = task
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                Body::Taken(taken) => Some(taken.leaves.clone()),
+                _ => None,
+            });
+        last.expect("a take")
+    };
+    assert_eq!(last().as_deref(), Some("c-1"));
+    desk.sent.1.lock().expect("the queue").behind = KeepsChat {
+        commands: vec![in_background()],
+        rests: false,
+    };
+    let said = take().expect("its own row");
+    let command =
+        "- `make all`, since 01 January, 00:00Z: TaskStop with task_id `b1` stops it";
+    assert!(said.contains(command), "{said}");
+    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new(), "told once");
 }
 
 /// Breaks: ask with no line in the routing table; ask of a row of 3 points; never ask; or ask again once it was said.
@@ -276,8 +368,211 @@ fn whoever_takes_a_big_row_is_asked_whether_part_of_it_can_go_to_somebody_else()
     assert_eq!(take("dev-8", &["Page", "--whole", "one mould"]), None);
 }
 
-/// Breaks: print a summary that nobody wrote; write one for a row of another; or join a request of a row that is not the
-/// member's.
+/// Breaks: send whoever goes on with a row to other commands for how far it is, or for what its open requests wait for and
+/// change; say of files that nobody will read again that they are to come; name no file as if one followed; or refuse it a take printed again where the daemon knows a request not yet.
+#[test]
+fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let take = || {
+        let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    };
+    assert!(!take().contains("Its summary"));
+    let writes = ["summary", &case.task, "A", "--body-file", "-"];
+    let wrote = case.co("dev-9", &writes, "The lock is in.\n");
+    assert_eq!(wrote.code, Some(0), "{}", wrote.err);
+    let request: PullRequestRef = URL.parse().expect("a request");
+    let its_row = PrRow {
+        url: pull(URL).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    for body in [Body::from(linked), Body::from(its_row)] {
+        let by = session("local_dev-9");
+        let written = case.folder.append(&case.task, &by, body, None);
+        written.expect("an open request of the row");
+    }
+    let told = take();
+    assert!(told.contains(&format!("Open request: {URL}\n")), "{told}");
+
+    let files = (1..=22).map(|nth| format!("src/{nth}.rs")).collect();
+    let open = OpenRequest {
+        request,
+        next: Some(LastMover {
+            mover: Mover::Lead,
+            old: false,
+        }),
+        files: Some(files),
+    };
+    post.1.lock().expect("the queue").requests = vec![open];
+    let told = take();
+    let how_far = format!("Its summary, {}/A, dev-9 at ", case.task);
+    assert!(told.contains(&how_far), "{told}");
+    assert!(told.contains(":\nThe lock is in.\n"), "{told}");
+    let waits = format!(
+        "Open request: {URL}, waits for the team lead: decide the round of reviews; it changes src/1.rs, src/2.rs, "
+    );
+    assert!(told.contains(&waits), "{told}");
+    assert!(told.contains("src/20.rs and 2 more\n"), "{told}");
+    for (files, said) in [
+        (None, "; its files are not known\n"),
+        (Some(Vec::new()), "; it changes no file\n"),
+    ] {
+        post.1.lock().expect("the queue").requests[0].files = files;
+        let told = take();
+        assert!(told.contains(said), "{told}");
+    }
+}
+
+/// Breaks: leave whoever goes on with a row to read the thread of its request for what the reviews ask, above all a finding of
+/// a round before the last, or a `changes` that names none; say that nothing is open of a request that its author
+/// alone reviewed; or
+/// leave the row before it to a read of the plan.
+#[test]
+fn a_take_prints_what_the_reviews_of_its_request_still_ask() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    let plan = "| row | owner | files | points | after | state |\n|---|---|---|---|---|---|\n\
+                | A. the docs | free (developer) | ada/company: docs/flow.md | 2 | B | open |\n\
+                | B. the lamp | dev-8 | ada/company: lamp.md | 2 | – | done |\n";
+    fs::write(case.path("plan.md"), plan).expect("a plan");
+    let take = || {
+        let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    };
+    let writes = |key: &str, body: Body| {
+        let written = case.folder.append(&case.task, &session(key), body, None);
+        written.expect("an event");
+    };
+    let told = take();
+    assert!(
+        told.contains(&format!("{0}/A was to wait for {0}/B: ", case.task))
+            && told.contains("the lamp"),
+        "{told}"
+    );
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    let its_row = PrRow {
+        url: pull(URL).into(),
+        row: "A".to_owned(),
+        beside: Vec::new(),
+    };
+    writes("local_dev-9", linked.into());
+    writes("local_dev-9", its_row.into());
+    writes(
+        "local_dev-9",
+        verdict_of("developer", Decision::Approve).into(),
+    );
+    let none = "Its reviews leave no finding open.\n";
+    let told = take();
+    assert!(
+        !told.contains(none) && !told.contains("Open finding"),
+        "{told}"
+    );
+
+    writes(
+        "local_peer",
+        verdict_of("developer", Decision::Approve).into(),
+    );
+    let told = take();
+    assert!(told.contains(none), "{told}");
+
+    let found = Verdict {
+        findings: vec![Tags {
+            place: "docs/flow.md:3".into(),
+            severity: Some(Severity::High),
+            trigger: Trigger::Realistic,
+            fix: Fix::Small,
+            rule: "none".into(),
+            text: "The lamp stays on.\nTurn it off.".to_owned(),
+        }],
+        ..verdict_of("developer", Decision::Changes)
+    };
+    writes("local_peer", found.into());
+    writes(
+        "local_peer",
+        verdict_of("developer", Decision::Approve).into(),
+    );
+    writes(
+        "local_security-auditor",
+        verdict_of("security-auditor", Decision::Changes).into(),
+    );
+    let told = take();
+    let finding = ":\n1. high, docs/flow.md:3: The lamp stays on.\n   Turn it off.\n";
+    assert!(
+        told.contains("Open finding of ") && told.contains(finding),
+        "{told}"
+    );
+    let words = "asks for changes in words, given ";
+    assert_eq!(told.matches(words).count(), 1, "{told}");
+    assert!(!told.contains(none), "{told}");
+}
+
+/// Breaks: leave out a row of another task that the taken one was to wait for, or what a row taken with it was to wait for; or
+/// fail once the row is taken, or say nothing, where that plan does not read or holds the row no more.
+#[test]
+fn a_take_prints_each_row_that_its_rows_were_to_wait_for() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    let other = "T-0002";
+    let task = &case.task;
+    let manager = session("local_manager");
+    case.folder.create_up_to(other, "Another", &manager);
+    let theirs = case.folder.root().join(other).join("plan.md");
+    let head =
+        "| row | owner | files | points | after | state |\n|---|---|---|---|---|---|\n";
+    let done =
+        format!("{head}| C. the wire | dev-8 | ada/company: wire.md | 2 | – | done |\n");
+    fs::write(&theirs, done).expect("a plan");
+    let plan = format!(
+        "{head}| A. the docs | free (developer) | ada/company: docs/flow.md | 1 | {other} C | open |\n\
+         | B. the lamp | dev-8 | ada/company: lamp.md | 2 | – | done |\n\
+         | D. the page | free (developer) | ada/company: docs/page.md | 1 | B | open |\n"
+    );
+    fs::write(case.path("plan.md"), plan).expect("a plan");
+    let take = |more: &[&str]| {
+        let args = [&["take", task, "A"], more].concat();
+        let ran = case.co("dev-9", &args, "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    };
+    let waited = format!("{task}/A was to wait for {other}/C: ");
+    let told = take(&["--with", "D"]);
+    for (before, words) in [
+        (waited.clone(), "the wire"),
+        (format!("{task}/D was to wait for {task}/B: "), "the lamp"),
+    ] {
+        let line = told.lines().find(|line| line.starts_with(&before));
+        assert!(line.is_some_and(|line| line.contains(words)), "{told}");
+    }
+
+    fs::write(&theirs, head).expect("a plan");
+    let told = take(&[]);
+    let gone = format!("{waited}its plan has no such row\n");
+    assert!(told.contains(&gone), "{told}");
+
+    fs::remove_file(&theirs).expect("no plan");
+    symlink("plan.md", &theirs).expect("a link to itself");
+    let told = take(&[]);
+    let unread = format!("{waited}its plan was not read: ");
+    assert!(told.contains(&unread), "{told}");
+}
+
+/// Breaks: print a summary that nobody wrote; write one for a row of another; name the row's task twice; or join a request
+/// of a row that is not the member's.
 #[test]
 fn a_member_writes_how_far_its_row_is_and_everybody_reads_it() {
     let case = Case::new();
@@ -298,7 +593,12 @@ fn a_member_writes_how_far_its_row_is_and_everybody_reads_it() {
     assert!(other.err.contains("only who built row A"), "{}", other.err);
     for text in ["The door stands.\n", "The lock is in.\n"] {
         let written = case.co("dev-9", &writes, text);
-        assert_eq!(written.code, Some(0), "{}", written.err);
+        assert_eq!(
+            written.out,
+            format!("{task}/A: its summary stands.\n"),
+            "{}",
+            written.err
+        );
     }
     let read = case.co("dev-10", &["summary", task, "A"], "");
     assert!(

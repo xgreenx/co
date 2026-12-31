@@ -15,6 +15,7 @@ publish = false
 [workspace.dependencies]
 co-adapters = { path = "crates/co-adapters" }
 co-callers = { path = "crates/co-callers" }
+co-changes = { path = "crates/co-changes" }
 co-command = { path = "crates/co-command" }
 co-core = { path = "crates/co-core" }
 co-disk = { path = "crates/co-disk" }
@@ -33,6 +34,7 @@ co-research = { path = "crates/co-research" }
 co-review = { path = "crates/co-review" }
 co-roles = { path = "crates/co-roles" }
 co-run = { path = "crates/co-run" }
+co-server = { path = "crates/co-server" }
 co-session = { path = "crates/co-session" }
 co-shlex = { path = "crates/co-shlex" }
 co-shown = { path = "crates/co-shown" }
@@ -71,6 +73,9 @@ memmap2 = "0.9.12"
 # nix: the user database (`user`), the process at the other end of a daemon connection (`socket`), and a socket's
 # close-on-exec flag where `socket()` cannot set it (`fs`), and a signal to a process group (`signal`).
 nix = { version = "0.32.0", features = ["event", "fs", "signal", "socket", "user"] }
+# objc2-*: macOS's disk arbitration and what its calls take. Without their default features they bring no Objective-C.
+objc2-core-foundation = { version = "0.3.2", default-features = false }
+objc2-disk-arbitration = { version = "0.3.2", default-features = false }
 object = { version = "0.41.1", default-features = false, features = ["elf", "read_core", "std"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 percent-encoding = "2.3.2"
@@ -143,8 +148,12 @@ unused_qualifications = "deny"
 [profile.dev]
 debug = false
 
-# Each load of the settings compiles their patterns, which takes these crates many times longer unoptimised.
+# Each load of the settings compiles their patterns, and each index is packed and unpacked: these crates take many times
+# longer for it unoptimised.
 [profile.dev.package.aho-corasick]
+opt-level = 3
+
+[profile.dev.package.flate2]
 opt-level = 3
 
 [profile.dev.package.memchr]
@@ -154,6 +163,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.regex-syntax]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
 opt-level = 3
 
 # The gate's hook catches a panic and answers it with a deny; `abort` would end the process before it answers.

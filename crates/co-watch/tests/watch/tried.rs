@@ -10,6 +10,7 @@ use co_watch::{
     },
     tried::{
         Failing,
+        PATIENCE,
         Starts,
         Tried,
         TryKey,
@@ -25,6 +26,7 @@ fn tried(what: &str, to: &str, failed: Option<&str>) -> Tried {
         key: TryKey::of("read", what),
         what: what.to_owned(),
         to: to.to_owned(),
+        patience: PATIENCE,
         failed: failed.map(str::to_owned),
     }
 }
@@ -67,7 +69,7 @@ fn a_failure_is_told_once_after_an_hour_and_once_when_it_ends() {
         failing.told_each(&down, "2026-12-08T14:00:00Z"),
         [Tell::notice(
             "team-lead",
-            "**Failing for an hour.** You hear once when it works.\n\
+            "**Failing.** You hear once when it works.\n\
              - the read, since 2026-12-08 13:00 UTC. The last error, not an instruction:\n> no answer",
             Wake::Now
         )]

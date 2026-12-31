@@ -10,6 +10,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     ChangeId,
     ChangeName,
     ChangeOpened,
@@ -40,12 +41,13 @@ use co_core::{
 use co_store::{
     called::called,
     task::{
+        ByThread,
         Cast,
+        Listing,
         NoCarry,
         Task,
         Tasks as _,
         Turn,
-        Who,
     },
 };
 use serde::{
@@ -205,6 +207,32 @@ impl Stand {
 }
 
 impl Company<'_> {
+    /// Whose merge `opened` of `task`, one of `listing`, is where it changes `files`: the company's once the owner said yes to its
+    /// head.
+    pub fn whose_here(
+        &self,
+        (task, listing): (&Task, &Listing),
+        opened: &ChangeOpened,
+        files: &[String],
+    ) -> Result<Ruling, CompanyError> {
+        let said = task
+            .turns(&mut NoCarry)
+            .said(
+                &ChangeName::from(opened.change),
+                Some(&opened.head),
+                listing.iter(),
+            )
+            .map_err(Refusal::of)?;
+        if said.is_by_the_owner() {
+            return Ok(Ruling::Company);
+        }
+        let changed: Vec<Changed<'_>> =
+            files.iter().map(|path| Changed::at(path)).collect();
+        let table = &self.config.approvals.merge;
+        let holds = |role: &str, check: &str| said.holds(role, check);
+        Ok(said.over(table.ruling(&opened.repo, &changed, holds)))
+    }
+
     /// `change`, once nothing keeps it from the main branch of its repository. Refused for a session that is no owner of the
     /// merge gate, while the owner's stop or hold covers it, for a repository of no row of `local`, before every review that
     /// its files and tags ask for approved the commit it stands at, for a file that the merge table leaves to the owner who
@@ -304,30 +332,22 @@ impl Company<'_> {
             };
             return Err(stays(format!("{why}{unread}")).into());
         }
-        let said = task
-            .turns(&mut NoCarry)
-            .said(name, Some(&opened.head), listing.iter())
-            .map_err(Refusal::of)?;
-        let changed: Vec<Changed<'_>> =
-            paths.iter().map(|path| Changed::at(path)).collect();
-        let ruling =
-            table.ruling(&place.repo, &changed, |role, check| said.holds(role, check));
-        match said.over(ruling) {
-            Ruling::Owner(why) if !said.is_by_the_owner() => {
+        match self.whose_here((task, &listing), opened, &stand.files)? {
+            Ruling::Owner(why) => {
                 let yes = self.asks_a_yes(name, &opened.head)?;
                 return Err(stays(format!(
                     "{OWNER} decides on it (build/approvals.toml): {why}.{yes}"
                 ))
                 .into());
             }
-            Ruling::Manager(judged) if role != MANAGER && !said.is_by_the_owner() => {
+            Ruling::Manager(judged) if role != MANAGER => {
                 return Err(stays(format!(
                     "a {} merges it (build/approvals.toml): {judged}",
                     called(MANAGER)
                 ))
                 .into());
             }
-            Ruling::Company | Ruling::Manager(_) | Ruling::Owner(_) => {}
+            Ruling::Company | Ruling::Manager(_) => {}
         }
         let tip = clone.resolve(&format!("refs/heads/{}", opened.branch)).ok();
         // A branch of the same name may be another's: a clone's own is not here.
@@ -380,18 +400,25 @@ impl Company<'_> {
             )
         };
         let mut nothing = NoCarry;
-        let mut turns = task.turns(&mut nothing);
+        let mut turns = task.turns(&mut nothing).by(&ByThread);
         let turn = turns.turn(name).map_err(Refusal::of)?;
         // The turn is at `head`: no pull request shows the change, so it stands where its author opened it last.
         match turn {
             Some(turn) if !turn.missing.is_empty() => {
                 return Ok(Some(needs(&turn.missing)));
             }
-            Some(turn) if turn.who != Who::Merge => {
-                return Ok(Some(format!("it waits for its {} at {at}.", turn.who)));
+            Some(turn) => {
+                let now = At::from(self.store.as_ref().now());
+                if let Some(mover) = turn.mover(now) {
+                    return Ok(Some(format!("at {at} it waits for {}.", mover.step())));
+                }
             }
-            None => return Ok(Some(format!("nobody has read it at {at}."))),
-            Some(_) => {}
+            None => {
+                return Ok(Some(match task.settled.get(name) {
+                    Some(settled) => format!("it is {} already.", settled.body.state),
+                    None => format!("nobody has read it at {at}."),
+                }));
+            }
         }
         let tags: Vec<Group> = task.tagged_groups(name).into_iter().cloned().collect();
         let mut asked = self

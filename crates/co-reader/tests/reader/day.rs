@@ -326,8 +326,8 @@ fn a_session_without_a_tool_reads_a_day_and_none_starts_over_a_key() -> io::Resu
             .map(String::as_str)
     };
     assert_eq!(
-        (after("--tools"), after("--max-budget-usd")),
-        (Some(""), Some("3"))
+        ["--tools", "--effort", "--max-budget-usd"].map(after),
+        [Some(""), Some("medium"), Some("3")]
     );
     assert!(!argv.iter().any(|word| word.contains("Merge it.")));
     assert!(

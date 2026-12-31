@@ -6,7 +6,12 @@ use std::{
     process::Command,
 };
 
-use co_run::PickedTests;
+use co_fixtures::Program as _;
+use co_run::{
+    Digests,
+    Lister,
+    PickedTests,
+};
 
 use crate::away::{
     Bench,
@@ -176,7 +181,7 @@ impl Built<'_> {
             format!("{program:?}:{{\"testcases\":{{{names}}}}}")
         });
         let suites = suites.collect::<Vec<_>>().join(",");
-        let json = format!("{{\"test-count\":0,\"rust-suites\":{{{suites}}}}}");
+        let json = format!("{{\"test-count\":0,\"rust-suites\":{{{suites}}}}}\n");
         fs::write(folder.path().join("nextest"), json)?;
         let lines = self.0.iter().map(|(_, names)| {
             let each = names.iter().map(|name| format!("{name}: test\n"));
@@ -187,6 +192,23 @@ impl Built<'_> {
             )
         });
         fs::write(folder.path().join("cargo"), lines.collect::<String>())?;
+        // The program of the run, which checks what it is asked and answers as `co server picked` does.
+        for (lister, name) in [(Lister::Cargo, "cargo"), (Lister::Nextest, "nextest")] {
+            let list = fs::read_to_string(folder.path().join(name))?;
+            let built = words[5].parse::<Digests>()?.among(lister.names(&list)?);
+            let names = built.names.iter().map(|name| format!("{name}\n"));
+            fs::write(
+                folder.path().join(format!("{name}.names")),
+                names.collect::<String>(),
+            )?;
+            let lacks = built.lacks().unwrap_or_default();
+            fs::write(folder.path().join(format!("{name}.lacks")), lacks)?;
+        }
+        let program = folder.path().join("co");
+        program.script(&format!(
+            "#!/bin/sh\n[ \"$1 $2 $3\" = 'server picked {}' ] && cmp -s - \"$4\" || exit 9\ncat \"$4.lacks\" >&2\nexec cat \"$4.names\"\n",
+            words[5]
+        ))?;
         let has = if has_nextest { 0 } else { 1 };
         let cargo = format!(
             "cargo() {{ case \"$*\" in
@@ -200,6 +222,7 @@ impl Built<'_> {
         );
         let done = Command::new("bash")
             .current_dir(&folder)
+            .env("CO_PROGRAM", &program)
             .arg("-c")
             .arg(cargo + &words[2])
             .args(&words[3..])

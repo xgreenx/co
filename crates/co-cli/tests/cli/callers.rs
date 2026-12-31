@@ -128,7 +128,7 @@ const CODE: &str = "fn main() {}\n";
 /// The request that a reader names by its link.
 const REQUEST: &str = "https://github.com/acme/station/pull/7";
 /// The function `fresh` in an index of the daemon's.
-const FRESH: &str = r#"{"name":"fresh","at":{"file":"src/main.rs","line":3},"first":3,"last":5,"is_type":false,"test":false,
+const FRESH: &str = r#"{"name":"fresh","at":{"file":"src/main.rs","line":3},"first":3,"last":5,"what":"function","test":false,
     "tested":false,"callers":[]}"#;
 
 /// A clone whose origin is `acme/station`, beside a store.
@@ -1254,7 +1254,7 @@ fn a_request_is_followed_by_its_link_in_any_folder() -> Outcome {
     let again = format!("ask again then, `co callers of {REQUEST}`");
     assert!(refused.stderr.contains(&again), "{refused}");
 
-    let other = r#"{"name":"below","at":{"file":"src/other.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
+    let other = r#"{"name":"below","at":{"file":"src/other.rs","line":1},"first":1,"last":3,"what":"function","test":false,
         "tested":false,"callers":[]}"#;
     world.indexed(&head, &format!("{FRESH},{other}"))?;
     let by = format!("By the index of {short}.\n");
@@ -1329,7 +1329,7 @@ fn a_merged_request_is_read_as_what_its_merge_brought() -> Outcome {
     assert_eq!(lints.code, Some(0), "{lints}");
     assert_eq!(lints.stdout, by_commit.stdout, "{lints}");
 
-    let other = r#"{"name":"below","at":{"file":"src/other.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
+    let other = r#"{"name":"below","at":{"file":"src/other.rs","line":1},"first":1,"last":3,"what":"function","test":false,
         "tested":false,"callers":[]}"#;
     world.indexed(&landed, &format!("{FRESH},{other}"))?;
     let of = world.co_shown(ends, merged, &["of", REQUEST])?;
@@ -1567,7 +1567,7 @@ fn the_command_for_the_rest_starts_where_this_one_did() -> Outcome {
     let clone = world.folder.path().join("station");
     fs::write(clone.join("src/main.rs"), "fn main() {\n    1;\n}\n")?;
     let head = clone.commit_all("a longer main");
-    let main = r#"{"name":"main","at":{"file":"src/main.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
+    let main = r#"{"name":"main","at":{"file":"src/main.rs","line":1},"first":1,"last":3,"what":"function","test":false,
         "entry":["command","go"],"tested":true,"callers":[]}"#;
     world.indexed(&head, main)?;
     let told = world.co(&["traces", "--since", &world.base, "--most", "0"])?;
@@ -1705,7 +1705,7 @@ fn a_change_is_counted_from_the_main_branch_that_origin_names() -> Outcome {
         assert!(told.stdout.contains("\"src/more.rs\""), "{branch}: {told}");
         let item = |name: &str, file: &str| {
             format!(
-                r#"{{"name":"{name}","at":{{"file":"src/{file}.rs","line":1}},"first":1,"last":1,"is_type":false,
+                r#"{{"name":"{name}","at":{{"file":"src/{file}.rs","line":1}},"first":1,"last":1,"what":"function",
                 "test":false,"tested":false,"callers":[]}}"#
             )
         };

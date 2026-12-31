@@ -56,6 +56,8 @@ use co_fixtures::{
 };
 use co_github::Carried;
 use co_store::{
+    Judged,
+    Unjudged,
     board::Table,
     origin::{
         Origin,
@@ -1072,7 +1074,16 @@ fn the_table_names_co_publish_and_its_log_once_commits_wait_too_long() {
     let table = |later: Duration| {
         let now = Timestamp::now() + later;
         let store = main.store().with_clock(StoppedAt(now));
-        let table = Table::of(&store, &logs, &BTreeMap::new(), &Carried::default());
+        let table = Table::of(
+            &store,
+            &logs,
+            &BTreeMap::new(),
+            &Judged {
+                movers: &Unjudged,
+                carried: &Carried::default(),
+                now: now.into(),
+            },
+        );
         table.expect("the table").to_string()
     };
 

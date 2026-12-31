@@ -4,6 +4,7 @@ use co_core::{
     At,
     ChangeName,
     NamesChange,
+    Sha,
     ShapeAsked,
     ShapeSettled,
 };
@@ -34,6 +35,14 @@ impl Task {
     pub fn shape_in_code(&self, pr: &impl NamesChange) -> Option<&ShapeTold> {
         self.tries_in_code(pr)
             .rfind(|told| told.asked.answer.is_some())
+    }
+
+    /// What was answered about the code of `pr` at the commit `head`, the newest one. None where nobody asked, or no answer
+    /// came in time.
+    pub fn shape_at(&self, pr: &impl NamesChange, head: &Sha) -> Option<&ShapeTold> {
+        self.tries_in_code(pr).rfind(|told| {
+            told.asked.answer.is_some() && told.asked.head.as_ref() == Some(head)
+        })
     }
 
     /// Each question about the code of `pr`, with an answer or without, the oldest first.

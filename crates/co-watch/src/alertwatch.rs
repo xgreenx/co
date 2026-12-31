@@ -57,6 +57,7 @@ use crate::{
     },
     quote::Quote,
     tried::{
+        PATIENCE,
         Tried,
         TryKey,
     },
@@ -313,6 +314,7 @@ impl AlertSource {
                 key: TryKey::of("alerts", &cluster.deployment),
                 what: format!("the alerts of {}", cluster.deployment),
                 to: self.to.clone(),
+                patience: PATIENCE,
                 failed: read.as_ref().err().map(ToString::to_string),
             });
             let now = match read {
@@ -835,6 +837,8 @@ pub struct AlertsTold {
 impl<K: Kube + Send + 'static> Duty for SiteAlerts<K> {
     const NAME: &'static str = "alerts";
     const EVERY: Duration = ALERT_WATCH;
+    /// An alert is told whatever else does not answer; one for a worker goes to a lead.
+    const WAITS: bool = false;
     type Told = AlertsTold;
     type Error = Infallible;
 
@@ -907,6 +911,8 @@ impl From<Day> for String {
 impl<K: Kube + Send + 'static> Duty for DailyLine<K> {
     const NAME: &'static str = "daily";
     const EVERY: Duration = DAY;
+    /// Its words go to leads and managers alone.
+    const WAITS: bool = false;
     type Told = DailyTold;
     type Error = Infallible;
 

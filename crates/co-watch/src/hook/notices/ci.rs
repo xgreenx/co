@@ -46,6 +46,7 @@ impl<G: GitHub> Teller<G> {
             return self.complete(pr, linked);
         };
         let draft = ci.draft;
+        let heard = self.tell_checks(pr, linked, &ci);
         let passes = ci.outcome() == Some(Outcome::Passed) || ci.passes_the_rules();
         let ready = (passes && !draft).then(|| ci.head.clone());
         let told = match (ci.ours(), ci.outcome()) {
@@ -61,6 +62,7 @@ impl<G: GitHub> Teller<G> {
             _ => None,
         };
         let said = told.map_or(Ok(()), |told| self.say(linked, &pr.to_string(), &told));
+        let said = said.and(heard);
         if draft {
             return said;
         }
@@ -71,9 +73,9 @@ impl<G: GitHub> Teller<G> {
         said.and(passed).and(self.complete(pr, linked))
     }
 
-    /// Tells the member `linked` names that every review of `pr`, which somebody outside the company opened, is in and what
-    /// is left of ours; or who says that the decision by which it is to merge does not cover it, where the checks that its base's rules require passed, or all of
-    /// them, or its head runs none: once for a head.
+    /// Tells the member `linked` names that every review of `pr`, which a person outside the company or a bot opened, is in
+    /// and what is left of ours; or who says that the decision by which it is to merge does not cover it, where the checks that
+    /// its base's rules require passed, or all of them, or its head runs none: once for a head.
     pub(crate) fn complete(
         &mut self,
         pr: &PullRequestRef,

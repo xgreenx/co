@@ -115,6 +115,12 @@ impl Carried {
     }
 }
 
+impl AsRef<Carried> for Carried {
+    fn as_ref(&self) -> &Carried {
+        self
+    }
+}
+
 impl Carries for &Carried {
     type Error = Untold;
 

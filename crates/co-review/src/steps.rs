@@ -160,7 +160,9 @@ impl Company<'_> {
             };
             let reopened = look && RowState::ended(&stands) == Some(RowState::Done);
             if reopened {
-                self.write_state(write, &row.task, &stands, "open")?;
+                let (before, after) =
+                    self.write_state(write, &row.task, &stands, "open")?;
+                self.tells_opened(write, &row.task, (&before, &after))?;
             }
             Ok(Stepped {
                 steps: self.add_steps(write, row, &[line])?,
