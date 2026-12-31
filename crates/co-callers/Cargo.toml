@@ -19,7 +19,8 @@ bench = false
 name = "co-callers"
 path = "bin/main.rs"
 
-# apart: what has no part in the making of an index, whose name leaves that code out. The library compiles without it.
+# apart: what has no part in the making of an index, whose name leaves that code out. The library compiles without it,
+# which the lints of `ci.yml` check.
 # test-helpers: a build without a fence, for the suites on a system that has none.
 [features]
 default = ["apart"]

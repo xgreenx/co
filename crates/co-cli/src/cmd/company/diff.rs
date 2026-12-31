@@ -52,6 +52,7 @@ use co_review::{
         Look,
     },
     reading::{
+        CodeBy,
         Head,
         Patches,
         Printed,
@@ -114,14 +115,21 @@ pub(crate) struct Reader {
     pub(crate) leads: bool,
     /// Up to which step callers stand whole, where they asked for a level.
     pub(crate) callers: Option<WholeSteps>,
+    /// What prints the code to them that the review leaves out.
+    pub(crate) by: CodeBy,
 }
 
 impl Reader {
     /// One of the review that counts for `role`.
-    pub(crate) fn of(role: Option<&RoleKey>, callers: Option<WholeSteps>) -> Reader {
+    pub(crate) fn of(
+        role: Option<&RoleKey>,
+        callers: Option<WholeSteps>,
+        by: CodeBy,
+    ) -> Reader {
         Reader {
             leads: role.is_some_and(|role| *role == TEAM_LEAD),
             callers,
+            by,
         }
     }
 
@@ -223,7 +231,7 @@ impl Asked {
         self,
         said: &str,
         followed: Option<InClone>,
-        (printed, room): (Printed, Room),
+        (printed, room, by): (Printed, Room, CodeBy),
         look: Option<&Look>,
     ) -> Result<ToRead, Refusal> {
         let Asked { pull, clone, told } = self;
@@ -253,6 +261,7 @@ impl Asked {
             clone,
             commit: head,
             pr,
+            by,
         };
         let about = told.about();
         let room = Room {
@@ -364,7 +373,7 @@ impl DiffArgs {
             (&cwd, &state, linted, &runs),
             true,
         )?;
-        asked.reading(said, followed, (printed, room), look)
+        asked.reading(said, followed, (printed, room, reader.by), look)
     }
 
     /// What was named; a number whose change has a pull request stands for that one.

@@ -1564,12 +1564,12 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     let again =
         format!("`co code --at this.computer/station@{head} src/two.rs:2-3` prints them");
     assert!(both.stdout.contains(&again), "{again}: {both}");
-    for (commit, why) in [
-        (&*"0".repeat(40), "it was not fetched"),
-        (&head[..7], "is in no clone of a repository"),
+    for (commit, code, why) in [
+        (&*"0".repeat(40), 1, "it was not fetched"),
+        (&head[..7], 2, "name the commit by its full id"),
     ] {
         let refused = ran(elsewhere, commit, &["stop"])?;
-        assert_eq!(refused.code, Some(1), "{refused}");
+        assert_eq!(refused.code, Some(code), "{refused}");
         assert!(refused.stderr.contains(why), "{why}: {refused}");
     }
     Ok(())
@@ -2074,6 +2074,8 @@ struct Plain<'w> {
     calls: Cell<usize>,
     /// How many characters of an output its session shows; none where that does not say it.
     shows: Option<usize>,
+    /// A folder whose programs its hook starts before any other of their names.
+    programs: Option<PathBuf>,
     /// The folder that it stands in.
     cwd: PathBuf,
 }
@@ -2084,6 +2086,7 @@ impl Plain<'_> {
             world,
             calls: Cell::new(0),
             shows: None,
+            programs: None,
             cwd: world.clone.clone(),
         }
     }
@@ -2162,6 +2165,13 @@ impl Plain<'_> {
         let mut hook = self.world.command(&["hook", "post"]);
         if let Some(shows) = self.shows {
             hook.env("CO_OUTPUT_SHOWN", shows.to_string());
+        }
+        if let Some(programs) = &self.programs {
+            let path = env::var_os("PATH").unwrap_or_default();
+            let folders = [programs.clone()]
+                .into_iter()
+                .chain(env::split_paths(&path));
+            hook.env("PATH", env::join_paths(folders)?);
         }
         let mut hook = hook
             .stdin(Stdio::piped())
@@ -2490,6 +2500,36 @@ fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
     Ok(())
 }
 
+/// Break: end the look alone where it is cut off, and a git that it started writes on in its folder, which then stays.
+#[test]
+fn what_a_cut_look_started_ends_with_it() -> Outcome {
+    let world = World::adding()?;
+    world.switches("[plain_code]\nwithin = \"1s\"\n")?;
+    let programs = world.folder.path().join("programs");
+    fs::create_dir_all(&programs)?;
+    let real = env::var_os("PATH").unwrap_or_default();
+    let mut real = env::split_paths(&real).map(|folder| folder.join("git"));
+    let real = real.find(|git| git.is_file()).ok_or("no git")?;
+    // That of the look, which has a folder of its own, writes until its folder is gone.
+    programs.join("git").script(&format!(
+        "#!/bin/sh\n\
+         [ \"$TMPDIR\" = \"$HOME/tmp\" ] && exec {} \"$@\"\n\
+         : > \"$HOME/began\"\n\
+         n=0\n\
+         while [ $n -lt 300000 ] && : > \"$TMPDIR/$n\"; do n=$((n + 1)); done\n",
+        real.display()
+    ))?;
+    let plain = Plain {
+        programs: Some(programs),
+        ..Plain::of(&world)
+    };
+    plain.adds("sed -n 3,7p src/main.rs", &cut(3..8))?;
+    assert!(world.folder.path().join("began").exists(), "no git began");
+    let left = fs::read_dir(world.folder.path().join("tmp"))?.count();
+    assert_eq!(left, 0);
+    Ok(())
+}
+
 /// Breaks: let a line of prose that reads as a path, but as none that a disk can hold, end the look for the files beside it.
 #[test]
 fn a_line_that_names_no_possible_file_hides_no_other() -> Outcome {
@@ -2645,7 +2685,7 @@ fn only_lines_that_the_answer_shows_bring_more() -> Outcome {
 }
 
 /// Breaks: take the clone's folder off a full path as it is typed alone, so that a path through a link to the clone, which its
-/// folder has not, names no file; or follow a link in the clone, whose file has a name of its own there.
+/// folder has not, names no file.
 #[test]
 fn a_path_through_a_link_to_the_clone_names_its_file() -> Outcome {
     let world = World::adding()?;
@@ -2685,6 +2725,37 @@ fn a_path_through_a_link_to_the_clone_names_its_file() -> Outcome {
     let none = linked.join("src/gone.rs").display().to_string();
     let told = world.code(&["--in", &none, "state"])?;
     assert_eq!(told.code, Some(1), "{told}");
+    Ok(())
+}
+
+/// Breaks: follow a link in the clone where the path begins with the clone's folder; or follow a file that is a link, or keep the
+/// name of a linked folder, where the path comes through a link to the clone; or follow no link outside the clone to a file in it.
+#[test]
+fn a_link_in_the_clone_keeps_its_name_but_for_a_folder_behind_a_link() -> Outcome {
+    let world = of_places()?;
+    let clone = world.clone.canonicalize()?;
+    let outside = world.folder.path().canonicalize()?;
+    let linked = outside.join("linked");
+    symlink(&clone, &linked)?;
+    symlink("parts/duty/src/duty.rs", clone.join("named.rs"))?;
+    symlink("parts/duty", clone.join("near"))?;
+    let (file, folder, real) = ("named.rs", "near/src/duty.rs", "parts/duty/src/duty.rs");
+    symlink(clone.join(real), outside.join("into.rs"))?;
+    for (top, typed, named) in [
+        (&clone, file, file),
+        (&clone, folder, folder),
+        (&linked, file, file),
+        (&linked, folder, real),
+        (&outside, "into.rs", real),
+    ] {
+        let place = format!("{}:2", top.join(typed).display());
+        let told = world.code(&[&place])?;
+        assert!(told.stdout.contains("let two = 2;"), "{place}: {told}");
+        for name in [file, folder, real] {
+            let is_told = told.stdout.contains(name);
+            assert_eq!(is_told, name == named, "{place}, {name}: {told}");
+        }
+    }
     Ok(())
 }
 
@@ -2967,6 +3038,14 @@ fn a_commit_that_the_command_does_not_tell_brings_nothing() -> Outcome {
         ("git show HEAD:src/main.rs | head -0; cat ./src/*.rs", lines),
         (
             "git show HEAD:src/main.rs | head -0; cd src && cat *.rs",
+            lines,
+        ),
+        (
+            "git show HEAD:src/main.rs | head -0; cd src && cat ./*.rs",
+            lines,
+        ),
+        (
+            "D=$(git rev-parse --show-toplevel)/src; git show HEAD:src/main.rs | head -0; cat $D/*.rs",
             lines,
         ),
         (

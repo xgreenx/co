@@ -1017,6 +1017,23 @@ fn a_main_branch_that_the_copy_let_go_is_fetched_again() {
     assert_eq!(told.newest(20, 25), second);
 }
 
+/// Break: let go of what the opening of a review brought, as main is fetched alone, and its reader finds the commit no more.
+#[test]
+fn the_head_of_an_open_request_stays_as_main_is_fetched() {
+    let mut told = Told::new();
+    let head = Desk::head(&told.origin, 2);
+    told.desk.settle(&head);
+    told.duty.reviewed = Arc::new(Open(vec![told.desk.request(&head)]));
+    told.newest(0, 0);
+    let copy = told.duty.mirrors.of(&told.desk.repo);
+    assert!(copy.adds(&[&head]).expect("the head"));
+    let second = Desk::merged(&told.origin, 4);
+    assert_eq!(told.newest(10, 10), second);
+    let copy = told.duty.mirrors.of(&told.desk.repo).git_dir().to_owned();
+    let held = copy.run(&["for-each-ref"]);
+    assert!(held.contains(head.as_str()), "{held}");
+}
+
 /// GitHub tells of no push to it. Break: take the events of other repositories for its own.
 #[test]
 fn the_main_branch_of_a_repository_on_this_computer_is_fetched_at_each_look() {

@@ -11,6 +11,7 @@ use std::{
         PathBuf,
     },
     process::ExitCode,
+    time::Duration,
 };
 
 use clap::Args;
@@ -44,6 +45,7 @@ use co_review::{
     },
     reading::{
         Beside,
+        CodeBy,
         Part,
         Printed,
         Reading,
@@ -106,6 +108,9 @@ use crate::{
         },
     },
 };
+
+/// How long the opening of a review waits for the daemon's copy, and then for each git there: the other chats wait for it too.
+const COPIED: Duration = Duration::from_secs(10);
 
 /// Take a review: the seat of this change that is open to your role, or without a link the one that has waited longest.
 /// It prints what the ask says that you get for it, and your verdict ends that ask. It prints the change of a pull
@@ -476,7 +481,6 @@ impl SeatArgs {
             moves: _,
         } = taken;
         let role = action.as_ref().and_then(Action::reviewed);
-        let reader = Reader::of(role.map(|(_, role)| role), callers);
         // The seat is taken by now, and the review can go on without it.
         let summary = action
             .as_ref()
@@ -525,9 +529,17 @@ impl SeatArgs {
         if let Reads::Chat(copies) = by
             && copy.is_some()
             && !holds(&commits)
-            && let Err(error) = copies.of(&pr.repo).hold(&commits)
         {
-            tracing::warn!(%pr, %error, "the copy that readers open lacks the head of a review");
+            // Without it `co code` fetches what the copy lacks, and git reads in a clone.
+            match copies.of(&pr.repo).within(COPIED).adds(&commits) {
+                Ok(true) => {}
+                Ok(false) => {
+                    tracing::info!(%pr, "the copy that readers open is being made: the head of a review comes later");
+                }
+                Err(error) => {
+                    tracing::warn!(%pr, %error, "the copy that readers open lacks the head of a review");
+                }
+            }
         }
         let is_indexed = copy.as_ref().is_some_and(|copy| {
             let here = Here {
@@ -543,6 +555,11 @@ impl SeatArgs {
             })
         });
         let read = is_indexed.then(|| head.clone());
+        let reads_code = match is_indexed {
+            true => CodeBy::Index,
+            false => CodeBy::Git,
+        };
+        let reader = Reader::of(role.map(|(_, role)| role), callers, reads_code);
         let code = Code {
             copy: copy.as_deref().filter(|_| holds(&[&head])),
             at: CodeAt {

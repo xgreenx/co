@@ -893,7 +893,7 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
 #[test]
 fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Error>> {
     let taken = |told: &dyn Fn(&str) -> String,
-                 is_indexed: bool|
+                 unread: Option<&str>|
      -> Result<(String, String), Box<dyn Error>> {
         let bare = |from: &Path, to: &Path| -> Result<(), Box<dyn Error>> {
             fs::create_dir_all(to.parent().ok_or("a folder")?)?;
@@ -901,6 +901,7 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
             git(Path::new("/"), &["clone", "-q", "--bare", &from, &to]);
             Ok(())
         };
+        let is_indexed = unread == Some("");
         let case = Case::alone();
         case.hires_developers()?;
         let checkout = Checkout::on(BRANCH);
@@ -908,15 +909,21 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
         let id = StoreId::of(case.folder.root())?;
         let state = Home::at(case.home.path()).state_dir(&id);
         let copy = state.join(format!("copies/callers/{REPO}.git"));
-        bare(&checkout.path(), &copy)?;
-        if is_indexed {
-            let index = format!(r#"{{"commit":"{base}","items":[]}}"#);
+        let origin = case.home.path().join("origin");
+        let served = origin.join(format!("{REPO}.git"));
+        bare(&checkout.path(), &served)?;
+        let copies = copies_of(&origin, state.join("copies/callers"));
+        copies
+            .of(&REPO.parse()?)
+            .fetch(&[BRANCH.to_owned()].into(), &[].into())?;
+        if let Some(unread) = unread {
+            let index = format!(r#"{{"commit":"{base}","items":[]{unread}}}"#);
             Shelf::of(&state, &REPO.parse()?)
                 .keep(&Index::read(index.as_bytes())?, None)?;
         }
         let head = checkout.commit("a.txt", "two\n");
-        let origin = case.home.path().join("origin");
-        bare(&checkout.path(), &origin.join(format!("{REPO}.git")))?;
+        fs::remove_dir_all(&served)?;
+        bare(&checkout.path(), &served)?;
         case.gh(&head, &base);
         case.linked(NEW);
         let kept = Remembered {
@@ -938,7 +945,7 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
             store: Arc::clone(case.folder.shared()),
             build: Build::compiled(),
             env: Env(env.collect()),
-            copies: copies_of(&origin, state.join("copies/callers")),
+            copies,
         };
         let stand_in = StandIn {
             home: case.home.path(),
@@ -992,7 +999,7 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
         Ok((printed, line))
     };
 
-    let (told, line) = taken(&str::to_owned, true)?;
+    let (told, line) = taken(&str::to_owned, Some(""))?;
     let facts = "mergeable: yes (CLEAN)\nchecks: 9 passed\nas GitHub told it at 2026-12-17T10:00:00+00:00\n";
     assert!(told.contains(facts), "{told}");
     assert!(!told.contains("It is safe"), "{told}");
@@ -1006,10 +1013,46 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
         "{told}"
     );
     assert!(!told.contains("did not read"), "{told}");
-    let (older, line) = taken(&|_| "c".repeat(40), false)?;
-    assert_eq!(older.matches(&line).count(), 2, "{line}: {older}");
-    assert!(!older.contains("co code --at"), "{older}");
-    assert!(!older.contains("checks: 9 passed"), "{older}");
+    // An index of code that was not read names nobody.
+    let unread = r#","unread":{"src":"it does not compile"}"#;
+    for unread in [None, Some(unread)] {
+        let (older, line) = taken(&|_| "c".repeat(40), unread)?;
+        assert_eq!(older.matches(&line).count(), 2, "{line}: {older}");
+        assert!(!older.contains("co code --at"), "{older}");
+        assert!(!older.contains("checks: 9 passed"), "{older}");
+    }
+    Ok(())
+}
+
+/// Break: ask the copy for the history of a head that it lacks, and a member who takes a review soon after its push is sent to a
+/// clone, though `co code` would fetch the commit.
+#[test]
+fn a_head_that_the_copy_lacks_is_read_by_the_index_before_it()
+-> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let origin = case.home.path().join("origin");
+    let served = origin.join(format!("{REPO}.git"));
+    fs::create_dir_all(served.parent().ok_or("a folder")?)?;
+    let [from, to] = [checkout.path(), served].map(|path| path.display().to_string());
+    git(Path::new("/"), &["clone", "-q", "--bare", &from, &to]);
+    let id = StoreId::of(case.folder.root())?;
+    let state = Home::at(case.home.path()).state_dir(&id);
+    copies_of(&origin, state.join("copies/callers"))
+        .of(&REPO.parse()?)
+        .fetch(&[BRANCH.to_owned()].into(), &[].into())?;
+    let index = format!(r#"{{"commit":"{base}","items":[]}}"#);
+    Shelf::of(&state, &REPO.parse()?).keep(&Index::read(index.as_bytes())?, None)?;
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.linked(NEW);
+    let github = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &github]);
+    let told = case.takes(&checkout.path());
+    let command = format!("Code is searched and read with `co code --at {REPO}@{head} ");
+    assert_eq!(told.matches(&command).count(), 2, "{told}");
     Ok(())
 }
 
@@ -1042,9 +1085,7 @@ fn a_function_too_long_for_one_review_stands_by_its_changed_lines()
             "{lines} lines"
         );
         assert_eq!(
-            told.contains(&format!(
-                "… in part: `co code --at {REPO}@{head} a.rs:20003`"
-            )),
+            told.contains(&format!("… in part: `git show {head}:a.rs`")),
             is_cut,
             "{lines} lines"
         );
@@ -1328,7 +1369,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     };
     let led = reader.takes(came_to_lead, led, &[])?.calls;
     let led: String = led.iter().map(|call| call.printed.as_str()).collect();
-    let alone = "The change stands here without the code around it: `co code";
+    let alone = "The change stands here without the code around it: `git show";
     assert!(led.contains(alone) && led.contains("+line 8999 of it\n"));
     assert!(led.contains("Your review's form: ") && !led.contains("not known here"));
     assert!(!all.contains(alone) && all.contains("not known here"));
