@@ -3258,6 +3258,14 @@ export default {
 };
 ";
 
+    const CARS: &'static str = "export class Car {
+  static SEATS = [
+    40,
+  ];
+  wheels = 4;
+}
+";
+
     fn open() -> Outcome<Scripts> {
         let world = World::adding()?;
         let row =
@@ -3270,6 +3278,7 @@ export default {
         let files = [
             ("src/fares.mjs", Scripts::FARES.to_owned()),
             ("src/train.ts", Scripts::TRAIN.to_owned()),
+            ("src/cars.ts", Scripts::CARS.to_owned()),
             (
                 "tests/train.test.ts",
                 format!("describe('a train', () => {{\n{tests}}});\n"),
@@ -3307,6 +3316,7 @@ export default {
         items.push(Of("depart", "src/train.ts", [7, 7, 9], false, false, &[]).written());
         for (name, file, [line, last]) in [
             ("RATES", "src/fares.mjs", [3, 3]),
+            ("Car::SEATS", "src/cars.ts", [2, 2]),
             ("TABLE", "src/table.rs", [1, 202]),
         ] {
             let one = Of(name, file, [line, line, last], false, false, &[]).written();
@@ -3334,7 +3344,7 @@ fn count(told: &str) -> usize {
 }
 
 /// Breaks: print the whole script for a line at its top level; print the first line alone of a constant that is asked for by its
-/// name; cut a function there; or leave the function out that holds a line.
+/// name, or the whole class for a field of it; cut a function there; or leave the function out that holds a line.
 #[test]
 fn a_line_outside_the_functions_of_a_script_brings_its_statement() -> Outcome {
     let scripts = Scripts::open()?;
@@ -3343,6 +3353,7 @@ fn a_line_outside_the_functions_of_a_script_brings_its_statement() -> Outcome {
         ("src/fares.mjs:3", "     3  const RATES", 4),
         ("src/fares.mjs:5", "     3  const RATES", 4),
         ("RATES", "     3  const RATES", 4),
+        ("Car::SEATS", "     2    static SEATS", 3),
         ("src/fares.mjs:9", "     8  export function fare", 4),
         ("src/fares.mjs:14", "    13  process.stdout", 3),
         ("src/train.ts:4", "     3  type Train", 3),

@@ -60,48 +60,30 @@ impl<'t> Outside<'t> {
         until(lines.end).saturating_sub(until(lines.start))
     }
 
-    /// The nodes of a script that hold each of `lines`, the outermost first, and whether each is a function.
-    fn holders(&self, lines: &[u32]) -> Vec<Vec<(Range<u32>, bool)>> {
-        let Some(script) = &self.script else {
-            return vec![Vec::new(); lines.len()];
-        };
-        let number = |line: usize| u32::try_from(line).unwrap_or(u32::MAX);
-        let holder = |Holder { lines, is_function }: Holder| {
-            (number(lines.start)..number(lines.end), is_function)
-        };
-        let asked = lines.iter().map(|line| usize::try_from(*line));
-        let asked: Vec<usize> = asked.map(Result::unwrap_or_default).collect();
-        let holders = script.around(&asked).into_iter();
-        holders
-            .map(|holders| holders.into_iter().map(holder).collect())
-            .collect()
-    }
-
-    /// The whole statement at the top of a script that holds `line`.
+    /// The lines of what a script declares on `line`: a member of a class or a type by itself, else the whole statement at the top.
     pub fn statement(&self, line: u32) -> Option<Range<u32>> {
-        let holders = self.holders(&[line]).into_iter().flatten().next();
-        holders.map(|(lines, _)| lines)
+        let declared = self.script.as_ref()?.declared(usize::try_from(line).ok()?);
+        declared.map(numbered)
     }
 
     /// What stands around each of `lines` of a script: the statement at its top, or the largest part of a longer one that is no
     /// longer than [`Outside::MOST`], though never a part of a function. None in another file, and where nothing stands.
     pub fn around(&self, lines: &[u32]) -> Vec<Option<Range<u32>>> {
-        let holders = lines.iter().zip(self.holders(lines));
-        holders
-            .map(|(line, holders)| self.chosen(*line, &holders))
-            .collect()
-    }
-
-    fn chosen(&self, line: u32, holders: &[(Range<u32>, bool)]) -> Option<Range<u32>> {
-        let fits = |(lines, _): &(Range<u32>, bool)| self.size(lines) <= Outside::MOST;
-        let first = holders.iter().position(fits).unwrap_or(holders.len());
-        let (long, short) = holders.split_at(first);
-        let function = long.iter().rfind(|(_, is_function)| *is_function);
-        if let Some((lines, _)) = function.or(short.first()) {
-            return Some(lines.clone());
-        }
-        let (lines, _) = long.last()?;
-        Some(self.near(line, lines.clone()))
+        let Some(script) = &self.script else {
+            return vec![None; lines.len()];
+        };
+        let asked = lines.iter().map(|line| usize::try_from(*line));
+        let asked: Vec<usize> = asked.map(Result::unwrap_or_default).collect();
+        let fits =
+            |lines: &Range<usize>| self.size(&numbered(lines.clone())) <= Outside::MOST;
+        let holders = script.around(&asked, fits).into_iter();
+        let chosen = holders.zip(lines).map(|(holder, line)| {
+            Some(match holder? {
+                Holder::Whole(lines) => numbered(lines),
+                Holder::Long(lines) => self.near(*line, numbered(lines)),
+            })
+        });
+        chosen.collect()
     }
 
     /// Those of the lines `within` that stand nearest to `line`, as many as [`Outside::MOST`] bytes take; all where these are no more.
@@ -125,6 +107,12 @@ impl<'t> Outside<'t> {
             }
         }
     }
+}
+
+/// `lines` as an index numbers them.
+fn numbered(lines: Range<usize>) -> Range<u32> {
+    let number = |line: usize| u32::try_from(line).unwrap_or(u32::MAX);
+    number(lines.start)..number(lines.end)
 }
 
 /// The files of what is cut, by their paths.
