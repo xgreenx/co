@@ -20,6 +20,7 @@ use co_core::{
     IfThere as _,
     Refusal,
     Sha,
+    Wording,
 };
 use co_run::LentRepo;
 use regex_syntax::ast::{
@@ -102,6 +103,10 @@ pub(crate) struct Choice<'w> {
 }
 
 impl<'w> Choice<'w> {
+    /// Git's word for a pattern that does not read, such as one with an open bracket.
+    const UNREAD: Wording =
+        Wording::new("-e option, ", "git ends with 128 for every failure");
+
     /// None without a `|`, and where nothing stands at a side of one, as in `a || b` and `map(|one| one)`: such a choice is on
     /// every line.
     pub(crate) fn of(word: &'w str) -> Option<Choice<'w>> {
@@ -476,12 +481,9 @@ impl<'t> Source<'t> {
             return Ok(Lines::default());
         }
         let refused = String::from_utf8_lossy(&done.stderr);
-        // So it begins of a pattern that does not read, such as one with an open bracket.
-        if let Sought::Choice(_) = sought
-            && let Some(why) = refused.trim().strip_prefix("fatal: -e option, ")
-        {
+        if matches!(sought, Sought::Choice(_)) && Choice::UNREAD.is_in(&refused) {
             return Ok(Lines {
-                unread: Some(why.to_owned()),
+                unread: Some(refused.trim().to_owned()),
                 ..Lines::default()
             });
         }

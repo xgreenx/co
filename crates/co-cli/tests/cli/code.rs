@@ -1384,7 +1384,7 @@ fn a_choice_brings_the_places_of_each_of_its_texts() -> Outcome {
         ("kept(|one| one)", "nothing stands at one side of a `|`"),
         (
             "let kept|fn (ring",
-            "git finds no choice in it: 'let kept|fn (ring': ",
+            "in it: fatal: -e option, 'let kept|fn (ring': ",
         ),
         (
             "nowhere|nobody",
