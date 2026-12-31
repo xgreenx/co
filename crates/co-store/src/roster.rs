@@ -83,6 +83,7 @@ pub use directory::{
 };
 pub use hire::Hire;
 pub use holding::{
+    Answers,
     Holding,
     Holds,
     TellsConversation,
@@ -216,6 +217,8 @@ pub enum Change {
     Began(Began),
     /// Which actions the conversation of a chat knows.
     Holds(Holds),
+    /// Which questions the conversation of a chat answers beside what it knows.
+    Answers(Answers),
     /// The daemon laid another conversation in the chat of a member, under the name of the one before.
     Laid(Laid),
     /// The daemon lent the chat of a member a conversation for the summaries of what it knows, or took it back.
@@ -826,6 +829,7 @@ impl Roster {
                 running.ended.remove(&running.conversation);
             }
             Change::Holds(holds) => self.holdings.add(holds),
+            Change::Answers(answers) => self.holdings.answers(answers),
             Change::Assigned(assigned) => self.seats.assign(assigned),
             Change::Released(released) => self.seats.release(released),
             Change::Laid(Laid {

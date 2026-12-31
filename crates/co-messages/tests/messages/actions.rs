@@ -111,6 +111,8 @@ struct Tasks {
     exchanged: BTreeSet<String>,
     /// What comes in as the rows of a task are read.
     beside: Option<Box<dyn Fn() + Send + Sync>>,
+    /// What the conversation of [`ME`] was begun for.
+    begun_for: Option<Action>,
 }
 
 impl Staff for Tasks {
@@ -120,6 +122,10 @@ impl Staff for Tasks {
 
     fn exchanged(&self, _: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
         Ok(self.exchanged.clone())
+    }
+
+    fn begun_for(&self, member: &str) -> Result<Option<Action>, Refusal> {
+        Ok(self.begun_for.clone().filter(|_| member == ME))
     }
 
     fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
@@ -174,6 +180,7 @@ fn exchanging(exchanged: &'static [&'static str]) -> Desk {
         staff: Arc::clone(&desk.sending.staff),
         exchanged: exchanged.iter().map(ToString::to_string).collect(),
         beside: None,
+        begun_for: None,
     });
     desk
 }
@@ -240,6 +247,7 @@ impl Desk {
             staff: Arc::new(Fixed(reach)),
             exchanged: exchanged.expect("whose chats"),
             beside: None,
+            begun_for: None,
         });
         self
     }
@@ -780,6 +788,7 @@ fn of_two_spellings_of_a_research_at_once_one_goes_in() {
         beside: Some(Box::new(move || {
             Desk::ask::<SendRoute, _>(first.clone(), ME, &wire).expect("the first");
         })),
+        begun_for: None,
     });
     let second = Desk::ask::<SendRoute, _>(desk.sending, LEAD, &to("wire"));
     let refused = second.expect_err("the second");
@@ -1284,6 +1293,36 @@ fn a_lead_reads_the_words_of_a_message_to_a_review_from_a_row_that_its_sender_le
     let told = desk.room.logged(sent.next());
     assert_eq!(told.to, [LEAD]);
     assert!(told.text.contains("> Which base?"), "{}", told.text);
+}
+
+/// [`ME`] has a row too that no conversation was given yet, and asks from the question that its chat answers. Breaks: go by the row
+/// that waits for the answer, or by the one that the text names, and the answer lies where the asker's conversation reads nothing;
+/// or go by the question once the chat answers it no more.
+#[test]
+fn an_answer_lies_at_the_question_that_its_asker_worked_on() {
+    for (runs, to) in [
+        (&[(ROW, ME), (HELD, ME)][..], HELD),
+        (&[(ROW, ME)][..], ROW),
+    ] {
+        let mut desk = desk();
+        desk.sending.staff = Arc::new(Tasks {
+            staff: Arc::clone(&desk.sending.staff),
+            exchanged: [ME.to_owned(), OTHER.to_owned()].into(),
+            beside: None,
+            begun_for: Some(action_of(HELD)),
+        });
+        desk.room.runs(runs);
+        let asks = Outgoing {
+            address: "other".to_owned(),
+            text: "Which base has T-0001/Menu?".to_owned(),
+            kind: words(),
+            about: Some("T-0001/Menu".parse().expect("a row")),
+        };
+        let asked = Desk::ask::<SendRoute, _>(desk.sending.clone(), ME, &asks);
+        let asked = asked.expect("an ask").id;
+        let answer = desk.resolved(OTHER, re(asked, "me")).id;
+        assert_eq!(desk.room.logged(answer).to, [to]);
+    }
 }
 
 /// Break: know a piece before it is known who works on what, and the message lies where nobody was found to look.

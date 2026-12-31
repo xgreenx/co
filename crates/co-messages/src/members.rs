@@ -145,6 +145,12 @@ pub trait Staff: Send + Sync {
         })
     }
 
+    /// What the conversation that the chat of `member` runs was begun for, where it knows nothing else. A staff that reads no
+    /// staff log knows none.
+    fn begun_for(&self, _member: &str) -> Result<Option<Action>, Refusal> {
+        Ok(None)
+    }
+
     /// The researches that conversations were given. A staff that reads no staff log knows none.
     fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {
         Ok(BTreeSet::new())
@@ -462,6 +468,11 @@ impl Staff for KeptStaff {
     fn exchanged(&self, set: &SettingsSet) -> Result<BTreeSet<String>, Refusal> {
         // The staff log alone tells it: no task is looked at.
         self.store.exchanged(set)
+    }
+
+    fn begun_for(&self, member: &str) -> Result<Option<Action>, Refusal> {
+        let roster = self.members()?.roster;
+        Ok(roster.begun_for(member).cloned())
     }
 
     fn researches(&self) -> Result<BTreeSet<Action>, Refusal> {

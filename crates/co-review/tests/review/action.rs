@@ -1,6 +1,9 @@
 //! What the conversation of a member was given, as the staff log holds it.
 
-use std::time::Duration;
+use std::{
+    slice,
+    time::Duration,
+};
 
 use co_core::{
     ActionSummed,
@@ -141,6 +144,57 @@ fn another_action_ends_the_word_that_a_conversation_was_begun_for_one() -> Outco
         given: Vec::new(),
     }))?;
     assert_eq!(begun()?, None, "a member's line begins nothing");
+    Ok(())
+}
+
+/// A chat takes a question on beside a row that another member took since, which leaves the question alone in the line. Breaks: say
+/// that the daemon began the conversation for it; lose the question to a take of the same, or keep it once the conversation was
+/// given something else; or take it on where another chat is on its way there.
+#[test]
+fn a_question_taken_on_beside_other_work_is_not_what_a_conversation_was_begun_for()
+-> Outcome {
+    let desk = Desk::open()?;
+    for key in ["dev-one", "dev-two"] {
+        desk.hire(key, "developer", "claude")?;
+    }
+    desk.plan(&[("A", "free (developer)", "any", "open")])?;
+    let row: Action = format!("developer/work/{}/A", desk.id()).parse()?;
+    let fees: Action = format!("developer/research/{}/Fees", desk.id()).parse()?;
+    let own = "local_dev-one";
+    desk.staff(Change::Began(Began {
+        at: AT.parse()?,
+        session: own.to_owned(),
+        conversation: "c-1".to_owned(),
+        empty: true,
+    }))?;
+    let mut co = desk.co("dev-one");
+    co.take(desk.id(), "A")?;
+    co.given_to("c-1", [row])?;
+    desk.write_as("dev-two", takes("A"))?;
+
+    let on_its_way = co.answers_beside((own, "c-1"), &fees, || Ok(true));
+    assert!(on_its_way.is_err());
+    co.answers_beside((own, "c-1"), &fees, || Ok(false))?;
+    let answers = || -> Outcome<Vec<Action>> {
+        let roster = Roster::of(desk.store())?;
+        assert_eq!(roster.begun_for(own), None);
+        Ok(roster.answers(own).cloned().collect())
+    };
+    let roster = Roster::of(desk.store())?;
+    assert_eq!(roster.known_to(own, "c-1"), slice::from_ref(&fees));
+    assert_eq!(answers()?, slice::from_ref(&fees));
+    desk.staff(Change::Holds(Holds {
+        at: AT.parse()?,
+        session: own.to_owned(),
+        conversation: "c-1".to_owned(),
+        actions: vec![fees.clone()],
+        begun: false,
+        given: vec![fees.clone()],
+    }))?;
+    assert_eq!(answers()?, slice::from_ref(&fees), "the same again");
+    let bell: Action = "developer/review/acme/shop#7".parse()?;
+    co.given_to("c-1", [bell])?;
+    assert_eq!(answers()?, []);
     Ok(())
 }
 

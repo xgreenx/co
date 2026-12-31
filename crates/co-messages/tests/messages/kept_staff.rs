@@ -100,6 +100,7 @@ use co_store::{
     log::LogRow as _,
     roster::{
         self,
+        Answers,
         Began,
         Change,
         Holds,
@@ -1010,6 +1011,8 @@ fn a_research_is_run_by_the_chat_whose_conversation_was_begun_for_it() {
     };
     begun(&[RESEARCH]);
     assert_eq!(logs.runs(&[]), [run_by(RESEARCH, "local_dev")]);
+    let begun_for = logs.kept().begun_for("local_dev").expect("the staff log");
+    assert_eq!(begun_for, Some(RESEARCH.parse().expect("an action")));
     let researches = logs.kept().researches().expect("the staff log");
     assert_eq!(researches, [RESEARCH.parse().expect("an action")].into());
     let rows = logs.kept().rows(&"T-0001".parse().expect("a task"));
@@ -1023,10 +1026,18 @@ fn a_research_is_run_by_the_chat_whose_conversation_was_begun_for_it() {
         actions: ["developer/work/T-0001/Oven", RESEARCH]
             .map(|one| one.parse().expect("an action"))
             .into(),
-        begun: true,
+        begun: false,
         given: vec![RESEARCH.parse().expect("an action")],
     });
     logs.append("staff", &serde_json::to_string(&beside).expect("a line"));
+    assert_eq!(logs.runs(&[]), [], "only its member says so");
+    let answers = Change::Answers(Answers {
+        at: AT.parse().expect("a moment"),
+        session: "local_dev".to_owned(),
+        conversation: "one".to_owned(),
+        researches: vec![RESEARCH.parse().expect("an action")],
+    });
+    logs.append("staff", &serde_json::to_string(&answers).expect("a line"));
     assert_eq!(
         logs.runs(&[]),
         [run_by(RESEARCH, "local_dev")],
