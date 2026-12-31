@@ -583,7 +583,10 @@ impl<R: CommandRunner + Send + Sync + 'static> Duty for Watches<R> {
             let read = read.map_err(|error| why(&error.to_string()));
             tried.push(Tried {
                 key: TryKey::of("watch", &watch.name),
-                what: format!("the watch `{}`, which can tell no alarm", watch.name),
+                what: format!(
+                    "the reading of the watch `{}`, without which it tells no alarm",
+                    watch.name
+                ),
                 // A notice at a research calls nobody.
                 to: match watch.research() {
                     Some(_) => TEAM_LEAD.to_owned(),
