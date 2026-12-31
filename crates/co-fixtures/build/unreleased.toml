@@ -257,7 +257,7 @@ switch = { file = "triggers.toml", key = "plain_code" }
 [[feature]]
 name = "who uses a searched name"
 does = "adds the places that use a name to a search for it"
-why = "nobody has measured whether its readers then need fewer steps"
-needs = "a comparison with and without it, then `callers = true` under `[plain_code]`"
+why = "the places share the room of a hook with the functions, so a new company chooses"
+needs = "`callers = true` under `[plain_code]`"
 by = "team-lead"
 switch = { file = "triggers.toml", key = "plain_code.callers" }

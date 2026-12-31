@@ -1,0 +1,1 @@
+- **A search by the Grep tool brings the whole functions too.** With `[plain_code]` in `triggers.toml`, `co hook post` adds to its lines what it adds to those of a `grep` in a shell: each function around a hit, whole, and the code of a searched name. An answer that lists files alone brings none.
