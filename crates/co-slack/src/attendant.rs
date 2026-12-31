@@ -280,7 +280,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             return Ok(());
         }
         // The news of it waits behind older news, and whoever was away may meet the message before it.
-        if self.team.forgot_any(slice::from_ref(&message))? {
+        if !self.team.forgotten(slice::from_ref(&message))?.is_empty() {
             return self.forget(&message, now);
         }
         if self.book().written_by(&heard.from, heard.time, MINUTE) > A_MINUTE {
