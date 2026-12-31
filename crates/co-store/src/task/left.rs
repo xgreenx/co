@@ -81,12 +81,12 @@ impl MergedFinding<'_> {
         self.became.is_none() && self.held.is_none()
     }
 
-    /// Whether it waits for a row in the task `of` its change. Of a closed task those alone wait that say so themselves: it
-    /// closed over the others.
-    pub fn waits(&self, of: &Task) -> bool {
+    /// Whether it waits for a row, where its change is one `of` that task. A closed one has no plan to take it: where another
+    /// task `gathers` them, those wait that say so themselves, since it closed over the others.
+    pub fn waits(&self, of: &Task, gathers: bool) -> bool {
         self.mend == Mend::Later
             && self.is_left()
-            && (of.open() || self.tags.mend.is_some())
+            && (of.open() || gathers && self.tags.mend.is_some())
     }
 }
 
@@ -184,7 +184,7 @@ impl Task {
     }
 
     /// What they left for later, as [`MergedFinding::waits`] says it.
-    pub fn left_for_later(&self) -> Vec<LeftBy<'_>> {
-        self.left(|one| one.waits(self))
+    pub fn left_for_later(&self, gathers: bool) -> Vec<LeftBy<'_>> {
+        self.left(|one| one.waits(self, gathers))
     }
 }

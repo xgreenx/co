@@ -113,13 +113,18 @@ pub struct Known {
 }
 
 impl Known {
-    /// Adds what `review` of `task`, on a request of `repo`, left.
-    fn add(&mut self, task: &Task, repo: &Repo, review: &MergedReview<'_>) {
+    /// Adds what `review` of `task`, on a request of `repo`, left, where a task `gathers` what is for later.
+    fn add(
+        &mut self,
+        (task, gathers): (&Task, bool),
+        repo: &Repo,
+        review: &MergedReview<'_>,
+    ) {
         let given = &review.given;
         for one in &review.findings {
             let part = match one.mend {
                 Mend::Leave if one.is_left() => &mut self.issues,
-                Mend::Later if one.waits(task) => &mut self.waiting,
+                Mend::Later if one.waits(task, gathers) => &mut self.waiting,
                 Mend::Leave | Mend::Later | Mend::Now => continue,
             };
             let shown = task.shown_by(&review.change);
@@ -358,11 +363,12 @@ impl<S: AsRef<ReadStore>> Plans<'_, S> {
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What the merged requests that `asked` takes left: the known issues, and what waits for a row.
     pub fn known_issues(&self, asked: Asked<'_>) -> Result<Known, CompanyError> {
+        let gathers = self.build.later_task()?.is_some();
         let mut known = Known::default();
         let tasks: Vec<Arc<Task>> = self.store.as_ref().tasks()?.tasks;
         for task in &tasks {
             for (repo, review) in asked.of(task) {
-                known.add(task, &repo, &review);
+                known.add((task, gathers), &repo, &review);
             }
         }
         for left in known.issues.values_mut().chain(known.waiting.values_mut()) {

@@ -275,11 +275,12 @@ fn eight_findings_make_a_row_at_once_and_the_rest_waits() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let a lead who asks for the row wait with the others; or write it for a developer.
+/// Breaks: let a lead who asks for the row wait with the others; write it for a developer; or write the full rows of a
+/// repository that nobody asked for.
 #[test]
 fn a_row_is_written_at_once_where_it_is_asked_for() -> Outcome {
     let desk = desk("")?;
-    desk.merges_with(ONE, small(1))?;
+    desk.merges_with(ONE, small(8))?;
     let elsewhere = "acme/other".parse()?;
     let rows = desk.at_once("team-lead", Some(&elsewhere))?;
     assert_eq!(rows, [""; 0]);
@@ -420,7 +421,7 @@ fn the_findings_of_a_request_that_went_into_another_go_with_it() -> Outcome {
     desk.merges()?;
     let task = desk.store().load(&desk.task)?;
     let left: Vec<ChangeName> = task
-        .left_for_later()
+        .left_for_later(false)
         .into_iter()
         .map(|left| left.change)
         .collect();
@@ -432,7 +433,12 @@ fn the_findings_of_a_request_that_went_into_another_go_with_it() -> Outcome {
         line.contains("`src/gate.rs:3`") && line.contains("`src/lock.rs:9`"),
         "{line}"
     );
-    assert!(desk.store().load(&desk.task)?.left_for_later().is_empty());
+    assert!(
+        desk.store()
+            .load(&desk.task)?
+            .left_for_later(false)
+            .is_empty()
+    );
     Ok(())
 }
 

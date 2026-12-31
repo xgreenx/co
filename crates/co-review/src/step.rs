@@ -256,7 +256,7 @@ impl StillLeft {
     /// What keeps `task`, whose plan is `plan`, open; none where nothing does. Where a task of the settings `gathers` what is
     /// for later, those findings that say so themselves are read from a closed task too.
     fn of(task: &Task, plan: &Plan, gathers: bool) -> Option<StillLeft> {
-        let later = task.left_for_later().into_iter().filter(|left| {
+        let later = task.left_for_later(gathers).into_iter().filter(|left| {
             !gathers || left.findings.iter().any(|one| one.tags.mend.is_none())
         });
         let unwritten = task.left_for_now().into_iter().chain(later);

@@ -324,12 +324,17 @@ impl Which<'_> {
         mut waiting: Vec<Found<'t>>,
         now: Timestamp,
     ) -> Vec<Holds<'t>> {
+        if let Which::All(Some(only)) = self
+            && only != repo
+        {
+            return Vec::new();
+        }
         let full = waiting.len() - waiting.len() % FULL;
         let is_due = match self {
             Which::Due => waiting
                 .get(full)
                 .is_some_and(|oldest| now.duration_since(oldest.merged.into()) >= WAITS),
-            Which::All(only) => only.is_none_or(|only| only == repo),
+            Which::All(_) => true,
         };
         if !is_due {
             waiting.truncate(full);
@@ -350,11 +355,7 @@ impl<'t> Later<'t> {
     fn of(tasks: &'t [Arc<Task>], into: Option<&TaskId>) -> Result<Later<'t>, Refusal> {
         let mut later: BTreeMap<TaskId, BTreeMap<Repo, Vec<Found<'t>>>> = BTreeMap::new();
         for task in tasks {
-            // Without a task that gathers them a closed one has no plan to take them.
-            if into.is_none() && !task.open() {
-                continue;
-            }
-            for left in task.left_for_later() {
+            for left in task.left_for_later(into.is_some()) {
                 let Some(repo) = task.repo_of(&left.change) else {
                     continue;
                 };

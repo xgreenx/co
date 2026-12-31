@@ -22,7 +22,10 @@ use co_review::known::{
     Mended,
     RoundSum,
 };
-use co_store::task::Tasks as _;
+use co_store::task::{
+    Step,
+    Tasks as _,
+};
 use jiff::Timestamp;
 
 use crate::{
@@ -97,6 +100,22 @@ fn the_known_issues_are_told_apart_from_what_waits_for_a_row() -> Outcome {
         ..Asked::default()
     };
     assert!(co.known_issues(elsewhere)?.issues.is_empty());
+    Ok(())
+}
+
+/// Break: say of a finding that it waits for a row, while its task is closed and no other gathers any.
+#[test]
+fn what_no_row_can_take_does_not_wait_for_one() -> Outcome {
+    let desk = desk("")?;
+    desk.merges_with(ONE, vec![sorted(Mend::Later, "src/lock.rs:9")])?;
+    let waits = |desk: &Desk| -> Outcome<usize> {
+        let known = desk.co("manager").known_issues(Asked::default())?;
+        Ok(known.waiting.values().map(Vec::len).sum())
+    };
+    assert_eq!(waits(&desk)?, 1);
+    desk.co("manager")
+        .step(&desk.task, Step::Done, "stopped: a trial")?;
+    assert_eq!(waits(&desk)?, 0);
     Ok(())
 }
 
