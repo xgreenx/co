@@ -405,6 +405,7 @@ impl Taker {
             let begins = if is_known { "" } else { text };
             let whole = format!("{begins}\n{}", answer.text);
             let mut look = answer.look.clone();
+            let mut has_begins = true;
             let mut became = match is_full {
                 true => Put::Full,
                 false => put(&whole),
@@ -414,12 +415,18 @@ impl Taker {
                 let all = path.with_extension(WHOLE);
                 Kept(&all).replace(whole.as_bytes())?;
                 look = None;
-                became = put(&Long::ends(&whole, &all));
+                let ends = Long::ends(&whole, &all);
+                // The cut may have taken a part of the first lines too.
+                has_begins = ends.starts_with(begins);
+                became = put(&ends);
             }
             is_full = became != Put::In;
             if !is_full {
-                told.insert(known_as.clone());
-                let marks = look.into_iter().chain([mark(known_as)]).collect();
+                let known = has_begins.then(|| mark(known_as));
+                if has_begins {
+                    told.insert(known_as.clone());
+                }
+                let marks = look.into_iter().chain(known).collect();
                 self.brings.push(Brings { file, marks });
                 continue;
             }

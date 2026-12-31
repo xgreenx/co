@@ -143,6 +143,12 @@ use co_github::{
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::{
+    answer::Answer as _,
+    doubles::{
+        NoSecret,
+        OpenPrs,
+        Unasked,
+    },
     members::KeptStaff,
     messages::{
         WATCHER,
@@ -158,6 +164,7 @@ use co_messages::{
             Ending,
             MergeLine,
             Parked,
+            PrHold,
             Read,
             Record,
             Sent,
@@ -168,6 +175,8 @@ use co_messages::{
         room::Room,
     },
     msg::acted::Named,
+    queue::UnholdPr,
+    send::Sending,
 };
 use co_reader::{
     FieldList,
@@ -240,6 +249,7 @@ use serde_json::value::{
 use tempfile::TempDir;
 
 use crate::{
+    calls,
     covers::Asks,
     duties::Desk,
     theirs::Opens,
@@ -589,6 +599,8 @@ pub(crate) struct Worker {
     recorded: Receiver<Recorded>,
     /// Each request it heard complete.
     pub(crate) complete: Receiver<PullRequestRef>,
+    /// Who holds a request.
+    room: Arc<Room>,
 }
 
 /// Sends on each request whose reviews are all in.
@@ -633,6 +645,7 @@ impl Worker {
             recorded: sent,
         });
         let staff = Arc::new(KeptStaff::of(Arc::clone(on.store.reading())));
+        let room = Opens::room(on.home.path());
         let unlinked = Unlinked {
             reviews: Some(Reviews {
                 task: on.reviewing.clone(),
@@ -640,7 +653,7 @@ impl Worker {
                 theirs: TheirRequests {
                     opens: Arc::new(Opens(Arc::clone(&on.store))),
                     staff: Arc::clone(&staff),
-                    room: Opens::room(on.home.path()),
+                    room: Arc::clone(&room),
                     settings: Settings::from(SettingsSet {
                         build: on.build.clone(),
                         config: Config::load(&Build::compiled())
@@ -705,6 +718,7 @@ impl Worker {
             unread,
             recorded,
             complete,
+            room,
         }
     }
 
@@ -3272,6 +3286,66 @@ fn a_persons_request_gets_its_task_at_its_event_and_no_lead_hears_of_it() {
             .count()
     };
     assert_eq!([links(&pr(12)), links(&pr(13))], [1, 1]);
+}
+
+/// Its author pushes nothing meanwhile. Break: end the hold alone, and nobody reviews the request before the daemon's next start.
+#[test]
+fn a_persons_request_that_was_held_gets_its_task_as_the_hold_ends() {
+    let nobody_asked = Head {
+        asked: Vec::new(),
+        ..asking()
+    };
+    let github = FakeGitHub {
+        settled: [(URL.to_owned(), settlement(PrState::Open))].into(),
+        ..heads([(pr(12), nobody_asked)])
+    };
+    let mut watched = Watched::reviewing(github);
+    watched.ground.build = Opens::settings(watched.folder.suite().root(), "ada");
+    let worker = Worker::start(
+        &watched.ground,
+        watched.folder.routing(),
+        false,
+        Arc::new(NoParks),
+    );
+    let held = pull(&pr(12));
+    let links = || {
+        let listing = watched.ground.store.tasks().expect("the tasks");
+        let linking = listing.iter().filter(|task| task.prs.contains_key(&held));
+        linking.count()
+    };
+    let hold = PrHold {
+        pr: held.clone(),
+        by: "local_manager".to_owned(),
+        at: AT.parse().expect("a moment"),
+        reason: "It waits for a word.".to_owned(),
+        finder: None,
+    };
+    worker.room.add(vec![Record::PrHeld(hold)]).expect("a hold");
+    worker.event(Kind::PullRequest, Some(12));
+    worker.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(worker.next(), watched.reviewed());
+    assert_eq!(links(), 0, "it is held");
+
+    let store = watched.ground.store.reading();
+    let unholds = worker.notices.unholds(Sending {
+        room: Arc::clone(&worker.room),
+        staff: Arc::new(KeptStaff::of(Arc::clone(store))),
+        secrets: Arc::new(NoSecret),
+        settlements: Arc::new(OpenPrs),
+        hearing: Arc::new(Unasked),
+        clock: Arc::new(watched.ground.clock.clone()),
+        settings: settings(StaffLimits::default()),
+    });
+    let ask = UnholdPr {
+        pr: held.clone(),
+        yes: None,
+    };
+    let ended = unholds.answer(&calls::asking("local_manager"), ask);
+    assert_eq!(ended.expect("it ends").len(), 1);
+    watched.ground.github.say(URL, comment("bo", 3));
+    worker.event(Kind::IssueComment, Some(9));
+    assert_eq!(worker.next(), watched.commented("bo", 3));
+    assert_eq!(links(), 1);
 }
 
 /// Break: end the start's search where GitHub refuses that of the people's requests, and a request for the owner's review tells nobody.

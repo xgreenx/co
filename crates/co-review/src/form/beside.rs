@@ -128,12 +128,12 @@ impl ReviewForm {
         !self.met.is_empty()
     }
 
-    /// Lets go of the words on what earlier reviews missed that were said before the last of the `given` verdicts of the
-    /// reviewer: their numbers name places in the list of an earlier one.
-    pub fn numbers_met_by(&mut self, given: usize) {
-        if self.met_after != Some(given) {
+    /// Lets go of the words on what earlier reviews missed that were said before the list of these was numbered anew for the last
+    /// of so many `times`: their numbers name places in an earlier list.
+    pub fn numbers_met_by(&mut self, times: usize) {
+        if self.met_after != Some(times) {
             self.met.clear();
-            self.met_after = Some(given);
+            self.met_after = Some(times);
         }
     }
 

@@ -210,19 +210,23 @@ impl Company<'_> {
         Ok(Overlooked(Asked::of(owed, &[])?))
     }
 
-    /// How many verdicts this session's member gave, on whichever task. With each one [`Company::judge_reviews`] numbers anew
-    /// what its reviews missed.
-    pub fn verdicts_given(&self) -> Result<usize, CompanyError> {
+    /// How often what the reviews of this session's member missed was numbered anew, on whichever task: with each verdict that it
+    /// gave, and with each answer that [`Company::judge_reviews`] recorded, also before a verdict that was then refused.
+    pub fn misses_numbered(&self) -> Result<usize, CompanyError> {
         let directory = Directory::load(self.store)?;
         let own = directory.member(&self.session).unwrap_or(&self.session.id);
         let tasks = self.store.tasks()?.tasks;
-        let given = tasks.iter().map(|task| {
-            let own = task
+        let numbered = tasks.iter().map(|task| {
+            let given = task
                 .verdicts()
                 .filter(|given| task.member_id(given.session) == own);
-            own.count()
+            let answered = task.events.iter().filter(|event| {
+                matches!(event.body, Body::ReviewsJudged(_))
+                    && task.member_id(&event.session) == own
+            });
+            given.count() + answered.count()
         });
-        Ok(given.sum())
+        Ok(numbered.sum())
     }
 
     /// Records in `task_id` what this session's member says of what its reviews had missed by its last verdict, before

@@ -205,7 +205,7 @@ pub struct ReviewForm {
     /// What the reviewer says of each thing that its earlier reviews missed.
     #[serde(default)]
     met: Vec<Box<RawValue>>,
-    /// How many verdicts the reviewer had given when it said that: each one numbers anew what its reviews missed.
+    /// How often what its reviews missed had been numbered anew when the reviewer said that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     met_after: Option<usize>,
     /// How far it is, for a review that is asked in rounds.

@@ -878,8 +878,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         let said = before.into_iter().chain(here).flat_map(|remark| {
             let time = Some(remark.time);
             let mails = Self::mails(&remark.files, Before::Attached, remark.time);
-            // Whoever sent an e-mail chose the names of the files inside it: they stand with its words.
-            let beside = remark.files.iter().filter(|file| !file.is_in_mail());
+            // Whoever sent an e-mail chose its name and those of the files inside it: they stand with its words.
+            let beside = remark.files.iter().filter(|file| !file.is_of_mail());
             let said = SaidBefore {
                 by: match remark.by {
                     Speaker::Attached if is_here(&remark) => Before::AttachedHere,
@@ -910,14 +910,14 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         Ok(context.fitting())
     }
 
-    /// A quote of each e-mail among `files`, beside the message of `time`. Its words and the names of the files inside it are
-    /// its sender's, `by` somebody else than who forwarded it.
+    /// A quote of each e-mail among `files`, beside the message of `time`. Its words, its name and the names of the files inside
+    /// it are its sender's, `by` somebody else than who forwarded it.
     fn mails(files: &[SlackFile], by: Before, time: SlackTime) -> Vec<SaidBefore> {
-        let quotes = SlackFile::mails(files).map(|(mail, inside)| SaidBefore {
+        let quotes = SlackFile::mails(files).map(|(mail, files)| SaidBefore {
             by: by.clone(),
             words: Some(ChatWords::from(mail.to_string())),
             time: Some(time),
-            files: inside.iter().map(SlackFile::name).collect(),
+            files: files.iter().map(SlackFile::name).collect(),
             passed_on: None,
         });
         quotes.collect()

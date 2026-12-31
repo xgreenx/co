@@ -1598,6 +1598,38 @@ fn an_answer_about_a_miss_goes_with_the_next_verdict_on_another_request() {
     assert_eq!(last, Some(MetEnd { what: second, said }));
 }
 
+/// The answers were recorded before a verdict that was then refused. Break: count the verdicts alone, and the answer about one miss
+/// is recorded for the next, which has its number since.
+#[test]
+fn an_answer_kept_in_a_form_goes_once_another_call_recorded_it() {
+    let spoken = Spoken::new();
+    let first = spoken.overlooks("https://github.com/ada/shop/pull/21");
+    let second = spoken.overlooks("https://github.com/ada/shop/pull/22");
+    spoken.asks_rounds();
+    spoken.fills(&[
+        (r#""decision": """#, r#""decision": "approve""#),
+        (r#""passed":null"#, r#""passed":true"#),
+        (r#""components": []"#, HELD),
+    ]);
+    let once = "1=once the race shows only under load";
+    assert!(spoken.is_asked(&["--met", once]).contains(once));
+
+    let met = vec![MetEnd {
+        what: first,
+        said: MetSaid::Once("the race shows only under load".to_owned()),
+    }];
+    let judged: Body = ReviewsJudged { met }.into();
+    let folder = &spoken.desk.case.folder;
+    let task = &spoken.desk.case.task;
+    let judged = folder.append(task, &session("local_auditor"), judged, None);
+    judged.expect("an answer");
+    let refused = spoken.hands_in(&["--round", "2"]).0;
+    let refused = refused.expect_err("nobody spoke of it").to_string();
+    assert!(refused.contains(&format!("\n1. {second}")), "{refused}");
+    assert!(!refused.contains("under load"), "{refused}");
+    assert_eq!(spoken.judged().len(), 1);
+}
+
 /// Breaks: say that the words of a refused approve are not kept, and keep them; or lose with them what the line fills in.
 #[test]
 fn a_refused_approve_in_one_call_keeps_nothing_that_it_says_beside_the_form() {

@@ -17,7 +17,6 @@ use co_messages::{
         SelfMergeSwitchRoute,
         SelfMergesRoute,
         StandingLinesRoute,
-        UnholdRoute,
     },
 };
 use co_review::{
@@ -34,7 +33,8 @@ use crate::cmd::daemon::{
 };
 
 impl Common<'_> {
-    /// The handlers of the merge lines, the holds and the merges without a hand.
+    /// The handlers of the merge lines, the holds and the merges without a hand. The end of a hold is news of its request, and served
+    /// with GitHub's events.
     pub fn merges(&self) -> Handlers {
         let identify = &self.identify;
         let sending = self.sending();
@@ -78,10 +78,6 @@ impl Common<'_> {
                 identify.clone(),
             )),
             Arc::new(Served::<HoldRoute, _>::of(
-                sending.clone(),
-                identify.clone(),
-            )),
-            Arc::new(Served::<UnholdRoute, _>::of(
                 sending.clone(),
                 identify.clone(),
             )),
