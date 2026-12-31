@@ -135,6 +135,7 @@ use co_run::{
 };
 use co_shown::PageFile;
 use co_store::{
+    action::Endings,
     called::called,
     roster::{
         CLAUDE,
@@ -602,6 +603,22 @@ impl<'c, 'e> Queue<'c, 'e> {
             Err(error) => {
                 tracing::warn!(%error, "co run: the stop's rows did not read, so the run is queued");
                 Ok(())
+            }
+        }
+    }
+
+    /// The key of the action that a command of `owner`, which may name a `row`, is started from; none where nobody can tell, and
+    /// with a warning where a plan does not read, as it says only where the run's end is told.
+    pub(crate) fn started_from(
+        (store, roster): (&ReadStore, &Roster),
+        owner: &str,
+        row: Option<(&TaskId, &str)>,
+    ) -> Option<String> {
+        match Endings::of(store).started_from(roster, owner, row) {
+            Ok(action) => action.map(|action| action.to_string()),
+            Err(error) => {
+                tracing::warn!(%error, "co run: a plan did not read, so the run names no piece of work");
+                None
             }
         }
     }
@@ -1511,15 +1528,12 @@ impl AddArgs {
                 }
             }
         };
-        let role = store
-            .roster()?
+        let roster = store.roster()?;
+        let role = roster
             .member(&owner)
             .map(|member| RoleKey::from(member.role.as_str()));
         let row = self.task.as_ref().zip(self.row.as_deref());
-        let action = store
-            .roster()?
-            .started_from(&owner, row)
-            .map(ToString::to_string);
+        let action = Queue::started_from((store, &roster), &owner, row);
         // The clone may stand on another branch by now than the one that its push sends.
         let pushed = self.push.as_ref().and_then(|push| push.branch.clone());
         let branch = pushed.or_else(|| files.branch());

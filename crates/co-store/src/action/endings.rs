@@ -13,6 +13,7 @@ use co_core::{
     ChangeName,
     CompanyRoles,
     RoleKey,
+    TaskId,
 };
 
 use super::{
@@ -88,15 +89,60 @@ impl<'s> Endings<'s> {
         })
     }
 
+    /// The action that a command of the member `name`, which may name a `row`, is started from: the work on that row, else the work
+    /// that the conversation of its chat was given last, by `roster`, each where the row goes on and is theirs. Without one it is
+    /// the other action given last, such as a review: that may be over, since no log of a task is read. None where nobody can tell.
+    pub fn started_from(
+        &mut self,
+        roster: &Roster,
+        name: &str,
+        row: Option<(&TaskId, &str)>,
+    ) -> Result<Option<Action>, StoreError> {
+        let Some(member) = roster.member(name) else {
+            return Ok(None);
+        };
+        let named = row.map(|(task, row)| Subtask {
+            task: task.clone(),
+            row: row.to_owned(),
+        });
+        if let Some(row) = &named
+            && self.goes_on(row, name)?
+        {
+            return Ok(Some(Action::work(member.role.as_str(), row.clone())));
+        }
+        let mut other = None;
+        for action in roster.may_start(&member.session) {
+            match &action.act {
+                Act::Work(row) if named.is_none() && self.goes_on(row, name)? => {
+                    return Ok(Some(action.clone()));
+                }
+                Act::Work(_) => {}
+                _ => other = other.or(Some(action)),
+            }
+        }
+        Ok(other.cloned())
+    }
+
+    /// Whether `row` has not ended and is the member's `name`, by its plan.
+    fn goes_on(&mut self, row: &Subtask, name: &str) -> Result<bool, StoreError> {
+        let row = self.planned(row)?;
+        Ok(row.is_some_and(|row| !row.ended() && row.owned_by(name)))
+    }
+
     /// Whether `row` is over by its plan; none where that has no such row.
     fn row_ended(&mut self, row: &Subtask) -> Result<Option<bool>, StoreError> {
+        Ok(self.planned(row)?.map(|row| row.ended()))
+    }
+
+    /// `row` as its plan has it; none where that has no such row.
+    fn planned(&mut self, row: &Subtask) -> Result<Option<Row>, StoreError> {
         let task = row.task.as_str();
         if !self.plans.contains_key(task) {
             self.plans.insert(task.to_owned(), self.store.plan(task)?);
         }
         let plan = self.plans.get(task);
         let rows = plan.map(|plan| plan.named(&[&row.row])).unwrap_or_default();
-        Ok(rows.first().map(Row::ended))
+        Ok(rows.into_iter().next())
     }
 
     /// `action` under its one name: a change has a number before a request shows it, and the link of that after.

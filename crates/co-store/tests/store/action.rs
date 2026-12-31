@@ -332,39 +332,67 @@ fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
     Ok(())
 }
 
-/// Breaks: tell the work on another row than the command names; drop the review from which a run names a row; or look for the
-/// member by its session, which no command names.
+/// What a conversation knew after each take, by the texts of its actions.
+type Takes<'a> = &'a [&'a [&'a String]];
+
+/// Breaks: tell the work on another row than the command names; drop the review from which a run names a row; tell no piece where
+/// the conversation was given more than one; tell a row that is over, or that its member gave back; tell a review, which may be
+/// over, before a row that goes on; or look for the member by its session, which no command names.
 #[test]
-fn a_command_is_started_from_what_its_conversation_was_begun_for()
+fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
 -> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let plan = "| task | owner | state |\n|---|---|---|\n| Menu. it | dry-developer | open |\n\
+        | Till. it | dry-developer | open |\n| Fee. it | dry-developer | done |\n\
+        | Bell. it | free (developer) | open |\n| Oven. it | some-one | open |\n";
+    fs::write(folder.root().join(&task).join("plan.md"), plan)?;
+    let store = folder.store().reading();
     let own = "local_developer";
-    let (work, review) = ("developer/work/T-0001/Menu", "developer/review/C-0001");
-    let from = |begun: &str,
-                row: Option<&str>|
-     -> Result<Option<String>, Box<dyn Error>> {
-        let lines = [
+    let work = |row: &str| format!("developer/work/{task}/{row}");
+    let (menu, till, fee) = (&work("Menu"), &work("Till"), &work("Fee"));
+    let (bell, oven) = (&work("Bell"), &work("Oven"));
+    let review = &"developer/review/C-0001".to_owned();
+    let of = task.parse()?;
+    // What each take left the conversation with, the row that the command names, and what it is started from.
+    let cases: [(Takes<'_>, Option<&str>, Option<&String>); 17] = [
+        (&[&[menu]], None, Some(menu)),
+        (&[&[menu]], Some("Menu"), Some(menu)),
+        (&[&[menu]], Some("Till"), Some(till)),
+        (&[&[menu]], Some("Fee"), None),
+        (&[&[review]], Some("Menu"), Some(menu)),
+        (&[&[review]], Some("Oven"), Some(review)),
+        (&[&[menu, till]], None, Some(menu)),
+        (&[&[menu], &[menu, till]], None, Some(till)),
+        (&[&[menu], &[menu, till]], Some("Menu"), Some(menu)),
+        (&[&[menu], &[menu, fee]], None, Some(menu)),
+        (&[&[menu], &[menu, bell]], None, Some(menu)),
+        (&[&[menu], &[menu, oven]], None, Some(menu)),
+        (&[&[fee]], None, None),
+        (&[&[menu], &[menu, review]], None, Some(menu)),
+        (&[&[menu], &[menu, review]], Some("Menu"), Some(menu)),
+        (&[&[menu], &[menu, review]], Some("Till"), Some(till)),
+        (&[&[fee], &[fee, review]], None, Some(review)),
+    ];
+    for (takes, row, told) in cases {
+        let mut lines = vec![
             format!(
                 r#"{{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "{own}", "name": "dry-developer", "role": "developer"}}"#
             ),
             format!(
                 r#"{{"v": 1, "kind": "began", "at": "2026-12-17T10:34:00+00:00", "session": "{own}", "conversation": "c-1", "empty": true}}"#
             ),
-            format!(
-                r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T10:35:00+00:00", "session": "{own}", "conversation": "c-1", "actions": ["{begun}"], "begun": true}}"#
-            ),
         ];
+        lines.extend(takes.iter().map(|actions| {
+            format!(
+                r#"{{"v": 1, "kind": "holds", "at": "2026-12-17T10:35:00+00:00", "session": "{own}", "conversation": "c-1", "actions": {actions:?}}}"#
+            )
+        }));
         let roster: Roster = format!("{}\n", lines.join("\n")).parse()?;
-        let task = "T-0001".parse()?;
-        let action = roster.started_from("dry-developer", row.map(|row| (&task, row)));
-        Ok(action.map(ToString::to_string))
-    };
-    for (begun, row, told) in [
-        (work, None, Some(work)),
-        (work, Some("Menu"), Some(work)),
-        (work, Some("Till"), None),
-        (review, Some("Menu"), Some(review)),
-    ] {
-        assert_eq!(from(begun, row)?.as_deref(), told, "{begun} {row:?}");
+        let named = row.map(|row| (&of, row));
+        let action = Endings::of(store).started_from(&roster, "dry-developer", named)?;
+        let action = action.map(|action| action.to_string());
+        assert_eq!(action.as_ref(), told, "{takes:?} {row:?}");
     }
     Ok(())
 }
