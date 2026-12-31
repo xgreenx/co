@@ -444,6 +444,25 @@ fn a_push_names_the_branch_it_moved() {
     }
 }
 
+/// Break: hand on the forty zeros that GitHub names for a deleted branch as its new commit, or drop the push.
+#[test]
+fn a_push_that_deletes_its_branch_brings_no_head() {
+    let kept = "a".repeat(40);
+    for (after, head) in [(&"0".repeat(40), None), (&kept, Some(kept.as_str()))] {
+        let body = format!(
+            r#"{{"ref": "refs/heads/oven", "after": "{after}", "repository": {{"full_name": "ada/company"}}}}"#
+        );
+        let hook = Hook::start();
+        assert_eq!(hook.deliver("push", &body), Status::Accepted.answer());
+        let taken = hook.taken();
+        let [event] = taken.as_slice() else {
+            panic!("one event: {taken:?}");
+        };
+        assert_eq!(event.branch.as_deref(), Some("oven"));
+        assert_eq!(event.head.as_ref().map(|head| head.as_str()), head);
+    }
+}
+
 /// Break: name no branch for a run, or one for a check.
 #[test]
 fn a_workflow_s_run_names_its_branch() {

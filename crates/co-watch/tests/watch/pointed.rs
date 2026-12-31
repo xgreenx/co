@@ -553,7 +553,7 @@ fn a_change_whose_build_was_stopped_goes_on_before_the_next() {
 }
 
 /// Breaks: have a head of ours wait for the end of the build that a command asked for; or stop that for a push which brings
-/// none: to another branch, or of a commit that is built.
+/// none: to another branch, of a commit that is built, or one that deletes the branch.
 #[test]
 fn a_push_to_an_open_request_stops_the_build_that_a_command_asked_for() {
     let clone = Clone::new();
@@ -578,9 +578,10 @@ fn a_push_to_an_open_request_stops_the_build_that_a_command_asked_for() {
     let newer = Desk::head(&origin, 3);
 
     for (branch, commit, stops) in [
-        ("other", &newer, 0),
-        ("topic", &head, 0),
-        ("topic", &newer, 1),
+        ("other", Some(&newer), 0),
+        ("topic", Some(&head), 0),
+        ("topic", None, 0),
+        ("topic", Some(&newer), 1),
     ] {
         clone.hands_over(&clone.pointed);
         let begun = compiler.places().len();
@@ -593,13 +594,13 @@ fn a_push_to_an_open_request_stops_the_build_that_a_command_asked_for() {
                 })
             });
             news.hear(&GitHubEvent {
-                head: Some(commit.clone()),
+                head: commit.cloned(),
                 ..Desk::push("p/q", branch)
             });
             compiler.halts(None);
             pass.join().expect("no panic").expect("a pass");
         });
-        assert_eq!(compiler.yielded(), stops, "{branch} {commit}");
+        assert_eq!(compiler.yielded(), stops, "{branch} {commit:?}");
         assert_eq!(clone.pack(&clone.pointed).exists(), stops > 0);
         clone.forgets();
     }
