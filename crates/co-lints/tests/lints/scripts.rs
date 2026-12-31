@@ -234,7 +234,7 @@ describe('a train', () => {
     }
 }
 
-/// Break: begin at the top again for each line.
+/// Break: begin at the top again for each line, those of a comment above a statement among them.
 #[test]
 fn the_lines_of_a_text_are_looked_at_in_one_pass() {
     let depth = 2_000;
@@ -249,4 +249,24 @@ fn the_lines_of_a_text_are_looked_at_in_one_pass() {
     let around = script.around(&lines, fits);
     assert!(around.iter().all(Option::is_some));
     assert!(looks.get() < 10 * lines.len(), "{}", looks.get());
+
+    let above = 1_000;
+    let text = format!(
+        "{}const FARES = [\n{}];\n",
+        "// Each week.\n".repeat(above),
+        "  1,\n".repeat(20)
+    );
+    let script = Script::of("a.ts", &text).expect("it is read");
+    let lines: Vec<usize> = (1..=above + 2).collect();
+    looks.set(0);
+    let around = script.around(&lines, fits);
+    let last = above + 23;
+    assert_eq!(around.first(), Some(&Some(Holder::Long(1..last))));
+    assert_eq!(around.get(above - 1), Some(&Some(Holder::Long(1..last))));
+    let below = [
+        Holder::Long(above + 1..last),
+        Holder::Whole(above + 2..above + 3),
+    ];
+    assert_eq!(around.get(above..), Some(&below.map(Some)[..]));
+    assert!(looks.get() < 10, "{}", looks.get());
 }

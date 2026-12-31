@@ -198,14 +198,14 @@ impl<'t> Open<'t> {
         let function = function.filter(|holder| matches!(holder, Holder::Whole(_)));
         let is_function =
             is_long && node.is_some_and(|node| node.is_function() && !node.is_group());
-        // With the comment above it, it holds that alone.
-        let is_alone = node.is_some_and(|node| node.lines() == lines);
+        // Given with the comment above it, it holds a line of that, which none of its parts does.
+        let below = node
+            .map(|node| node.lines())
+            .filter(|own| *own != lines)
+            .map(|own| own.start);
         Open {
-            inside: match is_alone {
-                true => lines.start + 1..lines.end - 1,
-                false => 0..0,
-            },
-            parts: match node.filter(|_| is_long) {
+            inside: lines.start + 1..below.unwrap_or(lines.end - 1),
+            parts: match node.filter(|_| is_long && below.is_none()) {
                 Some(node) => node.pieces(),
                 None => Vec::new(),
             },
