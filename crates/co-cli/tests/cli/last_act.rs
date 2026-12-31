@@ -240,7 +240,8 @@ fn a_turn_ends_with_its_last_act_once_that_went_through() -> Outcome {
 }
 
 /// Breaks: read a command line up to its first `<<` alone, and a verdict behind the form that the same call fills in ends no turn; or
-/// take the option for one in a text, in quotes or in a comment.
+/// take the option for one in a text, in quotes or in a comment; or end a
+/// `$'…'` at the quote that a backslash keeps, or begin a text at the shift of a sum in quotes.
 #[test]
 fn a_last_act_behind_a_text_ends_the_turn() -> Outcome {
     let verdict = "co verdict https://github.com/acme/shop/pull/7 --last";
@@ -251,6 +252,8 @@ fn a_last_act_behind_a_text_ends_the_turn() -> Outcome {
         ),
         format!("git commit -m \"$(cat <<'E'\nIt says \"no\nE\n)\" && {verdict}"),
         format!("n=$((1 << 2)); cat <<< word # don't\n{verdict}"),
+        format!("echo \"$((1 << 2)) and $(((1 + 2) << 3))\"\n{verdict}"),
+        format!(r"echo $'it\'s' && {verdict}"),
         "co msg send dev-2 --re M-0001 --last --body-file - <<'E'\nYes.\nE".to_owned(),
     ];
     let goes_on = [
@@ -258,6 +261,7 @@ fn a_last_act_behind_a_text_ends_the_turn() -> Outcome {
         format!("cat > a.md <<'E'\n{verdict}"),
         format!("echo '{verdict}'; echo \"{verdict}\""),
         format!("ls # {verdict}"),
+        format!(r"echo $'it\'s; {verdict}'"),
     ];
     let cases = ends.iter().map(|line| (line, false));
     for (line, stays) in cases.chain(goes_on.iter().map(|line| (line, true))) {

@@ -55,8 +55,13 @@ impl Bare<'_> {
             '\\' => drop(self.line.next()),
             '"' => drop(self.within.pop()),
             '$' if self.line.next_if_eq(&'(').is_some() => {
-                self.typed.push(' ');
-                self.within.push(Within::Command(0));
+                match self.line.next_if_eq(&'(') {
+                    Some(_) => self.sum(),
+                    None => {
+                        self.typed.push(' ');
+                        self.within.push(Within::Command(0));
+                    }
+                }
             }
             _ => {}
         }
@@ -72,6 +77,10 @@ impl Bare<'_> {
             '\'' => {
                 self.typed.push(Self::QUOTED);
                 self.line.by_ref().find(|one| *one == '\'');
+            }
+            '$' if self.line.next_if_eq(&'\'').is_some() => {
+                self.typed.push(Self::QUOTED);
+                self.escaped();
             }
             '"' => {
                 self.typed.push(Self::QUOTED);
@@ -95,6 +104,17 @@ impl Bare<'_> {
                 self.skip_texts();
             }
             _ => self.typed.push(next),
+        }
+    }
+
+    /// Passes over the rest of a `$'…'`, where a backslash keeps the quote behind it.
+    fn escaped(&mut self) {
+        while let Some(next) = self.line.next() {
+            match next {
+                '\\' => drop(self.line.next()),
+                '\'' => return,
+                _ => {}
+            }
         }
     }
 
