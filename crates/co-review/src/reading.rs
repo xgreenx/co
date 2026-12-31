@@ -182,7 +182,7 @@ enum Section {
     Called,
     Callers,
     Types,
-    Further,
+    Heads,
     Tests,
     Named,
     Above,
@@ -204,8 +204,8 @@ impl fmt::Display for Section {
             Section::Types => {
                 "The types that the changed functions and their callers name"
             }
-            Section::Further => {
-                "The heads of the changed files, and who else uses what the change calls"
+            Section::Heads => {
+                "The heads of the changed files"
             }
             Section::Tests => "Its tests and test data",
             Section::Named => "Files that it names and leaves as they are",
@@ -584,7 +584,7 @@ impl Reading {
         stands(&mut parts, Section::Called, &beside.called);
         stands(&mut parts, Section::Callers, &beside.callers);
         stands(&mut parts, Section::Types, &beside.types);
-        stands(&mut parts, Section::Further, &beside.further);
+        stands(&mut parts, Section::Heads, &beside.heads);
         if !tests.is_empty() {
             parts.begin(Section::Tests);
             patches(&mut parts, &tests);
@@ -739,8 +739,8 @@ pub struct Beside {
     pub callers: Vec<String>,
     /// The types that the changed functions and their direct callers name.
     pub types: Vec<String>,
-    /// The heads of the changed files and the other users of what the change calls, where the settings ask for them.
-    pub further: Vec<String>,
+    /// The heads of the changed files, where the settings ask for them.
+    pub heads: Vec<String>,
     /// The functions two steps up the call stack and more, each step with its types.
     pub above: Vec<String>,
     /// What is told by its place alone.
@@ -811,7 +811,10 @@ impl Head<'_> {
         let groups = reaches
             .map(|reaches| {
                 let mut groups = Group::all(reaches, steps);
-                groups.extend(Group::further(reaches, room.length));
+                let heads = reaches.heads.iter().filter(|_| room.length.outline());
+                let title = "Heads of the changed files";
+                groups.push(Group::named(Section::Heads, title, heads));
+                groups.retain(|group| !group.pieces.is_empty());
                 groups
             })
             .unwrap_or_default();
@@ -998,7 +1001,7 @@ impl Head<'_> {
         let mut callers = shown.untold(callers.chain(changed_callers));
         callers.extend(of(Section::Callers, &mut shown));
         let types = of(Section::Types, &mut shown);
-        let beside_files = of(Section::Further, &mut shown);
+        let heads = of(Section::Heads, &mut shown);
         let named = named.into_iter().filter_map(|path| {
             let text = texts.get(path)?;
             let code = shown.adds(path, text, 1..text.lines().count() + 1)?;
@@ -1075,7 +1078,7 @@ impl Head<'_> {
             called,
             callers,
             types,
-            further: beside_files,
+            heads,
             above,
             lines,
             named,
@@ -1547,7 +1550,7 @@ impl<'a> Group<'a> {
         let near = usize::from(callers.takes(1));
         let near_types = reaches.steps.iter().take(near);
         let near_types = near_types.flat_map(|step| &step.types);
-        let steps = (1..).zip(&reaches.steps).map(|(number, step)| Group {
+        let mut steps = (1..).zip(&reaches.steps).map(|(number, step)| Group {
             section: match number {
                 1 => Section::Callers,
                 _ => Section::Above,
@@ -1556,16 +1559,27 @@ impl<'a> Group<'a> {
             step: Some(OfStep::Callers(number)),
             pieces: step.callers.iter().map(Piece::namer).collect(),
         });
-        let mut groups = vec![
-            Group::named(Section::Called, "What the added lines call", called(true)),
+        // What readers of old reviews used most comes first.
+        let mut groups = vec![Group::named(
+            Section::Called,
+            "What the added lines call",
+            called(true),
+        )];
+        groups.extend(steps.by_ref().take(1));
+        groups.extend([
             Group::named(
                 Section::Types,
                 "Types that the added lines name",
                 types(true),
             ),
-        ];
-        // One widely used function has callers without end, so they come behind what the change bounds itself.
+            Group::named(
+                Section::Types,
+                "Types that the direct callers name",
+                near_types,
+            ),
+        ]);
         groups.extend(steps);
+        // They used one of these in ten.
         groups.extend([
             Group::named(
                 Section::Called,
@@ -1576,11 +1590,6 @@ impl<'a> Group<'a> {
                 Section::Types,
                 "Types that the other lines of the changed functions name",
                 types(false),
-            ),
-            Group::named(
-                Section::Types,
-                "Types that the direct callers name",
-                near_types,
             ),
         ]);
         let far = (1..).zip(&reaches.steps).skip(near);
@@ -1633,28 +1642,6 @@ impl<'a> Group<'a> {
     /// Whether it holds the callers of a step.
     fn is_of_callers(&self) -> bool {
         matches!(self.step, Some(OfStep::Callers(_)))
-    }
-
-    /// The heads of the changed files and the other users of what the change calls, as far as `asked` has them; none of them
-    /// is empty.
-    fn further(reaches: &'a Reaches, asked: ReviewLength) -> Vec<Group<'a>> {
-        let heads = reaches.heads.iter().filter(|_| asked.outline());
-        let mut groups = vec![Group::named(
-            Section::Further,
-            "Heads of the changed files",
-            heads,
-        )];
-        if asked.other_users() {
-            groups.push(Group {
-                section: Section::Further,
-                title: "Another user of each function that the added lines call"
-                    .to_owned(),
-                step: None,
-                pieces: reaches.other_users.iter().map(Piece::namer).collect(),
-            });
-        }
-        groups.retain(|group| !group.pieces.is_empty());
-        groups
     }
 
     /// What uses a changed type or constant, and what may run a changed function by its type, which lines alone tell, and

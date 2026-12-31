@@ -580,7 +580,6 @@ fn reached() -> Outcome<Reaches> {
         by_type: vec![namer("holder", 95, &["Lock::drop"])],
         heads: Vec::new(),
         outline: Vec::new(),
-        other_users: Vec::new(),
         gaps: vec!["the tests did not compile".to_owned()],
     })
 }
@@ -642,7 +641,7 @@ fn each_caller_stands_whole_at_each_step_up() -> Outcome {
     // The line of a file is one more than the number that stands in it.
     assert_eq!(steps(&beside.called), [30, 31, 32, 40, 41, 42]);
     assert_eq!(steps(&beside.callers), [10, 11, 12, 15, 16]);
-    assert_eq!(steps(&beside.types), [20, 21, 22, 24, 25, 26, 60, 61, 62]);
+    assert_eq!(steps(&beside.types), [20, 21, 22, 60, 61, 62, 24, 25, 26]);
     assert_eq!(steps(&beside.above), [70, 71, 72, 80, 81, 82]);
     assert_eq!(steps(&beside.lines), Vec::<usize>::new());
     let callers = beside.callers.concat();
@@ -691,7 +690,7 @@ fn callers_stand_whole_up_to_the_level_that_is_set() -> Outcome {
     let answer = Answer::Reaches(of);
     let near = vec![10, 11, 12, 14, 15, 16];
     let types = vec![20, 21, 22, 24, 25, 26];
-    let with_near = [types.clone(), vec![60, 61, 62]].concat();
+    let with_near = vec![20, 21, 22, 60, 61, 62, 24, 25, 26];
     let far = [70, 71, 72, 80, 81, 82];
     let all = [70, 71, 72, 94, 95, 96, 80, 81, 82];
     let places = [
@@ -1088,12 +1087,12 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     let cases = [
         (70_000, [9, 6, 6, 6]),
         (45_000, [6, 6, 6, 3]),
-        (32_000, [3, 6, 3, 3]),
         // The types of the far step would fit, but its callers do not.
+        (32_000, [6, 6, 3, 0]),
         (28_000, [3, 6, 3, 0]),
+        (22_000, [0, 6, 3, 0]),
         // Room for one of the two callers.
-        (22_000, [3, 3, 3, 0]),
-        (15_000, [3, 0, 3, 0]),
+        (15_000, [0, 3, 3, 0]),
         (10_000, [0, 0, 3, 0]),
         (0, [0, 0, 0, 0]),
     ];
@@ -1356,14 +1355,13 @@ fn the_length_of_a_review_stands_in_the_settings() -> Outcome {
     Ok(())
 }
 
-/// Breaks: show the outline or another user where the settings ask for neither, or one where they ask for the other.
+/// Breaks: show the outline where the settings do not ask for it, or leave out the head of a file or an item where they do.
 #[test]
-fn the_outline_and_the_other_user_are_each_set_on() -> Outcome {
+fn the_outline_of_the_changed_files_is_set_on() -> Outcome {
     let at = Shop::of(&lines(100))?;
     let answer = Answer::Reaches(Reaches {
         heads: vec![named("the head of the file", 1)],
         outline: vec![named("beside", 34)],
-        other_users: vec![namer("elsewhere", 44, &["used"])],
         ..reached()?
     });
     let folder = tempfile::tempdir()?;
@@ -1371,7 +1369,6 @@ fn the_outline_and_the_other_user_are_each_set_on() -> Outcome {
     for (set, code, has_line) in [
         ("", vec![], false),
         ("outline = true\n", vec![0, 1, 2], true),
-        ("other_users = true\n", vec![43, 44, 45], false),
     ] {
         let text = format!("[printed]\n{set}");
         fs::write(folder.path().join("reviews.toml"), text)?;
@@ -1380,7 +1377,7 @@ fn the_outline_and_the_other_user_are_each_set_on() -> Outcome {
             ..room(0)
         };
         let beside = at.beside("", Some(&answer), room)?;
-        assert_eq!(steps(&beside.further), code, "{set}");
+        assert_eq!(steps(&beside.heads), code, "{set}");
         assert_eq!(beside.lines.concat().contains(line), has_line, "{set}");
         let text = Reading::of("", "", &beside, whole()).parts().concat();
         let head = "## The heads of the changed files";

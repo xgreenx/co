@@ -82,9 +82,6 @@ pub struct Reaches {
     pub heads: Vec<Named>,
     /// The items that each changed file holds beside the changed ones, by file and line, tests left out.
     pub outline: Vec<Named>,
-    /// For each function that an added line calls one more that uses it, the shortest, each once: none that the change alters
-    /// or that calls what it changes.
-    pub other_users: Vec<Namer>,
     /// What is missing from the index for this change, a sentence each.
     pub gaps: Vec<String>,
 }

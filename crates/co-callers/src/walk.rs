@@ -95,9 +95,6 @@ impl Index {
         let (numbers, named): (Vec<u32>, Vec<Named>) = graph.named().unzip();
         let mut types = TypesTold::of(graph, &named, &numbers);
         let (heads, outline) = graph.outline();
-        let called = numbers.iter().zip(&named);
-        let called = called.filter(|(_, one)| one.added && !one.is_type);
-        let called: Vec<u32> = called.map(|(number, _)| *number).collect();
         Reaches {
             index: self.commit.clone(),
             source: self.source,
@@ -108,7 +105,6 @@ impl Index {
             by_type: above.by_type(),
             heads,
             outline,
-            other_users: above.other_users(&called),
             gaps: graph.gaps(),
         }
     }
@@ -361,33 +357,6 @@ impl Above<'_, '_> {
         let mut namers = self.over(&functions, |names| names.how == How::Type);
         namers.retain(|by, _| !self.graph.is_start(*by));
         Namer::sorted(namers)
-    }
-
-    /// For each of the `called` functions the shortest of the others that use it.
-    fn other_users(&self, called: &[u32]) -> Vec<Namer> {
-        let starts = self.changed(What::Function);
-        let near = starts.iter().flat_map(|item| self.callers(*item));
-        let near: HashSet<u32> = near.map(|names| names.by).collect();
-        let mut others: BTreeMap<u32, Namer> = BTreeMap::new();
-        for item in called {
-            let callers = self.graph.callers(*item);
-            let callers = callers.filter(|names| {
-                names.how != How::Type
-                    && !self.graph.is_start(names.by)
-                    && !near.contains(&names.by)
-            });
-            let Some(names) = callers.min_by_key(|names| self.graph.body(names.by).len())
-            else {
-                continue;
-            };
-            let step = self.graph.step(*item, &names);
-            let one = others.entry(names.by).or_insert_with(|| Namer {
-                step: step.clone(),
-                uses: Vec::new(),
-            });
-            one.joins(step, [self.graph.name(*item).to_owned()]);
-        }
-        Namer::sorted(others)
     }
 
     /// The changed ones that are `what`.

@@ -13,5 +13,3 @@ tokens_per_1000_characters = 400
 callers_whole = 1
 # Whether the head of each changed file stands beside the change, with a line for each item that it leaves as it is.
 outline = false
-# Whether one more function that uses it stands beside each function that the change calls.
-other_users = false
