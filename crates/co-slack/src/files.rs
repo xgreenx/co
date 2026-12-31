@@ -364,14 +364,14 @@ impl Slack {
         Files(given.collect())
     }
 
-    /// Where the file of this `id` lies.
-    fn place(&self, id: &str) -> Result<Option<Place>, SlackCallError> {
+    /// What Slack says of the file of this `id`.
+    fn shown(&self, id: &str) -> Result<Listed, SlackCallError> {
         #[derive(Deserialize)]
         struct Info {
             file: Listed,
         }
-        let mut info: Info = self.read("files.info", &[("file", id)])?;
-        Ok(info.file.place())
+        let info: Info = self.read("files.info", &[("file", id)])?;
+        Ok(info.file)
     }
 
     /// The text of `file` where it is an e-mail, else its bytes, as many as Slack says it has: a page that asks for a sign-in
@@ -390,12 +390,30 @@ impl Slack {
             left.take(text.len() as u64)?;
             return Ok(text);
         }
-        let (Some(place), Some(size)) = (&file.place, file.size) else {
+        // A file inside an e-mail takes a place by the size in the e-mail's list, so that no call is made for one without room,
+        // and one that fails costs its place. What Slack says of the file itself then stands for it.
+        let mut room = *left;
+        let (place, size) = match &file.place {
+            Some(Place::Id(id)) => {
+                left.take(file.size.unwrap_or_default())?;
+                let mut shown = self.shown(id).map_err(|error| {
+                    tracing::warn!(file = number, %error, "slack: a file was not shown");
+                    match error.is_final() || error.is_places_own() {
+                        true => LeftOut::Refused,
+                        false => LeftOut::Unloaded,
+                    }
+                })?;
+                (shown.place(), shown.size.or(file.size))
+            }
+            listed => (listed.clone(), file.size),
+        };
+        let (Some(path), Some(size)) = (place.as_ref().and_then(Place::path), size)
+        else {
             tracing::warn!(
                 file = number,
-                place = file.place.is_some(),
-                size = file.size,
-                "slack: a file has no place in Slack, or no size"
+                place = place.is_some(),
+                size,
+                "slack: a file has no address that may be opened, or no size"
             );
             return Err(LeftOut::Unoffered);
         };
@@ -403,29 +421,8 @@ impl Slack {
         if size == 0 {
             return Err(LeftOut::Kind);
         }
-        left.take(size)?;
-        let asked;
-        let place = match place {
-            Place::Id(id) => {
-                asked = self.place(id).map_err(|error| {
-                    tracing::warn!(file = number, %error, "slack: a file was not shown");
-                    match error.is_final() || error.is_places_own() {
-                        true => LeftOut::Refused,
-                        false => LeftOut::Unloaded,
-                    }
-                })?;
-                asked.as_ref()
-            }
-            Place::Address(_) => Some(place),
-        };
-        let Some(path) = place.and_then(Place::path) else {
-            tracing::warn!(
-                file = number,
-                place = place.is_some(),
-                "slack: a file has no address that may be opened"
-            );
-            return Err(LeftOut::Unoffered);
-        };
+        room.take(size)?;
+        *left = room;
         let bytes = self.fetch(path, size).map_err(|error| {
             tracing::warn!(file = number, %error, "slack: a file did not load");
             match error {

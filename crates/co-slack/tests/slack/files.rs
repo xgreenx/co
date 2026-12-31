@@ -614,6 +614,34 @@ fn a_file_inside_a_mail_is_read_where_slack_says_that_it_lies() {
     assert_eq!(came.asked, [asked]);
 }
 
+/// Breaks: go by the size in the e-mail's list, which may count the file as the mail carried it; or ask for none without one.
+#[test]
+fn a_file_inside_a_mail_has_the_size_that_slack_says_of_it_alone() {
+    let size = PICTURE.len();
+    let without = inside("F0IN", size).replace(&format!(r#""size":{size},"#), "");
+    assert!(!without.contains("size"), "{without}");
+    for file in [inside("F0IN", size * 4 / 3), without] {
+        let kept = info(&kept("in.png", PICTURE));
+        let mail = holding(&[file.clone()]);
+        let slack =
+            slack(&[(REPLIES, &[mail]), (INFO, &[kept])]).holding("in.png", PICTURE);
+        let came = on_a_mail(slack, Office::that_reads(Ask::Question));
+        let read = FileContent::Read(PICTURE.to_vec().into());
+        assert_eq!(came.inside(), [read], "{file}");
+    }
+}
+
+/// Break: book the size in the e-mail's list alone, and a file that is larger is loaded past what one message has.
+#[test]
+fn a_file_inside_a_mail_that_is_larger_than_listed_is_left_out() {
+    let large = listed("https://files.slack.com/in.png", 8 * 1024 * 1024);
+    let mail = holding(&[inside("F0IN", PICTURE.len())]);
+    let slack = slack(&[(REPLIES, &[mail]), (INFO, &[info(&large)])]);
+    let came = on_a_mail(slack, Office::that_reads(Ask::Question));
+    assert_eq!(came.inside(), [FileContent::Left(LeftOut::Large)]);
+    assert_eq!(came.asked, []);
+}
+
 /// Break: take the address that Slack names for it unlooked at, and the token goes there.
 #[test]
 fn a_file_inside_a_mail_that_lies_elsewhere_gets_no_token() {
