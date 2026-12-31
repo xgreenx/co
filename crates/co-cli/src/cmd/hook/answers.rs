@@ -4,9 +4,10 @@
 //! hears that line too, says whose call it was.
 
 use std::{
+    collections::BTreeSet,
+    ffi::OsStr,
     fs,
     io,
-    os::unix::process::parent_id,
     path::{
         Path,
         PathBuf,
@@ -19,6 +20,7 @@ use co_core::{
     HookRoom,
     IfThere as _,
     Pid,
+    Proc,
 };
 use co_review::kept::mark;
 use co_sys::OwnFolder as _;
@@ -44,17 +46,21 @@ use crate::cmd::hook::{
 
 /// The folder in the home's cache of one folder per Claude conversation: the answers that wait for a hook. The hook makes it, so
 /// where it is missing no hook takes an answer.
-const ANSWERS: &str = "co/answers";
+pub(crate) const ANSWERS: &str = "co/answers";
 /// The file in it of the lines that went on in the background.
 const AWAITED: &str = "awaited.jsonl";
 /// What the name of an answer ends with.
 const FILE: &str = "json";
+/// What the name of one that a hook is bringing ends with, before the hook's process id.
+const TAKEN: &str = "taken-";
 /// What stands before the line in the text that Claude Code gives its shell.
 const BEFORE: &str = " && eval ";
 /// What stands behind it there.
 const BEHIND: &str = "pwd -P";
-/// How much earlier than its call an answer may seem to be, as its hook reckons the call's begin.
-const EARLIER: Duration = Duration::from_secs(2);
+/// How much later than its call ended a hook may read the clock, by which it reckons when the call began.
+const LATE: Duration = Duration::from_secs(60);
+/// By how much the system may tell a process's start too late.
+const ROUNDED: Duration = Duration::from_secs(1);
 /// How long an answer stays that nobody took, as that of a call which was cut off.
 const STAYS: Duration = Duration::from_secs(24 * 60 * 60);
 /// The characters of a hook's text that stay free for the line which says that an answer waits.
@@ -74,9 +80,8 @@ impl Line {
         Line(mark(line.trim()))
     }
 
-    /// That of the shell which started this process; none where that is no shell of Claude Code's, such as one that runs a script.
-    fn above() -> Option<Line> {
-        let shell = Pid(i32::try_from(parent_id()).ok()?).read()?;
+    /// That which the process `shell` runs.
+    fn of_shell(shell: &Proc) -> Option<Line> {
         let mut words = shell.argv.iter().skip_while(|word| *word != "-c");
         Line::given(words.nth(1)?)
     }
@@ -86,6 +91,30 @@ impl Line {
         let (_, typed) = text.split_once(BEFORE)?;
         let line = Shlex::new(typed).next()?;
         typed.contains(BEHIND).then(|| Line::of(&line))
+    }
+}
+
+/// A line that a shell of Claude Code ran, and since when: the same line may run again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Ran {
+    line: Line,
+    since: Timestamp,
+}
+
+impl Ran {
+    /// That of the shell which started this process; none where that is no shell of Claude Code's, such as one that runs a script.
+    fn above() -> Option<Ran> {
+        let own = Pid::own();
+        // The parts of a pipe run in shells of their own, which began later and hold the same text.
+        let shells = own.ancestors_by(|pid| {
+            pid.read()
+                .filter(|one| pid == own || Line::of_shell(one).is_some())
+        });
+        let shell = shells.get(1..)?.last()?;
+        Some(Ran {
+            line: Line::of_shell(shell)?,
+            since: Timestamp::from_second(shell.since).ok()?,
+        })
     }
 }
 
@@ -103,26 +132,45 @@ pub(crate) enum Thread {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Whose {
-    /// Whoever ran this line.
-    Ran(Line),
+    /// Whoever ran this line then.
+    Ran(Ran),
     /// One whose call had no room for it.
     Owed(Thread),
+}
+
+/// The first lines of an answer.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Begins {
+    /// What is the same of all that say nothing new to who has read one of them.
+    pub(crate) known_as: String,
+    pub(crate) text: String,
 }
 
 /// An answer that waits.
 #[derive(Debug, Serialize, Deserialize)]
 struct Answer {
     whose: Whose,
-    /// The marks of what its reader has with it.
-    marks: Vec<String>,
+    /// Left out for a conversation that has read them.
+    begins: Begins,
+    /// The mark of the look that its reader has with it; none where it shows no code.
+    look: Option<String>,
+    /// What stands behind the first lines.
     text: String,
 }
 
-/// A line that went on in the background, and who reads its answers.
+/// A line that was in the background at a moment, and who reads its answers.
 #[derive(Debug, Serialize, Deserialize)]
 struct Awaited {
     line: Line,
     by: Thread,
+    at: Timestamp,
+}
+
+impl Awaited {
+    /// Whether this is what `ran`, and not the same line that somebody ran later.
+    fn is(&self, ran: &Ran) -> bool {
+        self.line == ran.line && ran.since <= self.at + ROUNDED
+    }
 }
 
 /// The answers that wait for one conversation and its subagents.
@@ -137,16 +185,17 @@ impl Answers {
         }
     }
 
-    /// The line behind which a hook takes what this process answers; none where nothing says that one does.
-    pub(crate) fn line(&self) -> Option<Line> {
-        self.folder.is_dir().then(Line::above).flatten()
+    /// The call behind which a hook takes what this process answers; none where nothing says that one does.
+    pub(crate) fn call(&self) -> Option<Ran> {
+        self.folder.is_dir().then(Ran::above).flatten()
     }
 
-    /// Keeps `text`, the answer to the `line` at `now`, with the `marks` of what its reader has then.
+    /// Keeps the answer to the call that `ran` at `now`: its first lines, `text` behind them, and the mark of the `look` that its
+    /// reader has then.
     pub(crate) fn keep(
         &self,
-        line: Line,
-        (text, marks): (&str, Vec<String>),
+        ran: Ran,
+        (begins, text, look): (Begins, &str, Option<String>),
         now: Timestamp,
     ) -> io::Result<()> {
         for path in self.files()? {
@@ -157,8 +206,9 @@ impl Answers {
         // In the order of their names they are in that of the calls.
         let name = format!("{:020}-{}.{FILE}", now.as_nanosecond(), Pid::own().0);
         let answer = Answer {
-            whose: Whose::Ran(line),
-            marks,
+            whose: Whose::Ran(ran),
+            begins,
+            look,
             text: text.trim_matches('\n').to_owned(),
         };
         Answers::write(&self.folder.join(name), &answer)
@@ -171,10 +221,14 @@ impl Answers {
         paths.collect()
     }
 
-    /// The files of those that wait, the oldest first.
+    /// The files of those that wait, the oldest first, with those whose hook was ended before it had printed them.
     fn waiting(&self) -> io::Result<Vec<PathBuf>> {
         let mut paths = self.files()?;
-        paths.retain(|path| path.extension().is_some_and(|end| end == FILE));
+        paths.retain(|path| {
+            let end = path.extension().and_then(OsStr::to_str).unwrap_or_default();
+            let by = end.strip_prefix(TAKEN).and_then(|by| by.parse().ok());
+            end == FILE || by.is_some_and(|by| Pid(by).read().is_none())
+        });
         paths.sort();
         Ok(paths)
     }
@@ -197,15 +251,14 @@ impl Answers {
         read.transpose().map_err(io::Error::other)
     }
 
-    /// Those of the lines that went on in the background whose answers `thread` reads.
-    fn awaited(&self, thread: &Thread) -> io::Result<Vec<Line>> {
+    /// The lines from the background whose answers `thread` reads.
+    fn awaited(&self, thread: &Thread) -> io::Result<Vec<Awaited>> {
         let text = fs::read_to_string(self.folder.join(AWAITED)).if_there()?;
         let text = text.unwrap_or_default();
         let lines = text
             .lines()
             .filter_map(|line| serde_json::from_str::<Awaited>(line).ok());
-        let own = lines.filter(|awaited| awaited.by == *thread);
-        Ok(own.map(|awaited| awaited.line).collect())
+        Ok(lines.filter(|awaited| awaited.by == *thread).collect())
     }
 }
 
@@ -219,8 +272,17 @@ pub(crate) struct Taker {
     line: Option<Line>,
     /// When the call began.
     began: Option<Timestamp>,
-    /// Whether the line goes on in the background.
-    goes_on: bool,
+    /// Since when the line is in the background, where it is.
+    goes_on: Option<Timestamp>,
+    /// What the hook brings.
+    brings: Vec<Brings>,
+}
+
+/// An answer on its way: only once the hook has printed it, its file goes and it counts as read.
+struct Brings {
+    file: PathBuf,
+    /// The marks of what its reader has with it.
+    marks: Vec<String>,
 }
 
 impl Taker {
@@ -239,21 +301,25 @@ impl Taker {
             thread,
             line: line.map(Line::of),
             began: input.began(now),
-            goes_on: answered.is_some_and(|answer| answer.background_task_id.is_some()),
+            goes_on: answered
+                .and_then(|answer| answer.background_task_id.as_ref())
+                .map(|_| now),
+            brings: Vec::new(),
         })
     }
 
     /// Puts each answer that waits for its reader behind the output, where `roomy` holds one, else beside the call, in their
     /// order and as far as there is room. The others come with a later call, and nobody reads one behind a call whose turn `is_over`.
     pub(crate) fn takes(
-        &self,
+        &mut self,
         is_over: bool,
         (added, roomy): (&mut Vec<String>, &mut Option<Roomy>),
     ) {
-        let mut beside = HookRoom::hook().less(RESERVE);
-        for part in added.iter() {
-            beside.take(&format!("{part}{GAP}"));
-        }
+        let taken = |added: &[String]| -> usize {
+            let parts = added.iter().map(|part| part.encode_utf16().count());
+            parts.map(|part| part + GAP.len()).sum()
+        };
+        let mut beside = HookRoom::hook().less(taken(added) + RESERVE);
         let mut texts = Vec::new();
         let put = |answer: &str| {
             let text = format!("The answer of `co code`:\n{answer}");
@@ -272,25 +338,28 @@ impl Taker {
             0
         });
         added.extend(texts);
-        if left > 0 {
-            added.push(format!(
-                "Answers of `co code` without room beside this call: {left}. They come whole behind your next command that goes \
-                 through and prints little."
-            ));
+        let waits = format!(
+            "Answers of `co code` without room beside this call: {left}. They come whole behind your next command that goes \
+             through and prints little."
+        );
+        // Where the messages leave no room for it, the line that the command printed says that an answer comes.
+        if left > 0 && !is_over && HookRoom::hook().less(taken(added)).take(&waits) {
+            added.push(waits);
         }
     }
 
     /// Takes those that `put` has room for. How many it had none for that waited for this call.
-    fn taken(&self, mut put: impl FnMut(&str) -> bool) -> io::Result<usize> {
+    fn taken(&mut self, mut put: impl FnMut(&str) -> bool) -> io::Result<usize> {
         let Answers { folder } = &self.answers;
         if !folder.is_dir() {
             folder.make_own()?;
             return Ok(0);
         }
-        if let (true, Some(line)) = (self.goes_on, &self.line) {
+        if let (Some(at), Some(line)) = (self.goes_on, &self.line) {
             Kept(&folder.join(AWAITED)).append(&Awaited {
                 line: line.clone(),
                 by: self.thread.clone(),
+                at,
             })?;
         }
         let waiting = self.answers.waiting()?;
@@ -299,18 +368,24 @@ impl Taker {
         }
         let awaited = self.answers.awaited(&self.thread)?;
         let (mut left, mut is_full) = (0, false);
+        let mut told = BTreeSet::new();
         for path in waiting {
             // One that does not read keeps none of the others back.
             let claimed = self.claimed(&path, &awaited).unwrap_or_else(|error| {
                 tracing::warn!(path = %path.display(), %error, "co hook: an answer of co code does not read");
                 None
             });
-            let Some(answer) = claimed else {
+            let Some((file, answer)) = claimed else {
                 continue;
             };
-            is_full = is_full || !put(&answer.text);
+            let Begins { known_as, text } = &answer.begins;
+            let is_known = told.contains(known_as) || self.has_read(known_as);
+            let begins = if is_known { "" } else { text };
+            is_full = is_full || !put(&format!("{begins}\n{}", answer.text));
             if !is_full {
-                self.reads(answer.marks);
+                told.insert(known_as.clone());
+                let marks = answer.look.into_iter().chain([mark(known_as)]).collect();
+                self.brings.push(Brings { file, marks });
                 continue;
             }
             left += usize::from(matches!(answer.whose, Whose::Ran(_)));
@@ -318,57 +393,69 @@ impl Taker {
                 whose: Whose::Owed(self.thread.clone()),
                 ..answer
             };
-            Answers::write(&path, &owed)?;
+            Answers::write(&path.with_extension(FILE), &owed)?;
+            fs::remove_file(file)?;
         }
         Ok(left)
     }
 
-    /// The answer in `path`, which no other hook finds there any more; none where it waits for somebody else.
-    fn claimed(&self, path: &Path, awaited: &[Line]) -> io::Result<Option<Answer>> {
-        let is_own = |answer: &Answer| self.is_for(answer, Answers::since(path), awaited);
+    /// Whether the conversation has read the first lines that are `known_as` this; never of a subagent, nor where it is not known.
+    fn has_read(&self, known_as: &str) -> bool {
+        let has = self
+            .seen
+            .as_ref()
+            .map(|seen| seen.has(&[known_as.to_owned()]));
+        has.is_some_and(|has| has.is_ok_and(|has| !has.is_empty()))
+    }
+
+    /// The answer in `path` with the file that it lies in now, where no other hook takes it while this one runs; none where it
+    /// waits for somebody else.
+    fn claimed(
+        &self,
+        path: &Path,
+        awaited: &[Awaited],
+    ) -> io::Result<Option<(PathBuf, Answer)>> {
+        let is_own = |answer: &Answer| self.is_for(answer, awaited);
         if !Answers::read(path)?.as_ref().is_some_and(is_own) {
             return Ok(None);
         }
         // Of the hooks that run at once one alone can rename it.
-        let claimed = path.with_extension(format!("taken-{}", Pid::own().0));
-        if fs::rename(path, &claimed).if_there()?.is_none() {
+        let file = path.with_extension(format!("{TAKEN}{}", Pid::own().0));
+        if fs::rename(path, &file).if_there()?.is_none() {
             return Ok(None);
         }
-        let answer: Option<Answer> = Answers::read(&claimed)?;
         // Since it was read, another hook may have taken it and put it back for its own reader.
-        if !answer.as_ref().is_some_and(is_own) {
-            fs::rename(&claimed, path)?;
-            return Ok(None);
-        }
-        fs::remove_file(&claimed)?;
-        Ok(answer)
-    }
-
-    /// Whether `answer`, kept `since` then, waits for this reader.
-    fn is_for(
-        &self,
-        answer: &Answer,
-        since: Option<Timestamp>,
-        awaited: &[Line],
-    ) -> bool {
-        match &answer.whose {
-            Whose::Owed(thread) => *thread == self.thread,
-            Whose::Ran(line) if awaited.contains(line) => true,
-            // One from before is of a call with the same line that was cut off.
-            Whose::Ran(line) => {
-                self.line.as_ref() == Some(line)
-                    && self
-                        .began
-                        .zip(since)
-                        .is_none_or(|(began, since)| since + EARLIER >= began)
+        match Answers::read(&file)?.filter(is_own) {
+            Some(answer) => Ok(Some((file, answer))),
+            None => {
+                fs::rename(&file, path.with_extension(FILE))?;
+                Ok(None)
             }
         }
     }
 
-    /// Notes that the conversation has what `marks` stand for.
-    fn reads(&self, marks: Vec<String>) {
-        if let Some(Err(error)) = self.seen.as_ref().map(|seen| seen.marked(marks)) {
-            tracing::warn!(%error, "co hook: an answer is not noted as read, so it is told again");
+    /// Whether `answer` waits for this reader.
+    fn is_for(&self, answer: &Answer, awaited: &[Awaited]) -> bool {
+        match &answer.whose {
+            Whose::Owed(thread) => *thread == self.thread,
+            Whose::Ran(ran) if awaited.iter().any(|awaited| awaited.is(ran)) => true,
+            // One from long before is of a call with the same line that was cut off.
+            Whose::Ran(ran) => {
+                self.line.as_ref() == Some(&ran.line)
+                    && self.began.is_none_or(|began| ran.since + LATE >= began)
+            }
+        }
+    }
+
+    /// Notes that the hook has printed what it brings, so that its reader has it.
+    pub(crate) fn printed(self) {
+        for Brings { file, marks } in self.brings {
+            if let Some(Err(error)) = self.seen.as_ref().map(|seen| seen.marked(marks)) {
+                tracing::warn!(%error, "co hook: an answer is not noted as read, so it is told again");
+            }
+            if let Err(error) = fs::remove_file(&file) {
+                tracing::warn!(file = %file.display(), %error, "co hook: an answer that was brought stays");
+            }
         }
     }
 }

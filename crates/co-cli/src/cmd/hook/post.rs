@@ -743,6 +743,7 @@ impl PostHook {
         let mut added = Vec::new();
         let mut event = Event::default();
         let mut ends = false;
+        let mut taker = None;
         // The tool part reads apart from the input's routing fields, so a tool's own shape never holds the messages; a
         // call it does not fit fires no rule.
         let mut call = serde_json::from_str::<ToolCall>(text).ok();
@@ -774,10 +775,10 @@ impl PostHook {
         match placed {
             Ok(None) => {
                 let input = serde_json::from_str::<PostInput>(text).ok();
-                let taker = input.zip(Home::of_env().ok()).and_then(|(input, home)| {
+                taker = input.zip(Home::of_env().ok()).and_then(|(input, home)| {
                     Taker::of((&input, call.as_ref()), &home, ctx.company.now())
                 });
-                if let Some(taker) = taker {
+                if let Some(taker) = &mut taker {
                     let shown = Printed::of(ctx.company.env());
                     roomy = Roomy::of(text, answered.as_ref(), shown);
                     taker.takes(false, (&mut added, &mut roomy));
@@ -831,7 +832,8 @@ impl PostHook {
                 roomy = Roomy::of(text, answered.as_ref(), shown);
                 let now = ctx.company.now();
                 let is_over = additions.is_over(input.began(now));
-                if let Some(taker) = Taker::of((&input, call.as_ref()), &home, now) {
+                taker = Taker::of((&input, call.as_ref()), &home, now);
+                if let Some(taker) = taker.as_mut().filter(|_| roomy.is_some()) {
                     taker.takes(is_over, (&mut added, &mut roomy));
                 }
                 additions.add_lines(&refused, call.as_ref(), (&mut added, &mut roomy));
@@ -904,6 +906,10 @@ impl PostHook {
                         .ok();
                     }
                 }
+                // Beside a call it takes the room of the messages, so they go first.
+                if let Some(taker) = taker.as_mut().filter(|_| roomy.is_none()) {
+                    taker.takes(is_over, (&mut added, &mut roomy));
+                }
                 // What was added waits for a chat that moves until it comes back.
                 let is_said = call.as_ref().is_some_and(ToolCall::is_last);
                 let is_bare =
@@ -946,6 +952,9 @@ impl PostHook {
             .ending(ends);
         if !output.is_empty() {
             output.print(ctx)?;
+        }
+        if let Some(taker) = taker {
+            taker.printed();
         }
         Ok(ExitCode::SUCCESS)
     }

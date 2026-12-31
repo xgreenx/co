@@ -65,7 +65,6 @@ use co_review::{
         List,
         Look,
         PlainRead,
-        mark,
     },
     reading::{
         ByName,
@@ -111,6 +110,7 @@ use crate::{
         hook::{
             answers::{
                 Answers,
+                Begins,
                 FOLLOWS,
             },
             long::Whole,
@@ -265,12 +265,6 @@ impl Reader {
             seen: Seen::of(home, conversation),
             answers: Answers::of(home, conversation),
         }
-    }
-
-    /// Whether `text` stands in it by [`Seen::marked`]; not where that is not known.
-    fn has(&self, text: String) -> bool {
-        let has = self.seen.has(&[text]);
-        has.is_ok_and(|has| !has.is_empty())
     }
 
     /// What it has of `files` of `repo`: the repository `lent` holds the commits of the reviews.
@@ -1209,15 +1203,15 @@ impl Indexed {
     }
 
     /// What the names mean that are `asked` for, in the files that its places hold, each with its code and as much around it as
-    /// `level` says, as far as `reader` lacks it. The answer `begins` so.
+    /// `level` says, as far as `reader` lacks it.
     fn told(
         &self,
         asked: &CodeArgs,
         (level, printed): (Level, Printed),
-        (reader, begins): (Option<&Reader>, String),
+        reader: Option<&Reader>,
     ) -> Result<Told, Refusal> {
         let mut found = Found {
-            told: begins,
+            told: self.begins(),
             ..Found::default()
         };
         let mut is_found = false;
@@ -1933,20 +1927,12 @@ impl Command for CodeArgs {
         };
         let reader = Reader::of(&ctx.company)?;
         let spared = reader.as_ref().filter(|_| !self.whole);
-        let line = spared.and_then(|reader| reader.answers.line());
-        let begins_as = indexed.begins_as();
-        // Only the hook notes that they were read.
-        let is_begun =
-            line.is_some() && spared.is_some_and(|reader| reader.has(begins_as.clone()));
-        let begins = match is_begun {
-            true => String::new(),
-            false => indexed.begins(),
-        };
+        let ran = spared.and_then(|reader| reader.answers.call());
         let Told {
             text,
             is_found,
             look,
-        } = indexed.told(&self, (level, printed), (spared, begins))?;
+        } = indexed.told(&self, (level, printed), spared)?;
         match reader {
             Some(Reader { looks, answers, .. }) => {
                 let of_look = look.as_ref().map(|look| look.mark.clone());
@@ -1954,9 +1940,14 @@ impl Command for CodeArgs {
                     // Its reader has it all the same: it is printed once more.
                     tracing::warn!(%error, "what co code printed is not noted");
                 }
-                let marks = of_look.into_iter().chain([mark(&begins_as)]).collect();
-                let kept = line
-                    .map(|line| answers.keep(line, (&text, marks), ctx.company.now()));
+                let kept = ran.map(|ran| {
+                    let begins = Begins {
+                        known_as: indexed.begins_as(),
+                        text: indexed.begins(),
+                    };
+                    let rest = text.strip_prefix(&begins.text).unwrap_or(&text);
+                    answers.keep(ran, (begins, rest, of_look), ctx.company.now())
+                });
                 match kept {
                     Some(Ok(())) => ctx.out.print(FOLLOWS)?,
                     Some(Err(error)) => {

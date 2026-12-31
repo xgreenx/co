@@ -188,11 +188,11 @@ impl FailedHook {
             error: input.error,
         });
         let now = ctx.company.now();
-        let taker = Home::of_env()
+        let mut taker = Home::of_env()
             .ok()
             .and_then(|home| Taker::of((&input.whose, call.as_ref()), &home, now));
         // A subagent's turn is not the conversation's.
-        if let (Some(taker), None) = (&taker, &whose) {
+        if let (Some(taker), None) = (&mut taker, &whose) {
             taker.takes(false, (&mut added, &mut None));
         }
         if let Some((conversation, home)) = whose {
@@ -211,9 +211,6 @@ impl FailedHook {
                 call: input.whose.call(),
             };
             let is_over = additions.is_over(input.whose.began(now));
-            if let Some(taker) = taker {
-                taker.takes(is_over, (&mut added, &mut None));
-            }
             additions.add_lines(&refused, call.as_ref(), (&mut added, &mut None));
             let runs = LongRuns::of(&home, &conversation);
             let room = additions.add_questions(&runs, &ended, &mut added);
@@ -246,10 +243,17 @@ impl FailedHook {
                     }
                 }
             }
+            // After the messages, whose room it is.
+            if let Some(taker) = &mut taker {
+                taker.takes(is_over, (&mut added, &mut None));
+            }
             additions.add_note(&steps, &mut added);
         }
         if !added.is_empty() {
             Output::of(Event::PostToolUseFailure, added.join(GAP)).print(ctx)?;
+        }
+        if let Some(taker) = taker {
+            taker.printed();
         }
         Ok(ExitCode::SUCCESS)
     }

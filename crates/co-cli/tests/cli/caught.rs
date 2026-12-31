@@ -338,3 +338,26 @@ fn a_long_message_stands_whole_behind_the_next_output() -> Result<(), Box<dyn Er
     assert!(added.contains(&quoted));
     Ok(())
 }
+
+/// Break: put an answer of `co code` beside a call that failed before the messages, and they have no room.
+#[test]
+fn a_message_goes_before_an_answer_that_waits() -> Result<(), Box<dyn Error>> {
+    let chat = Chat::open()?;
+    let answers = chat
+        .home
+        .path()
+        .join(".cache/co/answers")
+        .join(CONVERSATION);
+    fs::create_dir_all(&answers)?;
+    let kept = answers.join("1-1.json");
+    let code = "x".repeat(9_600);
+    let answer = format!(
+        r#"{{"whose":{{"owed":"main"}},"begins":{{"known_as":"a","text":""}},"look":null,"text":"{code}"}}"#
+    );
+    fs::write(&kept, answer)?;
+    let said: Said = serde_json::from_str(&chat.failed("")?)?;
+    let said = said.hook_specific_output.additional_context;
+    assert!(said.contains(WORDS), "{said}");
+    assert!(!said.contains(&code) && kept.exists(), "{said}");
+    Ok(())
+}

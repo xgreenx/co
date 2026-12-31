@@ -1,8 +1,10 @@
 //! The answer of `co code` comes by the hook behind its call, whatever the line does with what the command prints.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::Write as _,
+    path::PathBuf,
     process::{
         Command,
         Stdio,
@@ -10,6 +12,11 @@ use std::{
     thread,
 };
 
+use co_core::Home;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -80,6 +87,34 @@ struct Printed {
     stdout: String,
 }
 
+/// An answer that waits, as its file holds it.
+#[derive(Deserialize, Serialize)]
+struct Waiting {
+    whose: Whose,
+    begins: BTreeMap<String, String>,
+    look: Option<String>,
+    text: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Whose {
+    ran: Ran,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Ran {
+    line: String,
+    since: Timestamp,
+}
+
+/// A line that went on in the background.
+#[derive(Deserialize, Serialize)]
+struct Awaited {
+    line: String,
+    by: String,
+    at: Timestamp,
+}
+
 /// A conversation whose calls have the hooks behind them, and what its session shows of one output.
 struct Chat<'w> {
     world: &'w World,
@@ -109,6 +144,11 @@ impl<'w> Chat<'w> {
 
     /// `line` in a shell as Claude Code starts one; `$CO` is the program.
     fn shell(&self, line: &str) -> Outcome<Command> {
+        self.shell_with(line, " < /dev/null")
+    }
+
+    /// The same, where the line reads its `input` from there, or what the test writes.
+    fn shell_with(&self, line: &str, input: &str) -> Outcome<Command> {
         let mut shell = self.command(self.world.command(&[]));
         let program = shell.get_program().to_owned();
         let envs: Vec<_> = shell
@@ -123,7 +163,7 @@ impl<'w> Chat<'w> {
             };
         }
         let typed = format!(
-            "true && eval {} < /dev/null && pwd -P >| /dev/null",
+            "true && eval {}{input} && pwd -P >| /dev/null",
             shlex::try_quote(line)?
         );
         shell
@@ -135,6 +175,21 @@ impl<'w> Chat<'w> {
 
     fn runs(&self, line: &str) -> Outcome<Done> {
         Done::of(self.shell(line)?.output()?)
+    }
+
+    /// The folder of the answers that wait for it.
+    fn answers(&self) -> PathBuf {
+        let home = Home::at(self.world.folder.path());
+        home.cache("co/answers").join(self.name)
+    }
+
+    /// Makes the one answer that waits so much older.
+    fn waits_since(&self, earlier: SignedDuration) -> Outcome {
+        let mut waits = fs::read_dir(self.answers())?;
+        let path = waits.next().ok_or("no answer")??.path();
+        let mut waiting: Waiting = serde_json::from_str(&fs::read_to_string(&path)?)?;
+        waiting.whose.ran.since -= earlier;
+        Ok(fs::write(path, serde_json::to_string(&waiting)?)?)
     }
 
     /// What the hook `name` adds for `input`.
@@ -300,8 +355,8 @@ fn an_answer_that_no_hook_brings_is_printed() -> Outcome {
     Ok(())
 }
 
-/// Breaks: give a subagent's answer to its session or to another subagent, or the session's to a subagent; or count what a
-/// subagent read as read by its session.
+/// Breaks: give a subagent's answer to its session or to another subagent, or the session's to a subagent; count what a
+/// subagent read as read by its session; or keep from it what the index did not read, since its session knows that.
 #[test]
 fn a_subagent_gets_its_own_answer() -> Outcome {
     let world = World::new()?;
@@ -317,6 +372,10 @@ fn a_subagent_gets_its_own_answer() -> Outcome {
     let told = chat.behind(own, "", Some("a1"))?.updated_tool_output.stdout;
     assert!(told.contains(STOP), "{told}");
     assert!(!told.contains("fn last() {}"), "{told}");
+    assert!(
+        told.contains("The code below `mac/` was not read."),
+        "{told}"
+    );
     chat.runs(own)?;
     let told = chat.behind(own, "", None)?.updated_tool_output.stdout;
     assert!(told.contains(STOP), "{told}");
@@ -367,23 +426,48 @@ fn an_answer_without_room_waits_for_the_next_call() -> Outcome {
     Ok(())
 }
 
-/// Break: look for the answer of a line that went on in the background behind its own call alone.
+/// Breaks: look for the answer of a line that went on in the background behind its own call alone; know it by the last shell of a
+/// pipe, which begins late; or take the answer of the same line that a subagent runs later.
 #[test]
 fn an_answer_from_the_background_comes_with_a_later_call() -> Outcome {
     let world = World::new()?;
     let chat = Chat::open(&world)?;
-    let line = "\"$CO\" code stop";
+    let line = "read go; \"$CO\" code stop | tail -1";
     let gone = Response {
         background_task_id: Some("b1"),
         ..Response::default()
     };
+    // It goes on once the hook ran behind its call.
+    let mut shell = chat
+        .shell_with(line, "")?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()?;
     let told = chat.answered(line, None, gone)?;
     assert_eq!(told.updated_tool_output.stdout, "");
-    chat.runs(line)?;
+    let mut stdin = shell.stdin.take().ok_or("no standard input")?;
+    stdin.write_all(b"go\n")?;
+    drop(stdin);
+    assert!(shell.wait()?.success());
     let sub = chat.behind("ls", "", Some("a1"))?;
     assert_eq!(sub.updated_tool_output.stdout, "");
     let told = chat.behind("ls", "", None)?.updated_tool_output.stdout;
     assert!(told.contains(STOP), "{told}");
+
+    // The hook heard of the first run long before the second one.
+    let kept = chat.answers().join("awaited.jsonl");
+    let mut awaited: Awaited = serde_json::from_str(fs::read_to_string(&kept)?.trim())?;
+    awaited.at -= SignedDuration::from_mins(1);
+    fs::write(&kept, serde_json::to_string(&awaited)? + "\n")?;
+    let mut second = chat.shell_with(line, " < /dev/null")?;
+    second.stdout(Stdio::null()).status()?;
+    let main = chat.behind("ls", "", None)?.updated_tool_output.stdout;
+    assert_eq!(main, "");
+    let told = chat
+        .behind(line, "", Some("a1"))?
+        .updated_tool_output
+        .stdout;
+    assert!(told.contains("`stop`"), "{told}");
     Ok(())
 }
 
@@ -418,25 +502,22 @@ fn an_answer_that_nobody_read_is_none_that_was_read() -> Outcome {
         Asks(&world).goes_on(r#"{"type":"system","subtype":"compact_boundary"}"#)?;
     }
 
-    chat.runs(line)?;
-    let answers = world
-        .folder
-        .path()
-        .join(".cache/co/answers")
-        .join(Asks::NAME);
-    let kept = fs::read_dir(&answers)?.next().ok_or("no answer")??.path();
-    fs::rename(&kept, answers.join("01000000000000000000-1.json"))?;
-    let input = Input {
-        hook_event_name: "PostToolUse",
-        tool_name: "Bash",
-        tool_use_id: "toolu_1",
-        tool_input: Typed { command: line },
-        tool_response: Some(Response::default()),
-        duration_ms: Some(10),
-        ..Input::default()
-    };
-    let told = chat.hook("post", input)?.updated_tool_output.stdout;
-    assert_eq!(told, "");
+    // A hook may come some seconds after its call, but none comes to a call from long before.
+    for (earlier, comes) in [(40, true), (3_600, false)] {
+        chat.runs(line)?;
+        chat.waits_since(SignedDuration::from_secs(earlier))?;
+        let input = Input {
+            hook_event_name: "PostToolUse",
+            tool_name: "Bash",
+            tool_use_id: "toolu_1",
+            tool_input: Typed { command: line },
+            tool_response: Some(Response::default()),
+            duration_ms: Some(10),
+            ..Input::default()
+        };
+        let told = chat.hook("post", input)?.updated_tool_output.stdout;
+        assert_eq!(told.contains("`stop`"), comes, "{earlier}: {told}");
+    }
     Ok(())
 }
 
@@ -449,12 +530,7 @@ fn calls_side_by_side_take_each_answer_once() -> Outcome {
     for _ in 0..4 {
         chat.runs(line)?;
     }
-    let answers = world
-        .folder
-        .path()
-        .join(".cache/co/answers")
-        .join(Asks::NAME);
-    fs::write(answers.join("0-1.json"), "{")?;
+    fs::write(chat.answers().join("0-1.json"), "{")?;
     let told: Vec<String> = thread::scope(|scope| {
         let hooks: Vec<_> = (0..8)
             .map(|_| {
@@ -472,6 +548,24 @@ fn calls_side_by_side_take_each_answer_once() -> Outcome {
             .collect::<Result<_, String>>()
     })?;
     assert_eq!(told.concat().matches(STOP).count(), 4, "{told:?}");
+    Ok(())
+}
+
+/// Break: lose an answer whose hook was ended before it had printed it, or count that as read.
+#[test]
+fn an_answer_of_a_hook_that_was_ended_comes_again() -> Outcome {
+    let world = World::new()?;
+    let chat = Chat::open(&world)?;
+    let line = "\"$CO\" code stop";
+    chat.runs(line)?;
+    let mut waits = fs::read_dir(chat.answers())?;
+    let kept = waits.next().ok_or("no answer")??.path();
+    // No process has this id.
+    let taken = kept.with_extension(format!("taken-{}", i32::MAX));
+    fs::rename(&kept, &taken)?;
+    let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
+    assert!(told.contains(STOP), "{told}");
+    assert!(fs::read_dir(chat.answers())?.next().is_none());
     Ok(())
 }
 
