@@ -135,6 +135,7 @@ use co_cli::{
                 Passed,
                 Reviews,
                 Tries,
+                station::Indexed,
             },
             turn::Turn,
             unpinned::Takes,
@@ -5926,7 +5927,7 @@ impl Tries for Versions {
             false => Ok(Passed::Read {
                 records: 3,
                 reviews: Reviews::NoStore,
-                index: None,
+                index: Indexed::NotTried("no compiler".to_owned()),
             }),
         }
     }

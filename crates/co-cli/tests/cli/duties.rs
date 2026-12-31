@@ -293,7 +293,7 @@ fn a_trial_says_whether_it_went_through_the_open_requests_and_made_an_index() {
         }
         .to_string()
     };
-    let says = |reviews| tells(reviews, None);
+    let says = |reviews| tells(reviews, Indexed::Made(7));
     assert!(says(Reviews::NoStore).contains("looked at no review"));
     assert!(says(Reviews::Unreached).contains("is not known"));
     let seats = Seats {
@@ -303,11 +303,9 @@ fn a_trial_says_whether_it_went_through_the_open_requests_and_made_an_index() {
     };
     assert!(says(Reviews::Found(seats)).contains("went through 2 open requests"));
     let index = |index| tells(Reviews::NoStore, index);
-    assert!(index(None).contains("no compiler is laid"));
     assert!(
-        index(Some(Indexed::Made(7)))
-            .ends_with("; it made an index of callers of 7 bytes")
+        index(Indexed::Made(7)).ends_with("; it made an index of callers of 7 bytes")
     );
     let down = Indexed::NotTried("a host is down".to_owned());
-    assert!(index(Some(down)).ends_with("no index of callers was tried: a host is down"));
+    assert!(index(down).ends_with("no index of callers was tried: a host is down"));
 }

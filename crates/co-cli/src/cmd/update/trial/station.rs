@@ -17,10 +17,9 @@ use std::{
         Command as Process,
         Stdio,
     },
-    time::{
-        Duration,
-        Instant,
-    },
+    sync::mpsc,
+    thread,
+    time::Duration,
 };
 
 use co_callers::STOP;
@@ -40,15 +39,19 @@ use co_sys::{
     NewSession as _,
 };
 
-use crate::cmd::{
-    daemon::compiler::beside::{
-        Came,
-        INDEX,
+use crate::{
+    cmd::{
+        daemon::compiler::beside::{
+            Came,
+            INDEX,
+        },
+        update::{
+            CURRENT,
+            trial::Samples,
+            version::Tail,
+        },
     },
-    update::{
-        CURRENT,
-        version::Tail,
-    },
+    unwound::Unwound,
 };
 
 /// The files of the project.
@@ -60,12 +63,6 @@ const FILES: [(&str, &str); 4] = [
 ];
 /// The function that the project calls.
 const CALLED: &[u8] = b"depart";
-/// What serves its packages.
-const HOSTS: [&str; 3] = [
-    "https://github.com/xgreenx/co/info/refs?service=git-upload-pack",
-    "https://index.crates.io/config.json",
-    "https://static.crates.io/crates/thiserror/thiserror-2.0.21.crate",
-];
 /// How long a host may take to answer, and one call of git.
 const CALL: Duration = Duration::from_secs(30);
 /// How long a build that was told to stop may take to end all that runs in its sandbox.
@@ -80,12 +77,24 @@ pub struct Station {
     pub program: PathBuf,
     /// Its folder, which is there and holds nothing yet.
     pub folder: PathBuf,
-    /// The compiler that the program is told to take.
-    pub toolchain: PathBuf,
+    /// The folder of what the program brings for its trial: how it is asked for an index, and which compiler it reads with.
+    pub samples: PathBuf,
+    /// The folder of the compilers that are laid, each by its number.
+    pub toolchains: PathBuf,
+    /// The environment of the program.
+    pub env: Env,
     /// The addresses that have to answer before it is a fault that no index comes.
     pub hosts: Vec<String>,
     /// How long the build may take.
     pub longest: Duration,
+}
+
+/// What ends the wait for the build.
+enum Ends {
+    /// Its own end.
+    Itself,
+    /// A signal that ends the trial.
+    Signal(i32),
 }
 
 /// What came of it, where the program did no wrong.
@@ -98,43 +107,29 @@ pub enum Indexed {
 }
 
 impl Station {
-    /// The trial of `program` in `folder`, with the newest compiler laid in `toolchains`: the program came from that. None
-    /// where none is laid, as where another company or a test of ours tries a program.
-    pub fn of(
-        program: &Path,
-        folder: PathBuf,
-        toolchains: &Path,
-    ) -> io::Result<Option<Station>> {
-        let Some(laid) = fs::read_dir(toolchains).if_there()? else {
-            return Ok(None);
-        };
-        let mut newest = None;
-        for entry in laid {
-            let entry = entry?;
-            let name = entry.file_name();
-            let numbers = name
-                .to_str()
-                .map(|name| name.split('.').map(str::parse::<u32>));
-            let version =
-                numbers.and_then(|numbers| numbers.collect::<Result<Vec<_>, _>>().ok());
-            if let Some(version) = version.filter(|version| version.len() == 3) {
-                newest = newest.max(Some((version, entry.path())));
-            }
-        }
-        let Some((_, toolchain)) = newest else {
-            return Ok(None);
-        };
-        Ok(Some(Station {
-            program: program.to_owned(),
-            folder,
-            toolchain: toolchain.canonicalize()?,
-            hosts: HOSTS.map(str::to_owned).to_vec(),
-            longest: Duration::from_secs(5 * 60),
-        }))
-    }
+    /// What serves the packages of the project.
+    pub const HOSTS: [&str; 3] = [
+        "https://github.com/xgreenx/co/info/refs?service=git-upload-pack",
+        "https://index.crates.io/config.json",
+        "https://static.crates.io/crates/thiserror/thiserror-2.0.21.crate",
+    ];
+    /// How long the build of a version may take.
+    pub const LONGEST: Duration = Duration::from_secs(5 * 60);
 
-    /// Has the program make the index; refused where it does wrong.
-    pub fn run(&self) -> Result<Indexed, Refusal> {
+    /// Has the program make the index; refused where it does wrong, or where a signal ends the trial.
+    pub fn run(&self, unwound: &Unwound) -> Result<Indexed, Refusal> {
+        let named = self.samples.join(Samples::COMPILER);
+        let version = fs::read_to_string(&named)
+            .map_err(|e| Refusal::new(format!("{}: {e}", named.display())))?;
+        // A program that another machine built may read with a compiler that nothing laid here yet.
+        let toolchain = self.toolchains.join(version.trim());
+        let Some(toolchain) = toolchain.canonicalize().if_there().map_err(self.at())?
+        else {
+            return Ok(Indexed::NotTried(format!(
+                "it reads code with Rust {}, which co has not laid here",
+                version.trim()
+            )));
+        };
         let free = self.folder.free_space().map_err(self.at())?;
         if free < FREE {
             return Ok(Indexed::NotTried(format!(
@@ -146,9 +141,9 @@ impl Station {
         if let Some(why) = self.silent()? {
             return Ok(Indexed::NotTried(why));
         }
-        match self.index() {
+        match self.index(&toolchain, unwound) {
             // A host may have gone meanwhile.
-            Err(fault) => match self.silent()? {
+            Err(fault) if unwound.caught().is_none() => match self.silent()? {
                 Some(why) => Ok(Indexed::NotTried(why)),
                 None => Err(fault),
             },
@@ -194,7 +189,9 @@ impl Station {
         }
         let git = |args: &[&str]| {
             let known = ["-c", "user.name=trial", "-c", "user.email=trial@localhost"];
-            let git = Command::git(known.iter().chain(args), CALL).cwd(&project);
+            let git = Command::git(known.iter().chain(args), CALL)
+                .cwd(&project)
+                .env(self.env.clone().real().own_git());
             System::default().run(&git).and_then(Done::checked)
         };
         git(&["init", "--quiet"])?;
@@ -204,7 +201,7 @@ impl Station {
         Ok((project, String::from_utf8_lossy(&commit).trim().to_owned()))
     }
 
-    fn index(&self) -> Result<Indexed, Refusal> {
+    fn index(&self, toolchain: &Path, unwound: &Unwound) -> Result<Indexed, Refusal> {
         let (project, commit) = self.lay()?;
         let build = self.folder.join("build");
         let (came, said) = (build.with_extension("came"), self.folder.join("said"));
@@ -213,15 +210,16 @@ impl Station {
         symlink(&self.program, &program).map_err(self.at())?;
         let log = File::create(&said).map_err(self.at())?;
         // Each step of the build is a line with its time once it has ended.
-        let mut env = Env::current();
+        let mut env = self.env.clone();
         env.0
             .insert("RUST_LOG".into(), "warn,co_callers=info".into());
-        let began = Instant::now();
-        let mut child = Process::new(&program)
-            .args(["callers", "make", "--toolchain"])
-            .args([&self.toolchain, &build])
+        let mut child = Process::new("/bin/sh")
+            .arg(self.samples.join(Samples::INDEX))
+            .args([&program, toolchain, &build])
             .arg(&commit)
             .arg(&came)
+            // Where nobody is left to stop it.
+            .arg((self.longest + STOPS).as_secs().to_string())
             .current_dir(&project)
             .env_clear()
             .envs(env.0)
@@ -235,18 +233,34 @@ impl Station {
             let text = fs::read(&said).unwrap_or_default();
             Tail(&String::from_utf8_lossy(&text)).to_string()
         };
-        if let Err(watch) = Exited::watch(&child).within(self.longest) {
+        let (tells, told) = mpsc::channel();
+        let signals = tells.clone();
+        let signal = unwound.notify(move |signal| {
+            signals.send(Ends::Signal(signal)).ok();
+        });
+        let exited = Exited::watch(&child);
+        thread::spawn(move || {
+            if exited.within(Duration::MAX).is_ok() {
+                tells.send(Ends::Itself).ok();
+            }
+        });
+        let ends = told.recv_timeout(self.longest);
+        drop(signal);
+        if !matches!(ends, Ok(Ends::Itself)) {
             // The program ends what runs in its sandbox, and then itself.
             File::create(build.with_extension(STOP)).map_err(self.at())?;
-            if watch.within(STOPS).is_err() {
+            if !matches!(told.recv_timeout(STOPS), Ok(Ends::Itself)) {
                 child.kill().map_err(self.at())?;
             }
             child.wait().map_err(self.at())?;
-            return Err(Refusal::new(format!(
-                "it took longer than {:?}. It said last:\n{}",
-                began.elapsed().min(self.longest),
-                words()
-            )));
+            return Err(Refusal::new(match ends {
+                Ok(Ends::Signal(signal)) => format!("ended by signal {signal}"),
+                _ => format!(
+                    "it took longer than {:?}. It said last:\n{}",
+                    self.longest,
+                    words()
+                ),
+            }));
         }
         let ended = child.wait().map_err(self.at())?;
         let told = fs::read(&came).if_there().map_err(self.at())?;

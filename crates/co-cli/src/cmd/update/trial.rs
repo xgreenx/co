@@ -37,6 +37,7 @@ use std::{
     },
 };
 
+use co_callers::Compiler;
 use co_core::{
     At,
     Command,
@@ -156,8 +157,8 @@ pub enum Passed {
         records: usize,
         /// What it found of the reviews of the company's open requests.
         reviews: Reviews,
-        /// What came of the index of callers that it was to make; none where no compiler is laid for that.
-        index: Option<Indexed>,
+        /// What came of the index of callers that it was to make.
+        index: Indexed,
     },
     /// None: no version serves here.
     NoneServes,
@@ -201,12 +202,8 @@ impl fmt::Display for Passed {
             } => {
                 write!(
                     f,
-                    "read the {records} records that the version before left, and it {reviews}"
-                )?;
-                match index {
-                    Some(index) => write!(f, "; {index}"),
-                    None => f.write_str("; no index of callers was tried, for no compiler is laid for one"),
-                }
+                    "read the {records} records that the version before left, and it {reviews}; {index}"
+                )
             }
             Passed::NoneServes => {
                 f.write_str("read no record, for no version serves here")
@@ -228,15 +225,21 @@ pub(crate) struct Samples;
 impl Samples {
     /// The words of the call by which a program lays its own, before the folder.
     const CALL: [&str; 2] = ["update", "samples"];
+    /// The number of the compiler that the program reads code with.
+    const COMPILER: &str = "compiler.txt";
     const GITHUB: &str = "gh.sh";
+    /// How the program is asked for an index.
+    const INDEX: &str = "index.sh";
     const PLAN: &str = "plan.md";
     const REVIEW: &str = "review.json";
     const SPLIT: &str = "split.toml";
     const TURN: &str = "turn.json";
 
     /// Each file of this version.
-    const FILES: [(&str, &str); 5] = [
+    const FILES: [(&str, &str); 7] = [
+        (Samples::COMPILER, Compiler::SERVES.version()),
         (Samples::GITHUB, GITHUB),
+        (Samples::INDEX, include_str!("trial/index.sh")),
         (Samples::PLAN, include_str!("trial/plan.md")),
         (Samples::REVIEW, include_str!("trial/review.json")),
         (Samples::SPLIT, include_str!("trial/split.toml")),
@@ -304,14 +307,20 @@ impl Trial {
     }
 
     /// What came of the index that the program of `place` was to make.
-    fn index(&self, place: &Place) -> Result<Option<Indexed>, Refusal> {
-        let toolchains = self.home.work().join(BUILDS).join(TOOLCHAINS);
+    fn index(&self, place: &Place) -> Result<Indexed, Refusal> {
         let folder = place.folder.join("i");
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         fs::create_dir(&folder).map_err(at)?;
-        let station =
-            Station::of(&place.program, folder.clone(), &toolchains).map_err(at)?;
-        station.map(|station| station.run()).transpose()
+        let station = Station {
+            program: place.program.clone(),
+            folder: folder.clone(),
+            samples: place.folder.join(SAMPLES),
+            toolchains: self.home.work().join(BUILDS).join(TOOLCHAINS),
+            env: place.env(),
+            hosts: Station::HOSTS.map(str::to_owned).to_vec(),
+            longest: Station::LONGEST,
+        };
+        station.run(&place.unwound)
     }
 
     /// What the duties of the program of `place` read and found, and then its other steps. The open requests are gone through
@@ -411,6 +420,10 @@ impl Tries for Trial {
                 folder.display()
             ))
         };
+        // Before all other steps: some run beside each other, and read them.
+        place
+            .samples()
+            .map_err(|why| stays(Refusal::new(format!("samples: {why}"))))?;
         let passed = match self.duties().map_err(stays)? {
             Duties::Run => Some(self.beside(&place).map_err(stays)?),
             Duties::Without(passed) => {
@@ -579,7 +592,6 @@ impl Place<'_> {
 
     fn steps(&self) -> Result<(), Refusal> {
         let in_step = |step: &str, why: Refusal| Refusal::new(format!("{step}: {why}"));
-        self.samples().map_err(|why| in_step("samples", why))?;
         let base = self.first_commit().map_err(|why| in_step("store", why))?;
         let mut daemon = self.daemon().map_err(|why| in_step("daemon", why))?;
         self.plan(&base).map_err(|why| in_step("plan", why))?;
