@@ -1306,3 +1306,39 @@ fn a_run_taken_out_takes_those_of_its_job_along() -> Outcome {
     }
     Ok(())
 }
+
+/// Breaks: send a run what other words need, or leave out what its own do; lay the usual row over that of the repository; or start
+/// the script where there are rows, or rows where there are none.
+#[test]
+fn a_run_takes_along_what_its_words_need() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let says = Clippy { told: "", code: 0 };
+    let order = |command: &[&str]| -> Outcome<String> {
+        Ok(says.run_as(command, &queue, &bench, "")?.1)
+    };
+    let check = ["cargo", "check"];
+    assert!(order(&check)?.contains("\"row\":null"));
+
+    let rows = bench.folder().join("rows");
+    let usual = "[usual]\ntools = { loom = \"1.0\", shed = \"2.0\" }\n\
+                 [[usual.made]]\nfrom = [\"lock\"]\nrun = \"installs\"\n";
+    fs::write(&rows, usual)?;
+    let sent = order(&check)?;
+    assert!(sent.contains("\"loom\":\"1.0\""), "{sent}");
+    assert!(sent.contains("\"run\":\"installs\""), "{sent}");
+
+    let own = "[\"acme/Tool\"]\ntools = { loom = \"1.5\" }\nalone = \"port-1\"\nalone_when = \"^cargo test\"\n\
+               [[\"acme/Tool\".made]]\nfrom = [\".\"]\nrun = \"builds\"\n\
+               [[\"acme/Tool\".made]]\nfrom = [\".\"]\nrun = \"fills\"\nwhen = \"^cargo test\"\n";
+    fs::write(&rows, format!("{usual}{own}"))?;
+    for (command, tests) in [(check, false), (["cargo", "test"], true)] {
+        let sent = order(&command)?;
+        assert!(sent.contains(r#"{"loom":"1.5","shed":"2.0"}"#), "{sent}");
+        assert!(sent.contains("\"run\":\"builds\""), "{sent}");
+        assert!(!sent.contains("installs"), "{sent}");
+        for word in ["\"run\":\"fills\"", "\"alone\":\"port-1\""] {
+            assert_eq!(sent.contains(word), tests, "{word}: {sent}");
+        }
+    }
+    Ok(())
+}

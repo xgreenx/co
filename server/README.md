@@ -18,6 +18,8 @@ Each `co` calls the program that is built from its own commit, `/home/dev/progra
 | the caller | `<tree> <size>` and a pack of git's with what that tree lacks |
 | the server | `took <ms> <ms>` for the folder and for the files, `begins`, then what the command says |
 
+An order to run holds the command's `words` and its repository's `row` of `server.toml`, over the usual one, with the parts that these words need. It is `null` where the table has no `[usual]`: the machine's script then sets what the repository needs.
+
 The caller keeps its input open while the run is wanted: when that ends, the command ends too.
 
 - **The end** is the exit code alone, so nothing that a command prints counts as one: 252 for the time, 253 for the memory, 255 for a lost run, 254 for a command's own of these three, and 2 after a line `refused: <why>`.
@@ -59,7 +61,10 @@ A server without the program of a commit says `lacks the program`. The daemon al
 - **The fingerprint:** `prepare` shows the machine's, and waits for your yes. Compare it with the one in your provider's panel. A script gives that one with `--fingerprint`.
 - **What each machine gets:** the user `dev` without sudo, whom the folder's `run-key` alone opens; a systemd manager of its own; the packages of a run's fence; Rust by `rustup` and a C compiler, which build the program of a version; a firewall that lets in port 22 alone; updates by themselves, with a restart at 5:00 where one needs it.
 - **What `server.toml` adds:** packages, Rust toolchains, tools with their checksum, and needs in your own shell lines.
-- **Its `starts`,** a script of your own, gets `<owner>/<name> <command>`: it sets what a repository needs, such as its version of Node, brings its packages, and starts the command. Rust lies in `~/.cargo/bin`, which the script puts on `PATH`. `MADE` names a folder for its notes, which stays as long as the branch's.
+- **What the runs of a repository need** stands in `[usual]` for all, and in the repository's row: tools and variables, an empty database, and what `made` makes, such as its packages. The file's own lines say what each key means. A version that the machine lacks keeps the run on your computer.
+  - **`made`** runs in the fence of the run, before its command, and its time counts to the run's. A line `== <what runs>` in the log stands before each.
+  - **Without `[usual]`** the script that `starts` names sets all that. It gets `<owner>/<name> <command>`, and `MADE` names a folder for its notes.
+  - **`alone`** is waited for before the run begins, so the wait counts to no limit. The lock is `/home/dev/work/<name>.alone`.
 - **A machine that you set up by hand** keeps its key: run `prepare` for it once. Until then `check` can't say who else than the runs may sign in.
 - **Another machine** is set up beside the old one, in the folder's `next`, and takes its place once it lacks nothing. Until then runs go to the old one.
 - **To read commits for the lints**, on x86-64 alone, `server.toml` needs two more: `typescript` with a link to `node`, as `npm install --prefix ~/.local/share/co-typescript --ignore-scripts typescript@7.1.2 && ln -sfn "$(command -v node)" ~/.local/share/co-typescript/node` lays them, and by `svm install` each version of solc that a project names, both as `dev`. Without one of them a commit that needs it stays unread. `[reads]` in `compiles.toml` names folders of your own machine, which the server does not get: keep a repository whose build reads one in `here`.

@@ -103,6 +103,25 @@ impl<'a> RunFolder<'a> {
         self.held.as_ref()
     }
 
+    /// The ids of what stands at `paths` in `commit`, in their order: a file's or a whole folder's. None where nothing does.
+    pub(crate) fn ids(
+        &self,
+        commit: &Sha,
+        paths: &[&Path],
+    ) -> Result<Vec<Option<Sha>>, RunFolderError> {
+        let asked = paths.iter().map(|path| match path.to_str() {
+            Some(".") => format!("{commit}^{{tree}}\n"),
+            _ => format!("{commit}:{}\n", path.display()),
+        });
+        let words = ["cat-file", "--batch-check=%(objectname)"];
+        let told = self
+            .repo
+            .fed(&words, asked.collect::<String>())?
+            .checked()?;
+        let told = String::from_utf8_lossy(&told.stdout);
+        Ok(told.lines().map(|line| line.parse().ok()).collect())
+    }
+
     /// Makes its files those of `tree`, for which `pack` brings what it lacked. A file that is equal is not written, so nothing
     /// is built anew for it. What the repository ignores stays, as what was built does; any other file goes. Gives their commit.
     pub fn lay(&mut self, tree: &Sha, pack: Vec<u8>) -> Result<Sha, RunFolderError> {

@@ -120,6 +120,7 @@ impl Door {
             branch: "work".to_owned(),
             hosted: None,
             runners: Runners::default(),
+            row: None,
         };
         let machine = Machine {
             silent,
@@ -274,6 +275,7 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
         branch: "work".to_owned(),
         hosted: None,
         runners: Runners::default(),
+        row: None,
     };
     let waits = folder.path().join("waits");
     let ended = nowhere.run(

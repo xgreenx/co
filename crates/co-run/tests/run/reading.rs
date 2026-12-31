@@ -144,7 +144,7 @@ fn a_commit_is_read_once_by_the_same_words() -> Outcome {
     let there = There::of(SETTINGS, (".gitignore", b"built\n"))?;
     let part = ["--part=30m"];
     assert_eq!(there.given(&part)?, Ok(None));
-    let forge = there.world.at("foundry");
+    let forge = there.world.at("tools/foundry");
     for version in ["1.9.0", "1.10.0"] {
         let programs = forge.join(version).join("bin");
         fs::create_dir_all(&programs)?;
@@ -347,7 +347,8 @@ fn a_call_for_an_answer_that_fails_says_so() -> Outcome {
 }
 
 /// The stand-ins of the server where a `co` is built: the limit, the fence, and a cargo that builds what `src` says.
-const BUILDS: [(&str, &str); 5] = [
+const BUILDS: [(&str, &str); 6] = [
+    ("rustup", "exit 0\n"),
     // macOS has neither of the two.
     ("flock", "exit 0\n"),
     ("sha256sum", "exec shasum -a 256 \"$@\"\n"),
@@ -358,7 +359,7 @@ const BUILDS: [(&str, &str); 5] = [
     (
         "bwrap",
         "echo \"$*\" > \"$HOME/fenced\"\nwhile [ \"$1\" != -- ]; do [[ \"$1 $3\" != '--bind '*/checkout ]] || at=$2; shift; done\n\
-         shift 6\ncd \"$at\" && exec \"$@\"\n",
+         shift 4\ncd \"$at\" && exec \"$@\"\n",
     ),
     (
         "cargo",
@@ -424,7 +425,13 @@ impl Builds {
 fn a_version_is_built_there_once_from_the_files_of_its_commit() -> Outcome {
     let builds = Builds::new()?;
     let clippy = "clippy/1.2.3/commit";
-    let first = [("src", "first\n"), ("same", "same\n"), (clippy, "a\n")];
+    let build = ("clippy/build.sh", "");
+    let first = [
+        ("src", "first\n"),
+        ("same", "same\n"),
+        (clippy, "a\n"),
+        build,
+    ];
     let first = builds.bench.commit(&first)?;
     let program = |commit: &Sha| builds.home.join("programs").join(commit.as_str());
     builds.installs(&first)??;
@@ -445,9 +452,11 @@ fn a_version_is_built_there_once_from_the_files_of_its_commit() -> Outcome {
     let fenced = fs::read_to_string(builds.home.join("fenced"))?;
     let home = builds.home.display();
     for says in [
-        format!("--ro-bind {home}/programs {home}/programs --ro-bind {home}/answers {home}/answers "),
+        format!(
+            "--ro-bind {home}/programs {home}/programs --ro-bind {home}/answers {home}/answers "
+        ),
         "--ro-bind /sys /sys --tmpfs /run/user ".to_owned(),
-        "timeout --kill-after=10 1800 /usr/local/bin/build-repositories xgreenx/co cargo build --release --locked ".to_owned(),
+        "timeout --kill-after=10 1800 bash -ec umask 022".to_owned(),
     ] {
         assert!(fenced.contains(&says), "{says}: {fenced}");
     }

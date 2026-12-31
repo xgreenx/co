@@ -320,6 +320,7 @@ fn a_run() {
                 let lanes = Lanes::of(&Build::at(there)).expect("the settings");
                 Starts::There(Box::new(Sends {
                     leaves: lanes.leaving().expect("what may leave").clone(),
+                    rows: away::rows(&at),
                     runners: co_run::Runners::default(),
                     github,
                     search: &away::Finds,

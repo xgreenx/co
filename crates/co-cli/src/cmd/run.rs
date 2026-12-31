@@ -133,6 +133,7 @@ use co_run::{
     Turn,
     What,
 };
+use co_server::ServerTable;
 use co_shown::PageFile;
 use co_store::{
     action::Endings,
@@ -945,6 +946,9 @@ impl<'c, 'e> Queue<'c, 'e> {
                 search: self,
                 runner: Arc::new(System::default()),
                 machine,
+                rows: ServerTable::of(self.company.build())
+                    .map_err(Refusal::of)?
+                    .and_then(ServerTable::rows),
                 searched: self.runs.searched(),
                 tests: self,
             })));

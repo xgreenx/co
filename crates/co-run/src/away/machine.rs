@@ -325,7 +325,10 @@ impl Opened<'_> {
         parts: &mut [Part<'_>],
     ) -> Result<Vec<Result<Ended, Stays>>, Stays> {
         let machine = self.machine;
-        let asks = || Asks::Run(job.command.clone());
+        let asks = || Asks::Run {
+            words: job.command.clone(),
+            row: job.row.clone(),
+        };
         match self.asks((job, asks()), files, waits, parts) {
             Ok(ends) => return Ok(ends),
             Err(Unrun::Stays(why)) => return Err(why),

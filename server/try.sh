@@ -54,7 +54,7 @@ asks() {
   wait "$run"
 }
 reading="{\"commit\":\"$commit\",\"words\":[]}"
-said=$(asks '{"run":["cargo","test"]}') || fails "the tests: $said"
+said=$(asks '{"run":{"words":["cargo","test"],"row":null}}') || fails "the tests: $said"
 [[ $said == *"1 passed"* ]] || fails "the tests: $said"
 asks "{\"give\":$reading}" > "$own/none" && fails "an answer that nobody made"
 [ ! -s "$own/none" ] || fails "what stands in the place of an answer"
