@@ -525,6 +525,14 @@ impl Mailroom {
         !self.asks_saying(text).is_empty()
     }
 
+    /// Whether an ask of the watcher's that says `text` is open and nobody read it, wherever it lies.
+    pub fn is_asked_unread(&self, text: &str) -> bool {
+        let mut open = self.index.inboxes.values().flat_map(Inbox::open);
+        open.any(|ask| {
+            ask.read.is_none() && ask.sent.sender == WATCHER && ask.sent.text == text
+        })
+    }
+
     /// How a message to whoever has `asks`, which lie at `address`, is addressed: by the member, or by the action's key, as
     /// the asks were.
     pub(crate) fn written_to(&self, address: &str, asks: &[MessageId]) -> String {

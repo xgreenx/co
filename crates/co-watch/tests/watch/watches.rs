@@ -15,6 +15,7 @@ use std::{
 
 use co_core::{
     Build,
+    Clock as _,
     Command,
     CommandRunner,
     Done,
@@ -22,15 +23,18 @@ use co_core::{
     MANAGER,
     RunError,
     System,
+    TEAM_LEAD,
 };
 use co_fixtures::{
     Program as _,
     logs::Warnings,
 };
+use co_messages::messages::record::Sent;
 use co_sys::Used;
 use co_watch::{
     duty::{
         Duty,
+        Passed,
         Tell,
     },
     tried::Failing,
@@ -46,8 +50,15 @@ use jiff::{
 };
 use tempfile::TempDir;
 
+use crate::duties::{
+    DEVELOPER,
+    Desk,
+};
+
 /// A watch at one minute that prints what the file `site` holds, and fails without it.
 const SITE: &str = "[[watch]]\nname = \"site\"\nrun = \"show\"\nargs = [\"site\"]\nevery = \"1m\"\npatience = \"3m\"\nto = \"manager\"\n";
+/// A research of a role of the desk's staff.
+const RESEARCH: &str = "developer/research/T-0001/Site";
 const NOON: &str = "2026-12-08T12:00:00Z";
 
 /// A main checkout whose program `show` prints a file, and what the duty over it remembers.
@@ -56,6 +67,8 @@ struct Bench {
     rows: String,
     told: WatchesTold,
     failing: Failing,
+    /// The messages that the duty tells by.
+    desk: Desk,
 }
 
 impl Bench {
@@ -71,6 +84,7 @@ impl Bench {
             rows: rows.to_owned(),
             told: WatchesTold::default(),
             failing: Failing::default(),
+            desk: Desk::new(),
         }
     }
 
@@ -80,7 +94,30 @@ impl Bench {
 
     fn duty<R>(&self, runner: R) -> Watches<R> {
         let watches = watches(self.main.path(), &self.rows).expect("the watches");
-        Watches::new(watches, self.main.path().to_owned(), runner, Env::current())
+        let main = self.main.path().to_owned();
+        let sends = self.desk.duties.sends.clone();
+        Watches::new(watches, main, runner, Env::current(), sends)
+    }
+
+    /// The messages that a turn of the duty sends `minute` minutes after noon, while `site` holds `text`.
+    fn sent_at(&self, minute: i64, text: &str) -> Vec<Sent> {
+        fs::write(self.at("site"), text).expect("the site");
+        self.desk
+            .now
+            .set(noon() + SignedDuration::from_mins(minute));
+        match self.desk.duties.turn(&mut self.duty(System::default())) {
+            Passed::Told(ids) => {
+                let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
+                sent.collect()
+            }
+            other => panic!("the turn did not run: {other:?}"),
+        }
+    }
+
+    /// The researches that a free member is called to.
+    fn calls(&self) -> Vec<String> {
+        let waiting = self.desk.room.read(|mailroom| mailroom.unrun_research());
+        waiting.iter().map(|one| one.action.to_string()).collect()
     }
 
     /// What is told `minute` minutes after noon, by a daemon that just began, while `site` holds `text`; nothing holds a site
@@ -327,4 +364,81 @@ fn a_table_that_names_one_twice_or_an_unknown_key_is_refused() {
     );
     assert!(refused(&format!("{SITE}time = 2\n")).contains("time"));
     assert!(refused(&SITE.replace("\"show\"", "\"../show\"")).contains("no name"));
+}
+
+/// Breaks: take an address that nobody reads, and the alarm is lost; or refuse a role, whose word a lead hears.
+#[test]
+fn a_table_whose_alarm_nobody_would_read_is_refused() {
+    let bench = Bench::new(SITE);
+    let read = |to: &str| {
+        let rows = SITE.replace("\"manager\"", &format!("{to:?}"));
+        watches(bench.main.path(), &rows)
+    };
+    for to in ["manager", "release-operator", RESEARCH] {
+        assert_eq!(read(to).expect("it is read").len(), 1, "{to}");
+    }
+    for to in [
+        "release-operatr",
+        "developer/work/T-0001/Menu",
+        "nobody/research/T-0001/Site",
+        "developer/research/T-0001",
+    ] {
+        let refused = read(to).expect_err("it is refused");
+        assert!(refused.contains("nobody reads"), "{refused}");
+    }
+}
+
+/// Breaks: leave an alarm at a research as a word that calls nobody; or let it wait there once all is well.
+#[test]
+fn an_alarm_for_a_research_calls_a_free_member_until_it_is_over() {
+    let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{RESEARCH:?}")));
+    bench.desk.works(&[], &[]);
+    assert_eq!(bench.sent_at(0, ""), []);
+    let alarm = bench.sent_at(1, "no answer");
+    assert_eq!(alarm.len(), 1, "{alarm:#?}");
+    assert_eq!(alarm[0].address, RESEARCH);
+    assert_eq!(bench.calls(), [RESEARCH]);
+
+    let over = bench.sent_at(2, "");
+    assert_eq!(over.len(), 1, "{over:#?}");
+    assert!(over[0].text.contains("all is well again"), "{over:#?}");
+    assert_eq!(bench.calls(), [""; 0]);
+}
+
+/// Breaks: leave a lead without an alarm that nobody read; tell it before the patience is over, twice, or though somebody
+/// read it; or leave the lead without its end.
+#[test]
+fn a_lead_hears_an_alarm_that_nobody_read() {
+    for is_read in [false, true] {
+        let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{RESEARCH:?}")));
+        bench.desk.works(&[], &[]);
+        let alarm = bench.sent_at(0, "no answer");
+        if is_read {
+            bench.desk.works(&[], &[(RESEARCH, DEVELOPER)]);
+            let (ids, at) = ([alarm[0].id], bench.desk.now.now().into());
+            let room = &bench.desk.room;
+            room.mark_read(DEVELOPER, &ids, at).expect("it is read");
+        }
+        assert_eq!(bench.sent_at(2, "no answer"), []);
+        let late = bench.sent_at(3, "no answer");
+        assert_eq!(late.len(), usize::from(!is_read), "{late:#?}");
+        for word in &late {
+            assert_eq!(word.address, TEAM_LEAD);
+            assert!(word.text.contains("\n> no answer"), "{}", word.text);
+        }
+        assert_eq!(bench.sent_at(4, "no answer"), []);
+        let over = bench.sent_at(5, "");
+        assert_eq!(over.len(), 1 + late.len(), "{over:#?}");
+    }
+}
+
+/// Break: tell a research that its watch can't read, by a notice, which calls nobody there.
+#[test]
+fn a_lead_hears_of_a_watch_for_a_research_that_cannot_read() {
+    let bench = Bench::new(&SITE.replace("\"manager\"", &format!("{RESEARCH:?}")));
+    let mut duty = bench.duty(System::default());
+    duty.pass(&mut WatchesTold::default(), noon())
+        .expect("a pass");
+    let to: Vec<&str> = duty.tried().iter().map(|one| &*one.to).collect();
+    assert_eq!(to, [TEAM_LEAD]);
 }

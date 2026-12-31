@@ -12,6 +12,7 @@ impl Starting<'_> {
     pub(crate) fn watches(&mut self) -> Result<(), Refusal> {
         let daemon = self.common.daemon;
         let main = daemon.main.clone();
+        let sends = self.duties.sends.clone();
         self.start_live(&daemon.parts.watches, move |watches| {
             (!watches.is_empty()).then(|| {
                 Watches::new(
@@ -19,6 +20,7 @@ impl Starting<'_> {
                     main.clone(),
                     System::default(),
                     Env::current(),
+                    sends.clone(),
                 )
             })
         })
