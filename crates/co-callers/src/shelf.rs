@@ -108,6 +108,8 @@ use older::Needed;
 const KEPT: Duration = Duration::from_secs(4 * 24 * 60 * 60);
 /// How many bytes all may take together before one goes that none needs.
 const MOST: u64 = 256 * 1024 * 1024;
+/// How many bytes those of the reviewed commits may take together, beside the others, before the oldest goes.
+const MOST_OF_REVIEWED: u64 = 1024 * 1024 * 1024;
 /// How many commits before a change's base the index may be that its lints are compared with.
 const BEHIND: &str = "--max-count=4000";
 /// How long git may take to list commits, or files of one.
@@ -967,7 +969,7 @@ impl Shelf {
     }
 
     /// The same, and the index of each head of `reviewed` stays too, the last one of an older maker where this one has none. They
-    /// take none of the room of the others.
+    /// take none of the room of the others, and have one of their own, in which the oldest goes first.
     pub fn keep_with_reviewed(
         &self,
         (heads, strangers): (&BTreeSet<Sha>, &BTreeMap<u64, Sha>),
@@ -991,8 +993,13 @@ impl Shelf {
         self.drop_older(&needed, &reviewed, newest.as_ref())?;
         let mut needed = needed.all;
         needed.extend(newest);
-        let mut kept = self.kept(&self.ending())?;
-        kept.retain(|commit, _| needed.contains(commit) || !reviewed.contains(commit));
+        let (judged, kept): (BTreeMap<Sha, Kept>, BTreeMap<Sha, Kept>) = self
+            .kept(&self.ending())?
+            .into_iter()
+            .partition(|(commit, _)| {
+                reviewed.contains(commit) && !needed.contains(commit)
+            });
+        judged.make_room_since(None, &needed, MOST_OF_REVIEWED)?;
         kept.make_room(&needed, MOST)?;
         self.kept(TESTS)?.make_room(&needed, MOST_OF_TESTS)?;
         self.kept(&Shelf::remarked())?
@@ -1802,19 +1809,33 @@ impl Noted for Unpacked {
 }
 
 /// The files of one kind.
-trait Room {
-    /// Lets go of those that are too old, and of the oldest beyond `most` bytes, but for the ones of `needed`.
-    fn make_room(self, needed: &BTreeSet<Sha>, most: u64) -> Result<(), ShelfError>;
+trait Room: Sized {
+    /// Lets go of those that were written before `since`, and of the oldest beyond `most` bytes, but for the ones of `needed`.
+    fn make_room_since(
+        self,
+        since: Option<SystemTime>,
+        needed: &BTreeSet<Sha>,
+        most: u64,
+    ) -> Result<(), ShelfError>;
+
+    /// The same with those that are too old.
+    fn make_room(self, needed: &BTreeSet<Sha>, most: u64) -> Result<(), ShelfError> {
+        self.make_room_since(SystemTime::now().checked_sub(KEPT), needed, most)
+    }
 }
 
 impl Room for BTreeMap<Sha, Kept> {
-    fn make_room(self, needed: &BTreeSet<Sha>, most: u64) -> Result<(), ShelfError> {
+    fn make_room_since(
+        self,
+        since: Option<SystemTime>,
+        needed: &BTreeSet<Sha>,
+        most: u64,
+    ) -> Result<(), ShelfError> {
         let (stay, mut may_go): (Vec<_>, Vec<_>) = self
             .into_iter()
             .partition(|(commit, _)| needed.contains(commit));
         let mut bytes: u64 = stay.iter().map(|(_, one)| one.bytes).sum();
         may_go.sort_unstable_by(|(_, one), (_, other)| other.cmp(one));
-        let since = SystemTime::now().checked_sub(KEPT);
         for (_, one) in may_go {
             bytes += one.bytes;
             if bytes > most || since.is_some_and(|since| one.written < since) {

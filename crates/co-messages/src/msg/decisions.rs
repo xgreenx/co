@@ -38,7 +38,7 @@ use co_ledger::{
         Moment,
         OwnRows,
         ReadLedger,
-        Since,
+        RowName,
         WORDS_DECIDE,
         Work,
     },
@@ -164,6 +164,9 @@ struct Looked {
 /// The plan of each open task a member is on.
 type Plans = Vec<(TaskId, Arc<Plan>)>;
 
+/// How often a start looks again where another look of the same chat came first.
+const LOOKS: usize = 3;
+
 /// What a member is shown now, and the line that records it.
 struct Look {
     ledger: Arc<Ledger>,
@@ -173,8 +176,10 @@ struct Look {
     /// How far the conversation that its chat runs holds those wider than for one task: none of them where no line tells it. A
     /// chat that keeps one conversation for all has them as far as the member was shown them, and none where it never was.
     wide: Option<u64>,
-    /// Whether a line tells it of that conversation.
-    is_marked: bool,
+    /// The last line of that conversation; for a chat that keeps one for all, the member's.
+    mark: Option<DecisionsShown>,
+    /// Those of its open rows that the conversation works on: all of them where the chat keeps one for all.
+    own: OwnRows,
     shown: DecisionsShown,
     /// All that its chat runs.
     runs: Vec<Action>,
@@ -283,12 +288,13 @@ impl StoreDecisions {
             let last = mailroom.decisions_shown(session).cloned();
             let runs: Vec<Action> = mailroom.run_by(session).cloned().collect();
             let mark = match keeper {
-                Some(keeper) => mailroom.wide_shown_in(session, (keeper, began)),
-                None => last.as_ref().and_then(|last| last.wide),
+                Some(keeper) => mailroom.decisions_shown_in(session, (keeper, began)),
+                None => last.clone(),
             };
             (last, runs, mark)
         });
-        let wide = mark.or(keeper.map(|_| 0));
+        let wide = mark.as_ref().and_then(|mark| mark.wide);
+        let wide = wide.or(keeper.map(|_| 0));
         let (mut rows, plans) = self.rows(member)?;
         let stopped = match &roster.hold {
             Some(hold) => {
@@ -296,10 +302,19 @@ impl StoreDecisions {
             }
             None => OwnRows::default(),
         };
+        let works_on = |task: &TaskId, row: &RowName| {
+            let mut rows = known.into_iter().flatten().filter_map(|one| one.act.row());
+            rows.any(|one| one.task == *task && one.row == row.to_string())
+        };
+        let own = match keeper {
+            Some(_) => rows.clone().take_held(works_on),
+            None => rows.clone(),
+        };
         let shown = DecisionsShown {
             member: member.as_str().to_owned(),
             up_to: ledger.lines(),
             rows,
+            here: None,
             wide: Some(ledger.lines()),
             kept_by: keeper.cloned(),
             began,
@@ -310,7 +325,8 @@ impl StoreDecisions {
             log,
             last,
             wide,
-            is_marked: mark.is_some(),
+            mark,
+            own,
             shown,
             runs,
             stopped,
@@ -335,15 +351,21 @@ impl StoreDecisions {
         Ok(exchanged.contains(member.as_str()))
     }
 
-    /// Of `look`'s decisions those that hold at `now` and were not shown by `since`.
-    fn held<'l>(
-        &self,
-        look: &'l Look,
-        since: Option<Since<'_>>,
-        now: Timestamp,
-    ) -> Vec<Held<'l>> {
-        look.ledger
-            .unseen(&look.shown.rows, since, &self.moment(look, now))
+    /// Of `look`'s decisions those that are new at `now`: for a row that the conversation works on what that one does not hold,
+    /// and for another row what the member was shown nowhere.
+    fn new<'l>(&self, look: &'l Look, now: Timestamp) -> Vec<Held<'l>> {
+        let moment = self.moment(look, now);
+        let mark = look.mark.as_ref().map(DecisionsShown::since_here);
+        let mut new = look.ledger.unseen(&look.own, mark, &moment);
+        let last = look.last.as_ref().map(DecisionsShown::since);
+        let others = look.ledger.unseen(&look.shown.rows, last, &moment);
+        new.extend(
+            others
+                .into_iter()
+                .filter(|held| !look.own.under(held.reach.level())),
+        );
+        new.sort_by(|one, other| one.decision.id.cmp(&other.decision.id));
+        new
     }
 
     /// `now`, with the plans `look` read.
@@ -421,67 +443,21 @@ impl StoreDecisions {
             )
             .map_err(|unappended| unappended.or(Refusal::from))
     }
-}
 
-impl Decisions for StoreDecisions {
-    /// Of two looks at one moment only one sends the notice. While the store's journal stands and the member's
-    /// chat runs the same as at its last look, as at most commands it runs, nothing else is read. A store without a journal is
-    /// read each time.
-    fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
-        let journal = self.journal()?;
-        let runs: Vec<Action> = self
-            .room
-            .read(|mailroom| mailroom.run_by(member.as_str()).cloned().collect());
-        let looked = self.looked.lock().whole();
-        if let Some(looked) = looked
-            .get(member)
-            .filter(|last| Some(last.journal) == journal && last.runs == runs)
-        {
-            return Ok(looked.log.clone());
-        }
-        drop(looked);
-        // They are laid in once its chat goes on with a piece; till then nothing records them as shown.
-        if self.is_between_pieces(member)? {
-            return Ok(self.ledger()?.1);
-        }
-        let now = self.clock.now();
-        let look = self.look(member, now)?;
-        let held = self.held(&look, look.last.as_ref().map(DecisionsShown::since), now);
-        let wide = self.wide(member, &look, now)?;
-        let lists = [(Which::New, &held), (Which::Wide, &wide)]
-            .map(|(which, held)| List { which, held });
-        let [new, wide] = &lists;
-        let mut texts = new.parts();
-        texts.extend(wide.within(HookRoom::hook().half()));
-        // A row given up is no news, but a row that comes back to its owner is.
-        let last = look.last.as_ref();
-        let kept =
-            look.is_marked && last.is_some_and(|last| last.rows == look.shown.rows);
-        let news = !texts.is_empty() || !kept;
-        // Where another look came first, which may have read less, the next post looks again.
-        let told =
-            !news || self.record(look.shown, &look.runs, look.last.as_ref(), texts)?;
-        if let Some(journal) = journal.filter(|_| told) {
-            let looked = Looked {
-                journal,
-                runs: look.runs,
-                log: look.log.clone(),
-            };
-            self.looked.lock().whole().insert(member.clone(), looked);
-        }
-        Ok(look.log)
-    }
-
-    fn in_force(
+    /// The text of all that hold for `member`'s open rows, within `room`; none where another look recorded one since this one read,
+    /// so that nothing is sent of what the text says to follow.
+    fn told_in_force(
         &self,
         member: &CompanySession,
         mut room: HookRoom,
-    ) -> Result<Option<String>, Refusal> {
+    ) -> Result<Option<Option<String>>, Refusal> {
         let now = self.clock.now();
         let mut look = self.look(member, now)?;
         // This text has none of the wider ones, so those that came since still come as a message.
         look.shown.wide = look.wide.or(look.shown.wide);
-        let held = self.held(&look, None, now);
+        let held = look
+            .ledger
+            .unseen(&look.shown.rows, None, &self.moment(&look, now));
         let list = List {
             which: Which::InForce,
             held: &held,
@@ -513,10 +489,78 @@ impl Decisions for StoreDecisions {
             (None, Some(stopped)) => Some(format!("{}\n{stopped}", *WORDS_DECIDE)),
             (decided, None) => decided,
         };
-        if text.is_some() && all_told {
-            self.record(look.shown, &look.runs, look.last.as_ref(), parts)?;
+        let is_told = text.is_none()
+            || !all_told
+            || self.record(look.shown, &look.runs, look.last.as_ref(), parts)?;
+        Ok(is_told.then_some(text))
+    }
+}
+
+impl Decisions for StoreDecisions {
+    /// Of two looks at one moment only one sends the notice. While the store's journal stands and the member's
+    /// chat runs the same as at its last look, as at most commands it runs, nothing else is read. A store without a journal is
+    /// read each time.
+    fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
+        let journal = self.journal()?;
+        let runs: Vec<Action> = self
+            .room
+            .read(|mailroom| mailroom.run_by(member.as_str()).cloned().collect());
+        let looked = self.looked.lock().whole();
+        if let Some(looked) = looked
+            .get(member)
+            .filter(|last| Some(last.journal) == journal && last.runs == runs)
+        {
+            return Ok(looked.log.clone());
         }
-        Ok(text)
+        drop(looked);
+        // They are laid in once its chat goes on with a piece; till then nothing records them as shown.
+        if self.is_between_pieces(member)? {
+            return Ok(self.ledger()?.1);
+        }
+        let now = self.clock.now();
+        let mut look = self.look(member, now)?;
+        look.shown.here = (look.own != look.shown.rows).then(|| look.own.clone());
+        let look = look;
+        let held = self.new(&look, now);
+        let wide = self.wide(member, &look, now)?;
+        let lists = [(Which::New, &held), (Which::Wide, &wide)]
+            .map(|(which, held)| List { which, held });
+        let [new, wide] = &lists;
+        let mut texts = new.parts();
+        texts.extend(wide.within(HookRoom::hook().half()));
+        // A row given up is no news, but a row that comes back to its owner is.
+        let kept = look
+            .mark
+            .as_ref()
+            .is_some_and(|mark| mark.wide.is_some() && mark.rows == look.shown.rows);
+        let news = !texts.is_empty() || !kept;
+        // Where another look came first, which may have read less, the next post looks again.
+        let told =
+            !news || self.record(look.shown, &look.runs, look.last.as_ref(), texts)?;
+        if let Some(journal) = journal.filter(|_| told) {
+            let looked = Looked {
+                journal,
+                runs: look.runs,
+                log: look.log.clone(),
+            };
+            self.looked.lock().whole().insert(member.clone(), looked);
+        }
+        Ok(look.log)
+    }
+
+    fn in_force(
+        &self,
+        member: &CompanySession,
+        room: HookRoom,
+    ) -> Result<Option<String>, Refusal> {
+        for _ in 0..LOOKS {
+            if let Some(text) = self.told_in_force(member, room)? {
+                return Ok(text);
+            }
+        }
+        Err(Refusal::new(
+            "another look of the same chat came between each time",
+        ))
     }
 
     fn stopped(

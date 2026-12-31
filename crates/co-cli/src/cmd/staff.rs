@@ -1880,8 +1880,8 @@ impl CardArgs {
                     room.take(&own);
                     text.push_str(&own);
                 }
-                // A terminal prints all, whatever its member's chat holds.
-                let goes_on = self.hook && desk.start == Start::Same;
+                // A terminal prints all, whatever its member's chat holds, and one that begins holds none.
+                let goes_on = self.hook && desk.start == Start::Same && !desk.began_empty;
                 match desk.stands.decided(room, goes_on) {
                     Ok(None) => {}
                     Ok(Some(decided)) => text.push_str(&format!("{GAP}{decided}\n")),

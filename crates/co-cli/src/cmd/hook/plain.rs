@@ -485,8 +485,9 @@ impl HookAdditions<'_> {
     }
 
     /// Adds what `look` finds for the call of the hook's input `text`, of which the conversation reads what `seen` holds: the
-    /// whole functions, behind the output where `roomy` has more room than the hook's own text has after `added`. Else the line that names `co code`, where the call searched for a name of the index. One that
-    /// takes longer than it may is written down, and a line says so.
+    /// whole functions, behind the output where `roomy` has more room than the hook's own text has after `added`. Else the line
+    /// that names `co code`, where the call searched for a name of the index. One that takes longer than it may is written down,
+    /// and a line says so.
     pub(crate) fn add_beside(
         &self,
         look: &PlainCode,

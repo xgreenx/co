@@ -267,6 +267,37 @@ fn the_index_of_a_reviewed_head_stays_without_its_request() {
     assert!(!own.exists() && !case.folder().join("strangers/7").exists());
 }
 
+/// Breaks: let the indexes of reviewed heads take any room, and a busy repository fills the disk; or let the newest go first.
+#[test]
+fn the_indexes_of_reviewed_heads_have_a_room_of_their_own() {
+    let case = Case::new();
+    let index_of = |commit: &Sha| {
+        let names = case.folder().names().into_iter();
+        let mut its = names.filter(|name| name.starts_with(commit.as_str()));
+        case.folder().join(its.next().expect("it is kept"))
+    };
+    let judged = [&case.base, &case.head];
+    let files = judged.map(index_of);
+    for (hours, file) in [2, 1].into_iter().zip(&files) {
+        let file = fs::File::options().write(true).open(file).expect("a file");
+        file.set_len(400 << 20).expect("grown");
+        let written = SystemTime::now() - Duration::from_secs(hours * 3600);
+        file.set_modified(written).expect("set back");
+    }
+    let reviewed = BTreeMap::from([(7, judged.map(Sha::clone).into())]);
+    let stay = || {
+        let none = (&BTreeSet::new(), &BTreeMap::new());
+        case.shelf
+            .keep_with_reviewed(none, &reviewed)
+            .expect("kept");
+        files.each_ref().map(|file| file.exists())
+    };
+    assert_eq!(stay(), [true, true]);
+    let newer = fs::File::options().write(true).open(&files[1]);
+    newer.expect("a file").set_len(700 << 20).expect("grown");
+    assert_eq!(stay(), [false, true], "the oldest goes");
+}
+
 /// Writes `text` to `file`, packed as an index is.
 fn write(file: &Path, text: &str) {
     let mut packed =

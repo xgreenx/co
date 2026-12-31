@@ -861,17 +861,13 @@ impl PostHook {
                     true => Ok(Shown::default()),
                     false => additions.post(&asked),
                 };
-                let mut is_told = false;
                 match posted {
-                    Ok(shown) => {
-                        is_told = !shown.is_empty();
-                        steps.extend(additions.add_messages(
-                            &shown,
-                            input.prompt.as_deref(),
-                            room,
-                            (&mut added, &mut roomy),
-                        ));
-                    }
+                    Ok(shown) => steps.extend(additions.add_messages(
+                        &shown,
+                        input.prompt.as_deref(),
+                        room,
+                        (&mut added, &mut roomy),
+                    )),
                     Err(skipped) => {
                         writeln!(
                             io::stderr(),
@@ -882,7 +878,9 @@ impl PostHook {
                 }
                 // What was added waits for a chat that moves until it comes back.
                 let is_said = call.as_ref().is_some_and(ToolCall::is_last);
-                if went_through && (moves || is_said && added.is_empty() && !is_told) {
+                let is_bare =
+                    added.is_empty() && roomy.as_ref().is_none_or(Roomy::is_bare);
+                if went_through && (moves || is_said && is_bare) {
                     match self.ends(ctx, (&lines, &conversation), (behind, text)) {
                         Ok(After::Ends) => ends = true,
                         Ok(After::GoesOn(reason)) => added.extend(reason),

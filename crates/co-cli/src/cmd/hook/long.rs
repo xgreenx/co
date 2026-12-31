@@ -237,6 +237,11 @@ impl Roomy {
         fits
     }
 
+    /// Whether nothing stands behind the output.
+    pub(crate) fn is_bare(&self) -> bool {
+        self.behind.is_empty()
+    }
+
     /// The answer with the texts behind all that the command printed; none where there is no text.
     pub(crate) fn answer(self) -> Option<Answered> {
         if self.behind.is_empty() {
