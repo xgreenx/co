@@ -21,6 +21,7 @@ use co_github::GitHub;
 use co_messages::{
     answer::Answer,
     envelope::Asking,
+    members::Staff as _,
     queue::QueueCheck,
 };
 use co_watch::theirs::TheirRequests;
@@ -79,14 +80,10 @@ impl<G: GitHub + Send + Sync> Answer<TheirsRoute> for LetsIn<G> {
         asking: &Asking,
         TheirsAsk { begins }: TheirsAsk,
     ) -> Result<String, Refusal> {
-        let session = asking.member.to_string();
-        let may = self.theirs.staff.read(|_, roster| {
-            let role = roster
-                .by_session(&session)
-                .map(|member| member.role.as_str());
-            role.is_some_and(|role| [TEAM_LEAD, MANAGER].contains(&role))
-        })?;
-        if !may {
+        // A manager may hold the role in a task alone.
+        let reach = self.theirs.staff.reach()?;
+        let mut held = reach.directory.held_by(asking.member.as_str());
+        if !held.any(|role| [TEAM_LEAD, MANAGER].contains(&role)) {
             return Err(Refusal::new(
                 "a team lead or the manager lets in the requests of people, and you are neither",
             ));

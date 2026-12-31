@@ -45,7 +45,8 @@ impl WritesLeftover for LiveLeftover {
 
     fn write_later(&self, task: &TaskId) -> Result<Vec<String>, Refusal> {
         let set = self.0.settings();
-        Ok(self.0.company(&set).leave_for_later(task, Which::Due)?)
+        let mut company = self.0.company(&set);
+        Ok(company.leave_for_later(task, Which::Due, self.0.github())?)
     }
 }
 
@@ -57,7 +58,8 @@ impl Answer<FindingsRowRoute> for LiveLeftover {
     ) -> Result<Vec<String>, Refusal> {
         let set = self.0.settings();
         let mut company = self.0.company(&set);
-        Ok(company.leave_all_for_later(asking.member.as_str(), repo.as_ref())?)
+        let (asks, github) = (asking.member.as_str(), self.0.github());
+        Ok(company.leave_all_for_later(asks, repo.as_ref(), github)?)
     }
 }
 

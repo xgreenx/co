@@ -503,7 +503,7 @@ impl CodeAbove {
 
 impl Chunk {
     /// Those that make `new` of `old`.
-    fn between(old: &str, new: &str) -> Vec<Chunk> {
+    pub(crate) fn between(old: &str, new: &str) -> Vec<Chunk> {
         if old == new {
             return Vec::new();
         }

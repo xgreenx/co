@@ -286,6 +286,18 @@ impl<'a> Place<'a> {
         })
     }
 
+    /// The path and the line that its first word names.
+    pub(crate) fn line(&self) -> Option<(&'a str, usize)> {
+        let word = self
+            .0
+            .split(Self::separates)
+            .find(|word| !word.is_empty())?;
+        let (path, line) = word.split_once(':')?;
+        let digits = line.find(|c: char| !c.is_ascii_digit());
+        let line = &line[..digits.unwrap_or(line.len())];
+        Some((path, line.parse().ok()?))
+    }
+
     /// Its first word before a `:line`.
     pub(crate) fn word(&self) -> Option<&'a str> {
         let word = self

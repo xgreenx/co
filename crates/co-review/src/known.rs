@@ -66,40 +66,62 @@ impl Asked<'_> {
     }
 }
 
-/// A finding that a merged request left.
+/// What one reviewer says of a place.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LeftThere {
-    /// The place, as its reviewer names it.
-    pub place: String,
-    /// What it says.
-    pub text: String,
-    /// The request, by its link where it has one.
-    pub request: String,
-    /// The commit that was reviewed, which the place is of.
-    pub sha: Option<Sha>,
+pub struct Said {
     /// Who found it.
     pub reviewer: String,
+    /// The commit that was reviewed, which the place is of.
+    pub sha: Option<Sha>,
+    /// What is wrong there.
+    pub text: String,
+}
+
+impl Said {
+    /// Its text on one line.
+    fn line(&self) -> String {
+        let text: Vec<&str> = self.text.split_whitespace().collect();
+        text.join(" ")
+    }
+
+    /// ` at <commit>`; empty where none is known.
+    fn at(&self) -> String {
+        let sha = self.sha.as_ref();
+        sha.map(|sha| format!(" at {sha}")).unwrap_or_default()
+    }
+}
+
+/// A place of a merged request where its reviews left something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftThere {
+    /// The place, as its reviewers name it.
+    pub place: String,
+    /// The request, by its link where it has one.
+    pub request: String,
     /// The day that the request merged.
     pub merged: Date,
+    /// What each finding there says, in the order of the reviews.
+    pub said: Vec<Said>,
 }
 
 impl fmt::Display for LeftThere {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let LeftThere {
             place,
-            text,
             request,
-            sha,
-            reviewer,
             merged,
+            said,
         } = self;
-        let text: Vec<&str> = text.split_whitespace().collect();
-        writeln!(f, "- `{place}`: {}", text.join(" "))?;
-        write!(f, "  {request}")?;
-        if let Some(sha) = sha {
-            write!(f, " at {sha}")?;
+        if let [one] = &said[..] {
+            writeln!(f, "- `{place}`: {}", one.line())?;
+            let (at, reviewer) = (one.at(), &one.reviewer);
+            return writeln!(f, "  {request}{at}, found by {reviewer}, merged {merged}");
         }
-        writeln!(f, ", found by {reviewer}, merged {merged}")
+        writeln!(f, "- `{place}`, found {} times:", said.len())?;
+        for one in said {
+            writeln!(f, "  - {}{}: {}", one.reviewer, one.at(), one.line())?;
+        }
+        writeln!(f, "  {request}, merged {merged}")
     }
 }
 
@@ -131,14 +153,24 @@ impl Known {
             let request =
                 shown.map_or_else(|| review.change.to_string(), ToString::to_string);
             let by = task.member_id(given.session);
-            part.entry(repo.clone()).or_default().push(LeftThere {
-                place: one.tags.place.clone(),
-                text: one.tags.text.clone(),
-                request,
-                sha: given.body.sha.clone(),
+            let said = Said {
                 reviewer: task.reviewer(by, given.body).to_owned(),
-                merged: review.day(),
-            });
+                sha: given.body.sha.clone(),
+                text: one.tags.text.clone(),
+            };
+            let place = one.tags.place.trim();
+            let places = part.entry(repo.clone()).or_default();
+            let same =
+                |left: &&mut LeftThere| left.place == place && left.request == request;
+            match places.iter_mut().find(same) {
+                Some(left) => left.said.push(said),
+                None => places.push(LeftThere {
+                    place: place.to_owned(),
+                    request,
+                    merged: review.day(),
+                    said: vec![said],
+                }),
+            }
         }
     }
 
