@@ -145,8 +145,12 @@ unused_qualifications = "deny"
 [profile.dev]
 debug = false
 
-# Each load of the settings compiles their patterns, which takes these crates many times longer unoptimised.
+# Each load of the settings compiles their patterns, and each index is packed and unpacked: these crates take many times
+# longer for it unoptimised.
 [profile.dev.package.aho-corasick]
+opt-level = 3
+
+[profile.dev.package.flate2]
 opt-level = 3
 
 [profile.dev.package.memchr]
@@ -156,6 +160,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.regex-syntax]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
 opt-level = 3
 
 # The gate's hook catches a panic and answers it with a deny; `abort` would end the process before it answers.
