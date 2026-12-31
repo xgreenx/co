@@ -1404,6 +1404,48 @@ fn a_cleared_chat_comes_back_to_the_rows_that_it_worked_on() -> Outcome {
     Ok(())
 }
 
+/// The worker goes from its row to a review, clears its chat there and goes to another row. Break: keep the cleared conversation
+/// by the row that was only taken before it began, and the one in which the row was worked on is not found again, also where that
+/// one began by a clear itself.
+#[test]
+fn a_chat_cleared_in_a_review_leaves_the_row_its_own_conversation() -> Outcome {
+    const FIRST: &str = "00000000-0000-4000-8000-00000000c1ea";
+    const SECOND: &str = "00000000-0000-4000-8000-00000000c1eb";
+    for at_the_row in [false, true] {
+        let mut case = Case::open()?;
+        case.folder.clock().set("2026-12-17T12:05:00Z".parse()?);
+        case.folder.create("Shop", &session("local_manager"));
+        let clears = |case: &Case, at: &str, conversation: &str| -> Outcome<PathBuf> {
+            let file = case.file().with_file_name(format!("{conversation}.jsonl"));
+            fs::write(&file, conversation)?;
+            case.logs(&[runs_line(at, conversation)?])?;
+            case.set(|state| state.live = Some(conversation.to_owned()));
+            Ok(file)
+        };
+        let worked_in = match at_the_row {
+            true => clears(&case, "2026-12-17T12:04:00+00:00", FIRST)?,
+            false => case.file(),
+        };
+        let talk = found(&worked_in)?;
+        case.takes(&WORKER, "Menu")?;
+        case.next(READS)?;
+        assert_eq!(case.pass(NOW)?.len(), 1, "{at_the_row}");
+        assert_eq!(found(&case.stored(WORKER.action)?)?, talk, "{at_the_row}");
+        case.pass("2026-12-17T12:11:00Z")?;
+
+        let cleared = clears(&case, "2026-12-17T12:15:00+00:00", SECOND)?;
+        case.next(BELL)?;
+        assert_eq!(case.pass("2026-12-17T12:20:00Z")?.len(), 1, "{at_the_row}");
+        assert_eq!(found(&case.stored(WORKER.action)?)?, talk, "{at_the_row}");
+        case.pass("2026-12-17T12:21:00Z")?;
+
+        case.next(WORKER.action)?;
+        assert_eq!(case.pass("2026-12-17T12:30:00Z")?.len(), 1, "{at_the_row}");
+        assert_eq!(found(&cleared)?, talk, "{at_the_row}");
+    }
+    Ok(())
+}
+
 /// The reader's conversation says first that it knows a row which the worker took last: it had it before, or its member only
 /// wrote that down. Break: keep it by that row as it goes to another one, and the worker goes on in it; or lose its other rows.
 #[test]
