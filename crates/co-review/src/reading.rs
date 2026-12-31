@@ -73,6 +73,7 @@ use crate::{
 
 mod by_name;
 mod mixed;
+mod outside;
 
 pub use by_name::{
     ByName,
@@ -82,6 +83,10 @@ pub use by_name::{
 };
 use mixed::Mixed;
 pub use mixed::Patches;
+pub use outside::{
+    Cuts,
+    Outside,
+};
 
 /// The title of the callers that changed too and stand in the change.
 const IN_CHANGE: &str = "Callers that changed too, whose code stands above in the change";
@@ -155,6 +160,11 @@ impl Printed {
     /// Whether a session whose settings give `limit` as Claude Code's `bashOutputMaxChars` shows less than this.
     pub fn is_past(self, limit: Option<usize>) -> bool {
         self.shown > limit.unwrap_or(Printed::LEAST).min(Printed::MOST)
+    }
+
+    /// The bytes that `line` of a file takes, with its number before it and its end.
+    pub fn line(line: &str) -> usize {
+        line.len() + 9
     }
 
     /// The most bytes of one part.
@@ -850,7 +860,16 @@ impl Head<'_> {
             Some(Answer::Reaches(reaches)) => Some(reaches),
             Some(Answer::NoIndex { .. }) | None => None,
         };
-        let reaches = known.filter(|_| !is_alone);
+        let at = Files {
+            clone: self.clone.path(),
+            commit: self.commit,
+            runner: &System::default(),
+        };
+        let mut around = known.filter(|_| !is_alone).cloned();
+        if let Some(around) = &mut around {
+            around.cut(|files| at.texts(files).map_err(Refusal::of))?;
+        }
+        let reaches = around.as_ref();
         let groups = reaches
             .map(|reaches| {
                 let mut groups = Group::all(reaches, steps);
@@ -864,11 +883,6 @@ impl Head<'_> {
         let (beyond, groups): (Vec<_>, Vec<_>) =
             groups.into_iter().partition(|group| group.is_beyond(steps));
         let calls = groups.iter().flat_map(|group| &group.pieces);
-        let at = Files {
-            clone: self.clone.path(),
-            commit: self.commit,
-            runner: &System::default(),
-        };
         let paths = Paths::of(at.paths().map_err(Refusal::of)?);
         let named = match is_alone {
             true => Vec::new(),
@@ -998,7 +1012,9 @@ impl Head<'_> {
             .map(|piece| (piece.at.file.as_str(), piece.body.start))
             .collect();
         let stands = |one: &Namer| {
-            near_whole.contains(&(one.step.at.file.as_str(), one.step.body.start))
+            // Of a script a part stands.
+            !one.step.at.is_script_of(&one.step.name)
+                && near_whole.contains(&(one.step.at.file.as_str(), one.step.body.start))
         };
         let callers_here = [
             is_alone.then(|| self.alone(known)),
@@ -1514,8 +1530,7 @@ impl<'h> Shown<'h> {
             let lines = lines.take(piece.lines().len());
             let file = &piece.at.file;
             let new = lines.filter(|(number, _)| !self.lines.has(file, *number));
-            // With its number and its end each takes nine bytes more.
-            new.map(|(_, line)| line.len() + 9).sum()
+            new.map(|(_, line)| Printed::line(line)).sum()
         };
         group.size_of_lines() + group.pieces.iter().map(code).sum::<usize>()
     }

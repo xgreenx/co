@@ -616,6 +616,7 @@ fn namer(name: &str, line: u32, uses: &[&str]) -> Namer {
             unsure: name == "by_trait",
         },
         uses: uses.iter().map(|&name| name.to_owned()).collect(),
+        calls: Vec::new(),
     }
 }
 
@@ -627,6 +628,7 @@ fn named(name: &str, line: u32) -> Named {
         body: line..line + 3,
         added: false,
         is_type: false,
+        is_value: false,
     }
 }
 
@@ -1129,6 +1131,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
         callers: vec![Namer {
             step: near.step,
             uses: vec!["long".to_owned()],
+            calls: Vec::new(),
         }],
         types: Vec::new(),
     }];
@@ -1726,5 +1729,80 @@ fn a_caller_that_a_rename_leaves_as_it_was_is_not_called_shown() -> Outcome {
         text.contains("above in the change: 1\n- `last` a.rs:28 uses `asks`, `inner`\n"),
         "{text}"
     );
+    Ok(())
+}
+
+/// A script that calls `called` in its first statement and in two others, one of them twice, and `alone` in the last. Breaks: print
+/// the whole script beside the change; leave out the statement of a later call, or tell one twice; name at a statement what
+/// another one uses; or say that every caller stands here where a part of a script does, also one from its first line on.
+#[test]
+fn of_a_script_the_statement_of_each_call_stands_beside_a_change() -> Outcome {
+    let mut shop = Shop::of("")?;
+    let script = "called(
+  0,
+);
+
+const RATES = {
+  day: 1,
+};
+
+start(
+  called(RATES),
+  called(2),
+);
+
+rest();
+alone();
+";
+    shop.path.put("till.ts", script)?;
+    shop.head = commit_id(&shop.path.commit_all("a script"));
+    let at = |line| Place {
+        file: "till.ts".to_owned(),
+        line,
+    };
+    let step = Step {
+        name: "till.ts".to_owned(),
+        at: at(1),
+        body: 1..16,
+        unsure: false,
+    };
+    let mut of = reached()?;
+    for one in &mut of.changed {
+        one.callers = vec![Caller {
+            step: step.clone(),
+            way: None,
+        }];
+    }
+    of.steps.truncate(1);
+    let calls = [(1, "called"), (10, "called"), (11, "called"), (15, "alone")];
+    for one in &mut of.steps {
+        one.types.clear();
+        one.callers = vec![Namer {
+            step: step.clone(),
+            uses: vec!["called".to_owned(), "alone".to_owned()],
+            calls: calls.map(|(line, name)| (line, name.to_owned())).to_vec(),
+        }];
+    }
+    of.named = vec![Named {
+        at: at(5),
+        body: 5..6,
+        added: true,
+        is_value: true,
+        ..named("till.ts::RATES", 5)
+    }];
+    let told = shop.beside("", Some(&Answer::Reaches(of)), room(0))?;
+    let callers = told.callers.concat();
+    for call in [
+        "till.ts:1 uses `called`\n     1  called(\n     2    0,\n     3  );\n",
+        "till.ts:10 uses `called`\n     9  start(\n    10    called(RATES),\n    11    called(2),\n    12  );\n",
+        "till.ts:15 uses `alone`\n    15  alone();\n",
+    ] {
+        assert_eq!(callers.matches(call).count(), 1, "{call}: {callers}");
+    }
+    assert!(!callers.contains("rest()"), "{callers}");
+    let rates = "     5  const RATES = {\n     6    day: 1,\n     7  };\n";
+    assert!(told.called.concat().contains(rates), "{:?}", told.called);
+    let here = told.callers_here;
+    assert!(!here.contains("Every caller"), "{here}");
     Ok(())
 }

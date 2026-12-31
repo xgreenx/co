@@ -300,6 +300,7 @@ impl Graph<'_> {
             body: self.body(number),
             added,
             is_type: item.what == What::Type,
+            is_value: item.what == What::Value,
         }
     }
 
@@ -345,6 +346,7 @@ impl Graph<'_> {
                 body: 1..item.first,
                 added: false,
                 is_type: false,
+                is_value: false,
             })
         });
         let others = files.values().flatten();

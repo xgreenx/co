@@ -225,7 +225,11 @@ impl World {
     }
 
     fn keeps(&self, items: &[Of<'_>]) -> Outcome {
-        let items: Vec<String> = items.iter().map(Of::written).collect();
+        self.keeps_written(&items.iter().map(Of::written).collect::<Vec<_>>())
+    }
+
+    /// The same of items that are written already.
+    fn keeps_written(&self, items: &[String]) -> Outcome {
         let index = format!(
             r#"{{"commit":"{}","items":[{}],"gaps":["The code below `mac/` was not read."]}}"#,
             self.head,
@@ -3215,4 +3219,204 @@ fn a_name_has_the_value_that_the_line_gives_it_there() {
     }
     let doubles = format!("A={}{}; echo $A", "a".repeat(64), "; A=$A$A".repeat(40));
     assert!(Valued::of(&doubles).line.len() < 100_000);
+}
+
+/// A script and a TypeScript file, with a function each, and a long file of tests and a long table.
+struct Scripts(World);
+
+impl Scripts {
+    const FARES: &'static str = "import fs from 'node:fs';
+
+const RATES = {
+  day: 1,
+  night: 2,
+};
+
+export function fare(week) {
+  const rate = RATES.day;
+  return week * rate;
+}
+
+process.stdout.write(
+  String(fare(3)),
+);
+";
+    const TRAIN: &'static str = "import { fare } from './fares.mjs';
+
+type Train = {
+  week: number;
+};
+
+export function depart(train: Train) {
+  return fare(train.week);
+}
+
+export default {
+  async fetch() {
+    return depart({ week: 4 });
+  },
+};
+";
+
+    fn open() -> Outcome<Scripts> {
+        let world = World::adding()?;
+        let row =
+            |nth: usize| format!("  {{ week: {nth}, note: '{}' }},\n", "x".repeat(60));
+        let rows: String = (0..200).map(row).collect();
+        let body = |nth: usize| format!("    step({nth}); // {}\n", "x".repeat(60));
+        let body: String = (0..40).map(body).collect();
+        let test = |nth: usize| format!("  it('runs {nth}', () => {{\n{body}  }});\n");
+        let tests: String = (0..10).map(test).collect();
+        let files = [
+            ("src/fares.mjs", Scripts::FARES.to_owned()),
+            ("src/train.ts", Scripts::TRAIN.to_owned()),
+            (
+                "tests/train.test.ts",
+                format!("describe('a train', () => {{\n{tests}}});\n"),
+            ),
+            (
+                "src/table.ts",
+                format!("export const TABLE = [\n{rows}];\n"),
+            ),
+            (
+                "src/table.rs",
+                format!("const TABLE: &[Row] = &[\n{rows}];\n"),
+            ),
+        ];
+        for (file, text) in &files {
+            fs::write(world.clone.join(file), text)?;
+        }
+        let head = world.clone.commit_all("scripts");
+        let world = World { head, ..world };
+        let scripts = files.iter().filter(|(file, _)| !file.ends_with(".rs"));
+        let modules = scripts.map(|(file, text)| {
+            let last = u32::try_from(text.lines().count() + 1)?;
+            Ok((file.replace('/', "::"), *file, last))
+        });
+        let modules: Vec<_> = modules.collect::<Outcome<_>>()?;
+        let mut items: Vec<String> = modules
+            .iter()
+            .map(|(name, file, last)| {
+                Of(name, file, [1, 1, *last], false, false, &[]).written()
+            })
+            .collect();
+        let calls = [(0, 14, "Named"), (5, 8, "Named")];
+        items.push(
+            Of("fare", "src/fares.mjs", [8, 8, 11], false, false, &calls).written(),
+        );
+        items.push(Of("depart", "src/train.ts", [7, 7, 9], false, false, &[]).written());
+        for (name, file, [line, last]) in [
+            ("RATES", "src/fares.mjs", [3, 3]),
+            ("TABLE", "src/table.rs", [1, 202]),
+        ] {
+            let one = Of(name, file, [line, line, last], false, false, &[]).written();
+            items.push(one.replace(r#""what":"function""#, r#""what":"value""#));
+        }
+        world.keeps_written(&items)?;
+        Ok(Scripts(world))
+    }
+
+    fn told(&self, args: &[&str]) -> Outcome<String> {
+        let told = self.0.code(args)?;
+        assert_eq!(told.code, Some(0), "{told}");
+        Ok(told.stdout)
+    }
+}
+
+/// How many lines of code `told` has.
+fn count(told: &str) -> usize {
+    let numbers = told
+        .lines()
+        .filter_map(|line| line.trim_start().split_once("  "));
+    numbers
+        .filter(|(number, _)| number.parse::<u32>().is_ok())
+        .count()
+}
+
+/// Breaks: print the whole script for a line at its top level; print the first line alone of a constant that is asked for by its
+/// name; cut a function there; or leave the function out that holds a line.
+#[test]
+fn a_line_outside_the_functions_of_a_script_brings_its_statement() -> Outcome {
+    let scripts = Scripts::open()?;
+    for (asked, first, lines) in [
+        ("src/fares.mjs:1", "     1  import fs", 1),
+        ("src/fares.mjs:3", "     3  const RATES", 4),
+        ("src/fares.mjs:5", "     3  const RATES", 4),
+        ("RATES", "     3  const RATES", 4),
+        ("src/fares.mjs:9", "     8  export function fare", 4),
+        ("src/fares.mjs:14", "    13  process.stdout", 3),
+        ("src/train.ts:4", "     3  type Train", 3),
+        ("src/train.ts:8", "     7  export function depart", 3),
+        ("src/train.ts:13", "    11  export default {", 5),
+        ("String(fare(3))", "    13  process.stdout", 3),
+    ] {
+        let told = scripts.told(&["--callers", "0", asked])?;
+        assert!(told.contains(first), "{asked}: {told}");
+        assert_eq!(count(&told), lines, "{asked}: {told}");
+    }
+    let callers = scripts.told(&["--callers", "1", "fare"])?;
+    assert!(callers.contains("    13  process.stdout"), "{callers}");
+    assert!(!callers.contains("import fs"), "{callers}");
+    Ok(())
+}
+
+/// Breaks: print all of a file of tests or of a long table for one line of it; or a part of a test.
+#[test]
+fn a_long_statement_stands_as_far_as_it_is_near() -> Outcome {
+    let scripts = Scripts::open()?;
+    let test = scripts.told(&["tests/train.test.ts:50"])?;
+    assert_eq!(count(&test), 42, "{test}");
+    assert!(test.contains("    44    it('runs 1', () => {\n"), "{test}");
+    let row = scripts.told(&["src/table.ts:150"])?;
+    assert!(row.contains("week: 148,"), "{row}");
+    assert!(count(&row) < 100, "{row}");
+    for asked in ["src/table.rs:150", "src/table.rs:1", "src/table.ts:1"] {
+        let near = scripts.told(&["--callers", "0", asked])?;
+        let line = asked.rsplit_once(':').ok_or("a line")?.1;
+        assert!(near.contains(&format!("{line:>6}  ")), "{asked}: {near}");
+        assert!((20..100).contains(&count(&near)), "{asked}: {near}");
+    }
+    let whole = scripts.told(&["TABLE"])?;
+    assert_eq!(count(&whole), 202, "{whole}");
+    Ok(())
+}
+
+/// Breaks: add the whole script to a search with a hit at its top level; add what the search shows whole; or leave out the function
+/// around a hit.
+#[test]
+fn a_search_brings_the_statement_around_a_hit_outside_the_functions() -> Outcome {
+    for (search, hit, first, lines) in [
+        (
+            "night",
+            "src/fares.mjs:5:  night: 2,",
+            "     3  const RATES",
+            4,
+        ),
+        (
+            "rate;",
+            "src/fares.mjs:10:  return week * rate;",
+            "     8  export function",
+            4,
+        ),
+        (
+            "week:",
+            "src/train.ts:4:  week: number;",
+            "     3  type Train",
+            3,
+        ),
+        (
+            "return fare",
+            "src/train.ts:8:  return fare(train.week);",
+            "     7  export function",
+            3,
+        ),
+        ("from", "src/fares.mjs:1:import fs from 'node:fs';", "", 0),
+    ] {
+        let scripts = Scripts::open()?;
+        let command = format!("git grep -n '{search}'");
+        let told = Plain::of(&scripts.0).adds(&command, hit)?;
+        assert!(told.contains(first), "{search}: {told}");
+        assert_eq!(count(&told), lines, "{search}: {told}");
+    }
+    Ok(())
 }

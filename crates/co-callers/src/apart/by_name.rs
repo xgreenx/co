@@ -23,6 +23,7 @@ use crate::{
         Item,
         What,
     },
+    script::is_script,
 };
 use co_core::{
     Done,
@@ -115,6 +116,13 @@ pub struct NearTests {
     pub by_helpers: Vec<Namer>,
 }
 
+impl Place {
+    /// Whether `name` is that of the script in its file, whose top level is an item of the index.
+    pub fn is_script_of(&self, name: &str) -> bool {
+        is_script(&self.file) && self.file.split('/').eq(name.split("::"))
+    }
+}
+
 impl Item {
     fn listed(&self, number: u32) -> Listed {
         Listed {
@@ -128,6 +136,13 @@ impl Item {
     /// Whether it has a line, which only an index laid on a folder takes away.
     fn is_there(&self) -> bool {
         self.at.line > 0
+    }
+
+    /// Whether the index knows its lines too widely or not at all: a script as a whole, whose lines are those of its file, and a
+    /// constant there, whose line is that of its name alone. What holds a line there the text tells.
+    fn is_loose(&self) -> bool {
+        self.at.is_script_of(&self.name)
+            || self.what == What::Value && is_script(&self.at.file)
     }
 
     /// Whether it has a line, in one of `files` where these are some.
@@ -270,7 +285,7 @@ impl Index {
         held
     }
 
-    /// The innermost item on the `line` of the file that `word` names.
+    /// The innermost item on the `line` of the file that `word` names; nothing for a line that stands in a script alone.
     fn at_line(
         &self,
         (word, line): (&str, u32),
@@ -284,6 +299,7 @@ impl Index {
             };
         };
         let innermost = Item::innermost(&self.items_in(file), line);
+        let innermost = innermost.filter(|(_, item)| !item.at.is_script_of(&item.name));
         innermost.map_or(Meant::Nothing, |(number, item)| {
             Meant::One(item.listed(number), Vec::new())
         })
@@ -297,13 +313,15 @@ impl Index {
             .collect()
     }
 
-    /// What stands on `lines` of `file`.
+    /// What stands on `lines` of `file`. A line of a script that is in no function and no type is in no item.
     pub fn on(&self, file: &str, lines: impl IntoIterator<Item = u32>) -> OnLines {
         let held = self.items_in(file);
         let mut items: BTreeMap<u32, &Item> = BTreeMap::new();
         let mut bare: Vec<Range<u32>> = Vec::new();
         for line in lines {
-            match (Item::innermost(&held, line), bare.last_mut()) {
+            let innermost = Item::innermost(&held, line);
+            let innermost = innermost.filter(|(_, item)| !item.is_loose());
+            match (innermost, bare.last_mut()) {
                 (Some((number, item)), _) => {
                     items.insert(number, item);
                 }
@@ -566,8 +584,10 @@ impl Graph<'_> {
             let one = over.entry(names.by).or_insert_with(|| Namer {
                 step: step.clone(),
                 uses: Vec::new(),
+                calls: Vec::new(),
             });
             let name = self.name(item);
+            one.calls.push((names.line, name.to_owned()));
             let is_new = !one.uses.iter().any(|known| known == name);
             one.joins(step, is_new.then(|| name.to_owned()));
         }

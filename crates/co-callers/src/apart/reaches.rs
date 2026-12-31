@@ -105,6 +105,7 @@ impl Reaches {
                 let known = callers.entry(step.code()).or_insert_with(|| Namer {
                     step: step.clone(),
                     uses: Vec::new(),
+                    calls: Vec::new(),
                 });
                 known.joins(step.clone(), [one.name.clone()]);
             }
@@ -269,6 +270,8 @@ pub struct Named {
     pub added: bool,
     /// Whether it is a type or a trait.
     pub is_type: bool,
+    /// Whether it is a constant.
+    pub is_value: bool,
 }
 
 /// One step up the call stack.
@@ -287,6 +290,8 @@ pub struct Namer {
     pub step: Step,
     /// The names that it uses, of those one step nearer to the change.
     pub uses: Vec<String>,
+    /// Each line on which it names one of them, with that name; none where only its place counts.
+    pub calls: Vec<(u32, String)>,
 }
 
 impl Namer {
