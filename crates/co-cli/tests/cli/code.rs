@@ -2634,21 +2634,24 @@ fn a_path_through_a_link_to_the_clone_names_its_file() -> Outcome {
 }
 
 /// Breaks: follow a link in the clone where the path begins with the clone's folder; or follow a file that is a link, or keep the
-/// name of a linked folder, where the path comes through a link to the clone.
+/// name of a linked folder, where the path comes through a link to the clone; or follow no link outside the clone to a file in it.
 #[test]
 fn a_link_in_the_clone_keeps_its_name_but_for_a_folder_behind_a_link() -> Outcome {
     let world = of_places()?;
     let clone = world.clone.canonicalize()?;
-    let linked = world.folder.path().canonicalize()?.join("linked");
+    let outside = world.folder.path().canonicalize()?;
+    let linked = outside.join("linked");
     symlink(&clone, &linked)?;
     symlink("parts/duty/src/duty.rs", clone.join("named.rs"))?;
     symlink("parts/duty", clone.join("near"))?;
     let (file, folder, real) = ("named.rs", "near/src/duty.rs", "parts/duty/src/duty.rs");
+    symlink(clone.join(real), outside.join("into.rs"))?;
     for (top, typed, named) in [
         (&clone, file, file),
         (&clone, folder, folder),
         (&linked, file, file),
         (&linked, folder, real),
+        (&outside, "into.rs", real),
     ] {
         let place = format!("{}:2", top.join(typed).display());
         let told = world.code(&[&place])?;
