@@ -105,14 +105,15 @@ impl TaskSettles for Ends {
             url: pr.clone(),
             head: task.goes_on(pr).unwrap().clone(),
         };
-        let writer = Writer {
-            session: &session(WATCHER),
-            routing: &settings(StaffLimits::default()).now().config.routing,
-            carry: &mut NoCarry,
-        };
-        let write = self
-            .0
-            .write(|write| write.append(&task.id, ended.into(), writer, None));
+        let (watcher, set) = (session(WATCHER), settings(StaffLimits::default()).now());
+        let write = self.0.write(|write| {
+            let writer = Writer {
+                session: &watcher,
+                routing: &set.config.routing,
+                carry: &mut NoCarry,
+            };
+            write.append(&task.id, ended.clone().into(), writer, None)
+        });
         write.map_err(Refusal::of).map(drop)
     }
 }
