@@ -22,7 +22,12 @@ use co_core::{
     PrOutside,
     PrSettled,
     PrState,
+    PullRequestRef,
+    Refusal,
     ReplyBegun,
+    ReviewEnded,
+    ReviewOwed,
+    Sha,
     StaffLimits,
     Tags,
     Verdict,
@@ -57,9 +62,16 @@ use co_github::{
     ReviewState,
     Spoken,
 };
-use co_store::task::{
-    Task,
-    Tasks as _,
+use co_store::{
+    store::{
+        Store,
+        Writer,
+    },
+    task::{
+        NoCarry,
+        Task,
+        Tasks as _,
+    },
 };
 use co_watch::{
     coworkers::{
@@ -74,6 +86,7 @@ use co_watch::{
         Duty as _,
         Tell,
     },
+    hook::TaskSettles,
 };
 use jiff::Timestamp;
 
@@ -82,6 +95,39 @@ use crate::duties::Desk;
 const LEAD: &str = "local_team-lead";
 /// A commit that the coworker pushed after a review.
 const PUSHED: &str = "89abcdef0123456789abcdef0123456789abcdef";
+
+/// Writes the end of a review into the tasks.
+pub(crate) struct Ends(pub(crate) Arc<Store>);
+
+impl TaskSettles for Ends {
+    fn settled(
+        &self,
+        _: &Task,
+        (pr, _): (&PullRequestRef, &Sha),
+        _: PrState,
+    ) -> Result<(), Refusal> {
+        Err(Refusal::new(format!(
+            "the duty does not tell that {pr} merged"
+        )))
+    }
+
+    fn reviewed(&self, task: &Task, pr: &PullRequestRef) -> Result<(), Refusal> {
+        let ended = ReviewEnded {
+            url: pr.clone(),
+            head: task.goes_on(pr).unwrap().clone(),
+        };
+        let (watcher, set) = (session(WATCHER), settings(StaffLimits::default()).now());
+        let write = self.0.write(|write| {
+            let writer = Writer {
+                session: &watcher,
+                routing: &set.config.routing,
+                carry: &mut NoCarry,
+            };
+            write.append(&task.id, ended.clone().into(), writer, None)
+        });
+        write.map_err(Refusal::of).map(drop)
+    }
+}
 
 /// A coworker's request on the staffed task, and the duty over it.
 struct Watched {
@@ -99,6 +145,7 @@ impl Watched {
         github
             .head_states
             .insert(URL.to_owned(), head_by("bo", HEAD));
+        github.add(URL, HEAD, &["a.txt"]);
         let wrote = Activity {
             pushed: None,
             notes: notes.clone(),
@@ -142,6 +189,7 @@ impl Watched {
             build: set.now().build.clone(),
             carry: desk.carry(github),
             turns: none_carried(),
+            records: Arc::new(Ends(Arc::clone(&desk.store))),
             news: CoworkerNews::of(Arc::clone(&desk.room)),
             looked: Looked::default(),
         }
@@ -452,6 +500,44 @@ fn a_finding_told_apart_and_then_withdrawn_reaches_the_lead() {
     assert!(ask.contains(stays), "{ask}");
 }
 
+/// Break: tell the lead that no draft holds it, and they tell its author another way what waits there for their `yes`.
+#[test]
+fn a_finding_of_which_nobody_said_whether_it_goes_out_stands_in_the_draft() {
+    let mut watched = Watched::with(Vec::new());
+    let unsaid = Tags {
+        text: "The door opens to anyone.".to_owned(),
+        goes_out: None,
+        ..found()
+    };
+    let verdict = Verdict {
+        findings: vec![unsaid],
+        ..verdict_of("security-auditor", Decision::Changes)
+    };
+    watched.writes("local_security-auditor", verdict);
+    let asks = |ask: &str, line: &str| {
+        assert!(ask.contains("Findings to read: 0."), "{ask}");
+        assert!(!ask.contains("These stay with us"), "{ask}");
+        let (_, unsaid) = ask.split_once("`yes` in `stays`").expect(ask);
+        assert!(unsaid.ends_with(line), "{ask}");
+    };
+    let ask = watched.ask(watched.after(16));
+    asks(&ask, "\n- security-auditor 1, `a.txt:3`");
+
+    let ended = OwedEnded {
+        url: pull(URL),
+        item: watched.task().owed(&pull(URL), &[]).remove(0).item,
+        end: OwedEnd::Sent(format!("{URL}#issuecomment-9")),
+    };
+    watched.writes(LEAD, ended);
+    let open = Verdict {
+        sha: Some(PUSHED.parse().unwrap()),
+        ..verdict_of("security-auditor", Decision::Changes)
+    };
+    watched.writes("local_security-auditor", open);
+    let ask = watched.ask(watched.after(16));
+    asks(&ask, "\n- security-auditor 1, `a.txt:3`, still open");
+}
+
 /// Break: pass over a finding that its reviewer found not mended, and its author waits for us while we wait for them.
 #[test]
 fn a_finding_that_was_not_mended_is_told_again() {
@@ -594,4 +680,50 @@ fn an_answer_in_the_thread_of_a_line_ends_the_word_there() {
         let tells = watched.pass("2026-12-17T12:00:00Z".parse().unwrap());
         assert_eq!(tells.is_empty(), is_answered, "{tells:?}");
     }
+}
+
+/// Breaks: end the review at the merge, and who has not read it yet is never asked; end it while a role has not spoken, or while its author
+/// has something to read; or keep it open once all of that is there.
+#[test]
+fn a_merged_request_is_over_once_each_review_is_in_and_its_author_read_them() {
+    let mut watched = Watched::with(Vec::new());
+    let owed = ReviewOwed {
+        url: pull(URL),
+        head: HEAD.parse().unwrap(),
+    };
+    let merged = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    watched.finds(&[("The door opens to anyone.", GoesOut::Yes)]);
+    watched.writes(WATCHER, owed);
+    watched.writes(WATCHER, merged);
+    let ask = watched.ask(watched.after(16));
+    assert!(ask.contains("for a next change of theirs"), "{ask}");
+    let owed = watched.task().owed(&pull(URL), &[]).remove(0).item;
+    let sent = OwedEnded {
+        url: pull(URL),
+        item: owed,
+        end: OwedEnd::Sent(format!("{URL}#issuecomment-9")),
+    };
+    watched.writes(LEAD, sent);
+    assert_eq!(watched.pass(watched.after(17)), []);
+    let is_over = |watched: &Watched| watched.task().goes_on(&pull(URL)).is_none();
+    assert!(!is_over(&watched), "nobody else has read it");
+
+    for (member, role) in [
+        ("local_peer", "developer"),
+        ("local_architect", "architect"),
+        (LEAD, "team-lead"),
+    ] {
+        assert!(!is_over(&watched), "{role} has not read it");
+        let needed = ["developer", "architect", "team-lead"];
+        let read = Verdict {
+            required: needed.map(|role| vec![role.to_owned()]).into(),
+            ..verdict_of(role, Decision::Approve)
+        };
+        watched.writes(member, read);
+        watched.pass(watched.after(18));
+    }
+    assert!(is_over(&watched));
 }

@@ -2678,6 +2678,8 @@ impl Joining for FakeGitHub {
         for part in parts {
             let head = Head {
                 sha: commit_id(OLD),
+                title: "Keys that turn".to_owned(),
+                ready_since: AT.parse()?,
                 additions: 1,
                 deletions: 0,
                 files: 1,

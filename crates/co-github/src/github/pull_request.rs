@@ -1191,6 +1191,10 @@ impl Ci {
 pub struct Head {
     /// The head commit.
     pub sha: Sha,
+    /// Its title, in its author's words.
+    pub title: String,
+    /// When it was opened, or marked ready last where it was a draft.
+    pub ready_since: At,
     /// Lines added.
     pub additions: u64,
     /// Lines deleted.
@@ -1235,6 +1239,14 @@ impl Head {
     /// Whether a person outside the company opened it, who merges it.
     pub fn outside(&self) -> bool {
         self.author.opened_outside(self.author.is_bot())
+    }
+
+    /// Whether it waits for a review as the work of a team member: open and no draft, opened by one of the repo's own people or the
+    /// owner, by no bot and none of the accounts that the company looks after.
+    pub fn is_team_members(&self) -> bool {
+        let by = &self.author;
+        let is_theirs = by.is_owner() || (self.member && !by.looked_after());
+        self.state == PrState::Open && !self.draft && is_theirs && !by.is_bot()
     }
 
     /// The request of the owner's review a colleague's PR waits on: one on a PR that is open and no draft, opened by

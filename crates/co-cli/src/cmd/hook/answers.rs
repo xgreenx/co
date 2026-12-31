@@ -34,7 +34,10 @@ use shlex::Shlex;
 
 use crate::cmd::hook::{
     call::ToolCall,
-    long::Roomy,
+    long::{
+        Long,
+        Roomy,
+    },
     post::{
         Conversation,
         GAP,
@@ -53,6 +56,8 @@ const AWAITED: &str = "awaited.jsonl";
 const FILE: &str = "json";
 /// What the name of one that a hook is bringing ends with, before the hook's process id.
 const TAKEN: &str = "taken-";
+/// What the name of the file ends with that holds all of an answer which is longer than any call shows.
+const WHOLE: &str = "txt";
 /// What stands before the line in the text that Claude Code gives its shell.
 const BEFORE: &str = " && eval ";
 /// What stands behind it there.
@@ -156,6 +161,17 @@ struct Answer {
     look: Option<String>,
     /// What stands behind the first lines.
     text: String,
+}
+
+/// What became of an answer that was put behind a call.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Put {
+    /// It stands there.
+    In,
+    /// It has no room beside what this call showed.
+    Full,
+    /// No call of this session has room for it.
+    TooLong,
 }
 
 /// A line that was in the background at a moment, and who reads its answers.
@@ -310,6 +326,7 @@ impl Taker {
 
     /// Puts each answer that waits for its reader behind the output, where `roomy` holds one, else beside the call, in their
     /// order and as far as there is room. The others come with a later call, and nobody reads one behind a call whose turn `is_over`.
+    /// Of one that is longer than any call shows its two ends stand there, around the path of a file that holds all.
     pub(crate) fn takes(
         &mut self,
         is_over: bool,
@@ -324,13 +341,18 @@ impl Taker {
         let put = |answer: &str| {
             let text = format!("The answer of `co code`:\n{answer}");
             match roomy {
-                _ if is_over => false,
-                Some(roomy) => roomy.take(text),
-                None => {
-                    let fits = beside.take(&format!("{text}{GAP}"));
-                    texts.extend(fits.then_some(text));
-                    fits
+                _ if is_over => Put::Full,
+                Some(roomy) if roomy.is_past_all(&text) => Put::TooLong,
+                Some(roomy) => match roomy.take(text) {
+                    true => Put::In,
+                    false => Put::Full,
+                },
+                None if beside.take(&format!("{text}{GAP}")) => {
+                    texts.push(text);
+                    Put::In
                 }
+                // Behind a command there is more room than here.
+                None => Put::Full,
             }
         };
         let left = self.taken(put).unwrap_or_else(|error| {
@@ -349,7 +371,7 @@ impl Taker {
     }
 
     /// Takes those that `put` has room for. How many it had none for that waited for this call.
-    fn taken(&mut self, mut put: impl FnMut(&str) -> bool) -> io::Result<usize> {
+    fn taken(&mut self, mut put: impl FnMut(&str) -> Put) -> io::Result<usize> {
         let Answers { folder } = &self.answers;
         if !folder.is_dir() {
             folder.make_own()?;
@@ -381,10 +403,23 @@ impl Taker {
             let Begins { known_as, text } = &answer.begins;
             let is_known = told.contains(known_as) || self.has_read(known_as);
             let begins = if is_known { "" } else { text };
-            is_full = is_full || !put(&format!("{begins}\n{}", answer.text));
+            let whole = format!("{begins}\n{}", answer.text);
+            let mut look = answer.look.clone();
+            let mut became = match is_full {
+                true => Put::Full,
+                false => put(&whole),
+            };
+            if became == Put::TooLong {
+                // It would keep back all that come after it.
+                let all = path.with_extension(WHOLE);
+                Kept(&all).replace(whole.as_bytes())?;
+                look = None;
+                became = put(&Long::ends(&whole, &all));
+            }
+            is_full = became != Put::In;
             if !is_full {
                 told.insert(known_as.clone());
-                let marks = answer.look.into_iter().chain([mark(known_as)]).collect();
+                let marks = look.into_iter().chain([mark(known_as)]).collect();
                 self.brings.push(Brings { file, marks });
                 continue;
             }

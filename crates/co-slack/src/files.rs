@@ -282,6 +282,22 @@ impl SlackFile {
         files.collect()
     }
 
+    /// Each e-mail among `files`, which [`SlackFile::all`] gave, with the files inside it.
+    pub(crate) fn mails(
+        files: &[SlackFile],
+    ) -> impl Iterator<Item = (&Mail, &[SlackFile])> {
+        let entries = files.chunk_by(|_, next| next.in_mail);
+        entries.filter_map(|entry| {
+            let (file, inside) = entry.split_first()?;
+            Some((file.mail()?, inside))
+        })
+    }
+
+    /// Whether it lay inside an e-mail.
+    pub(crate) fn is_in_mail(&self) -> bool {
+        self.in_mail
+    }
+
     /// The e-mail it is, if it is one.
     pub(crate) fn mail(&self) -> Option<&Mail> {
         self.mail.as_ref()
@@ -290,11 +306,6 @@ impl SlackFile {
     /// Its name, as a line shows it.
     pub(crate) fn name(&self) -> FileName {
         FileName::from(self.name.clone().unwrap_or_default())
-    }
-
-    /// Whether it lay inside an e-mail, whose sender named it.
-    pub(crate) fn is_in_mail(&self) -> bool {
-        self.in_mail
     }
 
     /// What Slack takes it for; an e-mail is read as a text, whatever Slack calls it.

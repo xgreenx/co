@@ -9,6 +9,7 @@
 use std::{
     collections::{
         BTreeMap,
+        BTreeSet,
         HashMap,
         HashSet,
     },
@@ -281,12 +282,14 @@ struct Open {
     stands: (usize, Needed),
     /// Whether its reviewers are called, its lead among them.
     called: bool,
+    /// Whether it merged or closed and its review goes on: a coworker's.
+    goes_on: bool,
     /// Its task, where that changed since the last look.
     task: Option<Arc<Task>>,
 }
 
 impl Open {
-    /// The open requests of `index`, each once, by the task it belongs to.
+    /// The requests of `index` that reviewers are called to, each once, by the task it belongs to.
     fn all(
         (index, gone): (&Index, &Absent),
         questions: &TaskQuestions,
@@ -294,7 +297,7 @@ impl Open {
         (looked, needs): (&Looked, &dyn Needs),
     ) -> Vec<Open> {
         let mut open = Vec::new();
-        for one in index.unsettled().filter(|one| !one.is_blocked(questions)) {
+        for one in index.to_review().filter(|one| !one.is_blocked(questions)) {
             let Some(pr) = one.pr() else { continue };
             let task = one.task;
             let stands = (task.events.len(), task.needed_now(pr, needs));
@@ -311,6 +314,7 @@ impl Open {
                     .to_owned(),
                 stands,
                 called: task.calls_reviewers(pr, routing, now),
+                goes_on: task.goes_on(pr).is_some(),
                 task: (!same).then(|| Arc::clone(task)),
             });
         }
@@ -336,6 +340,7 @@ impl<G: GitHub + Send + Sync + 'static> LeadLast<G> {
             lead,
             stands,
             called,
+            goes_on: _,
             task,
         } in open
         {
@@ -398,6 +403,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
                 (&self.looked, &*now_told),
             )
         })?;
+        let goes_on = open.iter().filter(|one| one.goes_on);
+        let goes_on: BTreeSet<PullRequestRef> =
+            goes_on.map(|one| one.pr.clone()).collect();
         let (mut wanted, unknown) = self.wanted(open, &*now_told);
         let waits = self
             .looked
@@ -468,7 +476,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         let mut tells = Vec::new();
         for (url, (pr, rung)) in wanted {
             match heads.get(&pr) {
-                Some(head) if head.state == PrState::Open && head.sha == rung.sha => {
+                Some(head)
+                    if head.sha == rung.sha
+                        && (head.state == PrState::Open || goes_on.contains(&pr)) =>
+                {
                     if !asked(&pr, &rung.lead) {
                         let verdict = [AskedAct::Verdict(pr.clone().into())];
                         let ask = Tell::owed(&rung.lead, &rung.text, Wake::Now);

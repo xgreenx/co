@@ -155,7 +155,7 @@ impl Task {
     }
 
     /// The merged changes that left a finding of those that `counts` takes, with these findings, in the order of their first
-    /// verdict with one; one that went into another counts as that one.
+    /// verdict with one; one that went into another counts as that one. None of a coworker's: its author mends what we told them.
     fn left(&self, counts: impl Fn(&MergedFinding<'_>) -> bool) -> Vec<LeftBy<'_>> {
         let mut left: IndexMap<ChangeName, LeftBy<'_>> = IndexMap::new();
         for review in self.merged_reviews() {
@@ -165,6 +165,9 @@ impl Task {
                 findings,
                 ..
             } = review;
+            if self.is_coworkers(&change) {
+                continue;
+            }
             let mut findings = findings.into_iter().filter(&counts).peekable();
             if findings.peek().is_some() {
                 let one = left.entry(change.clone()).or_insert_with(|| LeftBy {

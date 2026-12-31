@@ -63,6 +63,9 @@ struct Typed<'a> {
 #[serde(rename_all = "camelCase")]
 struct Response<'a> {
     stdout: &'a str,
+    /// What the Grep tool showed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     background_task_id: Option<&'a str>,
 }
@@ -84,7 +87,10 @@ struct Added {
 
 #[derive(Default, Deserialize)]
 struct Printed {
+    #[serde(default)]
     stdout: String,
+    #[serde(default)]
+    content: String,
 }
 
 /// An answer that waits, as its file holds it.
@@ -116,6 +122,7 @@ struct Awaited {
 }
 
 /// A conversation whose calls have the hooks behind them, and what its session shows of one output.
+#[derive(Clone, Copy)]
 struct Chat<'w> {
     world: &'w World,
     name: &'w str,
@@ -423,6 +430,59 @@ fn an_answer_without_room_waits_for_the_next_call() -> Outcome {
     let told = chat.behind("ls", "", None)?.updated_tool_output.stdout;
     let places = [told.find("fn long()"), told.find("fn stop()")];
     assert!(places[0].is_some() && places[0] < places[1], "{told}");
+    Ok(())
+}
+
+/// Breaks: let an answer that is longer than the session shows of any call wait for one, and all later ones behind it; or cut it
+/// without the file that holds the rest.
+#[test]
+fn an_answer_longer_than_any_call_shows_blocks_no_other() -> Outcome {
+    let world = with_long(60_000)?;
+    let chat = Chat::open(&world)?;
+    let wide = Chat {
+        shown: "128000",
+        ..chat
+    };
+    let line = "\"$CO\" code --around long; \"$CO\" code stop";
+    wide.runs(line)?;
+    let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
+    assert!(told.contains(STOP), "{told}");
+    assert!(told.contains("fn long()"), "{told}");
+    let (_, file) = told
+        .split_once("more characters; all of the output: ")
+        .ok_or("no word of the rest")?;
+    let (file, _) = file.split_once(']').ok_or("no path")?;
+    let whole = fs::read_to_string(file)?;
+    assert!(whole.contains(&"x".repeat(60_000)), "{file}");
+    let twice = chat.behind("ls", "", None)?.updated_tool_output.stdout;
+    assert_eq!(twice, "");
+    Ok(())
+}
+
+/// Breaks: cut an answer that a command shows whole, since the Grep tool shows less.
+#[test]
+fn an_answer_too_long_for_a_search_waits_for_a_command() -> Outcome {
+    let world = with_long(22_000)?;
+    let chat = Chat::open(&world)?;
+    let line = "\"$CO\" code long";
+    chat.runs(line)?;
+    let log = "a".repeat(20_000);
+    let full = chat.behind(line, &log, None)?;
+    assert_eq!(full.updated_tool_output.stdout, "");
+    let input = Input {
+        hook_event_name: "PostToolUse",
+        tool_name: "Grep",
+        tool_use_id: "toolu_2",
+        tool_response: Some(Response {
+            content: Some("a hit"),
+            ..Response::default()
+        }),
+        ..Input::default()
+    };
+    let search = chat.hook("post", input)?.updated_tool_output.content;
+    assert!(!search.contains("fn long()"), "{search}");
+    let told = chat.behind("ls", "", None)?.updated_tool_output.stdout;
+    assert!(told.contains(&"x".repeat(22_000)), "{told}");
     Ok(())
 }
 

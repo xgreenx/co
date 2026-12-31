@@ -8,14 +8,16 @@ use co_messages::answer::Served;
 use super::Handlers;
 use crate::cmd::{
     company::{
+        LetsIn,
         Replies,
         ReplyRoute,
+        TheirsRoute,
     },
     daemon::common::Common,
 };
 
 impl Common<'_> {
-    /// The handler of what the leads send; none for a daemon over a copy of the store.
+    /// The handlers of what the leads send and of the requests that they let in; none for a daemon over a copy of the store.
     pub fn replies(&self) -> Handlers {
         let daemon = self.daemon;
         let Some(replying) = daemon.replying() else {
@@ -27,9 +29,13 @@ impl Common<'_> {
             home: daemon.home.clone(),
             env: Env::current(),
         };
-        vec![Arc::new(Served::<ReplyRoute, _>::of(
-            replies,
-            self.identify.clone(),
-        ))]
+        let lets_in = LetsIn {
+            theirs: daemon.theirs(&self.room, &self.staff),
+            github: Arc::clone(&self.github),
+        };
+        vec![
+            Arc::new(Served::<ReplyRoute, _>::of(replies, self.identify.clone())),
+            Arc::new(Served::<TheirsRoute, _>::of(lets_in, self.identify.clone())),
+        ]
     }
 }

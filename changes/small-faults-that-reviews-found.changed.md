@@ -7,5 +7,3 @@
   Before, the ask said that the request lacks its review.
 - **A finding that its author heard of off the request, and that its reviewer then withdraws, reaches the team lead,** by its role, number and
   place.
-- **The name of a file inside an e-mail that an earlier message in Slack forwarded stands beside the e-mail,** no longer among the files of
-  whoever forwarded it. The manager reads it only where `manager_reads` in `slack.toml` is `everybody`.

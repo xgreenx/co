@@ -16,6 +16,7 @@ impl Starting<'_> {
             daemon,
             staff,
             coworkers,
+            room,
             ..
         } = self.common;
         let Some(replying) = daemon.replying() else {
@@ -29,6 +30,7 @@ impl Starting<'_> {
             build: daemon.build.clone(),
             carry: Arc::clone(&daemon.carry),
             turns: self.common.tells_carried(),
+            records: daemon.records(room),
             news: coworkers.clone(),
             looked: Looked::default(),
         })

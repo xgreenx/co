@@ -82,6 +82,7 @@ use co_store::{
         Tasks as _,
         owed::{
             About,
+            Kept,
             Owed,
         },
     },
@@ -102,6 +103,7 @@ use crate::{
         news::CountNews,
     },
     event::GitHubEvent,
+    hook::TaskSettles,
     prs::Hears,
     rounds::RoundEnds,
 };
@@ -424,7 +426,10 @@ impl Open {
             .filter_map(|one| of(one.pr()?, Arc::clone(one.task), false));
         let shared = index.shared();
         let over = shared.iter().filter(|task| task.open()).flat_map(|task| {
-            let settled = task.settled.iter().filter(|(_, one)| one.at >= since);
+            let settled = task.settled.iter();
+            let settled = settled.filter(|(change, one)| {
+                one.at >= since || task.goes_on(*change).is_some()
+            });
             settled.filter_map(|(change, _)| {
                 of(change.pull_request()?, Arc::clone(task), true)
             })
@@ -474,6 +479,8 @@ pub struct Coworkers<G> {
     pub carry: Arc<KeptCarry>,
     /// Which reviews each request needs now.
     pub turns: Box<TellsCarried>,
+    /// Where the end of a review is recorded that outlived its request.
+    pub records: Arc<dyn TaskSettles>,
     /// What happened on GitHub.
     pub news: CoworkerNews,
     /// What the passes before found.
@@ -491,11 +498,13 @@ struct Found {
 }
 
 impl<G: GitHub> Coworkers<G> {
-    /// Looks at `open`, whose words count as answered by a later comment where they are from before `since`.
+    /// Looks at `open`, and ends its review where it merged or closed, each review that it needs is in and its author is owed
+    /// nothing. One that closed as a draft was never handed to a review. Its words count as answered by a later comment where
+    /// they are from before `since`.
     fn look(
         &self,
         open: &mut Open,
-        needs: &dyn Needs,
+        (needs, is_draft): (&dyn Needs, bool),
         (since, now): (At, Timestamp),
     ) -> Result<Found, PassError> {
         let pr = open.pr.clone();
@@ -522,11 +531,23 @@ impl<G: GitHub> Coworkers<G> {
             open.task = Arc::new(self.replying.store.load(&id)?);
         }
         let mut owed = open.task.owed(&pr, &written);
-        let is_clear = owed.is_empty();
+        let is_clear = owed.is_empty() && open.task.goes_on(&pr).is_none();
         let mut again = None;
         let kept = self.carry.as_ref();
         let mut carry = kept.carry();
         let mut turns = open.task.turns(&mut carry).by(needs);
+        if owed.is_empty()
+            && let Some(head) = open.task.goes_on(&pr)
+            && !open.task.owes(&pr)
+            && (is_draft || turns.is_reviewed(&pr, head).map_err(Refusal::of)?)
+        {
+            self.records.reviewed(&open.task, &pr)?;
+            return Ok(Found {
+                text: None,
+                again,
+                is_clear: false,
+            });
+        }
         let raised = |one: &Owed| match &one.item {
             OwedItem::Finding(raised) => Some(raised.at),
             OwedItem::StillOpen { judged, .. } => Some(*judged),
@@ -561,7 +582,8 @@ impl<G: GitHub> Coworkers<G> {
     fn ask(&self, open: &Open, owed: &[Owed]) -> Result<String, PassError> {
         let pr = &open.pr;
         let closed = self.build.kept_back()?;
-        let (mut goes, mut stays, mut words, mut back) = (0, Vec::new(), Vec::new(), 0);
+        let (mut goes, mut back) = (0, 0);
+        let (mut unsaid, mut stays, mut words) = (Vec::new(), Vec::new(), Vec::new());
         for one in owed {
             let (tags, raised, is) = match (&one.about, &one.item) {
                 (About::Word(word), _) => {
@@ -583,10 +605,14 @@ impl<G: GitHub> Coworkers<G> {
                 (Some(why), _) => {
                     let role = one.role.as_ref().map(|role| called(role.as_str()));
                     let role = role.map(|role| role.to_string()).unwrap_or_default();
-                    stays.push(format!(
-                        "- {role} {}, `{}`{is}: {why}",
-                        raised.finding, tags.place
-                    ));
+                    let line =
+                        format!("- {role} {}, `{}`{is}", raised.finding, tags.place);
+                    match why {
+                        Kept::Unsaid => unsaid.push(line),
+                        Kept::Marked(_) | Kept::Closed(_) | Kept::Apart => {
+                            stays.push(format!("{line}: {why}"));
+                        }
+                    }
                 }
                 (None, About::TakenBack(..)) => back += 1,
                 (None, _) => goes += 1,
@@ -605,6 +631,14 @@ impl<G: GitHub> Coworkers<G> {
         );
         if !words.is_empty() {
             let _ = writeln!(text, "Their words:\n{}", words.join("\n"));
+        }
+        if !unsaid.is_empty() {
+            let _ = writeln!(
+                text,
+                "Nobody said whether these may go out. Each stands in the draft with its words, and goes out once you write `yes` in \
+                 `stays` there; else say `kept`.\n{}",
+                unsaid.join("\n")
+            );
         }
         if !stays.is_empty() {
             let _ = writeln!(
@@ -673,7 +707,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Coworkers<G> {
 
         let prs: Vec<PullRequestRef> = open
             .iter()
-            .filter(|one| !one.is_over)
+            .filter(|one| !one.is_over || one.task.goes_on(&one.pr).is_some())
             .map(|one| one.pr.clone())
             .collect();
         let (heads, _) = Answers::past_limit(self.github.heads(&prs), &prs)?.apart();
@@ -701,7 +735,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Coworkers<G> {
                     continue;
                 }
             }
-            let found = match self.look(&mut one, &*needs, (since, now)) {
+            let is_draft = heads.get(&pr).is_some_and(|head| head.draft);
+            let found = match self.look(&mut one, (&*needs, is_draft), (since, now)) {
                 Ok(found) => found,
                 Err(error) => {
                     tracing::warn!(%error, %pr, "co_watch::coworkers: what its author is owed is not known");

@@ -7,13 +7,14 @@ use std::{
 };
 
 use co_core::{
+    Body,
     ChangeName,
     ChangeOpened,
     Config,
     Decision,
     GateName,
     Group,
-    PrSettled,
+    NamesChange as _,
     PrState,
     PullRequestRef,
     Refusal,
@@ -36,6 +37,7 @@ use co_store::task::{
 use crate::{
     change::Checkout,
     company::CompanyError,
+    step::Seen,
 };
 
 /// A PR as GitHub has it while a record on it is written.
@@ -241,18 +243,17 @@ impl Live {
         }
     }
 
-    /// The settle `task` lacks for `pr`: GitHub reports it merged or closed, and the task records it open
-    /// or settled otherwise.
+    /// The next line `task` lacks for `pr`: GitHub reports it merged or closed, and the task records it open or settled otherwise.
     pub(crate) fn unrecorded_settle(
         &self,
         task: &Task,
         pr: &PullRequestRef,
-    ) -> Option<PrSettled> {
-        let lacks = self.state != PrState::Open && self.state != task.recorded_state(pr);
-        lacks.then(|| PrSettled {
-            url: pr.clone().into(),
-            state: self.state,
-        })
+    ) -> Option<Body> {
+        if self.state == PrState::Open {
+            return None;
+        }
+        let seen = Seen::reported(task, [(pr, self.state)]).at(pr, &self.head);
+        seen.lacks(task, &pr.name())
     }
 }
 

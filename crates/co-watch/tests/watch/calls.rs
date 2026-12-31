@@ -36,6 +36,7 @@ use co_core::{
     Left,
     Live,
     Message,
+    PrCoworkers,
     PrJoined,
     PrLinked,
     PrMends,
@@ -48,6 +49,7 @@ use co_core::{
     PullRequestRef,
     Raised,
     Refusal,
+    ReviewOwed,
     Scope,
     ScopePlaces,
     Sha,
@@ -65,6 +67,7 @@ use co_fixtures::{
     clock::Hands,
     github::{
         FakeGitHub,
+        OWNER_LOGIN,
         app,
         ci_at,
     },
@@ -271,6 +274,8 @@ impl Told {
         github.add(url, told.sha, &[told.file]);
         let head = Head {
             sha: commit_id(told.sha),
+            title: "Keys that turn".to_owned(),
+            ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
             additions: 10,
             deletions: 2,
             files: 1,
@@ -1215,6 +1220,78 @@ fn a_new_commit_from_outside_calls_the_reviewers_without_the_switch() {
     assert!(ask.contains("there is of an older commit"), "{ask}");
 }
 
+/// Breaks: close the seats of a coworker's request at its merge, before its review is over; or leave them open at the merge of any
+/// other.
+#[test]
+fn a_coworkers_merged_request_is_read_to_its_end() {
+    for goes_on in [true, false] {
+        let mut seats = Seats::of(READY);
+        let outside = PrOutside {
+            url: pull(URL),
+            author: "grace".to_owned(),
+        };
+        seats.write(WATCHER, outside);
+        let merged = Told {
+            state: PrState::Merged,
+            ..READY
+        };
+        seats.github(merged);
+        // The look at GitHub comes before the word of the task.
+        assert_eq!(seats.called(), Vec::<String>::new());
+        if goes_on {
+            let owed = ReviewOwed {
+                url: pull(URL),
+                head: commit_id(HEAD),
+            };
+            seats.write(WATCHER, owed);
+        }
+        let settled = PrSettled {
+            url: pull(URL).into(),
+            state: PrState::Merged,
+        };
+        seats.write(WATCHER, settled);
+        let calls = seats.turn();
+        let call = calls.iter().find(|(to, _)| to == FIRST);
+        let says = "It merged or closed, and its review goes on";
+        assert_eq!(call.is_some_and(|(_, text)| text.contains(says)), goes_on);
+        assert_eq!(seats.take(FIRST, Some(URL)).is_ok(), goes_on);
+    }
+}
+
+/// Break: close the seats once GitHub shows the merge, before the task tells that the review goes on, and a second member reads all of
+/// it anew.
+#[test]
+fn a_reader_keeps_the_seat_of_a_coworkers_request_over_its_merge() {
+    let mut seats = Seats::of(READY);
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "grace".to_owned(),
+    };
+    seats.write(WATCHER, outside);
+    seats.write(WATCHER, PrCoworkers { url: pull(URL) });
+    seats.called();
+    seats.take(FIRST, Some(URL)).unwrap();
+    let merged = Told {
+        state: PrState::Merged,
+        ..READY
+    };
+    seats.github(merged);
+    seats.called();
+    assert_eq!(seats.reader().as_deref(), Some(FIRST));
+    let owed = ReviewOwed {
+        url: pull(URL),
+        head: commit_id(HEAD),
+    };
+    seats.write(WATCHER, owed);
+    let settled = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    seats.write(WATCHER, settled);
+    seats.called();
+    assert_eq!(seats.reader().as_deref(), Some(FIRST));
+}
+
 /// Breaks: take the member that linked a request from outside for its author, and nobody hears of its older verdict; it
 /// is never called again; or the call says that the request is that member's.
 #[test]
@@ -1279,6 +1356,25 @@ fn who_opened_a_request_says_whether_it_is_from_outside_and_not_the_name_alone()
         let (_, text) = call.expect("a call for it");
         assert!(text.contains(whose), "{text}");
     }
+}
+
+/// Break: go by the account alone, and the owner's own request is called its linker's.
+#[test]
+fn a_request_that_the_owner_opened_is_theirs_and_not_its_linkers() {
+    let mut seats = Seats::of(Told {
+        by: Some(OWNER_LOGIN),
+        ..READY
+    });
+    let outside = PrOutside {
+        url: pull(URL),
+        author: OWNER_LOGIN.to_owned(),
+    };
+    seats.write(WATCHER, outside);
+    seats.write(WATCHER, PrCoworkers { url: pull(URL) });
+    let calls = seats.turn();
+    let (_, text) = calls.first().expect("a call for it");
+    let whose = format!("It is {OWNER_LOGIN}'s, from outside the company,");
+    assert!(text.contains(&whose), "{text}");
 }
 
 /// Breaks: keep the open seats whichever settings they were found by, and the architect hears of it with the next event

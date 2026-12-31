@@ -88,7 +88,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             return Ok(Vec::new());
         };
         // Whoever opened one from outside merges it.
-        if (open.outside.is_some() && !live.ours)
+        if open.is_from_outside(live.ours)
             || !self.is_owners(config, (pr, open, live), said)?
         {
             return Ok(Vec::new());
@@ -127,7 +127,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             return Ok(Vec::new());
         };
         let mut paths = live.files.iter().flatten();
-        if (open.outside.is_some() && !live.ours)
+        if open.is_from_outside(live.ours)
             || open.asks_owner
             || !paths.any(|path| table.is_asked(&pr.repo, path))
         {
