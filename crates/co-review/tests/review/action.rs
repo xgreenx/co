@@ -169,7 +169,7 @@ fn a_question_taken_on_beside_other_work_is_not_what_a_conversation_was_begun_fo
     }))?;
     let mut co = desk.co("dev-one");
     co.take(desk.id(), "A")?;
-    co.given_to("c-1", [row.clone()])?;
+    co.given_to("c-1", [row])?;
     desk.write_as("dev-two", takes("A"))?;
 
     let on_its_way = co.answers_beside((own, "c-1"), &fees, || Ok(true));

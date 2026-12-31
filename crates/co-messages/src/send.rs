@@ -440,6 +440,7 @@ impl Sending {
             .filter(|resolves| resolves.own && matches!(ask.kind, Kind::Answer))
             .map(|resolves| resolves.id);
         let notice = matches!(ask.kind, Kind::Notice);
+        let begun_for = self.staff.begun_for(asking.member.as_str())?;
         let sent = self.room.append(
             |mailroom| {
                 // Another one may have come in since it was looked for.
@@ -454,7 +455,11 @@ impl Sending {
                 let line =
                     line.filter(|&id| notice && answer && mailroom.ends_merge_line(id));
                 let member = asking.member.as_str();
-                let from = mailroom.asks_from(member, ask.about.as_ref(), &ask.text);
+                // The conversation that asks reads the answer, whichever row of its member's waits for it.
+                let own = begun_for.filter(|action| mailroom.is_run_by(action, member));
+                let from = own.or_else(|| {
+                    mailroom.asks_from(member, ask.about.as_ref(), &ask.text)
+                });
                 let linked = Sent {
                     id: mailroom.next_id(),
                     at,
