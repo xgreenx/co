@@ -28,6 +28,10 @@ use std::{
     },
 };
 
+use co_callers::{
+    Index,
+    Shelf,
+};
 use co_cli::cmd::{
     daemon::opening::Reader,
     hook::{
@@ -883,95 +887,111 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
 /// Breaks: leave out the merge and the checks at the commit under review, or tell those of another commit; show what others say of
 /// it, which its reader has after the code; say that the checks of a push did not read, as the daemon's copy is a bare
 /// repository; name no copy that a reader without a clone can read, or not at the start; leave a commit that was pushed since the
-/// copy was fetched out of it; or print a line that shows no file as it stands.
+/// copy was fetched out of it; print a line that shows no file as it stands; or send the reader of a repository without an index to
+/// `co code`, which refuses there.
 #[test]
 fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Error>> {
-    let taken =
-        |told: &dyn Fn(&str) -> String| -> Result<(String, String), Box<dyn Error>> {
-            let bare = |from: &Path, to: &Path| -> Result<(), Box<dyn Error>> {
-                fs::create_dir_all(to.parent().ok_or("a folder")?)?;
-                let [from, to] = [from, to].map(|path| path.display().to_string());
-                git(Path::new("/"), &["clone", "-q", "--bare", &from, &to]);
-                Ok(())
-            };
-            let case = Case::alone();
-            case.hires_developers()?;
-            let checkout = Checkout::on(BRANCH);
-            let base = checkout.commit("a.txt", "one\n");
-            let id = StoreId::of(case.folder.root())?;
-            let state = Home::at(case.home.path()).state_dir(&id);
-            let copy = state.join(format!("copies/callers/{REPO}.git"));
-            bare(&checkout.path(), &copy)?;
-            let head = checkout.commit("a.txt", "two\n");
-            let origin = case.home.path().join("origin");
-            bare(&checkout.path(), &origin.join(format!("{REPO}.git")))?;
-            case.gh(&head, &base);
-            case.linked(NEW);
-            let kept = Remembered {
-                next: None,
-                text: format!("{NEW}: open\ntitle: It is safe\n"),
-                at: "2026-12-17T10:00:00+00:00".parse()?,
-                head: Some(Head {
-                    sha: told(&head).parse()?,
-                    branch: BRANCH.to_owned(),
-                }),
-                facts: Some("mergeable: yes (CLEAN)\nchecks: 9 passed\n".to_owned()),
-            };
-
-            let call = case.call("peer", &[], case.tools.path());
-            let env = call.get_envs();
-            let env = env
-                .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
-            let reader = Reader {
-                store: Arc::clone(case.folder.shared()),
-                build: Build::compiled(),
-                env: Env(env.collect()),
-                copies: copies_of(&origin, state.join("copies/callers")),
-            };
-            let stand_in = StandIn {
-                home: case.home.path(),
-                tasks: case.folder.root(),
-            };
-            stand_in.serve(move |asked: Request<IgnoredAny>| {
-                match asked.route == StateRoute::NAME {
-                    true => Answer::of(&Some(&kept)),
-                    false => Answer::refused("nobody knows"),
-                }
-            });
-            let action = Action::review("developer", pull(NEW).into());
-            let heard = Heard::peer(&case);
-            let session = heard.session();
-            let folder = case.tools.path().to_str().ok_or("a path")?.to_owned();
-            let came = Came {
-                session: &session,
-                conversation: heard.conversation,
-                folder: &folder,
-                action: &action,
-            };
-            let taken = Taken {
-                change: pull(NEW).into(),
-                said: TAKEN.to_owned(),
-                reads: Scope::Whole,
-                action: Some(action.clone()),
-                moves: false,
-            };
-            let Opened { calls, marks, .. } = reader.takes(came, taken, &[])?;
-            assert_eq!(marks.head, Some(head.parse()?));
-            let printed = calls.iter().map(|call| call.printed.as_str()).collect();
-            let line = format!(
-                "Code is searched and read with `co code --at {REPO}@{head} <name, file:lines or 'text'>…`"
-            );
-            let other = format!("git -C '{}' show '{head}:<path>'", copy.display());
-            let typed = other.replace("<path>", "a.txt");
-            let ran = Command::new("sh").args(["-c", &typed]).output()?;
-            assert_eq!(String::from_utf8(ran.stdout)?, "two\n", "{typed}");
-            let both = format!(
-                "{line}, in any folder, several at once. Do not use `git grep`, `git show` or `sed` for it.\nLists of places and files that are no code are read as before, with no clone of your own: `{other}`\n"
-            );
-            Ok((printed, both))
+    let taken = |told: &dyn Fn(&str) -> String,
+                 is_indexed: bool|
+     -> Result<(String, String), Box<dyn Error>> {
+        let bare = |from: &Path, to: &Path| -> Result<(), Box<dyn Error>> {
+            fs::create_dir_all(to.parent().ok_or("a folder")?)?;
+            let [from, to] = [from, to].map(|path| path.display().to_string());
+            git(Path::new("/"), &["clone", "-q", "--bare", &from, &to]);
+            Ok(())
+        };
+        let case = Case::alone();
+        case.hires_developers()?;
+        let checkout = Checkout::on(BRANCH);
+        let base = checkout.commit("a.txt", "one\n");
+        let id = StoreId::of(case.folder.root())?;
+        let state = Home::at(case.home.path()).state_dir(&id);
+        let copy = state.join(format!("copies/callers/{REPO}.git"));
+        bare(&checkout.path(), &copy)?;
+        if is_indexed {
+            let index = format!(r#"{{"commit":"{base}","items":[]}}"#);
+            Shelf::of(&state, &REPO.parse()?)
+                .keep(&Index::read(index.as_bytes())?, None)?;
+        }
+        let head = checkout.commit("a.txt", "two\n");
+        let origin = case.home.path().join("origin");
+        bare(&checkout.path(), &origin.join(format!("{REPO}.git")))?;
+        case.gh(&head, &base);
+        case.linked(NEW);
+        let kept = Remembered {
+            next: None,
+            text: format!("{NEW}: open\ntitle: It is safe\n"),
+            at: "2026-12-17T10:00:00+00:00".parse()?,
+            head: Some(Head {
+                sha: told(&head).parse()?,
+                branch: BRANCH.to_owned(),
+            }),
+            facts: Some("mergeable: yes (CLEAN)\nchecks: 9 passed\n".to_owned()),
         };
 
-    let (told, line) = taken(&str::to_owned)?;
+        let call = case.call("peer", &[], case.tools.path());
+        let env = call.get_envs();
+        let env =
+            env.filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
+        let reader = Reader {
+            store: Arc::clone(case.folder.shared()),
+            build: Build::compiled(),
+            env: Env(env.collect()),
+            copies: copies_of(&origin, state.join("copies/callers")),
+        };
+        let stand_in = StandIn {
+            home: case.home.path(),
+            tasks: case.folder.root(),
+        };
+        stand_in.serve(move |asked: Request<IgnoredAny>| {
+            match asked.route == StateRoute::NAME {
+                true => Answer::of(&Some(&kept)),
+                false => Answer::refused("nobody knows"),
+            }
+        });
+        let action = Action::review("developer", pull(NEW).into());
+        let heard = Heard::peer(&case);
+        let session = heard.session();
+        let folder = case.tools.path().to_str().ok_or("a path")?.to_owned();
+        let came = Came {
+            session: &session,
+            conversation: heard.conversation,
+            folder: &folder,
+            action: &action,
+        };
+        let taken = Taken {
+            change: pull(NEW).into(),
+            said: TAKEN.to_owned(),
+            reads: Scope::Whole,
+            action: Some(action.clone()),
+            moves: false,
+        };
+        let Opened { calls, marks, .. } = reader.takes(came, taken, &[])?;
+        assert_eq!(marks.head.is_some(), is_indexed);
+        let printed = calls.iter().map(|call| call.printed.as_str()).collect();
+        let git = format!("git -C '{}'", copy.display());
+        let shows = format!("{git} show '{head}:<path>'");
+        let finds = format!("{git} grep -n '<text>' {head}");
+        let typed = format!("{shows}; {finds}")
+            .replace("<path>", "a.txt")
+            .replace("<text>", "two");
+        let ran = Command::new("sh").args(["-c", &typed]).output()?;
+        let ran = String::from_utf8(ran.stdout)?;
+        assert_eq!(ran, format!("two\n{head}:a.txt:1:two\n"), "{typed}");
+        let line = match is_indexed {
+            true => format!(
+                "Code is searched and read with `co code --at {REPO}@{head} <name, file:lines or 'text'>…`, in any folder, \
+                     several at once. Do not use `git grep`, `git show` or `sed` for it.\nLists of places and files that are no \
+                     code are read as before, with no clone of your own: `{shows}`\n"
+            ),
+            false => format!(
+                "\nOther files at this commit are read with no clone of your own: `{shows}`, `{finds}`\n"
+            ),
+        };
+        Ok((printed, line))
+    };
+
+    let (told, line) = taken(&str::to_owned, true)?;
     let facts = "mergeable: yes (CLEAN)\nchecks: 9 passed\nas GitHub told it at 2026-12-17T10:00:00+00:00\n";
     assert!(told.contains(facts), "{told}");
     assert!(!told.contains("It is safe"), "{told}");
@@ -985,7 +1005,9 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
         "{told}"
     );
     assert!(!told.contains("did not read"), "{told}");
-    let (older, _) = taken(&|_| "c".repeat(40))?;
+    let (older, line) = taken(&|_| "c".repeat(40), false)?;
+    assert_eq!(older.matches(&line).count(), 2, "{line}: {older}");
+    assert!(!older.contains("co code --at"), "{older}");
     assert!(!older.contains("checks: 9 passed"), "{older}");
     Ok(())
 }

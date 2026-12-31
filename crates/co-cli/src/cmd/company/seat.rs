@@ -87,6 +87,8 @@ use crate::{
     Context,
     Output,
     cmd::{
+        callers::Here,
+        code::Shelves,
         daemon::copies::StateCopies,
         doers::FetchesAs as _,
         hook::{
@@ -306,27 +308,39 @@ struct Code<'c> {
     /// The copy that holds the commit; none where none does.
     copy: Option<&'c Path>,
     at: CodeAt<'c>,
+    /// Whether `co code` can read it: a repository without an index has nothing to tell.
+    is_indexed: bool,
 }
 
 impl fmt::Display for Code<'_> {
     /// The commit stands written out: of `$H:crates` zsh takes the letter behind the colon for an order on the variable.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Code { copy, at } = self;
+        let Code {
+            copy,
+            at,
+            is_indexed,
+        } = self;
         let CodeAt { repo, commit } = at;
-        write!(
-            f,
-            "{at}\nLists of places and files that are no code are read as before, "
-        )?;
-        match copy {
-            Some(copy) => writeln!(
-                f,
-                "with no clone of your own: `git -C '{}' show '{commit}:<path>'`",
-                copy.display()
+        f.write_str(&match is_indexed {
+            true => format!(
+                "{at}\nLists of places and files that are no code are read as before, "
             ),
-            None => writeln!(
+            false => "Other files at this commit are read ".to_owned(),
+        })?;
+        let Some(copy) = copy else {
+            return writeln!(
                 f,
                 "in a clone of {repo}: `git fetch -q origin {commit}; git show '{commit}:<path>'`"
-            ),
+            );
+        };
+        let git = format!("git -C '{}'", copy.display());
+        write!(
+            f,
+            "with no clone of your own: `{git} show '{commit}:<path>'`"
+        )?;
+        match is_indexed {
+            true => f.write_str("\n"),
+            false => writeln!(f, ", `{git} grep -n '<text>' {commit}`"),
         }
     }
 }
@@ -336,7 +350,7 @@ impl fmt::Display for Code<'_> {
 struct Gave {
     /// What is written down once a chat holds it.
     keeps: Option<Keeps>,
-    /// The commit under review; none for a change that `co code` reads by no repository's name.
+    /// The commit under review; none where `co code` can't read it.
     head: Option<Sha>,
 }
 
@@ -346,7 +360,7 @@ pub(crate) struct Prints {
     pub(crate) calls: Vec<ShownCall>,
     /// What is written down once the chat holds them.
     pub(crate) keeps: Option<Keeps>,
-    /// The commit of the pull request that they are about.
+    /// The commit of the pull request that they are about; none where `co code` can't read it.
     pub(crate) head: Option<Sha>,
 }
 
@@ -515,12 +529,27 @@ impl SeatArgs {
         {
             tracing::warn!(%pr, %error, "the copy that readers open lacks the head of a review");
         }
+        let is_indexed = copy.as_ref().is_some_and(|copy| {
+            let here = Here {
+                clone: copy.clone(),
+                repo: pr.repo.clone(),
+            };
+            let read = place.state_dir().and_then(|state| {
+                Shelves::of(&here, &state, None).can_read(&head)
+            });
+            read.unwrap_or_else(|error| {
+                tracing::warn!(%pr, %error, "whether the code under review has an index is not known");
+                false
+            })
+        });
+        let read = is_indexed.then(|| head.clone());
         let code = Code {
             copy: copy.as_deref().filter(|_| holds(&[&head])),
             at: CodeAt {
                 repo: &pr.repo,
                 commit: &head,
             },
+            is_indexed,
         };
         let facts = StateArgs::facts(place, pr, &pull.head_sha).unwrap_or_default();
         let folder = forms.text(pr);
@@ -541,7 +570,7 @@ impl SeatArgs {
             ))?;
             return Ok(Some(Gave {
                 keeps: None,
-                head: Some(head),
+                head: read,
             }));
         }
         // A conversation without an earlier look has nothing that a change since its member's verdict could rest on.
@@ -587,7 +616,7 @@ impl SeatArgs {
         let length = place.build().review_length()?;
         let mut gave = given.is_some().then(|| Gave {
             keeps: None,
-            head: Some(head.clone()),
+            head: read.clone(),
         });
         if let Some((_, look, rests)) = given {
             let look = Look {
@@ -597,10 +626,7 @@ impl SeatArgs {
             let keeps = earlier.keeps(look, rests);
             match by {
                 Reads::Chat(_) => {
-                    gave = Some(Gave {
-                        keeps,
-                        head: Some(head.clone()),
-                    });
+                    gave = Some(Gave { keeps, head: read });
                 }
                 Reads::Member { .. } => {
                     // Without it the next take prints the whole.

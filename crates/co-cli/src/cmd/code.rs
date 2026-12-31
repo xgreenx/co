@@ -334,7 +334,18 @@ impl<'h> Shelves<'h> {
         Ok(head.map(|head| self.nearest(&head)).transpose()?.flatten())
     }
 
-    /// The same for the commit `head`. Its own index tells it best: the daemon's, or one that somebody asked for.
+    /// Whether `co code` can read the commit `head`, by an index at or before it or the clone's last commit.
+    pub(crate) fn can_read(&self, head: &Sha) -> Result<bool, Refusal> {
+        let runner = SteadyGit::default();
+        let has = |commit: &Sha| self.daemon.has_nearest(self.folder, commit, &runner);
+        if has(head)? {
+            return Ok(true);
+        }
+        let last = Indexed::last(self.here)?;
+        Ok(last.map(|last| has(&last)).transpose()?.unwrap_or_default())
+    }
+
+    /// The index of the commit `head`, else of the nearest one before. Its own tells it best: the daemon's, or one that somebody asked for.
     fn nearest(&self, head: &Sha) -> Result<Option<Index>, Refusal> {
         let (folder, runner) = (self.folder, SteadyGit::default());
         let mut found = None;

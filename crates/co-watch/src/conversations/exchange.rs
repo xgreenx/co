@@ -211,7 +211,7 @@ pub struct Marks {
     pub look: Option<String>,
     /// When the conversation began, for a chat that came there for a review that it took before.
     pub arrived: Option<At>,
-    /// The commit of the pull request whose review they print.
+    /// The commit of the pull request whose review they print; none where `co code` can't read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<Sha>,
 }
