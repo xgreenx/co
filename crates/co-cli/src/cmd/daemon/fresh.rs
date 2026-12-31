@@ -31,6 +31,7 @@ use co_review::{
     own_piece::{
         ActOn,
         GoesOn,
+        Piece,
         Strange,
         StrangeRoute,
     },
