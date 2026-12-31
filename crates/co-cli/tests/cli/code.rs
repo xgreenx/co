@@ -1946,6 +1946,43 @@ fn a_search_brings_the_function_around_each_hit() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read an answer of the Grep tool as nothing; look for its files in the folder that it searched, where it names them from
+/// the conversation's own; or lose the file that it looked in alone, which its lines do not name.
+#[test]
+fn a_search_by_the_grep_tool_brings_the_function_around_each_hit() -> Outcome {
+    let start = "     2  fn start() {\n     3      stop();\n     4  }";
+    for (path, hit) in [
+        (None, "src/main.rs:3:    stop();"),
+        (Some("src"), "src/main.rs:3:    stop();"),
+        (Some("src"), "src/main.rs:    stop();"),
+        (Some("src/main.rs"), "3:    stop();"),
+    ] {
+        for is_whole in [false, true] {
+            let world = World::adding()?;
+            let path = path.map(|path| match is_whole {
+                true => world.clone.join(path),
+                false => PathBuf::from(path),
+            });
+            let search = ToolCall {
+                tool_name: "Grep".to_owned(),
+                tool_input: ToolInput {
+                    pattern: Some("stop\\(\\);".to_owned()),
+                    path: path.map(|path| path.display().to_string()),
+                    ..ToolInput::default()
+                },
+                tool_response: Some(ToolResponse {
+                    content: Some(hit.to_owned()),
+                    ..ToolResponse::default()
+                }),
+                ..ToolCall::default()
+            };
+            let told = Plain::of(&world).told_of(search)?;
+            assert!(told.contains(start), "{hit}: {told}");
+        }
+    }
+    Ok(())
+}
+
 /// What a search for `let found`, which each of many functions with these `names` holds, reads and adds to its hits, in a session
 /// that shows `shows` characters.
 fn told_of_many(names: &[String], shows: usize) -> Outcome<String> {

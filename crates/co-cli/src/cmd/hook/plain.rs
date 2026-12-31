@@ -142,7 +142,7 @@ impl ShowsCode for ToolCall {
         !self.went_to_a_file()
             && match &*self.tool_name {
                 "Read" => true,
-                "Bash" => {
+                "Bash" | "Grep" => {
                     !self.showed().is_empty()
                         && !self.tool_input.programs().any(is_elsewhere)
                         && !(self.names_files().1.is_empty()
@@ -154,6 +154,10 @@ impl ShowsCode for ToolCall {
 
     fn names_files(&self) -> (Option<String>, BTreeSet<String>) {
         if let Some(path) = &self.tool_input.file_path {
+            return (None, BTreeSet::from([path.clone()]));
+        }
+        // Grep's lines name no file where it looks in one alone.
+        if let Some(path) = self.tool_input.path.as_ref().filter(|path| is_file(path)) {
             return (None, BTreeSet::from([path.clone()]));
         }
         let mut commits = BTreeSet::new();
@@ -182,9 +186,10 @@ impl ShowsCode for ToolCall {
 
     fn showed(&self) -> &str {
         let answer = self.tool_response.as_ref();
-        let text = answer.and_then(|answer| {
-            let file = answer.file.as_ref().map(|file| &file.content);
-            answer.stdout.as_ref().or(file)
+        let text = answer.and_then(|answer| match &*self.tool_name {
+            "Read" => answer.file.as_ref().map(|file| &file.content),
+            "Grep" => answer.content.as_ref(),
+            _ => answer.stdout.as_ref(),
         });
         text.map_or("", String::as_str)
     }
@@ -401,6 +406,13 @@ impl BesideHook {
         let (commit, mut files) = call.names_files();
         let answer = call.showed();
         files.extend(call.hit_files().map(str::to_owned));
+        // Grep names files from where the conversation stands, whatever folder it looks in.
+        if call.tool_name == "Grep"
+            && let Some(cwd) = cwd.as_deref().map(Path::new)
+        {
+            let whole = |file: &String| cwd.join(file).to_string_lossy().into_owned();
+            files = files.iter().map(whole).collect();
+        }
         let indexed = Indexed::at(&folder, commit.as_deref(), &ctx.company, |_| None)?;
         let Some(indexed) = indexed else {
             return Ok(None);
