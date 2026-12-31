@@ -9,13 +9,21 @@ use co_core::{
     ChangeName,
     Event,
 };
-use co_store::task::{
-    Beside,
-    Clock,
-    Ended,
-    Helped,
-    Of,
-    Task,
+use co_store::{
+    roster::{
+        Change,
+        Rest,
+        RestEnd,
+        Roster,
+    },
+    task::{
+        Beside,
+        Clock,
+        Ended,
+        Helped,
+        Of,
+        Task,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -91,6 +99,64 @@ fn task(lines: impl IntoIterator<Item = String>) -> Outcome<Task> {
         events.push(Event::from_json(&line)?.ok_or("a kind nobody knows")?);
     }
     Ok(Task::fold("T-0001", events)?)
+}
+
+/// Ada has the row from 10:00 and Bob from 10:30. Breaks: count a rest of hers once he has the row, one of his before his take, or
+/// none of hers; or let a rest that stands at a hire or at a fire end nowhere, or never.
+#[test]
+fn a_row_rests_with_whoever_has_it() -> Outcome {
+    let bobs = takes("10:30").replace("ada", "bob");
+    let task = task([takes("10:00"), bobs])?;
+    let rests = |clock: &str, name: &str| -> Outcome<Change> {
+        Ok(Change::Rest(Rest {
+            at: at(clock)?.into(),
+            name: name.to_owned(),
+            by: "local_lead".to_owned(),
+            why: "a test".to_owned(),
+            size: None,
+        }))
+    };
+    let back = |clock: &str, name: &str| -> Outcome<Change> {
+        Ok(Change::RestEnd(RestEnd {
+            at: at(clock)?.into(),
+            name: name.to_owned(),
+            by: "local_lead".to_owned(),
+        }))
+    };
+    let hired = Change::Hired {
+        at: at("11:00")?.into(),
+        session: "local_bob".to_owned(),
+        name: "bob".to_owned(),
+        role: "developer".to_owned(),
+        harness: "claude".to_owned(),
+    };
+    let fired = Change::Fired {
+        at: at("11:20")?.into(),
+        name: "bob".to_owned(),
+    };
+    let changes = [
+        rests("09:50", "ada")?,
+        back("10:05", "ada")?,
+        rests("10:10", "bob")?,
+        back("10:20", "bob")?,
+        rests("10:25", "ada")?,
+        rests("10:50", "bob")?,
+        hired,
+        rests("11:10", "bob")?,
+        fired,
+    ];
+    let mut roster = Roster::default();
+    for change in changes {
+        roster = roster.after(change);
+    }
+    let of_row = [
+        at("10:00")?..at("10:05")?,
+        at("10:25")?..at("10:30")?,
+        at("10:50")?..at("11:00")?,
+        at("11:10")?..at("11:20")?,
+    ];
+    assert_eq!(roster.rests_on(&task, "Oven"), of_row);
+    Ok(())
 }
 
 /// A clock in whole minutes.

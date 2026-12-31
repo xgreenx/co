@@ -232,7 +232,9 @@ impl Freshness {
             GoesOn::Here => return Ok(GoesOn::Here),
             GoesOn::Unknown => return Ok(GoesOn::Unknown),
         };
-        let stays = if roster.rest_of(&member.name).is_some() {
+        // The review that a member at rest still ends gets its chat.
+        let rests = roster.rest_of(&member.name).is_some();
+        let stays = if rests && matches!(to, Piece::Row(_)) {
             Some("a member at rest keeps its chat")
         } else if self
             .conversations(company.build)?

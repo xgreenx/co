@@ -8,6 +8,7 @@ use std::{
 
 use co_core::{
     At,
+    Body,
     MANAGER,
     Refusal,
     StaffLimits,
@@ -23,6 +24,7 @@ use super::{
     Member,
     Roster,
 };
+use crate::task::Task;
 
 /// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. It
 /// ends its open requests and answers what it owes; from then on its messages wait unread until its rest ends, as its rows
@@ -80,6 +82,35 @@ impl Roster {
             .rest_of(name)
             .map(|rest| rest.at.into()..Timestamp::MAX);
         ended.chain(stands).collect()
+    }
+
+    /// When whoever had `row` of `task` was at rest: each of its takers from their take until the next one.
+    pub fn rests_on(&self, task: &Task, row: &str) -> Vec<Range<Timestamp>> {
+        let takes = task
+            .events_of(row)
+            .filter_map(|(_, event)| match &event.body {
+                Body::Taken(taken) => Some((Timestamp::from(event.at), &*taken.name)),
+                _ => None,
+            });
+        let takes: Vec<(Timestamp, &str)> = takes.collect();
+        let next = takes.iter().skip(1).map(|(at, _)| *at);
+        let had = takes.iter().zip(next.chain([Timestamp::MAX]));
+        let rests = had.flat_map(|((since, name), until)| {
+            let rests = self.rest_times(name).into_iter();
+            rests.map(move |rest| rest.start.max(*since)..rest.end.min(until))
+        });
+        rests.filter(|rest| !rest.is_empty()).collect()
+    }
+
+    /// Ends the rest of the member `name` at `at`, where one stands.
+    pub(super) fn ends_rest(&mut self, name: &str, at: At) {
+        if let Some(rest) = self.rests.remove(name) {
+            let ended = rest.at.into()..at.into();
+            self.ended_rests
+                .entry(name.to_owned())
+                .or_default()
+                .push(ended);
+        }
     }
 
     /// The line at `now` by which `by` puts the member `name` to rest: one at rest stays there since the same moment, so an ask

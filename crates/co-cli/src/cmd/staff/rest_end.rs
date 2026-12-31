@@ -79,8 +79,13 @@ impl BackAtWork {
         let BackAtWork { name, at, .. } = self;
         match company.tell(at, self.to_string(), Kind::Prompt) {
             Ok(_) => format!("{name} was told which rows go on\n"),
-            Err(error) => format!("{name} was not told that its rest is over: {error}\n"),
+            Err(error) => BackAtWork::untold(name, &error),
         }
+    }
+
+    /// The line for the caller where the member `name` heard nothing, for the reason `why`.
+    pub(crate) fn untold(name: &str, why: &impl fmt::Display) -> String {
+        format!("{name} was not told that its rest is over: {why}\n")
     }
 }
 
