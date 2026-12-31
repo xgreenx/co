@@ -33,11 +33,14 @@ use co_core::{
     Verdict,
     daemon::StoreId,
 };
-use co_fixtures::tasks::{
-    URL,
-    commit_id,
-    pull,
-    verdict_of,
+use co_fixtures::{
+    clock::Hands,
+    tasks::{
+        URL,
+        commit_id,
+        pull,
+        verdict_of,
+    },
 };
 use co_ledger::times::Waits;
 use co_messages::{
@@ -67,6 +70,8 @@ use co_store::{
 use co_watch::{
     calls::{
         CallBoard,
+        Idle,
+        KnowsIdle,
         Taken,
     },
     conversations::{
@@ -853,6 +858,55 @@ fn a_free_member_gets_a_review_without_a_command() -> Outcome {
     assert_eq!(case.seats.reader(), None, "it gave it back");
     case.seats.hears(FIRST);
     assert_eq!(case.seats.reader(), None, "its turn ends");
+    Ok(())
+}
+
+/// A look at who has nothing in hand that takes five minutes.
+struct SlowLook(Hands);
+
+impl KnowsIdle for SlowLook {
+    fn idle(&self, roster: &Roster) -> Result<Idle, Refusal> {
+        self.0.pass(jiff::SignedDuration::from_mins(5));
+        Idling(BTreeSet::from([FIRST.to_owned()])).idle(roster)
+    }
+
+    fn ends(&self, _: &Roster, _: &str) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+}
+
+/// Break: give the seat the time at which its pass began, and a chat whose conversation began since then counts as one that came
+/// to the review: it never goes there, and nobody tells it.
+#[test]
+fn a_chat_that_begins_during_a_pass_still_goes_to_its_review() -> Outcome {
+    let mut case = Case::with_idle_peer(Presence::Idle)?;
+    case.seats.duty.idle = Arc::new(SlowLook(case.seats.desk.now.clone()));
+    let began = Began {
+        at: "2026-12-17T10:07:00+00:00".parse()?,
+        session: FIRST.to_owned(),
+        conversation: TALKS[1].1.to_owned(),
+        empty: true,
+    };
+    case.seats.desk.roster(Change::Began(began), "began");
+    case.seats.called();
+    assert_eq!(case.seats.reader().as_deref(), Some(FIRST));
+    let tells = case.pass(6)?;
+    let told: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
+    assert_eq!(told, [FIRST]);
+    Ok(())
+}
+
+/// Break: take the first take at a review that was laid in the second of its seat for an ask for more time, and the reader's own
+/// ask is refused.
+#[test]
+fn a_review_laid_in_the_second_of_its_seat_costs_its_reader_no_time() -> Outcome {
+    let mut case = Case::with_idle_peer(Presence::Idle)?;
+    case.seats.called();
+    assert_eq!(case.pass(0)?.len(), 1);
+    let stays = |said: &str| said.ends_with("stays yours.");
+    assert!(!stays(&case.takes(FIRST)?.said), "it reads the review");
+    assert!(stays(&case.takes(FIRST)?.said), "it asks for longer");
+    assert!(case.takes(FIRST).is_err(), "it is asked once");
     Ok(())
 }
 

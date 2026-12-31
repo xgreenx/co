@@ -1333,11 +1333,15 @@ fn a_text_brings_the_whole_functions_that_hold_it() -> Outcome {
     for told in [
         "holds no `let kept`. 3 lines hold that text:\n",
         STOP,
-        "     1  fn fresh() { let kept = 1; }\n",
-        "     2  let kept = 2\n",
+        "\nset.toml:2: let kept = 2\n",
+        "\nsrc/main.rs:7:     let kept = Kept;  (in `stop`)\n",
+        "\nsrc/new.rs:1: fn fresh() { let kept = 1; }\n",
     ] {
         assert_eq!(kept.stdout.matches(told).count(), 1, "{told}: {kept}");
     }
+    assert!(!kept.stdout.contains("     1  a = 1"), "{kept}");
+    let (places, code) = (kept.stdout.find("set.toml:2:"), kept.stdout.find(STOP));
+    assert!(places < code, "{kept}");
     let block = world.code(&["impl Rings for"])?.stdout;
     let whole = "    16  impl Rings for Kept {\n    17      fn ring() {}\n    18  }\n";
     assert!(block.contains(whole), "{block}");
@@ -1348,6 +1352,109 @@ fn a_text_brings_the_whole_functions_that_hold_it() -> Outcome {
             .contains("holds no `-kept`. No line holds that text"),
         "{none}"
     );
+    Ok(())
+}
+
+/// Breaks: read a choice sign for sign, also where a line quotes it; take one with an empty side, which is on every line; call
+/// one that git does not read found nowhere, without the reason; or leave out files that are no code.
+#[test]
+fn a_choice_brings_the_places_of_each_of_its_texts() -> Outcome {
+    let world = World::new()?;
+    fs::write(world.clone.join("notes.md"), "one\nlet kept\nlast(|| x)\n")?;
+    fs::write(world.clone.join("token.txt"), "let kept = hidden\n")?;
+    world.clone.run(&["add", "notes.md"]);
+    for choice in [r"let kept|fn (ring|last)\b", r"let kept\|fn ring\|fn last"] {
+        let told = world.code(&[choice])?;
+        assert_eq!(told.code, Some(0), "{told}");
+        for place in [
+            "`. 5 lines hold one of the texts of that choice:\n",
+            "\nnotes.md:2: let kept\n",
+            "\nsrc/main.rs:7:     let kept = Kept;  (in `stop`)\n",
+            "\nsrc/main.rs:20: fn last() {}  (in `last`)\n",
+            STOP,
+        ] {
+            assert_eq!(told.stdout.matches(place).count(), 1, "{place}: {told}");
+        }
+        assert!(!told.stdout.contains("hidden"), "{told}");
+    }
+    let so = world.code(&["last(|| x"])?;
+    let told =
+        "at one side of a `|`. One line holds that text:\nnotes.md:3: last(|| x)\n";
+    assert!(so.stdout.contains(told), "{so}");
+    for (none, why) in [
+        ("kept || nowhere", "nothing stands at one side of a `|`"),
+        ("kept(|one| one)", "nothing stands at one side of a `|`"),
+        ("if a || b {", "nothing stands at one side of a `|`"),
+        ("{ || foo }", "nothing stands at one side of a `|`"),
+        (
+            "unwrap_or_else(|| {})",
+            "nothing stands at one side of a `|`",
+        ),
+        ("kept(?=x)|", "nothing stands at one side of a `|`"),
+        ("nowhere(?:|x)", "nothing stands at one side of a `|`"),
+        (" | None", "nothing stands at one side of a `|`"),
+        ("Some(_) | ", "nothing stands at one side of a `|`"),
+        ("() | None", "nothing stands at one side of a `|`"),
+        ("(?i) | None", "nothing stands at one side of a `|`"),
+        (
+            "nowhere( |x)|(nobody) | (none)",
+            "No line holds one of the texts of that choice.",
+        ),
+        (
+            "let kept|fn (ring",
+            "in it: fatal: -e option, 'let kept|fn (ring': ",
+        ),
+        ("let kept|fn (ring", "`\\(` is a bracket of the text."),
+        (
+            "nowhere[|]|nobody {",
+            "No line holds one of the texts of that choice.",
+        ),
+        (
+            "nowhere|nobody",
+            "No line holds one of the texts of that choice.",
+        ),
+    ] {
+        let told = world.code(&[none])?;
+        assert_eq!(told.code, Some(1), "{told}");
+        assert!(told.stdout.contains(why), "{why}: {told}");
+    }
+    // One line that quotes the choice hides none of the others.
+    fs::write(world.clone.join("notes.md"), "grep 'let kept|fn last'\n")?;
+    let quoted = world.code(&["let kept|fn last"])?;
+    let first = "3 lines hold one of the texts of that choice:\nnotes.md:1: grep 'let kept|fn last'\nsrc/main.rs:7:";
+    assert!(quoted.stdout.contains(first), "{quoted}");
+    Ok(())
+}
+
+/// Break: end the whole call at a choice that stands on more lines than may be held, and the other names go without an answer.
+#[test]
+fn a_choice_on_too_many_lines_is_read_sign_for_sign() -> Outcome {
+    let world = World::new()?;
+    let line = format!("// {}\n", "x".repeat(997));
+    fs::write(world.clone.join("large.rs"), line.repeat(70_000))?;
+    let told = world.code(&["^|let kept", "stop"])?;
+    let why = "since git reads no choice in it: the lines that hold these words take more than 64 MB.";
+    assert!(told.stdout.contains(why), "{told}");
+    assert!(told.stdout.contains(STOP), "{told}");
+    Ok(())
+}
+
+/// Break: go on after the last line that has room, though a line of the choice stands before that in the file.
+#[test]
+fn the_rest_of_a_choice_begins_at_its_first_line() -> Outcome {
+    let world = World::new()?;
+    let long = "x".repeat(200);
+    let exact = format!("one|other {long}\n").repeat(60);
+    fs::write(
+        world.clone.join("notes.md"),
+        format!("other alone\n{exact}"),
+    )?;
+    world.clone.run(&["add", "notes.md"]);
+    let told = world.code(&["one|other"])?.stdout;
+    assert!(told.contains("\nnotes.md:2: one|other"), "{told}");
+    assert!(!told.contains("other alone"), "{told}");
+    let rest = "files with such: 1. `co code notes.md:1-61` goes on";
+    assert!(told.contains(rest), "{told}");
     Ok(())
 }
 
@@ -1507,14 +1614,20 @@ fn what_many_functions_hold_stays_within_one_output() -> Outcome {
     let old = world.code(&["--at", &first, "src/main.rs:6-8"])?;
     assert!(old.stdout.contains(STOP), "{old}");
     let text = world.code(&["// xxx"])?.stdout;
-    assert!(text.len() <= 10_000, "{} bytes", text.len());
+    assert!(text.len() <= 30_000, "{} bytes", text.len());
     let first = format!(
-        "- src/main.rs\n     2      // {}  (in `{}`)\n",
+        "\nsrc/main.rs:2:     // {}  (in `{}`)\n",
         "x".repeat(233),
         name(0)
     );
     assert!(text.contains(&first), "{text}");
-    let lines = text.matches("    // xxx").count();
+    let lines = text.matches("\nsrc/main.rs:").count();
+    let whole = text.matches("\n#### `one_of_many").count();
+    assert!((10..60).contains(&whole), "{whole}: {text}");
+    assert!(
+        text.contains("Not each function of these places has room here"),
+        "{text}"
+    );
     let more = format!(
         "- {} more lines, files with such: 1. `co code src/main.rs:{}-899` goes on",
         300 - lines,
@@ -1538,7 +1651,7 @@ fn the_files_of_a_text_are_read_at_once() -> Outcome {
     let world = World::new()?;
     for nth in 0..20 {
         let text = format!("one of many = {nth}\n");
-        fs::write(world.clone.join(format!("{nth}.toml")), text)?;
+        fs::write(world.clone.join(format!("{nth}.rs")), text)?;
     }
     world.clone.commit_all("many files");
     let bin = world.folder.path().join("bin");
@@ -1613,10 +1726,26 @@ fn a_name_and_a_text_are_looked_for_in_one_place_alone() -> Outcome {
         none.stderr.contains("`--in nowhere` holds no file"),
         "{none}"
     );
-    let outside = world.code(&["--in", "duty.rs", "src/main.rs:1-2"])?;
-    assert_eq!(outside.code, Some(1), "{outside}");
-    let told = "src/main.rs does not lie in `duty.rs`";
-    assert!(outside.stderr.contains(told), "{outside}");
+    let outline = world.code(&["--in", "duty.rs", "src/main.rs"])?;
+    assert!(outline.stdout.contains("src/main.rs holds 1:"), "{outline}");
+    for place in [
+        "src/main.rs:1-2",
+        "src/main.rs:2",
+        "main.rs:1",
+        "parts/duty/set.toml",
+    ] {
+        let outside = world.code(&["--in", "duty.rs", place, "let "])?;
+        assert_eq!(outside.code, Some(0), "{outside}");
+        let told = match place.ends_with("toml") {
+            true => "     1  two = 2\n",
+            false => "     2      let one = 1;\n",
+        };
+        assert!(outside.stdout.contains(told), "{place}: {outside}");
+        assert!(
+            !outside.stdout.contains("main.rs:2: "),
+            "{place}: {outside}"
+        );
+    }
     Ok(())
 }
 
@@ -2263,6 +2392,27 @@ fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
     assert_eq!(told, "");
     let failed = Home::at(world.folder.path()).cache("co/plain/failed.jsonl");
     assert_eq!(fs::read_to_string(failed)?.lines().count(), 1);
+    Ok(())
+}
+
+/// Breaks: let a line of prose that reads as a path, but as none that a disk can hold, end the look for the files beside it.
+#[test]
+fn a_line_that_names_no_possible_file_hides_no_other() -> Outcome {
+    let world = World::adding()?;
+    let long = format!("{} main.rs", "word ".repeat(60));
+    for path in [&*long, "src/main.rs/main.rs", "src/\0main.rs"] {
+        let answer = format!("{path}: told\nsrc/main.rs:7:    let kept = Kept;");
+        let plain = Plain::of(&world);
+        let told = plain.adds("grep -rn kept src docs", &answer)?;
+        let failed = Home::at(world.folder.path()).cache("co/plain/failed.jsonl");
+        let failed = fs::read_to_string(failed).unwrap_or_default();
+        assert_eq!(failed, "", "{path:?}");
+        let is_there = ["fn stop() {", "`stop` src/main.rs:6: still the same"];
+        assert!(
+            is_there.iter().any(|part| told.contains(part)),
+            "{path:?}: {told}"
+        );
+    }
     Ok(())
 }
 
