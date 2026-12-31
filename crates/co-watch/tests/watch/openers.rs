@@ -135,12 +135,13 @@ fn the_opener_of_a_reviewed_request_is_recorded_once_where_it_is_from_outside() 
     }
 }
 
-/// Breaks: leave the request of a coworker a stranger's; take a stranger's for a coworker's; or ask of one again that is known.
+/// Breaks: leave the request of a coworker a stranger's; take a stranger's for a coworker's; ask of one again that is known; or
+/// know none while GitHub does not give one of them.
 #[test]
 fn a_coworkers_request_is_known_from_a_strangers() {
     let tasks = TaskFolder::open();
     tasks.create("a tool", &session("local_lead"));
-    for url in [THEIRS, UNREAD] {
+    for url in [THEIRS, UNREAD, OURS] {
         let opened = PrOutside {
             url: pull(url),
             author: "grace".to_owned(),
@@ -173,6 +174,7 @@ fn a_coworkers_request_is_known_from_a_strangers() {
         let task = Store::folder(tasks.root()).load(TASK).unwrap();
         assert!(task.is_coworkers(&pull(THEIRS)));
         assert!(!task.is_coworkers(&pull(UNREAD)));
-        assert_eq!(task.events.len(), 4, "{now}");
+        assert!(!task.is_coworkers(&pull(OURS)), "GitHub does not give it");
+        assert_eq!(task.events.len(), 5, "{now}");
     }
 }

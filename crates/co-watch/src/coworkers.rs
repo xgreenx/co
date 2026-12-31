@@ -611,11 +611,14 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Coworkers<G> {
             let pr = one.pr.clone();
             self.looked.again.remove(&pr);
             // Its log tells soon that it is over, where GitHub says so.
-            let is_open = heads
-                .get(&pr)
-                .is_some_and(|head| head.state == PrState::Open);
-            if !is_open && !one.is_over {
-                self.looked.again.insert(pr, now + EVERY);
+            let again = match heads.get(&pr).map(|head| head.state) {
+                _ if one.is_over => None,
+                Some(PrState::Open) => None,
+                Some(_) => Some(EVERY),
+                None => Some(AGAIN),
+            };
+            if let Some(again) = again {
+                self.looked.again.insert(pr, now + again);
                 continue;
             }
             let found = match self.look(&mut one, &*needs, (since, now)) {

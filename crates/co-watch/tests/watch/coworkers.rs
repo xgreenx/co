@@ -95,6 +95,11 @@ impl Watched {
         };
         github.activities.insert(URL.to_owned(), wrote);
         *github.conversations.lock().whole() = BTreeMap::from([(URL.to_owned(), notes)]);
+        Watched::over(desk, github)
+    }
+
+    /// The same over what `github` tells.
+    fn over(desk: Desk, github: FakeGitHub) -> Watched {
         let github = Arc::new(github);
         let duty = Watched::duty(&desk, &github);
         let watched = Watched {
@@ -260,6 +265,16 @@ fn a_lead_is_asked_once_a_round_is_over_and_told_what_stays_with_us() {
         ends(owed, OwedEnd::Sent(format!("{URL}#issuecomment-10"))),
     );
     assert_eq!(watched.pass(watched.after(17)), []);
+}
+
+/// Break: take a request that GitHub did not give for one that closed, and its author waits an hour more.
+#[test]
+fn a_request_that_github_did_not_give_is_looked_at_again_soon() {
+    let mut watched = Watched::over(Desk::new(), FakeGitHub::new());
+    let now: Timestamp = "2026-12-17T12:00:00Z".parse().unwrap();
+    assert_eq!(watched.pass(now), []);
+    let again = watched.duty.next(now).unwrap();
+    assert!(again <= now + Duration::from_secs(60), "{again}");
 }
 
 /// Breaks: leave a coworker's word unasked; take the owner's word or ours for one; or ask for a word that our own comment behind it

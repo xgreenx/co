@@ -112,15 +112,20 @@ impl<G> Openers<G> {
             return Ok(());
         }
         let asked: Vec<PullRequestRef> = unplaced.keys().cloned().collect();
-        let heads = match self.github.heads(&asked).and_then(Answers::whole) {
-            Ok(heads) => heads,
+        let heads = match Answers::past_limit(self.github.heads(&asked), &asked) {
+            Ok(heads) => heads.apart().0,
             Err(error) => {
                 tracing::warn!(%error, "co_watch::openers::Openers::places: whether coworkers opened the requests from outside is not known");
                 return Ok(());
             }
         };
         for (pr, tasks) in unplaced {
-            if !heads.get(&pr).is_some_and(|head| head.member) {
+            // One that GitHub did not give is asked for again, and keeps no other from its answer.
+            let Some(head) = heads.get(&pr) else {
+                tracing::warn!(%pr, "co_watch::openers::Openers::places: whether a coworker opened it is not known");
+                continue;
+            };
+            if !head.member {
                 self.strangers.insert(pr, now);
                 continue;
             }
