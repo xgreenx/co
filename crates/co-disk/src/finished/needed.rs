@@ -42,13 +42,23 @@ impl Checkout {
 
 impl Finished<'_> {
     /// What the repositories borrow that stand beside the members' folders or in them, read once it is asked for: a folder
-    /// beside them, which the settings do not name, may borrow too.
+    /// beside them, which the settings do not name, may borrow too. The home is never read whole: the system closes folders
+    /// in it.
     pub(crate) fn lent(&self) -> Borrowed<'_> {
         LazyCell::new(Box::new(|| {
-            let clones = self.disk.rules.clones.iter();
-            let around: BTreeSet<&Path> =
-                clones.filter_map(|beside| beside.parent()).collect();
-            Lent::below(around.into_iter().map(|top| self.disk.home.join(top)))
+            let home = self.disk.home;
+            let mut tops = BTreeSet::new();
+            for clones in &self.disk.rules.clones {
+                let around = clones.parent().map(|around| home.join(around));
+                let around = around.filter(|around| around != home);
+                let clones = home.join(clones);
+                // The walk enters no link, so a folder that is one is a start of its own.
+                if around.is_none() || clones.is_symlink() {
+                    tops.insert(clones);
+                }
+                tops.extend(around);
+            }
+            Lent::below(tops.into_iter())
                 .map_err(|why| format!("we can't tell which clones borrow: {why}"))
         }))
     }

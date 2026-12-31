@@ -32,7 +32,7 @@ pub struct DiskRules {
     /// The repositories whose clones' build folders may go.
     pub repos: Vec<Repo>,
     /// The folders that hold clones side by side, each clone's build folder at its own top. Who borrows from a
-    /// clone is looked for in all that stands beside these folders too, so none stands at the home's own top.
+    /// clone is looked for in all that stands beside these folders too, but not beside one at the home's own top.
     pub clones: Vec<PathBuf>,
     /// The build folders that stand in no clone.
     #[serde(default)]
