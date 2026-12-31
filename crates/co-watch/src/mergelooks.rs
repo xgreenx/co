@@ -55,6 +55,7 @@ use co_messages::{
 };
 use co_store::{
     Does,
+    Joint,
     Lack,
     LastMover,
     Mover,
@@ -114,6 +115,12 @@ pub trait LooksAtMerges: Send + Sync + 'static {
 
     /// What would keep `pr` from merging by itself now, with what was read `ahead`.
     fn look(&self, pr: &PullRequestRef, ahead: &Self::Ahead) -> Result<Awaits, Refusal>;
+
+    /// The rows of `pr`, by the tasks alone, where it holds some of other members beside its author's.
+    fn joint(&self, pr: &PullRequestRef) -> Result<Option<Joint>, Refusal>;
+
+    /// Those of `prs` that GitHub shows as merged or closed: a task hears of that some seconds later.
+    fn ended(&self, prs: &[PullRequestRef]) -> Result<BTreeSet<PullRequestRef>, Refusal>;
 }
 
 /// What a request was found to wait for.
@@ -446,6 +453,11 @@ impl<J: LooksAtMerges> MergeLooks<J> {
             .iter()
             .map(|(pr, slot)| (pr.clone(), found(slot)))
             .collect()
+    }
+
+    /// What judges the requests.
+    pub(crate) fn judge(&self) -> &J {
+        &self.0.judge
     }
 
     /// When the next judgement is due though nothing tells of a change; none where there is none.

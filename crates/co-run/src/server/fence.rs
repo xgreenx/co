@@ -85,6 +85,9 @@ impl Fence<'_> {
             .arg(&at)
             .args(["--setenv", "MADE"])
             .arg(&self.place.made)
+            // `nextest.sh` asks this program which tests a run keeps to.
+            .args(["--setenv", "CO_PROGRAM"])
+            .arg(self.server.program.join("co"))
             .args(["--setenv", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "1", "--"])
             .args(words);
         command

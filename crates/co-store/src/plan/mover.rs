@@ -2,9 +2,12 @@
 
 use std::fmt;
 
-use crate::task::{
-    TellsTurns,
-    Turn,
+use crate::{
+    order::Subtask,
+    task::{
+        TellsTurns,
+        Turn,
+    },
 };
 use co_core::{
     At,
@@ -93,6 +96,15 @@ pub struct Lack {
     pub unoffered: bool,
     /// Whether it is an approve: of the groups that `mover` names, or of any reviewer where that names none.
     pub approve: bool,
+}
+
+/// A request that holds rows of other members beside its author's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joint {
+    /// The author's own row in it.
+    pub own: Subtask,
+    /// Whether nothing of those others keeps its author from handing it in: each said how to see their row live.
+    pub filled: bool,
 }
 
 /// Whose move a request was found to wait for last.
