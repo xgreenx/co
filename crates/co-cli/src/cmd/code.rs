@@ -58,7 +58,10 @@ use co_core::{
     WholeSteps,
     company::places,
 };
-use co_github::Source as Fetches;
+use co_github::{
+    GitHub as _,
+    Source as Fetches,
+};
 use co_messages::queue::QueueCheck;
 use co_review::{
     change::{
@@ -203,7 +206,8 @@ pub struct CodeArgs {
     )]
     skip: usize,
     /// Look for the names and texts there alone: in a file, by its path or the end of that, in a folder, or in what a pattern
-    /// such as `crates/*/src` matches. It may stand several times. A file or lines of one are read wherever they lie.
+    /// such as `crates/*/src` matches. It may stand several times. One such as `:!docs` leaves out what git leaves out by it.
+    /// A file or lines of one are read wherever they lie.
     #[arg(long = "in", value_name = "path")]
     places: Vec<String>,
     /// Look for each as a text, also where it is a name: every line that holds it, and not its callers.
@@ -217,7 +221,7 @@ pub struct CodeArgs {
     #[arg(long)]
     around: bool,
     /// Read the code of this commit, branch or tag of the clone, and not the folder. As `<owner>/<name>@<commit>` it is read in
-    /// any folder: from the daemon's copy of that repository, and what that lacks is fetched where the commit's id is whole.
+    /// any folder: from the daemon's copy of that repository, and what that lacks is fetched.
     #[arg(long, value_name = "commit")]
     at: Option<At>,
     /// Print too what stands in this conversation already, from a review or an earlier `co code`: for a subagent, which has
@@ -605,7 +609,8 @@ impl Indexed {
         ))
     }
 
-    /// The one commit of `repo` whose id begins with `short`, in the daemon's copy or in the clone of it that holds `folder`.
+    /// The one commit of `repo` whose id begins with `short`, in the daemon's copy or in the clone of it that holds `folder`; where
+    /// neither has one, GitHub names it.
     fn whole_id(
         (repo, short): (&Repo, &str),
         folder: &Path,
@@ -627,11 +632,31 @@ impl Indexed {
                 })
             }
             (None, _) if all.is_empty() => Err(Indexed::no_copy(repo).into()),
-            (None, _) => Err(Refusal::new(format!(
-                "co code: no commit of {repo} here begins with `{short}`: by its full id it is fetched"
-            ))
-            .into()),
+            (None, _) => Ok(Indexed::told_by_github((repo, short), company)?),
         }
+    }
+
+    /// The commit of `repo` whose id begins with `short`, as GitHub names it.
+    fn told_by_github(
+        (repo, short): (&Repo, &str),
+        company: &Company<'_>,
+    ) -> Result<Sha, Refusal> {
+        // A commit shares itself with itself, and GitHub writes that by its full id.
+        let named = company.github().and_then(|github| {
+            let named = github.merge_base(repo, short, short);
+            named.map_err(Refusal::of)
+        });
+        let why = match named {
+            // A branch may have such a name too.
+            Ok(commit) if commit.as_str().starts_with(&short.to_ascii_lowercase()) => {
+                return Ok(commit);
+            }
+            Ok(other) => format!("it means {other} by that"),
+            Err(error) => error.to_string(),
+        };
+        Err(Refusal::new(format!(
+            "co code: no commit of {repo} here begins with `{short}`, and GitHub names none: {why}"
+        )))
     }
 
     /// The commits in `here` whose ids begin with `short`; none for another word.
@@ -1369,7 +1394,7 @@ impl Indexed {
         }
         let place = within.map(Within::told).unwrap_or_default();
         let places: Vec<&str> = within
-            .map(|within| within.places.iter().map(String::as_str).collect())
+            .map(|within| within.typed().collect())
             .unwrap_or_default();
         let Lines { mut hits, unread } = source.search(Sought::Names(names), within)?;
         if let Some(why) = unread {
@@ -1547,10 +1572,22 @@ impl Indexed {
         let mut names: Vec<&str> = Vec::new();
         // The lists that are the outline of a file, each by its place among all.
         let mut outlines: Vec<(usize, Outline)> = Vec::new();
-        let words = asked.names.iter();
+        let mut bared: Vec<Cow<'_, str>> = Vec::new();
+        for word in &asked.names {
+            let bare = source.without_marks(word, within);
+            if bare.is_some() {
+                writeln!(
+                    found.told,
+                    "\nNo line{place} holds `{word}`: it is looked for without the marks around it."
+                )
+                .ok();
+            }
+            bared.push(bare.map_or(Cow::Borrowed(word), Cow::Owned));
+        }
+        let words = bared.iter().map(|word| &**word);
         let words =
             words.map(|word| (word, (!asked.text).then(|| self.meant(word, within))));
-        let words: Vec<(&String, Option<Meant>)> = words.collect();
+        let words: Vec<(&str, Option<Meant>)> = words.collect();
         let files = words.iter().filter_map(|(_, meant)| match meant {
             Some(Meant::File(file, _)) => Some(file.as_str()),
             _ => None,
@@ -1578,7 +1615,7 @@ impl Indexed {
             let is_place = lines.is_some();
             if matches!(meant, Meant::One(..) | Meant::Several(_))
                 && !is_place
-                && !names.contains(&&**word)
+                && !names.contains(&word)
             {
                 names.push(word);
                 if source.has_folder(word) {
@@ -2175,7 +2212,26 @@ fn here() -> Result<PathBuf, Refusal> {
 impl Within {
     /// The places, as a sentence names them behind what it looks for.
     fn told(&self) -> String {
-        format!(" in `{}`", self.places.join("`, `"))
+        let mut told = match self.places.is_empty() {
+            true => String::new(),
+            false => format!(" in `{}`", self.places.join("`, `")),
+        };
+        let left_out: Vec<&str> = self.left_out.iter().map(|one| &*one.path).collect();
+        if !left_out.is_empty() {
+            let word = if told.is_empty() {
+                "outside"
+            } else {
+                "without"
+            };
+            write!(told, " {word} `{}`", left_out.join("`, `")).ok();
+        }
+        told
+    }
+
+    /// All of them as they were typed, those too that leave something out.
+    fn typed(&self) -> impl Iterator<Item = &str> {
+        let left_out = self.left_out.iter().map(|one| &*one.typed);
+        self.places.iter().map(String::as_str).chain(left_out)
     }
 }
 

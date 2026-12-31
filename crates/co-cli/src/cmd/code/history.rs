@@ -86,6 +86,7 @@ impl Subject {
 }
 
 /// One question about history, as somebody asked it.
+#[derive(Clone, Copy)]
 struct Question<'q> {
     what: &'q str,
     /// The commit up to which it is asked.
@@ -352,7 +353,24 @@ impl Indexed {
             // What one leaves goes to the next.
             let left = room.saturating_sub(told.text.len());
             let share = left / (asked.history.len() - nth);
-            match self.history(&mut source, &question, share) {
+            let mut answer = self.history(&mut source, &question, share);
+            // Past the newest ones it may have no others, and it was found.
+            if asked.skip == 0
+                && let Some(bare) = Choice::between_marks(what)
+                && answer.as_ref().is_ok_and(|one| !one.is_found)
+            {
+                writeln!(
+                    told.text,
+                    "\nNo commit changed `{what}`: it is looked for without the marks around it."
+                )
+                .ok();
+                let question = Question {
+                    what: &bare,
+                    ..question
+                };
+                answer = self.history(&mut source, &question, share);
+            }
+            match answer {
                 Ok(one) => {
                     told.text += &one.text;
                     told.is_found |= one.is_found;
@@ -663,7 +681,7 @@ impl Indexed {
         if question.is_text {
             command += " --text";
         }
-        for place in question.within.iter().flat_map(|within| &within.places) {
+        for place in question.within.iter().flat_map(|within| within.typed()) {
             write!(command, " --in {}", super::quoted(place)).ok();
         }
         write!(command, " --history {}", super::quoted(question.what)).ok();

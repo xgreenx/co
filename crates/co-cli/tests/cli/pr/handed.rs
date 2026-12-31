@@ -1020,7 +1020,7 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
             format!("- long.txt, 25000 bytes: `co code --at {REPO}@{head} long.txt`\n");
         assert!(printed.contains(&left_out), "{left_out}: {printed}");
         let line = format!(
-            "Code is searched and read with `co code --at {REPO}@{head} <name, file:lines or 'text'>…`, in any folder, several at \
+            "Code is searched and read with `co code --at {REPO}@{head} <name, file:lines or text>…`, in any folder, several at \
              once. Do not use `git grep`, `git show` or `sed` for it.\nIt lists a folder by its path with a `/` behind it, reads \
              files that are no code too, and `--history <what>` tells which commits changed a name, a file or a text.\n"
         );

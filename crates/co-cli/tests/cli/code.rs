@@ -10,6 +10,7 @@ use std::{
         Permissions,
     },
     io::Write as _,
+    iter,
     ops::Range,
     os::unix::fs::{
         PermissionsExt as _,
@@ -1582,7 +1583,8 @@ fn code_is_read_at_the_commit_that_is_asked_for() -> Outcome {
 
 /// Breaks: ask for a clone where the daemon has a copy; name commands that need one, or read another commit; refuse a commit that
 /// the copy lacks, whether the clone here holds it or the repository alone; or one that no index stands at or before, as a copy
-/// has no commit of its own; or refuse the beginning of an id that one commit alone has.
+/// has no commit of its own; refuse the beginning of an id that one commit alone has, or that GitHub alone knows, at the next call
+/// too; or take a branch of that name for the commit.
 #[test]
 fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     let world = World::adding()?;
@@ -1624,10 +1626,22 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     )?;
     let newer = world.clone.commit_all("another");
     let elsewhere = world.folder.path();
+    // `gh` is started from the company's checkout.
+    elsewhere.join("company").init("main");
+    let tools = elsewhere.join("tools");
+    fs::create_dir(&tools)?;
+    let (short, branch) = (&newer[..9], "0".repeat(8));
+    tools.join("gh").stand_in(&format!(
+        "#!/bin/sh\ncase \"$*\" in\n*/compare/{short}...{short}*|*/compare/{branch}...{branch}*) \
+         echo '{{\"merge_base_commit\":{{\"sha\":\"{newer}\"}}}}' ;;\n\
+         *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;\nesac\n"
+    ))?;
+    let path = env::var_os("PATH").unwrap_or_default();
+    let path = env::join_paths(iter::once(tools).chain(env::split_paths(&path)))?;
     let ran = |folder: &Path, commit: &str, args: &[&str]| -> Outcome<Done> {
         let at = format!("this.computer/station@{commit}");
         let mut command = world.command(&[&["code", "--at", &at], args].concat());
-        Done::of(command.current_dir(folder).output()?)
+        Done::of(command.env("PATH", &path).current_dir(folder).output()?)
     };
 
     for folder in [elsewhere, &copy, &world.clone] {
@@ -1654,9 +1668,16 @@ fn code_of_a_named_repository_is_read_in_any_folder() -> Outcome {
     assert!(short.stdout.contains(STOP), "{short}");
     let whole = format!("The code of {head}");
     assert!(short.stdout.starts_with(&whole), "{whole}: {short}");
+    for call in ["the first", "the next"] {
+        let short = ran(elsewhere, &newer[..9], &["stop"])?;
+        assert!(short.stdout.contains("let held = Kept;"), "{call}: {short}");
+        let whole = format!("The code of {newer}");
+        assert!(short.stdout.starts_with(&whole), "{call}: {short}");
+    }
     for (commit, why) in [
         (&*"0".repeat(40), "it was not fetched"),
-        (&"0".repeat(9), "by its full id it is fetched"),
+        (&"0".repeat(9), "GitHub names none: "),
+        (&branch, "GitHub names none: it means "),
     ] {
         let refused = ran(elsewhere, commit, &["stop"])?;
         assert_eq!(refused.code, Some(1), "{refused}");
