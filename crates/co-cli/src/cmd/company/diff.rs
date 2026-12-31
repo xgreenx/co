@@ -381,6 +381,22 @@ impl DiffArgs {
         found.ok_or_else(|| Refusal::new(format!("{subject} is no change of any task.")))
     }
 
+    /// What is asked of `change`, which is `whole` in `clone`.
+    fn ask<'a>(
+        &'a self,
+        change: &'a Change,
+        clone: &'a Checkout,
+        whole: &'a Whole,
+    ) -> DiffAsk<'a> {
+        DiffAsk {
+            change,
+            clone,
+            whole,
+            since: self.since,
+            on_behalf: self.on_behalf.as_deref(),
+        }
+    }
+
     /// `change` as it reads in `clone`.
     fn read(
         &self,
@@ -390,13 +406,7 @@ impl DiffArgs {
         runs: &Runs,
     ) -> Result<Told, Refusal> {
         let whole = Whole::of(change, clone)?;
-        let asked = DiffAsk {
-            change,
-            clone,
-            whole: &whole,
-            since: self.since,
-            on_behalf: self.on_behalf.as_deref(),
-        };
+        let asked = self.ask(change, clone, &whole);
         let shown = co.diff(&asked)?;
         // The change is read all the same where what it is for does not read.
         let handed = co.handed(&asked).unwrap_or_else(|why| {
@@ -474,15 +484,13 @@ impl DiffArgs {
             Err(why) => format!("the lints did not read this request: {why}\n"),
         };
         let change = Change::try_from(&pull)?;
-        let read = |clone: &Checkout| {
-            let mut told = self.read(co, &change, clone, runs)?;
-            told.shown.diff.push_str(&lints);
-            Ok::<_, Refusal>(told)
-        };
-        let mut told = read(clone.checkout())?;
+        let mut told = self.read(co, &change, clone.checkout(), runs)?;
+        told.shown.diff.push_str(&lints);
         if for_review {
-            let whole = read(&clone.checkout().clone().by_function())?;
-            told.whole = Some(whole.shown.diff);
+            let by_function = clone.checkout().clone().by_function();
+            let whole = Whole::of(&change, &by_function)?;
+            let shown = co.diff(&self.ask(&change, &by_function, &whole))?;
+            told.whole = Some(shown.diff + &lints);
         }
         Ok(Asked { pull, clone, told })
     }
