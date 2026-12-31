@@ -90,26 +90,26 @@ impl<'s> Endings<'s> {
     }
 
     /// The action that a command of the member `name`, which may name a `row`, is started from: of those that the conversation of
-    /// its chat knows, by `roster`, the one given last, but for the work on a row that ended or is not theirs any more. No log of a
-    /// task is read, so a review may be over. None where nobody can tell.
+    /// its chat knows, by `roster`, the work given last on a row that goes on and is theirs. Without one it is the other action
+    /// given last, such as a review: that may be over, since no log of a task is read. None where nobody can tell.
     pub fn started_from(
         &mut self,
         roster: &Roster,
         name: &str,
         row: Option<(&TaskId, &str)>,
     ) -> Result<Option<Action>, StoreError> {
+        let mut other = None;
         for action in roster.may_start(name, row) {
-            let goes_on = match &action.act {
-                Act::Work(row) => self
-                    .planned(row)?
-                    .is_some_and(|row| !row.ended() && row.owned_by(name)),
-                _ => true,
+            let Act::Work(row) = &action.act else {
+                other = other.or(Some(action));
+                continue;
             };
-            if goes_on {
+            let row = self.planned(row)?;
+            if row.is_some_and(|row| !row.ended() && row.owned_by(name)) {
                 return Ok(Some(action.clone()));
             }
         }
-        Ok(None)
+        Ok(other.cloned())
     }
 
     /// Whether `row` is over by its plan; none where that has no such row.

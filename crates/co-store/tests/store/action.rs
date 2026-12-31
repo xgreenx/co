@@ -336,8 +336,8 @@ fn a_review_keeps_its_summary_and_its_holder_once_a_request_shows_it()
 type Takes<'a> = &'a [&'a [&'a String]];
 
 /// Breaks: tell the work on another row than the command names; drop the review from which a run names a row; tell no piece where
-/// the conversation was given more than one; tell a row that is over, or that its member gave back; or look for the member by
-/// its session, which no command names.
+/// the conversation was given more than one; tell a row that is over, or that its member gave back; tell a review, which may be
+/// over, before a row that goes on; or look for the member by its session, which no command names.
 #[test]
 fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
 -> Result<(), Box<dyn Error>> {
@@ -355,7 +355,7 @@ fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
     let review = &"developer/review/C-0001".to_owned();
     let of = task.parse()?;
     // What each take left the conversation with, the row that the command names, and what it is started from.
-    let cases: [(Takes<'_>, Option<&str>, Option<&String>); 11] = [
+    let cases: [(Takes<'_>, Option<&str>, Option<&String>); 14] = [
         (&[&[menu]], None, Some(menu)),
         (&[&[menu]], Some("Menu"), Some(menu)),
         (&[&[menu]], Some("Till"), None),
@@ -367,6 +367,9 @@ fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
         (&[&[menu], &[menu, bell]], None, Some(menu)),
         (&[&[menu], &[menu, oven]], None, Some(menu)),
         (&[&[fee]], None, None),
+        (&[&[menu], &[menu, review]], None, Some(menu)),
+        (&[&[menu], &[menu, review]], Some("Menu"), Some(menu)),
+        (&[&[fee], &[fee, review]], None, Some(review)),
     ];
     for (takes, row, told) in cases {
         let mut lines = vec![
