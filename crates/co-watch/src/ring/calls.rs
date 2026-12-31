@@ -59,6 +59,18 @@ pub struct Passer {
     pub pid: i32,
 }
 
+/// A process through which the last call started nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lost {
+    /// The process.
+    #[serde(flatten)]
+    pub by: Passer,
+    /// Since when a person's prompt in it tells that the app hears it again: since that call, or since the last look for
+    /// one. None in a state saved without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<At>,
+}
+
 /// The calls made of a chat that has not run since.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Called {
@@ -132,6 +144,11 @@ impl Down {
 }
 
 impl RingState {
+    /// Whether the last call through `by` started nothing.
+    fn is_lost(&self, by: &Passer) -> bool {
+        self.lost.iter().any(|one| one.by == *by)
+    }
+
     /// Notes whether `wake` leaves its member's chat behind, which opens another conversation. One that only begins is noted
     /// at the wake after it.
     pub(crate) fn leaves(&mut self, wake: &Wake) {
@@ -165,19 +182,29 @@ impl Ringer {
     /// before the wait after it was over.
     pub(crate) fn expire_calls(&self, kept: &mut Kept) {
         let now = self.clock.now();
-        let RingState { called, lost, .. } = &mut kept.state;
+        let RingState {
+            called,
+            lost,
+            heard,
+            ..
+        } = &mut kept.state;
+        for one in lost.iter_mut() {
+            one.at.get_or_insert(At::from(now));
+        }
         called.retain(|_, called| {
             now.duration_since(Timestamp::from(called.at)) < CALLED_KEPT
         });
         let over = called.values_mut().filter(|called| !called.waits(now));
-        for by in over.filter_map(|called| called.by.take()) {
-            lost.retain(|one| *one != by);
-            lost.push(by);
+        for (by, at) in over.filter_map(|called| Some((called.by.take()?, called.at))) {
+            heard.take_if(|one| *one == by);
+            lost.retain(|one| one.by != by);
+            lost.push(Lost { by, at: Some(at) });
         }
     }
 
-    /// Calls `member`'s chat through one of `staff` that runs, each try through another where more than one does. False
-    /// once it was called [`CALLS`] times, and where no chat takes the call.
+    /// Calls `member`'s chat through one of `staff` that runs, each try through another where more than one does. Where
+    /// the first try finds only chats through which a call was lost, it is the last one too. False once it was called
+    /// [`CALLS`] times, and where no chat takes the call.
     pub(crate) fn call(
         &self,
         kept: &mut Kept,
@@ -193,20 +220,25 @@ impl Ringer {
         if tries >= CALLS {
             return false;
         }
-        let up = self.up(records, staff, &kept.state.lost);
+        self.hear(&mut kept.state, records);
+        let up = self.up(records, staff, &kept.state);
         let mut up = up.into_iter();
         let Some(by) = up.find(|by| self.doorbell.pass(&by.chat, member)) else {
             return false;
         };
+        let tries = match kept.state.is_lost(&by) && tries == 0 {
+            true => CALLS,
+            false => tries + 1,
+        };
         tracing::info!(
             member = member.as_str(),
             by = by.chat.as_str(),
-            tries = tries + 1,
+            tries,
             "co_watch::ring: called a chat whose process ended, through one that runs"
         );
         let called = Called {
             at: At::from(self.clock.now()),
-            tries: tries + 1,
+            tries,
             by: Some(by),
             told: false,
         };
@@ -214,14 +246,40 @@ impl Ringer {
         true
     }
 
-    /// The members' chats that run now, the one last at work first, those at rest or off after all others, and last those through
-    /// which a call was `lost`, in that order. A chat of no member is private: the app sends the call in the name of the
-    /// chat that passes it on.
+    /// Takes a process for heard again in which a person typed since its call was lost: after the app was away, it hears a
+    /// process that ran before only once a person writes in its chat. Nothing is read while one is known that the app hears.
+    fn hear(&self, state: &mut RingState, records: &Sessions) {
+        if state.heard.is_some() || state.lost.is_empty() {
+            return;
+        }
+        let now = At::from(self.clock.now());
+        let RingState { lost, heard, .. } = state;
+        lost.retain_mut(|one| {
+            let since = one.at.replace(now).unwrap_or(now);
+            let record = records
+                .0
+                .iter()
+                .find(|record| record.pid == Some(one.by.pid));
+            let conversation =
+                record.and_then(|record| record.session_id.as_deref()?.parse().ok());
+            let is_heard = conversation.is_some_and(|conversation| {
+                self.processes.typed_since(&conversation, since.into())
+            });
+            if is_heard {
+                *heard = Some(one.by.clone());
+            }
+            !is_heard
+        });
+    }
+
+    /// The members' chats that run now: first the one that the app is known to hear, then the one last at work, those at rest or
+    /// off after all others, and last those through which a call was lost, in that order. A chat of no member is private: the
+    /// app sends the call in the name of the chat that passes it on.
     fn up(
         &self,
         records: &Sessions,
         staff: &dyn Staffed,
-        lost: &[Passer],
+        state: &RingState,
     ) -> Vec<Passer> {
         let mut live: Vec<(Passer, _)> = records
             .0
@@ -236,8 +294,9 @@ impl Ringer {
             .collect();
         live.sort_by_key(|(by, updated)| {
             let away = staff.off(&by.chat) || !staff.takes_work(&by.chat);
-            let lost = lost.iter().position(|one| one == by);
-            (lost, away, Reverse(*updated))
+            let lost = state.lost.iter().position(|one| one.by == *by);
+            let unknown = state.heard.as_ref() != Some(by);
+            (lost, unknown, away, Reverse(*updated))
         });
         let mut seen = BTreeSet::new();
         live.into_iter()
@@ -247,7 +306,12 @@ impl Ringer {
     }
 
     /// The members whose chats none of their calls started, and whose managers do not know it, each with since when and why.
-    pub(crate) fn uncalled(&self, kept: &Kept) -> Vec<UncalledChat> {
+    pub(crate) fn uncalled(
+        &self,
+        kept: &Kept,
+        records: &Sessions,
+        staff: &dyn Staffed,
+    ) -> Vec<UncalledChat> {
         let now = self.clock.now();
         let RingState { called, down, .. } = &kept.state;
         let vain = called.iter().filter(|(_, called)| called.in_vain(now));
@@ -256,12 +320,22 @@ impl Ringer {
             .map(|(member, _)| member)
             .chain(left.map(|(member, _)| member))
             .collect();
+        if untold.is_empty() {
+            return Vec::new();
+        }
+        let up = self.up(records, staff, &kept.state);
+        let is_unheard = !up.is_empty() && up.iter().all(|by| kept.state.is_lost(by));
+        let unheard = is_unheard.then_some(Unstarted::Unheard {
+            processes: up.len(),
+        });
         untold
             .into_iter()
             .map(|member| UncalledChat {
                 member: member.clone(),
                 since: down.get(member).map(|down| down.since),
-                why: self.unstarted(&kept.state, member),
+                why: self
+                    .unstarted(&kept.state, member)
+                    .or_else(|| unheard.clone()),
             })
             .collect()
     }

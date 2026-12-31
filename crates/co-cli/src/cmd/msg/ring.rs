@@ -47,6 +47,7 @@ use co_session::{
     cuts,
     session::SessionId,
     transcript::Transcript,
+    turns::By,
 };
 use co_store::{
     roster::{
@@ -67,6 +68,7 @@ use co_watch::{
         Staffed,
     },
 };
+use jiff::Timestamp;
 use rustix::process::{
     Pid as RawPid,
     Signal,
@@ -416,6 +418,18 @@ impl Processes for Machine {
                 .ok()
                 .flatten()
                 .is_some_and(|entry| entry.limited())
+        })
+    }
+
+    /// A transcript that does not read holds no person's prompt.
+    fn typed_since(&self, conversation: &SessionId, since: Timestamp) -> bool {
+        self.transcripts(conversation).into_iter().any(|path| {
+            Transcript::at(path.clone())
+                .turns(since, Timestamp::MAX)
+                .inspect_err(|error| {
+                    tracing::warn!(path = %path.display(), %error, "co_cli::cmd::msg::ring: the transcript did not read");
+                })
+                .is_ok_and(|turns| turns.iter().any(|turn| turn.by == By::Person))
         })
     }
 

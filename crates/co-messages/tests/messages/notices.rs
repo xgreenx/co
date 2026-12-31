@@ -592,6 +592,12 @@ fn uncalled_says_since_when_and_why_the_chat_does_not_start() {
                 "nothing calls it: it opens the conversation {opens}, and its member goes on in {runs}."
             ),
         ),
+        (
+            Unstarted::Unheard { processes: 19 },
+            "no call through another chat started it: the app hears none of the 19 chats whose processes run, as after it \
+             was away. Write in one of them in the app, and the next calls go through that one."
+                .to_owned(),
+        ),
     ];
     for (why, words) in cases {
         let desk = Desk::new();

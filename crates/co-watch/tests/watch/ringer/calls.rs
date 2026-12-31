@@ -15,6 +15,7 @@ use co_messages::msg::notices::{
 };
 use co_watch::ring::{
     RETRY,
+    RingState,
     Ringer,
     WAKES_AT_ONCE,
     WakeEnd,
@@ -24,6 +25,8 @@ use co_watch::ring::{
         CALLS,
         Called,
         LAST_CALL_WAIT,
+        Lost,
+        Passer,
     },
 };
 use jiff::{
@@ -144,7 +147,7 @@ fn after_three_calls_in_vain_the_managers_hear_it_and_the_wake_runs() {
     let told = UncalledChat {
         member: member(PEER),
         since: Some(Bench::now()),
-        why: None,
+        why: Some(Unstarted::Unheard { processes: 2 }),
     };
     assert_eq!(*bench.notices.uncalled.lock().unwrap(), [told]);
 }
@@ -285,6 +288,55 @@ fn once_calls_were_lost_through_every_chat_one_is_asked_once_and_each_in_turn() 
     }
 }
 
+/// Breaks: leave a process marked in whose chat a person typed since; or take what was typed before the call for a sign.
+#[test]
+fn a_chat_that_a_person_typed_in_since_its_call_was_lost_is_asked_first() {
+    const TYPED_IN: &str = "33333333-3333-4333-8333-333333333333";
+    let bench = Bench::chat_down(Bench::staff_of_peer(), Doorbell::default(), &[ALSO_UP]);
+    bench.machine.runs(70, Some(UP), TYPED_IN);
+    let types = |after: SignedDuration| {
+        let at = Timestamp::from(Bench::now()) + after;
+        let mut typed = bench.machine.typed.lock().unwrap();
+        typed.insert(TYPED_IN.to_owned(), at);
+    };
+    types(SignedDuration::from_secs(-1));
+    let ringer = bench.ringer();
+    bench.calls_in_vain(&ringer);
+    assert_eq!(
+        bench.passed(),
+        [ALSO_UP, UP, ALSO_UP].map(|by| bench.passes(by))
+    );
+    bench.tick(&ringer);
+    let unheard = Unstarted::Unheard { processes: 2 };
+    assert_eq!(bench.told_why(), [Some(unheard)]);
+
+    bench.machine.runs(77, Some(PEER), CONVERSATION);
+    bench.tick(&ringer);
+    bench.machine.running.lock().unwrap().remove(&77);
+    types(SignedDuration::from_hours(1));
+    bench.later(SignedDuration::from_hours(2));
+    drop(ringer);
+    let ringer = bench.ringer();
+    bench.mail.owes("peer", &[("M-200002", false)]);
+    bench.tick(&ringer);
+    assert_eq!(bench.passed()[CALLS..], [bench.passes(UP)]);
+    bench.later(CALL_WAIT);
+    bench.tick(&ringer);
+    assert_eq!(bench.passed().len(), CALLS + 2, "it gets its other calls");
+}
+
+/// Break: drop the processes that a state saved without the time of their calls holds, or refuse to read it.
+#[test]
+fn a_state_without_the_time_of_a_lost_call_reads() {
+    let saved = r#"{"lost": [{"chat": "local_up", "pid": 80}]}"#;
+    let state: RingState = serde_json::from_str(saved).unwrap();
+    let by = Passer {
+        chat: member(UP),
+        pid: 80,
+    };
+    assert_eq!(state.lost, [Lost { by, at: None }]);
+}
+
 /// Breaks: wake the member as soon as the next call would be due; or tell the managers then.
 #[test]
 fn a_chat_has_three_minutes_from_its_first_call_before_its_member_is_woken_headless() {
@@ -301,7 +353,8 @@ fn a_chat_has_three_minutes_from_its_first_call_before_its_member_is_woken_headl
 
     bench.later(LAST_CALL_WAIT - CALL_WAIT);
     assert_eq!(bench.tick(&ringer).len(), 1);
-    assert_eq!(bench.told_why(), [None]);
+    let unheard = Unstarted::Unheard { processes: 1 };
+    assert_eq!(bench.told_why(), [Some(unheard)]);
 }
 
 /// Breaks: count a chat among the wakes that run for all the time after its last call; or look again only at the end of that.

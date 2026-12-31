@@ -780,6 +780,28 @@ impl Said {
     }
 }
 
+/// Break: take a prompt of a plugin or of the app for a person's; or one from before.
+#[test]
+fn a_person_typed_in_a_conversation_since_their_last_prompt_in_it() {
+    let (dir, _git, machine) = machine();
+    let conversation: SessionId = CONVERSATION.parse().expect("a session id");
+    let prompt = |n: u8, origin: &str| {
+        format!(
+            r#"{{"type":"user","uuid":"u-{n}","timestamp":"2026-12-17T10:0{n}:00Z",{origin}"message":{{"content":"Go on."}}}}"#
+        )
+    };
+    let lines = [
+        prompt(1, r#""origin":{"kind":"human"},"#),
+        prompt(2, r#""origin":{"kind":"plugin"},"#),
+        prompt(3, r#""promptSource":"sdk","#),
+    ];
+    transcript(dir.root(), &lines);
+    let since =
+        |at: &str| machine.typed_since(&conversation, at.parse().expect("a time"));
+    assert!(since("2026-12-17T10:01:00Z"));
+    assert!(!since("2026-12-17T10:01:01Z"));
+}
+
 /// Transcripts that do not list are told, for the member they are read for is then taken for one with no conversation.
 /// Break: answer no transcript without a word.
 #[test]

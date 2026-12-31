@@ -161,6 +161,11 @@ pub enum Unstarted {
         /// The one that its member goes on in.
         runs: SessionId,
     },
+    /// The app hears none of the chats that run, as after it was away: a call through each of them was lost.
+    Unheard {
+        /// How many processes of chats run.
+        processes: usize,
+    },
 }
 
 /// Who is told what the ringer sees, each in a notice from `co-watch`.
@@ -1033,6 +1038,11 @@ impl fmt::Display for Uncalled<'_> {
             Some(Unstarted::Elsewhere { opens, runs }) => write!(
                 f,
                 ", and nothing calls it: it opens the conversation {opens}, and its member goes on in {runs}."
+            )?,
+            Some(Unstarted::Unheard { processes }) => write!(
+                f,
+                ", and no call through another chat started it: the app hears none of the {processes} chats whose processes \
+                 run, as after it was away. Write in one of them in the app, and the next calls go through that one."
             )?,
         }
         f.write_str(" Its messages wake it without a window until it runs again.")?;
