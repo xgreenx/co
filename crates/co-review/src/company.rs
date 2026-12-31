@@ -841,8 +841,10 @@ impl Company<'_> {
         if let SplitAnswer::Given(answer) = rewrite.split {
             self.clean(answer)?;
         }
+        let past = self.past_co(rewrite)?;
+        let refused = |refusal: Refusal| CompanyError::from(past.beside(refusal));
         if let Some(refusal) = rewrite.refusal() {
-            return Err(refusal.into());
+            return Err(refused(refusal));
         }
         let file = rewrite.file.file();
         let roster = task
@@ -851,13 +853,11 @@ impl Company<'_> {
             .transpose()?;
         let id = rewrite.task_id.as_str();
         let last = self.edited_plan(rewrite)?;
-        let past = self.past_co(rewrite)?;
         // What an edit past `co` left was judged by nobody yet, so each check compares with the plan before it.
         let before = match &last {
             Some(last) => last.text().to_owned(),
             None => write.text(id, file)?,
         };
-        let refused = |refusal: Refusal| CompanyError::from(past.beside(refusal));
         let names = self.build.role_names()?;
         // A missing plan reads as an empty text, so each fault here is one of the store.
         let others = |id: &str| Ok::<_, CompanyError>(self.store.as_ref().plan(id)?);

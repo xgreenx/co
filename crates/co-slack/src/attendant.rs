@@ -58,7 +58,6 @@ use crate::{
     event::Heard,
     files::{
         Files,
-        NAMED,
         SlackFile,
     },
     mind::{
@@ -881,6 +880,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             let mails = Self::mails(&remark.files, Before::Attached, remark.time);
             // Whoever sent an e-mail chose its name and those of the files inside it: they stand with its words.
             let beside = remark.files.iter().filter(|file| !file.is_of_mail());
+            let (files, unnamed) = SlackFile::names(beside);
             let said = SaidBefore {
                 by: match remark.by {
                     Speaker::Attached if is_here(&remark) => Before::AttachedHere,
@@ -895,7 +895,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 },
                 words: Some(ChatWords::from(remark.words)),
                 time,
-                files: beside.map(SlackFile::name).collect(),
+                files,
+                unnamed,
                 passed_on: remark.passed_on,
             };
             [said].into_iter().chain(mails)
@@ -912,15 +913,18 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// A quote of each e-mail among `files`, beside the message of `time`. Its words, its name and the names of the files inside
-    /// it are its sender's, `by` somebody else than who forwarded it. So many names stand there at most that none of what was
-    /// said before gives way to them.
+    /// it are its sender's, `by` somebody else than who forwarded it.
     fn mails(files: &[SlackFile], by: Before, time: SlackTime) -> Vec<SaidBefore> {
-        let quotes = SlackFile::mails(files).map(|(mail, files)| SaidBefore {
-            by: by.clone(),
-            words: Some(ChatWords::from(mail.to_string())),
-            time: Some(time),
-            files: files.iter().take(NAMED).map(SlackFile::name).collect(),
-            passed_on: None,
+        let quotes = SlackFile::mails(files).map(|(mail, files)| {
+            let (files, unnamed) = SlackFile::names(files);
+            SaidBefore {
+                by: by.clone(),
+                words: Some(ChatWords::from(mail.to_string())),
+                time: Some(time),
+                files,
+                unnamed,
+                passed_on: None,
+            }
         });
         quotes.collect()
     }

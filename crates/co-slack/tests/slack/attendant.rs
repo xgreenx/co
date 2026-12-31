@@ -587,6 +587,7 @@ fn said(by: Before, words: &str, second: i64) -> SaidBefore {
         words: Some(ChatWords::from(words.to_owned())),
         time: Some(heard("U0ADA", "", second).time),
         files: Vec::new(),
+        unnamed: 0,
         passed_on: None,
     }
 }

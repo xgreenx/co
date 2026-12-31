@@ -1028,13 +1028,13 @@ impl Given {
             Post::landed(told, format!("the word to the author of {pr}"));
         }
         let refused = weighed.refused;
-        let tasks = match refused {
+        let reviews = match refused {
             Some(_) => None,
             None => Some(co.judge_reviews(&self.id, &self.said.met)?),
         };
         let judgment = Judgment {
             judged: &weighed.judged,
-            tasks: tasks.as_ref(),
+            tasks: reviews.as_ref().map(|reviews| &reviews.tasks),
             ..judgment
         };
         // A refused verdict is judged all the same, so that its reviewer reads every reason at once.
@@ -1065,6 +1065,13 @@ impl Given {
                         }
                     }
                     why => why.into(),
+                };
+                let is_recorded = reviews.is_some_and(|reviews| reviews.is_recorded);
+                let why = match is_recorded {
+                    true => why.and(Refusal::new(
+                        "The answers by `--met` are recorded: say none of them again.",
+                    )),
+                    false => why,
                 };
                 return Err(match refused {
                     Some(refused) => refused.and(why),

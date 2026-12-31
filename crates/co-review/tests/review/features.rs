@@ -433,6 +433,35 @@ fn a_row_added_by_hand_meets_each_check_of_its_cells() -> Outcome {
 const PAST: &str =
     "edited past `co plan`, and this write is judged for that too: rows Tray.";
 
+/// Break: refuse a row for the cells of one that was added by hand, or for a table that lost its rule so, without a word of that.
+#[test]
+fn a_plan_that_a_hand_edit_put_out_of_shape_is_refused_with_that() -> Outcome {
+    let desk = Desk::committed()?;
+    let writes = |text: &str| {
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, text, None))
+    };
+    let head = "| row | owner | points | state |\n|---|---|---|---|\n";
+    let held = format!("{head}| Cart | free (developer) | 1 | open |\n");
+    writes(&held)?;
+    for (edited, why) in [
+        (
+            format!("{held}| Tray | free (developer) | 1 | a | open |\n"),
+            "cells differ from its header's",
+        ),
+        (
+            held.replace("|---|---|---|---|\n", ""),
+            "an owner table reads as text",
+        ),
+    ] {
+        fs::write(desk.path("plan.md"), &edited)?;
+        let refused = writes(&edited.replace("| 1 | open", "| 2 | open")).refused();
+        assert!(refused.contains(why), "{refused}");
+        assert!(refused.contains("edited past `co plan`"), "{refused}");
+    }
+    Ok(())
+}
+
 /// Break: ask why the split stands, or what a near row is, without a word of the row that was added by hand.
 #[test]
 fn a_question_on_the_split_names_a_row_that_was_added_by_hand() -> Outcome {

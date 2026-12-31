@@ -321,7 +321,8 @@ impl<'t> Blocks<'t> {
             return false;
         }
         let line = self.line(at);
-        line.trim_start().starts_with(['}', ']', ')'])
+        self.runs.of_case.contains(&at)
+            || line.trim_start().starts_with(['}', ']', ')'])
             || self.syntax.is_some_and(|syntax| {
                 let above = || self.less_deep(at, self.indent(at) + 1);
                 syntax.joins(line)

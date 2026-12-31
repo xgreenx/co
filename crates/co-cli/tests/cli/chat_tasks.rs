@@ -957,6 +957,7 @@ pub(crate) fn said(by: Before, n: u32, words: &str) -> SaidBefore {
         words: Some(ChatWords::from(words.to_owned())),
         time: Some(time),
         files: Vec::new(),
+        unnamed: 0,
         passed_on: None,
     }
 }

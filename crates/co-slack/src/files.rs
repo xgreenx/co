@@ -34,7 +34,7 @@ use crate::{
 
 /// The one place whose files the application asks for, and so the one that gets its token with a file's address.
 pub(crate) const FILES: &str = "https://files.slack.com/";
-/// The most files that anybody is told of, of a message and its thread or beside the words of one e-mail.
+/// The most files that anybody is told of: of a message and its thread, or by name beside the words of one message or one e-mail.
 pub(crate) const NAMED: usize = 10;
 
 /// Where a file's bytes lie, as Slack says.
@@ -306,6 +306,15 @@ impl SlackFile {
     /// Its name, as a line shows it.
     pub(crate) fn name(&self) -> FileName {
         FileName::from(self.name.clone().unwrap_or_default())
+    }
+
+    /// The names of the first [`NAMED`] of `files`, and how many more there are.
+    pub(crate) fn names<'f>(
+        files: impl IntoIterator<Item = &'f SlackFile>,
+    ) -> (Vec<FileName>, usize) {
+        let mut files = files.into_iter();
+        let named = files.by_ref().take(NAMED).map(SlackFile::name).collect();
+        (named, files.count())
     }
 
     /// What Slack takes it for; an e-mail is read as a text, whatever Slack calls it.
