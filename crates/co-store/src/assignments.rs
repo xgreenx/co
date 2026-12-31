@@ -128,7 +128,7 @@ impl Assignments {
         (roster, chats): (&Roster, &BTreeSet<String>),
     ) -> Result<Assignments, StoreError> {
         let listing = store.tasks()?;
-        let mut all = Vec::new();
+        let mut seats = Vec::new();
         let mut endings = Endings::of(store);
         let given = roster.seats().under(|action| endings.shown(action))?;
         for (group, seat) in given {
@@ -158,25 +158,33 @@ impl Assignments {
             let (Some(since), Some(took)) = (at.first(), at.last()) else {
                 continue;
             };
+            let (since, took) = (*since, *took);
             let names = endings.names(&seat.action)?;
-            let names: Vec<&ChangeName> =
-                names.iter().filter_map(|name| name.act.change()).collect();
-            let has = HasSeat { wrote, took: *took };
-            let (kept_by, goes) =
-                has.place(roster, &seat.session, (&names, &seat.action));
-            let held = Assignment {
-                kept_by: kept_by.clone(),
-                goes: goes.filter(|_| chats.contains(&seat.session)),
+            let names = names.iter().filter_map(|name| name.act.change());
+            seats.push(HasSeat {
+                names: names.cloned().collect(),
                 action: seat.action,
                 session: seat.session,
-                since: *since,
-                took: *took,
-                group: Some(group),
-            };
-            all.push(held);
+                group,
+                wrote,
+                since,
+                took,
+            });
         }
+        let all = seats.iter().map(|has| {
+            let (kept_by, goes) = has.place(roster, &seats);
+            Assignment {
+                kept_by: kept_by.clone(),
+                goes: goes.filter(|_| chats.contains(&has.session)),
+                action: has.action.clone(),
+                session: has.session.clone(),
+                since: has.since,
+                took: has.took,
+                group: Some(has.group.clone()),
+            }
+        });
         Ok(Assignments {
-            all,
+            all: all.collect(),
             chats: chats.clone(),
         })
     }
@@ -258,33 +266,44 @@ impl Assignment {
 
 /// How a member has a seat.
 struct HasSeat {
+    /// What it does there.
+    action: Action,
+    /// The names of the change.
+    names: Vec<ChangeName>,
+    /// The member's session.
+    session: String,
+    /// The positions that the seat is for.
+    group: Group,
     /// Whether it wrote a part of the change.
     wrote: bool,
+    /// Since when it has the seat.
+    since: At,
     /// When it took the seat last.
     took: At,
 }
 
 impl HasSeat {
-    /// The review `action` of the change that has `names`, by the name under which a conversation was given it, and how the chat of
-    /// `member` gets to it: one that ran its conversation before the seat was taken last goes on in one that knows the review, or
+    /// Whether `one` is its review, under any name of the change.
+    fn is(&self, one: &Action) -> bool {
+        one.reviewed().is_some_and(|(change, role)| {
+            self.names.contains(change) && *role == self.action.role
+        })
+    }
+
+    /// Its review, by the name under which a conversation was given it, and how the chat of its member gets to it: one that ran its conversation before the seat was taken last goes on in one that knows the review, or
     /// for who wrote a part of the change in one that knows nothing else, and has the review laid there. An exchange dates the
     /// conversation anew, also where the chat stays in its own. One that began since is the one that the chat came to, or that its
-    /// member chose.
+    /// member chose; where it came there for another review, it goes on from there once its member has that one, by `seats`, no more.
     fn place<'a>(
-        &self,
+        &'a self,
         roster: &'a Roster,
-        member: &str,
-        (names, action): (&[&ChangeName], &'a Action),
+        seats: &[HasSeat],
     ) -> (&'a Action, Option<Goes>) {
+        let (member, action) = (self.session.as_str(), &self.action);
         if action.reviewed().is_none() {
             return (action, None);
         }
-        let is_it = |one: &&Action| {
-            let reviewed = one.reviewed();
-            reviewed.is_some_and(|(change, role)| {
-                names.contains(&change) && *role == action.role
-            })
-        };
+        let is_it = |one: &&Action| self.is(one);
         let running = roster.running.get(member);
         let known = running.map(|running| roster.known_to(member, &running.conversation));
         let all = known.unwrap_or_default();
@@ -295,7 +314,13 @@ impl HasSeat {
             false => given.into_iter().find(is_it),
         };
         let kept_by = known.or(given).unwrap_or(action);
-        let goes = running.is_some_and(|running| running.since < self.took);
+        let is_over = |one: &&Action| {
+            let mut own = seats.iter().filter(|seat| seat.session == self.session);
+            one.reviewed().is_some() && !self.is(one) && !own.any(|seat| seat.is(one))
+        };
+        let came_for = roster.came_for(member);
+        let goes = running.is_some_and(|running| running.since < self.took)
+            || !came_for.is_empty() && came_for.iter().all(is_over);
         (kept_by, goes.then_some(Goes::Itself { apart: self.wrote }))
     }
 }

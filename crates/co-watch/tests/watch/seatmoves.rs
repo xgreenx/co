@@ -35,6 +35,7 @@ use co_core::{
 };
 use co_fixtures::tasks::{
     URL,
+    commit_id,
     pull,
     verdict_of,
 };
@@ -869,8 +870,8 @@ fn who_let_the_time_of_a_review_pass_gets_it_no_more_as_a_turn_ends() -> Outcome
     Ok(())
 }
 
-/// Break: tell the last reader nothing of a review that its chat does not come to: something keeps the chat, or it goes to
-/// another review first.
+/// Breaks: tell the last reader nothing of a review while something keeps its chat; or, where its chat goes to another review first,
+/// never bring it to this one.
 #[test]
 fn a_last_reader_hears_of_each_review_that_is_not_opened_for_it() -> Outcome {
     let other = URL.replace("/pull/9", "/pull/10");
@@ -899,6 +900,30 @@ fn a_last_reader_hears_of_each_review_that_is_not_opened_for_it() -> Outcome {
         let called = case.seats.called();
         let heard = called.iter().filter(|to| *to == FIRST).count();
         assert_eq!((heard, case.seats.open(FIRST)), (rings, 2), "{called:?}");
+
+        let mut read = BTreeSet::new();
+        for minutes in [1, 3] {
+            assert_eq!(case.pass(minutes)?.len(), 1, "{read:?}");
+            assert_eq!(case.pass(minutes + 1)?, [], "{read:?}");
+            let roster = case.roster()?;
+            let [action] = roster.came_for(FIRST)[..] else {
+                return Err("one review".into());
+            };
+            let (change, _) = action.reviewed().ok_or("a review")?;
+            let pr = change.pull_request().ok_or("a request")?;
+            let now = NOW.parse::<jiff::Timestamp>()?;
+            let now = now + jiff::SignedDuration::from_mins(minutes + 1);
+            case.seats.desk.tasks.clock().set(now);
+            let approve = Verdict {
+                subject: Subject::PullRequest(pr.clone()).into(),
+                sha: Some(commit_id(NEXT)),
+                name: "dry-peer".to_owned(),
+                ..verdict_of("developer", Decision::Approve)
+            };
+            read.insert(pr.to_string());
+            case.seats.write(FIRST, approve);
+        }
+        assert_eq!(read, BTreeSet::from([URL.to_owned(), other.clone()]));
     }
     Ok(())
 }

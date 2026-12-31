@@ -410,6 +410,34 @@ fn a_reader_goes_to_the_review_whatever_its_conversation_was_given() -> Outcome 
     Ok(())
 }
 
+/// Breaks: lose the first of two reviews once the chat came to the second; go back and forth between them while both are open; or
+/// leave a conversation that its member began.
+#[test]
+fn a_reader_of_two_reviews_goes_to_the_first_after_the_second() -> Outcome {
+    let other = "https://github.com/acme/site/pull/8";
+    for is_cleared in [false, true] {
+        let case = Case::open()?;
+        case.write(BUILDER, linked(other))?;
+        case.assigns(READER, URL)?;
+        case.assigns(READER, other)?;
+        let [first, second] = [URL, other].map(|url| case.action(url));
+        assert_eq!(case.next(READER)?, Some(second?.to_string()));
+        case.begins(READER, "second")?;
+        case.knows(READER, "second", true, &[other])?;
+        assert_eq!(case.next(READER)?, None, "it reads the second");
+        if is_cleared {
+            case.begins(READER, "cleared")?;
+        }
+        case.releases(READER, other)?;
+        let goes = (!is_cleared).then_some(first?.to_string());
+        assert_eq!(case.next(READER)?, goes);
+        case.begins(READER, "back")?;
+        case.knows(READER, "back", true, &[URL])?;
+        assert_eq!(case.next(READER)?, None, "it is there");
+    }
+    Ok(())
+}
+
 /// Breaks: read who has a review off what a conversation knows, which a member writes itself; or let the end of the row make
 /// its builder's conversation one that knows nothing of it.
 #[test]
