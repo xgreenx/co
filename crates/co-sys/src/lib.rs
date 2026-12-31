@@ -13,6 +13,8 @@
     clippy::unwrap_used
 )]
 
+#[cfg(all(target_os = "macos", feature = "test-helpers"))]
+mod cloned;
 mod file;
 mod folder;
 mod load;
@@ -26,6 +28,8 @@ mod space;
 mod thread;
 mod used;
 
+#[cfg(all(target_os = "macos", feature = "test-helpers"))]
+pub use cloned::ClonedByPath;
 pub use file::{
     OpenedFile,
     PlainFile,

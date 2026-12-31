@@ -17,12 +17,17 @@ unsafe_allowed = true
 test = false
 bench = false
 
+[features]
+# test-helpers: a clone by path, by which the tests of the lock ask for what it refuses.
+test-helpers = []
+
 [dependencies]
 libc.workspace = true
 # rustix: a disk's free space, and a folder held open.
 rustix.workspace = true
 
 [dev-dependencies]
+co-sys = { path = ".", features = ["test-helpers"] }
 tempfile.workspace = true
 
 [lints.cargo]

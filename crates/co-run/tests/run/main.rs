@@ -264,6 +264,19 @@ impl SaysClippy for Says {
     }
 }
 
+/// The pipes of [`a_server`]: the one that hears that it is up, and the one that ends it.
+const UP: &str = "CO_RUN_TEST_UP";
+const GO: &str = "CO_RUN_TEST_GO";
+
+#[test]
+#[ignore = "a server that a run leaves behind, outside its group"]
+fn a_server() {
+    rustix::process::setsid().expect("a session of its own");
+    let pipe = |name| std::env::var(name).expect("the test names it");
+    fs::write(pipe(UP), "up").expect("a word");
+    fs::read(pipe(GO)).expect("a word");
+}
+
 #[test]
 #[ignore = "the process of a run, which the other tests start"]
 fn a_run() {
@@ -462,10 +475,12 @@ impl Machine {
     fn leaving(&self, name: &str) -> u64 {
         let (up, go) = (self.pipe("server.up"), self.pipe("server.go"));
         let mut what = self.talking(name);
+        let program = std::env::current_exe().expect("this program");
         let server = format!(
-            "python3 -c \"import os; os.fork() and os._exit(0); os.setsid(); open('{}', 'w').write('up'); open('{}').read()\"; ",
+            "{UP}='{}' {GO}='{}' '{}' --exact a_server --ignored & ",
             up.display(),
-            go.display()
+            go.display(),
+            program.display()
         );
         what.command[2].insert_str(0, &server);
         let id = self.add(what);

@@ -543,6 +543,7 @@ dependencies = [
  "nix",
  "percent-encoding",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sha1",
@@ -1090,6 +1091,7 @@ dependencies = [
 name = "co-sys"
 version = "0.1.0"
 dependencies = [
+ "co-sys",
  "libc",
  "rustix",
  "tempfile",
