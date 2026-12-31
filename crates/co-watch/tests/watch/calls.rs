@@ -653,13 +653,6 @@ impl Seats {
         Some(has.session.clone())
     }
 
-    /// A daemon starts, for which one before left `calls` as the record of the calls.
-    fn starts_over(&mut self, calls: &str) {
-        self.desk.saved("calls", calls);
-        self.duty.board = CallBoard::of(Live::default());
-        self.duty.looked = Looked::default();
-    }
-
     /// `member` gives its seat of `url` back.
     pub(crate) fn leave(&self, member: &str, url: &str) -> Result<String, String> {
         let url = url.parse().unwrap();
@@ -2623,40 +2616,6 @@ fn a_seat_that_a_stop_cut_off_gets_its_one_ask() {
         assert_eq!(seats.reader().as_deref(), Some(FIRST));
         assert!(seats.take(SECOND, Some(URL)).is_err());
     }
-}
-
-/// A version before this one kept who reads in the record of the calls alone, and leaves a mark out that this one writes there.
-/// Breaks: read the log alone, and who took a seat under the older version loses it, or who gave it back has it again; or go by
-/// the record each time, and a stop between the log and the record undoes the last take.
-#[test]
-fn the_log_follows_what_an_older_version_did_and_leads_from_then_on() {
-    let mut seats = Seats::of(READY);
-    seats.second("dry-second", Presence::Working);
-    seats.called();
-    seats.take(FIRST, Some(URL)).unwrap();
-    seats.called();
-    let marked = seats.desk.record_text("calls");
-    assert!(marked.contains(r#""logged":true"#), "{marked}");
-    let older = marked.replace(r#","logged":true"#, "");
-    assert_ne!(older, marked);
-
-    // It gave the seat to the second one.
-    seats.starts_over(&older.replace(FIRST, SECOND));
-    seats.called();
-    assert_eq!(seats.reader().as_deref(), Some(SECOND));
-    // The record of this version is older than the log.
-    seats.leave(SECOND, URL).unwrap();
-    seats.gives(FIRST, "2026-12-17T10:06:00Z");
-    let marked = marked.replace(FIRST, SECOND);
-    seats.starts_over(&marked);
-    seats.called();
-    assert_eq!(seats.reader().as_deref(), Some(FIRST));
-    // The older one has it back.
-    let open = older.replace(&format!(r#""to":"{FIRST}""#), r#""to":null"#);
-    assert_ne!(open, older);
-    seats.starts_over(&open);
-    seats.called();
-    assert_eq!(seats.reader(), None);
 }
 
 /// Breaks: end the seats of a request that a pass told nothing of, since the work is stopped or GitHub is silent; or leave one

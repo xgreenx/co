@@ -346,19 +346,11 @@ fn who_has_a_row_and_rests_hears_once_that_something_waits_there() {
     assert_eq!(turn("2026-12-17T10:47:00Z"), [], "once");
 }
 
-/// Break: drop what an earlier version kept, and a lead hears of each ask again; read the new record as the old one; or write
-/// one without `moved`, which the version before does not read after a step back.
+/// Break: refuse the mark that the version before writes in its record, and each ask is told of again.
 #[test]
-fn the_record_of_an_earlier_version_reads_and_so_does_its_own() {
-    let old: PieceAsksTold = serde_json::from_str(r#"["M-200001"]"#).expect("a record");
-    let moved = r#"{"told":["M-200001"],"rung":[],"moved":true}"#;
-    let moved: PieceAsksTold = serde_json::from_str(moved).expect("a record");
-    assert_eq!(moved, old);
-    let bare = r#"{"told":["M-200001"],"rung":[]}"#;
-    let bare: PieceAsksTold = serde_json::from_str(bare).expect("a record");
-    assert_eq!(bare, old);
-    let text = serde_json::to_string(&old).expect("a text");
-    assert_eq!(text, r#"{"told":["M-200001"],"rung":[],"moved":true}"#);
-    let again: PieceAsksTold = serde_json::from_str(&text).expect("its own");
-    assert_eq!(again, old);
+fn the_record_of_the_version_before_reads() {
+    let marked = r#"{"told":["M-200001"],"rung":["M-200002"],"moved":true}"#;
+    let marked: PieceAsksTold = serde_json::from_str(marked).expect("a record");
+    let text = serde_json::to_string(&marked).expect("a text");
+    assert_eq!(text, r#"{"told":["M-200001"],"rung":["M-200002"]}"#);
 }

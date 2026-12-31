@@ -42,6 +42,7 @@ use std::{
 use co_core::{
     AsSeen as _,
     Exited,
+    MachineFolder,
     Sha,
     StartsAlone as _,
     Whole as _,
@@ -142,7 +143,7 @@ pub struct Machine {
 impl Machine {
     /// The address of the machine that `folder` describes.
     pub(crate) fn address(folder: &Path) -> Result<IpAddr, Stays> {
-        let address = match fs::read_to_string(folder.join("address")) {
+        let address = match fs::read_to_string(MachineFolder(folder).address()) {
             Ok(address) => address,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Err(Stays::Shut("there is no other machine".to_owned()));
@@ -192,25 +193,11 @@ impl Machine {
     /// The call of ssh that has the shell of the machine that `folder` describes do `words`. It trusts the pinned key alone.
     pub(crate) fn ssh(folder: &Path, words: String) -> Result<Vec<String>, Stays> {
         let address = Machine::address(folder)?;
-        let own = |name: &str| folder.join(name).display().to_string();
-        let (key, hosts) = (own("run-key"), own("known_hosts"));
-        let settings = [
-            "IdentitiesOnly=yes",
-            "BatchMode=yes",
-            "ConnectTimeout=10",
-            "StrictHostKeyChecking=yes",
-            &format!("UserKnownHostsFile=\"{hosts}\""),
-            "HostKeyAlias=build-server",
-            "HostKeyAlgorithms=ssh-ed25519",
-            "ServerAliveInterval=15",
-            "ServerAliveCountMax=4",
-        ]
-        .map(str::to_owned);
-        let first = ["/usr/bin/ssh", "-F", "/dev/null", "-T", "-a", "-x", "-i"];
-        let mut call: Vec<String> = first.map(str::to_owned).into();
-        call.push(key);
-        for setting in settings {
-            call.extend(["-o".to_owned(), setting]);
+        let folder = MachineFolder(folder);
+        let mut call = vec!["/usr/bin/ssh".to_owned()];
+        call.extend(folder.ssh(Some(&folder.run_key())));
+        for setting in ["ServerAliveInterval=15", "ServerAliveCountMax=4"] {
+            call.extend(["-o", setting].map(str::to_owned));
         }
         call.extend([format!("dev@{address}"), words]);
         Ok(call)

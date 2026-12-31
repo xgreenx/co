@@ -79,8 +79,8 @@ const BUILD: Duration = Duration::from_secs(60 * 60);
 const ASK: Duration = Duration::from_secs(60);
 /// The oldest macOS that a version runs on, as `release.yml` sets it.
 const OLDEST: &str = "11.0";
-/// The most bytes that a built program has.
-const LARGEST: u64 = 500_000_000;
+/// The most that a program of a version has.
+const LARGEST: Bytes = Bytes(500_000_000);
 /// What cargo does for a version.
 const RELEASE: [&str; 2] = ["build", "--release"];
 /// The profile of the program, by which cargo compiles again only what a change reaches.
@@ -130,9 +130,19 @@ pub enum MakeError {
     /// None of its test programs has a module whose tests run on macOS alone.
     #[error("no test program of it has a module {}", MAC_TESTS.join(" or "))]
     NoSuite,
-    /// The build left no plain file of a size that a program has.
+    /// The build left no plain file there, or an empty one.
     #[error("the build left no program at {}", .0.display())]
     NoProgram(PathBuf),
+    /// A built program is larger than one may be.
+    #[error("the built program {} has {size}, and {most} is the most that is taken", path.display())]
+    TooLarge {
+        /// Which.
+        path: PathBuf,
+        /// What it has.
+        size: Bytes,
+        /// What it may have.
+        most: Bytes,
+    },
     /// The program is there and is not the one that was asked for.
     #[error("the built program is not taken: {0}")]
     Refused(String),
@@ -224,7 +234,8 @@ impl Making<'_> {
         // Its symbols take two thirds of it.
         let strip = [("CARGO_PROFILE_RELEASE_STRIP", "symbols")];
         self.cargo(&fenced, &at, &RELEASE, &strip)?;
-        let built = Making::taken(&folder, &folder.join("target/release/co-clippy"))?;
+        let built =
+            Making::taken(&folder, &folder.join("target/release/co-clippy"), LARGEST)?;
         let mut packed = GzEncoder::new(Vec::new(), Compression::best());
         packed
             .write_all(&built)
@@ -242,8 +253,8 @@ impl Making<'_> {
         let build = ["build", "--profile", PROFILE, "-p", "co-cli"];
         self.cargo(&fenced, &code, &build, &of_main)?;
         self.shows(&fenced, &folder)?;
-        let built =
-            Making::taken(&folder, &folder.join(TARGET).join(PROFILE).join("co"))?;
+        let program = folder.join(TARGET).join(PROFILE).join("co");
+        let built = Making::taken(&folder, &program, LARGEST)?;
         if !built.windows(packed.len()).any(|bytes| bytes == packed) {
             let lacks = "it does not carry the clippy it was given";
             return Err(MakeError::Refused(lacks.to_owned()));
@@ -456,14 +467,24 @@ impl Making<'_> {
         }
     }
 
-    /// The bytes of the program `built` below `folder`, read once and only from a plain file that no link leads to.
-    pub(crate) fn taken(folder: &Path, built: &Path) -> Result<Vec<u8>, MakeError> {
+    /// The bytes of the program `built` below `folder`, read once and only from a plain file that no link leads to and
+    /// that has no more than `most`.
+    pub(crate) fn taken(
+        folder: &Path,
+        built: &Path,
+        most: Bytes,
+    ) -> Result<Vec<u8>, MakeError> {
         let none = || MakeError::NoProgram(built.to_owned());
         let file = built.open_below(folder).ok_or_else(none)?;
+        let size = Bytes(file.metadata().map_err(io_at(built))?.len());
+        if size > most {
+            let path = built.to_owned();
+            return Err(MakeError::TooLarge { path, size, most });
+        }
         let mut bytes = Vec::new();
-        let read = file.take(LARGEST + 1).read_to_end(&mut bytes);
+        let read = file.take(most.0).read_to_end(&mut bytes);
         read.map_err(io_at(built))?;
-        match bytes.is_empty() || bytes.len() as u64 > LARGEST {
+        match bytes.is_empty() {
             true => Err(none()),
             false => Ok(bytes),
         }
