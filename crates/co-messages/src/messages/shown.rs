@@ -22,6 +22,9 @@ pub struct DecisionsShown {
     pub up_to: u64,
     /// The open rows the member owned.
     pub rows: OwnRows,
+    /// Those of them whose decisions that conversation holds, where it is not told to hold them all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<OwnRows>,
     /// How many lines the decisions log had when it last heard of those that hold wider than for one task; none before it
     /// ever did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,6 +46,14 @@ impl DecisionsShown {
         Since {
             up_to: self.up_to,
             rows: &self.rows,
+        }
+    }
+
+    /// What the conversation holds that it was shown them in.
+    pub fn since_here(&self) -> Since<'_> {
+        Since {
+            rows: self.here.as_ref().unwrap_or(&self.rows),
+            ..self.since()
         }
     }
 }
@@ -70,20 +81,22 @@ impl ShownTo {
         self.members.get(member)
     }
 
-    /// How far the conversation that `keeper` keeps and that `began` then holds those wider than for one task, for `member` who
-    /// goes on in it. What
-    /// another member was shown there counts no further than `member` heard anywhere, for it may be another conversation. None
-    /// where no line tells it.
-    pub(crate) fn wide_in(
+    /// The last line of the conversation that `keeper` keeps and that `began` then, for `member` who goes on in it. What another
+    /// member was shown there counts, of the wider ones, no further than `member` heard anywhere, and for no row where the log
+    /// does not tell when it began: it may be another conversation. None where no line tells it.
+    pub(crate) fn told_in(
         &self,
         member: &str,
         (keeper, began): (&Action, Option<At>),
-    ) -> Option<u64> {
+    ) -> Option<DecisionsShown> {
         let told = self.conversations.get(&keeper.place());
-        let told = told.filter(|told| told.began == began)?;
-        match told.member == member {
-            true => told.wide,
-            false => told.wide.min(self.last(member)?.wide),
+        let mut told = told.filter(|told| told.began == began)?.clone();
+        if told.member != member {
+            told.wide = told.wide.min(self.last(member).and_then(|last| last.wide));
+            if began.is_none() {
+                told.here = Some(OwnRows::default());
+            }
         }
+        Some(told)
     }
 }

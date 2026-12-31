@@ -23,7 +23,10 @@ use co_core::{
     Refusal,
     SettingsStamp,
 };
-use co_messages::envelope::PostAsk;
+use co_messages::{
+    envelope::PostAsk,
+    msg::shown::TooLongFor,
+};
 use co_review::reading::Printed;
 use serde::Deserialize;
 
@@ -198,7 +201,7 @@ impl FailedHook {
                 conversation: &conversation,
                 call: input.whose.call(),
             };
-            additions.add_lines(&refused, call.as_ref(), &mut added);
+            additions.add_lines(&refused, call.as_ref(), (&mut added, &mut None));
             let runs = LongRuns::of(&home, &conversation);
             let room = additions.add_questions(&runs, &ended, &mut added);
             let own = input.whose.step(call.as_ref());
@@ -212,10 +215,15 @@ impl FailedHook {
                     room,
                     runs: BTreeSet::new(),
                     settings: SettingsStamp::in_env(ctx.company.env()),
+                    long: TooLongFor::Call,
                 };
                 match additions.post(&asked) {
-                    Ok(shown) => steps
-                        .extend(additions.add_messages(&shown, None, room, &mut added)),
+                    Ok(shown) => steps.extend(additions.add_messages(
+                        &shown,
+                        None,
+                        room,
+                        (&mut added, &mut None),
+                    )),
                     Err(skipped) => {
                         writeln!(
                             io::stderr(),

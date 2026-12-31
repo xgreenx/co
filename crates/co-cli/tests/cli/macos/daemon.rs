@@ -167,6 +167,7 @@ use co_messages::{
             FromBrowser,
             PressRoute,
         },
+        shown::TooLongFor,
         stamps::PATIENCE,
     },
     word::{
@@ -944,6 +945,7 @@ impl Asker {
                     room: HookRoom::hook(),
                     runs: BTreeSet::new(),
                     settings: None,
+                    long: TooLongFor::Now,
                 };
                 let posted = ask::<PostRoute>(&socket, &asked, DEADLINE)
                     .unwrap_or_else(|e| panic!("msg.post: {e}"));

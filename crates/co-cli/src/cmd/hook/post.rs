@@ -53,7 +53,10 @@ use co_messages::{
     },
     messages::Prompt,
     msg::{
-        shown::Shown,
+        shown::{
+            Shown,
+            TooLongFor,
+        },
         stamps::PATIENCE,
     },
     queue::{
@@ -92,7 +95,10 @@ use crate::{
             Block,
             StopHook,
             call::ToolCall,
-            lines::Lines,
+            lines::{
+                Lines,
+                Rooms,
+            },
             long::{
                 Answered,
                 Long,
@@ -148,24 +154,35 @@ pub(crate) struct HookAdditions<'a> {
 }
 
 impl HookAdditions<'_> {
-    /// Adds the trigger lines fired by `refused` and `call`, within the room left after `added`.
+    /// Adds the trigger lines fired by `refused` and `call`, within the room left after `added`; one with a longer file goes behind
+    /// the output, where `roomy` holds one.
     pub(crate) fn add_lines(
         &self,
         refused: &[ToolCall],
         call: Option<&ToolCall>,
-        added: &mut Vec<String>,
+        (added, roomy): (&mut Vec<String>, &mut Option<Roomy>),
     ) {
         let calls: Vec<&ToolCall> = refused.iter().chain(call).collect();
         let mut room = HookRoom::hook();
         for part in added.iter() {
             room.take(&format!("{part}{GAP}"));
         }
-        added.extend(Lines::of(self.home).within(room).added(
+        let rooms = Rooms {
+            beside: room,
+            behind: roomy.as_ref().map_or(HookRoom::none(), Roomy::room),
+        };
+        let lines = Lines::of(self.home).within(rooms).added(
             self.company.build(),
             self.conversation,
             &calls,
             &Mac::of(self.company, self.home),
-        ));
+        );
+        added.extend(lines.beside);
+        if let Some(roomy) = roomy {
+            for text in lines.behind {
+                roomy.take(text);
+            }
+        }
     }
 
     /// Adds the line that names `co code` where `call`, from a shell in `cwd`, searches for a name that it prints, within the room
@@ -276,35 +293,52 @@ impl HookAdditions<'_> {
         })
     }
 
-    /// Adds the messages `shown` with the line of the rule they fire, then how the requests stand that they or `prompt` name,
-    /// within `room`: the steps that the messages are.
+    /// Adds the messages `shown`, the long ones behind the output, with the line of the rule they fire, then how the requests
+    /// stand that they or `prompt` name, within `room`: the steps that the messages are.
     pub(crate) fn add_messages(
         &self,
         shown: &Shown,
         prompt: Option<&str>,
         mut room: HookRoom,
-        added: &mut Vec<String>,
+        (added, roomy): (&mut Vec<String>, &mut Option<Roomy>),
     ) -> Vec<Brought<'static>> {
+        let brought = || shown.whole.iter().chain(&shown.behind);
         if !shown.is_empty() {
-            let ours = shown
-                .whole
-                .iter()
-                .filter(|one| one.message.envelope.sender == Sender::Watcher);
+            let ours =
+                brought().filter(|one| one.message.envelope.sender == Sender::Watcher);
             let headings = ours.flat_map(|one| Note::headings(&one.message.text));
             // Without it a review's hand-in tells them once more.
             if let Err(error) = Seen::of(self.home, self.conversation).told(headings) {
                 tracing::warn!(%error, "co hook: what people wrote is not noted as told");
             }
             let lines = Lines::of(self.home);
-            let messages = lines.messages(self.conversation, shown);
+            let behind = shown.text_behind();
+            let is_behind = behind.as_ref().is_none_or(|text| {
+                roomy.as_mut().is_some_and(|roomy| roomy.take(text.clone()))
+            });
+            let mut beside = shown.clone();
+            if !is_behind {
+                // It comes again, as the transcript shows none of it.
+                tracing::warn!("co hook: a long message had no room behind the output");
+                beside.behind.clear();
+            }
+            let messages = match beside.is_empty() {
+                true => String::new(),
+                false => lines.messages(self.conversation, &beside),
+            };
             room.take(&format!("{messages}{GAP}"));
-            let heard =
-                lines.heard(self.company.build(), self.conversation, &messages, room);
+            let said = [messages.as_str(), behind.as_deref().unwrap_or_default()];
+            let heard = lines.heard(
+                self.company.build(),
+                self.conversation,
+                &said.join(GAP),
+                room,
+            );
             room.take(&format!("{}{GAP}", heard.as_deref().unwrap_or_default()));
-            added.push(messages);
+            added.extend((!messages.is_empty()).then_some(messages));
             added.extend(heard);
         }
-        let texts = || shown.whole.iter().map(|one| &*one.message.text);
+        let texts = || brought().map(|one| &*one.message.text);
         let named = Named::of(prompt.into_iter().chain(texts()));
         added.extend(self.stand(&named, room));
         texts().map(Brought::message).collect()
@@ -701,7 +735,8 @@ impl PostHook {
         let mut call = serde_json::from_str::<ToolCall>(text).ok();
         // As where Claude Code writes an output to a file, what follows reads it there.
         let mut reads = None;
-        let mut answered = Long::of(text).map(|Long { answered, file }| {
+        let mut roomy = None;
+        let answered = Long::of(text).map(|Long { answered, file }| {
             // Its ends are read as any other output is.
             reads = call
                 .as_ref()
@@ -769,7 +804,9 @@ impl PostHook {
                     conversation: &conversation,
                     call: input.call(),
                 };
-                additions.add_lines(&refused, call.as_ref(), &mut added);
+                let shown = Printed::of(ctx.company.env());
+                roomy = Roomy::of(text, answered.as_ref(), shown);
+                additions.add_lines(&refused, call.as_ref(), (&mut added, &mut roomy));
                 let reads = reads.as_ref().or(call.as_ref());
                 let look = reads.and_then(|reads| Some((additions.look(reads)?, reads)));
                 if let Some(call) = &call {
@@ -787,6 +824,13 @@ impl PostHook {
                         .map(|call| lines.started(&conversation, call))
                         .unwrap_or_default(),
                     settings: SettingsStamp::in_env(ctx.company.env()),
+                    long: match event {
+                        Event::PostToolUse => roomy
+                            .as_ref()
+                            .and_then(Roomy::for_message)
+                            .map_or(TooLongFor::Call, TooLongFor::Hook),
+                        _ => TooLongFor::Turn,
+                    },
                 };
                 let began = input.began(ctx.company.now());
                 let is_over = additions.is_over(began);
@@ -823,7 +867,7 @@ impl PostHook {
                         &shown,
                         input.prompt.as_deref(),
                         room,
-                        &mut added,
+                        (&mut added, &mut roomy),
                     )),
                     Err(skipped) => {
                         writeln!(
@@ -835,7 +879,9 @@ impl PostHook {
                 }
                 // What was added waits for a chat that moves until it comes back.
                 let is_said = call.as_ref().is_some_and(ToolCall::is_last);
-                if went_through && (moves || is_said && added.is_empty()) {
+                let is_bare =
+                    added.is_empty() && roomy.as_ref().is_none_or(Roomy::is_bare);
+                if went_through && (moves || is_said && is_bare) {
                     match self.ends(ctx, (&lines, &conversation), (behind, text)) {
                         Ok(After::Ends) => ends = true,
                         Ok(After::GoesOn(reason)) => added.extend(reason),
@@ -861,11 +907,7 @@ impl PostHook {
                 // Last, so that it takes no message its room.
                 if let Some((mut look, reads)) = look.filter(|_| !ends && !is_left) {
                     look.within = PlainCode::left(look.within, started.elapsed());
-                    let shown = Printed::of(ctx.company.env());
-                    let roomy = Roomy::of(text, answered.as_ref(), shown);
-                    let filled =
-                        additions.add_beside(&look, (text, reads), roomy, &mut added);
-                    answered = filled.or(answered);
+                    additions.add_beside(&look, (text, reads), &mut roomy, &mut added);
                 }
             }
             Err(skipped) => {
@@ -873,7 +915,7 @@ impl PostHook {
             }
         }
         let output = Output::of(event, added.join(GAP))
-            .with(answered)
+            .with(roomy.and_then(Roomy::answer).or(answered))
             .ending(ends);
         if !output.is_empty() {
             output.print(ctx)?;

@@ -252,7 +252,8 @@ impl Prompting {
         }
         let reach = self.staff.reach()?;
         let received = self.files.received(&reach, &fresh)?;
-        let (shown, left) = Shown::fitting(received, ask.room, HookRoom::hook());
+        let (shown, left) =
+            Shown::fitting(received, ask.room, HookRoom::hook(), ask.long);
         posted.pending |= left > 0 || !shown.is_empty();
         posted.shown = shown;
         parts.lap("shaped");

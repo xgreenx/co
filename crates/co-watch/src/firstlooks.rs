@@ -69,10 +69,8 @@ impl<J: LooksAtMerges> Duty for FirstLooks<J> {
         let judge = self.looks.judge();
         // One plan that does not read keeps nothing from the authors of the others.
         let joint = |pr: &PullRequestRef| {
-            let read = judge.joint(pr);
-            read.unwrap_or_else(|why| {
+            judge.joint(pr).inspect_err(|why| {
                 tracing::warn!(%pr, %why, "co_watch::firstlooks: whose rows a request holds is not known");
-                None
             })
         };
         let mut tells = told.tells(self.looks.found(), &joint, &self.staff, limits)?;

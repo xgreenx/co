@@ -763,14 +763,14 @@ impl Mailroom {
         self.index.decisions_shown.last(member)
     }
 
-    /// How far the conversation that one action keeps and that began then holds the owner's decisions wider than for one task, for
-    /// `member` who goes on in it; none where no line tells it.
-    pub(crate) fn wide_shown_in(
+    /// How far the conversation that one action keeps and that began then was shown the owner's decisions, for `member` who goes
+    /// on in it; none where no line tells it.
+    pub(crate) fn decisions_shown_in(
         &self,
         member: &str,
         kept: (&Action, Option<At>),
-    ) -> Option<u64> {
-        self.index.decisions_shown.wide_in(member, kept)
+    ) -> Option<DecisionsShown> {
+        self.index.decisions_shown.told_in(member, kept)
     }
 
     /// Each need an ask is parked until, once each: one that a plan's row can name too.

@@ -46,7 +46,10 @@ use co_messages::{
         MessageId,
         Wake,
     },
-    msg::shown::Shown,
+    msg::shown::{
+        Shown,
+        TooLongFor,
+    },
 };
 use co_session::{
     session::SessionId,
@@ -1388,7 +1391,7 @@ impl<C: Chats> Exchange<C> {
             Vec::new()
         });
         let room = HookRoom::hook().less(OWN_WORDS);
-        let (shown, _) = Shown::fitting(received, room, room);
+        let (shown, _) = Shown::fitting(received, room, room, TooLongFor::Now);
         let told: BTreeSet<MessageId> = shown.ids().collect();
         let others = ids.iter().filter(|id| !told.contains(id));
         let others: Vec<String> = others.map(MessageId::to_string).collect();

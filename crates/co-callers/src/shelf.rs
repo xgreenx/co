@@ -108,6 +108,8 @@ use older::Needed;
 const KEPT: Duration = Duration::from_secs(4 * 24 * 60 * 60);
 /// How many bytes all may take together before one goes that none needs.
 const MOST: u64 = 256 * 1024 * 1024;
+/// How many bytes those of the reviewed commits may take together, beside the others, before the oldest goes.
+const MOST_OF_REVIEWED: u64 = 1024 * 1024 * 1024;
 /// How many commits before a change's base the index may be that its lints are compared with.
 const BEHIND: &str = "--max-count=4000";
 /// How long git may take to list commits, or files of one.
@@ -404,9 +406,12 @@ pub enum Brought {
     },
 }
 
+/// The heads that a review was given at and whose index stays, by the number of their request.
+pub type ReviewedHeads = BTreeMap<u64, BTreeSet<Sha>>;
+
 /// The file of a reading, in the order in which they were written.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Kept {
+pub(crate) struct Kept {
     written: SystemTime,
     bytes: u64,
     path: PathBuf,
@@ -960,6 +965,16 @@ impl Shelf {
         heads: &BTreeSet<Sha>,
         strangers: &BTreeMap<u64, Sha>,
     ) -> Result<(), ShelfError> {
+        self.keep_with_reviewed((heads, strangers), &ReviewedHeads::new())
+    }
+
+    /// The same, and the index of each head of `reviewed` stays too, the last one of an older maker where this one has none. They
+    /// take none of the room of the others, and have one of their own, in which the oldest goes first.
+    pub fn keep_with_reviewed(
+        &self,
+        (heads, strangers): (&BTreeSet<Sha>, &BTreeMap<u64, Sha>),
+        reviewed: &ReviewedHeads,
+    ) -> Result<(), ShelfError> {
         for name in BEFORE {
             let path = self.folder.join(name);
             let gone = match path.is_dir() {
@@ -972,37 +987,56 @@ impl Shelf {
         for head in heads {
             needed.add(self, head)?;
         }
-        self.keep_strangers(strangers, &mut needed)?;
+        self.keep_strangers(strangers, reviewed, &mut needed)?;
+        let reviewed: BTreeSet<&Sha> = reviewed.values().flatten().collect();
         let newest = self.main()?;
-        self.drop_older(&needed, newest.as_ref())?;
+        let older = self.drop_older(&needed, &reviewed, newest.as_ref())?;
         let mut needed = needed.all;
         needed.extend(newest);
-        self.kept(&self.ending())?.make_room(&needed, MOST)?;
+        let (mut judged, kept): (BTreeMap<Sha, Kept>, BTreeMap<Sha, Kept>) = self
+            .kept(&self.ending())?
+            .into_iter()
+            .partition(|(commit, _)| {
+                reviewed.contains(commit) && !needed.contains(commit)
+            });
+        // No commit has both.
+        judged.extend(older);
+        judged.make_room_since(None, &needed, MOST_OF_REVIEWED)?;
+        kept.make_room(&needed, MOST)?;
         self.kept(TESTS)?.make_room(&needed, MOST_OF_TESTS)?;
         self.kept(&Shelf::remarked())?
             .make_room(&needed, MOST_OF_REMARKS)?;
         self.kept(RAN)?.make_room(&needed, MOST_OF_TESTS)
     }
 
-    /// Lets go of what the strangers' requests gave, but for the head of each that is open, and adds those to `needed` with the
-    /// commits that they are compared with.
+    /// Lets go of what the strangers' requests gave, but for the head of each that is open and the `reviewed` ones, and adds the
+    /// open ones to `needed` with the commits that they are compared with.
     fn keep_strangers(
         &self,
         open: &BTreeMap<u64, Sha>,
+        reviewed: &ReviewedHeads,
         needed: &mut Needed,
     ) -> Result<(), ShelfError> {
         for (name, folder) in self.folder.join(STRANGERS).files()? {
-            let request = name.parse::<u64>().ok();
-            let head = request.and_then(|number| Some((number, open.get(&number)?)));
-            let Some((number, head)) = head else {
+            let number = name.parse::<u64>().ok();
+            let head = number.and_then(|number| open.get(&number));
+            let judged = number.and_then(|number| reviewed.get(&number));
+            let Some(number) = number.filter(|_| head.is_some() || judged.is_some())
+            else {
                 fs::remove_dir_all(&folder)
                     .if_there()
                     .map_err(failed(&folder))?;
                 continue;
             };
             let shelf = self.stranger_s(number);
-            needed.add(&shelf, head)?;
-            let stays = [shelf.path(head), shelf.path_of_tests(head)];
+            let mut stays = BTreeSet::new();
+            if let Some(head) = head {
+                needed.add(&shelf, head)?;
+                stays.extend([shelf.path(head), shelf.path_of_tests(head)]);
+            }
+            for head in judged.into_iter().flatten() {
+                stays.extend(shelf.last_of(head)?);
+            }
             for (_, path) in folder.files()? {
                 if !stays.contains(&path) && !needed.older.contains(&path) {
                     fs::remove_file(&path).if_there().map_err(failed(&path))?;
@@ -1812,19 +1846,33 @@ impl Noted for Unpacked {
 }
 
 /// The files of one kind.
-trait Room {
-    /// Lets go of those that are too old, and of the oldest beyond `most` bytes, but for the ones of `needed`.
-    fn make_room(self, needed: &BTreeSet<Sha>, most: u64) -> Result<(), ShelfError>;
+trait Room: Sized {
+    /// Lets go of those that were written before `since`, and of the oldest beyond `most` bytes, but for the ones of `needed`.
+    fn make_room_since(
+        self,
+        since: Option<SystemTime>,
+        needed: &BTreeSet<Sha>,
+        most: u64,
+    ) -> Result<(), ShelfError>;
+
+    /// The same with those that are too old.
+    fn make_room(self, needed: &BTreeSet<Sha>, most: u64) -> Result<(), ShelfError> {
+        self.make_room_since(SystemTime::now().checked_sub(KEPT), needed, most)
+    }
 }
 
 impl Room for BTreeMap<Sha, Kept> {
-    fn make_room(self, needed: &BTreeSet<Sha>, most: u64) -> Result<(), ShelfError> {
+    fn make_room_since(
+        self,
+        since: Option<SystemTime>,
+        needed: &BTreeSet<Sha>,
+        most: u64,
+    ) -> Result<(), ShelfError> {
         let (stay, mut may_go): (Vec<_>, Vec<_>) = self
             .into_iter()
             .partition(|(commit, _)| needed.contains(commit));
         let mut bytes: u64 = stay.iter().map(|(_, one)| one.bytes).sum();
         may_go.sort_unstable_by(|(_, one), (_, other)| other.cmp(one));
-        let since = SystemTime::now().checked_sub(KEPT);
         for (_, one) in may_go {
             bytes += one.bytes;
             if bytes > most || since.is_some_and(|since| one.written < since) {

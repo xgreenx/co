@@ -1747,8 +1747,9 @@ pub trait Stands {
     /// The questions asked in `tasks`.
     fn questions(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal>;
 
-    /// The owner's decisions that hold for the member's open rows, as `room` takes them; none when none holds.
-    fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal>;
+    /// The owner's decisions that hold for the member's open rows, as `room` takes them; none when none holds. Those without room
+    /// follow as messages. One that `goes_on` holds them, and reads only which of its rows are stopped.
+    fn decided(&self, room: HookRoom, goes_on: bool) -> Result<Option<String>, Refusal>;
 
     /// What goes on now.
     fn overview(&self) -> Result<Overview, Refusal>;
@@ -1772,10 +1773,14 @@ impl Stands for Company<'_> {
         self.of(tasks)
     }
 
-    fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal> {
+    fn decided(&self, room: HookRoom, goes_on: bool) -> Result<Option<String>, Refusal> {
+        let asked = match goes_on {
+            true => DecisionsAsk::GoesOn(room),
+            false => DecisionsAsk::InForce(room),
+        };
         Ok(daemon::ask::<DecisionsRoute>(
             self.daemon()?,
-            &DecisionsAsk::InForce(room),
+            &asked,
             ANSWER,
         )?)
     }
@@ -1875,7 +1880,9 @@ impl CardArgs {
                     room.take(&own);
                     text.push_str(&own);
                 }
-                match desk.stands.decided(room) {
+                // A terminal prints all, whatever its member's chat holds, and one that begins holds none.
+                let goes_on = self.hook && desk.start == Start::Same && !desk.began_empty;
+                match desk.stands.decided(room, goes_on) {
                     Ok(None) => {}
                     Ok(Some(decided)) => text.push_str(&format!("{GAP}{decided}\n")),
                     Err(why) => text.push_str(&format!(

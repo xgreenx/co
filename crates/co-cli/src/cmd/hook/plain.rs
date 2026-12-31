@@ -55,10 +55,7 @@ use crate::{
         hook::{
             call::ToolCall,
             lines::Lines,
-            long::{
-                Answered,
-                Roomy,
-            },
+            long::Roomy,
             post::{
                 Conversation,
                 GAP,
@@ -508,21 +505,23 @@ impl HookAdditions<'_> {
     }
 
     /// Adds what `look` finds for the call of the hook's input `text`, of which the conversation reads what `seen` holds: the
-    /// whole functions, behind the output where `roomy` has more room than the hook's own text has after `added`; the answer is
-    /// that output then. Else the line that names `co code`, where the call searched for a name of the index. One that
-    /// takes longer than it may is written down, and a line says so.
+    /// whole functions, behind the output where `roomy` has more room than the hook's own text has after `added`. Else the line
+    /// that names `co code`, where the call searched for a name of the index. One that takes longer than it may is written down,
+    /// and a line says so.
     pub(crate) fn add_beside(
         &self,
         look: &PlainCode,
         (text, seen): (&str, &ToolCall),
-        roomy: Option<Roomy>,
+        roomy: &mut Option<Roomy>,
         added: &mut Vec<String>,
-    ) -> Option<Answered> {
+    ) {
         let mut room = HookRoom::hook();
         room.take(&added.join(GAP));
         room.take(GAP);
-        let roomy = roomy.filter(|roomy| roomy.room().left() > room.left());
-        let most = roomy.as_ref().map_or(room, Roomy::room);
+        let roomy = roomy
+            .as_mut()
+            .filter(|roomy| roomy.room().left() > room.left());
+        let most = roomy.as_ref().map_or(room, |roomy| roomy.room());
         let told = self
             .beside((text, seen), most, look)
             .unwrap_or_else(|error| {
@@ -538,7 +537,9 @@ impl HookAdditions<'_> {
                 Told::Nothing
             });
         match (told, roomy) {
-            (Told::Code(code), Some(roomy)) => return roomy.with(&code),
+            (Told::Code(code), Some(roomy)) => {
+                roomy.take(code);
+            }
             (Told::Code(code), None) => added.push(code),
             (Told::Name(name), _) => {
                 let lines = Lines::of(self.home);
@@ -552,7 +553,6 @@ impl HookAdditions<'_> {
             }
             (Told::Nothing, _) => {}
         }
-        None
     }
 
     /// What `co hook beside` says of the input `text` with the call `seen`, within `room`, noted as read.

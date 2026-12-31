@@ -107,7 +107,7 @@ fn added_in(
     let posted = Posted {
         shown: Shown {
             whole: vec![message],
-            named: Vec::new(),
+            ..Shown::default()
         },
         pending: true,
         log,
@@ -231,7 +231,7 @@ fn of_more_requests_than_fit_the_first_are_told() -> Result<(), Box<dyn Error>> 
 fn a_line_whose_heading_does_not_fit_is_left_out() -> Result<(), Box<dyn Error>> {
     let mut told = Vec::new();
     // Each message fits by itself. The first leaves room for the heading and its line, the last for the line alone.
-    for length in (8_960..9_220).step_by(40) {
+    for length in (8_894..9_154).step_by(40) {
         let added = added(&"w".repeat(length), &link(1), |_| "open".to_owned())?;
         let whole = added.encode_utf16().count();
         assert!(whole <= HookRoom::KEPT, "{whole} beside {length}");

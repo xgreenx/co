@@ -863,6 +863,26 @@ impl Desk {
         pass.expect("a pass")
     }
 
+    /// Writes `change` of the staff.
+    fn staff(&self, change: &Change) {
+        let line = change.line().expect("a line");
+        let store = self.tasks.shared();
+        store
+            .write(|write| write.add_lines(FOLDER, slice::from_ref(&line), "staff"))
+            .expect("a change of the staff");
+    }
+
+    /// Hires the author of the request as `role`.
+    fn hires_the_author(&self, role: &str) {
+        self.staff(&Change::Hired {
+            at: NOW.parse::<Timestamp>().expect("a moment").into(),
+            session: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            role: role.to_owned(),
+            harness: "claude".to_owned(),
+        });
+    }
+
     /// Has the request hold rows of others beside `T-0001/Lock`, its author's, whether or not they are `filled`.
     fn is_joint(&self, filled: bool) {
         *self.beside.joint.lock().whole() = Ok(Some(Joint {
@@ -1173,10 +1193,12 @@ fn a_request_is_handed_in_and_merged_by_hand_once_nothing_else_is_missing() {
 
 /// Breaks, each in turn: ask while a row of another member lacks its word; ask nobody once the last one came; ask again at
 /// each push of the author's; keep it to itself once another row joined and said its own; leave the word where the rows of the
-/// others are; send the hand-in of a ready one there; or tell nobody anything where a plan does not read.
+/// others are; send the hand-in of a ready one there; call a second time once a plan that did not read reads again; or tell
+/// nobody anything where one does not read.
 #[test]
 fn the_author_of_a_joint_request_is_called_to_hand_it_in_wherever_their_chat_is() {
     let desk = Desk::open();
+    desk.hires_the_author(DEVELOPER);
     let mut told = LacksTold::default();
     desk.hears(&mut told, lacking("", &[]));
     let line = (Mover::Author(Does::HandIn), "it has no merge line");
@@ -1218,11 +1240,50 @@ fn the_author_of_a_joint_request_is_called_to_hand_it_in_wherever_their_chat_is(
     assert_eq!(calls(&mut told, &pushed), []);
     desk.is_joint(true);
     is_called(calls(&mut told, &pushed));
+    let unread = || {
+        *desk.beside.joint.lock().whole() = Err(Refusal::new("the plan does not read"))
+    };
+    unread();
+    assert_eq!(calls(&mut told, &pushed), []);
+    desk.is_joint(true);
+    assert_eq!(calls(&mut told, &pushed), []);
     is_called(calls(&mut told, &lacking("", slice::from_ref(&line))));
 
     desk.hears(&mut told, lacking("", &[]));
-    *desk.beside.joint.lock().whole() = Err(Refusal::new("the plan does not read"));
+    unread();
     assert_eq!(calls(&mut told, &lacking("", &[line])).len(), 1);
+}
+
+/// Breaks: call an author of another role to the row as a developer's work; or call who stands in for one that left to the row
+/// of that one.
+#[test]
+fn the_call_to_a_joint_hand_in_names_the_work_of_its_author_alone() {
+    let hand_in = |desk: &Desk| {
+        let mut told = LacksTold::default();
+        desk.hears(&mut told, lacking("", &[]));
+        desk.is_joint(true);
+        let line = (Mover::Author(Does::HandIn), "it has no merge line");
+        let mut tells = desk.tells(&mut told, lacking("", &[line]));
+        let tell = tells.pop().expect("a message");
+        assert!(tells.is_empty(), "one message: {tells:?}");
+        tell
+    };
+    let desk = Desk::open();
+    desk.hires_the_author("release-operator");
+    let own = Action::work("release-operator", "T-0001/Lock".parse().expect("a row"));
+    let tell = hand_in(&desk);
+    assert_eq!(tell.address, "local_developer");
+    assert_eq!(tell.on, About::Call(own));
+
+    desk.staff(&Change::Fired {
+        at: NOW.parse::<Timestamp>().expect("a moment").into(),
+        name: "dry-developer".to_owned(),
+    });
+    let tell = hand_in(&desk);
+    assert_eq!(tell.address, "local_team-lead");
+    assert_eq!(tell.on, About::Named([pull(URL).into()].into()));
+    assert!(tell.text.contains("`co pr hand "), "{}", tell.text);
+    assert!(!tell.text.contains("`co take "), "{}", tell.text);
 }
 
 /// Breaks, each in turn: ask for the merge line of a request that somebody merged a moment ago; take what was not told for

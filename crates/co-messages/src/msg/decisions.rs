@@ -38,7 +38,7 @@ use co_ledger::{
         Moment,
         OwnRows,
         ReadLedger,
-        Since,
+        RowName,
         WORDS_DECIDE,
         Work,
     },
@@ -98,9 +98,11 @@ impl Route for DecisionsRoute {
 pub enum DecisionsAsk {
     /// Those the caller was not shown: all that hold, for one that nothing was ever shown to. They come as a message.
     New,
-    /// All that hold for the rows that go on, for a session that starts without its earlier context, within the room of
-    /// its text.
+    /// All that hold for the rows that go on, for a conversation that holds none of them, within the room of its text; those
+    /// without room there follow as messages.
     InForce(HookRoom),
+    /// The rows that a stop holds, for a conversation that goes on: what came since it was told comes as a message.
+    GoesOn(HookRoom),
 }
 
 /// A log file and how much of it was read.
@@ -118,8 +120,16 @@ pub trait Decisions: Send + Sync {
     /// as far as it was read, none while there is none.
     fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal>;
     /// The text of all that hold for those of `member`'s open rows that no stop of the owner's holds, within `room`,
-    /// recorded as shown, and the names of the stopped ones; none when there is neither.
+    /// recorded as shown, and the names of the stopped ones; none when there is neither. Where they have no room, it counts
+    /// them, and they come as messages.
     fn in_force(
+        &self,
+        member: &CompanySession,
+        room: HookRoom,
+    ) -> Result<Option<String>, Refusal>;
+    /// The names of `member`'s open rows that a stop of the owner's holds, within `room`; none where none is held. It records
+    /// nothing, so that [`Decisions::tell`] brings each decision that came since.
+    fn stopped(
         &self,
         member: &CompanySession,
         room: HookRoom,
@@ -154,6 +164,9 @@ struct Looked {
 /// The plan of each open task a member is on.
 type Plans = Vec<(TaskId, Arc<Plan>)>;
 
+/// How often a start looks again where another look of the same chat came first.
+const LOOKS: usize = 3;
+
 /// What a member is shown now, and the line that records it.
 struct Look {
     ledger: Arc<Ledger>,
@@ -163,14 +176,25 @@ struct Look {
     /// How far the conversation that its chat runs holds those wider than for one task: none of them where no line tells it. A
     /// chat that keeps one conversation for all has them as far as the member was shown them, and none where it never was.
     wide: Option<u64>,
-    /// Whether a line tells it of that conversation.
-    is_marked: bool,
+    /// The last line of that conversation; for a chat that keeps one for all, the member's.
+    mark: Option<DecisionsShown>,
+    /// Those of its open rows that the conversation works on: all of them where the chat keeps one for all.
+    own: OwnRows,
     shown: DecisionsShown,
     /// All that its chat runs.
     runs: Vec<Action>,
     /// Its open rows that a stop of the owner's holds, whose decisions wait.
     stopped: OwnRows,
     plans: Plans,
+}
+
+impl Look {
+    /// The line that names the rows a stop holds, taking its room with the sentence before it; none without either.
+    fn stopped_within(&self, room: &mut HookRoom) -> Option<String> {
+        (!self.stopped.is_empty())
+            .then(|| format!("Stopped, so do no work on them: {}.", self.stopped))
+            .filter(|stopped| room.take(&format!("{}\n{stopped}", *WORDS_DECIDE)))
+    }
 }
 
 impl StoreDecisions {
@@ -264,12 +288,13 @@ impl StoreDecisions {
             let last = mailroom.decisions_shown(session).cloned();
             let runs: Vec<Action> = mailroom.run_by(session).cloned().collect();
             let mark = match keeper {
-                Some(keeper) => mailroom.wide_shown_in(session, (keeper, began)),
-                None => last.as_ref().and_then(|last| last.wide),
+                Some(keeper) => mailroom.decisions_shown_in(session, (keeper, began)),
+                None => last.clone(),
             };
             (last, runs, mark)
         });
-        let wide = mark.or(keeper.map(|_| 0));
+        let wide = mark.as_ref().and_then(|mark| mark.wide);
+        let wide = wide.or(keeper.map(|_| 0));
         let (mut rows, plans) = self.rows(member)?;
         let stopped = match &roster.hold {
             Some(hold) => {
@@ -277,10 +302,19 @@ impl StoreDecisions {
             }
             None => OwnRows::default(),
         };
+        let works_on = |task: &TaskId, row: &RowName| {
+            let mut rows = known.into_iter().flatten().filter_map(|one| one.act.row());
+            rows.any(|one| one.task == *task && one.row == row.to_string())
+        };
+        let own = match keeper {
+            Some(_) => rows.clone().take_held(works_on),
+            None => rows.clone(),
+        };
         let shown = DecisionsShown {
             member: member.as_str().to_owned(),
             up_to: ledger.lines(),
             rows,
+            here: None,
             wide: Some(ledger.lines()),
             kept_by: keeper.cloned(),
             began,
@@ -291,7 +325,8 @@ impl StoreDecisions {
             log,
             last,
             wide,
-            is_marked: mark.is_some(),
+            mark,
+            own,
             shown,
             runs,
             stopped,
@@ -316,15 +351,21 @@ impl StoreDecisions {
         Ok(exchanged.contains(member.as_str()))
     }
 
-    /// Of `look`'s decisions those that hold at `now` and were not shown by `since`.
-    fn held<'l>(
-        &self,
-        look: &'l Look,
-        since: Option<Since<'_>>,
-        now: Timestamp,
-    ) -> Vec<Held<'l>> {
-        look.ledger
-            .unseen(&look.shown.rows, since, &self.moment(look, now))
+    /// Of `look`'s decisions those that are new at `now`: for a row that the conversation works on what that one does not hold,
+    /// and for another row what the member was shown nowhere.
+    fn unheld<'l>(&self, look: &'l Look, now: Timestamp) -> Vec<Held<'l>> {
+        let moment = self.moment(look, now);
+        let mark = look.mark.as_ref().map(DecisionsShown::since_here);
+        let mut new = look.ledger.unseen(&look.own, mark, &moment);
+        let last = look.last.as_ref().map(DecisionsShown::since);
+        let others = look.ledger.unseen(&look.shown.rows, last, &moment);
+        new.extend(
+            others
+                .into_iter()
+                .filter(|held| !look.own.under(held.reach.level())),
+        );
+        new.sort_by_key(|held| held.decision.id);
+        new
     }
 
     /// `now`, with the plans `look` read.
@@ -402,6 +443,57 @@ impl StoreDecisions {
             )
             .map_err(|unappended| unappended.or(Refusal::from))
     }
+
+    /// The text of all that hold for `member`'s open rows, within `room`; none where another look recorded one since this one read,
+    /// so that nothing is sent of what the text says to follow.
+    fn told_in_force(
+        &self,
+        member: &CompanySession,
+        mut room: HookRoom,
+    ) -> Result<Option<Option<String>>, Refusal> {
+        let now = self.clock.now();
+        let mut look = self.look(member, now)?;
+        // This text has none of the wider ones, so those that came since still come as a message.
+        look.shown.wide = look.wide.or(look.shown.wide);
+        let held = look
+            .ledger
+            .unseen(&look.shown.rows, None, &self.moment(&look, now));
+        let list = List {
+            which: Which::InForce,
+            held: &held,
+        };
+        let stopped = look.stopped_within(&mut room);
+        let is_whole = room.clone().take(&list.to_string());
+        let parts = match is_whole {
+            true => Vec::new(),
+            false => list.parts(),
+        };
+        let decided = match parts.len() {
+            0 => list.within(room),
+            count => {
+                let messages = match count {
+                    1 => "one message".to_owned(),
+                    count => format!("{count} messages"),
+                };
+                let follows = format!(
+                    "{}. They follow whole with your next calls, in {messages}.",
+                    list.heading()
+                );
+                room.take(&follows).then_some(follows)
+            }
+        };
+        // Decisions that found no room beside the stopped rows come as a message.
+        let all_told = held.is_empty() || decided.is_some();
+        let text = match (decided, stopped) {
+            (Some(decided), Some(stopped)) => Some(format!("{decided}\n{stopped}")),
+            (None, Some(stopped)) => Some(format!("{}\n{stopped}", *WORDS_DECIDE)),
+            (decided, None) => decided,
+        };
+        let is_told = text.is_none()
+            || !all_told
+            || self.record(look.shown, &look.runs, look.last.as_ref(), parts)?;
+        Ok(is_told.then_some(text))
+    }
 }
 
 impl Decisions for StoreDecisions {
@@ -426,19 +518,21 @@ impl Decisions for StoreDecisions {
             return Ok(self.ledger()?.1);
         }
         let now = self.clock.now();
-        let look = self.look(member, now)?;
-        let held = self.held(&look, look.last.as_ref().map(DecisionsShown::since), now);
+        let mut look = self.look(member, now)?;
+        look.shown.here = (look.own != look.shown.rows).then(|| look.own.clone());
+        let look = look;
+        let held = self.unheld(&look, now);
         let wide = self.wide(member, &look, now)?;
         let lists = [(Which::New, &held), (Which::Wide, &wide)]
             .map(|(which, held)| List { which, held });
-        let texts = lists
-            .iter()
-            .filter_map(|list| list.within(HookRoom::hook().half()));
-        let texts: Vec<String> = texts.collect();
+        let [new, wide] = &lists;
+        let mut texts = new.parts();
+        texts.extend(wide.within(HookRoom::hook().half()));
         // A row given up is no news, but a row that comes back to its owner is.
-        let last = look.last.as_ref();
-        let kept =
-            look.is_marked && last.is_some_and(|last| last.rows == look.shown.rows);
+        let kept = look
+            .mark
+            .as_ref()
+            .is_some_and(|mark| mark.wide.is_some() && mark.rows == look.shown.rows);
         let news = !texts.is_empty() || !kept;
         // Where another look came first, which may have read less, the next post looks again.
         let told =
@@ -457,32 +551,26 @@ impl Decisions for StoreDecisions {
     fn in_force(
         &self,
         member: &CompanySession,
+        room: HookRoom,
+    ) -> Result<Option<String>, Refusal> {
+        for _ in 0..LOOKS {
+            if let Some(text) = self.told_in_force(member, room)? {
+                return Ok(text);
+            }
+        }
+        Err(Refusal::new(
+            "another look of the same chat came between each time",
+        ))
+    }
+
+    fn stopped(
+        &self,
+        member: &CompanySession,
         mut room: HookRoom,
     ) -> Result<Option<String>, Refusal> {
-        let now = self.clock.now();
-        let mut look = self.look(member, now)?;
-        // This text has none of the wider ones, so those that came since still come as a message.
-        look.shown.wide = look.wide.or(look.shown.wide);
-        let held = self.held(&look, None, now);
-        let list = List {
-            which: Which::InForce,
-            held: &held,
-        };
-        let stopped = (!look.stopped.is_empty())
-            .then(|| format!("Stopped, so do no work on them: {}.", look.stopped))
-            .filter(|stopped| room.take(&format!("{}\n{stopped}", *WORDS_DECIDE)));
-        let decided = list.within(room);
-        // Decisions that found no room beside the stopped rows come as a message.
-        let all_told = held.is_empty() || decided.is_some();
-        let text = match (decided, stopped) {
-            (Some(decided), Some(stopped)) => Some(format!("{decided}\n{stopped}")),
-            (None, Some(stopped)) => Some(format!("{}\n{stopped}", *WORDS_DECIDE)),
-            (decided, None) => decided,
-        };
-        if text.is_some() && all_told {
-            self.record(look.shown, &look.runs, look.last.as_ref(), Vec::new())?;
-        }
-        Ok(text)
+        let look = self.look(member, self.clock.now())?;
+        let stopped = look.stopped_within(&mut room);
+        Ok(stopped.map(|stopped| format!("{}\n{stopped}", *WORDS_DECIDE)))
     }
 }
 
@@ -495,6 +583,7 @@ impl<D: Decisions + ?Sized> Answer<DecisionsRoute> for Arc<D> {
         match ask {
             DecisionsAsk::New => self.tell(&asking.member).map(|_| None),
             DecisionsAsk::InForce(room) => self.in_force(&asking.member, room),
+            DecisionsAsk::GoesOn(room) => self.stopped(&asking.member, room),
         }
     }
 }
@@ -515,6 +604,40 @@ struct List<'l> {
 }
 
 impl List<'_> {
+    /// The characters of a hook's text that a message leaves to what stands around it.
+    const AROUND: usize = 2_000;
+
+    /// All of it in texts that a hook can each bring as a message, those for rows before those for whole tasks; none when there
+    /// is none.
+    fn parts(&self) -> Vec<String> {
+        let is_for_rows = |held: &&Held<'_>| matches!(held.reach.level(), Level::Task { rows, .. } if !rows.is_empty());
+        let (for_rows, others): (Vec<&Held<'_>>, Vec<&Held<'_>>) =
+            self.held.iter().partition(is_for_rows);
+        let full = HookRoom::hook().less(List::AROUND);
+        let mut room = full;
+        let mut parts: Vec<String> = Vec::new();
+        for held in for_rows.into_iter().chain(others) {
+            let line = format!("\n- {}", held.line());
+            match parts.last_mut().filter(|_| room.take(&line)) {
+                Some(part) => part.push_str(&line),
+                None => {
+                    room = full;
+                    room.take(&line);
+                    parts.push(line);
+                }
+            }
+        }
+        let count = parts.len();
+        let headed = (1..).zip(parts).map(|(nth, part)| {
+            let which = match count {
+                1 => String::new(),
+                _ => format!(", part {nth} of {count}"),
+            };
+            format!("{}{which}. {}{part}", self.heading(), *WORDS_DECIDE)
+        });
+        headed.collect()
+    }
+
     /// Its text whole where `room` takes it; else with those for the whole task counted, or all of them, each count
     /// with the commands that print them; none when there is none, or no such text fits.
     fn within(&self, mut room: HookRoom) -> Option<String> {

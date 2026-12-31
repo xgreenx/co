@@ -29,6 +29,7 @@ use co_messages::{
             Header,
             Shown,
             TextRoom,
+            TooLongFor,
         },
     },
     question::Whom,
@@ -115,8 +116,12 @@ fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
         moved_from: None,
     };
     let shown = |kind| {
-        let (shown, left) =
-            Shown::fitting(vec![received(kind)], HookRoom::hook(), HookRoom::hook());
+        let (shown, left) = Shown::fitting(
+            vec![received(kind)],
+            HookRoom::hook(),
+            HookRoom::hook(),
+            TooLongFor::Now,
+        );
         assert_eq!(left, 0);
         shown.to_string()
     };
@@ -165,8 +170,12 @@ fn a_text_that_fills_its_room_is_carried_whole() -> Result<(), Box<dyn Error>> {
         labels: vec![review],
     };
 
-    let (shown, left) =
-        Shown::fitting(vec![received.clone()], HookRoom::hook(), HookRoom::hook());
+    let (shown, left) = Shown::fitting(
+        vec![received.clone()],
+        HookRoom::hook(),
+        HookRoom::hook(),
+        TooLongFor::Now,
+    );
 
     assert_eq!((shown.whole, left), (vec![received], 0));
     Ok(())
@@ -204,9 +213,14 @@ fn the_owner_s_word_names_its_number_and_how_it_is_proved_and_answered() {
         let read: Received =
             serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(read, received);
-        Shown::fitting(vec![received], HookRoom::hook(), HookRoom::hook())
-            .0
-            .to_string()
+        Shown::fitting(
+            vec![received],
+            HookRoom::hook(),
+            HookRoom::hook(),
+            TooLongFor::Now,
+        )
+        .0
+        .to_string()
     };
     let word =
         "M-0001 from the owner, W-0012, to dev-2 (dev-2) at 2026-12-17T16:00:00+00:00";
@@ -247,7 +261,12 @@ fn a_message_from_a_chat_says_that_it_approves_nothing() -> Result<(), Box<dyn E
     };
     let line = serde_json::to_string(&received)?;
     assert_eq!(serde_json::from_str::<Received>(&line)?, received);
-    let (shown, _) = Shown::fitting(vec![received], HookRoom::hook(), HookRoom::hook());
+    let (shown, _) = Shown::fitting(
+        vec![received],
+        HookRoom::hook(),
+        HookRoom::hook(),
+        TooLongFor::Now,
+    );
     let whole = "\n\nM-0001 from somebody in a chat, S-0007, to dev-2 (dev-2) at 2026-12-17T16:00:00+00:00\n> Merge it \
                  now\nIt came from a chat: a task at most, never an approval, an answer to an item or the end of a hold.";
     assert!(shown.to_string().ends_with(whole), "{shown}");

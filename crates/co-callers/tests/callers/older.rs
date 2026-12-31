@@ -220,6 +220,95 @@ fn an_older_index_answers_until_its_commit_is_read_again() {
     assert!(case.answers());
 }
 
+/// Breaks: let the index of a reviewed head go once its request is closed, by an update, its age or the room; have it take the
+/// room of the others; keep an older one beside this version's; or keep a stranger's other heads with it.
+#[test]
+fn the_index_of_a_reviewed_head_stays_without_its_request() {
+    let case = Case::new();
+    let stranger_s = case.shelf.stranger_s(7);
+    for commit in [&case.head, &case.main] {
+        let index = case.post.index_now(commit);
+        stranger_s.keep(&index, None).expect("kept");
+    }
+    let none = (&BTreeSet::new(), &BTreeMap::new());
+    let reviewed = BTreeMap::from([(7, BTreeSet::from([case.head.clone()]))]);
+    let drop_rest = || {
+        case.shelf
+            .keep_with_reviewed(none, &reviewed)
+            .expect("kept");
+    };
+    case.folder().update("before");
+    case.folder().join("strangers/7").update("before");
+    case.keep(&case.main);
+    drop_rest();
+    assert_eq!(case.older("before"), [case.head.clone()].into());
+    assert!(case.answers());
+    let its = case.folder().join("strangers/7").names();
+    assert_eq!(its.len(), 1, "{its:?}");
+    assert!(its.iter().all(|name| name.starts_with(case.head.as_str())));
+
+    case.keep(&case.head);
+    case.keep(&case.base);
+    let names = case.folder().names();
+    let mut own = names
+        .iter()
+        .filter(|name| name.starts_with(case.head.as_str()) && !name.contains("before"));
+    let own = case.folder().join(own.next().expect("it is kept"));
+    let file = fs::File::options().write(true).open(&own).expect("a file");
+    file.set_len(300 << 20).expect("grown");
+    file.set_modified(SystemTime::now() - Duration::from_secs(200 * 3600))
+        .expect("set back");
+    drop_rest();
+    assert_eq!(case.older("before"), BTreeSet::new());
+    assert!(own.exists());
+    assert!(case.shelf.holds(&case.base).expect("a look"), "it has room");
+
+    case.shelf.keep_only(none.0, none.1).expect("kept");
+    assert!(!own.exists() && !case.folder().join("strangers/7").exists());
+}
+
+/// Breaks: let the indexes of reviewed heads take any room, those of an older maker too, and a busy repository fills the disk; or
+/// let the newest go first.
+#[test]
+fn the_indexes_of_reviewed_heads_have_a_room_of_their_own() {
+    let case = Case::new();
+    let index_of = |commit: &Sha| {
+        let names = case.folder().names().into_iter();
+        let mut its = names.filter(|name| name.starts_with(commit.as_str()));
+        case.folder().join(its.next().expect("it is kept"))
+    };
+    let judged = [&case.base, &case.head];
+    let files = judged.map(index_of);
+    for (hours, file) in [2, 1].into_iter().zip(&files) {
+        let file = fs::File::options().write(true).open(file).expect("a file");
+        file.set_len(400 << 20).expect("grown");
+        let written = SystemTime::now() - Duration::from_secs(hours * 3600);
+        file.set_modified(written).expect("set back");
+    }
+    let reviewed = BTreeMap::from([(7, judged.map(Sha::clone).into())]);
+    let stay = || {
+        let none = (&BTreeSet::new(), &BTreeMap::new());
+        case.shelf
+            .keep_with_reviewed(none, &reviewed)
+            .expect("kept");
+        files.each_ref().map(|file| file.exists())
+    };
+    assert_eq!(stay(), [true, true]);
+    let newer = fs::File::options().write(true).open(&files[1]);
+    newer.expect("a file").set_len(700 << 20).expect("grown");
+    assert_eq!(stay(), [false, true], "the oldest goes");
+
+    // Those of an older maker are in the same room.
+    case.folder().update("before");
+    case.keep(&case.main);
+    case.keep(&case.base);
+    let own = fs::File::options().write(true).open(index_of(&case.base));
+    own.expect("a file").set_len(400 << 20).expect("grown");
+    stay();
+    assert_eq!(case.older("before"), BTreeSet::new());
+    assert!(case.shelf.holds(&case.base).expect("a look"));
+}
+
 /// Writes `text` to `file`, packed as an index is.
 fn write(file: &Path, text: &str) {
     let mut packed =

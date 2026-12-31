@@ -106,6 +106,8 @@ struct Said {
     overview: Result<Overview, String>,
     requests: Result<Part, String>,
     asked: Cell<u32>,
+    /// Whether the last look for decisions was of a conversation that goes on.
+    goes_on: Cell<bool>,
 }
 
 impl Stands for Said {
@@ -122,7 +124,8 @@ impl Stands for Said {
         self.questions.clone().map_err(Refusal::new)
     }
 
-    fn decided(&self, _: HookRoom) -> Result<Option<String>, Refusal> {
+    fn decided(&self, _: HookRoom, goes_on: bool) -> Result<Option<String>, Refusal> {
+        self.goes_on.set(goes_on);
         self.decided.clone().map_err(Refusal::new)
     }
 
@@ -163,6 +166,7 @@ impl Hall {
             overview: Ok(Overview::default()),
             requests: Ok(own_requests(&[])),
             asked: Cell::new(0),
+            goes_on: Cell::new(false),
         };
         Hall {
             folder,
@@ -184,6 +188,7 @@ impl Hall {
             overview: Ok(Overview::default()),
             requests: Ok(own_requests(&[])),
             asked: Cell::new(0),
+            goes_on: Cell::new(false),
         };
         Hall { daemon, ..self }
     }
@@ -770,6 +775,27 @@ fn a_lead_s_empty_conversation_begins_with_what_goes_on() -> Outcome {
     let card = hall.begun(&lead, true, (Start::Same, true))?.text;
     let why = format!("not read: the daemon is down. `{CO} staff overview` prints it.");
     assert!(card.contains(&why), "{card}");
+    Ok(())
+}
+
+/// Breaks: take a conversation in which nothing was said for one that goes on, and it begins without the decisions for its rows;
+/// or put them all in again where one goes on.
+#[test]
+fn a_start_puts_the_decisions_into_a_conversation_that_holds_none() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let member = session("local_developer");
+    for (hook, start, began_empty, goes_on) in [
+        (true, Start::Same, false, true),
+        (true, Start::Same, true, false),
+        (true, Start::Compacted, false, false),
+        (true, Start::Other, false, false),
+        (false, Start::Same, false, false),
+    ] {
+        let case = format!("{hook}, {start:?}, {began_empty}");
+        hall.begun(&member, hook, (start, began_empty))?;
+        assert_eq!(hall.daemon.goes_on.get(), goes_on, "{case}");
+    }
     Ok(())
 }
 

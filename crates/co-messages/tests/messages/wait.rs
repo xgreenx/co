@@ -355,7 +355,7 @@ impl Desk {
                         .unwrap_or_else(|e| panic!("{e}"))
                 })
                 .collect(),
-            named: Vec::new(),
+            ..Shown::default()
         };
         let unread = shown.ids().collect();
         let delivered = Delivered {

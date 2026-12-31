@@ -59,6 +59,7 @@ use co_watch::callersindex::{
     ToRead,
     Unmade,
 };
+use jiff::SignedDuration;
 
 use super::{
     OpenPlaces,
@@ -391,6 +392,10 @@ impl Compiles for AwayCompiler {
 
     fn let_pointed_go(&self, repo: &Repo) {
         self.own.let_pointed_go(repo);
+    }
+
+    fn keeps_reviewed(&self) -> SignedDuration {
+        self.own.keeps_reviewed()
     }
 
     fn yields(&self, repo: &Repo) {
