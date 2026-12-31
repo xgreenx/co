@@ -348,6 +348,20 @@ impl Parts {
     }
 }
 
+/// Git as a command begins with it, which finds the commit in the daemon's copy at this place, else in the clone where it is typed.
+#[derive(Clone, Copy, Debug, Default)]
+struct Git<'a>(Option<&'a Path>);
+
+impl fmt::Display for Git<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let copy = self.0.map(|copy| copy.display().to_string());
+        match copy.as_deref().and_then(|copy| shlex::try_quote(copy).ok()) {
+            Some(copy) => write!(f, "git -C {copy}"),
+            None => f.write_str("git"),
+        }
+    }
+}
+
 /// The patch of one file.
 pub(crate) struct OfFile<'d> {
     path: &'d str,
@@ -396,8 +410,8 @@ impl<'d> OfFile<'d> {
 
     /// The patch as it is read: of a file of [`NO_TEXT`] that holds a zero byte, its head and how long the patch is. Code with
     /// such a byte still runs, whatever its name, so its reader sees all of any other file. Of a long file that goes, how many
-    /// lines it had.
-    fn shown(&self) -> Cow<'d, str> {
+    /// lines it had, and the command of `git` that prints them.
+    fn shown(&self, git: Git<'_>) -> Cow<'d, str> {
         if self.says("deleted file mode") && self.text.len() > SMALL {
             let lines = self.text.lines().filter(|line| line.starts_with('-'));
             let blob = self.head().lines().find_map(|line| {
@@ -405,7 +419,7 @@ impl<'d> OfFile<'d> {
                 Some(blob)
             });
             return Cow::Owned(format!(
-                "{}the file goes, and its {} lines are left out: `git show {}` prints them\n",
+                "{}the file goes, and its {} lines are left out: `{git} show {}` prints them\n",
                 self.head(),
                 // One of them names the file.
                 lines.count().saturating_sub(1),
@@ -430,8 +444,8 @@ impl<'d> OfFile<'d> {
     }
 
     /// The same with the numbers of its lines, as it is printed.
-    fn laid(&self) -> String {
-        Chunk::with_numbers(&self.shown())
+    fn laid(&self, git: Git<'_>) -> String {
+        Chunk::with_numbers(&self.shown(git))
     }
 
     /// Whether its name ends as that of a file of [`NO_TEXT`]. A name that git writes in quotes ends with one.
@@ -492,7 +506,7 @@ impl<'d> OfFile<'d> {
         // Git answers nothing about a path that is not read as git has it.
         let has = Patch::path(self.text).is_some()
             && self.text.contains("\n@@ ")
-            && matches!(self.shown(), Cow::Borrowed(_));
+            && matches!(self.shown(Git::default()), Cow::Borrowed(_));
         has.then(|| self.patch())
     }
 
@@ -572,12 +586,14 @@ impl Reading {
             &[&beside.since, &beside.too_long, &beside.callers_here, about].concat(),
         );
         let diff = beside.change.as_deref().unwrap_or(diff);
+        let git = Git(beside.copy.as_deref());
         let (tests, code): (Vec<OfFile<'_>>, Vec<OfFile<'_>>) = OfFile::all(diff)
             .into_iter()
             .partition(|file| file.path.is_test());
         let patches = |parts: &mut Parts, files: &[OfFile<'_>]| {
             for folder in files.chunk_by(|one, other| one.folder() == other.folder()) {
-                let texts: Vec<String> = folder.iter().map(OfFile::laid).collect();
+                let texts: Vec<String> =
+                    folder.iter().map(|file| file.laid(git)).collect();
                 parts.add_together(&texts);
             }
         };
@@ -735,6 +751,8 @@ pub struct Beside {
     /// What stands in place of the patches with each function whole: for such a reader what is new to them, else the patches
     /// with the functions whole that have room.
     pub change: Option<String>,
+    /// The daemon's copy that holds the commit, as [`Head::copy`] has it.
+    pub copy: Option<PathBuf>,
     /// What the reader of the text has of the commit.
     pub known: Known,
     /// Whether something of the change stands by its changed lines alone.
@@ -775,10 +793,10 @@ pub struct Room {
 }
 
 impl Room {
-    /// The bytes of `diff` as it is read, with the other texts.
-    fn with(&self, diff: &str) -> usize {
+    /// The bytes of `diff` as it is read, its commands typed with `git`, with the other texts.
+    fn with(&self, diff: &str, git: Git<'_>) -> usize {
         let files = OfFile::all(diff);
-        let own: usize = files.iter().map(|file| file.laid().len()).sum();
+        let own: usize = files.iter().map(|file| file.laid(git).len()).sum();
         own + self.taken
     }
 }
@@ -822,8 +840,9 @@ impl Head<'_> {
     ) -> Result<Beside, Refusal> {
         let patches: Patches<'d> = diff.into();
         let most = room.length.bytes();
+        let git = Git(self.copy);
         // Beside a change whose changed lines alone take all of the room nothing has any.
-        let is_long = room.with(patches.plain) > most;
+        let is_long = room.with(patches.plain, git) > most;
         let is_alone = room.callers.is_none() || is_long;
         let changed = OfFile::all(patches.whole);
         let steps = room.callers.unwrap_or(WholeSteps::UpTo(0));
@@ -888,7 +907,7 @@ impl Head<'_> {
         let mut mixed = Mixed::of(patches, self);
         let marked = mixed.text();
         let shown = Shown::of(&OfFile::all(&marked));
-        let free = most.saturating_sub(room.with(&marked) + named_size);
+        let free = most.saturating_sub(room.with(&marked, git) + named_size);
         let around = groups.iter().map(|group| shown.size(group, &texts));
         let lines = users.iter().chain(&beyond).map(Group::size_of_lines);
         let around: usize = around.chain(lines).sum();
@@ -903,7 +922,7 @@ impl Head<'_> {
             (false, false) => Cow::Owned(mixed.text()),
         };
         let changed = OfFile::all(&diff);
-        let own = room.with(&diff);
+        let own = room.with(&diff, git);
         let too_long = self.too_long(&cut, own, room, held.is_some());
         let mut shown = Shown::of(&changed);
         let free = most.saturating_sub(own + named_size);
@@ -994,7 +1013,8 @@ impl Head<'_> {
         let change = since.as_mut().map(|since| {
             let files = changed.iter().filter_map(|file| match file.lines() {
                 Some(patch) => since.tells_patch(patch),
-                None => (!since.knows(&file.shown())).then(|| file.text.to_owned()),
+                None => (!since.knows(&file.shown(Git::default())))
+                    .then(|| file.text.to_owned()),
             });
             files.collect::<String>()
         });
@@ -1003,7 +1023,7 @@ impl Head<'_> {
             match file.lines() {
                 Some(patch) => known.shows(patch),
                 None => {
-                    known.told.insert(mark(&file.shown()));
+                    known.told.insert(mark(&file.shown(Git::default())));
                 }
             }
         }
@@ -1101,6 +1121,7 @@ impl Head<'_> {
         Ok(Beside {
             since: begins,
             change,
+            copy: self.copy.map(Path::to_owned),
             known,
             plain: !cut.is_empty(),
             too_long,
@@ -1227,13 +1248,6 @@ impl Head<'_> {
         .command()
     }
 
-    /// Git where it finds the commit: in the daemon's copy, else in the clone where it is typed.
-    fn git(&self) -> String {
-        let copy = self.copy.map(|copy| copy.display().to_string());
-        let copy = copy.as_deref().and_then(|copy| shlex::try_quote(copy).ok());
-        copy.map_or_else(|| "git".to_owned(), |copy| format!("git -C {copy}"))
-    }
-
     /// The command that prints the file at `path`: of code that has an index its `lines`, or its outline where none are given.
     /// The change named the file, so the shell gets it as one word; none where it can't be one.
     fn prints(&self, path: &str, lines: Option<&str>) -> Option<String> {
@@ -1243,7 +1257,7 @@ impl Head<'_> {
                 (self.code(), format!("{path}{}", lines.unwrap_or_default()))
             }
             CodeBy::Git => (
-                format!("{} show", self.git()),
+                format!("{} show", Git(self.copy)),
                 format!("{}:{path}", self.commit),
             ),
         };
@@ -1255,7 +1269,7 @@ impl Head<'_> {
     fn prints_any(&self) -> String {
         match self.by {
             CodeBy::Index => format!("{} <file>:<line>", self.code()),
-            CodeBy::Git => format!("{} show '{}:<file>'", self.git(), self.commit),
+            CodeBy::Git => format!("{} show '{}:<file>'", Git(self.copy), self.commit),
         }
     }
 

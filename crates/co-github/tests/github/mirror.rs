@@ -1,6 +1,7 @@
 //! What git alone says of a merge, and the commits of a base.
 
 use std::{
+    collections::BTreeSet,
     env,
     fs::{
         self,
@@ -739,6 +740,21 @@ fn a_fetch_lets_go_of_all_but_what_stays() {
     assert!(is_held());
     site.fetches(&site.copy());
     assert!(!is_held());
+}
+
+/// Break: keep the name of a branch that the repository has no longer, whose commit then passes for its newest one.
+#[test]
+fn a_base_that_is_gone_goes_also_where_all_stays() {
+    let site = Site::open();
+    let copy = site.copy().keeping_all();
+    copy.hold(&[&site.left]).expect("the commit");
+    site.fetches(&copy);
+    let origin = site.suite.root().join("acme/site.git");
+    origin.run(&["branch", "-m", "main", "next"]);
+    let main = BTreeSet::from(["main".to_owned()]);
+    assert_eq!(copy.fetch(&main, &[].into()).expect("a fetch"), main);
+    assert!(copy.base("main").is_err());
+    assert!(copy.has(&[&site.left]).expect("a look"));
 }
 
 /// git reads the logins of the home folder's `.netrc` by itself. Breaks, each in turn: leave a fetch that nobody signs in

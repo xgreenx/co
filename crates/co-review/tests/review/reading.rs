@@ -221,7 +221,8 @@ fn a_changed_function_is_shown_whole_and_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out what a file held that goes; or fill the text with a long one, whose lines are counted instead.
+/// Breaks: leave out what a file held that goes; fill the text with a long one, whose lines are counted instead; or send its reader
+/// to a clone of theirs where the daemon's copy holds the commit.
 #[test]
 fn a_deleted_file_is_shown_unless_it_is_long() -> Outcome {
     let suite = Suite::open()?;
@@ -247,6 +248,26 @@ fn a_deleted_file_is_shown_unless_it_is_long() -> Outcome {
     let blob = path.run(&["rev-parse", &format!("{base}:long.rs")]);
     let left_out = format!("its 2000 lines are left out: `git show {blob}` prints them");
     assert!(text.contains(&left_out), "{text}");
+
+    // It is typed as it stands, so a folder's name is one word.
+    let copy = suite.root().join("a copy.git");
+    path.run(&["clone", "-q", "--bare", ".", &copy.display().to_string()]);
+    let in_copy = Head {
+        clone: &Checkout::at(&*path),
+        commit: &commit_id(&head),
+        pr: &"https://github.com/acme/shop/pull/7".parse()?,
+        by: CodeBy::Git,
+        copy: Some(&copy),
+    };
+    let beside = in_copy.beside(&*diff, None, room(0), None)?;
+    let text = Reading::of("", &diff, &beside, whole()).parts().concat();
+    let (_, command) = text.split_once("are left out: `").ok_or("a command")?;
+    let (command, _) = command.split_once('`').ok_or("its end")?;
+    let ran = Command::new("sh")
+        .args(["-c", command])
+        .current_dir("/")
+        .output()?;
+    assert_eq!(String::from_utf8(ran.stdout)?, lines(2000), "{command}");
     Ok(())
 }
 

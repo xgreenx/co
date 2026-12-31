@@ -126,7 +126,7 @@ pub(crate) enum Commits {
     TooMany,
 }
 
-/// Which refs of a copy a fetch lets stand beside those that it brings.
+/// Which refs of a copy a fetch lets stand beside those that it brings. That of a base that is gone goes in either case.
 #[derive(Clone, Debug)]
 enum Stays {
     /// Those that hold one of these commits.
@@ -454,7 +454,7 @@ pub struct Mirror<'m> {
     git: Tool,
     /// Where it keeps what git tells of where two commits part.
     forks: Option<&'m Forks>,
-    /// The refs that no fetch lets go.
+    /// The refs that a fetch lets stand.
     stays: Stays,
 }
 
@@ -484,19 +484,16 @@ impl Mirror<'_> {
             .map(|n| (format!("refs/pull/{n}/head"), format!("{HEADS}{n}")));
         let mut wanted: BTreeMap<String, String> =
             branches.chain(heads).map(|(from, to)| (to, from)).collect();
-        self.keep(&wanted)?;
         let mut gone = BTreeSet::new();
+        self.keep(&wanted, &gone)?;
         if let Err(error) = self.bring(&wanted) {
             // git brings nothing where one branch is not there, such as the base that a merge deleted.
             gone = self.gone(bases).unwrap_or_default();
             if gone.is_empty() {
                 return Err(error);
             }
-            wanted.retain(|to, _| {
-                !to.strip_prefix(BASES)
-                    .is_some_and(|base| gone.contains(base))
-            });
-            self.keep(&wanted)?;
+            wanted.retain(|to, _| !Mirror::is_of(to, &gone));
+            self.keep(&wanted, &gone)?;
             self.bring(&wanted)?;
         }
         if !wanted.is_empty() {
@@ -609,7 +606,7 @@ impl Mirror<'_> {
         }
     }
 
-    /// The same, whose fetches let go of no ref that holds one of `commits`.
+    /// The same, whose fetches let go of no ref that holds one of `commits` but that of a base that is gone.
     pub fn keeping(self, commits: impl IntoIterator<Item = Sha>) -> Self {
         Self {
             stays: Stays::Of(commits.into_iter().collect()),
@@ -617,7 +614,8 @@ impl Mirror<'_> {
         }
     }
 
-    /// The same, whose fetches let go of no ref: for who does not know which commits are still read.
+    /// The same, whose fetches let go of no ref but that of a base that is gone: for who does not know which commits are still
+    /// read.
     pub fn keeping_all(self) -> Self {
         Self {
             stays: Stays::All,
@@ -853,15 +851,27 @@ impl Mirror<'_> {
             .map_err(|_| self.odd(base, head, printed.trim()))
     }
 
-    /// Lets go what it holds beside `wanted` and the commits that stay.
-    fn keep(&self, wanted: &BTreeMap<String, String>) -> Result<()> {
+    /// Whether the ref `name` is that of one of `bases`.
+    fn is_of(name: &str, bases: &BTreeSet<String>) -> bool {
+        name.strip_prefix(BASES)
+            .is_some_and(|base| bases.contains(base))
+    }
+
+    /// Lets go what it holds beside `wanted` and the commits that stay. The name of a base that is `gone` goes with them: its
+    /// commit would pass for the newest one.
+    fn keep(
+        &self,
+        wanted: &BTreeMap<String, String>,
+        gone: &BTreeSet<String>,
+    ) -> Result<()> {
         let held = self.git(&["for-each-ref", "--format=%(objectname) %(refname)"])?;
         let held = held.lines().filter_map(|line| line.split_once(' '));
-        let gone = held.filter(|(commit, name)| {
-            !wanted.contains_key(*name) && !self.stays.holds(commit)
+        let goes = held.filter(|(commit, name)| {
+            let stays = self.stays.holds(commit) && !Mirror::is_of(name, gone);
+            !wanted.contains_key(*name) && !stays
         });
-        for (_, gone) in gone {
-            self.git(&["update-ref", "-d", gone])?;
+        for (_, name) in goes {
+            self.git(&["update-ref", "-d", name])?;
         }
         Ok(())
     }
