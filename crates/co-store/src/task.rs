@@ -1506,7 +1506,8 @@ impl Task {
     /// The commit that is still reviewed of `pr`, a coworker's, which merged or closed before its review was over; none for any
     /// other.
     pub fn goes_on(&self, pr: &impl NamesChange) -> Option<&Sha> {
-        self.reviews_owed.get(pr.name().pull_request()?)
+        let name = pr.name();
+        self.reviews_owed.get(self.shown_by(&name)?)
     }
 
     /// Whether reviewers are still called to `pr`, which it links: it neither merged nor closed, or its review goes on after that.

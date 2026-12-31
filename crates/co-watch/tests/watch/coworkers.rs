@@ -608,7 +608,12 @@ fn a_merged_request_is_over_once_each_review_is_in_and_its_author_read_them() {
         (LEAD, "team-lead"),
     ] {
         assert!(!is_over(&watched), "{role} has not read it");
-        watched.writes(member, verdict_of(role, Decision::Approve));
+        let needed = ["developer", "architect", "team-lead"];
+        let read = Verdict {
+            required: needed.map(|role| vec![role.to_owned()]).into(),
+            ..verdict_of(role, Decision::Approve)
+        };
+        watched.writes(member, read);
         watched.pass(watched.after(18));
     }
     assert!(is_over(&watched));

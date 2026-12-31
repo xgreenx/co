@@ -9,10 +9,14 @@ use co_core::{
     ActionSummed,
     PrSettled,
     PrState,
+    ReviewEnded,
+    ReviewOwed,
 };
 use co_fixtures::tasks::{
+    HEAD,
     TaskFolder,
     URL,
+    commit_id,
     pull,
     session,
     takes,
@@ -159,7 +163,7 @@ fn a_person_types_a_row_or_a_link_with_a_role() {
 }
 
 /// Breaks: name a row's work in one role alone; look for a reviewer's review under a position that no verdict has; leave a
-/// change by its number where its request is known; or call over what has more to do.
+/// change by its number where its request is known; or call over what has more to do, as a review that outlives its request.
 #[test]
 fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>> {
     let folder = TaskFolder::open();
@@ -209,7 +213,16 @@ fn the_tasks_tell_whose_a_row_is_and_what_is_over() -> Result<(), Box<dyn Error>
         url: pull(URL).into(),
         state: PrState::Merged,
     };
-    folder.append(&task, &session("local_manager"), settled.into(), None)?;
+    let (url, head) = (pull(URL), commit_id(HEAD));
+    let owed = ReviewOwed {
+        url: url.clone(),
+        head: head.clone(),
+    };
+    let manager = session("local_manager");
+    folder.append(&task, &manager, owed.into(), None)?;
+    folder.append(&task, &manager, settled.into(), None)?;
+    assert!(!Endings::of(store).is_over(&request)?);
+    folder.append(&task, &manager, ReviewEnded { url, head }.into(), None)?;
     let mut endings = Endings::of(store);
     assert!(endings.is_over(&request)?);
     let by_number: Action = "architect/review/C-0001".parse()?;

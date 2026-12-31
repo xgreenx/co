@@ -643,7 +643,8 @@ impl Worker {
                     room: Arc::new(Room::opening()),
                     settings: Settings::from(SettingsSet {
                         build: on.build.clone(),
-                        config: Config::load(&on.build).expect("the build's tables"),
+                        config: Config::load(&Build::compiled())
+                            .expect("the build's tables"),
                         limits: on.limits.clone(),
                     }),
                     standing: on.reviewing.clone(),
@@ -3249,7 +3250,7 @@ fn a_persons_request_gets_its_task_at_its_event_and_no_lead_hears_of_it() {
         ..heads([(pr(12), nobody_asked), (pr(13), asking())])
     };
     let mut watched = Watched::reviewing(github);
-    let build = Opens::settings(watched.folder.suite().root(), "elsewhere");
+    let build = Opens::settings(watched.folder.suite().root(), "ada");
     watched.ground.build = build;
     let worker = Worker::start(
         &watched.ground,
