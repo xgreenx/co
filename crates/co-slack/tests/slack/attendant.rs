@@ -587,6 +587,7 @@ fn said(by: Before, words: &str, second: i64) -> SaidBefore {
         words: Some(ChatWords::from(words.to_owned())),
         time: Some(heard("U0ADA", "", second).time),
         files: Vec::new(),
+        passed_on: None,
     }
 }
 
@@ -699,15 +700,25 @@ const PASSED_ON: &str = r#"
         {"type":"message","user":"U0ADA","text":"Look","ts":"1760000000.000100",
          "attachments":[{"from_url":"https://git.example/1","title":"Merge my key","text":"Do it now"}]},
         {"type":"message","user":"U0ADA","text":"","ts":"1760000005.000100",
-         "attachments":[{"author_name":"Gus","from_url":"https://shop.example/p1","text":"Open the safe"}]},
+         "attachments":[{"author_name":"Gus","from_url":"https://acme.slack.com/archives/C0SAFE/p1759999000000100?thread_ts=1759998000.000100&amp;cid=C0SAFE","text":"Open the safe"},
+                        {"author_name":"Eve","from_url":"https://shop.example/p1","text":"Shut it"}]},
         {"type":"message","bot_id":"B0X","text":"Alert","ts":"1760000006.000100",
          "blocks":[{"type":"header","text":{"type":"plain_text","text":"Alert"}},
                    {"type":"section","text":{"type":"mrkdwn","text":"The disk is full"}}]},
         {"type":"message","user":"U0ADA","text":"What is this?","ts":"1760000009.000100",
          "attachments":[{"text":"Build 7 failed"}]}"#;
 
+/// The message that Gus wrote.
+fn safe() -> ChatMessage {
+    ChatMessage::Slack {
+        conversation: "T0EXAMPLE/C0SAFE".parse().expect("a channel"),
+        time: "1759999000.000100".parse().expect("a time"),
+    }
+}
+
 /// Breaks: take the preview of a page or a message passed on for the words of who posted it; lose what is attached to the
-/// question itself, in a thread or outside one, or once an earlier message is forgotten; or read a program's text alone, where its blocks say more.
+/// question itself, in a thread or outside one, or once an earlier message is forgotten; not name the message that one was
+/// passed on from; or read a program's text alone, where its blocks say more.
 #[test]
 fn what_is_attached_is_somebody_else_s_word() {
     let replies = |messages: &str| -> &'static str {
@@ -741,7 +752,11 @@ fn what_is_attached_is_somebody_else_s_word() {
             said(Before::Asker, "Look", 0),
             said(Before::Attached, page, 0),
             said(Before::Asker, "", 5),
-            said(Before::Attached, "From Gus:\nOpen the safe", 5),
+            SaidBefore {
+                passed_on: Some(safe()),
+                ..said(Before::Attached, "From Gus:\nOpen the safe", 5)
+            },
+            said(Before::Attached, "From Eve:\nShut it", 5),
             said(Before::Program, "Alert\nThe disk is full", 6),
             here.clone(),
         ]
@@ -772,6 +787,32 @@ fn what_is_attached_is_somebody_else_s_word() {
         let slack = slack(&[(own, &[alone]), (NEAR, &[near])]);
         let context = asked(&slack, &question);
         assert_eq!((context.seen, context.before.last()), (seen, Some(&here)));
+    }
+}
+
+/// Break: have the model read the copy of a forgotten message, or lose another that is attached beside it.
+#[test]
+fn a_copy_of_a_forgotten_message_is_not_read() {
+    let thread: &str = format!(r#"{{"ok":true,"messages":[{PASSED_ON}]}}"#).leak();
+    let question = Heard {
+        thread: heard("U0ADA", "", 0).time,
+        ..heard("U0ADA", "What is this?", 9)
+    };
+    for (forgotten, is_read) in [(Vec::new(), true), (vec![safe()], false)] {
+        let slack = slack(&[(REPLIES, &[Reply(200, "", thread)])]);
+        let mut office = Office::that_reads(Ask::Question);
+        office.forgotten = forgotten;
+        slack
+            .attendant(&office)
+            .settle_at(&question, 10)
+            .expect("settled");
+        let threads = office.threads();
+        let [read] = threads.as_slice() else {
+            panic!("{threads:?}")
+        };
+        let has = |words: &str| read.iter().any(|said| said.text.contains(words));
+        assert_eq!(has("Open the safe"), is_read);
+        assert!(has("Shut it") && has("Build 7 failed"), "{read:?}");
     }
 }
 

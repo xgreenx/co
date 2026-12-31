@@ -59,6 +59,8 @@ pub struct Remark {
     pub words: String,
     /// The files beside it.
     pub files: Vec<SlackFile>,
+    /// The message of its workspace that it was passed on from, where Slack names that.
+    pub passed_on: Option<ChatMessage>,
 }
 
 impl Remark {
@@ -80,26 +82,38 @@ impl Remark {
             Some(_) | None => Speaker::Program,
         };
         let (words, attached) = match by {
-            Speaker::Program => (event.program_words(), None),
-            _ => (event.words(), Remark::attached(&event, time)),
+            Speaker::Program => (event.program_words(), Vec::new()),
+            _ => (event.words(), Remark::attached(&event, time, workspace)),
         };
         let said = Remark {
             time,
             by,
             words,
             files: event.files.into_iter().map(SlackFile::from).collect(),
+            passed_on: None,
         };
         [said].into_iter().chain(attached).collect()
     }
 
-    /// What is attached to a person's `event` of `time`; none where nothing is.
-    fn attached(event: &Event, time: SlackTime) -> Option<Remark> {
-        Some(Remark {
-            time,
-            by: Speaker::Attached,
-            words: event.attached()?,
-            files: Vec::new(),
-        })
+    /// Each thing that is attached to a person's `event` of `time` in `workspace`.
+    fn attached(
+        event: &Event,
+        time: SlackTime,
+        workspace: &SlackWorkspace,
+    ) -> Vec<Remark> {
+        let remarks = event.attached().map(|attached| {
+            let of = attached
+                .of
+                .and_then(|link| link.in_workspace(workspace).ok());
+            Remark {
+                time,
+                by: Speaker::Attached,
+                words: attached.words,
+                files: Vec::new(),
+                passed_on: of.map(|of| of.message),
+            }
+        });
+        remarks.collect()
     }
 }
 
@@ -108,7 +122,7 @@ impl Remark {
 pub struct Talk {
     /// The files beside the message.
     pub files: Vec<SlackFile>,
-    /// What was said before it in its thread, the oldest first, and last what is attached to the message itself.
+    /// What was said before it in its thread, the oldest first, and last each thing attached to the message itself.
     pub before: Vec<Remark>,
 }
 
@@ -139,7 +153,8 @@ impl Slack {
                     talk.before.extend(Remark::all(event, time, workspace, own));
                 }
                 Some(time) if time == heard.time => {
-                    talk.before.extend(Remark::attached(&event, time));
+                    talk.before
+                        .extend(Remark::attached(&event, time, workspace));
                     talk.files = event.files.into_iter().map(SlackFile::from).collect();
                 }
                 _ => {}

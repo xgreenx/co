@@ -130,6 +130,11 @@ impl Command for StateArgs {
 }
 
 impl StateArgs {
+    /// The command that prints where `url` stands.
+    pub(crate) fn command(url: &PullRequestRef) -> String {
+        format!("co pr state {url}")
+    }
+
     /// `co pr state` of `url` by what the daemon keeps of it, for a chat that it is laid into; none where GitHub had to be asked.
     pub(crate) fn opened(
         place: &Company<'_>,
@@ -142,7 +147,7 @@ impl StateArgs {
         out.print(kept)?;
         Self::beside(place, &mut out, url)?;
         Ok(Some(ShownCall {
-            command: format!("co pr state {url}"),
+            command: StateArgs::command(url),
             printed: String::from_utf8(out).map_err(Refusal::of)?,
         }))
     }

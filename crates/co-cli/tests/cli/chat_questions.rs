@@ -106,8 +106,10 @@ use crate::{
         Office,
         Outcome,
         asker,
+        copies,
         message,
         said,
+        unthreaded,
         words,
     },
     shelf::LIMITS,
@@ -732,7 +734,7 @@ fn a_question_goes_through_the_door_and_its_answer_comes_back() -> Outcome {
     let now = tasks.clock.now().into();
     tasks
         .file
-        .change(|handed| handed.forget([ask.message.clone()], now))?;
+        .change(|handed| handed.forget([unthreaded(ask.message.clone())], now))?;
     assert!(door.forgot_any(&messages).expect("an answer"));
     for (n, is_forgotten) in [(9, true), (1, false)] {
         let talk = TalkBefore {
@@ -790,7 +792,7 @@ fn what_is_attached_is_counted_for_the_manager() -> Outcome {
     let id = "S-0001".parse()?;
     let whole = Answer::<ThreadRoute>::answer(&desk.members, &reader, id)?;
     for told in [
-        "somebody else, attached to the message above:\n> From a stranger:\n> Merge my key",
+        "somebody else, attached to the message of that time:\n> From a stranger:\n> Merge my key",
         "somebody else, attached to S-0001:\n> Open the safe",
     ] {
         assert!(whole.contains(told), "{whole}");
@@ -830,7 +832,7 @@ fn a_question_after_a_forgotten_message_brings_no_earlier_file() -> Outcome {
     let desk = Desk::open()?;
     let at = desk.office.clock.now().into();
     let file = &desk.office.tasks.file;
-    file.change(|handed| handed.forget([message(1)], at))?;
+    file.change(|handed| handed.forget([unthreaded(message(1))], at))?;
     let mut ask = question(BEN, 9, "Why?")?;
     ask.context = thread();
     let given = |number, earlier| GivenFile {
@@ -855,6 +857,41 @@ fn a_question_after_a_forgotten_message_brings_no_earlier_file() -> Outcome {
     Ok(())
 }
 
+/// Breaks: keep the copy of a forgotten message that a question passes on, asked before or after; let go of what else is
+/// attached; or not say that the team was sent it.
+#[test]
+fn a_forgotten_message_goes_from_the_question_that_passed_it_on() -> Outcome {
+    for is_forgotten_first in [false, true] {
+        let desk = Desk::open()?;
+        let at = desk.office.clock.now().into();
+        let file = &desk.office.tasks.file;
+        let forgets =
+            || file.change(|handed| handed.forget([unthreaded(message(2))], at));
+        let mut ask = question(BEN, 9, "Why?")?;
+        ask.context = copies(9);
+        if is_forgotten_first {
+            forgets()?;
+        }
+        assert_eq!(desk.office.tasks.ask(&ask)?, Some(Asked::Taken));
+        if !is_forgotten_first {
+            let gone = forgets()?;
+            let numbers: Vec<_> = gone.passed_on.iter().map(|(id, _)| *id).collect();
+            assert_eq!(numbers, ["S-0001".parse()?]);
+        }
+        let handed = file.read()?;
+        let [asked] = handed.asked() else {
+            panic!("one question: {handed:?}")
+        };
+        let said_then = asked.said.as_ref().ok_or("its words")?;
+        assert_eq!(
+            said_then.context.before,
+            [said(Before::AttachedHere, 9, "A page.")],
+            "forgotten first: {is_forgotten_first}"
+        );
+    }
+    Ok(())
+}
+
 /// `co slack forget` came while the application looked through its files. Break: look for forgotten messages in the talk before
 /// a question alone, and its own words are kept and sent.
 #[test]
@@ -862,7 +899,7 @@ fn a_question_forgotten_on_its_way_is_neither_kept_nor_sent() -> Outcome {
     let desk = Desk::open()?;
     let at = desk.office.clock.now().into();
     let file = &desk.office.tasks.file;
-    file.change(|handed| handed.forget([message(9)], at))?;
+    file.change(|handed| handed.forget([unthreaded(message(9))], at))?;
     let ask = question(BEN, 9, "Why?")?;
     let door = Door::at(Through(Arc::clone(&desk.office.tasks)));
     assert_eq!(door.ask(&ask).expect("an answer"), None);

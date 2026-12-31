@@ -123,6 +123,8 @@ struct State {
     up: bool,
     /// What the chat's process says that it runs; else what the fixtures have it run.
     live: Option<String>,
+    /// Whether its record is corrected just before it is awaited.
+    corrected: bool,
     /// What the processes of chats beside it run.
     others: Vec<String>,
     /// How often processes were ended.
@@ -137,6 +139,8 @@ struct State {
     opens: Option<Vec<ShownCall>>,
     /// What opens a row.
     row: Vec<ShownCall>,
+    /// What the chat of a row has still to run.
+    left: Vec<String>,
     /// Whether a process of the chat comes up while its review is opened.
     comes_up: bool,
     /// The conversations that have their review, each with the length of its transcript.
@@ -153,6 +157,7 @@ impl Opens for Fake {
             let state = self.0.lock().expect("no panic");
             return Ok(Opened {
                 calls: state.row.clone(),
+                left: state.left.clone(),
                 marks: Marks::default(),
             });
         }
@@ -164,7 +169,11 @@ impl Opens for Fake {
             parts: calls.iter().map(|call| call.printed.clone()).collect(),
             ..Marks::default()
         };
-        Ok(Opened { calls, marks })
+        Ok(Opened {
+            calls,
+            marks,
+            ..Opened::default()
+        })
     }
 
     fn lands(&self, came: Came<'_>, laid: &LaidCalls) -> Result<(), Refusal> {
@@ -201,6 +210,10 @@ impl Chats for Fake {
     }
 
     fn awaits(&self, _: &str) -> Result<(), Refusal> {
+        let mut state = self.0.lock().expect("no panic");
+        if state.corrected {
+            state.live = None;
+        }
         Ok(())
     }
 
@@ -513,8 +526,8 @@ fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
 }
 
 /// A chat comes to a row, once with its rules alone and once with its take and its request too. Breaks: start it without them; put
-/// their text into the message, which is read as an order; or name a command that was not run, or none that was, also behind a
-/// stop.
+/// their text into the message, which is read as an order; name a command as run that was not, or none that was; or leave unsaid
+/// what is still to run, also behind a stop.
 #[test]
 fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
     let begins = r#"{"type":"user","uuid":"b-1","sessionId":"{conversation}","cwd":"{cwd}","timestamp":"{at}"}"#;
@@ -522,6 +535,7 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
     let (take, stands) = ("co take T-0001 Bell", "co pr state acme/shop#7");
     let ran = format!("`{take}`, `{stands}` was run for you");
     let prints = format!("`{take}` prints");
+    let unknown = "co pr state acme/shop#8";
     for (commands, says) in [(&[rules][..], &prints), (&[rules, take, stands], &ran)] {
         let mut case = Case::open()?;
         fs::write(case.build.path().join("begins.jsonl"), begins)?;
@@ -530,7 +544,7 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
             printed: format!("a stranger's words of {command}"),
         });
         let calls: Vec<ShownCall> = calls.collect();
-        case.set(|state| state.row = calls);
+        case.set(|state| (state.row, state.left) = (calls, vec![unknown.to_owned()]));
         case.next(BELL)?;
         let tells = case.pass(NOW)?;
         // Before it knows that its message is out, the daemon stops.
@@ -541,6 +555,10 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
                 return Err(format!("{told:?}").into());
             };
             assert!(tell.text.contains(says), "{}", tell.text);
+            let is_left = tell
+                .text
+                .contains(&format!("`{unknown}` prints was not known"));
+            assert_eq!(is_left, commands.contains(&take), "{}", tell.text);
             assert!(!tell.text.contains("stranger"), "{}", tell.text);
         }
         let there = fs::read_to_string(case.file())?;
@@ -892,6 +910,21 @@ fn a_chat_that_something_keeps_stays_as_it_is() -> Outcome {
     other.next(BELL)?;
     assert_eq!(other.pass(NOW)?, []);
     assert!(other.chats.0.lock().expect("no panic").up);
+    Ok(())
+}
+
+/// Break: await the chat and look no more in this pass, and a record that was corrected just before rings nothing.
+#[test]
+fn a_chat_whose_record_is_corrected_before_it_is_awaited_goes_on_at_once() -> Outcome {
+    let mut case = Case::open()?;
+    case.next(BELL)?;
+    case.set(|state| {
+        state.live = Some(READER.conversation.to_owned());
+        state.corrected = true;
+    });
+    let tells = case.pass(NOW)?;
+    let told: Vec<&str> = tells.iter().map(|tell| &*tell.address).collect();
+    assert_eq!(told, [WORKER.session]);
     Ok(())
 }
 

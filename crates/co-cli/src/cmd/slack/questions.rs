@@ -116,7 +116,8 @@ impl Question {
         self.answer == Asked::Taken && self.end.is_none()
     }
 
-    /// Lets go of what was said and posted before it where `message` stood in that talk; whether it did.
+    /// Lets go of what was said and posted before it where `message` stood in that talk, and of each copy of `message`
+    /// that was passed on there; whether it held any of it.
     pub fn forget_before(&mut self, message: &Threaded) -> bool {
         let talk = TalkBefore {
             message: self.message.clone(),
@@ -129,7 +130,8 @@ impl Question {
         if rests {
             said.files.retain(|file| !file.earlier);
         }
-        rests
+        let copied = said.context.forget_copies(|one| *one == message.message);
+        rests || copied
     }
 
     /// `kind` as news for its thread.
