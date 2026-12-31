@@ -120,6 +120,7 @@ use super::{
     NEW,
     QUESTIONS,
     TAKEN,
+    copies_of,
 };
 use crate::{
     ran::Ran,
@@ -831,8 +832,9 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
     let none = part("2");
     assert_ne!(none.code, Some(0));
     assert!(none.err.contains("there is no part 2"), "{}", none.err);
-    let last = format!("Other code at this head: `git show '{head}:<path>'`\n");
-    assert!(told.ends_with(&last), "{told}");
+    // No copy is there, and a command writes to none.
+    let own = format!("in a clone of {REPO}:\n`git fetch -q origin {head}; H={head}; ");
+    assert_eq!(told.matches(&own).count(), 2, "{told}");
     let form = |told: &str| {
         let mut lines = told.lines();
         let form = lines.find_map(|line| line.strip_prefix("Your review's form: "));
@@ -878,16 +880,29 @@ fn a_review_is_taken_with_its_change_and_its_form() -> Result<(), Box<dyn Error>
 
 /// Breaks: leave out the merge and the checks at the commit under review, or tell those of another commit; show what others say of
 /// it, which its reader has after the code; say that the checks of a push did not read, as the daemon's copy is a bare
-/// repository; or name no copy that a reader without a clone can read.
+/// repository; name no copy that a reader without a clone can read, or not at the start; leave a commit that was pushed since the
+/// copy was fetched out of it; or print a line that shows no file as it stands.
 #[test]
 fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Error>> {
     let taken =
         |told: &dyn Fn(&str) -> String| -> Result<(String, String), Box<dyn Error>> {
+            let bare = |from: &Path, to: &Path| -> Result<(), Box<dyn Error>> {
+                fs::create_dir_all(to.parent().ok_or("a folder")?)?;
+                let [from, to] = [from, to].map(|path| path.display().to_string());
+                git(Path::new("/"), &["clone", "-q", "--bare", &from, &to]);
+                Ok(())
+            };
             let case = Case::alone();
             case.hires_developers()?;
             let checkout = Checkout::on(BRANCH);
             let base = checkout.commit("a.txt", "one\n");
+            let id = StoreId::of(case.folder.root())?;
+            let state = Home::at(case.home.path()).state_dir(&id);
+            let copy = state.join(format!("copies/callers/{REPO}.git"));
+            bare(&checkout.path(), &copy)?;
             let head = checkout.commit("a.txt", "two\n");
+            let origin = case.home.path().join("origin");
+            bare(&checkout.path(), &origin.join(format!("{REPO}.git")))?;
             case.gh(&head, &base);
             case.linked(NEW);
             let kept = Remembered {
@@ -900,13 +915,6 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
                 }),
                 facts: Some("mergeable: yes (CLEAN)\nchecks: 9 passed\n".to_owned()),
             };
-            let id = StoreId::of(case.folder.root())?;
-            let state = Home::at(case.home.path()).state_dir(&id);
-            let copy = state.join(format!("copies/callers/{REPO}.git"));
-            fs::create_dir_all(copy.parent().ok_or("a folder")?)?;
-            let from = checkout.path().display().to_string();
-            let copy = copy.display().to_string();
-            git(case.home.path(), &["clone", "-q", "--bare", &from, &copy]);
 
             let call = case.call("peer", &[], case.tools.path());
             let env = call.get_envs();
@@ -916,6 +924,7 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
                 store: Arc::clone(case.folder.shared()),
                 build: Build::compiled(),
                 env: Env(env.collect()),
+                copies: copies_of(&origin, state.join("copies/callers")),
             };
             let stand_in = StandIn {
                 home: case.home.path(),
@@ -946,15 +955,38 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
             };
             let calls = reader.takes(came, taken, &[])?.calls;
             let printed = calls.iter().map(|call| call.printed.as_str()).collect();
-            let shows = format!("`git -C {copy} show '{head}:<path>'`");
-            Ok((printed, shows))
+            let line = format!(
+                "cd '{}'; H={head}; git show \"${{H}}:<path>\" | sed -n '1,80p'; git grep -n '<text>' $H -- <folder>",
+                copy.display()
+            );
+            let typed = [
+                ("<path>", "a.txt"),
+                ("<text>", "two"),
+                ("<folder>", "a.txt"),
+            ]
+            .into_iter()
+            .fold(line.clone(), |line, (blank, with)| {
+                line.replace(blank, with)
+            });
+            let ran = Command::new("sh").args(["-c", &typed]).output()?;
+            let ran = String::from_utf8(ran.stdout)?;
+            assert_eq!(ran, format!("two\n{head}:a.txt:1:two\n"), "{typed}");
+            Ok((printed, line))
         };
 
-    let (told, shows) = taken(&str::to_owned)?;
+    let (told, line) = taken(&str::to_owned)?;
     let facts = "mergeable: yes (CLEAN)\nchecks: 9 passed\nas GitHub told it at 2026-12-17T10:00:00+00:00\n";
     assert!(told.contains(facts), "{told}");
     assert!(!told.contains("It is safe"), "{told}");
-    assert!(told.contains(&shows), "{shows}: {told}");
+    let places: Vec<usize> = told.match_indices(&line).map(|(at, _)| at).collect();
+    let [first, last] = places[..] else {
+        return Err(format!("{line}: {told}").into());
+    };
+    let of = |text: &str| told.find(text).ok_or_else(|| format!("{text}: {told}"));
+    assert!(
+        first < of(TAKEN)? && last > of("Your review's form: ")?,
+        "{told}"
+    );
     assert!(!told.contains("did not read"), "{told}");
     let (older, _) = taken(&|_| "c".repeat(40))?;
     assert!(!older.contains("checks: 9 passed"), "{older}");
@@ -1226,6 +1258,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
         store: Arc::clone(case.folder.shared()),
         build: Build::compiled(),
         env: Env(env.collect()),
+        copies: copies_of(case.home.path(), case.home.path().join("copies")),
     };
     let action = Action::review("developer", pull(NEW).into());
     let folder = checkout.path();

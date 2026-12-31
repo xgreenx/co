@@ -111,6 +111,7 @@ use crate::{
         RUNS,
     },
     hearing::Company,
+    pr::copies_of,
     stand_in::{
         Answer,
         StandIn,
@@ -201,6 +202,7 @@ impl Case {
                 store: Arc::clone(self.folder.shared()),
                 build,
                 env: Env(env.into_iter().collect()),
+                copies: copies_of(self.home.path(), self.home.path().join("copies")),
             },
             seat: OwnSeat::default(),
         })

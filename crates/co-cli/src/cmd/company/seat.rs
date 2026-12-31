@@ -18,6 +18,7 @@ use co_core::{
     ChangeName,
     PullRequestRef,
     Refusal,
+    Repo,
     ReviewLength,
     Scope,
     Sha,
@@ -26,6 +27,7 @@ use co_core::{
 };
 use co_github::{
     GitHub as _,
+    Mirrors,
     Source,
 };
 use co_messages::queue::QueueCheck;
@@ -288,14 +290,47 @@ impl Keeps {
 
 /// Who reads what a take prints.
 #[derive(Clone, Copy)]
-enum Reads {
+enum Reads<'c> {
     /// The member that runs it, all of the change where `whole` says so or `callers` names a level.
     Member {
         whole: bool,
         callers: Option<WholeSteps>,
     },
-    /// A chat that it is laid into afterwards, which may fail.
-    Chat,
+    /// A chat that it is laid into afterwards, which may fail. The daemon prints it, which alone writes to the copies that readers
+    /// open.
+    Chat(&'c Mirrors),
+}
+
+/// How a reader opens any file of the repository at the commit under review.
+struct Code<'c> {
+    /// The copy that holds the commit; none where none does.
+    copy: Option<&'c Path>,
+    repo: &'c Repo,
+    head: &'c Sha,
+}
+
+impl fmt::Display for Code<'_> {
+    /// Braces stand around the name, since zsh takes the letter behind the colon of `$H:crates` for an order on the variable.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Code { copy, repo, head } = self;
+        match copy {
+            Some(copy) => write!(
+                f,
+                "All code at this head lies in a copy, so look for no clone and fetch nothing. One command reads all the files that \
+                 you need:\n`cd '{}'; ",
+                copy.display()
+            )?,
+            None => write!(
+                f,
+                "No copy holds this head yet, so read its other files in a clone of {repo}:\n`git fetch -q origin {head}; "
+            )?,
+        }
+        writeln!(
+            f,
+            "H={head}; git show \"${{H}}:<path>\" | sed -n '1,80p'; git grep -n '<text>' $H -- <folder>`\nLeave the braces in \
+             `${{H}}:<path>`: without them zsh breaks the path."
+        )
+    }
 }
 
 /// The text that a take gave, with what is written down once a chat holds it.
@@ -310,13 +345,8 @@ pub(crate) struct Prints {
 }
 
 impl Written {
-    /// What stands behind the change: the form of the review, how it is handed in, and how other code reads, in the
-    /// repository `copy` where one holds the head.
-    fn behind(
-        &self,
-        pr: &PullRequestRef,
-        copy: Option<&Path>,
-    ) -> Result<String, Refusal> {
+    /// What stands behind the change: the form of the review, how it is handed in, and how other `code` reads.
+    fn behind(&self, pr: &PullRequestRef, code: &Code<'_>) -> Result<String, Refusal> {
         let path = self.path.display();
         let filled = fs::read_to_string(&self.path)
             .map_err(|e| Refusal::new(format!("{path} does not read: {e}")))?;
@@ -329,19 +359,9 @@ impl Written {
         let line = self.line().map(|line| {
             format!("With nothing to change, one call does it without an edit:\n{line}\n")
         });
-        let head = self.head();
-        let other = match copy {
-            Some(copy) => {
-                let git = format!("git -C {}", copy.display());
-                format!(
-                    "Other code at this head, with no clone of your own: `{git} show '{head}:<path>'`, `{git} grep -n '<text>' {head}`"
-                )
-            }
-            None => format!("Other code at this head: `git show '{head}:<path>'`"),
-        };
         Ok(format!(
             "{FORM}Your review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
-             {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{ToAdd}\n{ANSWERS}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\n{other}\n",
+             {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{ToAdd}\n{ANSWERS}\nThe diff stands above, so run no `gh pr diff` and no `co pr diff`.\n{code}",
             self.look_again(),
             line.unwrap_or_default(),
         ))
@@ -422,11 +442,11 @@ impl SeatArgs {
         (place, store): (&Company<'_>, &Store),
         out: &mut dyn Output,
         (taken, owed): (Taken, &str),
-        by: Reads,
+        by: Reads<'_>,
     ) -> Result<Option<Gave>, Refusal> {
         let (whole, callers) = match by {
             Reads::Member { whole, callers } => (whole || callers.is_some(), callers),
-            Reads::Chat => (false, None),
+            Reads::Chat(_) => (false, None),
         };
         let Taken {
             change,
@@ -475,9 +495,25 @@ impl SeatArgs {
             }
         };
         let copy = StateCopies::of(place.state_dir()?).read_by(&pr.repo);
-        let copy =
-            copy.filter(|copy| Checkout::at(copy.clone()).holds_all(&[&pull.head_sha]));
-        let copy = copy.as_deref();
+        let holds = |commits: &[&Sha]| {
+            let copy = copy.as_ref();
+            copy.is_some_and(|copy| Checkout::at(copy.clone()).holds_all(commits))
+        };
+        let head = pull.head_sha.clone();
+        let commits: Vec<&Sha> = [&head].into_iter().chain(&pull.base_sha).collect();
+        // A review is printed within seconds of its push, before the copy follows it. The change is read there then, too.
+        if let Reads::Chat(copies) = by
+            && copy.is_some()
+            && !holds(&commits)
+            && let Err(error) = copies.of(&pr.repo).hold(&commits)
+        {
+            tracing::warn!(%pr, %error, "the copy that readers open lacks the head of a review");
+        }
+        let code = Code {
+            copy: copy.as_deref().filter(|_| holds(&[&head])),
+            repo: &pr.repo,
+            head: &head,
+        };
         let facts = StateArgs::facts(place, pr, &pull.head_sha).unwrap_or_default();
         let folder = forms.text(pr);
         let first = Reading::part(&folder, NonZeroUsize::MIN).map_err(Refusal::of)?;
@@ -488,10 +524,10 @@ impl SeatArgs {
         let has = match by {
             Reads::Member { .. } => earlier.printed,
             // What was printed for a chat may never have been laid there.
-            Reads::Chat => earlier.holds(form.head()),
+            Reads::Chat(_) => earlier.holds(form.head()),
         };
         if form.again && first.is_some() && !whole && has {
-            let last = form.behind(pr, copy)?;
+            let last = form.behind(pr, &code)?;
             out.print(format_args!(
                 "{said}\n{facts}The change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
             ))?;
@@ -507,8 +543,8 @@ impl SeatArgs {
         let summary = summary.filter(|_| earlier.look.is_none());
         let summary =
             summary.map_or_else(String::new, |of| format!("How far it was, {of}\n\n"));
-        let said = format!("{}{said}\n\n{facts}{summary}", earlier.lost);
-        let follows = form.behind(pr, copy)?.len();
+        let said = format!("{code}\n{}{said}\n\n{facts}{summary}", earlier.lost);
+        let follows = form.behind(pr, &code)?.len();
         let text = DiffArgs::to_read(
             place,
             pull,
@@ -535,7 +571,7 @@ impl SeatArgs {
         if let Some((scope, ..)) = &given {
             form.gives(*scope)?;
         }
-        let text = text.ending(&form.behind(pr, copy)?, printed);
+        let text = text.ending(&form.behind(pr, &code)?, printed);
         text.write(&folder).map_err(Refusal::of)?;
         let length = place.build().review_length()?;
         let mut gave = given.is_some().then_some(Gave(None));
@@ -546,7 +582,7 @@ impl SeatArgs {
             };
             let keeps = earlier.keeps(look, rests);
             match by {
-                Reads::Chat => gave = Some(Gave(keeps)),
+                Reads::Chat(_) => gave = Some(Gave(keeps)),
                 Reads::Member { .. } => {
                     // Without it the next take prints the whole.
                     if let Some(Err(error)) = keeps.map(|keeps| keeps.write()) {
@@ -560,10 +596,11 @@ impl SeatArgs {
     }
 
     /// What `co pr take` and `co change take` print to the member of `place`, who has the review `taken` and the asks `owed` at
-    /// it, for a chat that it is laid into.
+    /// it, for a chat that it is laid into. The commits under review come into the one of `copies` that readers open.
     pub(crate) fn opened(
         (place, store): (&Company<'_>, &Store),
         (taken, owed): (Taken, &str),
+        copies: &Mirrors,
     ) -> Result<Prints, Refusal> {
         let change = taken.change.clone();
         let kind = match &change {
@@ -572,7 +609,8 @@ impl SeatArgs {
         };
         let command = format!("co {kind} take {change}");
         let mut out = Vec::new();
-        let gave = SeatArgs::tells((place, store), &mut out, (taken, owed), Reads::Chat)?;
+        let by = Reads::Chat(copies);
+        let gave = SeatArgs::tells((place, store), &mut out, (taken, owed), by)?;
         let Some(Gave(keeps)) = gave else {
             return Ok(Prints {
                 calls: Vec::new(),
