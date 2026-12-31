@@ -9,6 +9,7 @@ use std::{
     sync::mpsc,
     thread,
     time::Duration,
+    vec,
 };
 
 use co_callers::{
@@ -45,7 +46,7 @@ const MISSED: &str = "code.missed.";
 /// How long the index is looked for: the call's result waits on it, and Claude Code ends the hook after 10 s.
 const LOOK: Duration = Duration::from_secs(1);
 /// The programs that search files.
-const SEARCHES: [&str; 4] = ["grep", "rg", "egrep", "ugrep"];
+pub(crate) const SEARCHES: [&str; 4] = ["grep", "rg", "egrep", "ugrep"];
 /// The words before a name where it is defined.
 const DEFINES: [&str; 10] = [
     "fn", "struct", "enum", "trait", "impl", "type", "const", "function", "class",
@@ -62,7 +63,11 @@ const VALUED_LONG: [&str; 6] = [
     "--glob",
 ];
 /// The command of git that searches.
-const GREP: &str = "grep";
+pub(crate) const GREP: &str = "grep";
+/// What the names of commits begin with, beside a hash.
+const COMMITS: [&str; 3] = ["HEAD", "origin/", "refs/"];
+/// The fewest digits of a hash that git writes.
+const SHORT: usize = 7;
 /// The options of git before its command whose value is the next word.
 const GIT_VALUED: [&str; 2] = ["-C", "-c"];
 /// The most names of one search that are looked for.
@@ -116,18 +121,25 @@ impl Searches for ToolCall {
 }
 
 /// A call of git.
-pub(crate) struct Git<'w, W> {
+pub(crate) struct Git<'w> {
     /// The folder that `-C` names.
-    pub folder: Option<&'w str>,
+    folder: Option<&'w str>,
     /// Its command.
     pub command: &'w str,
     /// The words behind that.
-    pub words: W,
+    words: vec::IntoIter<&'w str>,
 }
 
-impl<'w, W: Iterator<Item = &'w str>> Git<'w, W> {
+impl<'w> Git<'w> {
+    /// The one among the `words` of a command.
+    pub(crate) fn among(words: &'w [String]) -> Option<Git<'w>> {
+        let words = words.iter().map(String::as_str);
+        let behind = words.skip_while(|word| *word != "git").skip(1);
+        Git::of(behind.collect::<Vec<_>>().into_iter())
+    }
+
     /// The one whose `words` stand behind `git`.
-    fn of(mut words: W) -> Option<Git<'w, W>> {
+    fn of(mut words: vec::IntoIter<&'w str>) -> Option<Git<'w>> {
         let mut folder = None;
         loop {
             let word = words.next()?;
@@ -145,16 +157,22 @@ impl<'w, W: Iterator<Item = &'w str>> Git<'w, W> {
         }
     }
 
-    /// The commits that a `git grep` searches, which stand between its pattern and `--`: without that, nothing tells a commit
-    /// from a folder.
-    fn searched_at(mut self) -> Option<Vec<&'w str>> {
+    /// The words of a `git grep` that may name a commit: those between its pattern and `--`. Without that, nothing tells one from
+    /// a folder, but its form or `is_commit`.
+    pub(crate) fn searched_at(
+        mut self,
+        is_commit: impl Fn(&str) -> bool,
+    ) -> Vec<&'w str> {
         let mut has_pattern = false;
         let mut commits = Vec::new();
-        loop {
-            match self.words.next()? {
-                "--" => return Some(commits),
-                // `-e` names the pattern.
-                word if word.starts_with('-') => {
+        while let Some(word) = self.words.next() {
+            match word {
+                "--" => return commits,
+                // `2>` has its file in the next word.
+                _ if word.ends_with(['<', '>']) => drop(self.words.next()),
+                _ if word.contains(['<', '>']) => {}
+                _ if word.starts_with('-') => {
+                    // `-e` names the pattern.
                     let names = !word.starts_with("--") && word.ends_with('e');
                     has_pattern |= names;
                     if names || is_valued(word) {
@@ -162,10 +180,18 @@ impl<'w, W: Iterator<Item = &'w str>> Git<'w, W> {
                     }
                 }
                 _ if !has_pattern => has_pattern = true,
-                word => commits.push(word),
+                _ => commits.push(word),
             }
         }
+        commits.retain(|word| is_like_a_commit(word) || is_commit(word));
+        commits
     }
+}
+
+/// Whether `word` has the form of a commit, or is a name whose value nobody knows.
+fn is_like_a_commit(word: &str) -> bool {
+    let is_sha = word.len() >= SHORT && word.chars().all(|sign| sign.is_ascii_hexdigit());
+    is_sha || word.contains('$') || COMMITS.iter().any(|begins| word.starts_with(begins))
 }
 
 /// Whether the value of the option `word` of a search is the next word.
@@ -177,34 +203,21 @@ fn is_valued(word: &str) -> bool {
 
 impl Valued {
     /// The calls of git that show what files hold.
-    fn gits(&self) -> impl Iterator<Item = Git<'_, impl Iterator<Item = &str>>> {
-        let calls = self.commands.iter().filter_map(|words| {
-            let words = words.iter().map(String::as_str);
-            Git::of(words.skip_while(|word| *word != "git").skip(1))
-        });
+    fn gits(&self) -> impl Iterator<Item = Git<'_>> {
+        let calls = self.commands.iter().filter_map(|words| Git::among(words));
         calls.filter(|git| ["show", GREP].contains(&git.command))
-    }
-
-    /// Those that search.
-    pub(crate) fn git_greps(
-        &self,
-    ) -> impl Iterator<Item = Git<'_, impl Iterator<Item = &str>>> {
-        self.gits().filter(|git| git.command == GREP)
-    }
-
-    /// The commits that they search.
-    pub(crate) fn searched_at(&self) -> impl Iterator<Item = &str> {
-        self.git_greps().filter_map(Git::searched_at).flatten()
     }
 }
 
 /// What `command` searches files for; none where it is no search, or searches what a program before it prints.
 fn pattern(command: &str) -> Option<&str> {
     let command = command.trim_start();
-    let mut words = command.split_whitespace();
+    let mut words = command.split_whitespace().collect::<Vec<_>>().into_iter();
     let mut program = words.next()?;
     if program == "git" {
-        program = Git::of(words.by_ref())?.command;
+        let git = Git::of(words)?;
+        program = git.command;
+        words = git.words;
     }
     if !SEARCHES.contains(&program.rsplit('/').next()?) {
         return None;

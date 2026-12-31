@@ -2364,6 +2364,21 @@ fn a_name_that_holds_the_commit_the_folder_or_the_file_is_read() -> Outcome {
             true,
         ),
         (
+            "echo '== main.rs'; git grep -n 'let kept' <head> 2>/dev/null -- src | cut -d: -f2-",
+            &format!("== main.rs\nsrc/main.rs:{hit}"),
+            true,
+        ),
+        (
+            "git grep -n 'let held' 2>/dev/null -- src/main.rs",
+            "src/main.rs:7:    let held = Kept;",
+            false,
+        ),
+        (
+            "for f in src/main.rs; do git show \"<head>:$f\" | sed -n 3,7p; done",
+            &lines,
+            true,
+        ),
+        (
             "git grep -n 'let kept' HEAD",
             &format!("HEAD:src/main.rs:{hit}"),
             true,
@@ -2397,22 +2412,48 @@ fn a_name_that_holds_the_commit_the_folder_or_the_file_is_read() -> Outcome {
     Ok(())
 }
 
-/// Breaks: read the folder in the place of a commit that the command does not tell; or choose one of two commits.
+/// Breaks: read the folder in the place of a commit that the command does not tell; choose one of two commits; or read a file of
+/// the folder at the commit of another.
 #[test]
 fn a_commit_that_the_command_does_not_tell_brings_nothing() -> Outcome {
-    let world = World::adding()?;
-    let head = &world.head;
-    for command in [
-        "H=$(git rev-parse HEAD); git show ${H}:src/main.rs | sed -n 3,7p".to_owned(),
-        format!(
-            "H={head}; git show ${{H}}:src/main.rs | sed -n 3,7p; git show HEAD:src/main.rs | wc -l"
+    let lines = "fn stop() {\n    let kept = Kept;";
+    for (command, answer) in [
+        (
+            "H=$(git rev-parse HEAD); git show ${H}:src/main.rs | sed -n 6,7p",
+            lines,
+        ),
+        (
+            "H=<head>; git show ${H}:src/main.rs | sed -n 6,7p; git show HEAD:src/main.rs | wc -l",
+            lines,
+        ),
+        (
+            "H=$(git rev-parse HEAD); s() { git show \"${H}:$1\" | sed -n \"$2p\"; }; s src/main.rs 6,7",
+            lines,
+        ),
+        (
+            "H=$(git rev-parse HEAD); git grep -n 'let kept' $H -- src/main.rs | cut -d: -f3-",
+            "7:    let kept = Kept;",
+        ),
+        (
+            "H=$(git rev-parse HEAD); git grep -n 'let kept' $H | cut -d: -f2-",
+            "src/main.rs:7:    let kept = Kept;",
+        ),
+        (
+            "H=$(git rev-parse HEAD); git show ${H}:src/main.rs | sed -n 6,7p; grep -c x src/main.rs",
+            lines,
+        ),
+        (
+            "H=<head>; git show ${H}:tests/all.rs | head -0; sed -n 6,7p src/main.rs",
+            lines,
         ),
     ] {
-        assert_eq!(
-            Plain::of(&world).adds(&command, &cut(3..8))?,
-            "",
-            "{command}"
-        );
+        let world = World::adding()?;
+        let changed = MAIN.replace("Kept;\n}", "Kept;\n    more();\n}");
+        assert!(changed.contains("more();"));
+        fs::write(world.clone.join("src/main.rs"), changed)?;
+        let command = command.replace("<head>", &world.head);
+        let told = Plain::of(&world).adds(&command, answer)?;
+        assert_eq!(told, "", "{command}");
     }
     Ok(())
 }
@@ -2453,6 +2494,18 @@ fn a_name_has_the_value_that_the_line_gives_it_there() {
         ("H=a; b || H=c; echo $H", "H=a; b || H=c; echo $H"),
         ("if b; then H=a; fi; echo $H", "if b; then H=a; fi; echo $H"),
         ("H='a b'; echo $H", "H='a b'; echo $H"),
+        (
+            "if b; then\n  H=a; echo $H\nelse\n  H=c\nfi\necho $H",
+            "if b; then\n  H=a; echo a\nelse\n  H=c\nfi\necho $H",
+        ),
+        ("H=a; false && H=b; echo $H", "H=a; false && H=b; echo $H"),
+        ("H=a; (H=b); echo $H", "H=a; (H=b); echo $H"),
+        ("s() { H=b; }; echo $H", "s() { H=b; }; echo $H"),
+        (
+            "case b in c) H=a;; esac; echo $H",
+            "case b in c) H=a;; esac; echo $H",
+        ),
+        ("(cd a && ls); H=b; echo $H", "(cd a && ls); H=b; echo b"),
     ] {
         assert_eq!(Valued::of(line).line, valued, "{line}");
     }

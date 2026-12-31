@@ -2,7 +2,10 @@
 //! its words has to know. Nothing is run for it, and a name whose value the line does not tell stays as it was typed.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     mem,
 };
 
@@ -20,12 +23,20 @@ const SIGNS: &str = "/._-~@^:+,=";
 pub struct Valued {
     /// The line as it was typed, with the value in the place of each name that has one.
     pub line: String,
-    /// The words of each command, without their quotes.
+    /// The words of each command, without their quotes, and without a word that begins or ends a block, as `then`.
     pub commands: Vec<Vec<String>>,
+    /// The functions that the line writes.
+    pub functions: BTreeSet<String>,
+}
+
+/// What stands open in a line, with the names set in it: once it is closed, nothing tells whether it ran.
+enum Open {
+    Bracket(Vec<String>),
+    Block(Vec<String>),
 }
 
 /// The name that `word` sets, and to what; no value for `NAME+=more`.
-fn set_by(word: &str) -> Option<(&str, Option<&str>)> {
+pub(crate) fn set_by(word: &str) -> Option<(&str, Option<&str>)> {
     let (name, value) = word.split_once('=')?;
     let (name, value) = match name.strip_suffix('+') {
         Some(name) => (name, None),
@@ -63,6 +74,7 @@ struct Reader {
     word: Option<String>,
     /// The signs between the last command and this one.
     parts: String,
+    open: Vec<Open>,
 }
 
 impl Reader {
@@ -97,19 +109,84 @@ impl Reader {
         }
     }
 
+    /// Whether the line tells that `name` has `value` once the command is over: behind `|` it does not, nor behind `&&` where it
+    /// may have kept another one.
+    fn has_run(&self, name: &str, value: &str) -> bool {
+        let had = self.values.get(name);
+        !self.parts.contains('|')
+            && (!self.parts.contains("&&") || had.is_none_or(|had| had == value))
+    }
+
+    /// Whether `word`, the first of a command, begins or ends a block or asks a condition, which it does here.
+    fn turns(&mut self, word: &str) -> bool {
+        match word {
+            "then" | "do" | "{" | "case" => self.open.push(Open::Block(Vec::new())),
+            "fi" | "done" | "}" | "esac" | "elif" => self.ends_block(),
+            "else" => {
+                self.ends_block();
+                self.open.push(Open::Block(Vec::new()));
+            }
+            "if" | "while" | "until" | "!" => {}
+            _ => return false,
+        }
+        true
+    }
+
+    fn ends_block(&mut self) {
+        if let Some(Open::Block(names)) =
+            self.open.pop_if(|open| matches!(open, Open::Block(_)))
+        {
+            self.forgets(&names);
+        }
+    }
+
+    /// Reads a bracket: one behind a name alone writes a function.
+    fn takes_bracket(&mut self, sign: char) {
+        if sign == '(' {
+            let mut words = self.words.iter().chain(&self.word);
+            if let (Some(name), None) = (words.next(), words.next())
+                && is_name(name)
+            {
+                self.told.functions.insert(name.clone());
+            }
+            self.ends_command();
+            self.open.push(Open::Bracket(Vec::new()));
+            return;
+        }
+        self.ends_command();
+        if let Some(Open::Bracket(names)) =
+            self.open.pop_if(|open| matches!(open, Open::Bracket(_)))
+        {
+            self.forgets(&names);
+        }
+    }
+
+    fn forgets(&mut self, names: &[String]) {
+        for name in names {
+            self.values.remove(name);
+        }
+    }
+
     /// Ends the word, and has the name that it sets hold its value from here on.
     fn ends_word(&mut self) {
         let Some(word) = self.word.take() else {
             return;
         };
+        if self.words.is_empty() && self.turns(&word) {
+            return;
+        }
         let is_set = |word: &String| word == "export" || set_by(word).is_some();
         let leads = self.words.iter().all(is_set);
         match set_by(&word) {
-            // Behind `||` nothing tells whether it ran, and behind another word, as `then`, neither.
             Some((name, Some(value)))
-                if leads && !self.parts.contains("||") && is_plain(value) =>
+                if leads && is_plain(value) && self.has_run(name, value) =>
             {
                 self.values.insert(name.to_owned(), value.to_owned());
+                if let Some(Open::Bracket(names) | Open::Block(names)) =
+                    self.open.last_mut()
+                {
+                    names.push(name.to_owned());
+                }
             }
             Some((name, _)) => {
                 self.values.remove(name);
@@ -184,7 +261,10 @@ impl Valued {
                     reader.told.line.push_str(comment);
                 }
                 (None, _) if PARTS.contains(&sign) => {
-                    reader.ends_command();
+                    match sign {
+                        '(' | ')' => reader.takes_bracket(sign),
+                        _ => reader.ends_command(),
+                    }
                     reader.parts.push(sign);
                     reader.told.line.push(sign);
                 }
