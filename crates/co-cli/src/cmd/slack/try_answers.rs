@@ -442,6 +442,7 @@ impl fmt::Display for Tried {
                         }
                     }
                     Reply::Unknown => writeln!(f, "kind: unknown")?,
+                    Reply::Unread(_) => writeln!(f, "kind: unread")?,
                     Reply::Security => writeln!(f, "kind: security")?,
                 }
                 writeln!(f, "{}", Self::cost(spent))

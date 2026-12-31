@@ -496,6 +496,27 @@ fn a_question_without_an_answer_is_said_to_have_none() {
     }
 }
 
+/// Break: take the session's word for it that a file was not read, and a question that the team can answer reaches nobody.
+#[test]
+fn a_question_needs_a_file_only_where_that_was_left_out() {
+    let mut desk = Desk::open();
+    desk.files = vec![
+        file(1, "a", FileContent::Read(b"It broke.".to_vec().into())),
+        file(2, "b", FileContent::Left(LeftOut::Heavy)),
+    ];
+    for (proof, reply) in [
+        (r#"{"file":2}"#, Reply::Unread([2].into())),
+        (r#"{"file":1}"#, Reply::Unknown),
+        (r#"{"file":1},{"file":2}"#, Reply::Unknown),
+        (r#"{"file":3}"#, Reply::Unknown),
+        (r#"{"look":1,"line":1}"#, Reply::Unknown),
+        ("", Reply::Unknown),
+    ] {
+        let answer = format!(r#"{{"kind":"unread","text":"","proof":[{proof}]}}"#);
+        assert_eq!(desk.reply(stream(&answer)).expect(proof), reply, "{proof}");
+    }
+}
+
 #[test]
 fn a_session_that_broke_off_or_had_no_look_ups_gives_no_answer() {
     let desk = Desk::open();

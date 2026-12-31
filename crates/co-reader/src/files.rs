@@ -186,6 +186,22 @@ pub enum LeftOut {
     Unchecked,
 }
 
+impl LeftOut {
+    /// Whether it holds too much, so that nobody reads it as it is.
+    fn is_for_size(self) -> bool {
+        match self {
+            LeftOut::Large | LeftOut::Long | LeftOut::Heavy => true,
+            LeftOut::Kind
+            | LeftOut::Uncounted
+            | LeftOut::Many
+            | LeftOut::Unloaded
+            | LeftOut::Locked
+            | LeftOut::Credential
+            | LeftOut::Unchecked => false,
+        }
+    }
+}
+
 impl fmt::Display for LeftOut {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -283,6 +299,11 @@ impl GivenFile {
             FileContent::Read(bytes) => Some(bytes),
             FileContent::Left(_) => None,
         }
+    }
+
+    /// Whether it was left out for its size.
+    pub fn is_too_big(&self) -> bool {
+        matches!(self.content, FileContent::Left(why) if why.is_for_size())
     }
 
     /// Whether only somebody who looks at it can say if it shows a credential.

@@ -99,6 +99,8 @@ pub enum Reply {
     Told(Leaving),
     /// No source shows the answer.
     Unknown,
+    /// The question asks for what stands in files that were not read, by their numbers: one at least.
+    Unread(BTreeSet<u32>),
     /// The question is one that nobody is answered here.
     Security,
 }
@@ -200,6 +202,7 @@ struct Written {
 enum Kind {
     Told,
     Unknown,
+    Unread,
     Security,
 }
 
@@ -257,6 +260,22 @@ impl<'q> Asking<'q> {
             .any(|file| file.number == number && file.bytes().is_some())
     }
 
+    /// The reply to a question that needs the files `shown`; one without an answer where they are no files that were left out.
+    fn unread(&self, shown: &[Shown]) -> Reply {
+        let left = |shown: &Shown| match *shown {
+            Shown::File { file } => {
+                let mut given = self.files.iter();
+                let is_left = given.any(|of| of.number == file && of.bytes().is_none());
+                is_left.then_some(file)
+            }
+            Shown::Line { .. } => None,
+        };
+        let files: Option<BTreeSet<u32>> = shown.iter().map(left).collect();
+        files
+            .filter(|files| !files.is_empty())
+            .map_or(Reply::Unknown, Reply::Unread)
+    }
+
     /// `written` as a reply: `shelf` holds every line it names, a look-up showed it, each file it names was read, and the
     /// text may leave. No link stands for a file, and what a file alone names shows no name.
     fn checked(
@@ -268,6 +287,7 @@ impl<'q> Asking<'q> {
     ) -> Result<Replied, ReplyError> {
         let reply = match written.kind {
             Kind::Unknown => Reply::Unknown,
+            Kind::Unread => self.unread(&written.proof),
             Kind::Security => Reply::Security,
             Kind::Told => {
                 let place = |shown: &Shown| match *shown {
