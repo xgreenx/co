@@ -4,6 +4,7 @@
 use std::{
     error::Error,
     fs,
+    io,
     path::PathBuf,
     process::Command,
 };
@@ -253,7 +254,8 @@ fn a_version_is_built_and_its_build_script_reaches_nothing_beside_it() -> Outcom
 
 /// Two versions in the folders of one build, and the first one again. Breaks: begin with nothing that was compiled; give the
 /// program of the version before; bring clippy's source again, which cargo then compiles again; or keep what
-/// a build left beside its output, a setting of cargo among it, or what another compiler built.
+/// a build left beside its output, a setting of cargo among it, what the version before compiled of the program, incremental
+/// files, or what another compiler built.
 #[test]
 fn the_next_version_takes_what_the_one_before_compiled() -> Outcome {
     let mut version =
@@ -279,9 +281,20 @@ fn the_next_version_takes_what_the_one_before_compiled() -> Outcome {
         "crates/co-cli/src/main.rs",
         &format!("{PROGRAM}{BEFORE_NOTHING}// another\n"),
     )?;
+    // By another version cargo names the package anew.
+    let manifest = at.join("crates/co-cli/Cargo.toml");
+    let named = fs::read_to_string(&manifest)?.replacen("0.1.0", "0.2.0", 1);
+    fs::write(&manifest, named)?;
+    at.lock()?;
     version.commit = at.commit_all("the next").parse()?;
+    let compiled = program.join("target/work");
+    let parts =
+        || Ok::<_, io::Error>(fs::read_dir(compiled.join("build/co-cli"))?.count());
+    let once = parts()?;
     let [_, second] = version.made()??;
     assert_ne!(first, second);
+    assert_eq!(parts()?, once, "what the first compiled of it stays");
+    assert!(!compiled.join("incremental").exists());
     let stays = left.map(|file| program.join(file).exists());
     assert_eq!(stays, [true, false, false, false], "{left:?}");
     assert_eq!(fs::read_to_string(&brought)?, "by the first");
