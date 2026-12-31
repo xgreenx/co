@@ -527,7 +527,7 @@ impl Rewrite<'_> {
         task: &Task,
         held: &str,
         text: &str,
-    ) -> Result<Option<PlanSplit>, Unanswered> {
+    ) -> Result<Option<PlanSplit>, Box<Unanswered>> {
         let plan = Plan::from(text);
         let anew = plan.split_since(&Plan::from(held));
         let owed = task.last_split().filter(|last| last.answer.is_none());
@@ -551,7 +551,7 @@ impl Rewrite<'_> {
             SplitAnswer::Owed => return Ok(Some(PlanSplit { rows, answer: None })),
             SplitAnswer::Missing => "nothing is written yet".to_owned(),
         };
-        Err(self.unanswered(rows, (held, text), why))
+        Err(Box::new(self.unanswered(rows, (held, text), why)))
     }
 
     /// This write, which makes `text` of the plan `held`, without the answer on `rows` that it needs, by `why`.
