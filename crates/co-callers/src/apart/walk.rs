@@ -13,10 +13,13 @@ use crate::{
     Step,
     Upward,
     Way,
-    change::Change,
-    graph::{
-        Graph,
-        Names,
+    apart::{
+        change::Change,
+        graph::{
+            Graph,
+            Names,
+        },
+        traces::Traces,
     },
     index::{
         How,
@@ -24,7 +27,6 @@ use crate::{
         What,
     },
     texts::MOST_TEXT,
-    traces::Traces,
 };
 use co_core::{
     Command,

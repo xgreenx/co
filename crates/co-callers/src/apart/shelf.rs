@@ -10,15 +10,19 @@ use crate::{
     Find,
     Found,
     Index,
+    NoIndex,
+    Note,
     Picked,
     Read,
     Readers,
+    Reading,
     Source,
     Switched,
     Test,
     Touched,
     Traces,
     Uses,
+    Why,
     contracts::{
         Contracts,
         Guard,
@@ -29,11 +33,9 @@ use crate::{
         Record,
     },
     read_by::{
-        Limits,
         ReadBy,
         USUAL,
     },
-    reader::Taken as _,
     remarks::Remarks,
     script::holds_code,
     tests::Tests,
@@ -69,11 +71,6 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    fmt::{
-        self,
-        Display,
-        Formatter,
-    },
     fs::{
         self,
         File,
@@ -89,7 +86,6 @@ use std::{
         Write as _,
     },
     iter,
-    ops::Not,
     path::{
         Path,
         PathBuf,
@@ -147,63 +143,6 @@ const FIRST_WAIT: Duration = Duration::from_secs(60 * 60);
 /// Why the lints compare a head with nothing.
 pub const NO_BASE: &str = "no commit before the branch has an index to compare it with";
 
-/// Why a commit gives no index, whenever this program reads it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Why {
-    /// The repository holds no code that an index is made of: nobody has to do anything.
-    NoCode,
-    /// The commit is the head of a request that changes none of it: nobody has to do anything.
-    Untouched,
-    /// What stands in the way, in one sentence.
-    Hindered(String),
-}
-
-impl Display for Why {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Why::NoCode => {
-                f.write_str("this repository holds no code that can be read here")
-            }
-            Why::Untouched => {
-                f.write_str("the change touches no code that can be read here")
-            }
-            Why::Hindered(why) => f.write_str(why),
-        }
-    }
-}
-
-/// Why a commit has no index.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum NoIndex {
-    /// By the commit itself: no other try gives one.
-    Never(Why),
-    /// By something else, which may pass.
-    NotNow {
-        /// What, in one sentence.
-        why: String,
-        /// When it is tried again.
-        again: Timestamp,
-    },
-}
-
-impl NoIndex {
-    /// Whether it is that a change touches no code.
-    pub fn is_untouched(&self) -> bool {
-        matches!(self, NoIndex::Never(Why::Untouched))
-    }
-
-    fn into_why(self) -> Why {
-        match self {
-            NoIndex::Never(why) => why,
-            NoIndex::NotNow { why, again } => {
-                Why::Hindered(format!("{why}; the next try is at {again:.0}"))
-            }
-        }
-    }
-}
-
 /// Which lints did not see a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unseen {
@@ -211,149 +150,6 @@ pub enum Unseen {
     ByTypes,
     /// All that a compiler reads files for.
     ByAll,
-}
-
-/// What a commit gave.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Reading {
-    /// An index, which stands behind this.
-    Index {
-        /// What the commit itself keeps the compiler from reading, a clause each, with why.
-        unread: BTreeMap<String, String>,
-        /// The same of what needs a folder that the commit's own `.gitignore` keeps out of it.
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        ignored: BTreeMap<String, String>,
-        /// When it is made again, where something that may pass kept a part out of it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        again: Option<Timestamp>,
-        /// Where a program would stand that reads more of it. It is made again once one does.
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        absent: BTreeSet<PathBuf>,
-        /// What is missing from it, a sentence each, where it is made again.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        lacks: Vec<String>,
-        /// Whether it names nothing that anybody calls, since the code was not read.
-        #[serde(default, skip_serializing_if = "Not::not")]
-        bare: bool,
-    },
-    /// None.
-    None(NoIndex),
-}
-
-/// The first line of a commit's file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Note {
-    /// For the head of a request, the commit where its branch began, which it is compared with.
-    pub base: Option<Sha>,
-    /// For the head of a request that touches no code, what the request went into as that was found: a branch, or the commit
-    /// that a change was opened from. An older version kept none.
-    pub into: Option<String>,
-    /// What else requests with that head went into as the same was found.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub also_into: BTreeSet<String>,
-    /// How many tries, one after the other, something ended that may pass.
-    #[serde(default)]
-    pub tries: u32,
-    /// How much the last build of it might take.
-    #[serde(default, skip_serializing_if = "Limits::is_usual")]
-    pub limits: Limits,
-    /// What the commit gave.
-    pub reading: Reading,
-}
-
-impl Reading {
-    /// Whether a build that may take more could give more.
-    fn is_short(&self) -> bool {
-        match self {
-            Reading::None(NoIndex::Never(why)) => matches!(why, Why::Hindered(_)),
-            Reading::None(NoIndex::NotNow { .. }) => true,
-            Reading::Index { unread, lacks, .. } => {
-                !unread.is_empty() || !lacks.is_empty()
-            }
-        }
-    }
-
-    /// Whether another try is to come.
-    fn waits(&self) -> bool {
-        matches!(
-            self,
-            Reading::None(NoIndex::NotNow { .. }) | Reading::Index { again: Some(_), .. }
-        )
-    }
-}
-
-impl Note {
-    /// Whether the commit is to be read again at `now`, where a build may take as much as the `limits` say.
-    pub fn is_due(&self, now: Timestamp, limits: Limits) -> bool {
-        if limits.allow_more_than(self.limits) && self.reading.is_short() {
-            return true;
-        }
-        match &self.reading {
-            Reading::None(NoIndex::NotNow { again, .. }) => *again <= now,
-            Reading::None(NoIndex::Never(_)) => false,
-            Reading::Index { again, absent, .. } => {
-                again.is_some_and(|again| again <= now)
-                    || absent.iter().any(|place| place.is_taken())
-            }
-        }
-    }
-
-    /// Whether its index stays as it is at `now`, until another try.
-    fn is_put_off(&self, now: Timestamp) -> bool {
-        matches!(&self.reading, Reading::Index { again: Some(again), .. } if *again > now)
-    }
-
-    /// Whether it was not read for something that may pass, and another try comes.
-    fn is_tried_again(&self) -> bool {
-        matches!(self.reading, Reading::None(NoIndex::NotNow { .. }))
-    }
-
-    /// Whether it was not read, as the head of a request that touches no code.
-    pub fn is_untouched(&self) -> bool {
-        matches!(&self.reading, Reading::None(why) if why.is_untouched())
-    }
-
-    /// Whether that was found, and never as a request of it went into `into`.
-    pub fn is_untouched_elsewhere(&self, into: &str) -> bool {
-        self.is_untouched()
-            && self.into.as_deref() != Some(into)
-            && !self.also_into.contains(into)
-    }
-
-    /// Whether that was found by another commit than `base`, which it is asked about now: it tells nothing then. A commit
-    /// that a change starts from is compared with none.
-    fn is_untouched_since_another(&self, base: Option<&Sha>) -> bool {
-        // An older version kept no commit beside it.
-        self.is_untouched()
-            && base.is_none_or(|base| self.base.as_ref().is_some_and(|by| by != base))
-    }
-
-    /// Whether the commit itself keeps a part out of its index, so that a change of a setting alone may bring that.
-    fn lacks_part(&self) -> bool {
-        matches!(
-            &self.reading,
-            Reading::Index { unread, ignored, .. } if !unread.is_empty() || !ignored.is_empty()
-        )
-    }
-
-    /// Whether an index stands behind it that names what somebody may call.
-    fn names_callers(&self) -> bool {
-        matches!(self.reading, Reading::Index { bare: false, .. })
-    }
-
-    /// Whether an index stands behind it.
-    pub fn has_index(&self) -> bool {
-        matches!(self.reading, Reading::Index { .. })
-    }
-}
-
-/// The form of a commit's file.
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum Written {
-    /// The note as JSON on the first line, and the index behind it.
-    V1(Note),
 }
 
 /// The main branch of a repository.
@@ -731,15 +527,7 @@ impl Shelf {
         let fuller = before.flatten().filter(|one| one.reads_beyond(index));
         let fuller = fuller.map(Index::waits_on);
         let index = fuller.as_ref().unwrap_or(index);
-        let reading = Reading::Index {
-            unread: index.unread.clone(),
-            ignored: index.ignored.clone(),
-            again,
-            absent: index.absent.clone(),
-            lacks: index.lacks_now(),
-            bare: index.items.is_empty()
-                && !(index.unread.is_empty() && index.ignored.is_empty()),
-        };
+        let reading = Reading::of(index, again);
         self.folder.make_own().map_err(failed(&self.folder))?;
         if let Some(tests) = &index.tests {
             let path = self.path_of_tests(index.commit());
@@ -872,8 +660,7 @@ impl Shelf {
     ) -> Result<(), ShelfError> {
         self.folder.make_own().map_err(failed(&self.folder))?;
         let path = self.path(commit);
-        let mut bytes = serde_json::to_vec(&Written::V1(note)).map_err(garbled(&path))?;
-        bytes.push(b'\n');
+        let bytes = note.written().map_err(garbled(&path))?;
         path.pack_all(&bytes, index)
     }
 
@@ -1840,8 +1627,7 @@ impl Noted for Unpacked {
     fn note(&mut self, path: &Path) -> Result<Note, ShelfError> {
         let mut line = Vec::new();
         self.read_until(b'\n', &mut line).map_err(failed(path))?;
-        let Written::V1(note) = serde_json::from_slice(&line).map_err(garbled(path))?;
-        Ok(note)
+        Note::read(&line).map_err(garbled(path))
     }
 }
 

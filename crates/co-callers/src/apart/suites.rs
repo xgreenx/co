@@ -9,11 +9,13 @@ use crate::{
     LastBuild,
     LeftIn,
     Whose,
-    last_build::Part,
-    making::{
-        MakeError,
-        Making,
-        io_at,
+    apart::{
+        last_build::Part,
+        making::{
+            MakeError,
+            Making,
+            io_at,
+        },
     },
     toolchain::TESTED_CLIPPY,
 };

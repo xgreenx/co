@@ -4,7 +4,7 @@ use crate::{
     Kind,
     Named,
     Place,
-    change::{
+    apart::change::{
         Change,
         Hunk,
         runs_nothing,

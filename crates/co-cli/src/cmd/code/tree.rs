@@ -211,6 +211,28 @@ impl Lines {
     }
 }
 
+/// A path as somebody types it.
+pub(crate) trait Typed {
+    /// What it names below the folder `top`, which has no link in its path; none where it is no full path into that. A link on
+    /// the way to the clone is followed, and one in the clone keeps its own name.
+    fn below(&self, top: &Path) -> Option<String>;
+}
+
+impl Typed for Path {
+    fn below(&self, top: &Path) -> Option<String> {
+        let below = |path: &Path| Some(path.strip_prefix(top).ok()?.to_str()?.to_owned());
+        if !self.is_absolute() {
+            return None;
+        }
+        below(self)
+            .or_else(|| {
+                let folder = self.parent()?.canonicalize().ok()?;
+                below(&folder.join(self.file_name()?))
+            })
+            .or_else(|| below(&self.canonicalize().ok()?))
+    }
+}
+
 /// The files of a tree, each read once.
 pub(crate) struct Source<'t> {
     tree: &'t Tree,
@@ -300,8 +322,8 @@ impl<'t> Source<'t> {
 
     /// The files that `path` may name, as somebody types it in the folder `from`.
     fn places(&self, path: &str, from: &Path) -> impl Iterator<Item = String> {
-        let below = from.strip_prefix(self.top).unwrap_or(Path::new(""));
-        let starts = [below, Path::new("")];
+        let below = from.below(self.top).unwrap_or_default();
+        let starts = [Path::new(&below), Path::new("")];
         starts
             .map(|start| Source::plain(&start.join(path)))
             .into_iter()
@@ -364,14 +386,13 @@ impl<'t> Source<'t> {
         }
         let Files { tracked, untracked } = self.listed()?;
         let listed = &tracked | &untracked;
-        let below = from.strip_prefix(self.top).unwrap_or(Path::new(""));
+        let below = from.below(self.top).unwrap_or_default();
         let mut files = BTreeSet::new();
         for place in places {
             // A whole path is told from the top, wherever it is typed.
-            let whole = Path::new(place).strip_prefix(self.top).ok();
-            let held = match whole.and_then(Path::to_str) {
-                Some(place) => Source::held(&listed, place, Path::new(""))?,
-                None => Source::held(&listed, place, below)?,
+            let held = match Path::new(place).below(self.top) {
+                Some(place) => Source::held(&listed, &place, Path::new(""))?,
+                None => Source::held(&listed, place, Path::new(&below))?,
             };
             if held.is_empty() {
                 return Err(Refusal::new(format!(
