@@ -23,10 +23,20 @@ const SIGNS: &str = "/._-~@^:+,=";
 pub struct Valued {
     /// The line as it was typed, with the value in the place of each name that has one.
     pub line: String,
-    /// The words of each command, without their quotes, and without a word that begins or ends a block, as `then`.
-    pub commands: Vec<Vec<String>>,
+    /// Its commands.
+    pub commands: Vec<Typed>,
     /// The functions that the line writes.
     pub functions: BTreeSet<String>,
+}
+
+/// A command of a line.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Typed {
+    /// Its words without their quotes, but for a redirection and for what begins or ends a block, as `then`. A name whose value
+    /// the line does not tell stands as `$NAME`, however it was typed.
+    pub words: Vec<String>,
+    /// Whether it reads what the command before it prints.
+    pub is_piped: bool,
 }
 
 /// What stands open in a line, with the names set in it: once it is closed, nothing tells whether it ran.
@@ -50,7 +60,7 @@ fn is_name(word: &str) -> bool {
         && word.chars().all(is_of_name)
 }
 
-fn is_of_name(sign: char) -> bool {
+pub(crate) fn is_of_name(sign: char) -> bool {
     sign.is_ascii_alphanumeric() || sign == '_'
 }
 
@@ -75,6 +85,8 @@ struct Reader {
     /// The signs between the last command and this one.
     parts: String,
     open: Vec<Open>,
+    /// Whether the next word is the file of a redirection.
+    redirects: bool,
 }
 
 impl Reader {
@@ -102,10 +114,19 @@ impl Reader {
                 self.takes(&value);
                 length
             }
-            None => {
-                self.takes("$");
-                0
-            }
+            None => match braced.filter(|(name, _)| is_name(name)) {
+                Some((name, length)) => {
+                    self.told.line.push_str(&format!("${{{name}}}"));
+                    let word = self.word.get_or_insert_default();
+                    word.push('$');
+                    word.push_str(name);
+                    length
+                }
+                None => {
+                    self.takes("$");
+                    0
+                }
+            },
         }
     }
 
@@ -172,6 +193,9 @@ impl Reader {
         let Some(word) = self.word.take() else {
             return;
         };
+        if mem::take(&mut self.redirects) {
+            return;
+        }
         if self.words.is_empty() && self.turns(&word) {
             return;
         }
@@ -206,11 +230,24 @@ impl Reader {
         self.words.push(word);
     }
 
+    /// Begins a redirection, whose descriptor may stand right before it, as in `2>`.
+    fn begins_redirection(&mut self) {
+        let is_descriptor = |word: &mut String| word.chars().all(|c| c.is_ascii_digit());
+        if self.word.take_if(is_descriptor).is_none() {
+            self.ends_word();
+        }
+        self.redirects = true;
+    }
+
     /// Ends the command.
     fn ends_command(&mut self) {
         self.ends_word();
+        self.redirects = false;
         if !self.words.is_empty() {
-            self.told.commands.push(mem::take(&mut self.words));
+            self.told.commands.push(Typed {
+                words: mem::take(&mut self.words),
+                is_piped: self.parts.trim_end() == "|",
+            });
             self.parts.clear();
         }
     }
@@ -259,6 +296,16 @@ impl Valued {
                     rest = behind;
                     reader.told.line.push(sign);
                     reader.told.line.push_str(comment);
+                }
+                (None, '<' | '>') => {
+                    reader.begins_redirection();
+                    reader.told.line.push(sign);
+                    // `2>&1`, `>>` and `>|`.
+                    if let Some(behind) = rest.strip_prefix(['&', '>', '|']) {
+                        let (more, _) = rest.split_at(1);
+                        reader.told.line.push_str(more);
+                        rest = behind;
+                    }
                 }
                 (None, _) if PARTS.contains(&sign) => {
                     match sign {

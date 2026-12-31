@@ -168,9 +168,6 @@ impl<'w> Git<'w> {
         while let Some(word) = self.words.next() {
             match word {
                 "--" => return commits,
-                // `2>` has its file in the next word.
-                _ if word.ends_with(['<', '>']) => drop(self.words.next()),
-                _ if word.contains(['<', '>']) => {}
                 _ if word.starts_with('-') => {
                     // `-e` names the pattern.
                     let names = !word.starts_with("--") && word.ends_with('e');
@@ -189,7 +186,7 @@ impl<'w> Git<'w> {
 }
 
 /// Whether `word` has the form of a commit, or is a name whose value nobody knows.
-fn is_like_a_commit(word: &str) -> bool {
+pub(crate) fn is_like_a_commit(word: &str) -> bool {
     let is_sha = word.len() >= SHORT && word.chars().all(|sign| sign.is_ascii_hexdigit());
     is_sha || word.contains('$') || COMMITS.iter().any(|begins| word.starts_with(begins))
 }
@@ -204,7 +201,8 @@ fn is_valued(word: &str) -> bool {
 impl Valued {
     /// The calls of git that show what files hold.
     fn gits(&self) -> impl Iterator<Item = Git<'_>> {
-        let calls = self.commands.iter().filter_map(|words| Git::among(words));
+        let calls = self.commands.iter();
+        let calls = calls.filter_map(|command| Git::among(&command.words));
         calls.filter(|git| ["show", GREP].contains(&git.command))
     }
 }

@@ -402,7 +402,7 @@ impl BesideHook {
         let names = call.searched();
         let hits: Vec<Line<'_>> = call.hits().collect();
         let mut named = call.names();
-        named.takes_hashes(&hits);
+        named.takes_hits(&hits);
         let answer = call.showed();
         let is_told = named.commits.iter().all(|commit| !commit.contains('$'));
         // Of several commits none tells which one a line is of.

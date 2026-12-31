@@ -2495,6 +2495,21 @@ fn a_name_that_holds_the_commit_the_folder_or_the_file_is_read() -> Outcome {
             true,
         ),
         (
+            "git grep -n -E 'let kept|Vec<String>' HEAD",
+            &format!("HEAD:src/main.rs:{hit}"),
+            true,
+        ),
+        (
+            "git grep -n -E 'let kept|Vec<' HEAD -- src/main.rs",
+            &format!("HEAD:src/main.rs:{hit}"),
+            true,
+        ),
+        (
+            "git show 'HEAD@{0}:src/main.rs' 2>&1 | sed -n 3,7p",
+            &lines,
+            true,
+        ),
+        (
             "git grep -n 'let kept' HEAD",
             &format!("HEAD:src/main.rs:{hit}"),
             true,
@@ -2562,6 +2577,18 @@ fn a_commit_that_the_command_does_not_tell_brings_nothing() -> Outcome {
             "H=<head>; git show ${H}:tests/all.rs | head -0; sed -n 6,7p src/main.rs",
             lines,
         ),
+        (
+            "git grep -n 'let gone' HEAD; git grep -n 'let kept'",
+            "src/main.rs:7:    let kept = Kept;",
+        ),
+        (
+            "git grep -n 'let gone' HEAD; rg -n 'let kept'",
+            "src/main.rs:7:    let kept = Kept;",
+        ),
+        (
+            "for f in src/main.rs; do git show HEAD:$f | head -0; sed -n 6,7p $f; done",
+            lines,
+        ),
     ] {
         let world = World::adding()?;
         let changed = MAIN.replace("Kept;\n}", "Kept;\n    more();\n}");
@@ -2610,6 +2637,7 @@ fn a_name_has_the_value_that_the_line_gives_it_there() {
         ("H=a; b || H=c; echo $H", "H=a; b || H=c; echo $H"),
         ("if b; then H=a; fi; echo $H", "if b; then H=a; fi; echo $H"),
         ("H='a b'; echo $H", "H='a b'; echo $H"),
+        ("H=a >b 2>&1; echo $H >>$H", "H=a >b 2>&1; echo a >>a"),
         (
             "if b; then\n  H=a; echo $H\nelse\n  H=c\nfi\necho $H",
             "if b; then\n  H=a; echo a\nelse\n  H=c\nfi\necho $H",
