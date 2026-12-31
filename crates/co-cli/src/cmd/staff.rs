@@ -1748,8 +1748,8 @@ pub trait Stands {
     fn questions(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal>;
 
     /// The owner's decisions that hold for the member's open rows, as `room` takes them; none when none holds. Those without room
-    /// follow as messages, but for a conversation that goes on by its `start` and holds them.
-    fn decided(&self, room: HookRoom, start: &Start) -> Result<Option<String>, Refusal>;
+    /// follow as messages. One that `goes_on` holds them, and reads only which of its rows are stopped.
+    fn decided(&self, room: HookRoom, goes_on: bool) -> Result<Option<String>, Refusal>;
 
     /// What goes on now.
     fn overview(&self) -> Result<Overview, Refusal>;
@@ -1773,10 +1773,10 @@ impl Stands for Company<'_> {
         self.of(tasks)
     }
 
-    fn decided(&self, room: HookRoom, start: &Start) -> Result<Option<String>, Refusal> {
-        let asked = match start {
-            Start::Same => DecisionsAsk::InForce(room),
-            _ => DecisionsAsk::Whole(room),
+    fn decided(&self, room: HookRoom, goes_on: bool) -> Result<Option<String>, Refusal> {
+        let asked = match goes_on {
+            true => DecisionsAsk::GoesOn(room),
+            false => DecisionsAsk::InForce(room),
         };
         Ok(daemon::ask::<DecisionsRoute>(
             self.daemon()?,
@@ -1880,7 +1880,9 @@ impl CardArgs {
                     room.take(&own);
                     text.push_str(&own);
                 }
-                match desk.stands.decided(room, &desk.start) {
+                // A terminal prints all, whatever its member's chat holds.
+                let goes_on = self.hook && desk.start == Start::Same;
+                match desk.stands.decided(room, goes_on) {
                     Ok(None) => {}
                     Ok(Some(decided)) => text.push_str(&format!("{GAP}{decided}\n")),
                     Err(why) => text.push_str(&format!(

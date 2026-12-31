@@ -98,11 +98,11 @@ impl Route for DecisionsRoute {
 pub enum DecisionsAsk {
     /// Those the caller was not shown: all that hold, for one that nothing was ever shown to. They come as a message.
     New,
-    /// All that hold for the rows that go on, for a session that starts without its earlier context, within the room of
-    /// its text.
+    /// All that hold for the rows that go on, for a conversation that holds none of them, within the room of its text; those
+    /// without room there follow as messages.
     InForce(HookRoom),
-    /// The same for a conversation that holds none of them: those without room there follow as messages.
-    Whole(HookRoom),
+    /// The rows that a stop holds, for a conversation that goes on: what came since it was told comes as a message.
+    GoesOn(HookRoom),
 }
 
 /// A log file and how much of it was read.
@@ -121,12 +121,18 @@ pub trait Decisions: Send + Sync {
     fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal>;
     /// The text of all that hold for those of `member`'s open rows that no stop of the owner's holds, within `room`,
     /// recorded as shown, and the names of the stopped ones; none when there is neither. Where they have no room, it counts
-    /// them, and `follow` has them come as messages.
+    /// them, and they come as messages.
     fn in_force(
         &self,
         member: &CompanySession,
         room: HookRoom,
-        follow: bool,
+    ) -> Result<Option<String>, Refusal>;
+    /// The names of `member`'s open rows that a stop of the owner's holds, within `room`; none where none is held. It records
+    /// nothing, so that [`Decisions::tell`] brings each decision that came since.
+    fn stopped(
+        &self,
+        member: &CompanySession,
+        room: HookRoom,
     ) -> Result<Option<String>, Refusal>;
 }
 
@@ -175,6 +181,15 @@ struct Look {
     /// Its open rows that a stop of the owner's holds, whose decisions wait.
     stopped: OwnRows,
     plans: Plans,
+}
+
+impl Look {
+    /// The line that names the rows a stop holds, taking its room with the sentence before it; none without either.
+    fn stopped_within(&self, room: &mut HookRoom) -> Option<String> {
+        (!self.stopped.is_empty())
+            .then(|| format!("Stopped, so do no work on them: {}.", self.stopped))
+            .filter(|stopped| room.take(&format!("{}\n{stopped}", *WORDS_DECIDE)))
+    }
 }
 
 impl StoreDecisions {
@@ -461,7 +476,6 @@ impl Decisions for StoreDecisions {
         &self,
         member: &CompanySession,
         mut room: HookRoom,
-        follow: bool,
     ) -> Result<Option<String>, Refusal> {
         let now = self.clock.now();
         let mut look = self.look(member, now)?;
@@ -472,19 +486,21 @@ impl Decisions for StoreDecisions {
             which: Which::InForce,
             held: &held,
         };
-        let stopped = (!look.stopped.is_empty())
-            .then(|| format!("Stopped, so do no work on them: {}.", look.stopped))
-            .filter(|stopped| room.take(&format!("{}\n{stopped}", *WORDS_DECIDE)));
+        let stopped = look.stopped_within(&mut room);
         let is_whole = room.clone().take(&list.to_string());
-        let parts = match follow && !is_whole {
-            true => list.parts(),
-            false => Vec::new(),
+        let parts = match is_whole {
+            true => Vec::new(),
+            false => list.parts(),
         };
         let decided = match parts.len() {
             0 => list.within(room),
             count => {
+                let messages = match count {
+                    1 => "one message".to_owned(),
+                    count => format!("{count} messages"),
+                };
                 let follows = format!(
-                    "{}. They follow whole with your next calls, in {count} messages.",
+                    "{}. They follow whole with your next calls, in {messages}.",
                     list.heading()
                 );
                 room.take(&follows).then_some(follows)
@@ -502,6 +518,16 @@ impl Decisions for StoreDecisions {
         }
         Ok(text)
     }
+
+    fn stopped(
+        &self,
+        member: &CompanySession,
+        mut room: HookRoom,
+    ) -> Result<Option<String>, Refusal> {
+        let look = self.look(member, self.clock.now())?;
+        let stopped = look.stopped_within(&mut room);
+        Ok(stopped.map(|stopped| format!("{}\n{stopped}", *WORDS_DECIDE)))
+    }
 }
 
 impl<D: Decisions + ?Sized> Answer<DecisionsRoute> for Arc<D> {
@@ -512,8 +538,8 @@ impl<D: Decisions + ?Sized> Answer<DecisionsRoute> for Arc<D> {
     ) -> Result<Option<String>, Refusal> {
         match ask {
             DecisionsAsk::New => self.tell(&asking.member).map(|_| None),
-            DecisionsAsk::InForce(room) => self.in_force(&asking.member, room, false),
-            DecisionsAsk::Whole(room) => self.in_force(&asking.member, room, true),
+            DecisionsAsk::InForce(room) => self.in_force(&asking.member, room),
+            DecisionsAsk::GoesOn(room) => self.stopped(&asking.member, room),
         }
     }
 }

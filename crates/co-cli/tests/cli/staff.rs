@@ -122,7 +122,7 @@ impl Stands for Said {
         self.questions.clone().map_err(Refusal::new)
     }
 
-    fn decided(&self, _: HookRoom, _: &Start) -> Result<Option<String>, Refusal> {
+    fn decided(&self, _: HookRoom, _: bool) -> Result<Option<String>, Refusal> {
         self.decided.clone().map_err(Refusal::new)
     }
 

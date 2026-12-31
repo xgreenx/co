@@ -362,9 +362,7 @@ impl Daemon {
 
     /// The decisions in force for the developer.
     fn in_force(&self, room: HookRoom) -> Result<Option<String>, Box<dyn Error>> {
-        Ok(self
-            .decisions
-            .in_force(&"local_developer".parse()?, room, false)?)
+        Ok(self.decisions.in_force(&"local_developer".parse()?, room)?)
     }
 }
 
@@ -846,7 +844,7 @@ fn a_member_whose_every_row_is_stopped_reads_their_names() -> Outcome {
     Ok(())
 }
 
-/// What does not fit is counted, with the command that prints it. Where not even that fits, nothing is shown and nothing
+/// What does not fit is counted, and comes as a message. Where not even that fits, nothing is shown and nothing
 /// counts as shown. Break: record what found no room, and the member never reads it.
 #[test]
 fn decisions_too_long_for_the_room_are_counted_or_wait() -> Outcome {
@@ -862,11 +860,36 @@ fn decisions_too_long_for_the_room_are_counted_or_wait() -> Outcome {
     };
     assert_eq!(daemon.in_force(left(10))?, None);
     let counted = format!(
-        "3 of {OWNER}'s decisions that hold for your open rows: `co decision list {}`.",
-        company.task
+        "3 of {OWNER}'s decisions that hold for your open rows. They follow whole with your next calls, in one message."
     );
-    assert_eq!(daemon.new_for("developer")?.len(), 3, "none was shown yet");
     assert_eq!(daemon.in_force(left(300))?, Some(counted));
+    let sent = daemon.told("developer")?;
+    assert!(sent.is_none(), "the start sent them: {sent:?}");
+    let unread = daemon
+        .room
+        .read(|mailroom| mailroom.inbox("local_developer").unread().count());
+    assert_eq!(unread, 1);
+    Ok(())
+}
+
+/// Breaks: have a start of a chat that goes on count a decision made meanwhile as shown, which nobody reads then; or tell again
+/// what the chat holds.
+#[test]
+fn a_chat_that_goes_on_reads_what_was_decided_meanwhile() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    let daemon = company.daemon()?;
+    let member: CompanySession = "local_developer".parse()?;
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
+    company.decide("the page is round", &["A"])?;
+    for _ in 0..2 {
+        assert_eq!(daemon.decisions.stopped(&member, HookRoom::hook())?, None);
+    }
+    assert_eq!(daemon.new_for("developer")?, ["the page is round"]);
+    company.hold(&["T-0999".to_owned()])?;
+    let text = daemon.decisions.stopped(&member, HookRoom::hook())?;
+    let named = format!("Stopped, so do no work on them: {}/A.", company.task);
+    assert!(text.is_some_and(|text| text.ends_with(&named)));
     Ok(())
 }
 
@@ -892,7 +915,7 @@ fn a_long_list_comes_whole_in_several_messages() -> Outcome {
         };
         let before = sent().len();
         if follows {
-            let text = daemon.decisions.in_force(&member, HookRoom::hook(), true)?;
+            let text = daemon.decisions.in_force(&member, HookRoom::hook())?;
             let text = text.ok_or("nothing is told")?;
             assert!(text.ends_with(&format!("in {before} messages.")), "{text}");
         } else {
