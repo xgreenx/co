@@ -2176,6 +2176,24 @@ fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
     Ok(())
 }
 
+/// Breaks: write a look down as failed where the conversation stands in no clone, or where a word such as an address names a commit
+/// that the clone lacks.
+#[test]
+fn a_look_with_nothing_to_find_is_no_failed_one() -> Outcome {
+    let world = World::adding()?;
+    let plain = Plain::of(&world);
+    let outside = world.folder.path().join("outside");
+    fs::create_dir(&outside)?;
+    let in_no_clone = format!("cd {} && sed -n 3,7p main.rs", outside.display());
+    for command in [&*in_no_clone, "sed -n 3,7p https://example.org/main.rs"] {
+        assert_eq!(plain.adds(command, &cut(3..8))?, "", "{command}");
+        let failed = Home::at(world.folder.path()).cache("co/plain/failed.jsonl");
+        let failed = fs::read_to_string(failed).unwrap_or_default();
+        assert_eq!(failed, "", "{command}");
+    }
+    Ok(())
+}
+
 /// Breaks: let the places of two names that stand at many take all the room, so that nothing is told.
 #[test]
 fn names_of_many_places_leave_each_other_room() -> Outcome {

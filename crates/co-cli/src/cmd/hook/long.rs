@@ -32,6 +32,7 @@ use serde_json::value::{
 
 use crate::cmd::hook::{
     call::ToolInput,
+    plain::Line,
     post::{
         Event,
         Kept,
@@ -210,14 +211,31 @@ impl Roomy {
         })
     }
 
-    /// `output`, as a transcript holds it, without what `co` added behind it.
+    /// `output`, as a transcript holds it, without what `co` added behind it. Claude Code writes a number before each line of a
+    /// file that the Read tool showed, those of the added text too.
     pub(crate) fn without(mut output: String) -> String {
         let (begins, ends) = Roomy::FRAME;
-        // The code between them may hold either line itself.
-        if let (Some(from), Some(to)) = (output.find(begins), output.rfind(ends))
-            && from < to
-        {
-            output.replace_range(from..to + ends.len(), "");
+        let (begins, ends) = (begins.trim(), ends.trim());
+        // The lines above and below the added text, by the bytes where they end and begin.
+        let mut above = None;
+        let mut below = None;
+        let mut at = 0;
+        let mut blank = None;
+        for line in output.split_inclusive('\n') {
+            let from = at;
+            at += line.len();
+            let line = line.strip_suffix('\n').unwrap_or(line);
+            let said = Line::numbered(line).map_or(line, |(_, said)| said);
+            // The code between them may hold either line itself.
+            if above.is_none() && said == begins {
+                above = Some(blank.unwrap_or(from).saturating_sub(1));
+            } else if above.is_some() && said == ends {
+                below = Some(from + line.len());
+            }
+            blank = said.is_empty().then_some(from);
+        }
+        if let (Some(above), Some(below)) = (above, below) {
+            output.replace_range(above..below, "");
         }
         output
     }
