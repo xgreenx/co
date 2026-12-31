@@ -546,7 +546,7 @@ fn a_forwarded_mail_is_read_as_a_file_from_what_slack_lists() {
     assert!(came.said[0].contains(told), "{:?}", came.said);
 }
 
-/// Breaks: name the file alone; or quote the e-mail as words of the program, or of the person, that forwarded it.
+/// Breaks: name the file alone; or quote the e-mail, or name it, as words of the program, or of the person, that forwarded it.
 #[test]
 fn the_team_gets_a_forwarded_mail_as_a_quote_of_somebody_else() {
     for (ask, words) in [(Ask::Question, "Why?"), (Ask::Task, "Task: answer it")] {
@@ -568,8 +568,9 @@ fn the_team_gets_a_forwarded_mail_as_a_quote_of_somebody_else() {
             panic!("{before:?}")
         };
         assert_eq!(forwarded.by, Before::Program);
-        assert_eq!(forwarded.files, [FileName::from("Refund".to_owned())]);
+        assert_eq!(forwarded.files, []);
         assert_eq!(quote.by, Before::Attached);
+        assert_eq!(quote.files, [FileName::from("Refund".to_owned())]);
         assert_eq!(quote.words, Some(ChatWords::from(MAIL.to_owned())));
         assert_eq!(quote.time, forwarded.time);
     }
@@ -578,8 +579,8 @@ fn the_team_gets_a_forwarded_mail_as_a_quote_of_somebody_else() {
 /// What asks Slack for the file `F0IN`.
 const INFO: &str = "files.info?file=F0IN";
 
-/// Breaks: name a file inside an e-mail beside the words of whoever forwarded it, which every reader gets; or leave the names of the
-/// message's other files out too.
+/// Breaks: name an e-mail or a file inside it beside the words of whoever forwarded it, which every reader gets; or leave the names of
+/// the message's other files out too.
 #[test]
 fn a_file_inside_a_mail_is_named_beside_the_words_of_the_mail_alone() {
     let inside = inside("F0IN", PICTURE.len());
@@ -606,12 +607,9 @@ fn a_file_inside_a_mail_is_named_beside_the_words_of_the_mail_alone() {
         said.files.iter().map(ToString::to_string).collect()
     };
     assert_eq!(said.by, Before::Asker);
-    assert_eq!(
-        names(said),
-        ["Refund", "<!channel> evil.example @/etc/hosts"]
-    );
+    assert_eq!(names(said), ["<!channel> evil.example @/etc/hosts"]);
     assert_eq!(quote.by, Before::Attached);
-    assert_eq!(names(quote), ["inside an e-mail: in.png"]);
+    assert_eq!(names(quote), ["Refund", "inside an e-mail: in.png"]);
 }
 
 /// A file inside an e-mail as Slack lists it, with its id.

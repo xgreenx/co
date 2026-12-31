@@ -282,20 +282,20 @@ impl SlackFile {
         files.collect()
     }
 
-    /// Each e-mail among `files`, which [`SlackFile::all`] gave, with the files inside it.
+    /// Each e-mail among `files`, which [`SlackFile::all`] gave, with its own file and those inside it.
     pub(crate) fn mails(
         files: &[SlackFile],
     ) -> impl Iterator<Item = (&Mail, &[SlackFile])> {
         let entries = files.chunk_by(|_, next| next.in_mail);
         entries.filter_map(|entry| {
-            let (file, inside) = entry.split_first()?;
-            Some((file.mail()?, inside))
+            let mail = entry.first()?.mail()?;
+            Some((mail, entry))
         })
     }
 
-    /// Whether it lay inside an e-mail.
-    pub(crate) fn is_in_mail(&self) -> bool {
-        self.in_mail
+    /// Whether it is an e-mail or lay inside one: whoever posted it only forwarded it.
+    pub(crate) fn is_of_mail(&self) -> bool {
+        self.in_mail || self.mail.is_some()
     }
 
     /// The e-mail it is, if it is one.
