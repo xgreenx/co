@@ -622,11 +622,6 @@ impl Desk {
             .map(|bytes| serde_json::from_slice(&bytes).unwrap())
     }
 
-    /// Duty `name`'s record as its file has it.
-    pub(crate) fn record_text(&self, name: &str) -> String {
-        fs::read_to_string(self.record_file(name)).unwrap()
-    }
-
     /// Writes duty `name`'s record as `json`, as a daemon saved it before this one started.
     pub(crate) fn saved(&self, name: &str, json: &str) {
         let file = self.record_file(name);

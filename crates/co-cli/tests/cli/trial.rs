@@ -184,15 +184,30 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
 /// Break: refuse a version whose steps passed, for a folder that does not go.
 #[test]
 fn a_trial_that_passed_passes_where_its_folder_does_not_go() {
-    let holds = "mkdir -p \"$HOME/held/in\"; chmod 500 \"$HOME/held\"; exec \"${0%/*}/real/${0##*/}\" \"$@\"";
+    let holds = "chmod 500 \"$HOME/..\"; exec \"${0%/*}/real/${0##*/}\" \"$@\"";
     let tried = Tried::other(&[("daemon", holds)]);
 
     let ran = tried.run();
 
-    let held = tried.folder().join("held");
-    let stays = held.join("in").exists();
-    fs::set_permissions(&held, fs::Permissions::from_mode(0o700)).expect("its folder");
+    let stays = tried.folder().exists();
+    let above = tried.home.path().join(".cache");
+    fs::set_permissions(&above, fs::Permissions::from_mode(0o700)).expect("its folder");
     assert_eq!((ran, stays), (Ok(()), true));
+}
+
+/// Breaks: leave the folder of a trial that passed where the version closed a folder of it; or refuse a version for one that
+/// a trial before it left so.
+#[test]
+fn a_folder_that_a_tried_version_closed_goes() {
+    let closes = "mkdir -p \"$HOME/held/in\"; chmod 500 \"$HOME/held\"; exec \"${0%/*}/real/${0##*/}\" \"$@\"";
+    let tried = Tried::other(&[("daemon", closes)]);
+    let held = tried.folder().join("held");
+    fs::create_dir_all(held.join("in")).expect("a folder");
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o500)).expect("it closes");
+
+    let ran = tried.run();
+
+    assert_eq!((ran, tried.folder().exists()), (Ok(()), false));
 }
 
 /// Break: leave open which feature the trial's row builds, and no version passes in a company that asks about it.
@@ -305,32 +320,6 @@ fn a_turn_that_ends_past_an_ask_fails_the_trial() {
 #[test]
 fn a_verdict_that_leaves_no_line_fails_the_trial() {
     fails("verdict", "exit 0", "verdict: ");
-}
-
-/// A program of before the daemon rang has a ringer of its own. Break: start that and wait for nothing.
-#[test]
-fn a_ringer_that_ends_fails_the_trial() {
-    let named = ("commands", "real commands; echo 'msg ring'");
-    let why = Tried::other(&[named, ("msg ring", "exit 0")]).run();
-    let why = why.expect_err("its ringer says nothing");
-    assert!(
-        why.contains("ringer: `co msg ring` ended before it said"),
-        "{why}"
-    );
-}
-
-/// Break: start a ringer that the program does not name, whose daemon rings.
-#[test]
-fn a_program_without_a_ringer_of_its_own_rings_from_its_daemon() {
-    let unnamed = ("commands", "real commands | grep -v '^msg ring$'");
-    let gone = ("msg ring", "exit 2");
-    // It is told so by the last word, which this version does not know. The loop ends with the daemon, which takes the place
-    // of the shell.
-    let rings = "[ \"$4\" = --rings ] || exit 2; \
-                 { while sleep 1 && kill -0 $$; do echo 'no wake reaches this member trial-b' >&2; done; } & \
-                 exec \"${0%/*}/real/${0##*/}\" \"$1\" \"$2\" \"$3\"";
-    let own = Tried::other(&[unnamed, gone, ("daemon", rings)]);
-    assert_eq!(own.run(), Ok(()));
 }
 
 /// The program refuses a plan without a column that its own sample alone has. Break: try it with the plan of the version

@@ -90,7 +90,6 @@ use crate::{
             BodyFile,
             Msg,
             MsgArgs,
-            MsgCommand,
             Print,
             Send,
         },
@@ -605,7 +604,7 @@ impl HandsIn<'_, '_> {
                 .map(|word| word.after.clone())
                 .unwrap_or_default(),
         };
-        let send = MsgCommand::Mail(Box::new(Msg::Send(send)));
+        let send = Box::new(Msg::Send(send));
         self.ctx.run(MsgArgs::Msg(send)).map(drop)
     }
 }

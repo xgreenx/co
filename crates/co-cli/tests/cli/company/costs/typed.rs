@@ -480,7 +480,6 @@ pub(super) const UNMEASURED: &[&str] = &[
     "memory propose",
     "memory read",
     "msg hand",
-    "msg ring",
     "needs",
     "note end",
     "note recheck",

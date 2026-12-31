@@ -254,6 +254,7 @@ impl From<MakeError> for Unbuilt {
             MakeError::OtherCompiler { .. } => Unbuilt::Elsewhere(error),
             MakeError::NoCompiler(_)
             | MakeError::NoProgram(_)
+            | MakeError::TooLarge { .. }
             | MakeError::NoSuite
             | MakeError::Refused(_)
             | MakeError::Run(

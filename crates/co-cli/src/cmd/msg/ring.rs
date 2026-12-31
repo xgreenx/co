@@ -1,4 +1,4 @@
-//! What the ringer reads of the company and of this machine, and `co msg ring`, which rang the members before the daemon did.
+//! What the ringer reads of the company and of this machine.
 
 use std::{
     collections::{
@@ -20,15 +20,11 @@ use std::{
         Path,
         PathBuf,
     },
-    process::ExitCode,
     sync::Arc,
-    thread,
     time::SystemTime,
 };
 
-use clap::Args;
 use co_core::{
-    Build,
     Clock,
     CompanySession,
     Home,
@@ -78,26 +74,7 @@ use rustix::process::{
 };
 use serde::Deserialize;
 
-use crate::cmd::{
-    counted::Counted,
-    update::Job,
-};
-
-/// `co msg ring`: rings nobody, for the daemon does. It stays until it is stopped, since launchd starts its job again at each
-/// end.
-#[derive(Debug, Args)]
-pub struct Ring;
-
-impl Ring {
-    /// Does nothing until the process is stopped.
-    pub fn run(self, build: &Build) -> ExitCode {
-        Job::Ring.begin(build);
-        tracing::info!("co msg ring: the daemon rings the members, and this job nobody");
-        loop {
-            thread::park();
-        }
-    }
-}
+use crate::cmd::counted::Counted;
 
 /// The staff as the store's roster and tasks say now, read again at each [`Staff::read`].
 pub struct Company {

@@ -95,50 +95,11 @@ pub struct PieceAsks<A> {
 
 /// The messages that somebody heard of.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "Kept", into = "Kept")]
 pub struct PieceAsksTold {
     /// Those that a lead or who asked heard of.
     told: BTreeSet<MessageId>,
     /// Those that the member who has their row heard of.
     rung: BTreeSet<MessageId>,
-}
-
-/// The record as a file holds it.
-#[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-enum Kept {
-    /// What a lead or who asked heard of, as an earlier version wrote it.
-    Told(BTreeSet<MessageId>),
-    /// All of it.
-    Whole {
-        told: BTreeSet<MessageId>,
-        rung: BTreeSet<MessageId>,
-        /// Written as true: the version before this one does not read a record without it.
-        #[serde(default)]
-        moved: bool,
-    },
-}
-
-impl From<Kept> for PieceAsksTold {
-    fn from(kept: Kept) -> PieceAsksTold {
-        match kept {
-            Kept::Told(told) => PieceAsksTold {
-                told,
-                rung: BTreeSet::new(),
-            },
-            Kept::Whole { told, rung, .. } => PieceAsksTold { told, rung },
-        }
-    }
-}
-
-impl From<PieceAsksTold> for Kept {
-    fn from(PieceAsksTold { told, rung }: PieceAsksTold) -> Kept {
-        Kept::Whole {
-            told,
-            rung,
-            moved: true,
-        }
-    }
 }
 
 impl<A: Attendance> PieceAsks<A> {
