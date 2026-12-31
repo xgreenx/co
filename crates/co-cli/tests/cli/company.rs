@@ -485,6 +485,7 @@ impl Post {
                 .expect("an id"),
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            comes: Vec::new(),
             draft: None,
             question: None,
             line: None,

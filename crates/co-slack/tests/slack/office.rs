@@ -207,7 +207,7 @@ pub struct Office {
     did: Mutex<Vec<Did>>,
     /// How often somebody looked through files.
     looks: Mutex<u32>,
-    /// The messages of each question whether one is forgotten.
+    /// The messages of each question whether one is forgotten, or which.
     forgot: Mutex<Vec<Vec<ChatMessage>>>,
 }
 
@@ -245,7 +245,7 @@ impl Office {
         }
     }
 
-    /// The messages of each question whether one is forgotten.
+    /// The messages of each question whether one is forgotten, or which.
     pub fn forgot(&self) -> Vec<Vec<ChatMessage>> {
         self.forgot.lock().expect("the questions").clone()
     }
@@ -307,9 +307,15 @@ impl Team for &Office {
     }
 
     fn forgot_any(&self, messages: &[ChatMessage]) -> Result<bool, TeamShut> {
+        Ok(!self.forgotten(messages)?.is_empty())
+    }
+
+    fn forgotten(&self, messages: &[ChatMessage]) -> Result<Vec<ChatMessage>, TeamShut> {
         let mut forgot = self.forgot.lock().expect("the questions");
         forgot.push(messages.to_vec());
-        Ok(messages.iter().any(|one| self.forgotten.contains(one)))
+        let mut asked = messages.to_vec();
+        asked.retain(|one| self.forgotten.contains(one));
+        Ok(asked)
     }
 
     fn forgot_talk(&self, talk: &TalkBefore) -> Result<bool, TeamShut> {

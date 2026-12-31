@@ -141,6 +141,7 @@ const PUSHED: &str = "refs/heads/the-page $HEAD refs/heads/the-page 000000000000
 /// The command lines counted, those that run most often first. They run in this order over one store.
 pub(super) const TYPED: &[Typed] = &[
     typed("developer", "hook post").given(POST),
+    typed("developer", "hook beside --room 9000").given(POST),
     typed("developer", "hook write").given(WRITE),
     typed("developer", "hook write").given(BUILDS),
     typed("developer", "hook prompt").given(PROMPT),
@@ -517,6 +518,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "self-merge off",
     "self-merge on",
     "server check",
+    "server picked",
     "server prepare",
     "server run",
     "settings check",

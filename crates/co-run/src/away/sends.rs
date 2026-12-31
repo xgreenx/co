@@ -28,6 +28,7 @@ use super::{
     Machine,
     Offers,
     Part,
+    Rows,
     Search,
     Stays,
     Tests,
@@ -57,6 +58,8 @@ pub struct Sends<'a> {
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// The other machine, or why there is none.
     pub machine: Result<Machine, Stays>,
+    /// What the runs need of it; none where a script there sets that.
+    pub rows: Option<Rows>,
     /// The folder that keeps which commits may go: the search passed all of each, or GitHub shows it.
     pub searched: PathBuf,
     /// Who hears what GitHub says of a commit that a run pushed.
@@ -205,13 +208,16 @@ impl Sends<'_> {
         waits: &Path,
     ) -> Result<Vec<Result<Came, Stays>>, Stays> {
         let machine = self.machine.as_ref().map_err(Stays::clone)?;
-        let (Some(job), Some(clone)) = (
+        let (Some(mut job), Some(clone)) = (
             Job::of_all(jobs),
             runs.first().map(|run| run.what.clone.as_path()),
         ) else {
             return Ok(Vec::new());
         };
         let opened = opened.unwrap_or_else(|| machine.call())?;
+        let typed = runs.iter().map(|run| &run.what.command[..]);
+        let rows = self.rows.as_ref();
+        job.row = rows.map(|rows| rows.of(&job.repo).needed_by(typed));
         let runner = &*self.runner;
         let git = Git::of(clone, runner);
         let joined = self.away().joined();

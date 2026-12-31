@@ -139,6 +139,8 @@ impl Case {
             }],
             users: Vec::new(),
             by_type: Vec::new(),
+            heads: Vec::new(),
+            outline: Vec::new(),
             gaps: Vec::new(),
         });
         let at = Head {
@@ -150,9 +152,8 @@ impl Case {
             length: ReviewLength::default(),
             callers: self.callers,
             taken: 0,
-            over: None,
         };
-        let beside = at.beside(&diff, Some(&answer), room, held.as_ref())?;
+        let beside = at.beside(&*diff, Some(&answer), room, held.as_ref())?;
         let printed = Printed::of(&Env::default());
         let text = Reading::of("", &diff, &beside, printed).parts().concat();
         let look = Look {

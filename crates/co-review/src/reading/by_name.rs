@@ -32,6 +32,7 @@ use crate::kept::{
     CodeAbove,
     CodeLook,
     Known,
+    PlainRead,
     code::{
         ItemAt,
         List,
@@ -45,6 +46,10 @@ const MOST: usize = 75_000;
 const MOST_ALONE: usize = 28_000;
 /// The most bytes of the places that are told beside code that stands alone: some 40 callers.
 const PLACES: usize = 4_000;
+/// The part of the room beside a plain answer that the names of what has none take at most, one of so many.
+const SHORT: usize = 4;
+/// What stands before these names.
+const NO_ROOM: &str = "\nNo room is left for the code of these. `co code <file>:<line>` prints it, of several places at once too.\n";
 /// The most places of a list whose line is read.
 const QUOTED: usize = 100;
 /// The most signs of the line at a place that stand there.
@@ -92,6 +97,21 @@ impl Wanted {
         format!("{} {}", self.command, self.place)
     }
 
+    /// Its line in the list of those that have no room beside a plain answer.
+    fn short(&self) -> String {
+        let own = self.around.reaches.changed.iter();
+        own.map(|one| format!("- `{}` {}\n", one.name, one.at))
+            .collect()
+    }
+
+    /// The line that stands for it where its reader has all of it.
+    fn names_held(&self) -> String {
+        let own = self.around.reaches.changed.iter();
+        let names = own
+            .map(|one| format!("\n`{}` {}: still the same as above\n", one.name, one.at));
+        names.collect()
+    }
+
     /// The command that prints what `group` has in the file of the first piece that is not among its `told` ones; none where all
     /// are.
     fn others(&self, group: &Group<'_>, told: usize) -> Option<String> {
@@ -128,6 +148,9 @@ pub struct ByName<'a> {
     quoted: BTreeMap<String, String>,
     /// The bytes that all of it may take.
     room: usize,
+    /// What stands beside it already, where it is told beside the answer of a plain command: then each item stands whole, also
+    /// where its reader has some lines of it, and one that they have whole is only named.
+    plain: Option<&'a PlainRead>,
 }
 
 /// What one call prints of them.
@@ -163,11 +186,15 @@ struct Asked<'a> {
     size: usize,
     /// Whether that stands whole.
     stands: bool,
+    /// Whether its reader has it, so that it is only named.
+    is_held: bool,
 }
 
 /// What is told so far.
 struct Telling<'a> {
     shown: Shown<'a>,
+    /// What its reader has.
+    above: Option<&'a CodeAbove>,
     /// The bytes that are left.
     left: usize,
 }
@@ -203,7 +230,17 @@ impl<'a> ByName<'a> {
             texts: code,
             quoted: texts(quoted)?,
             room: ByName::room(level, printed).saturating_sub(taken),
+            plain: None,
         })
+    }
+
+    /// The same beside the answer of a plain command, which showed `plain`, within `room` bytes.
+    pub fn beside(self, plain: &'a PlainRead, room: usize) -> ByName<'a> {
+        ByName {
+            room,
+            plain: Some(plain),
+            ..self
+        }
     }
 
     /// The bytes that an answer of `level` takes at most of what is `printed` at once.
@@ -219,46 +256,94 @@ impl<'a> ByName<'a> {
     /// All that a reader is told who has the code `above`. The items' own code goes before all that is around them, which has the
     /// same share of the room for each, and what one leaves goes to the next.
     pub fn told(&self, above: &CodeAbove) -> ToldCode {
+        let above = Some(above).filter(|above| !above.is_empty());
         let mut telling = Telling {
             shown: Shown::of(&[]),
+            above,
             left: self.room,
         };
-        telling.shown.above = Some(above).filter(|above| !above.is_empty());
+        telling.shown.above = above.filter(|_| self.plain.is_none());
+        // Beside a plain answer who uses it is told also where its code would take all of the room.
+        let mut for_lists = 0;
+        if self.plain.is_some() {
+            let has_lists = |wanted: &&Wanted| {
+                !Group::in_lines_around(&wanted.around, self.level).is_empty()
+            };
+            if self.items.iter().any(|wanted| has_lists(&wanted)) {
+                for_lists = self.room / 4;
+            }
+        }
+        telling.left -= for_lists;
         // Where not all has room, a line stands for each that has none.
         let own = |wanted: &'a Wanted| {
             let groups = Group::around(&wanted.around, self.level).into_iter();
             groups.filter(|group| group.section == Section::Change)
         };
-        let sizes = self.items.iter().flat_map(own);
+        let is_held = |wanted: &'a Wanted| {
+            let Some(above) = above.filter(|_| self.plain.is_some()) else {
+                return false;
+            };
+            let mut pieces = own(wanted).flat_map(|group| group.pieces);
+            pieces.all(|piece| {
+                let text = self.texts.get(&piece.at.file);
+                text.is_some_and(|text| {
+                    above.holds((&piece.at.file, text), &piece.lines())
+                })
+            })
+        };
+        let new = || self.items.iter().filter(|wanted| !is_held(wanted));
+        let sizes = new().flat_map(own);
         let sizes = sizes.map(|group| telling.shown.size(&group, &self.texts));
-        if sizes.sum::<usize>() > self.room {
-            let lines = self.items.iter().map(|wanted| {
+        if sizes.sum::<usize>() > telling.left {
+            let lines = new().map(|wanted| {
                 let pieces = own(wanted).flat_map(|group| group.pieces);
-                let lines =
-                    pieces.map(|one| one.has_no_room(false, &wanted.again()).len());
-                wanted.head.len() + lines.sum::<usize>()
+                match self.plain {
+                    Some(_) => wanted.short().len(),
+                    None => {
+                        let lines = pieces
+                            .map(|one| one.has_no_room(false, &wanted.again()).len());
+                        wanted.head.len() + lines.sum::<usize>()
+                    }
+                }
             });
-            telling.left = telling.left.saturating_sub(lines.sum());
+            // Beside a plain answer their lines leave most of the room to code.
+            let lines = match self.plain {
+                Some(_) => lines.sum::<usize>().min(self.room / SHORT) + NO_ROOM.len(),
+                None => lines.sum(),
+            };
+            telling.left = telling.left.saturating_sub(lines);
         }
         let mut asked = Vec::new();
         for wanted in self.items {
             let groups = Group::around(&wanted.around, self.level);
             let own = groups.iter().find(|group| group.section == Section::Change);
-            let size = own.map_or(0, |own| telling.shown.size(own, &self.texts));
-            let size = size + wanted.head.len();
+            let is_held = is_held(wanted);
+            let size = match is_held {
+                true => wanted.names_held().len(),
+                false => {
+                    own.map_or(0, |own| telling.shown.size(own, &self.texts))
+                        + wanted.head.len()
+                }
+            };
             let left = telling.left.checked_sub(size);
             telling.left = left.unwrap_or(telling.left);
             asked.push(Asked {
                 wanted,
                 size,
                 stands: left.is_some(),
+                is_held,
             });
         }
+        telling.left += for_lists;
         let count = asked.len();
         let text = (1..)
             .zip(&asked)
             .map(|(nth, one)| self.one(one, count - nth, &mut telling))
-            .collect();
+            .collect::<String>();
+        let text = match self.plain {
+            Some(_) => text + &self.without_room(&asked),
+            None => text,
+        };
         let Shown {
             lines, printing, ..
         } = telling.shown;
@@ -279,7 +364,11 @@ impl<'a> ByName<'a> {
         &self,
         asked: &Asked<'_>,
         to_come: usize,
-        Telling { shown, left: all }: &mut Telling<'_>,
+        Telling {
+            shown,
+            above,
+            left: all,
+        }: &mut Telling<'_>,
     ) -> String {
         let texts = &self.texts;
         let left = *all / (to_come + 1);
@@ -288,12 +377,19 @@ impl<'a> ByName<'a> {
         let (own, groups): (Vec<_>, Vec<_>) = Group::around(around, self.level)
             .into_iter()
             .partition(|group| group.section == Section::Change);
-        let mut item = head.clone();
-        for group in &own {
+        if self.plain.is_some() && !asked.stands && around.is_alone {
+            // One list names all of these.
+            return String::new();
+        }
+        let mut item = match asked.is_held {
+            true => asked.wanted.names_held(),
+            false => head.clone(),
+        };
+        for group in own.iter().filter(|_| !asked.is_held) {
             if asked.stands {
                 // It stands below its own name, and needs no other head.
                 item.extend(group.told(texts, shown, &[]).into_iter().skip(1));
-            } else {
+            } else if self.plain.is_none() {
                 let is_long = asked.size > self.room;
                 item.extend(
                     group
@@ -307,7 +403,16 @@ impl<'a> ByName<'a> {
             true => String::new(),
             false => Head::unknown(&around.reaches).concat(),
         };
-        let lists = Group::in_lines_around(around, self.level);
+        let mut lists = Group::in_lines_around(around, self.level);
+        if let Some(plain) = self.plain {
+            for group in &mut lists {
+                group.pieces.retain(|piece| {
+                    let line = usize::try_from(piece.at.line).unwrap_or_default();
+                    !plain.has(&piece.at.file, line)
+                });
+            }
+            lists.retain(|group| !group.pieces.is_empty());
+        }
         let item_at = own.iter().flat_map(|group| &group.pieces).next();
         let item_at = item_at.and_then(|piece| {
             Some(ItemAt {
@@ -341,12 +446,17 @@ impl<'a> ByName<'a> {
                     },
                 ),
             };
+            if self.plain.is_some()
+                && above.is_some_and(|above| !above.lacks_of(&list, item_at))
+            {
+                continue;
+            }
             let is_whole = list.lines.len() == list.count;
             let others = match self.level.around {
                 true => None,
                 false => asked.wanted.others(group, list.lines.len()),
             };
-            let list = shown.printing.list(shown.above, item_at, list);
+            let list = shown.printing.list(*above, item_at, list);
             // Beside all that stands around an item, where one of them has no line, none behind it has.
             room = if is_whole || !self.level.around {
                 room.saturating_sub(list.len())
@@ -383,6 +493,27 @@ impl<'a> ByName<'a> {
 }
 
 impl ByName<'_> {
+    /// Those of `asked` that have no room beside a plain answer, by a line each, as many as their share takes.
+    fn without_room(&self, asked: &[Asked<'_>]) -> String {
+        let without = asked.iter().filter(|one| !one.stands);
+        let lines: Vec<String> = without.map(|one| one.wanted.short()).collect();
+        if lines.is_empty() {
+            return String::new();
+        }
+        let mut left = self.room / SHORT;
+        let named = lines.iter().take_while(|line| {
+            let rest = left.checked_sub(line.len());
+            left = rest.unwrap_or_default();
+            rest.is_some()
+        });
+        let named: Vec<&str> = named.map(String::as_str).collect();
+        let more = match lines.len() - named.len() {
+            0 => String::new(),
+            more => List::more(more),
+        };
+        format!("{NO_ROOM}{}{more}", named.concat())
+    }
+
     /// A line for each piece of `group`, as many as `left` bytes take: where it stands with the line there, or beside all that
     /// stands around an item what it uses.
     fn lines(&self, group: &Group<'_>, mut left: usize) -> Vec<String> {

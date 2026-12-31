@@ -32,10 +32,10 @@ pub struct Offers<'o> {
 }
 
 impl Offers<'_> {
-    /// Each research with the chat that goes on with it: that of a free member of its role, before others one
-    /// that nothing `keeps` as it is: of one that is kept the exchange looks again soon. One that the exchange cannot begin with,
-    /// as `begins` tells, is passed over, and so is that of who asks there, while another of the role can come, now or once it is
-    /// free.
+    /// Each research with the chat that goes on with it: that of a free member of its role, before others one that nothing
+    /// `keeps` as it is, and of those the one that worked on it last. Of one that is kept the exchange looks again soon. One that
+    /// the exchange cannot begin with, as `begins` tells, is passed over, and so is that of who asks there, while another of the
+    /// role can come, now or once it is free.
     pub fn next(
         mut self,
         keeps: impl Fn(&str) -> Result<bool, Refusal>,
@@ -57,7 +57,10 @@ impl Offers<'_> {
                 CompanyRoles::position_of(&member.role) == action.role.as_str()
                     && self.roster.rest_of(&member.name).is_none()
             });
-            let of_role: Vec<&String> = of_role.map(|member| &member.session).collect();
+            let mut of_role: Vec<&String> =
+                of_role.map(|member| &member.session).collect();
+            let last = self.roster.last_in(action);
+            of_role.sort_by_key(|session| Some(session.as_str()) != last);
             let mut others = of_role.iter().filter(|one| !askers.contains(**one));
             let comes = |session: &String| {
                 let is_free =

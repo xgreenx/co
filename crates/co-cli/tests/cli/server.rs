@@ -89,3 +89,53 @@ fn the_program_names_the_clippy_that_it_carries() -> Outcome {
     assert_eq!(sum, empty);
     Ok(())
 }
+
+/// Breaks: ask for the settings of a company; read the list of one program as the other's; or say nothing of a test that is not
+/// built there.
+#[test]
+fn a_machine_without_a_company_names_the_picked_tests_that_it_built() -> Outcome {
+    let home = tempfile::tempdir()?;
+    // The first three bytes of the SHA-256 of `it_stands`, then of `shims::a_link_stands`.
+    let digests = "ndPMTEXL";
+    let nextest = r#"{"test-count":3,"rust-suites":{
+        "one":{"testcases":{"it_stands":{"ignored":false},"other":{"ignored":true}}},
+        "two":{"testcases":{"shims::a_link_stands":{"ignored":false},"it_stands":{"ignored":false}}}}}"#;
+    let cargo =
+        "it_stands: test\nother: test\nquick: benchmark\n\n2 tests, 1 benchmark\n";
+    let lacks = "1 of the 2 tests that this run keeps to are not built here by that name and do not run: code for another \
+                 system, or a test that a macro names\n";
+    for (lister, list, names, says, code) in [
+        (
+            "nextest",
+            nextest,
+            "it_stands\nshims::a_link_stands\n",
+            "",
+            0,
+        ),
+        ("cargo", cargo, "it_stands\n", lacks, 0),
+        ("nextest", cargo, "", "co server: ", 1),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["server", "picked", digests, lister])
+            .env_clear()
+            .env("HOME", home.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .ok_or("no input")?
+            .write_all(list.as_bytes())?;
+        let done = child.wait_with_output()?;
+        assert_eq!(String::from_utf8(done.stdout)?, names, "{lister}");
+        let said = String::from_utf8(done.stderr)?;
+        assert!(
+            said.starts_with(says) && said.is_empty() == says.is_empty(),
+            "{said}"
+        );
+        assert_eq!(done.status.code(), Some(code), "{lister}");
+    }
+    Ok(())
+}

@@ -1003,7 +1003,7 @@ fn a_compare_route_encodes_its_branch() {
 /// saying `body`.
 fn comment(author: &str, kind: &str, association: &str, body: &str) -> String {
     format!(
-        r#"{{"user": {{"login": "{author}", "type": "{kind}"}}, "author_association": "{association}", "created_at": "2026-12-18T04:47:44Z", "html_url": "{READABLE}#issuecomment-1", "body": "{body}"}}"#
+        r#"{{"user": {{"login": "{author}", "type": "{kind}"}}, "author_association": "{association}", "created_at": "2026-12-18T04:47:44Z", "updated_at": "2026-12-18T04:47:44Z", "html_url": "{READABLE}#issuecomment-1", "body": "{body}"}}"#
     )
 }
 
@@ -1031,7 +1031,7 @@ fn a_comment_on_a_line_is_read_with_its_review_and_its_place() {
     let on = |line: &str| {
         let written = comment("bo", "User", "COLLABORATOR", "Why this order?");
         let place = format!(
-            r#"{{"pull_request_review_id": 7, "path": "src/menu.rs", "line": {line}, "updated_at": "2026-12-18T04:47:44Z", "#
+            r#"{{"pull_request_review_id": 7, "path": "src/menu.rs", "line": {line}, "#
         );
         written.replacen('{', &place, 1)
     };
@@ -1161,7 +1161,7 @@ fn one_post_s_writer_is_read_where_it_stands() {
 #[test]
 fn a_comment_by_a_deleted_account_is_the_ghost_s() {
     let line = format!(
-        r#"[{{"user": null, "author_association": "NONE", "created_at": "2026-12-18T04:47:44Z", "html_url": "{READABLE}#issuecomment-1", "body": "gone"}}]"#
+        r#"[{{"user": null, "author_association": "NONE", "created_at": "2026-12-18T04:47:44Z", "updated_at": "2026-12-18T04:47:44Z", "html_url": "{READABLE}#issuecomment-1", "body": "gone"}}]"#
     );
     let script = ScriptedGh::new(&[Answer::ok(line)]);
 

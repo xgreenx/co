@@ -59,6 +59,7 @@ use co_slack::{
     SlackSettings,
     TalkBefore,
     TeamQuestion,
+    WhichForgottenRoute,
 };
 use co_store::{
     settings::Settings,
@@ -719,6 +720,23 @@ impl Serves for TellsForgotten {
     fn serve(&self, messages: Vec<ChatMessage>) -> Result<bool, HandedError> {
         let handed = self.0.file.read()?;
         Ok(messages.iter().any(|message| handed.is_forgotten(message)))
+    }
+}
+
+/// Tells the application which of some messages are forgotten.
+pub struct TellsWhichForgotten(pub Arc<ChatTasks>);
+
+impl Serves for TellsWhichForgotten {
+    type Route = WhichForgottenRoute;
+    type Error = HandedError;
+
+    fn serve(
+        &self,
+        mut messages: Vec<ChatMessage>,
+    ) -> Result<Vec<ChatMessage>, HandedError> {
+        let handed = self.0.file.read()?;
+        messages.retain(|message| handed.is_forgotten(message));
+        Ok(messages)
     }
 }
 

@@ -7,7 +7,7 @@
 # It says nothing that matters but the reason of a failure, in its last lines.
 set -euo pipefail
 co=$1 programs=$HOME/programs answers=$HOME/answers folder=$HOME/work/xgreenx/co/program
-mkdir -p "$programs" "$answers" "$HOME/checkout" "$folder" "$folder.made"
+mkdir -p "$programs" "$answers" "$HOME/checkout" "$folder"
 exec 9> "$folder.lock"
 flock 9
 # Another call may have brought it while this one waited. Its files are read all the same: who sends them breaks off otherwise.
@@ -24,9 +24,11 @@ rm -rf "$folder.new"
 bwrap --dev-bind / / --bind "$folder" "$HOME/checkout" --tmpfs /tmp --proc /proc --ro-bind /sys /sys --tmpfs /run/user \
   --ro-bind "$programs" "$programs" --ro-bind "$answers" "$answers" \
   --unsetenv XDG_RUNTIME_DIR --unsetenv DBUS_SESSION_BUS_ADDRESS --unshare-pid --die-with-parent \
-  --chdir "$HOME/checkout" --setenv MADE "$folder.made" -- \
-  timeout --kill-after=10 1800 /usr/local/bin/build-repositories xgreenx/co \
-  cargo build --release --locked -p co-cli --bin co < /dev/null 9>&-
+  --chdir "$HOME/checkout" --setenv PATH "$HOME/.cargo/bin:$PATH" -- \
+  timeout --kill-after=10 1800 bash -ec 'umask 022
+    rustup toolchain install --profile minimal
+    bash clippy/build.sh
+    cargo build --release --locked -p co-cli --bin co' < /dev/null 9>&-
 
 # Under its own name only once it is whole; a run that goes on keeps the files that it has open.
 new=$programs/$co.new

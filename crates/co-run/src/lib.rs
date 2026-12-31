@@ -64,13 +64,20 @@ pub use away::{
     Leaves,
     Look,
     Machine,
+    Made,
+    Name,
+    NoName,
+    NoPattern,
     Offers,
     Pack,
     Part,
+    Pattern,
     Reach,
     Readers,
     Reads,
     Relayed,
+    RepositoryRow,
+    Rows,
     RunFolder,
     RunFolderError,
     Search,
@@ -157,7 +164,12 @@ pub use mends::{
 };
 pub use parts::Parts;
 pub use picked::{
+    BuiltTests,
+    Digests,
+    Lister,
     NamesBeside,
+    NoDigests,
+    NoLister,
     PickedTests,
 };
 pub use pinned::{

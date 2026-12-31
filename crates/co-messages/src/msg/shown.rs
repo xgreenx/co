@@ -41,6 +41,28 @@ pub struct Shown {
     pub named: Vec<Received>,
 }
 
+/// The room for the text of a message that comes alone in one hook.
+#[derive(Clone, Copy, Debug)]
+pub struct TextRoom(HookRoom);
+
+impl TextRoom {
+    /// The most characters of a message's header line and what stands under its text.
+    const AROUND: usize = 600;
+
+    /// The room behind `opening`, which the text begins with.
+    pub fn behind(opening: &str) -> TextRoom {
+        let mut room = TextRoom(HookRoom::hook().less(TextRoom::AROUND));
+        room.0.take(Shown::HEADING);
+        room.take(opening);
+        room
+    }
+
+    /// Whether `lines` fit as the next ones, taking their room when they do.
+    pub fn take(&mut self, lines: &str) -> bool {
+        self.0.take(&Quoted(lines).to_string())
+    }
+}
+
 /// A message's header line, from its envelope's typed fields alone: its id, sender, address, labels, time and kind.
 pub struct Header<'a>(pub &'a Received);
 

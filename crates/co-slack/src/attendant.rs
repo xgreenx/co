@@ -657,14 +657,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             .filter_map(|remark| remark.passed_on.clone());
         let copied: BTreeSet<_> = named.collect();
         let copied: Vec<_> = copied.into_iter().collect();
-        // One question for all of them: a forgotten one is rare. Then one for each message, however many copies it has.
-        if !copied.is_empty() && self.team.forgot_any(&copied)? {
-            let mut forgotten = Vec::new();
-            for message in copied {
-                if self.team.forgot_any(slice::from_ref(&message))? {
-                    forgotten.push(message);
-                }
-            }
+        if !copied.is_empty() {
+            let forgotten = self.team.forgotten(&copied)?;
             talk.before.retain(|remark| {
                 !remark
                     .passed_on

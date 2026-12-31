@@ -473,6 +473,37 @@ impl Checkout {
         Ok(At::from(made))
     }
 
+    /// The newest commits up to `commit` that changed one of `paths`, newest first, merges aside, each with those of them that
+    /// it changed.
+    pub(crate) fn changed_by(
+        &self,
+        commit: &str,
+        paths: &[&str],
+    ) -> Result<Vec<(String, Vec<String>)>, ChangeError> {
+        let before = [
+            "--literal-pathspecs",
+            "-c",
+            "core.quotePath=false",
+            "log",
+            "--no-merges",
+            "--max-count=400",
+            "--date=short",
+            "--format=%x01%h %ad %s",
+            "--name-only",
+            commit,
+            "--",
+        ];
+        let args = [&before[..], paths].concat();
+        let done = self.git(&args, Env::current().real().for_repo())?;
+        let said = String::from_utf8_lossy(&done.checked()?.stdout).into_owned();
+        let commits = said.split('\u{1}').skip(1).filter_map(|told| {
+            let (commit, changed) = told.split_once('\n')?;
+            let changed = changed.lines().filter(|line| !line.is_empty());
+            Some((commit.to_owned(), changed.map(str::to_owned).collect()))
+        });
+        Ok(commits.collect())
+    }
+
     /// Where `head` left `base`'s branch, as GitHub diffs a PR: a base tip ahead of it shows none of its own commits.
     pub fn merge_base(&self, base: &str, head: &str) -> Result<String, ChangeError> {
         match self.fork(base, head)? {

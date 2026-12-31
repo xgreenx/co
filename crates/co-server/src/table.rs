@@ -2,7 +2,10 @@
 
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
+    path::{
+        Component,
+        PathBuf,
+    },
 };
 
 use co_core::{
@@ -10,10 +13,14 @@ use co_core::{
     ConfigError,
     HttpsAddress,
     Refuses,
+    Repo,
     attached::Sum,
-    checked_text,
 };
-use regex::Regex;
+use co_run::{
+    Name,
+    RepositoryRow,
+    Rows,
+};
 use serde::Deserialize;
 
 /// The file's name in the build folder.
@@ -23,8 +30,8 @@ const FILE: &str = "server.toml";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerTable {
-    /// The script that brings what a repository needs and starts its command, from the build folder on.
-    pub starts: PathBuf,
+    /// The script that sets what a repository needs and starts its command while there is no `usual`, from the build folder on.
+    pub starts: Option<PathBuf>,
     /// Ubuntu's packages, and those of `source`.
     #[serde(default)]
     pub packages: Vec<Name>,
@@ -40,9 +47,11 @@ pub struct ServerTable {
     /// What none of the above brings.
     #[serde(default)]
     pub need: Vec<Own>,
-    /// What the runs of a repository need, by its name.
+    /// What the runs of every repository need, below its own row. Without it no row is read, and `starts` sets all.
+    pub usual: Option<RepositoryRow>,
+    /// What the runs of a repository need beside that, by its name.
     #[serde(default)]
-    pub repository: BTreeMap<String, RepositoryRow>,
+    pub repository: BTreeMap<Repo, RepositoryRow>,
 }
 
 impl ServerTable {
@@ -51,7 +60,14 @@ impl ServerTable {
         let Some(table) = build.read_if_there::<ServerTable>(FILE)? else {
             return Ok(None);
         };
-        for (repository, row) in &table.repository {
+        let rows = table.repository.iter();
+        let rows = rows.map(|(repository, row)| (repository.to_string(), row));
+        let usual = table.usual.iter().map(|row| ("[usual]".to_owned(), row));
+        for (repository, row) in rows.chain(usual) {
+            let mut from = row.made.iter().map(|made| &made.from);
+            if from.any(|from| !ServerTable::lies_in(from)) {
+                return Err(TableError::Outside { repository });
+            }
             for (tool, version) in &row.tools {
                 let stands = table
                     .tool
@@ -59,7 +75,7 @@ impl ServerTable {
                     .any(|one| one.name == *tool && one.version == *version);
                 if !stands {
                     return Err(TableError::NoTool {
-                        repository: repository.clone(),
+                        repository,
                         tool: tool.clone(),
                         version: version.clone(),
                     });
@@ -67,6 +83,20 @@ impl ServerTable {
             }
         }
         Ok(Some(table))
+    }
+
+    /// Whether `from` names something, and nothing outside its repository.
+    fn lies_in(from: &[PathBuf]) -> bool {
+        let within = |part| matches!(part, Component::Normal(_) | Component::CurDir);
+        !from.is_empty() && from.iter().all(|path| path.components().all(within))
+    }
+
+    /// What the runs of all repositories need; none while the script sets that.
+    pub fn rows(self) -> Option<Rows> {
+        Some(Rows {
+            usual: self.usual?,
+            each: self.repository,
+        })
     }
 }
 
@@ -76,6 +106,14 @@ pub enum TableError {
     /// It does not read.
     #[error(transparent)]
     Config(#[from] ConfigError),
+    /// Something is made from nothing, or from what is not the repository's.
+    #[error(
+        "{FILE}: `from` of {repository} names no file, or one outside the repository"
+    )]
+    Outside {
+        /// The repository.
+        repository: String,
+    },
     /// A repository names a version that no `[[tool]]` brings.
     #[error("{FILE}: {repository} uses {tool} {version}, which no [[tool]] brings")]
     NoTool {
@@ -89,45 +127,6 @@ pub enum TableError {
 }
 
 impl Refuses for TableError {}
-
-/// A name or a version, which is one word of a shell and one part of a path.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-#[serde(try_from = "String")]
-pub struct Name(String);
-
-/// Why a word is no name.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is no name: letters, digits and `.+_-`, a letter or digit first")]
-pub struct NoName(String);
-
-checked_text!(
-    Name,
-    |text| {
-        text.starts_with(|sign: char| sign.is_ascii_alphanumeric())
-            && text
-                .chars()
-                .all(|sign| sign.is_ascii_alphanumeric() || ".+_-".contains(sign))
-    },
-    NoName,
-    NoName
-);
-
-/// A regular expression.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-#[serde(try_from = "String")]
-pub struct Pattern(String);
-
-/// Why a text is no pattern.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is no regular expression")]
-pub struct NoPattern(String);
-
-checked_text!(
-    Pattern,
-    |text| Regex::new(text).is_ok(),
-    NoPattern,
-    NoPattern
-);
 
 /// A place that packages come from.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -209,37 +208,4 @@ pub struct Own {
     /// Who runs both.
     #[serde(default, rename = "as")]
     pub user: User,
-}
-
-/// What the runs of one repository need. No run reads it yet: the script that `starts` names sets it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RepositoryRow {
-    /// The Rust toolchain of a repository without a `rust-toolchain.toml`.
-    pub toolchain: Option<Name>,
-    /// The versions of its tools.
-    #[serde(default)]
-    pub tools: BTreeMap<Name, Name>,
-    /// The variables of its runs.
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
-    /// What stands before its command starts, in this order.
-    #[serde(default)]
-    pub made: Vec<Made>,
-    /// The variable that names an empty database of the run's folder, where it needs one.
-    pub database: Option<Name>,
-    /// A name that one run holds at a time, such as a port that the tests fix.
-    pub alone: Option<Name>,
-}
-
-/// What a command makes from files, again only once these changed.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Made {
-    /// The files and folders.
-    pub from: Vec<PathBuf>,
-    /// The command, for a shell.
-    pub run: String,
-    /// The pattern of the commands that need it, on the words a member typed; each one without it.
-    pub when: Option<Pattern>,
 }
