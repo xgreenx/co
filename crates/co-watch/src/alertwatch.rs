@@ -837,7 +837,7 @@ pub struct AlertsTold {
 impl<K: Kube + Send + 'static> Duty for SiteAlerts<K> {
     const NAME: &'static str = "alerts";
     const EVERY: Duration = ALERT_WATCH;
-    /// An alert is told whatever else does not answer; one for a worker waits in its record.
+    /// An alert is told whatever else does not answer; one for a worker goes to a lead.
     const WAITS: bool = false;
     type Told = AlertsTold;
     type Error = Infallible;

@@ -23,7 +23,11 @@ use co_core::{
     RunError,
     System,
 };
-use co_fixtures::Program as _;
+use co_fixtures::{
+    Program as _,
+    logs::Warnings,
+};
+use co_sys::Used;
 use co_watch::{
     duty::{
         Duty,
@@ -205,6 +209,69 @@ fn a_watch_that_fails_keeps_its_pace() {
         duty.tried().len()
     };
     assert_eq!([0, 1, 59, 60].map(&mut tried_at), [2, 1, 1, 2]);
+}
+
+/// Break: log the error as the program wrote it, and the daemon's log keeps an address with its key.
+#[test]
+fn neither_the_log_nor_a_message_holds_an_address_that_a_program_names() {
+    let row = SITE.replace("[\"site\"]", "[\"https://node.example/KEY\"]");
+    let bench = Bench::new(&row.replace("\"3m\"", "\"0s\""));
+    let mut duty = bench.duty(System::default());
+    let pass = || duty.pass(&mut WatchesTold::default(), noon());
+    let (passed, log) = Warnings::during(pass);
+    assert_eq!(passed.expect("a pass"), []);
+    assert!(log.contains("a watch did not read"), "{log}");
+    let told = Failing::default().after(MANAGER, duty.tried(), noon());
+    let text = told.expect("a message").text;
+    for said in [log, text] {
+        assert!(
+            !said.contains("KEY") && said.contains("<removed>"),
+            "{said}"
+        );
+    }
+}
+
+/// Break: leave what the threads used with them, and the turn's line in the log says that it started no program.
+#[test]
+fn a_pass_counts_the_programs_that_it_ran() {
+    let other = SITE.replace("name = \"site\"", "name = \"other\"");
+    let bench = Bench::new(&format!("{SITE}{other}"));
+    fs::write(bench.at("site"), "").expect("the site");
+    System::tell_ended(Used::ended);
+    let before = Used::so_far();
+    bench
+        .duty(System::default())
+        .pass(&mut WatchesTold::default(), noon())
+        .expect("a pass");
+    assert_eq!((Used::so_far() - before).programs, 2);
+}
+
+/// Break: end the program alone, and what it left holds its output open until the deadline: one more process a minute.
+#[test]
+fn what_a_program_started_ends_with_it() {
+    let bench = Bench::new(&SITE.replace("\"show\"", "\"leaves\""));
+    bench
+        .at("build/checks/leaves")
+        .script("#!/bin/sh\nsleep 300 &\necho no answer\n")
+        .expect("a program");
+    let mut duty = bench.duty(System::default());
+    let tells = duty
+        .pass(&mut WatchesTold::default(), noon())
+        .expect("a pass");
+    assert!(one(&tells).text.contains("no answer"), "{tells:#?}");
+}
+
+/// Break: cut what a program prints at the bound of a standing, and two that differ past it are one.
+#[test]
+fn a_standing_past_the_bound_is_no_reading() {
+    let mut bench = Bench::new(&SITE.replace("\"3m\"", "\"0s\""));
+    for length in [4_001, 100_000] {
+        let told = bench.told_at(0, Some(&"x".repeat(length)));
+        let text = &one(&told).text;
+        assert!(text.contains("over 4000 characters"), "{text}");
+        bench.failing = Failing::default();
+        bench.told = WatchesTold::default();
+    }
 }
 
 /// A runner under which no program goes on before as many have begun.

@@ -685,7 +685,8 @@ impl WatcherSends {
     }
 
     /// Where a word for `address` about what `on` tells goes, which `acts` answer: for a single reader where [`About::goes_to`]
-    /// says. One that is for a worker and names no piece goes to a lead, and none goes out while it is not known who works on what.
+    /// says. One that is for a worker and names no piece goes to a lead; one that names a piece waits until it is known who works on
+    /// what.
     pub fn goes_to(
         &self,
         address: &str,
@@ -702,7 +703,7 @@ impl WatcherSends {
             (Ok(to), _) => self.reaches_worker(to)?,
             (Err(_), _) => false,
         };
-        if to_worker && !self.room.read(Mailroom::knows_runners) {
+        if to_worker && !is_bare && !self.room.read(Mailroom::knows_runners) {
             return Err(NoticeError::Unplaced);
         }
         Ok(match to.as_deref() {

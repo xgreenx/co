@@ -1263,7 +1263,7 @@ impl<R: RunReads> Runs<R> {
 impl<R: RunReads + Send + 'static> Duty for Runs<R> {
     const NAME: &'static str = "runs";
     const EVERY: Duration = RUN_WATCH;
-    /// The settings name who hears it; a word for a worker waits in its record.
+    /// The settings name who hears it; a word for a worker goes to a lead.
     const WAITS: bool = false;
     type Told = RunsTold;
     type Error = Infallible;

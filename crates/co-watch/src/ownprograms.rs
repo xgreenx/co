@@ -20,6 +20,8 @@ use regex::Regex;
 
 /// Their folder, from the main checkout's root.
 const PROGRAMS: &str = "build/checks";
+/// How many bytes of what a program prints are held, and as many of its errors: more than any reader of it takes.
+const HELD: u64 = 64 * 1024;
 /// The daemon's variables a program gets: whose home, where programs are, and the locale.
 const KEPT: [&str; 5] = ["HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE"];
 /// How many characters of a program's own words are told: the last ones, which say why.
@@ -67,7 +69,7 @@ impl OwnPrograms {
         }
     }
 
-    /// What `program` prints, run by `runner` with `args`.
+    /// What `program` prints, up to [`HELD`], run by `runner` with `args`. What it started ends with it.
     pub(crate) fn printed(
         &self,
         runner: &impl CommandRunner,
@@ -85,7 +87,8 @@ impl OwnPrograms {
             .chain(args.iter().cloned());
         let command = Command::new(argv, self.deadline)
             .cwd(&self.main)
-            .env(self.env.clone());
+            .env(self.env.clone())
+            .guest(HELD);
         let done = runner.run(&command)?.checked()?;
         let printed = String::from_utf8_lossy(&done.stdout);
         Ok(printed.trim().to_owned())

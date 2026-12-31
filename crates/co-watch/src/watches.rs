@@ -24,6 +24,7 @@ use co_core::{
     ProgramFile,
 };
 use co_messages::messages::record::Wake;
+use co_sys::Used;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -251,16 +252,19 @@ impl<R: CommandRunner + Sync> Watches<R> {
         thread::scope(|scope| {
             let reading: Vec<_> = due
                 .into_iter()
-                .map(|watch| (watch, scope.spawn(|| self.reading(watch))))
+                .map(|watch| {
+                    let reading = || (self.reading(watch), Used::so_far());
+                    (watch, scope.spawn(reading))
+                })
                 .collect();
             reading
                 .into_iter()
                 .map(|(watch, read)| {
-                    let read = read.join();
-                    (
-                        watch,
-                        read.unwrap_or_else(|broke| panic::resume_unwind(broke)),
-                    )
+                    let (read, used) = read
+                        .join()
+                        .unwrap_or_else(|broke| panic::resume_unwind(broke));
+                    Used::takes_on(used);
+                    (watch, read)
                 })
                 .collect()
         })
@@ -281,7 +285,7 @@ impl<R: CommandRunner + Sync> Watches<R> {
 impl<R: CommandRunner + Send + Sync + 'static> Duty for Watches<R> {
     const NAME: &'static str = "watches";
     const EVERY: Duration = DAY;
-    /// The settings name who hears it; a word for a worker waits in its record.
+    /// The settings name who hears it; a word for a worker goes to a lead.
     const WAITS: bool = false;
     type Told = WatchesTold;
     type Error = Infallible;
@@ -309,12 +313,13 @@ impl<R: CommandRunner + Send + Sync + 'static> Duty for Watches<R> {
         }
         let (mut tells, mut tried) = (Vec::new(), Vec::new());
         for (watch, read) in self.read(due) {
+            let read = read.map_err(|error| why(&error.to_string()));
             tried.push(Tried {
                 key: TryKey::of("watch", &watch.name),
                 what: format!("the watch `{}`, which can tell no alarm", watch.name),
                 to: watch.to.clone(),
                 patience: watch.patience,
-                failed: read.as_ref().err().map(|error| why(&error.to_string())),
+                failed: read.as_ref().err().cloned(),
             });
             next = next.min(watch.every.whole());
             let stands = told.0.entry(watch.name.clone());

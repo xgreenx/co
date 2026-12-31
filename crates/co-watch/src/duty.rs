@@ -326,8 +326,8 @@ impl Tell {
 /// once.
 ///
 /// A pass reads its source against `told`, the record the duty keeps between passes, and answers the messages to
-/// send. The daemon posts them in order, records each one posted, and once all are out saves `told` as the pass left
-/// it. A pass that fails or panics, or one whose post fails, leaves `told` as it was, so its news is told at the next
+/// send. The daemon posts them in order, one whose address can't be reached to a team lead, records each one posted, and
+/// once all are out saves `told` as the pass left it. A pass that fails or panics, or one whose post fails, leaves `told` as it was, so its news is told at the next
 /// pass; the messages it had already posted are not posted again then.
 pub trait Duty: Send + 'static {
     /// How long a duty rests after a pass, though news comes sooner: the next pass answers all that came by then. News after
@@ -754,7 +754,9 @@ impl Duties {
         for address in addresses {
             let mut after = failing.clone();
             if let Some(tell) = after.after(address, tried, self.clock.now())
-                && let Err(error) = self.tell_or_lead::<D>(&tell)
+                && let Err(error) = tell
+                    .log::<D>(&self.sends, &tell.address, &tell.text)
+                    .or_else(|error| self.tell_lead::<D>(&tell, error))
             {
                 tracing::warn!(duty = D::NAME, address, %error, "duties: what fails is told there at a later turn");
                 continue;
@@ -765,11 +767,12 @@ impl Duties {
         Ok(())
     }
 
-    /// Sends `tell`, to a team lead where its address can't be reached.
-    fn tell_or_lead<D: Duty>(&self, tell: &Tell) -> Result<(), NoticeError> {
-        let Err(error) = tell.log::<D>(&self.sends, &tell.address, &tell.text) else {
-            return Ok(());
-        };
+    /// Sends `tell` to a team lead, as `error` kept it from its address; refused with `error` where that is a team lead's.
+    fn tell_lead<D: Duty>(
+        &self,
+        tell: &Tell,
+        error: NoticeError,
+    ) -> Result<MessageId, NoticeError> {
         if tell.address == TEAM_LEAD {
             return Err(error);
         }
@@ -778,7 +781,7 @@ impl Duties {
             "**{} can't be reached: {error}.** For them:\n\n{}",
             tell.address, tell.text
         );
-        tell.log::<D>(&self.sends, TEAM_LEAD, &text).map(drop)
+        tell.log::<D>(&self.sends, TEAM_LEAD, &text)
     }
 
     fn pass<D: Duty>(&self, duty: &mut D) -> Result<Passed, TurnError> {
@@ -809,7 +812,9 @@ impl Duties {
             }
             match tell.log::<D>(&self.sends, &tell.address, &tell.text) {
                 Err(NoticeError::Unplaced) => return Ok(Passed::Unheard),
-                id => sent.push(id?),
+                // One address that nobody has holds up no other's message.
+                Err(error) => sent.push(self.tell_lead::<D>(tell, error)?),
+                Ok(id) => sent.push(id),
             }
             posted.push(out);
             record
