@@ -187,7 +187,7 @@ struct Judge {
 /// What the judge is asked beside a look.
 struct Beside {
     /// The rows of each request.
-    joint: Mutex<Option<Joint>>,
+    joint: Mutex<Result<Option<Joint>, Refusal>>,
     /// Which requests ended by now.
     ended: Mutex<Result<BTreeSet<PullRequestRef>, Refusal>>,
 }
@@ -195,7 +195,7 @@ struct Beside {
 impl Default for Beside {
     fn default() -> Beside {
         Beside {
-            joint: Mutex::default(),
+            joint: Mutex::new(Ok(None)),
             ended: Mutex::new(Ok(BTreeSet::new())),
         }
     }
@@ -232,7 +232,7 @@ impl LooksAtMerges for Judge {
     }
 
     fn joint(&self, _: &PullRequestRef) -> Result<Option<Joint>, Refusal> {
-        Ok(self.beside.joint.lock().whole().clone())
+        self.beside.joint.lock().whole().clone()
     }
 
     fn ended(&self, _: &[PullRequestRef]) -> Result<BTreeSet<PullRequestRef>, Refusal> {
@@ -742,10 +742,10 @@ impl Desk {
 
     /// Has the request hold rows of others beside `T-0001/Lock`, its author's, whether or not they are `filled`.
     fn is_joint(&self, filled: bool) {
-        *self.beside.joint.lock().whole() = Some(Joint {
+        *self.beside.joint.lock().whole() = Ok(Some(Joint {
             own: "T-0001/Lock".parse().expect("a row"),
             filled,
-        });
+        }));
     }
 
     /// The requests that the next pass of the duty judges, for which the judge says `says`, one after the other.
@@ -1050,7 +1050,7 @@ fn a_request_is_handed_in_and_merged_by_hand_once_nothing_else_is_missing() {
 
 /// Breaks, each in turn: ask while a row of another member lacks its word; ask nobody once the last one came; ask again at
 /// each push of the author's; keep it to itself once another row joined and said its own; leave the word where the rows of the
-/// others are; or send the hand-in of a ready one there.
+/// others are; send the hand-in of a ready one there; or tell nobody anything where a plan does not read.
 #[test]
 fn the_author_of_a_joint_request_is_called_to_hand_it_in_wherever_their_chat_is() {
     let desk = Desk::open();
@@ -1095,7 +1095,11 @@ fn the_author_of_a_joint_request_is_called_to_hand_it_in_wherever_their_chat_is(
     assert_eq!(calls(&mut told, &pushed), []);
     desk.is_joint(true);
     is_called(calls(&mut told, &pushed));
-    is_called(calls(&mut told, &lacking("", &[line])));
+    is_called(calls(&mut told, &lacking("", slice::from_ref(&line))));
+
+    desk.hears(&mut told, lacking("", &[]));
+    *desk.beside.joint.lock().whole() = Err(Refusal::new("the plan does not read"));
+    assert_eq!(calls(&mut told, &lacking("", &[line])).len(), 1);
 }
 
 /// Breaks, each in turn: ask for the merge line of a request that somebody merged a moment ago; take what was not told for

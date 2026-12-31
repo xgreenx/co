@@ -66,7 +66,14 @@ impl<J: LooksAtMerges> Duty for FirstLooks<J> {
         self.looks.judges_due()?;
         let limits = &self.settings.now().limits;
         let judge = self.looks.judge();
-        let joint = |pr: &PullRequestRef| judge.joint(pr);
+        // One plan that does not read keeps nothing from the authors of the others.
+        let joint = |pr: &PullRequestRef| {
+            let read = judge.joint(pr);
+            read.unwrap_or_else(|why| {
+                tracing::warn!(%pr, %why, "co_watch::firstlooks: whose rows a request holds is not known");
+                None
+            })
+        };
         let mut tells = told.tells(self.looks.found(), &joint, &self.staff, limits)?;
         if tells.is_empty() {
             return Ok(Vec::new());

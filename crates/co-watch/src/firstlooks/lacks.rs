@@ -135,17 +135,14 @@ impl Awaits {
         }
     }
 
-    /// What `reader` reads of `pr`, which holds the rows of `joint`, of which `new` is new to them.
+    /// What `reader` reads of `pr`, of which `new` is new to them. `calls` is there where it calls its author to hand in rows of others.
     fn says(
         &self,
         pr: &PullRequestRef,
         reader: Reader,
         new: &[&Lack],
-        joint: Option<&Joint>,
+        calls: Option<&Joint>,
     ) -> String {
-        let hands_in = new
-            .iter()
-            .any(|lack| lack.mover == Mover::Author(Does::HandIn));
         let at = self.head.as_ref();
         let short = at.map_or_else(String::new, |sha| format!(" at {}", sha.short_sha()));
         let list = |lacks: &mut dyn Iterator<Item = &Lack>| -> String {
@@ -162,18 +159,18 @@ impl Awaits {
             ),
         };
         said.push_str(&list(&mut new.iter().copied()));
-        if hands_in && self.is_draft() {
+        if calls.is_some() && self.is_draft() {
             said.push_str(
                 "\nIt holds rows of other members, and each of them said how to see theirs live: once your part is done, only \
                  your hand-in is missing.",
             );
         }
-        if hands_in || self.mover == Mover::Author(Does::HandIn) {
+        if calls.is_some() || self.mover == Mover::Author(Does::HandIn) {
             said.push_str(&format!(
                 "\n`co pr hand {pr} --last` hands it in and ends your turn."
             ));
         }
-        if let Some(Joint { own, .. }) = joint.filter(|_| hands_in) {
+        if let Some(Joint { own, .. }) = calls {
             said.push_str(&format!(
                 " Where your chat is on another piece, `co take {} {}` goes back there first.",
                 own.task, own.row
@@ -205,7 +202,7 @@ impl LacksTold {
     pub(crate) fn tells(
         &mut self,
         found: Vec<(PullRequestRef, Option<Awaits>)>,
-        joint: &dyn Fn(&PullRequestRef) -> Result<Option<Joint>, Refusal>,
+        joint: &dyn Fn(&PullRequestRef) -> Option<Joint>,
         staff: &KeptStaff,
         limits: &StaffLimits,
     ) -> Result<BTreeMap<PullRequestRef, Vec<Tell>>, Refusal> {
@@ -220,7 +217,7 @@ impl LacksTold {
                 continue;
             };
             let joint = match awaits.lacks_hand_in() {
-                true => joint(&pr)?,
+                true => joint(&pr),
                 false => None,
             };
             let joint = joint.as_ref();
@@ -255,7 +252,7 @@ impl LacksTold {
                     let Some(to) = hearers.of_reader(reader, &pr, calls) else {
                         continue;
                     };
-                    let says = awaits.says(&pr, reader, &new, joint);
+                    let says = awaits.says(&pr, reader, &new, calls);
                     let of_pr = tells.entry(pr.clone()).or_default();
                     of_pr.push(Tell::act(to, says, Wake::Now));
                 }
