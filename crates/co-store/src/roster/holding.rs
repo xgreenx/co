@@ -378,25 +378,13 @@ impl Roster {
         }
     }
 
-    /// The actions that a command of the member `name` may be started from: those that the conversation of its chat knows, the
-    /// one that it was given last first, without the work on another row than `row`, which the command names. None for a chat
-    /// whose conversation nobody wrote down, while another one lies there for its summary, and for one that is no member.
-    pub(crate) fn may_start(
-        &self,
-        name: &str,
-        row: Option<(&TaskId, &str)>,
-    ) -> Vec<&Action> {
-        let session = self.member(name).map(|member| member.session.as_str());
-        let session = session.filter(|session| {
-            self.running.contains_key(*session) && !self.lent.contains_key(*session)
-        });
-        let known = session.and_then(|session| self.in_chat(session));
-        let mut known = known.unwrap_or_default();
-        known.retain(|action| match (&action.act, row) {
-            (Act::Work(on), Some((task, row))) => on.task == *task && on.row == row,
-            _ => true,
-        });
-        known
+    /// The actions that a command in the chat of `session` may be started from: those that its conversation knows, the one that it
+    /// was given last first. None for a chat whose conversation nobody wrote down, and while another one lies there for its summary.
+    pub(crate) fn may_start(&self, session: &str) -> Vec<&Action> {
+        let is_known =
+            self.running.contains_key(session) && !self.lent.contains_key(session);
+        let known = is_known.then(|| self.in_chat(session)).flatten();
+        known.unwrap_or_default()
     }
 
     /// Whether a content that knows `action` lies in no chat that runs: another chat can go on in it.

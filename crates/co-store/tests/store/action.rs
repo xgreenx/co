@@ -355,11 +355,13 @@ fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
     let review = &"developer/review/C-0001".to_owned();
     let of = task.parse()?;
     // What each take left the conversation with, the row that the command names, and what it is started from.
-    let cases: [(Takes<'_>, Option<&str>, Option<&String>); 14] = [
+    let cases: [(Takes<'_>, Option<&str>, Option<&String>); 17] = [
         (&[&[menu]], None, Some(menu)),
         (&[&[menu]], Some("Menu"), Some(menu)),
-        (&[&[menu]], Some("Till"), None),
-        (&[&[review]], Some("Menu"), Some(review)),
+        (&[&[menu]], Some("Till"), Some(till)),
+        (&[&[menu]], Some("Fee"), None),
+        (&[&[review]], Some("Menu"), Some(menu)),
+        (&[&[review]], Some("Oven"), Some(review)),
         (&[&[menu, till]], None, Some(menu)),
         (&[&[menu], &[menu, till]], None, Some(till)),
         (&[&[menu], &[menu, till]], Some("Menu"), Some(menu)),
@@ -369,6 +371,7 @@ fn a_command_is_started_from_the_newest_open_piece_of_its_conversation()
         (&[&[fee]], None, None),
         (&[&[menu], &[menu, review]], None, Some(menu)),
         (&[&[menu], &[menu, review]], Some("Menu"), Some(menu)),
+        (&[&[menu], &[menu, review]], Some("Till"), Some(till)),
         (&[&[fee], &[fee, review]], None, Some(review)),
     ];
     for (takes, row, told) in cases {

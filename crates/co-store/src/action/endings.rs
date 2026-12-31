@@ -89,27 +89,44 @@ impl<'s> Endings<'s> {
         })
     }
 
-    /// The action that a command of the member `name`, which may name a `row`, is started from: of those that the conversation of
-    /// its chat knows, by `roster`, the work given last on a row that goes on and is theirs. Without one it is the other action
-    /// given last, such as a review: that may be over, since no log of a task is read. None where nobody can tell.
+    /// The action that a command of the member `name`, which may name a `row`, is started from: the work on that row, else the work
+    /// that the conversation of its chat was given last, by `roster`, each where the row goes on and is theirs. Without one it is
+    /// the other action given last, such as a review: that may be over, since no log of a task is read. None where nobody can tell.
     pub fn started_from(
         &mut self,
         roster: &Roster,
         name: &str,
         row: Option<(&TaskId, &str)>,
     ) -> Result<Option<Action>, StoreError> {
+        let Some(member) = roster.member(name) else {
+            return Ok(None);
+        };
+        let named = row.map(|(task, row)| Subtask {
+            task: task.clone(),
+            row: row.to_owned(),
+        });
+        if let Some(row) = &named
+            && self.goes_on(row, name)?
+        {
+            return Ok(Some(Action::work(member.role.as_str(), row.clone())));
+        }
         let mut other = None;
-        for action in roster.may_start(name, row) {
-            let Act::Work(row) = &action.act else {
-                other = other.or(Some(action));
-                continue;
-            };
-            let row = self.planned(row)?;
-            if row.is_some_and(|row| !row.ended() && row.owned_by(name)) {
-                return Ok(Some(action.clone()));
+        for action in roster.may_start(&member.session) {
+            match &action.act {
+                Act::Work(row) if named.is_none() && self.goes_on(row, name)? => {
+                    return Ok(Some(action.clone()));
+                }
+                Act::Work(_) => {}
+                _ => other = other.or(Some(action)),
             }
         }
         Ok(other.cloned())
+    }
+
+    /// Whether `row` has not ended and is the member's `name`, by its plan.
+    fn goes_on(&mut self, row: &Subtask, name: &str) -> Result<bool, StoreError> {
+        let row = self.planned(row)?;
+        Ok(row.is_some_and(|row| !row.ended() && row.owned_by(name)))
     }
 
     /// Whether `row` is over by its plan; none where that has no such row.
