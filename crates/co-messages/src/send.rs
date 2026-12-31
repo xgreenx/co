@@ -236,6 +236,15 @@ pub(crate) struct Resolves {
     pub(crate) files: Vec<Attached>,
 }
 
+/// The members whose chats could come to a research, by session.
+#[derive(Default)]
+struct Comers {
+    /// Those at work: the first of them who is free goes on with it.
+    awake: Vec<String>,
+    /// Those at rest, where nobody is at work: the question waits for them.
+    asleep: Vec<PassedOver>,
+}
+
 /// A message as it was logged.
 pub(crate) struct Logged {
     /// Who it reached.
@@ -264,17 +273,18 @@ impl Sending {
         })
     }
 
-    /// The members that a question at `action`, a research, waits for because all who could come to it are at rest; none for any
-    /// other action. Refused where nobody ever could: the staff has none of that role, or the settings `set` have none of
-    /// their chats change its conversation.
-    fn asleep_for(
+    /// Who could come to a question of `sender` at `action`, a research; nobody for any other action. Who asks answers it only
+    /// where nobody else could. Refused where nobody ever could: the staff has none of that role, or the settings `set` have none
+    /// of their chats change its conversation.
+    fn comers(
         &self,
         reach: &Reach,
-        action: &Action,
+        (sender, action): (&str, &Action),
         set: &SettingsSet,
-    ) -> Result<Vec<PassedOver>, Refusal> {
+    ) -> Result<Comers, Refusal> {
+        let mut comers = Comers::default();
         if !matches!(action.act, Act::Research(_)) {
-            return Ok(Vec::new());
+            return Ok(comers);
         }
         let role = action.role.as_str();
         if reach.standing_in(role).next().is_none() {
@@ -296,9 +306,19 @@ impl Sending {
                 Exchanges::FILE
             )));
         }
-        let asleep: Option<Vec<PassedOver>> =
-            able.map(|member| reach.directory.resting(member)).collect();
-        Ok(asleep.unwrap_or_default())
+        for member in able {
+            match reach.directory.resting(member) {
+                Some(rest) => comers.asleep.push(rest),
+                None => comers.awake.push(member.clone()),
+            }
+        }
+        if !comers.awake.is_empty() {
+            comers.asleep.clear();
+        }
+        if comers.awake.len() > 1 {
+            comers.awake.retain(|member| member != sender);
+        }
+        Ok(comers)
     }
 
     /// Logs `ask` from the asking member, resolving `resolves` for it. That ask is read under the mailroom's lock, so
@@ -352,14 +372,14 @@ impl Sending {
             .as_ref()
             .and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
-        let mut asleep = Vec::new();
+        let mut comers = Comers::default();
         let mut research = None;
         let (address, to) = match answers {
             Some(session) => (ask.address, vec![session]),
             None if let Some(typed) = typed => {
                 let action = self.open_action(asking, typed)?;
-                asleep = self.asleep_for(&reach, &action, &set)?;
                 let member = asking.member.as_str();
+                comers = self.comers(&reach, (member, &action), &set)?;
                 if self
                     .room
                     .read(|mailroom| mailroom.is_run_by(&action, member))
@@ -393,6 +413,12 @@ impl Sending {
             // An answer sent as a notice is an acknowledgement: it rides, where any other answer prompts its asker.
             Kind::Notice if answer => Some(Wake::Ride),
             Kind::Ask(_) | Kind::Answer | Kind::Notice | Kind::Offer => None,
+        };
+        let Comers { awake, asleep } = comers;
+        // A notice alone has nobody come.
+        let comes = match ask.kind {
+            Kind::Ask(_) => Reach::sessions(&awake)?,
+            Kind::Answer | Kind::Notice | Kind::Prompt | Kind::Offer => Vec::new(),
         };
         let asked = merge.as_ref().map(|merge| merge.pr.clone());
         let files = resolves
@@ -558,6 +584,12 @@ impl Sending {
                 .or(Some(at))
         };
         let unopened = self.unopened(&sent, &sessions);
+        let comes = match sessions.is_empty() {
+            true => comes,
+            false => Vec::new(),
+        };
+        let comes = comes.iter().map(|one| reach.directory.name_of(one));
+        let comes = comes.collect();
         let to = sessions
             .into_iter()
             .zip(parked)
@@ -586,6 +618,7 @@ impl Sending {
                 action: sent.action(),
                 unopened,
                 passed_over,
+                comes,
                 draft: None,
                 question: None,
                 line: sent.follows.filter(|_| notice),

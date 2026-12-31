@@ -490,6 +490,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         to: vec![recipient("dev-3", true), later],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        comes: Vec::new(),
         draft: None,
         question: None,
         line: None,
@@ -536,25 +537,48 @@ fn sent_to(number: &str, name: &str) -> SentTo {
         action: None,
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        comes: Vec::new(),
         draft: None,
         question: None,
         line: None,
     }
 }
 
-/// Break: print the address alone, and its sender believes that somebody reads it.
+/// Breaks: print the address alone, and its sender believes that somebody reads it; or say that it waits where somebody comes.
 #[test]
-fn a_send_to_a_piece_of_work_says_who_works_on_it_or_that_nobody_does() {
-    for (to, said) in [
-        (Vec::new(), "nobody works on it now, so it waits there"),
-        (vec![recipient("dev-3", false)], "dev-3 works on it"),
+fn a_send_to_a_piece_of_work_says_who_works_on_it_or_comes_to_it_or_that_nobody_does() {
+    for (to, comes, said) in [
+        (
+            Vec::new(),
+            Vec::new(),
+            "nobody works on it now, so it waits there",
+        ),
+        (
+            Vec::new(),
+            vec!["dev-3"],
+            "nobody works on it now, and dev-3 goes on with it once free",
+        ),
+        (
+            Vec::new(),
+            vec!["dev-3", "dev-4"],
+            "nobody works on it now, and the first free one of dev-3, dev-4 goes on with it",
+        ),
+        (
+            vec![recipient("dev-3", false)],
+            Vec::new(),
+            "dev-3 works on it",
+        ),
     ] {
+        let comes = comes
+            .into_iter()
+            .map(|name: &str| name.parse().expect("a name"));
         let sent = SentTo {
             action: Some("developer/work/T-0001/Menu".parse().expect("an action")),
             id: id("M-74007"),
             to,
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            comes: comes.collect(),
             draft: None,
             question: None,
             line: None,
@@ -591,6 +615,7 @@ fn a_sender_is_told_that_the_request_is_a_draft() {
         to: vec![recipient("dev-3", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        comes: Vec::new(),
         draft: Some(
             "https://github.com/ada/company/pull/9"
                 .parse()
@@ -644,6 +669,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         to: vec![recipient("dev-3", false)],
         unopened: vec![id("M-74001"), id("M-74002")],
         passed_over: Vec::new(),
+        comes: Vec::new(),
         draft: None,
         question: None,
         line: None,
@@ -716,6 +742,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         to: vec![recipient("manager", true)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        comes: Vec::new(),
         draft: None,
         question: None,
         line: None,
@@ -903,6 +930,7 @@ impl<'a> Merging<'a> {
             to: vec![recipient("manager", false)],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            comes: Vec::new(),
             draft: None,
             question: None,
             line: None,
@@ -1464,6 +1492,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         to: vec![stopped, recipient("dev-4", true), left],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        comes: Vec::new(),
         draft: None,
         question: None,
         line: None,
@@ -2563,6 +2592,7 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
         to: vec![recipient("dev-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        comes: Vec::new(),
         draft: None,
         question,
         line: None,
@@ -2608,6 +2638,7 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
         to: Vec::new(),
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        comes: Vec::new(),
         draft: None,
         question: None,
         line: None,
@@ -2693,6 +2724,7 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
         to: Vec::new(),
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        comes: Vec::new(),
         draft: None,
         question: None,
         line: None,

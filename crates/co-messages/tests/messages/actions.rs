@@ -701,19 +701,28 @@ fn a_message_where_nobody_will_read_it_is_refused_with_whom_to_write_to() {
 }
 
 /// Breaks: refuse a question where nobody works on it yet; ring somebody at other work for it; keep it from who comes to it;
-/// or let one wait for a role that nobody has, or whose chats never change their conversation.
+/// let one wait for a role that nobody has, or whose chats never change their conversation; or tell its sender of nobody who
+/// comes, of who asks itself, or of somebody for a notice, which has nobody come.
 #[test]
 fn a_question_waits_for_its_role_in_a_place_of_its_own() {
     let desk = desk();
     desk.room.runs(&[(ROW, ME)]);
     let sent = desk.to(LEAD, RESEARCH, words()).expect("a question");
     assert!(sent.to.is_empty() && sent.passed_over.is_empty());
+    let comes = |sent: &SentTo| -> Vec<String> {
+        sent.comes.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(comes(&sent), ["me", "other"]);
+    let own = desk.to(ME, RESEARCH, words()).expect("a question of one");
+    assert_eq!(comes(&own), ["other"]);
+    let notice = desk.to(LEAD, RESEARCH, Kind::Notice).expect("a notice");
+    assert_eq!(comes(&notice), [""; 0]);
     assert_eq!(desk.unread(ME), []);
     let waits = |desk: &Desk| desk.room.read(Mailroom::unrun_research);
     desk.to(LEAD, RESEARCH, words()).expect("another one");
     let asked = AskedResearch {
         action: action_of(RESEARCH),
-        askers: [LEAD.to_owned()].into(),
+        askers: [LEAD.to_owned(), ME.to_owned()].into(),
     };
     assert_eq!(waits(&desk), [asked]);
     desk.room.runs(&[(RESEARCH, OTHER)]);
