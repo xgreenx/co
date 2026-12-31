@@ -1,5 +1,5 @@
-//! What the duties try and can't do, and the duties that can't start: each such thing is told once to its address after
-//! an hour, and once when it works again.
+//! What the duties try and can't do, and the duties that can't start: each such thing is told once to its address after its
+//! patience, an hour for most, and once when it works again.
 
 use std::{
     collections::BTreeMap,
@@ -84,6 +84,7 @@ impl Tries {
             key: key.clone(),
             what,
             to: to.to_owned(),
+            patience: PATIENCE,
             failed: None,
         });
         for why in failed {
@@ -103,8 +104,8 @@ impl Tries {
     }
 }
 
-/// How long a thing fails before its address hears of it.
-const PATIENCE: SignedDuration = SignedDuration::from_hours(1);
+/// How long a thing fails before its address hears of it, where nothing else is said.
+pub const PATIENCE: SignedDuration = SignedDuration::from_hours(1);
 
 /// A thing a duty tried at its last turn, such as the read of a cluster, and what came of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +116,8 @@ pub struct Tried {
     pub what: String,
     /// The address that hears of it.
     pub to: String,
+    /// How long it fails before that address hears of it.
+    pub patience: SignedDuration,
     /// Why it failed; none where it worked.
     pub failed: Option<String>,
 }
@@ -187,7 +190,7 @@ impl Failing {
                 told,
                 what: Some(one.what.clone()),
             });
-            if failure.told || now.duration_since(failure.since) < PATIENCE {
+            if failure.told || now.duration_since(failure.since) < one.patience {
                 continue;
             }
             failure.told = true;
@@ -206,7 +209,7 @@ impl Failing {
         let mut said = Vec::new();
         if !failing.is_empty() {
             said.push(format!(
-                "**Failing for an hour.** You hear once when it works.{failing}"
+                "**Failing.** You hear once when it works.{failing}"
             ));
         }
         if !works.is_empty() {
@@ -237,6 +240,7 @@ impl Starts {
             key: TryKey::only(name),
             what: format!("the daemon's settings, so {off}"),
             to: TEAM_LEAD.to_owned(),
+            patience: PATIENCE,
             failed,
         });
         read.unwrap_or_default()

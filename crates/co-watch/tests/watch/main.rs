@@ -118,4 +118,5 @@ mod unseated;
 mod versioncosts;
 mod waiting;
 mod watcher;
+mod watches;
 mod weekly;

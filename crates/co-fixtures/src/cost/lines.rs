@@ -602,6 +602,7 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it reads one small file for each open request, whatever tasks there are",
     ),
     ("unmerged", "it reads nothing and turns one switch off"),
+    ("watches", "it starts the programs that the settings name"),
     (
         "weekly-pace",
         "it reads what the accounts used, out of transcripts",

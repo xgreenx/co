@@ -108,6 +108,7 @@ use crate::{
     },
     tried::{
         Failing,
+        PATIENCE,
         Tried,
         TryKey,
     },
@@ -724,6 +725,7 @@ impl Duties {
             key: TryKey::TURN,
             what: format!("the daemon's duty `{}`", D::NAME),
             to: TEAM_LEAD.to_owned(),
+            patience: PATIENCE,
             failed,
         };
         let (passed, tried) = match passed {

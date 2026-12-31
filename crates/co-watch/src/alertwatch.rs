@@ -57,6 +57,7 @@ use crate::{
     },
     quote::Quote,
     tried::{
+        PATIENCE,
         Tried,
         TryKey,
     },
@@ -313,6 +314,7 @@ impl AlertSource {
                 key: TryKey::of("alerts", &cluster.deployment),
                 what: format!("the alerts of {}", cluster.deployment),
                 to: self.to.clone(),
+                patience: PATIENCE,
                 failed: read.as_ref().err().map(ToString::to_string),
             });
             let now = match read {

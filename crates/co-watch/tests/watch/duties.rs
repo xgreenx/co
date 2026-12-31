@@ -132,6 +132,7 @@ use co_watch::{
         RunsTold,
     },
     tried::{
+        PATIENCE,
         Tried,
         TryKey,
     },
@@ -892,6 +893,7 @@ fn an_address_that_cannot_be_reached_makes_no_other_hear_twice() {
         key: TryKey::of("thing", what),
         what: what.to_owned(),
         to: to.to_owned(),
+        patience: PATIENCE,
         failed: Some("no answer".to_owned()),
     };
     let mut trying = Trying(vec![
