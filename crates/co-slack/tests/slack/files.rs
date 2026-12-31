@@ -612,6 +612,29 @@ fn a_file_inside_a_mail_is_named_beside_the_words_of_the_mail_alone() {
     assert_eq!(names(quote), ["Refund", "inside an e-mail: in.png"]);
 }
 
+/// Break: name each file of an e-mail in its quote, and one with many of long names leaves the team nothing of the thread.
+#[test]
+fn an_e_mail_of_many_files_leaves_the_thread_its_room() {
+    let long = "b".repeat(200);
+    let inside = inside("F0IN", PICTURE.len()).replace("in.png", &long);
+    let refused = Reply(200, "", r#"{"ok":false,"error":"not_visible"}"#);
+    let mail = holding(&vec![inside; 400]);
+    let slack = slack(&[(REPLIES, &[mail]), (INFO, &[refused])]);
+    let mut office = Office::that_reads(Ask::Question);
+    office.knows = false;
+    let came = on_a_mail(slack, office);
+    let context = came.office.did().into_iter().find_map(|did| match did {
+        Did::Asked(question) => Some(question.context),
+        _ => None,
+    });
+    let context = context.expect("it went to the team");
+    let [_, quote] = &context.before[..] else {
+        panic!("{context:?}")
+    };
+    assert_eq!(quote.words, Some(ChatWords::from(MAIL.to_owned())));
+    assert_eq!((quote.files.len(), context.cut), (10, 0));
+}
+
 /// A file inside an e-mail as Slack lists it, with its id.
 fn inside(id: &str, size: usize) -> String {
     format!(
