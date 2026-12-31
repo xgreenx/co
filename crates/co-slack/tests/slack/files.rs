@@ -116,6 +116,13 @@ impl Came {
         file.content.clone()
     }
 
+    /// What there is of the files inside the e-mail of the one question.
+    fn inside(&self) -> Vec<FileContent> {
+        let read = &self.office.read()[0];
+        let inside = read[1..].iter();
+        inside.map(|file| file.content.clone()).collect()
+    }
+
     /// The files that went to the team.
     fn handed(&self) -> Vec<GivenFile> {
         let did = self.office.did();
@@ -588,13 +595,6 @@ fn holding(inside: &[String]) -> Reply {
     mailed(&mail(&format!(r#"{ORDER},"attachments":[{inside}]"#)))
 }
 
-/// What there is of the files inside the e-mail of the one question.
-fn contents_inside(came: &Came) -> Vec<FileContent> {
-    let read = &came.office.read()[0];
-    let inside = read[1..].iter();
-    inside.map(|file| file.content.clone()).collect()
-}
-
 /// Breaks: go to the address in the e-mail's list; or lose one that has no id or another form.
 #[test]
 fn a_file_inside_a_mail_is_read_where_slack_says_that_it_lies() {
@@ -606,7 +606,7 @@ fn a_file_inside_a_mail_is_read_where_slack_says_that_it_lies() {
     let came = on_a_mail(slack, Office::that_reads(Ask::Question));
     let left = FileContent::Left(LeftOut::Unoffered);
     let read = FileContent::Read(PICTURE.to_vec().into());
-    assert_eq!(contents_inside(&came), [read, left.clone(), left]);
+    assert_eq!(came.inside(), [read, left.clone(), left]);
     let asked = (
         "T0-F0IN/in.png".to_owned(),
         "Bearer xoxb-made-up".to_owned(),
@@ -626,7 +626,7 @@ fn a_file_inside_a_mail_that_lies_elsewhere_gets_no_token() {
             .holding("in.png", PICTURE);
         let came = on_a_mail(slack, Office::that_reads(Ask::Question));
         let left = FileContent::Left(LeftOut::Unoffered);
-        assert_eq!(contents_inside(&came), [left], "{file}");
+        assert_eq!(came.inside(), [left], "{file}");
         assert_eq!(came.asked, [], "{file}");
     }
 }
@@ -649,12 +649,7 @@ fn a_file_inside_a_mail_that_slack_does_not_show_says_why() {
         let mail = holding(&[inside("F0IN", PICTURE.len())]);
         let slack = slack(&[(REPLIES, &[mail]), (INFO, &[reply])]);
         let came = on_a_mail(slack, Office::that_reads(Ask::Question));
-        assert_eq!(
-            contents_inside(&came),
-            [FileContent::Left(why)],
-            "{}",
-            reply.2
-        );
+        assert_eq!(came.inside(), [FileContent::Left(why)], "{}", reply.2);
     }
 }
 
@@ -662,13 +657,14 @@ fn a_file_inside_a_mail_that_slack_does_not_show_says_why() {
 #[test]
 fn a_file_inside_a_mail_that_slack_refuses_takes_a_place() {
     let refused = Reply(200, "", r#"{"ok":false,"error":"not_visible"}"#);
-    let mut files = vec![inside("F0IN", PICTURE.len()); 4];
+    // The e-mail itself takes the first place.
+    let mut files = vec![inside("F0IN", PICTURE.len()); 3];
     files.push(inside("F0FIFTH", PICTURE.len()));
     let slack = slack(&[(REPLIES, &[holding(&files)]), (INFO, &[refused])]);
     let came = on_a_mail(slack, Office::that_reads(Ask::Question));
-    let mut left = vec![FileContent::Left(LeftOut::Unoffered); 4];
+    let mut left = vec![FileContent::Left(LeftOut::Unoffered); 3];
     left.push(FileContent::Left(LeftOut::Many));
-    assert_eq!(contents_inside(&came), left);
+    assert_eq!(came.inside(), left);
 }
 
 /// Break: ask Slack for each file that an e-mail names, also for those that there is no room for.
@@ -684,7 +680,7 @@ fn slack_is_asked_for_no_file_inside_a_mail_that_has_no_room() {
     let read = FileContent::Read(PICTURE.to_vec().into());
     let [large, many] = [LeftOut::Large, LeftOut::Many].map(FileContent::Left);
     assert_eq!(
-        contents_inside(&came),
+        came.inside(),
         [large, read.clone(), read.clone(), read, many]
     );
 }
