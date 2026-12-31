@@ -6,7 +6,6 @@ use std::path::{
     PathBuf,
 };
 
-use co_callers::Meant;
 use co_core::Home;
 
 use crate::{
@@ -181,30 +180,43 @@ impl Lines {
         if !uses && (names.is_empty() || self.is_marked(conversation, KNOWN)) {
             return None;
         }
-        let told = match uses {
-            true => None,
-            false => {
-                let folder = call.works_in(cwd, home)?;
-                let indexed = Indexed::at(&folder, None, company, |_| None)
-                    .inspect_err(|error| {
-                        tracing::debug!(%error, "co hook: no index tells the searched names");
-                    })
-                    .ok()??;
-                let mut names = names.into_iter();
-                let name =
-                    names.find(|name| indexed.meant(name, None) != Meant::Nothing)?;
-                let line = format!(
-                    "`co code {name}`, typed in the clone, prints it whole with the places that call it, in one call. `--in <file or \
-                     folder>` looks there alone, for a text too, and `--around` adds its types and its tests. It takes several names, \
-                     and of a file it prints the outline."
-                );
-                Some(Some(line).filter(|line| fits(line))?)
-            }
-        };
-        let is_new = self.mark(conversation, KNOWN).unwrap_or_else(|error| {
+        if uses {
+            self.knows_code(conversation);
+            return None;
+        }
+        let folder = call.works_in(cwd, home)?;
+        let indexed = Indexed::at(&folder, None, company, |_| None)
+            .inspect_err(|error| {
+                tracing::debug!(%error, "co hook: no index tells the searched names");
+            })
+            .ok()??;
+        self.tells_code(conversation, &indexed.knows(&names)?, fits)
+    }
+
+    /// The line that names `co code` to who searched for `name`, which an index holds, where `conversation` does not know the
+    /// command. One that does not `fit` waits for a later search.
+    pub(crate) fn tells_code(
+        &self,
+        conversation: &Conversation,
+        name: &str,
+        fits: impl FnOnce(&str) -> bool,
+    ) -> Option<String> {
+        if self.is_marked(conversation, KNOWN) {
+            return None;
+        }
+        let line = format!(
+            "`co code {name}`, typed in the clone, prints it whole with the places that call it, in one call. `--in <file or \
+             folder>` looks there alone, for a text too, and `--around` adds its types and its tests. It takes several names, \
+             and of a file it prints the outline."
+        );
+        (fits(&line) && self.knows_code(conversation)).then_some(line)
+    }
+
+    /// Notes that `conversation` knows the command, and says whether that is new.
+    fn knows_code(&self, conversation: &Conversation) -> bool {
+        self.mark(conversation, KNOWN).unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook: the mark of `co code` did not write");
             false
-        });
-        told.filter(|_| is_new)
+        })
     }
 }
