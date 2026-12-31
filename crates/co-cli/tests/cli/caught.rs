@@ -186,6 +186,7 @@ impl Chat {
             .env("HOME", self.home.path())
             .env("CO_STORE", self.tasks.path())
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev")
+            .env("CO_OUTPUT_SHOWN", "128000")
             .env(CLAUDE_CHILD, "1");
         command
     }
