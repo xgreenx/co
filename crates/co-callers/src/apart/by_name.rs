@@ -195,7 +195,7 @@ impl Item {
 
 impl Index {
     /// What `word` means in `files`, or in all where these are none: a file by its path or the end of that, a line of one as
-    /// `<file>:<line>`, or a name by its last parts, which may begin with `crate` or with its package.
+    /// `<file>:<line>`, or a name by its last parts, which may begin with `crate` or with the folder of its package.
     pub fn meant(&self, word: &str, files: Option<&BTreeSet<String>>) -> Meant {
         let word = word.trim_start_matches("./");
         if word.is_empty() {

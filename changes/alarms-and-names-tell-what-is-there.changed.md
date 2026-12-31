@@ -1,5 +1,5 @@
 - **`co code` finds a function by its bare name where its contract has several of that name,** and a name that begins with `crate::`
-  or with its package.
+  or with the folder of its package, such as `gate_keeper::` for `crates/gate-keeper`.
 - **A verdict with `--last` leaves the turn open where other reviewers ask for a change,** so that its writer can answer whether it
   stands.
 - **Who is told that every review of a branch is in reads who merges it:** the roles of the merge gate, a manager alone, or the
