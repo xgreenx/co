@@ -82,6 +82,8 @@ use crate::{
 const SIGNS: usize = 12;
 /// The file in the home's cache with a line for each look that took too long.
 const LATE: &str = "co/plain/late.jsonl";
+/// The file beside it with a line for each look that failed, and why.
+const FAILED: &str = "co/plain/failed.jsonl";
 /// How long a look that takes too long has to end once told.
 const GRACE: Duration = Duration::from_millis(100);
 /// The programs whose files are not of this machine, and `co`, which knows what it printed.
@@ -465,6 +467,13 @@ struct Late {
     within: u128,
 }
 
+/// A look that failed, as a line of [`FAILED`].
+#[derive(Debug, Serialize)]
+struct Failed {
+    at: Timestamp,
+    why: String,
+}
+
 impl HookAdditions<'_> {
     /// The look for the whole functions of which `call` showed a part; none where the settings do not switch it on, or where the
     /// call shows no code.
@@ -497,7 +506,15 @@ impl HookAdditions<'_> {
         let told = self
             .beside((text, seen), most, look)
             .unwrap_or_else(|error| {
-                tracing::debug!(%error, "co hook: no whole function is told");
+                tracing::warn!(%error, "co hook: no whole function is told");
+                let failed = Failed {
+                    at: self.company.now(),
+                    why: error.to_string(),
+                };
+                let noted = Kept(&self.home.cache(FAILED)).append(&failed);
+                if let Err(error) = noted {
+                    tracing::warn!(%error, "co hook: a failed look is not noted");
+                }
                 Told::Nothing
             });
         match (told, roomy) {

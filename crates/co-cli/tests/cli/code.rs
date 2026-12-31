@@ -42,7 +42,10 @@ use co_cli::cmd::hook::{
         ToolResponse,
     },
     searched::Searches as _,
-    triggers::Table,
+    triggers::{
+        PlainCode,
+        Table,
+    },
 };
 use co_core::{
     Build,
@@ -1793,8 +1796,7 @@ impl Plain<'_> {
 
     /// What `co hook post` adds to the answer of `call`, beside it or behind its output, which stays as it was.
     fn told_of(&self, call: ToolCall) -> Outcome<String> {
-        let stdout = call.tool_response.as_ref();
-        let stdout = stdout.and_then(|answer| answer.stdout.clone());
+        let stdout = call.tool_response.clone().and_then(ToolResponse::shown);
         let stdout = stdout.unwrap_or_default();
         let (beside, reads) = self.answers(call)?;
         let Some(reads) = reads else {
@@ -1865,8 +1867,20 @@ impl Plain<'_> {
             additional_context,
             updated_tool_output,
         } = output.hook_specific_output;
-        let reads = updated_tool_output.and_then(|answer| answer.stdout);
+        let reads = updated_tool_output.and_then(ToolResponse::shown);
         Ok((additional_context, reads))
+    }
+}
+
+trait Shows {
+    /// What the tool showed.
+    fn shown(self) -> Option<String>;
+}
+
+impl Shows for ToolResponse {
+    fn shown(self) -> Option<String> {
+        let file = self.file.map(|file| file.content);
+        self.stdout.or(self.content).or(file)
     }
 }
 
@@ -2044,6 +2058,69 @@ fn functions_without_room_are_named() -> Outcome {
     Ok(())
 }
 
+/// Breaks: stop at the length of a hook's own text beside the Read and the Grep tool; lose what they showed; or go past what
+/// Claude Code shows of the Grep tool, which then reads next to nothing of it.
+#[test]
+fn the_tools_that_read_have_room_behind_their_answers() -> Outcome {
+    let line = "    let kept = Kept;";
+    for (tool, long, is_whole) in [
+        ("Read", 15_000, true),
+        ("Read", 100_000, true),
+        ("Grep", 15_000, true),
+        ("Grep", 25_000, false),
+    ] {
+        let world = World::adding()?;
+        let filler = format!("    // {}\n", "x".repeat(90)).repeat(long / 98);
+        let code = format!("fn start() {{\n{line}\n{filler}    last();\n}}\n");
+        fs::write(world.clone.join("src/main.rs"), &code)?;
+        let head = world.clone.commit_all("a long function");
+        let world = World { head, ..world };
+        let last = u32::try_from(code.lines().count())?;
+        world.keeps(&[Of("start", "src/main.rs", [1, 1, last], false, false, &[])])?;
+        let (input, answer) = match tool {
+            "Read" => (
+                ToolInput {
+                    file_path: Some(
+                        world.clone.join("src/main.rs").display().to_string(),
+                    ),
+                    ..ToolInput::default()
+                },
+                ToolResponse {
+                    file: Some(ReadText {
+                        content: line.to_owned(),
+                    }),
+                    ..ToolResponse::default()
+                },
+            ),
+            _ => (
+                ToolInput {
+                    pattern: Some("let kept".to_owned()),
+                    path: Some("src".to_owned()),
+                    ..ToolInput::default()
+                },
+                ToolResponse {
+                    content: Some(format!("src/main.rs:2:{line}")),
+                    ..ToolResponse::default()
+                },
+            ),
+        };
+        let told = Plain::of(&world).told_of(ToolCall {
+            tool_name: tool.to_owned(),
+            tool_input: input,
+            tool_response: Some(answer),
+            ..ToolCall::default()
+        })?;
+        assert_eq!(
+            told.contains("    last();"),
+            is_whole,
+            "{tool} {long}: {told}"
+        );
+        assert!(told.contains("`start`"), "{tool} {long}: {told}");
+        assert!(tool == "Read" || told.len() < 20_000, "{}", told.len());
+    }
+    Ok(())
+}
+
 /// Breaks: bring nothing beside an output that is cut to its ends; or count the middle, which nobody read, as read.
 #[test]
 fn a_cut_output_brings_the_functions_of_its_ends() -> Outcome {
@@ -2074,7 +2151,7 @@ fn a_cut_output_brings_the_functions_of_its_ends() -> Outcome {
     Ok(())
 }
 
-/// Breaks: look outside the system's lock where the settings have one and its files are missing; or leave something behind where a
+/// Breaks: look outside the system's lock where the settings have one and its files are missing, or say nowhere why; or leave something behind where a
 /// look is cut off.
 #[test]
 fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
@@ -2094,6 +2171,8 @@ fn a_missing_lock_brings_nothing_and_a_cut_look_leaves_nothing() -> Outcome {
     let plain = Plain::of(&world);
     let told = plain.adds("sed -n 3,7p src/main.rs", &cut(3..8))?;
     assert_eq!(told, "");
+    let failed = Home::at(world.folder.path()).cache("co/plain/failed.jsonl");
+    assert_eq!(fs::read_to_string(failed)?.lines().count(), 1);
     Ok(())
 }
 
@@ -2148,6 +2227,10 @@ fn a_look_has_a_time_that_leaves_the_hook_its_own() -> Outcome {
         let read = Table::of(&Build::at(folder.path().to_owned()));
         assert_eq!(read.is_ok(), is_read, "{within}");
     }
+    let [one, three, eight, ten] = [1, 3, 8, 10].map(Duration::from_secs);
+    assert_eq!(PlainCode::left(three, one), three);
+    assert_eq!(PlainCode::left(three, eight), one);
+    assert_eq!(PlainCode::left(three, ten), Duration::ZERO);
     Ok(())
 }
 
