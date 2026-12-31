@@ -52,8 +52,8 @@ pub struct Owed {
 pub enum About {
     /// A finding.
     Finding(Tags),
-    /// One that they were sent and that is no longer asked for, and why.
-    TakenBack(Tags, String),
+    /// One that they were told of and that is no longer asked for, and why.
+    TakenBack(Tags, String, Told),
     /// One that they were told of and that a later verdict found not mended.
     StillOpen(Tags, Told),
     /// Their words.
@@ -99,7 +99,7 @@ impl Owed {
     pub fn kept(&self, repo: &Repo, closed: &[ClosedPaths]) -> Option<Kept> {
         let (About::Finding(tags)
         | About::StillOpen(tags, _)
-        | About::TakenBack(tags, _)) = &self.about
+        | About::TakenBack(tags, ..)) = &self.about
         else {
             return None;
         };
@@ -111,7 +111,10 @@ impl Owed {
         }
         match (tags.goes_out, &self.about) {
             (Some(why), _) if why != GoesOut::Yes => Some(Kept::Marked(why)),
-            (_, About::StillOpen(_, Told::Apart)) => Some(Kept::Apart),
+            (
+                _,
+                About::StillOpen(_, Told::Apart) | About::TakenBack(_, _, Told::Apart),
+            ) => Some(Kept::Apart),
             // Its place alone was read there before.
             (None, About::TakenBack(..)) | (Some(_), _) => None,
             (None, _) => Some(Kept::Unsaid),
@@ -235,7 +238,6 @@ impl Task {
         let mut owed: Vec<Owed> = Vec::new();
         for one in &found {
             let item = OwedItem::Finding(one.raised.clone());
-            let was_sent = matches!(self.owed_end(pr, &item), Some(OwedEnd::Sent(_)));
             let why = match one.became {
                 None if is_open(&item) => {
                     owed.push(Owed {
@@ -275,12 +277,15 @@ impl Task {
                 // Its words name a message or a decision of ours, which say nothing to them.
                 Some(Became::Wrong(_) | Became::Decided(_)) => String::new(),
             };
+            let Some((_, how)) = told.get(&item) else {
+                continue;
+            };
             let item = OwedItem::TakenBack(one.raised.clone());
-            if was_sent && is_open(&item) {
+            if is_open(&item) {
                 owed.push(Owed {
                     item,
                     role: Some(one.role.clone()),
-                    about: About::TakenBack(one.tags.clone(), why),
+                    about: About::TakenBack(one.tags.clone(), why, *how),
                 });
             }
         }

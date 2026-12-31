@@ -313,7 +313,7 @@ pub struct Raised {
 pub enum OwedItem {
     /// To read this finding.
     Finding(Raised),
-    /// To read that this one, which they were sent, is no longer asked for.
+    /// To read that this one, which they were told of, is no longer asked for.
     TakenBack(Raised),
     /// To read that this one, which they were told of, is not mended yet.
     StillOpen {

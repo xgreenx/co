@@ -848,39 +848,62 @@ impl Company<'_> {
             .paused
             .map(|_| self.store.as_ref().roster())
             .transpose()?;
-        let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_deref()?);
+        let id = rewrite.task_id.as_str();
+        let last = self.edited_plan(rewrite)?;
+        let edited = match &last {
+            Some(last) => last.edited(&self.store.text(id, file)?),
+            None => None,
+        };
+        // What an edit past `co` left was judged by nobody yet, so each check compares with the plan before it.
+        let before = match &last {
+            Some(last) => last.text().to_owned(),
+            None => write.text(id, file)?,
+        };
+        let refused = |refusal: Refusal| -> CompanyError {
+            match &edited {
+                Some(edited) => refusal.and(Refusal::new(format!(
+                    "plan.md was edited past `co plan`, and this write is judged for that too: {edited}. Put it right in a \
+                     write of the whole plan."
+                ))),
+                None => refusal,
+            }
+            .into()
+        };
         let names = self.build.role_names()?;
         // A missing plan reads as an empty text, so each fault here is one of the store.
         let others = |id: &str| Ok::<_, CompanyError>(self.store.as_ref().plan(id)?);
         let over = |held: &str| -> Result<String, CompanyError> {
-            if let Some(refusal) = given(held) {
-                return Err(refusal.into());
+            let given = |roster: &Roster| rewrite.pause_refusal(&before, &task, roster);
+            if let Some(refusal) = roster.as_deref().and_then(given) {
+                return Err(refused(refusal));
+            }
+            if let Some(refusal) = rewrite.noted(&before) {
+                return Err(refused(refusal));
             }
             let text = rewrite.over(held)?;
-            if let Some(refusal) = rewrite.typed(held, others)? {
-                return Err(refusal.into());
+            if let Some(refusal) = rewrite.typed(&before, others)? {
+                return Err(refused(refusal));
             }
-            if let Some(refusal) = self.stepless(rewrite, held) {
-                return Err(refusal.into());
+            if let Some(refusal) = self.stepless(rewrite, &before) {
+                return Err(refused(refusal));
             }
             Ok(rewrite.keyed(text, &names))
         };
-        if rewrite.file == HandFile::Plan
-            && let Some(refusal) = Company::unknown_features(write, rewrite)?
-        {
-            return Err(refusal.into());
+        if let Some(refusal) = Company::unknown_features(write, rewrite, &before)? {
+            return Err(refused(refusal));
         }
-        if let Some(refusal) = self.unbound(write, rewrite, &task)? {
-            return Err(refusal.into());
+        if let Some(refusal) = self.unbound(write, rewrite, (&task, &before))? {
+            return Err(refused(refusal));
         }
-        let id = rewrite.task_id.as_str();
         let split = match rewrite.file {
             HandFile::Plan if self.config.routing.asks_split => {
                 let held = write.text(id, file)?;
                 let text = over(&held)?;
-                let split = rewrite.split_line(&task, &held, &text).map_err(Box::new)?;
+                let split = rewrite
+                    .split_line(&task, &before, &text)
+                    .map_err(Box::new)?;
                 if let Some(split) = &split {
-                    self.answers_near(rewrite, split, (&held, &text))?;
+                    self.answers_near(rewrite, split, (&before, &text))?;
                 }
                 split
             }
@@ -893,14 +916,14 @@ impl Company<'_> {
                 self.step_rows(write, rewrite, &over(&held)?)?
             }
         };
-        let (before, after) = write.replace(id, file, over, file.name())?;
+        let (held, after) = write.replace(id, file, over, file.name())?;
         // The plan reads so by a hand edit, which decides nothing until `co plan` wrote it.
-        if rewrite.file == HandFile::Plan
-            && before == after
-            && !LastPlanned::of(self.store, id)?.is(&after)
-        {
+        if held == after && last.is_some() {
             write.records(id, file, file.name())?;
         }
+        let took_over = last
+            .as_ref()
+            .and_then(|last| last.taken_over(&held, &after));
         let lost = Company::steps_lost(write, rewrite.task_id, &steps)?;
         write.add_task_rows(id, &steps, "steps")?;
         let mut owes = Vec::new();
@@ -921,9 +944,35 @@ impl Company<'_> {
             file: rewrite.file,
             before,
             after,
+            took_over,
             owes,
             lost,
         })
+    }
+
+    /// The plan that `rewrite` goes over as `co plan` last wrote it, where its file was edited past `co` since; none for any other
+    /// file. The file on the disk tells, since a write may have changed the plan itself before.
+    pub(crate) fn edited_plan<'r>(
+        &self,
+        rewrite: &Rewrite<'r>,
+    ) -> Result<Option<LastPlanned<'r>>, CompanyError> {
+        if rewrite.file != HandFile::Plan {
+            return Ok(None);
+        }
+        let id = rewrite.task_id.as_str();
+        let last = LastPlanned::of(self.store, id)?;
+        let is_edited = !last.is(&self.store.text(id, TaskFile::Plan)?);
+        Ok(is_edited.then_some(last))
+    }
+
+    /// What `rewrite` over `held` is judged by: the text of [`Company::edited_plan`] where there is one, else `held`.
+    pub(crate) fn judged_from(
+        &self,
+        rewrite: &Rewrite<'_>,
+        held: String,
+    ) -> Result<String, CompanyError> {
+        let last = self.edited_plan(rewrite)?;
+        Ok(last.map_or(held, |last| last.text().to_owned()))
     }
 
     /// Records each row that was over in the plan `before` and is open in the one `after`, which `write` put in its place.

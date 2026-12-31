@@ -436,3 +436,34 @@ fn two_new_rows_say_once_what_they_share() -> Outcome {
     writes("none")?;
     Ok(())
 }
+
+/// Break: add the column to a plan that was edited by hand, and each of its rows counts as edited there.
+#[test]
+fn a_row_adds_no_column_to_a_plan_that_was_edited_by_hand() -> Outcome {
+    let desk = Desk::committed()?;
+    desk.co("manager")
+        .plan(&desk.rewrite(HandFile::Spec, SPEC, None))?;
+    let held = unshared(&[("Stream", REPO, "Talk")]);
+    desk.co("manager")
+        .plan(&desk.rewrite(HandFile::Plan, &held, None))?;
+    let edited = held.replace("it bakes", "it bakes twice");
+    fs::write(desk.path("plan.md"), &edited)?;
+    let cells = [NewCell {
+        heading: "shares".to_owned(),
+        text: "–".to_owned(),
+    }];
+    let row = RowWrite {
+        row: "Stream",
+        below: None,
+        cells: &cells,
+        more: None,
+        steps: None,
+    };
+    let refused = desk
+        .co("manager")
+        .plan_row(desk.id(), row, SplitAnswer::Missing)
+        .refused();
+    assert!(refused.contains("adds the column `shares`"), "{refused}");
+    assert_eq!(desk.file("plan.md"), edited);
+    Ok(())
+}

@@ -517,6 +517,8 @@ pub struct Stop {
     pub why: String,
     /// Who lifts it, where its cause says more than its kind.
     by: Option<Mover>,
+    /// How many answers of its author a reviewer has still to judge, where that is what it lacks.
+    answers: usize,
     /// The part of `why` that stays while it stands; none where that is all of it.
     fault: Option<String>,
 }
@@ -545,6 +547,7 @@ impl Stop {
             kind,
             why,
             by: None,
+            answers: 0,
             fault: None,
         }
     }
@@ -573,6 +576,11 @@ impl Stop {
     /// Who lifts it.
     pub(crate) fn mover(&self) -> Mover {
         self.by.clone().unwrap_or_else(|| self.kind.mover())
+    }
+
+    /// How many answers of its author wait for a reviewer's judgement; 0 where it lacks something else.
+    pub(crate) fn answers(&self) -> usize {
+        self.answers
     }
 
     /// Whether it lacks an approve that a reviewer gives, or their judgement of an answer, which they give with an
@@ -1459,8 +1467,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 linted: None,
             };
             let unjudged = self.unjudged(github, at)?;
-            stops.extend(unjudged.map(|waits| {
-                Stop::new(StopKind::Review, format!("{}.", waits.why)).by(waits.by)
+            stops.extend(unjudged.map(|waits| Stop {
+                answers: waits.answers,
+                ..Stop::new(StopKind::Review, format!("{}.", waits.why)).by(waits.by)
             }));
             let unfitting = self.unfitting(github, at)?;
             stops.extend(unfitting.into_iter().map(|Unfitting { why, by }| {

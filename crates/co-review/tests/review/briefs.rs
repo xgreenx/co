@@ -56,6 +56,7 @@ fn planned(before: &str, after: &str) -> Planned {
         file: HandFile::Plan,
         before: before.to_owned(),
         after: after.to_owned(),
+        took_over: None,
         owes: Vec::new(),
         lost: Vec::new(),
     }

@@ -583,6 +583,47 @@ fn a_finding_is_taken_back_at_a_place_where_another_stays_with_us() -> Outcome {
     Ok(())
 }
 
+/// The author never heard of the finding, and its reviewer withdraws it: the lead ends it as the ask says. Break: refuse `kept` for
+/// one that is taken back, or put its words into the draft.
+#[test]
+fn a_finding_that_its_author_never_heard_of_ends_with_a_word_of_the_lead() -> Outcome {
+    let coworker = Coworker::new();
+    coworker.is_reviewed();
+    for one in coworker.task().owed(&pull(URL), &[]) {
+        let ended = OwedEnded {
+            url: pull(URL),
+            item: one.item.clone(),
+            end: OwedEnd::Kept("it waits for the owner".to_owned()),
+        };
+        coworker.spoken.desk.records([ended.into()]);
+        let OwedItem::Finding(raised) = one.item else {
+            panic!("{one:?}");
+        };
+        if raised.finding != 2 {
+            continue;
+        }
+        let became = Became::Withdrawn("The log holds no key.".to_owned());
+        let withdrawn = Verdict {
+            judged: vec![Judged { raised, became }],
+            ..verdict_of("security-auditor", Decision::Approve)
+        };
+        let desk = &coworker.spoken.desk;
+        let auditor = session("local_auditor");
+        desk.case
+            .folder
+            .append(&desk.case.task, &auditor, withdrawn.into(), None)?;
+    }
+    coworker.draft()?;
+    let text = fs::read_to_string(coworker.path())?;
+    assert!(!text.contains("The log holds no key."), "{text}");
+    coworker.keeps_the_other();
+    let ask = ReplyAsk::of(&coworker.draft()?.0)?;
+    assert_eq!(coworker.sends("team-lead", &ask)?, None);
+    assert_eq!(coworker.posted(), [""; 0]);
+    assert_eq!(coworker.owed(), 0);
+    Ok(())
+}
+
 /// Breaks: leave the author of a request owed for ever where no App posts, or say that something was posted.
 #[test]
 fn a_lead_without_an_app_says_where_they_posted_it() -> Outcome {

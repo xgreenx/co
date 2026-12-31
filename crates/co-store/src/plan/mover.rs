@@ -76,6 +76,8 @@ pub enum Comes {
     GitHub,
     /// The merge of another request.
     Other(PullRequestRef),
+    /// The owner's answer to a question that was put to them.
+    Answer,
     /// A run that passes on the branch it goes into.
     Base,
     /// Its merge, which nothing keeps back.
@@ -96,6 +98,8 @@ pub struct Lack {
     pub unoffered: bool,
     /// Whether it is an approve: of the groups that `mover` names, or of any reviewer where that names none.
     pub approve: bool,
+    /// How many answers of its author wait for the judgement of those groups, where that is all that lacks of the approve.
+    pub answers: usize,
 }
 
 /// A request that holds rows of other members beside its author's.
@@ -188,6 +192,7 @@ impl fmt::Display for Comes {
             Comes::Lints => "waits for the lints",
             Comes::GitHub => "waits for GitHub to say whether it merges",
             Comes::Other(pr) => return write!(f, "waits for the merge of {pr}"),
+            Comes::Answer => "waits for the owner's answer",
             Comes::Base => "waits for a run that passes on the branch it goes into",
             Comes::Merge => "merges by itself",
         })
@@ -252,7 +257,7 @@ impl Mover {
             Mover::Author(Does::HandIn) => 9,
             Mover::Holder => 10,
             Mover::Nobody(Comes::Checks | Comes::Lints | Comes::GitHub) => 11,
-            Mover::Nobody(Comes::Other(_)) => 12,
+            Mover::Nobody(Comes::Other(_) | Comes::Answer) => 12,
             Mover::Nobody(Comes::Base) => 13,
             Mover::Owner => 14,
             Mover::Manager => 15,
@@ -274,6 +279,7 @@ impl fmt::Display for Mover {
             Mover::Manager => "a manager merges it",
             Mover::Owner => "the owner merges it",
             Mover::Nobody(Comes::Base) => "a run that passes there clears it",
+            Mover::Nobody(Comes::Answer) => "the owner's answer clears it",
             Mover::Nobody(_) => "it passes",
         })
     }

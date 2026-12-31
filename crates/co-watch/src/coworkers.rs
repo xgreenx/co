@@ -594,7 +594,7 @@ impl<G: GitHub> Coworkers<G> {
                 (About::StillOpen(tags, _), OwedItem::StillOpen { raised, .. }) => {
                     (tags, raised, ", still open")
                 }
-                (About::TakenBack(tags, _), OwedItem::TakenBack(raised)) => {
+                (About::TakenBack(tags, ..), OwedItem::TakenBack(raised)) => {
                     (tags, raised, ", no longer asked for")
                 }
                 (About::Finding(_) | About::StillOpen(..) | About::TakenBack(..), _) => {
@@ -609,6 +609,12 @@ impl<G: GitHub> Coworkers<G> {
                         format!("- {role} {}, `{}`{is}", raised.finding, tags.place);
                     match why {
                         Kept::Unsaid => unsaid.push(line),
+                        // The end of the first item says how they heard of it, or why they did not.
+                        Kept::Apart if matches!(one.about, About::TakenBack(..)) => {
+                            stays.push(format!(
+                                "{line}: {why}; where its author never heard of it, say just that in `kept`"
+                            ));
+                        }
                         Kept::Marked(_) | Kept::Closed(_) | Kept::Apart => {
                             stays.push(format!("{line}: {why}"));
                         }

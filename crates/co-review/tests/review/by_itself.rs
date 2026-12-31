@@ -5,6 +5,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fs,
     sync::atomic::Ordering,
 };
 
@@ -99,11 +100,16 @@ use co_store::{
     Does,
     Lack,
     Mover,
+    raised::Answer,
     roster::Change,
 };
 
 use crate::{
-    answers::Case,
+    answers::{
+        Case,
+        Changed,
+        Entry,
+    },
     fixture::{
         Checks,
         Desk,
@@ -1846,7 +1852,76 @@ fn an_answer_that_a_merge_waits_for_is_its_authors_and_then_its_judges() -> Outc
         assert_eq!(found.mover(), mover, "{:?}", found.lacks);
         let approves = found.lacks.iter().filter(|lack| lack.approve).count();
         assert_eq!(approves, usize::from(is_answered), "{:?}", found.lacks);
+        let answers: usize = found.lacks.iter().map(|lack| lack.answers).sum();
+        let given = if is_answered { AS_ASKED.len() } else { 0 };
+        assert_eq!(answers, given, "{:?}", found.lacks);
     }
+    Ok(())
+}
+
+/// Breaks: tell the author to clear what the owner alone can answer; or nobody, once the owner said no or a second point has no
+/// question with them any more.
+#[test]
+fn a_request_that_waits_for_the_owners_answer_is_nobodys_move() -> Outcome {
+    let says = |id: &str, answer: Answer| -> Outcome<_> { Ok((id.parse()?, answer)) };
+    let no = says("Q-0101", Answer::Words("no".to_owned()))?;
+    let back = says("Q-0101", Answer::TakenBack)?;
+    for (told, mover) in [
+        (vec![], Mover::Nobody(Comes::Answer)),
+        (vec![no], Mover::Author(Does::Clear)),
+        (vec![back], Mover::Author(Does::Clear)),
+    ] {
+        let mut request = Complete::open()?;
+        let case = Case::of_points()?;
+        let changed = [("a count", AS_ASKED[0]), ("a sum", AS_ASKED[1])].map(
+            |(proposed, entry)| Entry {
+                changed: Some(Changed {
+                    proposed,
+                    why: "a list is long",
+                }),
+                shown: None,
+                ..entry
+            },
+        );
+        case.link("developer", Some(&changed))?;
+        let desk = case.desk.approved(URL)?;
+        desk.questions.1.replace(told);
+        request.desk = Complete::on(desk)?;
+        let found = request.tried()?;
+        assert_eq!(found.mover(), mover, "{:?}", found.lacks);
+    }
+    Ok(())
+}
+
+/// A decision came after the author's answers. Break: end the look at the wait for the owner, and the author hears of the open point
+/// only after his answer.
+#[test]
+fn an_open_question_is_its_authors_while_another_waits_for_the_owner() -> Outcome {
+    let mut request = Complete::open()?;
+    let case = Case::of_points()?;
+    let changed = Entry {
+        changed: Some(Changed {
+            proposed: "a count",
+            why: "a list is long",
+        }),
+        shown: None,
+        ..AS_ASKED[0]
+    };
+    case.link("developer", Some(&[changed, AS_ASKED[1]]))?;
+    let log = case.desk.store().root().join("decisions/events.jsonl");
+    let mut decisions = fs::read_to_string(&log)?;
+    let last = decisions.lines().last().ok_or("no decision")?;
+    decisions += &(last.replace("P-0002", "P-0003") + "\n");
+    fs::write(&log, decisions)?;
+    case.link("developer", None)?;
+    request.desk = Complete::on(case.desk.approved(URL)?)?;
+    let found = request.tried()?;
+    assert_eq!(
+        found.mover(),
+        Mover::Author(Does::Clear),
+        "{:?}",
+        found.lacks
+    );
     Ok(())
 }
 

@@ -26,6 +26,7 @@ use co_messages::envelope::{
     Kind,
 };
 use co_store::{
+    Edited,
     Plan,
     Row,
     RowChange,
@@ -387,29 +388,34 @@ impl Rewrite<'_> {
         plan.with_owners(&plan.rows().into_iter().filter_map(named).collect())
     }
 
-    /// The text to write over `held`, ending in one line end: refused where the plan adds or changes a row whose
-    /// `free (` owner cell holds notes, or where `held` moved since the base, naming the lines that moved.
-    pub fn over(&self, held: &str) -> Result<String, Refusal> {
-        if self.file == HandFile::Plan {
-            let kept = Plan::from(held)
-                .rows()
-                .into_iter()
-                .map(|row| row.line)
-                .collect::<Vec<_>>();
-            let noted = Plan::from(self.text).unbare_free();
-            let ids = noted
-                .iter()
-                .filter(|row| !kept.contains(&row.line))
-                .map(|row| row.id())
-                .collect::<Vec<_>>();
-            if !ids.is_empty() {
-                return Err(Refusal::new(format!(
-                    "an owner cell starting `free (` holds more than `free (<role>)` in rows {}, so neither `co take` \
-                     nor the offer reaches them. Move the notes into the row's text.",
-                    ids.join(", ")
-                )));
-            }
+    /// Why the plan is not written over `held`: a row it adds or changes holds notes in its `free (` owner cell.
+    pub(crate) fn noted(&self, held: &str) -> Option<Refusal> {
+        if self.file != HandFile::Plan {
+            return None;
         }
+        let kept = Plan::from(held)
+            .rows()
+            .into_iter()
+            .map(|row| row.line)
+            .collect::<Vec<_>>();
+        let noted = Plan::from(self.text).unbare_free();
+        let ids = noted
+            .iter()
+            .filter(|row| !kept.contains(&row.line))
+            .map(|row| row.id())
+            .collect::<Vec<_>>();
+        (!ids.is_empty()).then(|| {
+            Refusal::new(format!(
+                "an owner cell starting `free (` holds more than `free (<role>)` in rows {}, so neither `co take` nor \
+                 the offer reaches them. Move the notes into the row's text.",
+                ids.join(", ")
+            ))
+        })
+    }
+
+    /// The text to write over `held`, ending in one line end: refused where `held` moved since the base, naming the lines
+    /// that moved.
+    pub fn over(&self, held: &str) -> Result<String, Refusal> {
         if let Some(base) = self.base
             && Lines::of(held.trim_end_matches(['\r', '\n']))
                 != Lines::of(base.trim_end_matches(['\r', '\n']))
@@ -468,10 +474,12 @@ impl<'a> Lines<'a> {
 pub struct Planned {
     /// The file.
     pub file: HandFile,
-    /// The text it replaced.
+    /// The text it replaced; of a plan that was edited past `co`, the one that `co plan` wrote before.
     pub before: String,
     /// The text written.
     pub after: String,
+    /// What an edit past `co` left in the plan, which counts as written from here on.
+    pub took_over: Option<Edited>,
     /// The rows whose split the plan's next write has to answer for; none where nothing is owed.
     pub owes: Vec<String>,
     /// The done steps that the steps written with it took out of their rows, each with its row.
@@ -479,6 +487,15 @@ pub struct Planned {
 }
 
 impl Planned {
+    /// That the write took over an edit made past `co plan`, and of what; none where there was none.
+    pub fn takes_over(&self) -> Option<String> {
+        let edited = self.took_over.as_ref()?;
+        Some(format!(
+            "this took over an edit made past `co plan`: {edited}. All that {} holds counts as written now.",
+            self.file
+        ))
+    }
+
     /// The ids of the written plan's open rows whose free owner cell carries notes, which the write left as they were:
     /// neither `co take` nor the offer reaches them until a lead makes the cell bare.
     pub fn noted_free(&self) -> Vec<String> {

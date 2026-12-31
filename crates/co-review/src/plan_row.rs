@@ -111,6 +111,14 @@ impl Company<'_> {
             split,
             steps: steps.as_slice(),
         };
+        let file_now = store.text(task.as_str(), file)?;
+        if row.widened(&file_now)? != file_now && self.edited_plan(&rewrite)?.is_some() {
+            return Err(Refusal::new(format!(
+                "plan.md of {task} was edited past `co plan`, and this adds the column `{SHARES}` to it: write the whole plan \
+                 with `co plan` first, then this row."
+            ))
+            .into());
+        }
         let known = self.known_for(&rewrite)?;
         let planned = store.write(|write| {
             // A write of its own: with the new column every line of the table reads otherwise, and only this row is new.

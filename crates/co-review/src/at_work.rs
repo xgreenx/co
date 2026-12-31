@@ -201,6 +201,7 @@ impl Company<'_> {
             return Ok(None);
         }
         let held = self.store.text(rewrite.task_id.as_str(), TaskFile::Plan)?;
+        let held = self.judged_from(rewrite, held)?;
         let roster = self.staff()?;
         let names = roster.members().iter().map(|member| &member.name).collect();
         let hands = !rewrite.handed(&held, &names).is_empty();
@@ -216,6 +217,7 @@ impl Company<'_> {
     ) -> Result<Option<Refusal>, CompanyError> {
         let task = rewrite.task_id.as_str();
         let held = write.text(task, TaskFile::Plan)?;
+        let held = self.judged_from(rewrite, held)?;
         let roster = self.staff()?;
         let names: BTreeSet<&String> =
             roster.members().iter().map(|member| &member.name).collect();

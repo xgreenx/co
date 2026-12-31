@@ -46,6 +46,7 @@ pub use plan::{
     Comes,
     DROPPED,
     Does,
+    Edited,
     Joint,
     Judged,
     Label,

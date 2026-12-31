@@ -385,6 +385,10 @@ impl Leaves {
                 Leaves::Owner(_, mover) => matches!(mover, Mover::Reviewers(_)),
                 _ => false,
             },
+            answers: match self {
+                Leaves::Stop(stop) => stop.answers(),
+                _ => 0,
+            },
         }
     }
 

@@ -203,7 +203,7 @@ impl Replies {
         let goes = goes.filter_map(|one| match one.about {
             About::Finding(tags)
             | About::StillOpen(tags, _)
-            | About::TakenBack(tags, _)
+            | About::TakenBack(tags, ..)
                 if reply.items.contains(&one.item) =>
             {
                 Some(tags)

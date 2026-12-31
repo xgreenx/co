@@ -295,6 +295,7 @@ impl Company<'_> {
                 file,
                 before,
                 after,
+                took_over: None,
                 owes: Vec::new(),
                 lost: Vec::new(),
             })
