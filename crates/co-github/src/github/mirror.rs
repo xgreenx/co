@@ -126,7 +126,7 @@ pub(crate) enum Commits {
     TooMany,
 }
 
-/// Which refs of a copy a fetch lets stand beside those that it brings.
+/// Which refs of a copy a fetch lets stand beside those that it brings. That of a base that is gone goes in either case.
 #[derive(Clone, Debug)]
 enum Stays {
     /// Those that hold one of these commits.
@@ -454,7 +454,7 @@ pub struct Mirror<'m> {
     git: Tool,
     /// Where it keeps what git tells of where two commits part.
     forks: Option<&'m Forks>,
-    /// The refs that no fetch lets go.
+    /// The refs that a fetch lets stand.
     stays: Stays,
 }
 
@@ -606,7 +606,7 @@ impl Mirror<'_> {
         }
     }
 
-    /// The same, whose fetches let go of no ref that holds one of `commits`.
+    /// The same, whose fetches let go of no ref that holds one of `commits` but that of a base that is gone.
     pub fn keeping(self, commits: impl IntoIterator<Item = Sha>) -> Self {
         Self {
             stays: Stays::Of(commits.into_iter().collect()),
