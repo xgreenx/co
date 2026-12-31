@@ -24,26 +24,43 @@ struct Part {
     fresh: bool,
 }
 
+/// How cargo builds it: its words, and the folder of the profile.
+struct Way {
+    words: &'static [&'static str],
+    profile: &'static str,
+}
+
+const TESTS: Way = Way {
+    words: &["test", "--no-run", "--test", "all"],
+    profile: "debug",
+};
+const PROGRAM: Way = Way {
+    words: &["build", "--profile", "work"],
+    profile: "work",
+};
+
 /// A workspace of a program with a test and a build script, and of the package that it uses.
 struct Shop {
     _folder: TempDir,
+    way: Way,
     code: PathBuf,
     target: PathBuf,
 }
 
 impl Shop {
-    fn new() -> Outcome<Shop> {
+    fn new(way: Way) -> Outcome<Shop> {
         let folder = tempfile::tempdir()?;
         let at = folder.path().canonicalize()?;
         let shop = Shop {
             code: at.join("code"),
             target: at.join("target"),
             _folder: folder,
+            way,
         };
         for (file, text) in [
             (
                 "Cargo.toml",
-                "[workspace]\nresolver = \"3\"\nmembers = [\"shop\", \"lend\"]\n",
+                "[workspace]\nresolver = \"3\"\nmembers = [\"shop\", \"lend\"]\n[profile.work]\ninherits = \"release\"\nincremental = true\n",
             ),
             (
                 "shop/Cargo.toml",
@@ -75,12 +92,11 @@ impl Shop {
         self.code.lock()
     }
 
-    /// Builds the test and what it starts, and answers what cargo told.
+    /// Builds it, and answers what cargo told.
     fn builds(&self) -> Outcome<Vec<u8>> {
-        let words = ["test", "--no-run", "--offline", "--message-format=json"];
         let done = Command::new(env!("CARGO"))
-            .args(words)
-            .args(["-p", "shop", "--test", "all"])
+            .args(self.way.words)
+            .args(["-p", "shop", "--offline", "--message-format=json"])
             .current_dir(&self.code)
             .env("CARGO_TARGET_DIR", &self.target)
             .output()?;
@@ -94,8 +110,20 @@ impl Shop {
         Ok(fs::read_dir(self.build().join(name))?.count())
     }
 
+    fn of_profile(&self, name: &str) -> PathBuf {
+        self.target.join(self.way.profile).join(name)
+    }
+
+    fn last<'s>(&'s self, told: &'s [u8]) -> LastBuild<'s> {
+        LastBuild {
+            target: &self.target,
+            profile: self.way.profile,
+            told,
+        }
+    }
+
     fn build(&self) -> PathBuf {
-        self.target.join("debug/build")
+        self.of_profile("build")
     }
 }
 
@@ -111,34 +139,32 @@ fn compiled(told: &[u8]) -> usize {
 /// it again, the program among them; remove what a package from elsewhere has; or keep the incremental files.
 #[test]
 fn of_own_packages_the_last_build_alone_stays() -> Outcome {
-    let shop = Shop::new()?;
-    shop.builds()?;
-    let once = shop.parts("shop")?;
-    let elsewhere = shop.build().join("elsewhere/0a16d811315df890");
-    fs::create_dir_all(&elsewhere)?;
-    shop.lends_by("0.2.0")?;
-    let told = shop.builds()?;
-    assert!(shop.parts("shop")? > once, "cargo named nothing anew");
-    assert!(shop.target.join("debug/incremental").exists());
+    for way in [TESTS, PROGRAM] {
+        let shop = Shop::new(way)?;
+        shop.builds()?;
+        let once = shop.parts("shop")?;
+        let elsewhere = shop.build().join("elsewhere/0a16d811315df890");
+        fs::create_dir_all(&elsewhere)?;
+        shop.lends_by("0.2.0")?;
+        let told = shop.builds()?;
+        assert!(shop.parts("shop")? > once, "cargo named nothing anew");
+        assert!(shop.of_profile("incremental").exists());
 
-    let last = LastBuild {
-        target: &shop.target,
-        told: &told,
-    };
-    last.stays_alone()?;
+        shop.last(&told).stays_alone()?;
 
-    assert_eq!(shop.parts("shop")?, once);
-    assert_eq!(shop.parts("lend")?, 1);
-    assert!(elsewhere.exists());
-    assert!(!shop.target.join("debug/incremental").exists());
-    assert_eq!(compiled(&shop.builds()?), 0, "the next build compiled");
+        assert_eq!(shop.parts("shop")?, once);
+        assert_eq!(shop.parts("lend")?, 1);
+        assert!(elsewhere.exists());
+        assert!(!shop.of_profile("incremental").exists());
+        assert_eq!(compiled(&shop.builds()?), 0, "the next build compiled");
+    }
     Ok(())
 }
 
 /// Break: follow a link that a build left in the place of a folder.
 #[test]
 fn a_link_in_place_of_the_folder_is_not_followed() -> Outcome {
-    let shop = Shop::new()?;
+    let shop = Shop::new(TESTS)?;
     let told = shop.builds()?;
     let moved = shop.code.join("moved");
     fs::rename(shop.build(), &moved)?;
@@ -146,11 +172,7 @@ fn a_link_in_place_of_the_folder_is_not_followed() -> Outcome {
     let left: &Path = &moved.join("shop/left");
     fs::create_dir(left)?;
 
-    let last = LastBuild {
-        target: &shop.target,
-        told: &told,
-    };
-    last.stays_alone()?;
+    shop.last(&told).stays_alone()?;
 
     assert!(left.exists());
     Ok(())
