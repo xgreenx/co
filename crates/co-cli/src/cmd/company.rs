@@ -957,6 +957,9 @@ impl Post<'_, '_> {
                 .print(format_args!("{id}: {} holds this text\n", file.name()))?,
             false => self.out.print(&diff)?,
         }
+        if let Some(takes_over) = planned.takes_over() {
+            self.out.print(format_args!("{id}: {takes_over}\n"))?;
+        }
         let noted = planned.noted_free();
         if !noted.is_empty() {
             self.out.print(format_args!(

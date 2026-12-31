@@ -848,19 +848,26 @@ impl Company<'_> {
             .paused
             .map(|_| self.store.as_ref().roster())
             .transpose()?;
+        let id = rewrite.task_id.as_str();
+        let last = self.edited_plan(rewrite)?;
+        // What an edit past `co` left was judged by nobody yet, so each check compares with the plan before it.
+        let judged = |held: &str| -> String {
+            last.as_ref().map_or(held, LastPlanned::text).to_owned()
+        };
         let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_deref()?);
         let names = self.build.role_names()?;
         // A missing plan reads as an empty text, so each fault here is one of the store.
         let others = |id: &str| Ok::<_, CompanyError>(self.store.as_ref().plan(id)?);
         let over = |held: &str| -> Result<String, CompanyError> {
-            if let Some(refusal) = given(held) {
+            let before = &judged(held);
+            if let Some(refusal) = given(before) {
                 return Err(refusal.into());
             }
             let text = rewrite.over(held)?;
-            if let Some(refusal) = rewrite.typed(held, others)? {
+            if let Some(refusal) = rewrite.typed(before, others)? {
                 return Err(refusal.into());
             }
-            if let Some(refusal) = self.stepless(rewrite, held) {
+            if let Some(refusal) = self.stepless(rewrite, before) {
                 return Err(refusal.into());
             }
             Ok(rewrite.keyed(text, &names))
@@ -873,11 +880,11 @@ impl Company<'_> {
         if let Some(refusal) = self.unbound(write, rewrite, &task)? {
             return Err(refusal.into());
         }
-        let id = rewrite.task_id.as_str();
         let split = match rewrite.file {
             HandFile::Plan if self.config.routing.asks_split => {
                 let held = write.text(id, file)?;
                 let text = over(&held)?;
+                let held = judged(&held);
                 let split = rewrite.split_line(&task, &held, &text).map_err(Box::new)?;
                 if let Some(split) = &split {
                     self.answers_near(rewrite, split, (&held, &text))?;
@@ -893,14 +900,15 @@ impl Company<'_> {
                 self.step_rows(write, rewrite, &over(&held)?)?
             }
         };
-        let (before, after) = write.replace(id, file, over, file.name())?;
+        let (held, after) = write.replace(id, file, over, file.name())?;
         // The plan reads so by a hand edit, which decides nothing until `co plan` wrote it.
-        if rewrite.file == HandFile::Plan
-            && before == after
-            && !LastPlanned::of(self.store, id)?.is(&after)
-        {
+        if held == after && last.is_some() {
             write.records(id, file, file.name())?;
         }
+        let took_over = last
+            .as_ref()
+            .and_then(|last| last.taken_over(&held, &after));
+        let before = judged(&held);
         let lost = Company::steps_lost(write, rewrite.task_id, &steps)?;
         write.add_task_rows(id, &steps, "steps")?;
         let mut owes = Vec::new();
@@ -921,9 +929,25 @@ impl Company<'_> {
             file: rewrite.file,
             before,
             after,
+            took_over,
             owes,
             lost,
         })
+    }
+
+    /// The plan that `rewrite` goes over as `co plan` last wrote it, where its file was edited past `co` since; none for any other
+    /// file. The file on the disk tells, since a write may have changed the plan itself before.
+    pub(crate) fn edited_plan<'r>(
+        &self,
+        rewrite: &Rewrite<'r>,
+    ) -> Result<Option<LastPlanned<'r>>, CompanyError> {
+        if rewrite.file != HandFile::Plan {
+            return Ok(None);
+        }
+        let id = rewrite.task_id.as_str();
+        let last = LastPlanned::of(self.store, id)?;
+        let is_edited = !last.is(&self.store.text(id, TaskFile::Plan)?);
+        Ok(is_edited.then_some(last))
     }
 
     /// Records each row that was over in the plan `before` and is open in the one `after`, which `write` put in its place.

@@ -6,6 +6,7 @@ use std::fs;
 use co_core::{
     Assigned,
     Body,
+    Event,
     Paused,
     Refusal,
     Resumed,
@@ -34,6 +35,10 @@ use co_review::{
 use co_store::{
     Plan,
     roster::Roster,
+    store::{
+        StoreError,
+        TaskFile,
+    },
     task::{
         Step,
         Tasks,
@@ -681,7 +686,7 @@ fn a_take_counts_as_the_plan_co_last_wrote() -> Outcome {
 }
 
 /// Break: write nothing where the file reads as `co plan` was handed it, and a hand edit that the lead takes over stays
-/// one.
+/// one. Or say nothing of the rows that it left, in what the lead reads.
 #[test]
 fn co_plan_takes_over_the_text_that_a_hand_edit_left() -> Outcome {
     let desk = committed()?;
@@ -692,10 +697,56 @@ fn co_plan_takes_over_the_text_that_a_hand_edit_left() -> Outcome {
     fs::write(desk.path("plan.md"), &edited)?;
     let why = desk.co("dev-9").take(desk.id(), "X").refused();
     assert!(why.starts_with("rows X of"), "{why}");
-    desk.co("manager")
-        .plan(&desk.rewrite(HandFile::Plan, &edited, None))?;
+    let written = desk.planned()?;
+    let planned =
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, &edited, None))?;
+    assert_eq!(
+        (&planned.before, &planned.after),
+        (&written, &edited),
+        "its owners are told what is new since `co plan`"
+    );
+    let told = planned.takes_over().ok_or("it says nothing")?;
+    assert!(told.contains("past `co plan`: rows X. All"), "{told}");
     assert_eq!(desk.planned()?, edited);
+    let again = desk
+        .co("manager")
+        .plan(&desk.rewrite(HandFile::Plan, &edited, None))?;
+    assert_eq!(again.takes_over(), None);
     desk.co("dev-9").take(desk.id(), "X")?;
+    Ok(())
+}
+
+/// Break: compare the text that `co plan` is handed with the file, which holds the edit already: a row that was typed done by hand
+/// counts as ended by `co`, and one that was opened again by hand is open with no word of it in the log.
+#[test]
+fn an_edit_that_co_plan_takes_over_passes_the_checks_of_a_write() -> Outcome {
+    let desk = committed()?;
+    let written = desk.file("plan.md");
+    let typed = written.replace("docs | open |", "docs | done |");
+    assert_ne!(typed, written);
+    fs::write(desk.path("plan.md"), &typed)?;
+    let rewrite = desk.rewrite(HandFile::Plan, &typed, None);
+    let why = desk.co("manager").plan(&rewrite).refused();
+    assert!(why.contains("cannot stand as written"), "{why}");
+    assert_eq!(desk.planned()?, written);
+
+    // A write that puts the row back takes nothing over.
+    let rewrite = desk.rewrite(HandFile::Plan, &written, None);
+    assert_eq!(desk.co("manager").plan(&rewrite)?.takes_over(), None);
+    desk.store().write(|write| {
+        let ends = |_: &str| Ok::<_, StoreError>(typed.clone());
+        write.replace(&desk.task, TaskFile::Plan, ends, "plan.md")
+    })?;
+    let opened = desk
+        .file("plan.md")
+        .replace("docs | done |", "docs | open |");
+    fs::write(desk.path("plan.md"), &opened)?;
+    desk.co("manager")
+        .plan(&desk.rewrite(HandFile::Plan, &opened, None))?;
+    let task = desk.store().load(&desk.task)?;
+    let opens = |event: &&Event| matches!(&event.body, Body::RowOpened(_));
+    assert_eq!(task.events.iter().filter(opens).count(), 1);
     Ok(())
 }
 

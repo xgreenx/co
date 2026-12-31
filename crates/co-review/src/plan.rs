@@ -26,6 +26,7 @@ use co_messages::envelope::{
     Kind,
 };
 use co_store::{
+    Edited,
     Plan,
     Row,
     RowChange,
@@ -468,10 +469,12 @@ impl<'a> Lines<'a> {
 pub struct Planned {
     /// The file.
     pub file: HandFile,
-    /// The text it replaced.
+    /// The text it replaced; of a plan that was edited past `co`, the one that `co plan` wrote before.
     pub before: String,
     /// The text written.
     pub after: String,
+    /// What an edit past `co` left in the plan, which counts as written from here on.
+    pub took_over: Option<Edited>,
     /// The rows whose split the plan's next write has to answer for; none where nothing is owed.
     pub owes: Vec<String>,
     /// The done steps that the steps written with it took out of their rows, each with its row.
@@ -479,6 +482,15 @@ pub struct Planned {
 }
 
 impl Planned {
+    /// That the write took over an edit made past `co plan`, and of what; none where there was none.
+    pub fn takes_over(&self) -> Option<String> {
+        let edited = self.took_over.as_ref()?;
+        Some(format!(
+            "this took over an edit made past `co plan`: {edited}. All that {} holds counts as written now.",
+            self.file
+        ))
+    }
+
     /// The ids of the written plan's open rows whose free owner cell carries notes, which the write left as they were:
     /// neither `co take` nor the offer reaches them until a lead makes the cell bare.
     pub fn noted_free(&self) -> Vec<String> {
