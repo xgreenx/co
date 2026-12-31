@@ -175,6 +175,24 @@ fn a_yes_taken_back_is_told_however_short_it_was() {
     );
 }
 
+/// Breaks: count the no as a yes taken back; or lose it, and a long round is not told.
+#[test]
+fn a_yes_replaced_within_two_minutes_was_not_taken_back() {
+    let replaced = |until| {
+        let events = [
+            says("ada", ONE, Decision::Approve, 10),
+            says("ada", ONE, Decision::Changes, 12),
+            says("ada", ONE, Decision::Approve, until),
+        ];
+        told(&events, &[])
+    };
+    assert!(replaced(20).is_empty());
+    assert_eq!(
+        replaced(42),
+        [format!("ada asked for changes on {ONE}: 30 min")]
+    );
+}
+
 /// Break: read every verdict of the task, and an owner is asked about another row's review, or its own.
 #[test]
 fn another_request_and_the_owner_s_own_word_are_not_asked_about() {

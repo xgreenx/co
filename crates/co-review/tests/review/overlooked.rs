@@ -191,11 +191,23 @@ fn only_a_real_miss_of_the_same_seat_at_the_same_commit_is_asked_about() -> Outc
 
     let desk = Desk::open()?;
     desk.write_as("peer", approve(ONE, "developer", &[]))?;
+    let desk = desk.later();
     desk.write_as("peer", no("peer", "developer", Trigger::Crafted))?;
     let told = desk.co("peer").overlooked()?.to_string();
     assert!(
         told.contains(&format!("1. you took your yes on {ONE} back")),
         "{told}"
     );
+    Ok(())
+}
+
+/// Break: count any yes that its reviewer takes back, and one mended by the thread printed after it is a miss.
+#[test]
+fn a_yes_that_its_reviewer_replaces_at_once_is_no_miss() -> Outcome {
+    let desk = Desk::open()?;
+    desk.write_as("peer", approve(ONE, "developer", &[]))?;
+    desk.write_as("peer", no("peer", "developer", Trigger::Realistic))?;
+    assert_eq!(desk.co("peer").overlooked()?.to_string(), "");
+    desk.co("peer").judge_reviews(desk.id(), &[])?;
     Ok(())
 }

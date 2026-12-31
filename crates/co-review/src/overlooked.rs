@@ -23,6 +23,7 @@ use co_store::{
     task::{
         Given,
         Listing,
+        TAKE_BACK,
         Task,
         Tasks as _,
     },
@@ -143,6 +144,10 @@ impl Missed for Task {
             let pr = pr.clone();
             let by = self.member_id(no.session);
             let what = if by == own {
+                // The reviewer read the thread once its yes was recorded, and mends that.
+                if before.is_some_and(|mine| at <= Timestamp::from(mine.at) + TAKE_BACK) {
+                    continue;
+                }
                 What::OwnBack { pr }
             } else {
                 let mut findings = no.body.findings.iter();

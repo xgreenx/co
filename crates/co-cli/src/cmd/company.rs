@@ -320,6 +320,8 @@ handed! {
 struct Asked<'a> {
     task: &'a Task,
     pr: &'a PullRequestRef,
+    /// Who hears of the verdict at the end of the round, where that brings it.
+    hears: Option<&'a str>,
 }
 
 impl Asked<'_> {
@@ -533,9 +535,10 @@ impl Post<'_, '_> {
         })
     }
 
-    /// Ends each open ask `asked` holds with `verdict` and prints which it settled. Its sender gets a `changes` in a
-    /// notice, and so an approve of what `reviewer` had asked to change, which asks for a note; any other approve marks
-    /// the ask taken, since the daemon tells of the last one. The watcher reads no answer, so its ask is marked too.
+    /// Ends each open ask `asked` holds with `verdict` and prints which it settled. The ask is marked taken where the daemon
+    /// tells its sender: of `changes` at the end of the round, of an approve once the last one came. In a notice its sender
+    /// gets `changes` that no round brings them, and an approve of what `reviewer` had asked to change, which asks for a
+    /// note. The watcher reads no answer, so its ask is marked too.
     fn answer(
         &mut self,
         asked: &Asked<'_>,
@@ -563,9 +566,13 @@ impl Post<'_, '_> {
             if !asked.holds(&review, reviewer) {
                 continue;
             }
-            if review.sender == WATCHER
-                || (verdict.decision == Decision::Approve && !corrected)
-            {
+            let is_told = match verdict.decision {
+                Decision::Approve => !corrected,
+                Decision::Changes => {
+                    asked.hears == Some(asked.task.member_id(&review.sender))
+                }
+            };
+            if review.sender == WATCHER || is_told {
                 ask::<TakenRoute>(self.place.daemon()?, &id, ANSWER)?;
             } else {
                 let answer = Resolve::Re {

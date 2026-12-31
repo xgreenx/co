@@ -1490,13 +1490,23 @@ impl Desk {
         key: &str,
         line: &[&str],
     ) -> Result<Leaves, Refusal> {
+        // The store `co verdict` writes through: the folder `CO_STORE` names, on the system clock.
+        self.verdict_through(&Store::folder(self.case.folder.root()), out, key, line)
+    }
+
+    /// The same, recorded through `store`.
+    fn verdict_through(
+        &self,
+        store: &Store,
+        out: &mut dyn Write,
+        key: &str,
+        line: &[&str],
+    ) -> Result<Leaves, Refusal> {
         let CompanyArgs::Verdict(verdict) = action(line) else {
             panic!("{line:?} is no verdict");
         };
         let env = self.env(key);
         let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
-        // The store `co verdict` writes through: the folder `CO_STORE` names, on the system clock.
-        let store = Store::folder(self.case.folder.root());
         let reads = VerdictReads {
             github: &self.github,
             carry: Box::new(Carry::new(
@@ -1507,8 +1517,8 @@ impl Desk {
             source: self.source(),
         };
         verdict
-            .judged(&company, &store)?
-            .record(&company, &store, reads, out)
+            .judged(&company, store)?
+            .record(&company, store, reads, out)
     }
 
     /// The path of the form that `key` gets of its review of PR 9 as its head stands.

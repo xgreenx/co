@@ -11,7 +11,10 @@ use co_core::{
     PullRequestRef,
     RoleKey,
 };
-use co_store::task::Task;
+use co_store::task::{
+    TAKE_BACK,
+    Task,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -168,7 +171,16 @@ type Place<'a> = (&'a PullRequestRef, &'a str, &'a RoleKey);
 struct Open {
     since: Timestamp,
     findings: usize,
+    /// Whether it took back a yes that had stood for longer than [`TAKE_BACK`].
     after_yes: bool,
+}
+
+/// A reviewer's last word on a pull request.
+enum Said {
+    /// Its yes, and when it came.
+    Yes(Timestamp),
+    /// Its no.
+    No(Open),
 }
 
 /// The records of a row's work, as its owner ends it.
@@ -206,8 +218,8 @@ impl Work<'_> {
             ..
         } = self;
         let mut met = Vec::new();
-        // Each reviewer's last word on each pull request, by member and position: none after a yes.
-        let mut said: BTreeMap<Place<'_>, Option<Open>> = BTreeMap::new();
+        // By member and position.
+        let mut said: BTreeMap<Place<'_>, Said> = BTreeMap::new();
         let mut names: BTreeMap<&str, &str> = BTreeMap::new();
         let mut settled: BTreeMap<&PullRequestRef, Timestamp> = BTreeMap::new();
         for event in &task.events {
@@ -230,30 +242,38 @@ impl Work<'_> {
             names.insert(member, task.reviewer(member, verdict));
             for lifted in verdict.lifts.keys() {
                 let place = (pr, lifted.as_str(), &verdict.role);
-                if let Some(Some(open)) = said.insert(place, None) {
+                if let Some(Said::No(open)) = said.insert(place, Said::Yes(at)) {
                     met.extend(open.ended(place, &names, at));
                 }
             }
             let place = (pr, member, &verdict.role);
             match verdict.decision {
                 Decision::Changes => {
-                    let after_yes = matches!(said.get(&place), Some(None));
-                    let open = said.entry(place).or_default().get_or_insert(Open {
+                    let findings = verdict.findings.len();
+                    let after_yes = match said.get_mut(&place) {
+                        Some(Said::No(open)) => {
+                            open.findings += findings;
+                            continue;
+                        }
+                        Some(Said::Yes(yes)) => at > *yes + TAKE_BACK,
+                        None => false,
+                    };
+                    let open = Open {
                         since: at,
-                        findings: 0,
+                        findings,
                         after_yes,
-                    });
-                    open.findings += verdict.findings.len();
+                    };
+                    said.insert(place, Said::No(open));
                 }
                 Decision::Approve => {
-                    if let Some(Some(open)) = said.insert(place, None) {
+                    if let Some(Said::No(open)) = said.insert(place, Said::Yes(at)) {
                         met.extend(open.ended(place, &names, at));
                     }
                 }
             }
         }
-        for (place, open) in said {
-            if let Some(open) = open {
+        for (place, last) in said {
+            if let Said::No(open) = last {
                 let until = settled.get(place.0).copied().unwrap_or(now);
                 met.extend(open.ended(place, &names, until));
             }
