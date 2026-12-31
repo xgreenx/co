@@ -23,10 +23,7 @@ use co_roles::roles::{
     Templates,
 };
 use regex::Regex;
-use serde::{
-    Deserialize,
-    de::IgnoredAny,
-};
+use serde::Deserialize;
 
 use super::checkout::{
     Checkout,
@@ -55,9 +52,6 @@ pub(crate) struct Expected {
     pub(crate) texts: Vec<String>,
     text: Lines<TextLine>,
     trigger: Lines<TriggerLine>,
-    /// Shell lines, which co judges no more: a file may hold them still, for the version before.
-    #[serde(default, rename = "closed")]
-    _closed: IgnoredAny,
     credential: Lines<CredentialLine>,
     groups: Lines<GroupsLine>,
     merge: Lines<MergeLine>,
