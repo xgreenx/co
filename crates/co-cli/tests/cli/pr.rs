@@ -131,9 +131,12 @@ use co_fixtures::{
     },
 };
 use co_github::{
+    FetchLogin,
     Gh,
     GitHubReadRoute,
+    Mirrors,
     Read,
+    Source,
 };
 use co_ledger::decisions::{
     Decision,
@@ -377,6 +380,20 @@ impl AsLine for Outgoing {
             by_itself: by_itself.clone(),
             ..line(&number(at), &pr.to_string(), sha)
         })
+    }
+}
+
+/// The copies in `folder`, which fetch from the bare repositories in the folder `origin`.
+pub(crate) fn copies_of(origin: &Path, folder: PathBuf) -> Mirrors {
+    Mirrors {
+        folder,
+        source: Source {
+            address: format!("file://{}/", origin.display()),
+            protocol: "file",
+            login: FetchLogin::Nobody,
+            checkouts: BTreeMap::new(),
+        },
+        forks: Arc::default(),
     }
 }
 
