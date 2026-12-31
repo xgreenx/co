@@ -264,8 +264,9 @@ impl FreshStart<'_> {
 
     /// Where `member`, which worked on the rows of `worked` in its conversation, begins `row` as it takes that: a row that its
     /// conversation does not know in another one, so that no row is worked on over the memory of another. It knows what it was
-    /// given, and where nothing says that, what its member wrote something for. One that knows nothing yet is left for a stored
-    /// one alone. A chat that nobody exchanges keeps its conversation.
+    /// given, and where nothing says that, what its member wrote something for; a row that was only taken before it began goes on
+    /// in the stored one of its own, where there is one. One that knows nothing yet is left for a stored one alone. A chat that
+    /// nobody exchanges keeps its conversation.
     pub fn begins(
         &self,
         (member, worked): (&Member, &BTreeMap<Subtask, At>),
@@ -285,11 +286,15 @@ impl FreshStart<'_> {
         if given.is_empty() {
             rows.extend(worked.keys());
         }
-        if rows.contains(row) {
+        let work = Action::work(CompanyRoles::position_of(&member.role), row.clone());
+        let is_stored = self.roster.is_stored(&work);
+        // What was done in this conversation is later than its beginning.
+        let is_from_before =
+            given.is_empty() && worked.get(row).is_some_and(|at| *at <= running.since);
+        if rows.contains(row) && !(is_from_before && is_stored) {
             return Begins::Beside;
         }
-        let work = Action::work(CompanyRoles::position_of(&member.role), row.clone());
-        match given.is_empty() && rows.is_empty() && !self.roster.is_stored(&work) {
+        match given.is_empty() && rows.is_empty() && !is_stored {
             true => Begins::First,
             false => Begins::Anew,
         }
