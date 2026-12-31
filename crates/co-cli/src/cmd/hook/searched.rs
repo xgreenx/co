@@ -144,6 +144,28 @@ impl<'w, W: Iterator<Item = &'w str>> Git<'w, W> {
             }
         }
     }
+
+    /// The commits that a `git grep` searches, which stand between its pattern and `--`: without that, nothing tells a commit
+    /// from a folder.
+    fn searched_at(mut self) -> Option<Vec<&'w str>> {
+        let mut has_pattern = false;
+        let mut commits = Vec::new();
+        loop {
+            match self.words.next()? {
+                "--" => return Some(commits),
+                // `-e` names the pattern.
+                word if word.starts_with('-') => {
+                    let names = !word.starts_with("--") && word.ends_with('e');
+                    has_pattern |= names;
+                    if names || is_valued(word) {
+                        self.words.next();
+                    }
+                }
+                _ if !has_pattern => has_pattern = true,
+                word => commits.push(word),
+            }
+        }
+    }
 }
 
 /// Whether the value of the option `word` of a search is the next word.
@@ -170,30 +192,9 @@ impl Valued {
         self.gits().filter(|git| git.command == GREP)
     }
 
-    /// The commits that each `git grep` of the line searches, which stand between its pattern and `--`: without that, nothing
-    /// tells a commit from a folder.
+    /// The commits that they search.
     pub(crate) fn searched_at(&self) -> impl Iterator<Item = &str> {
-        self.git_greps()
-            .filter_map(|Git { mut words, .. }| {
-                let mut has_pattern = false;
-                let mut commits = Vec::new();
-                loop {
-                    match words.next()? {
-                        "--" => return Some(commits),
-                        // `-e` names the pattern.
-                        word if word.starts_with('-') => {
-                            let names = !word.starts_with("--") && word.ends_with('e');
-                            has_pattern |= names;
-                            if names || is_valued(word) {
-                                words.next();
-                            }
-                        }
-                        _ if !has_pattern => has_pattern = true,
-                        word => commits.push(word),
-                    }
-                }
-            })
-            .flatten()
+        self.git_greps().filter_map(Git::searched_at).flatten()
     }
 }
 
