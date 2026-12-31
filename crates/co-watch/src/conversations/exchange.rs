@@ -3,6 +3,7 @@
 //! the chat again. Each file is moved, never copied, and never over another one.
 
 use std::{
+    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -28,6 +29,7 @@ use co_core::{
     At,
     Build,
     ChangeName,
+    CompanyRoles,
     Home,
     HookRoom,
     Refusal,
@@ -73,7 +75,11 @@ use co_store::{
         ReadStore,
         Store,
     },
-    task::LoadError,
+    task::{
+        LoadError,
+        Tasks as _,
+    },
+    worked_on::WorkedOn,
 };
 use jiff::Timestamp;
 use rustix::fs::{
@@ -764,21 +770,53 @@ impl<C: Chats> Exchange<C> {
     }
 
     /// What `conversation` in the chat of `session` knows, but for the rows that another member took since: theirs is the
-    /// one that is kept for those.
+    /// one that is kept for those. One that was given nothing knows the rows that its member worked on there.
     fn own(
         &self,
         roster: &Roster,
         session: &str,
         conversation: &str,
     ) -> Result<Vec<Action>, Refusal> {
+        let mut known = roster.known_to(session, conversation).to_vec();
+        if known.is_empty() {
+            known = self.worked_on(roster, session, conversation)?;
+        }
         let mut own = Vec::new();
-        for action in roster.known_to(session, conversation) {
+        for action in known {
             let anothers = action.is_anothers(&**self.store.reading(), session);
             if !anothers.map_err(Refusal::of)? {
-                own.push(action.clone());
+                own.push(action);
             }
         }
         Ok(own)
+    }
+
+    /// The work on the rows that the member of `session` did something for in `conversation`, but for a row that it leaves this
+    /// one for. The first keeps the conversation: one that no stored conversation knows, and of several the newest.
+    fn worked_on(
+        &self,
+        roster: &Roster,
+        session: &str,
+        conversation: &str,
+    ) -> Result<Vec<Action>, Refusal> {
+        let running = roster.running.get(session);
+        let running = running.filter(|running| running.conversation == conversation);
+        let Some((running, member)) = running.zip(roster.by_session(session)) else {
+            return Ok(Vec::new());
+        };
+        let tasks = self.store.reading().tasks()?.tasks;
+        let mut rows = WorkedOn::since(&tasks, session, running).rows;
+        rows.retain(|row, _| {
+            let task = tasks.iter().find(|task| task.id == row.task.as_str());
+            task.is_some_and(|task| task.left_for(&row.row, running).is_none())
+        });
+        let position = CompanyRoles::position_of(&member.role);
+        let work = rows
+            .into_iter()
+            .map(|(row, at)| (Action::work(position, row), at));
+        let mut work: Vec<(Action, At)> = work.collect();
+        work.sort_by_key(|(action, at)| (roster.is_stored(action), Reverse(*at)));
+        Ok(work.into_iter().map(|(action, _)| action).collect())
     }
 
     /// The transcript of `conversation`; none where none lies in a chat.
