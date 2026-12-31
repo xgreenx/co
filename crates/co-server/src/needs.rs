@@ -286,11 +286,11 @@ pub struct Needs(Vec<Need>);
 
 impl Needs {
     /// What `table` asks for and what every machine has. `login` sets it up, where that is known, `starts` is the text of the
-    /// table's script, and `run_key` the public key that hands in runs.
+    /// table's script where it names one, and `run_key` the public key that hands in runs.
     pub fn of(
         table: &ServerTable,
         login: Option<&Login>,
-        starts: &str,
+        starts: Option<&str>,
         run_key: &str,
     ) -> Result<Needs, QuoteError> {
         let mut needs = vec![Need::packages(
@@ -313,13 +313,15 @@ impl Needs {
         for own in &table.need {
             needs.push(own.try_into()?);
         }
-        needs.push(Need::file(
-            "the program that starts a repository's command",
-            "/usr/local/bin/build-repositories",
-            "0755",
-            starts,
-            "",
-        )?);
+        if let Some(starts) = starts {
+            needs.push(Need::file(
+                "the program that starts a repository's command",
+                "/usr/local/bin/build-repositories",
+                "0755",
+                starts,
+                "",
+            )?);
+        }
         needs.extend(Needs::doors(login, run_key)?);
         Ok(Needs(needs))
     }

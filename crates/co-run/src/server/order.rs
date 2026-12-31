@@ -41,7 +41,7 @@ impl Order {
         if owner.contains('.') {
             return Err(refused(format!("no name of a repository: {}", order.repo)));
         }
-        let is_empty = matches!(&order.asks, Asks::Run(words) if words.is_empty());
+        let is_empty = matches!(&order.asks, Asks::Run { words, .. } if words.is_empty());
         if order.branch.is_empty() || is_empty {
             return Err(refused(
                 "the order names no branch or no command".to_owned(),
