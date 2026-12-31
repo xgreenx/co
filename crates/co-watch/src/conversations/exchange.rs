@@ -376,6 +376,26 @@ pub struct Told {
     offered: BTreeMap<String, Action>,
 }
 
+impl Told {
+    /// What the member of `session` hears of the question at `action`, to which its chat does not go while a command runs in its
+    /// background; none where something else keeps the chat, or where it heard so already.
+    fn offers(&mut self, session: &str, action: &Action, keeps: &Kept) -> Option<Tell> {
+        if *keeps != Kept::Background
+            || !matches!(action.act, Act::Research(_))
+            || self.offered.get(session) == Some(action)
+        {
+            return None;
+        }
+        self.offered.insert(session.to_owned(), action.clone());
+        let text = format!(
+            "A question waits at {action}, and nobody works on it. This chat goes there by itself once nothing runs in its \
+             background. Where what runs there has to go on, `co take {action}` takes the question on in this conversation."
+        );
+        let to = To::called(session, action.clone());
+        Some(Tell::notice(to, text, Wake::Now))
+    }
+}
+
 /// The duty that exchanges the conversations of chats.
 pub struct Exchange<C> {
     /// The staff log and the tasks.
@@ -1090,16 +1110,6 @@ impl<C: Chats> Exchange<C> {
         Ok(why)
     }
 
-    /// What the member of `session` hears of the question at `action`, to which its chat does not go while a command runs in its
-    /// background.
-    fn offers(session: &str, action: &Action) -> Tell {
-        let text = format!(
-            "A question waits at {action}, and nobody works on it. This chat goes there by itself once nothing runs in its \
-             background. Where what runs there has to go on, `co take {action}` takes the question on in this conversation."
-        );
-        Tell::notice(To::called(session, action.clone()), text, Wake::Now)
-    }
-
     /// Ends a process of the chat of `session` that came up while no conversation lay there; true where something keeps it.
     pub(crate) fn ends_new(&self, session: &str) -> Result<bool, Refusal> {
         if self.chats.runs(session)? {
@@ -1640,13 +1650,7 @@ impl<C: Chats> Duty for Exchange<C> {
                 if let Some(keeps) = keeps {
                     self.waits = true;
                     wanted.remove(session);
-                    if keeps == Kept::Background
-                        && matches!(action.act, Act::Research(_))
-                        && told.offered.get(session) != Some(action)
-                    {
-                        offers.push(Self::offers(session, action));
-                        told.offered.insert(session.clone(), action.clone());
-                    }
+                    offers.extend(told.offers(session, action, &keeps));
                     kept.insert(next.session);
                     continue;
                 }
