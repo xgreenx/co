@@ -1,6 +1,5 @@
 - **Who wrote a change may review it,** from a conversation that was begun for that review and knows nothing else. The review
-  counts as a peer's, beside the self-review. `co` offers the seat to the others of the role first, and to the author only
-  while none of them is free. No conversation is begun for such a review yet, so no author is offered one.
+  counts as a peer's, beside the self-review.
 - **A verdict of who wrote a part of a change says which act speaks in it:** `work` for their word on their own work, `review`
   for a review. The daemon refuses `review` unless the caller's processes and the staff log both name the conversation that it
   began for it, and takes no member's word that it began one. What an author compares there of the other side of a bond counts as a
