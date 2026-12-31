@@ -216,9 +216,9 @@ const DOOR: &str = "CO_CALLS_DOOR";
 fn another_program() -> Outcome {
     let mut door = UnixStream::connect(env::var(DOOR)?)?;
     let mut heard = Vec::new();
-    // The door may close before it read a word.
+    // The door may close before it read a word. A `co` that starts nonetheless reads a line, and then answers.
     let _ = door
-        .write_all(&[b"run\n", "5e".repeat(20).as_bytes()].concat())
+        .write_all(format!("run\n{}\n", "5e".repeat(20)).as_bytes())
         .and_then(|()| door.read_to_end(&mut heard));
     assert_eq!(String::from_utf8_lossy(&heard), "");
     Ok(())
