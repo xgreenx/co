@@ -6,13 +6,21 @@ use std::{
     fs::{
         self,
         OpenOptions,
+        Permissions,
     },
     io::Write as _,
-    os::unix::fs::symlink,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
     path::PathBuf,
     process::{
         Command,
         Stdio,
+    },
+    time::{
+        Duration,
+        Instant,
     },
 };
 
@@ -205,6 +213,16 @@ impl World {
 
     /// What `co hook post` answers a call of Bash that ran `command` in the clone.
     fn hook(&self, conversation: &str, command: &str) -> Outcome<String> {
+        self.hook_by(self.command(&["hook", "post"]), conversation, command)
+    }
+
+    /// The same, where `hook` starts it.
+    fn hook_by(
+        &self,
+        mut hook: Command,
+        conversation: &str,
+        command: &str,
+    ) -> Outcome<String> {
         #[derive(Serialize)]
         struct Input<'a> {
             session_id: &'a str,
@@ -219,8 +237,7 @@ impl World {
             cwd: self.clone.to_str().ok_or("a path of letters")?,
             call: shell(command),
         };
-        let mut child = self
-            .command(&["hook", "post"])
+        let mut child = hook
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -446,6 +463,36 @@ fn an_outline_that_stands_above_is_only_named() -> Outcome {
     fs::write(world.clone.join("src/main.rs"), moved)?;
     let anew = asks.reads(&["src/main.rs"])?;
     assert!(anew.contains("     8  `stop`, "), "{anew}");
+    Ok(())
+}
+
+/// Breaks: print lists past what a session shows, and it shows a file's name in their place; give the first file all of the room;
+/// or leave out how the rest is printed.
+#[test]
+fn lists_share_the_room_of_one_output() -> Outcome {
+    let world = World::new()?;
+    let long = "a_name_as_long_as_somebody_writes_one_who_tells_all_that_a_function_does";
+    let names: Vec<[String; 2]> = (1..=400)
+        .map(|nth| ["first", "last"].map(|file| format!("{long}_{file}_{nth}")))
+        .collect();
+    let mut items = Vec::new();
+    for (line, [first, last]) in (1..).zip(&names) {
+        for (name, file) in [(first, "src/first.rs"), (last, "src/last.rs")] {
+            items.push(Of(name, file, [line; 3], false, false, &[]));
+        }
+    }
+    world.keeps(&items)?;
+    let told = world.code(&["src/first.rs", "src/last.rs"])?.stdout;
+    assert!(told.len() <= 30_000, "{} bytes", told.len());
+    for file in ["first", "last"] {
+        assert!(told.contains(&format!("`{long}_{file}_100`")), "{told}");
+        let head = told
+            .lines()
+            .find(|line| line.starts_with(&format!("src/{file}.rs holds 400")));
+        let head = head.ok_or("its head")?;
+        assert!(head.contains(&format!("`co code src/{file}.rs:")), "{head}");
+        assert!(head.contains("prints the others"), "{head}");
+    }
     Ok(())
 }
 
@@ -1036,14 +1083,16 @@ fn callers_without_room_stand_as_a_line() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name the command to who searches for no name of the index, or in what a program prints; twice in a conversation;
-/// or to who uses it already.
+/// Breaks: name the command to who searches for no name of the index, for one that several items share, or in what a program
+/// prints; twice in a conversation; or to who uses it already.
 #[test]
 fn a_search_for_a_known_name_is_told_of_the_command_once() -> Outcome {
     let world = World::new()?;
     let hint = "`co code Rings::ring`";
     for silent in [
         "grep -rn Rings::rang src",
+        "grep -rn 'fn ring' src",
+        "git show HEAD:src/main.rs | grep Rings::ring",
         "cat src/main.rs | grep Rings::ring",
     ] {
         let told = world.hook("5f1c-a7", silent)?;
@@ -1057,6 +1106,37 @@ fn a_search_for_a_known_name_is_told_of_the_command_once() -> Outcome {
     world.hook("5f1c-b8", "co code Rings::ring")?;
     let known = world.hook("5f1c-b8", search)?;
     assert!(!known.contains("co code"), "{known}");
+    Ok(())
+}
+
+/// Breaks: look again at each search for a name that was not found; or wait for a git that does not answer until Claude Code ends
+/// the hook, and all that it had for the conversation is lost.
+#[test]
+fn a_search_holds_no_call_up() -> Outcome {
+    let world = World::new()?;
+    let search = "grep -rn Kept::rang src";
+    assert!(!world.hook("5f1c-a7", search)?.contains("co code"));
+    world.keeps(&[Of("Kept::rang", "src/main.rs", [17; 3], false, false, &[])])?;
+    assert!(!world.hook("5f1c-a7", search)?.contains("co code"));
+    assert!(
+        world
+            .hook("5f1c-b8", search)?
+            .contains("`co code Kept::rang`")
+    );
+
+    let bin = world.folder.path().join("bin");
+    fs::create_dir(&bin)?;
+    let git = bin.join("git");
+    fs::write(&git, "#!/bin/sh\nexec sleep 15\n")?;
+    fs::set_permissions(&git, Permissions::from_mode(0o755))?;
+    let mut hook = world.command(&["hook", "post"]);
+    let path = env::var("PATH")?;
+    hook.env("PATH", format!("{}:{path}", bin.display()));
+    let began = Instant::now();
+    let told = world.hook_by(hook, "5f1c-c9", search)?;
+    assert!(!told.contains("co code"), "{told}");
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(10), "{took:?}");
     Ok(())
 }
 
@@ -1085,6 +1165,13 @@ fn the_names_of_a_search_are_read_from_its_command() {
         ("grep -rn -A 5 read_all crates", vec!["read_all"]),
         ("rg -t rust 'pub fn start' crates", vec!["start"]),
         ("rg --glob '*.rs' read_all", vec!["read_all"]),
+        ("git -C ~/station grep read_all", vec!["read_all"]),
+        (
+            "git -c color.ui=never --no-pager grep read_all",
+            vec!["read_all"],
+        ),
+        ("git show HEAD:src/main.rs | grep read_all", vec![]),
+        ("git log -p | grep read_all", vec![]),
         ("ls src | grep read_all", vec![]),
         ("echo grep read_all", vec![]),
     ] {

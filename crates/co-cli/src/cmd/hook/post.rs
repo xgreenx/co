@@ -682,7 +682,7 @@ impl PostHook {
 
     /// Prints what to add to the prompt or tool result for the hook's input `text`: where the messages the call read
     /// are when its output went to a file, the line of the trigger rule it fires, the messages with the line of the rule
-    /// they fire, then the note the step needs; or nothing. With them goes what the conversation reads in place of a long
+    /// they fire, then the name of `co code` where the call searched for one, then the note the step needs; or nothing. With them goes what the conversation reads in place of a long
     /// output. A turn whose last act this call was ends with it, where nothing was added and `co hook stop` would let it end;
     /// else what that would say is added. A part that fails adds nothing, with one line on standard
     /// error, so the hook never holds a prompt or a tool's result.
@@ -758,7 +758,6 @@ impl PostHook {
                     call: input.call(),
                 };
                 additions.add_lines(&refused, call.as_ref(), &mut added);
-                additions.add_code(call.as_ref(), input.cwd.as_deref(), &mut added);
                 if let Some(call) = &call {
                     additions.add_piece(call, &mut added);
                 }
@@ -836,6 +835,7 @@ impl PostHook {
                     }
                 }
                 if !ends {
+                    additions.add_code(call.as_ref(), input.cwd.as_deref(), &mut added);
                     additions.add_note(&steps, &mut added);
                 }
             }
