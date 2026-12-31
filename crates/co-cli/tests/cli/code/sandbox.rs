@@ -1,7 +1,5 @@
 //! What a plain command brings of a clone that the lock closes: the look for it starts under the lock.
 
-use std::path::Path;
-
 use co_command::lock::{
     Lock,
     LockFolder,
