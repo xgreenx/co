@@ -1575,6 +1575,7 @@ fn an_approve_after_a_push_waits_until_the_change_was_printed() {
     };
     for changed in [Some(vec![]), Some(vec![door]), None] {
         let is_same = changed.as_ref().is_some_and(Vec::is_empty);
+        let is_known = changed.is_some();
         let mut spoken = Spoken::new();
         spoken.fills(&[
             (r#""decision": """#, r#""decision": "approve""#),
@@ -1623,6 +1624,10 @@ fn an_approve_after_a_push_waits_until_the_change_was_printed() {
             assert!(spoken.given().is_none(), "nobody read the new commit");
             // As `co pr take` writes it.
             spoken.edits(r#""read": """#, r#""read": "whole""#);
+        }
+        if !is_known {
+            // Any file may have changed, so the lines that show a component are asked again.
+            spoken.edits(r#""shown":[]"#, r#""shown":["build/approvals.toml:1"]"#);
         }
         let (handed, said) = spoken.hands_in(&words);
         handed.unwrap_or_else(|e| panic!("{e}\n{said}"));
