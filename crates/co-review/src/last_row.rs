@@ -144,8 +144,11 @@ impl OpenTask<'_> {
                     && !in_main(row)
                     && !asked(row)
             });
-            let waits = (!writes)
-                .then(|| WaitsFor::of(state.wait(), told.map(|standing| standing.stage)));
+            let asks = board.waits.rests(&self.task.id, row);
+            let waits = (!writes).then(|| match state.wait() {
+                Some(wait) if Some(&wait) == asks.as_ref() => WaitsFor::Asking,
+                wait => WaitsFor::of(wait, told.map(|standing| standing.stage)),
+            });
             OwnRow {
                 row: FreeRow::of(&self.task, row),
                 stays: waits

@@ -991,19 +991,24 @@ impl Desk {
 
     /// From now on the daemon tells that each of `rows` needs `next`.
     pub(crate) fn stand(&self, rows: &[&str], next: &Next) -> Outcome {
+        let stood = Stood {
+            next: next.clone(),
+            merged: 0,
+            requests: 1,
+            moved: None,
+            waits: false,
+        };
+        self.stand_so(rows, &stood)
+    }
+
+    /// The same, where all is given of how they stand.
+    pub(crate) fn stand_so(&self, rows: &[&str], stood: &Stood) -> Outcome {
         let told = |row: &&str| {
-            let stood = Stood {
-                next: next.clone(),
-                merged: 0,
-                requests: 1,
-                moved: None,
-                waits: false,
-            };
             let row = Subtask {
                 task: self.id().clone(),
                 row: (*row).to_owned(),
             };
-            (row, Standing::of(&stood, &[], None, None))
+            (row, Standing::of(stood, &[], None, None))
         };
         self.stages.0.replace(Some(Stages {
             rows: rows.iter().map(told).collect(),
