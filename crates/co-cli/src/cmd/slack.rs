@@ -97,7 +97,8 @@ pub enum SlackCommand {
     Threads(Threads),
     /// Delete a message's record and the application's answer to it: the manager. What was said before a later message goes
     /// too: in its own thread where that is known, else in each of the conversation that had begun by then, and for a day in
-    /// new ones.
+    /// new ones. A copy that a later message passed on goes where Slack named its source, and what was said of it stays;
+    /// any other copy goes only when that later message is forgotten too.
     #[command(name = "forget")]
     Forgets(Forgets),
 }

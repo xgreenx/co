@@ -91,6 +91,7 @@ use co_github::{
     SearchKind,
     Seen,
     Settlement,
+    Spoken,
     TakenBack,
     Tips,
     Touched,
@@ -253,6 +254,8 @@ pub struct FakeGitHub {
     pub older: BTreeMap<String, Vec<Sha>>,
     /// The comments on each PR's conversation by its link, oldest first; a test adds one with [`FakeGitHub::say`].
     pub conversations: Mutex<BTreeMap<String, Vec<Note>>>,
+    /// The comments on lines of each PR's change by its link, oldest first.
+    pub inline: BTreeMap<String, Vec<Spoken>>,
     /// How often a conversation was read whole.
     pub conversation_reads: AtomicUsize,
     /// Whether one of the repository's own people wrote each post that is asked for alone; a post not here is deleted.
@@ -1469,6 +1472,15 @@ impl GitHub for FakeGitHub {
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
         self.called("conversation", 1);
         Ok(self.said(pr))
+    }
+
+    fn inline(&self, pr: &PullRequestRef) -> Result<Vec<Spoken>> {
+        self.called("inline", 1);
+        Ok(self
+            .inline
+            .get(&pr.to_string())
+            .cloned()
+            .unwrap_or_default())
     }
 
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText> {

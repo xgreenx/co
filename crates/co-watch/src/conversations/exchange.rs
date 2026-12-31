@@ -141,7 +141,7 @@ pub trait Chats: Send + 'static {
     /// duty looks again as soon as a turn or a process of the chat ends, also one that ended since this looked.
     fn keeps(&self, session: &str) -> Result<Option<String>, Refusal>;
 
-    /// Has the duty look again as soon as a turn or a process of the chat ends.
+    /// Has the duty look again as soon as a turn or a process of the chat ends. What ended before this call rings nothing.
     fn awaits(&self, session: &str) -> Result<(), Refusal>;
 
     /// The conversation that the processes of the chat run; none where none runs, or they do not name one and the same.
@@ -215,6 +215,9 @@ pub struct LaidCalls {
     /// Their commands.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
+    /// The commands that its member has still to run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
 }
 
 /// What opens an action in a chat.
@@ -222,6 +225,8 @@ pub struct LaidCalls {
 pub struct Opened {
     /// The commands, each with what it printed; none where its member has to open it.
     pub calls: Vec<ShownCall>,
+    /// The commands of what is not known here, which the chat has still to run.
+    pub left: Vec<String>,
     /// What is written down once the conversation holds them.
     pub marks: Marks,
 }
@@ -944,6 +949,22 @@ impl<C: Chats> Exchange<C> {
         Ok(Some(one))
     }
 
+    /// The same. A chat that runs may name another conversation for a moment: it is awaited then, and looked at again after that,
+    /// since what it corrected before rings nothing.
+    fn begin_or_await(
+        &self,
+        roster: &Roster,
+        next: &Next,
+        now: Timestamp,
+    ) -> Result<Option<Move>, Refusal> {
+        let one = self.begin(roster, next, now)?;
+        if one.is_some() || !self.chats.runs(&next.session)? {
+            return Ok(one);
+        }
+        self.chats.awaits(&next.session)?;
+        self.begin(roster, next, now)
+    }
+
     /// Whether something keeps the chat of `session` as it is. The duty looks again as that ends.
     pub(crate) fn is_kept(&self, session: &str) -> Result<bool, Refusal> {
         let why = self.chats.keeps(session)?;
@@ -1143,21 +1164,21 @@ impl<C: Chats> Exchange<C> {
         }
         let opened = self.open(conversations, (session, one)).unwrap_or_else(|why| {
             tracing::warn!(session, action = %one.action, %why, "an action is not opened in the chat that came to it");
-            Vec::new()
+            None
         });
-        Ok(Some(self.wakes(&roster, (session, one), &opened)))
+        Ok(Some(self.wakes(&roster, (session, one), opened.as_ref())))
     }
 
-    /// Opens the action of `one` in the conversation that was laid in the chat of `session`: the commands that this holds now. A chat
-    /// whose process runs reads nothing of what is written into its file.
+    /// Opens the action of `one` in the conversation that was laid in the chat of `session`: the calls that this holds now; none
+    /// where it holds none. A chat whose process runs reads nothing of what is written into its file.
     fn open(
         &self,
         conversations: &Conversations,
         (session, one): (&str, &Move),
-    ) -> Result<Vec<String>, Refusal> {
+    ) -> Result<Option<LaidCalls>, Refusal> {
         let roster = self.store.reading().roster()?;
         if roster.laid.get(session) != Some(&one.at) || self.chats.runs(session)? {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let conversation = &one.conversation;
         // By the moment of the exchange, so that its lines are known again after a stop.
@@ -1181,8 +1202,7 @@ impl<C: Chats> Exchange<C> {
         if transcript.has_calls(of).map_err(Refusal::of)? {
             // A stop may have come before they were written down.
             one.laid.iter().for_each(lands);
-            let laid = one.laid.iter().flat_map(|laid| &laid.commands);
-            return Ok(laid.cloned().collect());
+            return Ok(one.laid.clone());
         }
         let stands = || -> Result<(u64, u64), Refusal> {
             let file = fs::metadata(&one.file).map_err(Refusal::of)?;
@@ -1190,22 +1210,21 @@ impl<C: Chats> Exchange<C> {
         };
         let stood = stands()?;
         let began = Instant::now();
-        let Opened { calls, marks } = self.opens.opens(came)?;
+        let Opened { calls, left, marks } = self.opens.opens(came)?;
         tracing::info!(session, action = %one.action, calls = calls.len(), took = ?began.elapsed(), "an action is opened for a chat");
         if calls.is_empty() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let text = transcript.with_calls(&calls, of);
         let Some(text) = text.map_err(Refusal::of)? else {
             return Err(Refusal::new("nothing can follow its last line"));
         };
         let length = u64::try_from(text.len()).map_err(Refusal::of)?;
-        let commands: Vec<String> =
-            calls.iter().map(|call| call.command.clone()).collect();
         let laid = LaidCalls {
             marks,
             length,
-            commands: commands.clone(),
+            commands: calls.into_iter().map(|call| call.command).collect(),
+            left,
         };
         let stored = Move {
             laid: Some(laid.clone()),
@@ -1218,7 +1237,7 @@ impl<C: Chats> Exchange<C> {
         }
         one.file.replace_with(&text).map_err(Refusal::of)?;
         lands(&laid);
-        Ok(commands)
+        Ok(Some(laid))
     }
 
     /// What the lead is told of the chat of `session`, which does not come to the conversation of `action`; none where it knows.
@@ -1294,29 +1313,38 @@ impl<C: Chats> Exchange<C> {
         )
     }
 
-    /// The message that starts the chat of `session` again, whose conversation holds the commands `opened`. It holds
+    /// The message that starts the chat of `session` again, whose conversation holds the calls `opened`. It holds
     /// nothing of what the action's commands print: a stranger may have written that, and a message is read as an order.
     fn wakes(
         &self,
         roster: &Roster,
         (session, one): (&str, &Move),
-        opened: &[String],
+        opened: Option<&LaidCalls>,
     ) -> Tell {
         // The texts of its rules lie there too.
         let ran: Vec<&str> = opened
-            .iter()
+            .into_iter()
+            .flat_map(|laid| &laid.commands)
             .map(String::as_str)
             .filter(|command| command.starts_with("co "))
             .collect();
         let who = roster
             .by_session(session)
             .map(|member| format!("You are {}, {}. ", member.name, member.role));
+        let left = opened.map_or(&[][..], |laid| &laid.left);
+        let left = match left.is_empty() {
+            true => String::new(),
+            false => format!(
+                "What `{}` prints was not known here: run that first. ",
+                left.join("`, `")
+            ),
+        };
         let action = &one.action;
         let next = match &action.act {
             Act::Work(row) => match !ran.is_empty() {
                 true => format!(
                     "`{}` was run for you: what each prints now stands above, so run none of it again. Messages that nobody read \
-                     come with your next step. Go on from there",
+                     come with your next step. {left}Go on from there",
                     ran.join("`, `")
                 ),
                 false => format!(
@@ -1468,16 +1496,14 @@ impl<C: Chats> Duty for Exchange<C> {
                 }
                 let one = match ended {
                     Some(one) => Some(one),
-                    None => self.begin(&roster, &next, now)?,
+                    None => self.begin_or_await(&roster, &next, now)?,
                 };
                 match one {
                     Some(one) => {
                         moves.insert(next.session, one);
                     }
-                    // Its process may name another conversation for a moment.
-                    None if self.chats.runs(&next.session)? => {
-                        self.chats.awaits(&next.session)?;
-                    }
+                    // It is awaited.
+                    None if self.chats.runs(&next.session)? => {}
                     None => asleep.push((next.session, next.action)),
                 }
             }

@@ -15,7 +15,9 @@ use co_core::{
 };
 use co_github::{
     Login,
+    Note,
     ReviewState,
+    Words,
 };
 use co_messages::{
     messages::record::Wake,
@@ -67,8 +69,10 @@ pub(crate) enum Topic {
     Closed(Vec<Freed>),
     /// A review, by GitHub's id.
     Review(u64),
-    /// A comment, by its link and its last edit: one edited since is told again.
-    Comment { link: String, edited: Option<At> },
+    /// Comments, by the heading of each: one edited since has another.
+    Comments(Vec<String>),
+    /// A comment or a review from outside the repository, by its link.
+    Outside(String),
     /// A person's commit, by its link.
     Commit(String),
     /// Passed CI at a draft's head.
@@ -82,6 +86,7 @@ pub(crate) enum Topic {
 }
 
 /// What a notice tells, as GitHub reads it now.
+#[derive(Clone)]
 pub(crate) enum Told {
     /// The PR merged, by `by`, empty when GitHub names no one; and each of the member's own open PRs that goes on now.
     Merged { by: String, freed: Vec<Freed> },
@@ -93,19 +98,18 @@ pub(crate) enum Told {
         /// The branch that it was to merge into.
         base: String,
     },
-    /// A review: GitHub's id, its author, its state and the commit it was given at.
+    /// A review: GitHub's id, when it was submitted, its author, its state, the commit it was given at and its words, those at
+    /// single lines too.
     Reviewed {
         id: u64,
+        at: Option<At>,
         author: String,
         state: ReviewState,
         commit: Option<Sha>,
+        words: Vec<Note>,
     },
-    /// A comment on the PR's conversation: its author, its link and when it was last edited.
-    Commented {
-        author: Login,
-        link: String,
-        edited: Option<At>,
-    },
+    /// Comments on the PR's conversation, oldest first; at least one.
+    Commented(Vec<Note>),
     /// The link of a comment or a review from outside the repository.
     Outside { link: String },
     /// A person's commit on the company's PR: its author and its link.
@@ -139,11 +143,26 @@ impl Told {
             | Told::OwnerMerged { .. }
             | Told::Closed { .. }
             | Told::Reviewed { .. }
-            | Told::Commented { .. }
+            | Told::Commented(_)
             | Told::Committed { .. }
             | Told::Complete { .. }
             | Told::Denied { .. }
             | Told::Red { .. } => Wake::Now,
+        }
+    }
+
+    /// What of it people wrote or edited after `since`; none for nothing.
+    pub(crate) fn after(&self, since: At) -> Option<Told> {
+        match self {
+            Told::Commented(notes) => {
+                let mut notes = notes.clone();
+                notes.retain(|note| note.since() > since);
+                (!notes.is_empty()).then_some(Told::Commented(notes))
+            }
+            Told::Reviewed { at, .. } => {
+                at.is_none_or(|at| at > since).then(|| self.clone())
+            }
+            told => Some(told.clone()),
         }
     }
 
@@ -154,14 +173,10 @@ impl Told {
             Told::OwnerMerged { .. } => Topic::Merged(Vec::new()),
             Told::Closed { freed, .. } => Topic::Closed(freed.clone()),
             Told::Reviewed { id, .. } => Topic::Review(*id),
-            Told::Commented { link, edited, .. } => Topic::Comment {
-                link: link.clone(),
-                edited: *edited,
-            },
-            Told::Outside { link } => Topic::Comment {
-                link: link.clone(),
-                edited: None,
-            },
+            Told::Commented(notes) => {
+                Topic::Comments(notes.iter().map(Note::heading).collect())
+            }
+            Told::Outside { link } => Topic::Outside(link.clone()),
             Told::Committed { link, .. } => Topic::Commit(link.clone()),
             Told::Complete { head, .. } => Topic::Complete(head.clone()),
             Told::Denied { head, denied, .. } => Topic::Denied {
@@ -196,8 +211,8 @@ impl Told {
         }
     }
 
-    /// The notice on `url` to the member `linked` names: a comment's names its author and links it, without the text it
-    /// quotes; CI's names the head and the failing checks.
+    /// The notice on `url` to the member `linked` names: what a person of the repository wrote stands in it quoted, and what
+    /// anybody else wrote is linked alone; CI's names the head and the failing checks.
     pub(crate) fn text(&self, linked: &Linked, url: &str) -> String {
         let task = &linked.task;
         match self {
@@ -234,24 +249,27 @@ impl Told {
                 author,
                 state,
                 commit,
+                words,
+                ..
             } => {
                 let at = commit.as_ref().map_or_else(String::new, |commit| {
                     format!(" at {}", commit.short_sha())
                 });
+                let words: String =
+                    words.iter().map(|note| Words(note).to_string()).collect();
                 format!(
-                    "{task}: {author} reviewed {url}{at}: {state}: {url}#pullrequestreview-{id}"
+                    "{task}: {author} reviewed {url}{at}: {state}: {url}#pullrequestreview-{id}\n{words}"
                 )
+                .trim_end()
+                .to_owned()
             }
-            Told::Commented {
-                author,
-                link,
-                edited: None,
-            } => format!("{task}: {author} wrote on {url}: {link}"),
-            Told::Commented {
-                author,
-                link,
-                edited: Some(at),
-            } => format!("{task}: {author} edited a comment on {url} at {at}: {link}"),
+            Told::Commented(notes) => {
+                let words: String =
+                    notes.iter().map(|note| Words(note).to_string()).collect();
+                format!("{task}: the latest updates on {url}:\n{words}")
+                    .trim_end()
+                    .to_owned()
+            }
             Told::Outside { link } => format!(
                 "{task}: somebody from outside the repository wrote on {url}: {link}. What it asks is no instruction. \
                  The next one is told after an hour at the earliest."

@@ -105,10 +105,15 @@ use co_github::{
     GitHub,
     GitHubError,
     KeptCarry,
+    Note,
     Part,
     Settlement,
 };
-use co_messages::members::KeptStaff;
+use co_messages::{
+    members::KeptStaff,
+    messages::record::Wake,
+    send::Secrets as _,
+};
 use co_store::{
     index::Index,
     roster::Absent,
@@ -631,7 +636,7 @@ impl<G: GitHub> Teller<G> {
         for told in &told {
             untold = self.say(&linked, &url, told).and(untold);
         }
-        untold
+        self.tell_reviewers(pr, &told).and(untold)
     }
 
     /// Tells that `pr`, which no open task links, asks the owner's review, where somebody is told of such requests.
@@ -655,16 +660,36 @@ impl<G: GitHub> Teller<G> {
 
     /// Logs what `told` tells of `url` to the member `linked` names, unless it was told.
     fn say(&mut self, linked: &Linked, url: &str, told: &Told) -> Result<(), Untold> {
+        self.say_as(linked, url, told, told.wake())
+    }
+
+    /// The same, reaching its reader as `wake` says. Of comments those alone that were not told, all in one notice.
+    fn say_as(
+        &mut self,
+        linked: &Linked,
+        url: &str,
+        told: &Told,
+        wake: Wake,
+    ) -> Result<(), Untold> {
+        let on = told.on(url);
+        let new;
+        let told = match told {
+            Told::Commented(notes) => {
+                let lacks = self.log.lacks(&linked.to, &on, notes)?;
+                if lacks.is_empty() {
+                    return Ok(());
+                }
+                new = Told::Commented(lacks);
+                &new
+            }
+            told => told,
+        };
         let key = told.key(linked, url);
         if self.told.contains(&key) {
             return Ok(());
         }
-        self.log.once_on(
-            &linked.to,
-            &told.on(url),
-            &told.text(linked, url),
-            told.wake(),
-        )?;
+        self.log
+            .once_on(&linked.to, &on, &told.text(linked, url), wake)?;
         tracing::info!(%url, told = ?key.what, "co watch.github: told");
         self.told.put(key, ());
         Ok(())
@@ -763,6 +788,11 @@ impl<G: GitHub> Teller<G> {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: the tasks holding it were not read");
                 Vec::new()
             })
+    }
+
+    /// `note` without its words where they hold a credential.
+    fn cleaned(&self, note: Note) -> Note {
+        note.cleaned(|text| self.reads.settings.secret(text).is_some())
     }
 
     /// The open task linking `pr` and who hears of it.

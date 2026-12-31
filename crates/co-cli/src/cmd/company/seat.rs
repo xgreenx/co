@@ -53,7 +53,6 @@ use co_store::{
         Action,
         NamedAction,
     },
-    roster::Session,
     store::Store,
 };
 use co_watch::calls::{
@@ -210,10 +209,7 @@ impl Earlier {
         forms: &Forms<'_>,
         (pr, head): (&PullRequestRef, &Sha),
     ) -> Result<Earlier, Refusal> {
-        let session = Session::from_env(place.env(), None).ok();
-        let conversation = session.and_then(|session| session.claude);
-        let conversation: Option<Conversation> =
-            conversation.and_then(|id| id.parse().ok());
+        let conversation = Conversation::of_env(place.env());
         let mut earlier = Earlier {
             kept: None,
             look: None,

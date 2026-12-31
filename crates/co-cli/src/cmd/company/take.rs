@@ -43,7 +43,7 @@ use co_review::{
         self,
         Took,
     },
-    decided::WholeTask,
+    decided::Decided,
     design::Behind,
     free::FreeRoute,
     state::{
@@ -377,6 +377,7 @@ impl Told<'_> {
                 ))?,
             }
         }
+        let decided = co.decided_for_task(task);
         out.print(BeforeCode {
             taker,
             task,
@@ -387,7 +388,7 @@ impl Told<'_> {
             asked: asked.as_ref(),
             changes: &changes,
             open: &open,
-            decided: &co.decided_for_all(task),
+            decided: decided.whole(),
         })?;
         for row in [row].into_iter().chain(&took.joined) {
             for before in row.rows_before(id) {
@@ -408,6 +409,7 @@ impl Told<'_> {
                     row.id()
                 ))?;
             }
+            let for_row = decided.for_row(row);
             let row = Subtask {
                 task: id.clone(),
                 row: row.id().to_owned(),
@@ -443,7 +445,7 @@ impl Told<'_> {
                 // The row is taken, whatever its steps are.
                 Err(why) => out.print(format_args!("{row}: its steps are not known: {why}\n"))?,
             }
-            out.print(co.decided_for_row(task, &row.row))?;
+            out.print(for_row)?;
         }
         match Times::of(co.build) {
             Ok(times) => {
@@ -543,7 +545,7 @@ struct BeforeCode<'a> {
     /// How far these are, as far as the daemon knows them.
     open: &'a [OpenRequest],
     /// What the owner decided for the whole task.
-    decided: &'a WholeTask,
+    decided: Decided<'a>,
 }
 
 impl BeforeCode<'_> {

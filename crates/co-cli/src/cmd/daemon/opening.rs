@@ -3,7 +3,6 @@
 
 use std::{
     ffi::OsString,
-    iter,
     process,
     sync::{
         Arc,
@@ -194,25 +193,36 @@ impl Reader {
             look: look.transpose().map_err(Refusal::of)?,
             ..Marks::default()
         };
-        Ok(Opened { calls, marks })
+        Ok(Opened {
+            calls,
+            left: Vec::new(),
+            marks,
+        })
     }
 
-    /// What the chat that `came` to `row` reads of it: its take, and where each of its open requests stands.
+    /// What the chat that `came` to `row` reads of it: its take, and where each of its open requests stands, as far as the daemon
+    /// knows it.
     pub fn goes_on(&self, came: Came<'_>, row: &Subtask) -> Result<Opened, Refusal> {
         let env = self.env_of(came);
         let place = self.place(&env, came);
         let Some((take, requests)) = TakeArgs::opened((&place, &self.store), row)? else {
             return Ok(Opened::default());
         };
-        let stand = requests.iter().filter_map(|request| {
-            StateArgs::opened(&place, request).unwrap_or_else(|why| {
-                // Its take names the request.
+        let mut calls = vec![take];
+        let mut left = Vec::new();
+        for request in &requests {
+            let stands = StateArgs::opened(&place, request).unwrap_or_else(|why| {
                 tracing::warn!(%request, %why, "where a request stands is not laid in a chat");
                 None
-            })
-        });
+            });
+            match stands {
+                Some(call) => calls.push(call),
+                None => left.push(StateArgs::command(request)),
+            }
+        }
         Ok(Opened {
-            calls: iter::once(take).chain(stand).collect(),
+            calls,
+            left,
             marks: Marks::default(),
         })
     }
@@ -373,12 +383,16 @@ impl<O> WithRules<O> {
 
 impl<O: Opens> Opens for WithRules<O> {
     fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
-        let Opened { calls, mut marks } = self.opens.opens(came)?;
+        let Opened {
+            calls,
+            left,
+            mut marks,
+        } = self.opens.opens(came)?;
         let reads = match self.reads(came, &calls) {
             Ok(read) => read,
             Err(why) => {
                 tracing::warn!(session = came.session, action = %came.action, %why, "a chat reads its rules itself");
-                return Ok(Opened { calls, marks });
+                return Ok(Opened { calls, left, marks });
             }
         };
         let (rules, texts): (Vec<String>, Vec<ShownCall>) =
@@ -386,6 +400,7 @@ impl<O: Opens> Opens for WithRules<O> {
         marks.rules = rules;
         Ok(Opened {
             calls: texts.into_iter().chain(calls).collect(),
+            left,
             marks,
         })
     }

@@ -81,7 +81,9 @@ impl Shown<'_> {
             Before::Asker => format!("{}, who wrote {}", self.from, self.id),
             Before::Application => "the application".to_owned(),
             Before::Program => "a program".to_owned(),
-            Before::Attached => "somebody else, attached to the message above".to_owned(),
+            Before::Attached => {
+                "somebody else, attached to the message of that time".to_owned()
+            }
             Before::AttachedHere => format!("somebody else, attached to {}", self.id),
             Before::Person { person, standing } => {
                 let ChatPerson::Slack { person } = person;
@@ -269,7 +271,7 @@ impl fmt::Display for Shown<'_> {
             )?;
         }
         if self.context.cut > 0 {
-            let cut = Shown::counted(self.context.cut, "message", "messages");
+            let cut = Shown::counted(self.context.cut, "entry", "entries");
             write!(f, "\nNot kept, since all is too long: the oldest {cut}.")?;
         }
         Ok(())
