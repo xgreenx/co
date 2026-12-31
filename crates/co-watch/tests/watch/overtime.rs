@@ -615,7 +615,7 @@ fn a_lead_at_rest_is_asked_of_no_ask() {
     desk.hire(CHEF, "chef", "team-lead");
     desk.hands(CHEF, "10:00", "M-200101");
     assert_eq!(desk.asks_of(CHEF, "10:15").len(), 1);
-    let second = desk.hands(CHEF, "10:20", "M-200102");
+    let second = desk.hands(CHEF, "10:20", "M-200110");
     desk.rests_from("10:30", "chef");
     assert_eq!(desk.sends("11:30"), []);
     desk.ends_rest("11:30", "chef");
