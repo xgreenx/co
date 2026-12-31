@@ -893,6 +893,51 @@ fn a_chat_that_goes_on_reads_what_was_decided_meanwhile() -> Outcome {
     Ok(())
 }
 
+/// The chat works on one row, goes on with another in a conversation of its own, and comes back. Breaks: go by what the member was
+/// told anywhere, and the row's conversation never has what was decided while the other one ran; tell it again what it holds, or
+/// all that the other row's conversation was told; or take a row that joins it later for one that it heard of.
+#[test]
+fn a_conversation_that_comes_back_is_told_what_was_decided_for_its_row() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-developer"))?;
+    company.begins("developer", "developer")?;
+    company.decide("the page is blue", &["A"])?;
+    company.decide("the log is short", &["B"])?;
+    let works = |daemon: &Daemon, row: &str| -> Outcome {
+        company.goes_on("developer", &format!("of-{row}"), &[row])?;
+        daemon.works("local_developer", &[&company.work_on(row)])
+    };
+    let daemon = company.daemon()?;
+    works(&daemon, "A")?;
+    let both = ["the page is blue", "the log is short"];
+    assert_eq!(daemon.new_for("developer")?, both);
+    works(&daemon, "B")?;
+    assert_eq!(daemon.new_for("developer")?, ["the log is short"]);
+    company.decide("the page is round", &["A"])?;
+    company.decide("the log is plain", &["B"])?;
+    let news = ["the page is round", "the log is plain"];
+    assert_eq!(daemon.new_for("developer")?, news);
+
+    let daemon = company.daemon()?;
+    works(&daemon, "A")?;
+    let member: CompanySession = "local_developer".parse()?;
+    assert_eq!(daemon.decisions.stopped(&member, HookRoom::hook())?, None);
+    assert_eq!(daemon.new_for("developer")?, ["the page is round"]);
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "once");
+    works(&daemon, "B")?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0], "it holds them");
+
+    company.goes_on("developer", "of-A", &["A", "B"])?;
+    let rows = ["A", "B"].map(|row| company.work_on(row));
+    daemon.works("local_developer", &[&rows[0], &rows[1]])?;
+    assert_eq!(
+        daemon.new_for("developer")?,
+        ["the log is short", "the log is plain"],
+        "the row that joined"
+    );
+    Ok(())
+}
+
 /// Breaks: count what one message cannot hold, or cut a line of it; send the whole task's before the rows' own; send a text that
 /// no hook can bring; or send it again.
 #[test]
