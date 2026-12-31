@@ -143,6 +143,7 @@ use nix::{
         mkfifo,
     },
 };
+use rustix::process::setsid;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -271,7 +272,7 @@ const GO: &str = "CO_RUN_TEST_GO";
 #[test]
 #[ignore = "a server that a run leaves behind, outside its group"]
 fn a_server() {
-    rustix::process::setsid().expect("a session of its own");
+    setsid().expect("a session of its own");
     let pipe = |name| std::env::var(name).expect("the test names it");
     fs::write(pipe(UP), "up").expect("a word");
     fs::read(pipe(GO)).expect("a word");

@@ -3,7 +3,6 @@
 use std::{
     env,
     error::Error,
-    fs,
     io::{
         self,
         Read as _,
