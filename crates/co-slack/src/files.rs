@@ -4,6 +4,8 @@ use std::fmt;
 
 use co_core::{
     Approvals,
+    Beginning as _,
+    OneLine as _,
     SlackPerson,
     attached::{
         FileKind,
@@ -16,13 +18,14 @@ use co_reader::{
     GivenFile,
     LeftOut,
 };
-use serde::{
-    Deserialize,
-    de::IgnoredAny,
-};
+use serde::Deserialize;
 
 use crate::{
-    call::Slack,
+    call::{
+        Slack,
+        SlackCallError,
+    },
+    event::Known,
     thread::{
         Speaker,
         Talk,
@@ -34,16 +37,15 @@ pub(crate) const FILES: &str = "https://files.slack.com/";
 /// The most files of a message and its thread that anybody is told of.
 const NAMED: usize = 10;
 
-/// A file as Slack lists it with a message. Nothing in it is certain: its kind and its size are read off its bytes.
-#[derive(Clone, Default, PartialEq, Eq, Deserialize)]
+/// A file beside a message, as Slack says it is. Nothing in it is certain: its kind and its size are read off its bytes.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SlackFile {
     name: Option<String>,
     mimetype: Option<String>,
     size: Option<u64>,
-    mode: Option<String>,
-    is_external: Option<bool>,
-    url_private: Option<String>,
-    url_private_download: Option<String>,
+    is_elsewhere: bool,
+    address: Option<String>,
+    mail: Option<Mail>,
 }
 
 impl fmt::Debug for SlackFile {
@@ -57,19 +59,167 @@ impl fmt::Debug for SlackFile {
 
 /// An entry of a message's files.
 #[derive(Deserialize)]
-#[serde(untagged)]
-pub(crate) enum Entry {
-    File(SlackFile),
-    /// One in a form that Slack doesn't document.
-    Other(IgnoredAny),
+pub(crate) struct Listed {
+    name: Option<String>,
+    mimetype: Option<String>,
+    size: Option<u64>,
+    mode: Option<String>,
+    is_external: Option<bool>,
+    url_private: Option<String>,
+    url_private_download: Option<String>,
+    // An e-mail's own, each of which may have another form and leaves the file what it is.
+    subject: Option<Known<String>>,
+    from: Option<Known<Vec<Known<MailAddress>>>>,
+    plain_text: Option<Known<String>>,
+    preview_plain_text: Option<Known<String>>,
+    has_more: Option<Known<bool>>,
+    attachments: Option<Known<Vec<Known<MailAttachment>>>>,
 }
 
-impl From<Entry> for SlackFile {
-    fn from(entry: Entry) -> SlackFile {
-        match entry {
-            Entry::File(file) => file,
-            Entry::Other(IgnoredAny) => SlackFile::default(),
+/// Somebody whom an e-mail names.
+#[derive(Deserialize)]
+struct MailAddress {
+    address: Option<String>,
+    name: Option<String>,
+}
+
+/// A file inside an e-mail.
+#[derive(Deserialize)]
+struct MailAttachment {
+    filename: Option<String>,
+    mimetype: Option<String>,
+    size: Option<u64>,
+    url: Option<String>,
+}
+
+impl From<MailAttachment> for SlackFile {
+    /// Its name says where it lay: whoever posted the e-mail only forwarded it.
+    fn from(attachment: MailAttachment) -> SlackFile {
+        let name = attachment.filename.as_deref().unwrap_or("a file");
+        SlackFile {
+            name: Some(format!("inside an e-mail: {name}")),
+            mimetype: attachment.mimetype,
+            size: attachment.size,
+            address: attachment.url,
+            ..SlackFile::default()
         }
+    }
+}
+
+/// An e-mail that was forwarded into the chat, whose text Slack lists in place of a download. Whoever sent it wrote all of
+/// it, its sender's name too.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Mail {
+    from: Vec<String>,
+    subject: String,
+    /// None where Slack lists none, as of an e-mail that holds a picture alone.
+    text: Option<String>,
+    /// Whether Slack has more of its text than it lists.
+    is_cut: bool,
+}
+
+impl Mail {
+    /// The most characters that are read of its text.
+    const MOST: usize = 20_000;
+    /// The most characters of its senders, and of its subject.
+    const LINE: usize = 300;
+
+    /// `text` without the marks that keep a file from being a plain text.
+    fn plain(text: &str) -> String {
+        let is_mark = |c: char| c.is_control() && !matches!(c, '\n' | '\t');
+        text.replace("\r\n", "\n").replace(is_mark, " ")
+    }
+
+    /// The beginning of `text` in one line.
+    fn line(text: &str) -> String {
+        Mail::plain(text).one_line().beginning(Mail::LINE)
+    }
+}
+
+impl From<MailAddress> for String {
+    /// `Ada <ada@shop.example>`, or the one of the two that is there.
+    fn from(MailAddress { address, name }: MailAddress) -> String {
+        let [name, address] =
+            [name, address].map(|part| Mail::line(&part.unwrap_or_default()));
+        match (name.is_empty(), address.is_empty()) {
+            (false, false) => format!("{name} <{address}>"),
+            _ => name + &address,
+        }
+    }
+}
+
+impl fmt::Display for Mail {
+    /// Its sender and its subject, each in a line, and below them its text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let said = |text: &str| match text.is_empty() {
+            true => "not said".to_owned(),
+            false => text.to_owned(),
+        };
+        writeln!(f, "An e-mail, forwarded into the chat.")?;
+        let from = self.from.join(", ").beginning(Mail::LINE);
+        writeln!(f, "From: {}", said(&from))?;
+        writeln!(f, "Subject: {}\n", said(&self.subject))?;
+        let Some(text) = &self.text else {
+            return f.write_str("[Slack lists no text of it]");
+        };
+        let begins: String = text.chars().take(Mail::MOST).collect();
+        f.write_str(&begins)?;
+        if self.is_cut || begins.len() < text.len() {
+            f.write_str("\n[The rest of the e-mail is left out here]")?;
+        }
+        Ok(())
+    }
+}
+
+impl Listed {
+    /// The e-mail it is: only one has a sender or a subject.
+    fn mail(&mut self) -> Option<Mail> {
+        let mut text = |field: fn(&mut Listed) -> &mut Option<Known<String>>| {
+            let text = field(self).take().and_then(Known::into_read)?;
+            (!text.trim().is_empty()).then_some(text)
+        };
+        let subject = text(|listed| &mut listed.subject);
+        let whole = text(|listed| &mut listed.plain_text);
+        let preview = text(|listed| &mut listed.preview_plain_text);
+        let from = self.from.take().and_then(Known::into_read);
+        let from = from.unwrap_or_default().into_iter();
+        let from: Vec<String> = from
+            .filter_map(Known::into_read)
+            .map(String::from)
+            .filter(|from| !from.is_empty())
+            .collect();
+        if subject.is_none() && from.is_empty() {
+            return None;
+        }
+        let has_more = self.has_more.take().and_then(Known::into_read);
+        let is_cut = has_more == Some(true) || whole.is_none();
+        Some(Mail {
+            from,
+            subject: Mail::line(&subject.unwrap_or_default()),
+            text: whole.or(preview).map(|text| Mail::plain(&text)),
+            is_cut,
+        })
+    }
+
+    /// The file, and behind it those inside it where it is an e-mail.
+    fn files(mut self) -> Vec<SlackFile> {
+        let attachments = self.attachments.take().and_then(Known::into_read);
+        let inside = attachments.unwrap_or_default().into_iter();
+        let inside = inside.map(|one| {
+            let read = one.into_read();
+            read.map(SlackFile::from).unwrap_or_default()
+        });
+        let mail = self.mail();
+        let file = SlackFile {
+            name: self.name,
+            mimetype: self.mimetype,
+            size: self.size,
+            is_elsewhere: self.is_external == Some(true)
+                || self.mode.as_deref() == Some("external"),
+            address: self.url_private_download.or(self.url_private),
+            mail,
+        };
+        [file].into_iter().chain(inside).collect()
     }
 }
 
@@ -84,13 +234,33 @@ impl fmt::Display for FilePath<'_> {
 }
 
 impl SlackFile {
+    /// The files that `listed` names, each e-mail with those inside it. One in a form that Slack doesn't document is there
+    /// without a word on it.
+    pub(crate) fn all(listed: Vec<Known<Listed>>) -> Vec<SlackFile> {
+        let files = listed
+            .into_iter()
+            .flat_map(|entry| match entry.into_read() {
+                Some(listed) => listed.files(),
+                None => vec![SlackFile::default()],
+            });
+        files.collect()
+    }
+
+    /// The e-mail it is, if it is one.
+    pub(crate) fn mail(&self) -> Option<&Mail> {
+        self.mail.as_ref()
+    }
+
     /// Its name, as a line shows it.
     pub(crate) fn name(&self) -> FileName {
         FileName::from(self.name.clone().unwrap_or_default())
     }
 
-    /// What Slack takes it for.
+    /// What Slack takes it for; an e-mail is read as a text, whatever Slack calls it.
     pub(crate) fn seems(&self) -> FileKind {
+        if self.mail.is_some() {
+            return FileKind::Text;
+        }
         let kinds = [
             FileKind::Png,
             FileKind::Jpeg,
@@ -108,20 +278,16 @@ impl SlackFile {
 
     /// Where its bytes lie; none for a file that lies outside Slack or whose address is of another form.
     fn path(&self) -> Option<FilePath<'_>> {
-        let is_elsewhere =
-            self.is_external == Some(true) || self.mode.as_deref() == Some("external");
-        let address = self
-            .url_private_download
-            .as_ref()
-            .or(self.url_private.as_ref());
-        let path = address.filter(|_| !is_elsewhere)?.strip_prefix(FILES)?;
+        let address = self.address.as_ref().filter(|_| !self.is_elsewhere)?;
+        let path = address.strip_prefix(FILES)?;
         let is_plain =
             |c: char| c.is_ascii_alphanumeric() || "/._~%-+=&?,;:@!$'()*".contains(c);
         path.chars().all(is_plain).then_some(FilePath(path))
     }
 }
 
-/// The files of a message and its thread, each with whether whoever wrote the message sent it.
+/// The files of a message and its thread, each with whether it is from whoever wrote the message. An e-mail never is: they
+/// only forwarded it.
 pub(crate) struct Files(Vec<(bool, GivenFile)>);
 
 impl Files {
@@ -173,20 +339,36 @@ impl Slack {
                 earlier,
                 content,
             };
-            (is_theirs, given)
+            (is_theirs && file.mail().is_none(), given)
         });
         Files(given.collect())
     }
 
-    /// The bytes of `file`, as many as Slack says it has: a page that asks for a sign-in in its place has another number.
+    /// The text of `file` where it is an e-mail, else its bytes, as many as Slack says it has: a page that asks for a sign-in
+    /// in its place has another number.
     fn load(
         &self,
         file: &SlackFile,
         left: &mut Allowance,
         number: u32,
     ) -> Result<Vec<u8>, LeftOut> {
+        if let Some(mail) = file.mail() {
+            if mail.text.is_none() {
+                tracing::warn!(file = number, "slack: an e-mail came without a text");
+            }
+            let text = mail.to_string().into_bytes();
+            left.take(text.len() as u64)?;
+            return Ok(text);
+        }
         let (Some(path), Some(size)) = (file.path(), file.size) else {
-            return Err(LeftOut::Unloaded);
+            tracing::warn!(
+                file = number,
+                address = file.address.is_some(),
+                elsewhere = file.is_elsewhere,
+                size = file.size,
+                "slack: a file has no address that may be opened, or no size"
+            );
+            return Err(LeftOut::Unoffered);
         };
         // curl takes a bound of zero for none.
         if size == 0 {
@@ -195,7 +377,10 @@ impl Slack {
         left.take(size)?;
         let bytes = self.fetch(path, size).map_err(|error| {
             tracing::warn!(file = number, %error, "slack: a file did not load");
-            LeftOut::Unloaded
+            match error {
+                SlackCallError::Larger { .. } => LeftOut::OtherSize,
+                _ => LeftOut::Unloaded,
+            }
         })?;
         match u64::try_from(bytes.len()) == Ok(size) {
             true => Ok(bytes),
@@ -206,7 +391,7 @@ impl Slack {
                     came = bytes.len(),
                     "slack: a file came in another size"
                 );
-                Err(LeftOut::Unloaded)
+                Err(LeftOut::OtherSize)
             }
         }
     }
