@@ -481,9 +481,9 @@ impl HandIn {
             said,
         } = self;
         if form.has_met() || !said.met.is_empty() {
-            let given = place.acting(store)?.verdicts_given()?;
-            form.numbers_met_by(given);
-            before.numbers_met_by(given);
+            let times = place.acting(store)?.misses_numbered()?;
+            form.numbers_met_by(times);
+            before.numbers_met_by(times);
         }
         let beside = said.beside();
         let is_said = !beside.is_empty();
