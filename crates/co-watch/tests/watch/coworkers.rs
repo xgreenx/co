@@ -19,6 +19,11 @@ use co_core::{
     PrOutside,
     PrSettled,
     PrState,
+    PullRequestRef,
+    Refusal,
+    ReviewEnded,
+    ReviewOwed,
+    Sha,
     StaffLimits,
     Tags,
     Verdict,
@@ -48,9 +53,16 @@ use co_github::{
     Login,
     Note,
 };
-use co_store::task::{
-    Task,
-    Tasks as _,
+use co_store::{
+    store::{
+        Store,
+        Writer,
+    },
+    task::{
+        NoCarry,
+        Task,
+        Tasks as _,
+    },
 };
 use co_watch::{
     coworkers::{
@@ -65,12 +77,45 @@ use co_watch::{
         Duty as _,
         Tell,
     },
+    hook::TaskSettles,
 };
 use jiff::Timestamp;
 
 use crate::duties::Desk;
 
 const LEAD: &str = "local_team-lead";
+
+/// Writes the end of a review into the tasks.
+pub(crate) struct Ends(pub(crate) Arc<Store>);
+
+impl TaskSettles for Ends {
+    fn settled(
+        &self,
+        _: &Task,
+        (pr, _): (&PullRequestRef, &Sha),
+        _: PrState,
+    ) -> Result<(), Refusal> {
+        Err(Refusal::new(format!(
+            "the duty does not tell that {pr} merged"
+        )))
+    }
+
+    fn reviewed(&self, task: &Task, pr: &PullRequestRef) -> Result<(), Refusal> {
+        let ended = ReviewEnded {
+            url: pr.clone(),
+            head: task.goes_on(pr).unwrap().clone(),
+        };
+        let writer = Writer {
+            session: &session(WATCHER),
+            routing: &settings(StaffLimits::default()).now().config.routing,
+            carry: &mut NoCarry,
+        };
+        let write = self
+            .0
+            .write(|write| write.append(&task.id, ended.into(), writer, None));
+        write.map_err(Refusal::of).map(drop)
+    }
+}
 
 /// A coworker's request on the staffed task, and the duty over it.
 struct Watched {
@@ -131,6 +176,7 @@ impl Watched {
             build: set.now().build.clone(),
             carry: desk.carry(github),
             turns: none_carried(),
+            records: Arc::new(Ends(Arc::clone(&desk.store))),
             news: CoworkerNews::of(Arc::clone(&desk.room)),
             looked: Looked::default(),
         }
@@ -337,4 +383,45 @@ fn a_comment_that_a_stop_left_open_is_looked_for_and_never_posted_again() {
         let posted = watched.github.comments.lock().whole().len();
         assert_eq!(posted, usize::from(is_there));
     }
+}
+
+/// Breaks: end the review at the merge, and who has not read it yet is never asked; end it while a role has not spoken, or while its author
+/// has something to read; or keep it open once all of that is there.
+#[test]
+fn a_merged_request_is_over_once_each_review_is_in_and_its_author_read_them() {
+    let mut watched = Watched::with(Vec::new());
+    let owed = ReviewOwed {
+        url: pull(URL),
+        head: HEAD.parse().unwrap(),
+    };
+    let merged = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    watched.finds(&[("The door opens to anyone.", GoesOut::Yes)]);
+    watched.writes(WATCHER, owed);
+    watched.writes(WATCHER, merged);
+    let ask = watched.ask(watched.after(16));
+    assert!(ask.contains("for a next change of theirs"), "{ask}");
+    let owed = watched.task().owed(&pull(URL), &[]).remove(0).item;
+    let sent = OwedEnded {
+        url: pull(URL),
+        item: owed,
+        end: OwedEnd::Sent(format!("{URL}#issuecomment-9")),
+    };
+    watched.writes(LEAD, sent);
+    assert_eq!(watched.pass(watched.after(17)), []);
+    let is_over = |watched: &Watched| watched.task().goes_on(&pull(URL)).is_none();
+    assert!(!is_over(&watched), "nobody else has read it");
+
+    for (member, role) in [
+        ("local_peer", "developer"),
+        ("local_architect", "architect"),
+        (LEAD, "team-lead"),
+    ] {
+        assert!(!is_over(&watched), "{role} has not read it");
+        watched.writes(member, verdict_of(role, Decision::Approve));
+        watched.pass(watched.after(18));
+    }
+    assert!(is_over(&watched));
 }

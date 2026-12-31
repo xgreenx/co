@@ -102,6 +102,7 @@ use crate::{
         news::CountNews,
     },
     event::GitHubEvent,
+    hook::TaskSettles,
     prs::Hears,
     rounds::RoundEnds,
 };
@@ -373,7 +374,10 @@ impl Open {
             .filter_map(|one| of(one.pr()?, Arc::clone(one.task), false));
         let shared = index.shared();
         let over = shared.iter().filter(|task| task.open()).flat_map(|task| {
-            let settled = task.settled.iter().filter(|(_, one)| one.at >= since);
+            let settled = task.settled.iter();
+            let settled = settled.filter(|(change, one)| {
+                one.at >= since || task.goes_on(*change).is_some()
+            });
             settled.filter_map(|(change, _)| {
                 of(change.pull_request()?, Arc::clone(task), true)
             })
@@ -423,6 +427,8 @@ pub struct Coworkers<G> {
     pub carry: Arc<KeptCarry>,
     /// Which reviews each request needs now.
     pub turns: Box<TellsCarried>,
+    /// Where the end of a review is recorded that outlived its request.
+    pub records: Arc<dyn TaskSettles>,
     /// What happened on GitHub.
     pub news: CoworkerNews,
     /// What the passes before found.
@@ -438,11 +444,13 @@ struct Found {
 }
 
 impl<G: GitHub> Coworkers<G> {
-    /// Looks at `open`, whose words count as answered by a later comment where they are from before `since`.
+    /// Looks at `open`, and ends its review where it merged or closed, each review that it needs is in and its author is owed
+    /// nothing. One that closed as a draft was never handed to a review. Its words count as answered by a later comment where
+    /// they are from before `since`.
     fn look(
         &self,
         open: &mut Open,
-        needs: &dyn Needs,
+        (needs, is_draft): (&dyn Needs, bool),
         (since, now): (At, Timestamp),
     ) -> Result<Found, PassError> {
         let pr = open.pr.clone();
@@ -466,6 +474,14 @@ impl<G: GitHub> Coworkers<G> {
         let kept = self.carry.as_ref();
         let mut carry = kept.carry();
         let mut turns = open.task.turns(&mut carry).by(needs);
+        if owed.is_empty()
+            && let Some(head) = open.task.goes_on(&pr)
+            && !open.task.owes(&pr)
+            && (is_draft || turns.is_reviewed(&pr, head).map_err(Refusal::of)?)
+        {
+            self.records.reviewed(&open.task, &pr)?;
+            return Ok(Found { text: None, again });
+        }
         let raised = |one: &Owed| match &one.item {
             OwedItem::Finding(raised) => Some(raised.at),
             OwedItem::TakenBack(_) | OwedItem::Word { .. } => None,
@@ -601,7 +617,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Coworkers<G> {
 
         let prs: Vec<PullRequestRef> = open
             .iter()
-            .filter(|one| !one.is_over)
+            .filter(|one| !one.is_over || one.task.goes_on(&one.pr).is_some())
             .map(|one| one.pr.clone())
             .collect();
         let (heads, _) = Answers::past_limit(self.github.heads(&prs), &prs)?.apart();
@@ -621,7 +637,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Coworkers<G> {
                 self.looked.again.insert(pr, now + again);
                 continue;
             }
-            let found = match self.look(&mut one, &*needs, (since, now)) {
+            let is_draft = heads.get(&pr).is_some_and(|head| head.draft);
+            let found = match self.look(&mut one, (&*needs, is_draft), (since, now)) {
                 Ok(found) => found,
                 Err(error) => {
                     tracing::warn!(%error, %pr, "co_watch::coworkers: what its author is owed is not known");

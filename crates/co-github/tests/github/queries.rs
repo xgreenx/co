@@ -148,7 +148,7 @@ fn compared(entries: &[(&str, Option<&str>)]) -> String {
 #[test]
 fn a_head_names_each_user_asked_to_review_it_and_when_last() {
     let pr = format!(
-        r#"{{"headRefOid": "{HEAD}", "additions": 10, "deletions": 2, "changedFiles": 3, "state": "OPEN", "isDraft": false, "headRefName": "feature", "isCrossRepository": true, "author": null, "authorAssociation": "MEMBER", "baseRefName": "main", "timelineItems": {{"nodes": [{{"oldBase": "t010-reqwatch"}}]}}, "reviewRequests": {{"nodes": [{{"requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"requestedReviewer": {{"login": "cy"}}}}, {{"requestedReviewer": {{}}}}, {{"requestedReviewer": null}}]}}, "requests": {{"nodes": [{{"createdAt": "2026-12-03T10:06:27Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T04:17:31Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T05:00:00Z", "requestedReviewer": {{"login": "bo"}}}}, {{"createdAt": "2026-12-22T05:00:01Z", "requestedReviewer": {{}}}}, {{"createdAt": "2026-12-22T05:00:02Z", "requestedReviewer": null}}]}}}}"#
+        r#"{{"headRefOid": "{HEAD}", "title": "Keys that turn", "createdAt": "2026-12-17T08:00:00Z", "readied": {{"nodes": []}}, "additions": 10, "deletions": 2, "changedFiles": 3, "state": "OPEN", "isDraft": false, "headRefName": "feature", "isCrossRepository": true, "author": null, "authorAssociation": "MEMBER", "baseRefName": "main", "timelineItems": {{"nodes": [{{"oldBase": "t010-reqwatch"}}]}}, "reviewRequests": {{"nodes": [{{"requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"requestedReviewer": {{"login": "cy"}}}}, {{"requestedReviewer": {{}}}}, {{"requestedReviewer": null}}]}}, "requests": {{"nodes": [{{"createdAt": "2026-12-03T10:06:27Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T04:17:31Z", "requestedReviewer": {{"login": "{OWNER_LOGIN}"}}}}, {{"createdAt": "2026-12-22T05:00:00Z", "requestedReviewer": {{"login": "bo"}}}}, {{"createdAt": "2026-12-22T05:00:01Z", "requestedReviewer": {{}}}}, {{"createdAt": "2026-12-22T05:00:02Z", "requestedReviewer": null}}]}}}}"#
     );
     let script = ScriptedGh::new(&[Answer::ok(format!(
         r#"{{"data": {{"p0": {{"pullRequest": {pr}}}}}}}"#
@@ -160,6 +160,8 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
         .expect("the heads");
     let head = Head {
         sha: commit_id(HEAD),
+        title: "Keys that turn".to_owned(),
+        ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
         additions: 10,
         deletions: 2,
         files: 3,
@@ -194,7 +196,7 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
 fn a_request_of_a_fork_or_one_that_is_not_shown_is_a_stranger_s() {
     let head = |fork: bool, login: &str| {
         format!(
-            r#"{{"pullRequest": {{"headRefOid": "{HEAD}", "additions": 1, "deletions": 0, "changedFiles": 1, "state": "CLOSED", "isDraft": false, "headRefName": "feature", "isCrossRepository": {fork}, "author": {{"login": "{login}", "__typename": "User"}}, "authorAssociation": "NONE", "baseRefName": "main", "timelineItems": {{"nodes": []}}, "reviewRequests": {{"nodes": []}}, "requests": {{"nodes": []}}}}}}"#
+            r#"{{"pullRequest": {{"headRefOid": "{HEAD}", "title": "Keys that turn", "createdAt": "2026-12-17T08:00:00Z", "readied": {{"nodes": []}}, "additions": 1, "deletions": 0, "changedFiles": 1, "state": "CLOSED", "isDraft": false, "headRefName": "feature", "isCrossRepository": {fork}, "author": {{"login": "{login}", "__typename": "User"}}, "authorAssociation": "NONE", "baseRefName": "main", "timelineItems": {{"nodes": []}}, "reviewRequests": {{"nodes": []}}, "requests": {{"nodes": []}}}}}}"#
         )
     };
     let prs = [READABLE, HIDDEN].map(reference);

@@ -1,7 +1,10 @@
 //! What a coworker is owed whose request is reviewed: to read each finding, and an answer to each of their words. Each item has
 //! one end.
 
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
 use co_core::{
     Became,
@@ -18,7 +21,10 @@ use co_core::{
     RoleKey,
     Tags,
 };
-use co_github::Spoken;
+use co_github::{
+    Login,
+    Spoken,
+};
 
 use super::{
     Recorded,
@@ -114,6 +120,16 @@ impl Task {
         self.replies.get(pr)
     }
 
+    /// Whether the log alone says that the author of `pr` is owed something: a finding or a reviewer's answer without an end, or a
+    /// comment that is on its way.
+    pub fn owes(&self, pr: &PullRequestRef) -> bool {
+        let answers = self.word_answers.get(pr);
+        let mut answers = answers.into_iter().flat_map(BTreeMap::keys);
+        self.reply_begun(pr).is_some()
+            || !self.owed(pr, &[]).is_empty()
+            || answers.any(|word| self.owed_end(pr, word).is_none())
+    }
+
     /// Each finding on `pr`, in the order given.
     fn found_on(&self, pr: &PullRequestRef) -> Vec<Found<'_>> {
         let mut found: Vec<Found<'_>> = Vec::new();
@@ -179,10 +195,14 @@ impl Task {
                 });
             }
         }
-        // What the owner writes there is no word of a coworker.
+        // What the owner writes there is no word of a coworker, but where they opened it.
+        let of_owner = self
+            .outside
+            .get(pr)
+            .is_some_and(|by| Login::from(by.as_str()).is_owner());
         let words = spoken
             .iter()
-            .filter(|one| one.note.asks() && !one.note.author.is_owner());
+            .filter(|one| one.note.asks() && (of_owner || !one.note.author.is_owner()));
         for word in words {
             let item = OwedItem::Word {
                 page: word.note.url.clone(),

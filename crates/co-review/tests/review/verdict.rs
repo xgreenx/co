@@ -39,8 +39,10 @@ use co_core::{
     MANAGER,
     Mend,
     PathRule,
+    PrCoworkers,
     PrJoined,
     PrLinked,
+    PrOutside,
     PrRow,
     PrSettled,
     PrState,
@@ -1100,6 +1102,32 @@ fn a_verdict_on_a_pr_github_reports_closed_records_the_settle_once() -> Outcome 
         })
         .collect();
     assert_eq!(settles, [PrState::Closed]);
+    Ok(())
+}
+
+/// Break: settle a coworker's merged request at the first verdict after it and say nothing of its review, and nobody else reads it.
+#[test]
+fn a_verdict_on_a_coworkers_merged_pr_leaves_its_other_seats_open() -> Outcome {
+    let mut bench = Bench::seated(&[])?;
+    bench.github.prs.get_mut(URL).ok_or("the PR")?.state = PrState::Merged;
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "ada".to_owned(),
+    };
+    let theirs = PrCoworkers { url: pull(URL) };
+    for body in [Body::from(outside), theirs.into()] {
+        bench
+            .folder
+            .append(&bench.task, &member("developer"), body, None)?;
+    }
+    let read = Judgment {
+        decision: Some(Decision::Approve),
+        note: "read",
+        ..bench.ask()
+    };
+    let task = bench.verdict("team-lead", read)?;
+    assert_eq!(task.goes_on(&pull(URL)), Some(&*AT_HEAD));
+    assert_eq!(task.recorded_state(&pull(URL)), PrState::Merged);
     Ok(())
 }
 

@@ -81,6 +81,7 @@ mod state;
 mod step;
 mod take;
 mod tell;
+mod theirs;
 mod trunk;
 mod unassign;
 mod verdict;

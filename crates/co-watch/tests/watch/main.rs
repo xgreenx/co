@@ -108,6 +108,7 @@ mod state;
 mod stillneeded;
 mod storelink;
 mod stuck;
+mod theirs;
 mod toolless;
 mod train;
 mod tried;

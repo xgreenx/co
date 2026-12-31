@@ -160,6 +160,8 @@ pub fn opened(reference: PullRequestRef, head: impl AsRef<str>) -> PullRequest {
 pub fn head_by(author: &str, sha: impl AsRef<str>) -> Head {
     Head {
         sha: commit_id(sha.as_ref()),
+        title: "Keys that turn".to_owned(),
+        ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
         additions: 1,
         deletions: 0,
         files: 1,

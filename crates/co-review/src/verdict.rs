@@ -481,17 +481,16 @@ impl Company<'_> {
                 {
                     task = company.reads_kind(write, task, pr, &head.files)?;
                 }
-                let settled =
-                    of_link.and_then(|(pr, live)| live.unrecorded_settle(&task, &pr));
-                match (subject, settled) {
-                    (Subject::Route, _) => {
-                        company.advanced(write, asked.task_id, &Seen::default())
-                    }
-                    (_, Some(settled)) => {
-                        company.append(write, asked.task_id, settled.into(), None)
-                    }
-                    _ => Ok(task),
+                if *subject == Subject::Route {
+                    return company.advanced(write, asked.task_id, &Seen::default());
                 }
+                let Some((pr, live)) = of_link else {
+                    return Ok(task);
+                };
+                while let Some(lacks) = live.unrecorded_settle(&task, &pr) {
+                    task = company.append(write, asked.task_id, lacks, None)?;
+                }
+                Ok(task)
             })
         })
     }

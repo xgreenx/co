@@ -170,7 +170,7 @@ impl Task {
             };
         };
         let judged = facts.is_merged
-            || self.settled.contains_key(change)
+            || !self.is_reviewed_on(change)
             || facts.is_pinned()
             || facts.paths.is_none();
         // Of files that are not all known, one may ask for a review that nobody wrote down.

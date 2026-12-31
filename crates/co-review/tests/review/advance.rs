@@ -4,6 +4,7 @@
 
 use std::{
     collections::BTreeSet,
+    error::Error,
     fs,
 };
 
@@ -14,6 +15,9 @@ use co_core::{
     Decision,
     Learned,
     LearnedOwed,
+    OwedEnd,
+    OwedEnded,
+    PrCoworkers,
     PrJoined,
     PrLinked,
     PrState,
@@ -26,7 +30,10 @@ use co_core::{
 use co_fixtures::{
     pr,
     tasks::{
+        HEAD,
         URL,
+        commit_id,
+        found,
         numbered,
         pull,
         subject,
@@ -146,6 +153,53 @@ fn a_linked_pr_moves_a_task_from_intake_to_execution_on_the_direct_route() -> Ou
     );
     let route = desk.store().load(&task_id)?.route.ok_or("a route")?;
     assert_eq!((route.name, route.agree.len()), (RouteName::Direct, 0));
+    Ok(())
+}
+
+/// Breaks: close the task of a coworker's request at its merge or its close, before its review is over; leave it open for ever after a
+/// close; write either end twice; end the review over what came since it was looked at; or keep it going once the request
+/// opened again.
+#[test]
+fn a_coworkers_task_waits_for_the_end_of_the_review_and_not_of_the_request() -> Outcome {
+    for state in [PrState::Merged, PrState::Closed] {
+        let desk = Desk::open()?;
+        let task_id = desk.fresh(&[])?;
+        let theirs = PrLinked {
+            url: pull(OTHER).into(),
+            author: "ada".to_owned(),
+        };
+        desk.write_to(&task_id, "developer", theirs)?;
+        desk.write_to(&task_id, "developer", PrCoworkers { url: pull(OTHER) })?;
+        let load = || desk.store().load(&task_id);
+        let shows = |state: PrState| -> Outcome<Task> {
+            let seen = Seen::reported(&load()?, [(&pull(OTHER), state)]);
+            let seen = seen.at(&pull(OTHER), &commit_id(HEAD));
+            Ok(desk.co("developer").advance(&task_id, &seen)?)
+        };
+        let task = shows(state)?;
+        assert_eq!(task.recorded_state(&pull(OTHER)), state);
+        assert_eq!(task.goes_on(&pull(OTHER)), Some(&commit_id(HEAD)));
+        assert_eq!(task.step(), Step::Execution, "{state}");
+        assert_eq!(shows(state)?.events.len(), task.events.len());
+
+        let changes = Verdict {
+            subject: subject(OTHER).into(),
+            findings: vec![found()],
+            ..verdict_of("developer", Decision::Changes)
+        };
+        desk.write_to(&task_id, "developer", changes)?;
+        desk.co("developer").ends_review(&task, &pull(OTHER))?;
+        assert!(load()?.goes_on(&pull(OTHER)).is_some(), "it came since");
+
+        assert!(shows(PrState::Open)?.goes_on(&pull(OTHER)).is_none());
+        let again = shows(state)?;
+        desk.co("developer").ends_review(&again, &pull(OTHER))?;
+        let over = load()?;
+        assert!(over.goes_on(&pull(OTHER)).is_none());
+        assert_eq!(over.recorded_state(&pull(OTHER)), state);
+        assert_ne!(over.step(), Step::Execution, "{state}");
+        assert_eq!(shows(state)?.events.len(), over.events.len());
+    }
     Ok(())
 }
 

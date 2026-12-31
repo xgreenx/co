@@ -114,7 +114,7 @@ impl<G: GitHub> Teller<G> {
             self.settled(pr, &settlement, linked, &answered)?;
         }
         for task in linking.iter().chain(&joining) {
-            self.record(task, pr, settlement.state);
+            self.record(task, pr, &settlement);
         }
         if settlement.state == PrState::Open {
             self.await_check(pr, &linking, Some(&settlement.head))?;
@@ -285,11 +285,12 @@ impl<G: GitHub> Teller<G> {
 
     /// Records in `task` that `pr`, which it links or joined, is `state` when that differs from its record: a merge or
     /// close it lacks, one it records otherwise, or a reopening of a PR it holds settled.
-    fn record(&self, task: &Task, pr: &PullRequestRef, state: PrState) {
-        if task.recorded_state(pr) == state {
+    fn record(&self, task: &Task, pr: &PullRequestRef, settlement: &Settlement) {
+        let Settlement { state, head, .. } = settlement;
+        if task.recorded_state(pr) == *state {
             return;
         }
-        if let Err(e) = self.records.settled(task, &[(pr, state)]) {
+        if let Err(e) = self.records.settled(task, (pr, head), *state) {
             tracing::warn!(task = %task.id, error = %e, "co watch.github: a linked PR's state was not recorded");
         }
     }

@@ -460,6 +460,8 @@ impl Reader {
             | Body::Learned(_)
             | Body::PrOutside(_)
             | Body::PrCoworkers(_)
+            | Body::ReviewOwed(_)
+            | Body::ReviewEnded(_)
             | Body::OwedEnded(_)
             | Body::ReplyBegun(_)
             | Body::ReplyUndone(_)

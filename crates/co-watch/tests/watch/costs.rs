@@ -213,6 +213,7 @@ use crate::{
         Sizes,
     },
     covers::Asks,
+    coworkers::Ends,
     crowded::{
         self,
         Judge,
@@ -341,6 +342,8 @@ impl Tells for FakeGitHub {
         let head_at = sha.clone();
         let head = Head {
             sha,
+            title: "Keys that turn".to_owned(),
+            ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
             additions: 1,
             deletions: 1,
             files: 1,
@@ -762,6 +765,7 @@ impl Company {
             build: set.now().build.clone(),
             carry: self.desk.carry(&self.github),
             turns: none_carried(),
+            records: Arc::new(Ends(Arc::clone(&self.desk.store))),
             news: CoworkerNews::of(Arc::clone(&self.desk.room)),
             looked: coworkers::Looked::default(),
         }

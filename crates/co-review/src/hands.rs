@@ -350,6 +350,9 @@ impl Hands {
             | Body::PrWentInto(_)
             | Body::PushCounts(_)
             | Body::PrLook(_)
+            // co writes it with a verdict too, by what GitHub says.
+            | Body::ReviewOwed(_)
+            | Body::ReviewEnded(_)
             // Of a change that no pull request shows it is refused beside this table.
             | Body::PrSettled(_)
             // This, `LookTaken` and `LookEnded` are taken only together, as `co look fails` writes them.

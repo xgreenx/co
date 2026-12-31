@@ -229,6 +229,7 @@ use co_watch::{
         WorkerReads,
     },
     mergelooks::HearsComplete,
+    theirs::TheirRequests,
     watched::WatchedRows,
 };
 use jiff::SignedDuration;
@@ -241,6 +242,7 @@ use tempfile::TempDir;
 use crate::{
     covers::Asks,
     duties::Desk,
+    theirs::Opens,
 };
 
 /// How long a test waits for the worker's next notice.
@@ -500,30 +502,32 @@ impl TaskSettles for Recording {
     fn settled(
         &self,
         task: &Task,
-        states: &[(&PullRequestRef, PrState)],
+        (pr, _): (&PullRequestRef, &Sha),
+        state: PrState,
     ) -> Result<(), Refusal> {
-        for &(pr, state) in states {
-            let settled = PrSettled {
-                url: pr.clone().into(),
-                state,
-            };
-            let writer = Writer {
-                session: &session(WATCHER),
-                routing: &self.routing,
-                carry: &mut NoCarry,
-            };
-            let body = Body::from(settled);
-            let appended = self.store.append(
-                &task.id,
-                |_| Ok::<_, LoadError>(body.clone()),
-                writer,
-                None,
-            );
-            appended.map_err(|e| Refusal::new(e.to_string()))?;
-            let sent = self.recorded.send((task.id.clone(), pr.to_string(), state));
-            sent.map_err(|e| Refusal::new(e.to_string()))?;
-        }
-        Ok(())
+        let settled = PrSettled {
+            url: pr.clone().into(),
+            state,
+        };
+        let writer = Writer {
+            session: &session(WATCHER),
+            routing: &self.routing,
+            carry: &mut NoCarry,
+        };
+        let body = Body::from(settled);
+        let appended = self.store.append(
+            &task.id,
+            |_| Ok::<_, LoadError>(body.clone()),
+            writer,
+            None,
+        );
+        appended.map_err(|e| Refusal::new(e.to_string()))?;
+        let sent = self.recorded.send((task.id.clone(), pr.to_string(), state));
+        sent.map_err(|e| Refusal::new(e.to_string()))
+    }
+
+    fn reviewed(&self, _: &Task, pr: &PullRequestRef) -> Result<(), Refusal> {
+        Err(Refusal::new(format!("nobody ends the review of {pr} here")))
     }
 }
 
@@ -633,6 +637,17 @@ impl Worker {
             reviews: Some(Reviews {
                 task: on.reviewing.clone(),
                 owners: vec![OWNER_LOGIN.to_owned(), "elsewhere".to_owned()],
+                theirs: TheirRequests {
+                    opens: Arc::new(Opens(Arc::clone(&on.store))),
+                    staff: Arc::clone(&staff),
+                    room: Arc::new(Room::opening()),
+                    settings: Settings::from(SettingsSet {
+                        build: on.build.clone(),
+                        config: Config::load(&on.build).expect("the build's tables"),
+                        limits: on.limits.clone(),
+                    }),
+                    standing: on.reviewing.clone(),
+                },
             }),
             reports: Some(Reports {
                 watched: on.issues.clone(),
@@ -1300,6 +1315,8 @@ fn asking_at(at: Option<&str>) -> Head {
 fn asking() -> Head {
     Head {
         sha: commit_id(HEAD),
+        title: "Keys that turn".to_owned(),
+        ready_since: "2026-12-17T08:00:00+00:00".parse().unwrap(),
         additions: 10,
         deletions: 2,
         files: 3,
@@ -3217,6 +3234,43 @@ fn a_starts_search_that_failed_runs_again_at_the_next_event() {
 
     assert_eq!(watched.next(), watched.requested(HEAD));
     assert_eq!(watched.next(), watched.reviewed());
+}
+
+/// Breaks: ask the lead to hand on a request that a person opened, or make its task only where it asks the owner; or make a second
+/// one at the next event.
+#[test]
+fn a_persons_request_gets_its_task_at_its_event_and_no_lead_hears_of_it() {
+    let nobody_asked = Head {
+        asked: Vec::new(),
+        ..asking()
+    };
+    let github = FakeGitHub {
+        settled: [(URL.to_owned(), settlement(PrState::Open))].into(),
+        ..heads([(pr(12), nobody_asked), (pr(13), asking())])
+    };
+    let mut watched = Watched::reviewing(github);
+    let build = Opens::settings(watched.folder.suite().root(), "elsewhere");
+    watched.ground.build = build;
+    let worker = Worker::start(
+        &watched.ground,
+        watched.folder.routing(),
+        false,
+        Arc::new(NoParks),
+    );
+    for number in [12, 12, 13] {
+        worker.event(Kind::PullRequest, Some(number));
+    }
+    worker.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(worker.next(), watched.reviewed(), "no lead hears of them");
+    let listing = watched.ground.store.tasks().expect("the tasks");
+    let links = |url: &str| {
+        let url = pull(url);
+        listing
+            .iter()
+            .filter(|task| task.prs.contains_key(&url))
+            .count()
+    };
+    assert_eq!([links(&pr(12)), links(&pr(13))], [1, 1]);
 }
 
 /// Break: drop the lead's lookup in the open tasks, and a request reaches a task that is closed.

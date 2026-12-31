@@ -154,12 +154,17 @@ impl Merging for Settlement {
 
 /// Where a linked pull request's merge, close or reopening is recorded in an open task linking it.
 pub trait TaskSettles: Send + Sync {
-    /// Records in `task` the state GitHub reports for each of its linked PRs in `states`, and the steps that decides.
+    /// Records in `task` the state GitHub reports for a PR it links, whose last commit is this, and the steps that decides.
     fn settled(
         &self,
         task: &Task,
-        states: &[(&PullRequestRef, PrState)],
+        at: (&PullRequestRef, &Sha),
+        state: PrState,
     ) -> Result<(), Refusal>;
+
+    /// Records that the review of `pr` is over, a coworker's PR that merged or closed before, unless its task went on since it was
+    /// read as `task`.
+    fn reviewed(&self, task: &Task, pr: &PullRequestRef) -> Result<(), Refusal>;
 }
 
 /// GitHub, read for how a pull request a park or an item on the owner's list would wait on ended already.
