@@ -108,7 +108,8 @@ impl<'s> Endings<'s> {
         if let Some(row) = &named
             && self.goes_on(row, name)?
         {
-            return Ok(Some(Action::work(member.role.as_str(), row.clone())));
+            let position = CompanyRoles::position_of(&member.role);
+            return Ok(Some(Action::work(position, row.clone())));
         }
         let mut other = None;
         for action in roster.may_start(&member.session) {
