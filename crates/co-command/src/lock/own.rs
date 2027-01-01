@@ -40,13 +40,13 @@ use super::{
 };
 
 /// The file of the profile.
-pub(super) const PROFILE: &str = "profile-own.sb";
+pub(crate) const PROFILE: &str = "profile-own.sb";
 
 /// The file that says who starts under it.
-pub(super) const LIST: &str = "own.json";
+pub(crate) const LIST: &str = "own.json";
 
 /// Both, in the order in which they go.
-pub(super) const FILES: [&str; 2] = [LIST, PROFILE];
+pub(crate) const FILES: [&str; 2] = [LIST, PROFILE];
 
 /// The name in a path of the table that stands for the member's.
 const OF_NAME: &str = "{name}";
@@ -224,7 +224,7 @@ struct OwnList {
 
 impl Lock {
     /// The text of the list that each start goes by; none without `[lock.own]`.
-    pub(super) fn own_list(&self) -> io::Result<Option<String>> {
+    pub(crate) fn own_list(&self) -> io::Result<Option<String>> {
         let list = self.own.as_ref().map(|own| OwnList {
             who: own.who.clone(),
             vars: self.vars.clone(),
@@ -337,7 +337,7 @@ impl LockFolder {
 
     /// The files that a table with `[lock.own]` laid, and `lock` has none: the list goes first, so that no start looks for a
     /// profile that is gone.
-    pub(super) fn left(&self, lock: &Lock) -> Vec<PathBuf> {
+    pub(crate) fn left(&self, lock: &Lock) -> Vec<PathBuf> {
         match lock.own {
             Some(_) => Vec::new(),
             None => FILES.map(|name| self.folder.join(name)).into(),
@@ -361,7 +361,7 @@ impl LockFolder {
     /// The text of the profile for `lock`; none without `[lock.own]`. It is the members' own, then the rules that open and
     /// close again. Of two rules macOS goes by the one that names the narrower operation, then by the later one, so each
     /// names every operation that one before it does.
-    pub(super) fn own_profile(&self, lock: &Lock) -> Option<String> {
+    pub(crate) fn own_profile(&self, lock: &Lock) -> Option<String> {
         let own = lock.own.as_ref()?;
         let home = &self.home;
         let filters = |paths: &[OwnPath]| -> String {

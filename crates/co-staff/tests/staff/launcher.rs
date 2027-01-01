@@ -601,9 +601,14 @@ impl Place {
 
     /// Runs a launcher with one message, whose CLI ends its turn, until it halts or that turn is over: the managers' notices.
     fn told_by_a_halt_or_a_done_turn(&self) -> Vec<String> {
+        self.told_under(Laid(true))
+    }
+
+    /// The same, the CLI under `lock`.
+    fn told_under(&self, lock: Laid) -> Vec<String> {
         let mailbox = Mailbox::holding(&[1]);
         let launcher = self
-            .launch(DONE, &mailbox)
+            .launch_under(lock, DONE, &mailbox)
             .open()
             .expect("the launcher opens");
         let stop = StopOnDrop(launcher.stopper());
@@ -816,25 +821,9 @@ fn a_link_in_the_place_of_the_launchers_folder_opens_no_launcher() {
 #[test]
 fn a_member_whose_lock_is_not_laid_is_halted_and_nothing_starts() {
     let place = Place::new();
-    let mailbox = Mailbox::holding(&[1]);
-    let launcher = place
-        .launch_under(Laid(false), DONE, &mailbox)
-        .open()
-        .expect("the launcher opens");
-    let stop = StopOnDrop(launcher.stopper());
 
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            let stop = stop;
-            mailbox.wait("a halt or a done turn", |steps| {
-                !steps.told.is_empty() || steps.over > 0
-            });
-            drop(stop);
-        });
-        launcher.run()
-    });
+    let told = place.told_under(Laid(false));
 
-    let told = mailbox.told();
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(told[0].contains("the lock is not laid"), "{told:?}");
     assert_eq!(place.state("starts"), "");

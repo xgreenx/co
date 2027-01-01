@@ -195,7 +195,7 @@ impl Installed {
             &adapter.env(),
         );
         let mut child = start
-            .and_then(|start| Ok(start.command().expect("a command")))
+            .map(|start| start.command().expect("a command"))
             .expect("a start")
             .current_dir(self.work())
             .stdin(Stdio::piped())

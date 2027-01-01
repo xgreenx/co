@@ -69,30 +69,30 @@ impl Locks for LaidLock {
 }
 
 /// A member in another vendor's program, as the company's settings place it.
-pub(super) struct Placed {
+pub(crate) struct Placed {
     /// The company's settings as its launcher pinned them.
-    pub(super) build: Build,
+    pub(crate) build: Build,
     /// Its row on the staff.
-    pub(super) member: Member,
+    pub(crate) member: Member,
     /// Its name.
-    pub(super) name: MemberName,
+    pub(crate) name: MemberName,
     /// Its session.
-    pub(super) session: CompanySession,
+    pub(crate) session: CompanySession,
     /// The settings of all of them.
-    pub(super) config: HarnessToml,
+    pub(crate) config: HarnessToml,
     /// Its row there.
-    pub(super) row: MemberRow,
+    pub(crate) row: MemberRow,
     /// Its work folder.
-    pub(super) work: PathBuf,
+    pub(crate) work: PathBuf,
     /// What its launcher keeps.
-    pub(super) record: Arc<SharedRecord>,
+    pub(crate) record: Arc<SharedRecord>,
     /// Its CLI.
-    pub(super) adapter: Box<dyn Adapter>,
+    pub(crate) adapter: Box<dyn Adapter>,
 }
 
 impl Placed {
     /// The member `named` of `company`.
-    pub(super) fn of(
+    pub(crate) fn of(
         company: &Company<'_>,
         named: &str,
         refused: impl Fn(&dyn fmt::Display) -> Refusal,
@@ -150,7 +150,7 @@ pub struct CliArgs {
 impl CliArgs {
     /// Becomes the member's CLI with its home, its variables and its lock. Nothing else of the CLI runs until it ends: each
     /// renews the sign-in.
-    pub(super) fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+    pub(crate) fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let refused = |e: &dyn fmt::Display| {
             Refusal::new(format!("co harness cli {}: {e}", self.member))
         };

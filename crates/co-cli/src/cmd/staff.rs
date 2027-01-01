@@ -1493,7 +1493,7 @@ impl RunArgs {
         let unwound = Unwound::hold().map_err(|e| refused(&e))?;
         let launcher = Launch {
             card: co_adapters::Card {
-                role: member.role.clone(),
+                role: member.role,
                 name: name.clone(),
                 text,
             },
