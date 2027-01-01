@@ -8,7 +8,9 @@ use std::{
         Path,
         PathBuf,
     },
+    process::Command,
     sync::Arc,
+    thread,
 };
 
 use co_adapters::{
@@ -210,6 +212,30 @@ fn a_read_of_the_usage_stands_in_the_record_while_it_runs() {
     assert!(!record.busy, "no turn runs");
     let after = LauncherRecord::read(&folder).expect("the record");
     assert_eq!(after.harness, None);
+}
+
+/// The pipe ends once nobody has it open. Break: end the CLI alone, and what it started lives on, in no record.
+#[test]
+fn a_read_of_the_usage_leaves_nothing_of_the_cli_behind() {
+    let installed = Installed::new();
+    let adapter = installed.adapter(Vendor::Codex, Words::Lead(Vec::new()));
+    let pipe = installed.at("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo runs").success());
+    let script = format!(
+        "#!/bin/sh\nexec 3> '{}'\n(sleep 20; echo stayed >&3) &\nread -r _\n",
+        pipe.display()
+    );
+    installed.at("cli").script(&script).expect("the CLI");
+    let said = thread::spawn(move || fs::read_to_string(pipe));
+
+    adapter
+        .usage()
+        .read(&installed.home(), &adapter.env())
+        .expect_err("no answer");
+
+    let said = said.join().expect("the reader").expect("the pipe");
+    assert_eq!(said, "");
 }
 
 /// Break: bind agy to the card's text alone, and a conversation goes on with the tools of an earlier release.

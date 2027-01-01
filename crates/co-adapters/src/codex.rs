@@ -64,6 +64,9 @@ const NO_THREAD: &str = "no rollout found for thread id";
 /// Where Codex keeps its sign-in: a file in its home, not the keychain, so it reads and refreshes it in one place.
 const STORE: (&str, Setting) = ("cli_auth_credentials_store", Setting::Text("file"));
 
+/// Codex's reports of its own use, which are off.
+const ANALYTICS: (&str, Setting) = ("analytics.enabled", Setting::Flag(false));
+
 /// The variables no command Codex runs inherits: the names a credential would carry.
 const EXCLUDED: &[&str] = &[
     "*KEY*",
@@ -83,7 +86,7 @@ const SWITCHES: &[(&str, Setting)] = &[
     STORE,
     ("project_doc_max_bytes", Setting::Count(0)),
     ("check_for_update_on_startup", Setting::Flag(false)),
-    ("analytics.enabled", Setting::Flag(false)),
+    ANALYTICS,
     ("feedback.enabled", Setting::Flag(false)),
     ("otel.exporter", Setting::Text("none")),
     ("otel.metrics_exporter", Setting::Text("none")),
@@ -316,11 +319,16 @@ impl Adapter for Codex {
         args.extend(Switch::of(STORE).args());
         Vendor::Codex.check_sign_in((&self.program, &args), home, &self.env(), |done| {
             (done.code == Some(1)).then(|| {
+                let switches: String = [STORE, ANALYTICS]
+                    .map(|switch| {
+                        let [flag, value] = Switch::of(switch).args();
+                        format!(" {flag} '{value}'")
+                    })
+                    .concat();
                 format!(
-                    "is missing: {} needs `codex login --device-auth` under its CODEX_HOME, {}, which {OWNER} \
-                     runs in a terminal",
-                    card.name,
-                    self.home.display()
+                    "is missing: the member needs `co harness cli {} -- login --device-auth{switches}`, which {OWNER} runs \
+                     in a terminal",
+                    card.name
                 )
             })
         })

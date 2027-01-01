@@ -2157,8 +2157,8 @@ impl Unread {
     }
 }
 
-/// Breaks: start the CLI by hand without its own home or its variables; or beside a start of its launcher's, and two renew one
-/// sign-in.
+/// Breaks: start the CLI by hand without its own home or its variables; without the lock that was laid, as the company's table
+/// is gone; or beside a start of its launcher's, and two renew one sign-in.
 #[test]
 fn a_start_by_hand_has_the_members_home_and_never_runs_beside_another() -> Outcome {
     let company = Unread::open()?;
@@ -2187,6 +2187,16 @@ fn a_start_by_hand_has_the_members_home_and_never_runs_beside_another() -> Outco
         home.join("work").display()
     );
     assert_eq!((ran.code, ran.out), (Some(0), said), "{}", ran.err);
+    let lock = "on = true\nwho = { only = [] }\nplaces = []\n[own]\nwho = { only = [\"dry-developer\"] }\n";
+    let lock: Lock = toml::from_str(lock)?;
+    let parts = LockFolder::of(&Home::at(&home))?;
+    parts.lay(&lock)?;
+    fs::remove_file(parts.path().join("profile-own.sb"))?;
+    assert!(!build.join("shell.toml").exists());
+    let unlaid = company.run(&login)?;
+    assert_eq!((unlaid.code, unlaid.out.as_str()), (Some(1), ""));
+    assert!(unlaid.err.contains("lays the lock"), "{}", unlaid.err);
+    parts.lay(&Lock { own: None, ..lock })?;
     let held = FileLock::try_open(&folder.join("program"))?.ok_or("nobody holds it")?;
     let beside = company.run(&login)?;
     drop(held);

@@ -54,22 +54,17 @@ use co_sys::{
 use crate::{
     Company,
     Context,
-    cmd::hook::shelltoml::ShellToml,
 };
 
-/// The lock of the company's table, read anew at each start of the member's program.
-struct TableLock {
-    build: Build,
+/// The lock as it was laid last, asked anew at each start of the member's program.
+struct LaidLock {
     home: Home,
     started: Started,
 }
 
-impl Locks for TableLock {
+impl Locks for LaidLock {
     fn lead(&self, program: &Path) -> Result<StartLead, Box<dyn Error + Send + Sync>> {
-        let Some(lock) = ShellToml::of(&self.build)?.lock else {
-            return Ok(StartLead::default());
-        };
-        Ok(LockFolder::of(&self.home)?.own(&lock, &self.started, program)?)
+        Ok(LockFolder::of(&self.home)?.own(&self.started, program)?)
     }
 }
 
@@ -118,8 +113,7 @@ impl Placed {
         let row = config.member(&name).map_err(|e| refused(&e))?.clone();
         let record = SharedRecord::at(home.launchers().join(name.as_str()));
         let record = Arc::new(record);
-        let locks = TableLock {
-            build: Build::at(company.main_checkout()?.join("build")),
+        let locks = LaidLock {
             home: home.clone(),
             started: Started {
                 name: name.clone(),

@@ -41,7 +41,10 @@ use regex::{
     Regex,
     RegexSet,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 use self::own::Own;
@@ -122,7 +125,7 @@ pub struct Readers {
 }
 
 /// The name of a variable of the environment.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(try_from = "String")]
 pub struct Variable(String);
 
@@ -174,7 +177,7 @@ impl TryFrom<String> for Bundle {
 }
 
 /// The members whose commands are locked.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LockedMembers {
     /// Those with one of these names or roles.
@@ -206,7 +209,7 @@ const DEEP: &str = "(.*/)?";
 
 /// A path of the lock: from the root, or below the home after `~/`. A `*` stands for any part of one name, and a `**` for
 /// folders at any depth, none too.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(try_from = "String")]
 pub struct LockedPath(String);
 
@@ -278,7 +281,7 @@ impl TryFrom<String> for LockedPath {
 }
 
 /// A path of the lock without a `**`. A program that starts free is named so, and what is harmless, and a variable's value.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(try_from = "LockedPath")]
 pub struct OnePath(LockedPath);
 
@@ -305,8 +308,8 @@ impl FromStr for OnePath {
 const OF_MEMBER: &str = "{member}";
 
 /// A value of `kept_vars`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "String", into = "String")]
 pub enum OwnValue {
     /// A path, the same for each member.
     Path(OnePath),
@@ -373,6 +376,19 @@ impl TryFrom<String> for OwnValue {
             above: path,
             below: below.to_owned(),
         })
+    }
+}
+
+impl From<OwnValue> for String {
+    fn from(value: OwnValue) -> String {
+        match value {
+            OwnValue::Path(OnePath(path)) => path.0,
+            OwnValue::OfMember {
+                above: OnePath(above),
+                below,
+            } => format!("{}/{OF_MEMBER}{below}", above.0),
+            OwnValue::Word(word) => word,
+        }
     }
 }
 
@@ -1120,8 +1136,9 @@ impl LockFolder {
         Ok(lead.into_iter().chain(argv).collect())
     }
 
-    /// Each file co lays there for `lock`: its name, its text and its mode.
-    fn files(&self, lock: &Lock) -> Vec<(&'static str, String, u32)> {
+    /// Each file co lays there for `lock`, in its order: its name, its text and its mode. Who starts under the profile of
+    /// [`Own`] comes last, once that stands.
+    fn files(&self, lock: &Lock) -> io::Result<Vec<(&'static str, String, u32)>> {
         // Neither a name nor a path can hold a quote.
         let vars = lock.vars.iter().map(|(Variable(name), OnePath(path))| {
             let path = path.spelled(&self.home);
@@ -1138,6 +1155,7 @@ impl LockFolder {
             .replace("@VARS@\n", &vars.collect::<String>());
         let own = self.own_profile(lock);
         let own = own.map(|profile| (own::PROFILE, profile, 0o600));
+        let list = lock.own_list()?.map(|list| (own::LIST, list, 0o600));
         let files = [
             (PROFILE, self.profile(lock), 0o600),
             ("profile-read.sb", self.reading(lock), 0o600),
@@ -1145,7 +1163,8 @@ impl LockFolder {
             (SIGNS[1], "read outside the lock alone\n".to_owned(), 0o600),
         ];
         let script = ("run", script, 0o700);
-        files.into_iter().chain(own).chain([script]).collect()
+        let files = files.into_iter().chain(own).chain([script]);
+        Ok(files.chain(list).collect())
     }
 
     /// Lays the profile of `lock`, the sign and the script, which comes last: it asks for the other two. A lock whose
@@ -1165,7 +1184,10 @@ impl LockFolder {
             }
         }
         self.folder.join(STOOD).replace_with(stands.as_bytes())?;
-        for (name, text, mode) in self.files(lock) {
+        for file in self.left(lock) {
+            fs::remove_file(file).if_there()?;
+        }
+        for (name, text, mode) in self.files(lock)? {
             let file = self.folder.join(name);
             let stands = fs::metadata(&file).if_there()?;
             let kept = stands.is_some_and(|stands| stands.mode() & 0o7777 == mode)
@@ -1177,12 +1199,12 @@ impl LockFolder {
         Ok(())
     }
 
-    /// When a file that co lays for `lock` changed last: what began before runs under another lock, or none. The profile of
-    /// [`Own`] is left out: no session runs under it, and each start of a program asks for it anew.
+    /// When a file that co lays for `lock` changed last: what began before runs under another lock, or none. The files of
+    /// [`Own`] are left out: no session runs under them, and each start of a program asks for them anew.
     pub fn changed_at(&self, lock: &Lock) -> io::Result<SystemTime> {
         let mut last = SystemTime::UNIX_EPOCH;
-        let files = self.files(lock).into_iter().map(|(name, ..)| name);
-        for name in files.filter(|name| *name != own::PROFILE) {
+        let files = self.files(lock)?.into_iter().map(|(name, ..)| name);
+        for name in files.filter(|name| !own::FILES.contains(name)) {
             last = last.max(fs::metadata(self.folder.join(name))?.modified()?);
         }
         Ok(last)
@@ -1220,10 +1242,15 @@ impl LockFolder {
         })
     }
 
-    /// Each file that stands otherwise than co lays it for `lock`.
+    /// Each file that stands otherwise than co lays it for `lock`, or that an earlier table left.
     pub fn unlike(&self, lock: &Lock) -> io::Result<Vec<PathBuf>> {
         let mut unlike = Vec::new();
-        for (name, text, mode) in self.files(lock) {
+        for file in self.left(lock) {
+            if file.try_exists()? {
+                unlike.push(file);
+            }
+        }
+        for (name, text, mode) in self.files(lock)? {
             let path = self.folder.join(name);
             let Some(meta) = fs::metadata(&path).if_there()? else {
                 unlike.push(path);

@@ -874,6 +874,48 @@ fn a_summon_waits_for_the_end_of_a_start_by_hand() {
     assert!(free.is_some(), "a person may start the CLI again");
 }
 
+/// What a start by hand left running holds the lock as it did. Breaks: wait without a word; tell of it again; or summon the
+/// member no more.
+#[test]
+fn a_start_by_hand_that_does_not_end_is_told_once() {
+    let place = Place::new();
+    fs::create_dir_all(place.folder()).expect("the launcher's folder");
+    let seat = place.folder().join(SEAT);
+    let by_hand = FileLock::try_open(&seat).expect("the lock");
+    let mailbox = Mailbox::holding(&[1]);
+    let quick = Timing {
+        turn_quiet: Duration::from_millis(300),
+        ..FAST
+    };
+    let launcher = Launch {
+        timing: quick,
+        ..place.launch(DONE, &mailbox)
+    }
+    .open()
+    .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.wait("the managers' notice", |steps| !steps.told.is_empty());
+            place.queue_ring();
+            drop(by_hand);
+            mailbox.over(1);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let told = mailbox.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains(&format!("`lsof '{}'`", seat.display())),
+        "{told:?}"
+    );
+    assert_eq!(place.state("starts").lines().count(), 1);
+}
+
 /// Break: end only what ran a turn, and a status or a read of the usage that outlived its launcher renews the sign-in beside
 /// the next one.
 #[test]

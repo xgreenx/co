@@ -102,14 +102,12 @@ impl Home {
         Ok(fs::write(file, text)?)
     }
 
-    fn lead(&self, table: &str, name: &str) -> Result<StartLead, Unlocked> {
-        let lock: Lock = toml::from_str(table).expect("the table reads");
+    fn lead(&self, name: &str) -> Result<StartLead, Unlocked> {
         let started = Started {
             name: name.parse().expect("a name"),
             session: format!("local_{name}"),
         };
-        self.lock
-            .own(&lock, &started, &self.folder.join("programs/one"))
+        self.lock.own(&started, &self.folder.join("programs/one"))
     }
 }
 
@@ -221,7 +219,7 @@ impl Home {
 
     /// What the program of `ann` prints as it does `act` on the path or line `on`, and whether it went well.
     fn acts(&self, act: Act, on: &str) -> Result<(bool, String), Box<dyn Error>> {
-        let StartLead { words, .. } = self.lead(TABLE, "ann")?;
+        let StartLead { words, .. } = self.lead("ann")?;
         let (first, others) = words.split_first().ok_or("no lock")?;
         let done = Command::new(first)
             .args(others)
@@ -443,7 +441,7 @@ fn no_other_start_of_the_program_opens_its_places() -> Outcome {
 #[cfg(target_os = "macos")]
 fn a_start_begins_with_the_lock_of_whom_the_table_names() -> Outcome {
     let home = Home::open()?;
-    let StartLead { words, vars } = home.lead(TABLE, "ann")?;
+    let StartLead { words, vars } = home.lead("ann")?;
     let at = |below: &str| home.folder.join(below).display().to_string();
     let program = format!("PROGRAM={}", at("programs/one"));
     let profile = at(".local/state/co/lock/profile-own.sb");
@@ -463,9 +461,9 @@ fn a_start_begins_with_the_lock_of_whom_the_table_names() -> Outcome {
         ("OWN_STORE", at("work/own/local_ann/store")),
     ];
     assert_eq!(vars, own.map(|(name, value)| (name.to_owned(), value)));
-    assert_eq!(home.lead(TABLE, "bo")?, StartLead::default());
+    assert_eq!(home.lead("bo")?, StartLead::default());
     home.lock.switch(false)?;
-    assert_eq!(home.lead(TABLE, "ann")?, StartLead::default());
+    assert_eq!(home.lead("ann")?, StartLead::default());
     Ok(())
 }
 
@@ -476,14 +474,44 @@ fn a_part_that_is_not_laid_starts_nothing() -> Outcome {
     for part in ["profile-own.sb", "sign"] {
         let file = home.folder.join(".local/state/co/lock").join(part);
         fs::remove_file(&file)?;
-        let why = home.lead(TABLE, "ann").expect_err(part).to_string();
+        let why = home.lead("ann").expect_err(part).to_string();
         let lays = why.contains("co settings lay --lock");
         // No system but macOS has the program that starts under the lock, which is missing first there.
         let named = why.contains(part) || why.contains("sandbox-exec");
         assert!(lays && named, "{why}");
         home.lock.lay(&toml::from_str::<Lock>(TABLE)?)?;
     }
-    assert_eq!(home.lead(TABLE, "bo")?, StartLead::default());
+    assert_eq!(home.lead("bo")?, StartLead::default());
+    Ok(())
+}
+
+/// Breaks: start the program without the lock where the list does not read; refuse a list for a key of a later version; or
+/// leave the list as the table goes.
+#[test]
+fn a_start_goes_by_what_was_laid_last() -> Outcome {
+    let home = Home::open()?;
+    let folder = home.folder.join(".local/state/co/lock");
+    let list = folder.join("own.json");
+    let laid = fs::read_to_string(&list)?;
+    let later = laid.replacen('{', "{ \"later\": 1,", 1);
+    fs::write(&list, later.replace("\"ann\"", "\"cy\""))?;
+    assert_eq!(home.lead("ann")?, StartLead::default());
+
+    fs::write(&list, "{")?;
+    for name in ["ann", "bo"] {
+        let why = home.lead(name).expect_err("no list").to_string();
+        assert!(why.contains("own.json"), "{why}");
+    }
+
+    let lock: Lock = toml::from_str(TABLE)?;
+    home.lock.lay(&lock)?;
+    assert_eq!(fs::read_to_string(&list)?, laid);
+    let none = Lock { own: None, ..lock };
+    let files = ["own.json", "profile-own.sb"].map(|name| folder.join(name));
+    assert_eq!(home.lock.unlike(&none)?, files);
+    home.lock.lay(&none)?;
+    assert_eq!(home.lock.unlike(&none)?, [""; 0].map(PathBuf::from));
+    assert_eq!(home.lead("ann")?, StartLead::default());
     Ok(())
 }
 
@@ -500,6 +528,8 @@ fn a_changed_table_of_one_s_own_leaves_the_sessions_lock_as_it_was() -> Outcome 
     let more: Lock = toml::from_str(&more)?;
     assert_eq!(home.lock.unlike(&more)?.len(), 1);
     home.lock.lay(&more)?;
+    let another: Lock = toml::from_str(&TABLE.replace("only = [\"ann\"]", "only = []"))?;
+    assert!(home.lock.unlike(&another)?[1].ends_with("own.json"));
     assert_eq!(home.lock.changed_at(&more)?, before);
     assert_eq!(home.lock.unlike(&more)?, [""; 0].map(PathBuf::from));
     Ok(())

@@ -20,7 +20,10 @@ use co_core::{
     SANDBOX,
     StartLead,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 use super::{
@@ -30,6 +33,7 @@ use super::{
     LockedPath,
     LockedPathError,
     OnePath,
+    OwnValue,
     SIGNS,
     SWITCH,
     Variable,
@@ -37,6 +41,12 @@ use super::{
 
 /// The file of the profile.
 pub(super) const PROFILE: &str = "profile-own.sb";
+
+/// The file that says who starts under it.
+pub(super) const LIST: &str = "own.json";
+
+/// Both, in the order in which they go.
+pub(super) const FILES: [&str; 2] = [LIST, PROFILE];
 
 /// The name in a path of the table that stands for the member's.
 const OF_NAME: &str = "{name}";
@@ -200,7 +210,31 @@ impl Own {
     }
 }
 
+/// What a start goes by, as it was laid: no change of the table, and no fault of it, moves a start before the next laying. A
+/// key that a later version adds is passed over.
+#[derive(Serialize, Deserialize)]
+struct OwnList {
+    /// Whose program starts under the profile.
+    who: LockedMembers,
+    /// `[lock.vars]`.
+    vars: BTreeMap<Variable, OnePath>,
+    /// `[lock.kept_vars]`, the member's place open in each.
+    kept_vars: BTreeMap<Variable, OwnValue>,
+}
+
 impl Lock {
+    /// The text of the list that each start goes by; none without `[lock.own]`.
+    pub(super) fn own_list(&self) -> io::Result<Option<String>> {
+        let list = self.own.as_ref().map(|own| OwnList {
+            who: own.who.clone(),
+            vars: self.vars.clone(),
+            kept_vars: self.kept_vars.clone(),
+        });
+        Ok(list
+            .map(|list| serde_json::to_string_pretty(&list))
+            .transpose()?)
+    }
+
     /// Why its `[lock.own]` opens nothing in `home` for the members of other vendors' programs, each with its work folder;
     /// none where it is sound, or not there.
     pub fn own_fault(
@@ -246,26 +280,24 @@ pub enum Unlocked {
 }
 
 impl LockFolder {
-    /// What a start of `program` begins with for the member `started`, as `lock` and the lock's files stand now.
-    pub fn own(
-        &self,
-        lock: &Lock,
-        started: &Started,
-        program: &Path,
-    ) -> Result<StartLead, Unlocked> {
+    /// What a start of `program` begins with for the member `started`, as the lock was laid last.
+    pub fn own(&self, started: &Started, program: &Path) -> Result<StartLead, Unlocked> {
         let name = started.name.as_str();
-        // `who` names members, and no role.
-        if !lock
-            .own
-            .as_ref()
-            .is_some_and(|own| own.who.holds(name, name))
-        {
-            return Ok(StartLead::default());
-        }
         let unread = |path: &Path| {
             let path = path.to_owned();
             move |source| Unlocked::Unread { path, source }
         };
+        let list = self.folder.join(LIST);
+        let Some(text) = fs::read(&list).if_there().map_err(unread(&list))? else {
+            return Ok(StartLead::default());
+        };
+        let laid: OwnList = serde_json::from_slice(&text)
+            .map_err(io::Error::from)
+            .map_err(unread(&list))?;
+        // `who` names members, and no role.
+        if !laid.who.holds(name, name) {
+            return Ok(StartLead::default());
+        }
         let off = self.folder.join(SWITCH);
         if off.try_exists().map_err(unread(&off))? {
             return Ok(StartLead::default());
@@ -291,16 +323,25 @@ impl LockFolder {
             "-f".to_owned(),
             profile.display().to_string(),
         ];
-        let shared = lock.vars.iter().map(|(Variable(name), OnePath(path))| {
+        let shared = laid.vars.iter().map(|(Variable(name), OnePath(path))| {
             (name.clone(), path.spelled(&self.home).display().to_string())
         });
-        let own = lock.kept_vars.iter().map(|(Variable(name), value)| {
+        let own = laid.kept_vars.iter().map(|(Variable(name), value)| {
             (name.clone(), value.spelled(&self.home, &started.session))
         });
         Ok(StartLead {
             words: words.into(),
             vars: shared.chain(own).collect(),
         })
+    }
+
+    /// The files that a table with `[lock.own]` laid, and `lock` has none: the list goes first, so that no start looks for a
+    /// profile that is gone.
+    pub(super) fn left(&self, lock: &Lock) -> Vec<PathBuf> {
+        match lock.own {
+            Some(_) => Vec::new(),
+            None => FILES.map(|name| self.folder.join(name)).into(),
+        }
     }
 
     /// Whether this process runs under one of the locks: then a sign does not read.

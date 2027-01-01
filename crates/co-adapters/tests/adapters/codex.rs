@@ -418,11 +418,10 @@ fn no_sign_in_halts_the_member_with_the_owner_s_step() {
     };
     assert_eq!(vendor, Vendor::Codex);
     assert!(
-        why.contains("amber-1 needs `codex login --device-auth`"),
-        "{why}"
-    );
-    assert!(
-        why.contains(&installed.home().display().to_string()),
+        why.contains(
+            "`co harness cli amber-1 -- login --device-auth -c 'cli_auth_credentials_store=\"file\"' \
+             -c 'analytics.enabled=false'`"
+        ),
         "{why}"
     );
     let mode = fs::metadata(installed.home())

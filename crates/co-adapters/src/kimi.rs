@@ -185,9 +185,8 @@ impl Adapter for Kimi {
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
         let path = home.join(FOLDER).join(CONFIG);
         let step = format!(
-            "{} needs `kimi login` with HOME={}, which {OWNER} runs in a terminal",
-            card.name,
-            home.display()
+            "the member needs `co harness cli {} -- login`, which {OWNER} runs in a terminal",
+            card.name
         );
         let text = match Kimi::settings(home).map_err(PlainFolder::explained) {
             Ok(Some(text)) => text,

@@ -270,7 +270,6 @@ fn a_member_kimi_has_not_signed_in_halts_on_the_owners_step() {
         .setup(&card(), &installed.home())
         .expect_err("no sign-in");
 
-    let home = installed.home().display().to_string();
     assert!(
         matches!(
             error,
@@ -284,7 +283,7 @@ fn a_member_kimi_has_not_signed_in_halts_on_the_owners_step() {
     assert_eq!(
         error.to_string(),
         format!(
-            "kimi's sign-in is missing: ruby-1 needs `kimi login` with HOME={home}, which {OWNER} runs in a terminal"
+            "kimi's sign-in is missing: the member needs `co harness cli ruby-1 -- login`, which {OWNER} runs in a terminal"
         )
     );
 }

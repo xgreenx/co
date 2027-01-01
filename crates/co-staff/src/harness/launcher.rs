@@ -313,6 +313,13 @@ struct Failure {
     signed_out: bool,
 }
 
+/// A wait for the end of a start that is not the launcher's.
+struct Waiting {
+    since: Instant,
+    /// The managers heard of it.
+    told: bool,
+}
+
 /// A member's launcher holding its lock, its record and its ring socket.
 pub struct Launcher<'m> {
     launch: Launch<'m>,
@@ -342,7 +349,7 @@ pub struct Launcher<'m> {
     /// The lock of the member's CLI, from before it starts until nothing of it runs.
     seat: Option<FileLock>,
     /// Somebody else runs the member's CLI, and a thread waits for its end.
-    waiting: bool,
+    waiting: Option<Waiting>,
     /// The CLI's usage answer was logged: once per launcher, so a change of the vendor's shape shows.
     answered: bool,
 }
@@ -390,7 +397,7 @@ impl<'m> Launch<'m> {
             summoned: BTreeSet::new(),
             reading: false,
             seat: None,
-            waiting: false,
+            waiting: None,
             answered: false,
         })
     }
@@ -580,7 +587,7 @@ impl Launcher<'_> {
             }
             let now = Instant::now();
             let idle = self.running.is_none() && !self.reading;
-            if idle && !self.waiting && self.ask.is_some_and(|at| at <= now) {
+            if idle && self.waiting.is_none() && self.ask.is_some_and(|at| at <= now) {
                 if self.moved() {
                     return Exit::Reload;
                 }
@@ -589,6 +596,14 @@ impl Launcher<'_> {
             }
             if idle {
                 self.seat = None;
+            }
+            if let Some(waiting) = &mut self.waiting
+                && !waiting.told
+                && waiting.since + self.launch.timing.turn_quiet <= now
+            {
+                waiting.told = true;
+                self.tell_of_the_wait();
+                continue;
             }
             if let Some(running) = &self.running
                 && running.heard + self.launch.timing.turn_quiet <= now
@@ -611,12 +626,17 @@ impl Launcher<'_> {
     }
 
     /// The soonest moment the loop has work without an event: the next ask while no process or usage read runs, else
-    /// the running process's quiet limit.
+    /// the running process's quiet limit, or that of a wait for somebody else's start.
     fn next_wake(&self) -> Option<Instant> {
         match &self.running {
             Some(running) => Some(running.heard + self.launch.timing.turn_quiet),
-            None if self.reading || self.waiting => None,
-            None => self.ask,
+            None if self.reading => None,
+            None => match &self.waiting {
+                Some(waiting) => {
+                    (!waiting.told).then(|| waiting.since + self.launch.timing.turn_quiet)
+                }
+                None => self.ask,
+            },
         }
     }
 
@@ -662,15 +682,30 @@ impl Launcher<'_> {
             member = %self.launch.member,
             "co_staff::harness::launcher::Launcher::seated: a person runs the member's CLI; its end is awaited"
         );
-        self.waiting = true;
+        self.waiting = Some(Waiting {
+            since: Instant::now(),
+            told: false,
+        });
         let sender = self.sender.clone();
         thread::spawn(move || drop(sender.send(Event::Seat(FileLock::open(&path)))));
         Ok(false)
     }
 
+    /// Tells the managers that the member rests behind a start that does not end: what that one left running holds the lock too.
+    fn tell_of_the_wait(&self) {
+        let seat = self.launch.folder().join(SEAT);
+        self.tell(&format!(
+            "launcher for {}: it has not summoned the member for {:?}, since another start of its program holds {seat}. \
+             `lsof '{seat}'` names the process; once that ended, the summons go on by themselves.",
+            self.launch.member,
+            self.launch.timing.turn_quiet,
+            seat = seat.display()
+        ));
+    }
+
     /// Goes on once a person's start of the CLI ended.
     fn sit(&mut self, seat: io::Result<FileLock>) {
-        self.waiting = false;
+        self.waiting = None;
         match seat {
             Ok(seat) => {
                 self.seat = Some(seat);

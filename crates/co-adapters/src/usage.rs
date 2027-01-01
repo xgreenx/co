@@ -31,7 +31,10 @@ use co_core::{
     PlanLimit,
     StartsAlone as _,
 };
-use co_sys::NewSession as _;
+use co_sys::{
+    LeadsGroup as _,
+    NewSession as _,
+};
 use thiserror::Error;
 
 use crate::{
@@ -115,7 +118,7 @@ pub enum NoUsage {
     Code(Option<u16>),
 }
 
-/// A CLI process a usage read asks over its stdin and stdout, ended when dropped.
+/// A CLI process a usage read asks over its stdin and stdout, ended with all that it started when dropped.
 pub(crate) struct Asked {
     vendor: Vendor,
     program: Program,
@@ -204,8 +207,8 @@ impl Asked {
 impl Drop for Asked {
     fn drop(&mut self) {
         drop(self.input.take());
-        if let Err(error) = self.child.kill() {
-            tracing::debug!(%error, "co_adapters::usage::Asked::drop: the usage read's CLI had ended");
+        if let Err(error) = self.child.kill_group() {
+            tracing::debug!(%error, "co_adapters::usage::Asked::drop: nothing of the usage read's CLI was left");
         }
         if let Err(error) = self.child.wait() {
             tracing::warn!(%error, "co_adapters::usage::Asked::drop: the usage read's CLI was not reaped");
