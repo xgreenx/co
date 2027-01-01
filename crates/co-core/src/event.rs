@@ -1139,9 +1139,20 @@ pub struct Told {
     /// The files it carries, as the machine of the page holds them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attached>,
+    /// The id of the plan row it is about; none for the whole task, and beside `late`, which names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
     /// The row whose time ran out that it answers for, and the part of that time it is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub late: Option<Late>,
+}
+
+impl Told {
+    /// The id of the plan row it is about, or for whose time it answers; none for the whole task.
+    pub fn row(&self) -> Option<&str> {
+        let late = || self.late.as_ref().map(|late| late.row.as_str());
+        self.row.as_deref().or_else(late)
+    }
 }
 
 /// A note's answer to why a row of the plan took longer than its time.

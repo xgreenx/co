@@ -348,9 +348,9 @@ fn the_question_at_the_end_waits_for_its_answer() {
         "{end:?}"
     );
     assert!(
-        end[0].2.contains(
-            "`co tell T-0001 --row Oven --part <work|reviews|queues> --body-file -`"
-        ),
+        end[0]
+            .2
+            .contains("`co tell T-0001/Oven --part <work|reviews|queues> --body-file -`"),
         "{end:?}"
     );
 }

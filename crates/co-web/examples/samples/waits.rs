@@ -35,6 +35,7 @@ use co_messages::{
         fixed::Look,
     },
     messages::{
+        mailroom::Mailroom,
         record::{
             Awaited,
             Record,
@@ -74,7 +75,10 @@ use crate::{
     NOW,
     Outcome,
     TASKS,
-    talk::Led,
+    talk::{
+        self,
+        Led,
+    },
 };
 
 /// GitHub as the button finds it: the pull request can be merged. Nobody presses, and no credential is known.
@@ -263,7 +267,6 @@ pub(crate) fn sample() -> Outcome<OnOwner> {
         town.into(),
     )?;
     let room = company.room(vec![
-        Record::Awaited(sundays()?),
         Record::Awaited(calendar()?),
         Record::Awaited(item(
             3,
@@ -278,6 +281,7 @@ pub(crate) fn sample() -> Outcome<OnOwner> {
             "Open the shop of T-0008?",
         )?),
     ])?;
+    room.add(talk::asked(sundays()?, room.read(Mailroom::next_id))?)?;
     let clock = Arc::new(Hand::at(NOW)?);
     let words = Words::open(
         &company.home.path().join("words"),

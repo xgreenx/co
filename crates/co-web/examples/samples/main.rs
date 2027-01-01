@@ -761,7 +761,7 @@ impl Company {
     fn decide(&self, said: &str, settles: &str) -> Outcome {
         let level = Level::Task {
             task: "T-0001".parse()?,
-            rows: Vec::new(),
+            rows: vec!["Calendar".parse()?],
         };
         self.record(Draft {
             said: said.parse()?,

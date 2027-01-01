@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use co_core::{
+    At,
     Body,
     ChatMessage,
 };
@@ -19,13 +20,10 @@ pub enum RowEnd {
     GivenUp,
 }
 
-/// The rows that ended and did not open again, by id.
-#[derive(Clone, Debug, Default)]
-pub struct RowEnds<'t>(BTreeMap<&'t str, RowEnd>);
-
-impl<'t> RowEnds<'t> {
-    /// Takes in what `body` says of a row's end, or that it is open again.
-    pub fn hear(&mut self, body: &'t Body) {
+impl RowEnd {
+    /// The row that `body` is about, by its id, and how it ended; no end where `body` says that it is open again. None for
+    /// a body that says nothing of a row's end.
+    fn said(body: &Body) -> Option<(&str, Option<RowEnd>)> {
         let (row, end) = match body {
             Body::Finished(finished) => match finished.dropped {
                 None => (&finished.row, Some(RowEnd::Done)),
@@ -40,12 +38,34 @@ impl<'t> RowEnds<'t> {
             Body::RowOpened(opened) => (&opened.row, None),
             // An older log tells of a row that a lead opened in the plan by its take alone.
             Body::Taken(taken) => (&taken.row, None),
-            _ => return,
+            _ => return None,
         };
-        let row = Row::id_of(row);
-        match end {
-            Some(end) => self.0.insert(row, end),
-            None => self.0.remove(row),
+        Some((Row::id_of(row), end))
+    }
+}
+
+/// When a row ended that did not open again, and how.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndedRow {
+    /// How.
+    pub end: RowEnd,
+    /// When.
+    pub at: At,
+    /// Which event of the task's log says so, from 0.
+    pub line: usize,
+}
+
+/// The rows that ended and did not open again, by id.
+#[derive(Clone, Debug, Default)]
+pub struct RowEnds<'t>(BTreeMap<&'t str, RowEnd>);
+
+impl<'t> RowEnds<'t> {
+    /// Takes in what `body` says of a row's end, or that it is open again.
+    pub fn hear(&mut self, body: &'t Body) {
+        match RowEnd::said(body) {
+            Some((row, Some(end))) => self.0.insert(row, end),
+            Some((row, None)) => self.0.remove(row),
+            None => None,
         };
     }
 
@@ -71,6 +91,26 @@ impl Task {
             next += 1;
         }
         rows
+    }
+
+    /// The rows that ended and did not open again, by id. One that is said to have ended so twice ended the first time.
+    pub fn ended_rows(&self) -> BTreeMap<&str, EndedRow> {
+        let mut ended: BTreeMap<&str, EndedRow> = BTreeMap::new();
+        for (line, event) in self.events.iter().enumerate() {
+            match RowEnd::said(&event.body) {
+                Some((row, Some(end))) => {
+                    if ended.get(row).is_none_or(|before| before.end != end) {
+                        let at = event.at;
+                        ended.insert(row, EndedRow { end, at, line });
+                    }
+                }
+                Some((row, None)) => {
+                    ended.remove(row);
+                }
+                None => {}
+            }
+        }
+        ended
     }
 
     /// The rows that ended since the task took `message` of a chat; none where it did not take it.

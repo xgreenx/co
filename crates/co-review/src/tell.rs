@@ -1,12 +1,12 @@
 //! `co tell`: what a member that works on a task tells the owner, in the task's talk on the page.
 
 use co_core::{
-    Late,
     Refusal,
     Told,
     attached::Attached,
 };
 use co_store::{
+    Plan,
     stamp::UtcDay as _,
     task::{
         Task,
@@ -21,30 +21,25 @@ use crate::company::{
 };
 
 impl Company<'_> {
-    /// Writes `text` into the log of an open task, with what `files` stores for it: nothing is stored for a note that is
-    /// refused; `late` names the row whose time ran out that it answers for. Whether this session's member told the owner
-    /// something there on the same day already, in UTC, answers about time aside.
+    /// Writes `bare`, a note without its files, into the log of an open task, with what `files` stores for it: nothing is
+    /// stored for a note that is refused. Whether this session's member told the owner something there on the same day
+    /// already, in UTC, at the same row or at none, answers about time aside.
     pub fn tell_owner(
         &mut self,
         task_id: &str,
-        text: String,
-        late: Option<Late>,
+        bare: Told,
         files: impl FnOnce() -> Result<Vec<Attached>, Refusal>,
     ) -> Result<bool, CompanyError> {
         let store = self.store;
-        let bare = Told {
-            text,
-            files: Vec::new(),
-            late,
-        };
-        self.takes_note(&store.as_ref().load(task_id)?, &bare)?;
+        let read = store.as_ref();
+        self.takes_note(&read.load(task_id)?, &*read.plan(task_id)?, &bare)?;
         let told = Told {
             files: files()?,
             ..bare
         };
         store.write(|write| {
             let task = write.load(task_id)?;
-            self.takes_note(&task, &told)?;
+            self.takes_note(&task, &*write.plan(task_id)?, &told)?;
             let today = write.now().utc_day();
             let member = task.member_of(&self.session);
             // An answer about a row's time is no note of the day's work.
@@ -52,6 +47,7 @@ impl Company<'_> {
                 && task.notes().any(|note| {
                     Some(note.by) == member
                         && note.told.late.is_none()
+                        && note.told.row == told.row
                         && Timestamp::from(note.at).utc_day() == today
                 });
             self.append(write, task_id, told.clone().into(), None)?;
@@ -59,8 +55,13 @@ impl Company<'_> {
         })
     }
 
-    /// Refuses what is no note of a member that works on the open `task`.
-    fn takes_note(&self, task: &Task, told: &Told) -> Result<(), CompanyError> {
+    /// Refuses what is no note of a member that works on the open `task`, which has `plan`.
+    fn takes_note(
+        &self,
+        task: &Task,
+        plan: &Plan,
+        told: &Told,
+    ) -> Result<(), CompanyError> {
         self.member(task, &[])?;
         if !task.open() {
             return Err(Refusal::new(format!(
@@ -73,6 +74,12 @@ impl Company<'_> {
             return Err(
                 Refusal::new("the note is empty: say what the owner is to know.").into(),
             );
+        }
+        if let Some(row) = &told.row
+            && plan.rows().iter().all(|planned| planned.id() != row)
+        {
+            let why = format!("the plan of {} has no row `{row}`.", task.id);
+            return Err(Refusal::new(why).into());
         }
         if let Some(late) = &told.late {
             if !task.row_takes.contains_key(&late.row) {

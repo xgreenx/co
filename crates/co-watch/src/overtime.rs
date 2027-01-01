@@ -188,9 +188,8 @@ impl fmt::Display for Used {
             Gone::All => write!(
                 f,
                 "The time of {names} is over: {used} used of {given}. What held it up? Answer in the row's talk: `co \
-                 tell {} --row {} --part <work|reviews|queues> --body-file -`; until then this stands, and in ten \
-                 minutes the task's lead hears of it.",
-                row.task, row.row
+                 tell {row} --part <work|reviews|queues> --body-file -`; until then this stands, and in ten \
+                 minutes the task's lead hears of it."
             )?,
         }
         let parts = TimeParts::of(clock);

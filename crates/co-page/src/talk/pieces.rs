@@ -27,12 +27,13 @@ use co_messages::{
         Awaited,
         Sent,
     },
-    word::{
-        Said,
-        Word,
-    },
+    word::Said,
 };
-use co_store::task::Task;
+use co_store::task::{
+    Of,
+    RowEnd,
+    Task,
+};
 
 use crate::{
     place::{
@@ -46,13 +47,19 @@ use crate::{
 /// A decision and the one that replaced it.
 pub(crate) type Recorded<'p> = (&'p Decision, Option<&'p Decision>);
 
+/// A word of the owner's in the talk that it belongs to.
+#[derive(Clone)]
+pub(crate) struct OwnWord<'p> {
+    pub(crate) said: &'p Said,
+    /// The row that it names, or that of the question or the word it is about.
+    pub(crate) row: Option<RowName>,
+}
+
 /// One piece of a talk, before anybody judged it.
 pub(crate) enum Piece<'p> {
     /// A word of the owner's from the page.
     Word {
-        said: &'p Said,
-        /// The row that it is said at, or that the word which it hands on is.
-        row: Option<&'p RowName>,
+        word: OwnWord<'p>,
         recorded: Vec<Recorded<'p>>,
     },
     /// A line of the task's `intake.md`.
@@ -71,40 +78,77 @@ pub(crate) enum Piece<'p> {
         recorded: Vec<Recorded<'p>>,
     },
     /// An answer to a word.
-    Answer { to: &'p Said, message: Box<Sent> },
+    Answer { to: OwnWord<'p>, message: Box<Sent> },
     /// A note of a member that works on the task.
-    Note { by: String, told: Told },
+    Note {
+        by: String,
+        told: Told,
+        /// The row that it is about, or for whose time it answers.
+        row: Option<RowName>,
+    },
     /// A question of the task that waits on the owner, as the item of their list.
-    Question(Box<Awaited>),
-    /// The pull requests of the task that merged on one day, those the page may name.
-    Merged(Vec<PullRequestRef>),
+    Question {
+        item: Box<Awaited>,
+        /// The row that it is about.
+        row: Option<RowName>,
+    },
+    /// The pull requests that merged on one day, those the page may name.
+    Merged(Vec<Merge>),
+    /// The end of a row of the task's plan.
+    Ended {
+        row: RowName,
+        end: RowEnd,
+        /// The rows that its merged design split it into.
+        into: Vec<RowName>,
+        /// Its pull requests that merged.
+        prs: Vec<PullRequestRef>,
+    },
+}
+
+/// A pull request that merged.
+#[derive(Clone)]
+pub(crate) struct Merge {
+    pub(crate) pr: PullRequestRef,
+    /// When the task's log wrote it down.
+    pub(crate) at: At,
+    /// The rows that it is for.
+    pub(crate) rows: Vec<RowName>,
+}
+
+impl Merge {
+    /// Where it stands.
+    pub(crate) fn place(&self) -> Place {
+        Place::logged(self.at, Number::PullRequest(self.pr.clone()))
+    }
 }
 
 impl<'p> Piece<'p> {
     /// The owner's word it is.
     pub(crate) fn word(&self) -> Option<&'p Said> {
         match self {
-            Piece::Word { said, .. } => Some(said),
+            Piece::Word { word, .. } => Some(word.said),
             Piece::Saying { .. }
             | Piece::Message { .. }
             | Piece::Decided { .. }
             | Piece::Answer { .. }
             | Piece::Note { .. }
-            | Piece::Question(_)
-            | Piece::Merged(_) => None,
+            | Piece::Question { .. }
+            | Piece::Merged(_)
+            | Piece::Ended { .. } => None,
         }
     }
 
-    /// The row that it is said at: that of the owner's word, or of the word it answers.
-    pub(crate) fn row(&self) -> Option<&'p RowName> {
+    /// The row in whose talk it stands beside that of the whole task; none for a day of merges, each of which may have several.
+    pub(crate) fn row(&self) -> Option<&RowName> {
         match self {
-            Piece::Word { row, .. } => *row,
-            Piece::Answer { to, .. } => to.word.as_ref().and_then(Word::at_row),
+            Piece::Word { word, .. } | Piece::Answer { to: word, .. } => {
+                word.row.as_ref()
+            }
+            Piece::Note { row, .. } | Piece::Question { row, .. } => row.as_ref(),
+            Piece::Ended { row, .. } => Some(row),
             Piece::Saying { .. }
             | Piece::Message { .. }
             | Piece::Decided { .. }
-            | Piece::Note { .. }
-            | Piece::Question(_)
             | Piece::Merged(_) => None,
         }
     }
@@ -112,7 +156,7 @@ impl<'p> Piece<'p> {
     /// Whether it is the saying `id`, by the messages that `ledger` knows its decisions to stand on.
     pub(crate) fn is(&self, id: &SaidId, ledger: &Ledger) -> bool {
         match (self, id) {
-            (Piece::Word { said, .. }, SaidId::Word(id)) => said.id == *id,
+            (Piece::Word { word, .. }, SaidId::Word(id)) => word.said.id == *id,
             (Piece::Message { message, .. }, SaidId::Message(id)) => message.id == *id,
             // A word of another talk stands here by the decision that was recorded from it.
             (
@@ -140,68 +184,90 @@ impl<'p> Piece<'p> {
             | Piece::Decided { recorded, .. } => Some(recorded),
             Piece::Answer { .. }
             | Piece::Note { .. }
-            | Piece::Question(_)
-            | Piece::Merged(_) => None,
+            | Piece::Question { .. }
+            | Piece::Merged(_)
+            | Piece::Ended { .. } => None,
         }
     }
 
-    /// `merges` by the day, each day at its first merge.
-    pub(crate) fn by_day(merges: Vec<(PullRequestRef, At)>) -> Vec<(Place, Piece<'p>)> {
-        let placed = merges.into_iter().map(|(pr, at)| {
-            let place = Place::logged(at, Number::PullRequest(pr.clone()));
-            (place, pr)
-        });
-        let mut days: Vec<(Place, Vec<PullRequestRef>)> = Vec::new();
-        for (place, pr) in placed.collect::<BTreeMap<_, _>>() {
+    /// Those of `merges` that are for `row`, all of them without one, by the day, each day at the last of them: who was
+    /// shown the day was shown them all.
+    pub(crate) fn by_day(
+        merges: &[Merge],
+        row: Option<&RowName>,
+    ) -> Vec<(Place, Piece<'p>)> {
+        let of_row = |merge: &&Merge| row.is_none_or(|row| merge.rows.contains(row));
+        let placed = merges.iter().filter(of_row);
+        let placed = placed.map(|merge| (merge.place(), merge.clone()));
+        let mut days: Vec<(Place, Vec<Merge>)> = Vec::new();
+        for (place, merge) in placed.collect::<BTreeMap<_, _>>() {
             match days.last_mut() {
-                Some((first, prs)) if first.day() == place.day() => prs.push(pr),
-                _ => days.push((place, vec![pr])),
+                Some((last, merges)) if last.day() == place.day() => {
+                    *last = place;
+                    merges.push(merge);
+                }
+                _ => days.push((place, vec![merge])),
             }
         }
-        let days = days
-            .into_iter()
-            .map(|(first, prs)| (first, Piece::Merged(prs)));
-        days.collect()
+        let days = days.into_iter();
+        days.map(|(last, merges)| (last, Piece::Merged(merges)))
+            .collect()
     }
 
-    /// The word `said`, without the decisions that rest on it.
-    pub(crate) fn said(said: &'p Said) -> (Place, Piece<'p>) {
+    /// `word`, without the decisions that rest on it.
+    pub(crate) fn said(word: OwnWord<'p>) -> (Place, Piece<'p>) {
         let recorded = Vec::new();
-        let place = Place::logged(said.at, Number::Word(said.id));
-        let row = said.word.as_ref().and_then(Word::at_row);
-        (
-            place,
-            Piece::Word {
-                said,
-                row,
-                recorded,
-            },
-        )
+        let place = Place::logged(word.said.at, Number::Word(word.said.id));
+        (place, Piece::Word { word, recorded })
     }
 }
 
 /// What a task's own log has for its talk.
 pub(crate) struct Logged<'p> {
     pub(crate) title: String,
-    /// Each pull request that merged, with when.
-    pub(crate) merges: Vec<(PullRequestRef, At)>,
-    /// The members' notes to the owner.
-    pub(crate) notes: Vec<(Place, Piece<'p>)>,
+    /// Each pull request that merged.
+    pub(crate) merges: Vec<Merge>,
+    /// The members' notes to the owner, and the end of each row that stands ended.
+    pub(crate) entries: Vec<(Place, Piece<'p>)>,
 }
 
 impl Logged<'_> {
     pub(crate) fn of(task: &Task) -> Self {
         let notes = task.notes().map(|note| {
             let (by, told) = (note.by.to_owned(), note.told.clone());
+            let row = told.row().and_then(|row| row.parse().ok());
             (
                 Place::logged(note.at, Number::Note(note.line)),
-                Piece::Note { by, told },
+                Piece::Note { by, told, row },
             )
+        });
+        let ends = task.ended_rows().into_iter().filter_map(|(row, ended)| {
+            let merged = task.requests_of(row, Of::Any).filter(|pr| task.merged(*pr));
+            let prs = merged.filter_map(|pr| task.shown_by(pr).cloned()).collect();
+            let into = match ended.end {
+                RowEnd::GivenUp => task.with_parts(row).split_off(1),
+                RowEnd::Done => Vec::new(),
+            };
+            let piece = Piece::Ended {
+                row: row.parse().ok()?,
+                end: ended.end,
+                into: into.iter().filter_map(|part| part.parse().ok()).collect(),
+                prs,
+            };
+            Some((Place::logged(ended.at, Number::End(ended.line)), piece))
+        });
+        let merges = task.merges().into_iter().map(|(pr, at)| {
+            let rows = task.rows_of(&pr, Of::Any).iter();
+            Merge {
+                rows: rows.filter_map(|row| row.parse().ok()).collect(),
+                pr,
+                at,
+            }
         });
         Logged {
             title: task.title.clone(),
-            merges: task.merges(),
-            notes: notes.collect(),
+            merges: merges.collect(),
+            entries: notes.chain(ends).collect(),
         }
     }
 }
@@ -213,7 +279,7 @@ pub(crate) struct Pieces<'p> {
     /// What its `intake.md` quotes.
     pub(crate) sayings: &'p [Saying],
     /// The owner's words that belong to it.
-    pub(crate) words: Vec<&'p Said>,
+    pub(crate) words: Vec<OwnWord<'p>>,
     /// The decisions.
     pub(crate) ledger: &'p Ledger,
 }
@@ -229,24 +295,11 @@ impl<'p> Pieces<'p> {
         let words: HashMap<WordId, Place> = self
             .words
             .iter()
-            .map(|said| (said.id, Piece::said(said).0))
+            .map(|word| (word.said.id, Piece::said(word.clone()).0))
             .collect();
         let mut own: HashMap<(Moment, &str), Place> = HashMap::new();
         let mut pieces: BTreeMap<Place, Piece<'p>> =
             self.words.into_iter().map(Piece::said).collect();
-        // A press stands in the chat of the row whose comment it hands on.
-        let handed = |piece: &Piece<'p>| {
-            let named = piece.word()?.word.as_ref()?.names()?;
-            pieces.get(words.get(&named)?)?.row()
-        };
-        let pressed = pieces
-            .iter()
-            .filter_map(|(place, piece)| handed(piece).map(|row| (place.clone(), row)));
-        for (place, at) in pressed.collect::<Vec<_>>() {
-            if let Some(Piece::Word { row, .. }) = pieces.get_mut(&place) {
-                *row = Some(at);
-            }
-        }
         for saying in self.sayings {
             let recorded = Vec::new();
             pieces.insert(of_saying(saying), Piece::Saying { saying, recorded });

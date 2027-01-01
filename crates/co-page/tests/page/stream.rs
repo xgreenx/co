@@ -861,6 +861,7 @@ fn decided(members: &[&str]) -> Company {
             id: format!("P-{n:04}").parse().expect("a decision's id"),
             day: "2026-01-01".parse().expect("a day"),
             text: None,
+            rows: Vec::new(),
         });
         tasks[0].lists.decisions = decided.collect();
     });
@@ -1289,6 +1290,7 @@ fn a_write_to_the_store_tells_the_tests_and_the_counts_too() {
         let mail = TaskMail {
             task: task("T-0001"),
             unread: 1,
+            rows: Vec::new(),
         };
         company.mail.is(Ok(Mail { tasks: vec![mail] }));
     });
@@ -1385,6 +1387,7 @@ fn the_count_of_one_task_comes_alone_and_goes_once_all_is_read() {
         let of = |(id, unread): &(&str, usize)| TaskMail {
             task: task(id),
             unread: *unread,
+            rows: Vec::new(),
         };
         Ok(Mail {
             tasks: tasks.iter().map(of).collect(),

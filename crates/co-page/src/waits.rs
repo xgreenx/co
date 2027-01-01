@@ -34,6 +34,7 @@ use co_ledger::{
     decisions::{
         Decision,
         KeptLedger,
+        RowName,
     },
 };
 use co_messages::{
@@ -158,6 +159,10 @@ pub struct WaitingItem {
     /// Whether it asks a question of a task, which the owner's first answer ends: nothing is left to change then.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub question: bool,
+    /// The row of its task's plan that the question is about; none for the whole task, and where the page may not show the
+    /// row's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<RowName>,
 }
 
 /// What the owner said to an item.
@@ -396,9 +401,13 @@ impl Serves for OwnerWaits {
                 let asked = mailroom.asked_at(*n);
                 answers.retain(|answer| asked.is_some_and(|asked| asked <= answer.at));
             }
-            let awaited: Vec<(Awaited, Item)> = mailroom
+            let awaited: Vec<(Awaited, Item, Option<RowName>)> = mailroom
                 .awaited_items()
-                .map(|awaited| (awaited.clone(), mailroom.item(awaited)))
+                .map(|awaited| {
+                    let about = mailroom.questions().about_item(awaited.n);
+                    let row = about.and_then(|about| about.row.clone());
+                    (awaited.clone(), mailroom.item(awaited), row)
+                })
                 .collect();
             let off = mailroom.items().filter(|item| !item.waits(now));
             let off: Vec<(At, u32)> =
@@ -416,8 +425,8 @@ impl Serves for OwnerWaits {
         // Outside a read of the staff, as each looks into the mailroom.
         let awaited: Vec<Marked> = awaited
             .into_iter()
-            .map(|(awaited, item)| {
-                Marked::of(awaited, &item, self.buttons.as_deref(), &mut answers)
+            .map(|(awaited, item, row)| {
+                Marked::of(awaited, &item, row, self.buttons.as_deref(), &mut answers)
             })
             .collect::<Result<_, _>>()
             .map_err(|error| Refusal::new(format!("an item gives no mark: {error}")))?;
@@ -498,6 +507,8 @@ struct Marked {
     awaited: Awaited,
     /// Whether it asks a question of a task.
     question: bool,
+    /// The row that the question is about.
+    row: Option<RowName>,
     mark: Mark,
     /// Where its button stands; none without one.
     stand: Option<Standing>,
@@ -508,10 +519,11 @@ struct Marked {
 }
 
 impl Marked {
-    /// `awaited`, which reads as `item`, with its answer of `answers`, each given since its item was last written.
+    /// `awaited`, which reads as `item` and asks about `row`, with its answer of `answers`, each given since its item was last written.
     fn of(
         awaited: Awaited,
         item: &Item,
+        row: Option<RowName>,
         buttons: Option<&KeptButtons>,
         answers: &mut HashMap<u32, Vec<Answered>>,
     ) -> Result<Marked, serde_json::Error> {
@@ -529,6 +541,7 @@ impl Marked {
         }
         Ok(Marked {
             question: item.question.is_some(),
+            row,
             answered,
             wrote,
             mark,
@@ -606,6 +619,7 @@ impl Reader {
         let Marked {
             awaited: item,
             question,
+            row,
             mark,
             stand,
             answered,
@@ -646,6 +660,7 @@ impl Reader {
             answered: answered.as_ref().map(|answer| said(answer, &repos)),
             wrote: wrote.as_ref().map(|wrote| said(wrote, &repos)),
             question: *question,
+            row: row.as_ref().and_then(|row| self.row_name(row, &repos)),
         })
     }
 

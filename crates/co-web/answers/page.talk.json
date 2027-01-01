@@ -75,7 +75,8 @@
       "kind": "question",
       "n": 5,
       "by": "lead-1",
-      "text": "Offer delivery on Sundays?"
+      "text": "Offer delivery on Sundays?",
+      "row": "Calendar"
     },
     {
       "place": "2026-05-04T09:05:00/M-200004",
@@ -83,6 +84,7 @@
       "at": "2026-05-04T09:05:00+00:00",
       "kind": "answer",
       "to": "W-0002",
+      "row": "Calendar",
       "by": "lead-1",
       "text": "The calendar is ready: https://github.com/acme/site/pull/12 has it."
     },
@@ -94,6 +96,7 @@
       "id": "W-0002",
       "text": "When can I see the calendar?",
       "task": "T-0001",
+      "row": "Calendar",
       "browser": "browser",
       "readers": [
         {
@@ -112,7 +115,7 @@
       "settled": []
     },
     {
-      "place": "2026-05-04T08:40:00/note-10",
+      "place": "2026-05-04T08:40:00/note-14",
       "day": "2026-05-04",
       "at": "2026-05-04T08:40:00+00:00",
       "kind": "note",
@@ -125,6 +128,18 @@
           "kind": "png",
           "size": 48200
         }
+      ],
+      "row": "Calendar"
+    },
+    {
+      "place": "2026-05-04T08:31:00/end-13",
+      "day": "2026-05-04",
+      "at": "2026-05-04T08:31:00+00:00",
+      "kind": "ended",
+      "row": "Calendar",
+      "end": "done",
+      "prs": [
+        "https://github.com/acme/site/pull/12"
       ]
     },
     {
@@ -135,6 +150,19 @@
       "prs": [
         "https://github.com/acme/site/pull/12"
       ]
+    },
+    {
+      "place": "2026-05-02T12:00:00/end-12",
+      "day": "2026-05-02",
+      "at": "2026-05-02T12:00:00+00:00",
+      "kind": "ended",
+      "row": "Delivery",
+      "end": "split",
+      "into": [
+        "Calendar",
+        "Map"
+      ],
+      "prs": []
     },
     {
       "place": "2026-05-02T10:00:00/P-0001",

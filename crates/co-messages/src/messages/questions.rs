@@ -336,8 +336,8 @@ pub struct Undecided {
 struct Past {
     /// How it ended.
     ended: Ended,
-    /// The task it was asked for.
-    task: TaskId,
+    /// What it was asked for.
+    about: About,
     /// Whom it waited on last, since when and until when, and whether it blocked.
     raised: Raised,
 }
@@ -433,6 +433,13 @@ impl Questions {
         self.open.values().find(|open| open.item == Some(n))
     }
 
+    /// What the question is about that item `n` of the owner's list asks or asked, whether it ended or not.
+    pub fn about_item(&self, n: u32) -> Option<&About> {
+        let ended = || Some(&self.past.get(self.asked_on.get(&n)?)?.about);
+        let open = self.on_item(n).map(|open| &open.question.about);
+        open.or_else(ended)
+    }
+
     /// Folds `ended` in; the ask that carried the question until then.
     pub(crate) fn end(&mut self, ended: &Ended) -> Option<MessageId> {
         let open = self.open.remove(&ended.id)?;
@@ -454,7 +461,7 @@ impl Questions {
         }
         let past = Past {
             ended: ended.clone(),
-            task: open.question.about.task.clone(),
+            about: open.question.about.clone(),
             raised,
         };
         self.past.insert(ended.id, past);
@@ -535,7 +542,7 @@ impl Questions {
         let past = self.past.iter().map(|(id, past)| {
             (
                 *id,
-                &past.task,
+                &past.about.task,
                 self.on_items.get(id).unwrap_or(&past.raised).clone(),
             )
         });
@@ -548,7 +555,7 @@ impl Questions {
             .past
             .iter()
             .filter(|(id, past)| {
-                tasks.contains(&past.task) && !self.on_items.contains_key(id)
+                tasks.contains(&past.about.task) && !self.on_items.contains_key(id)
             })
             .map(|(id, past)| (*id, self.answer(past)));
         let told: TaskQuestions = asked

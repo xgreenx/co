@@ -13,12 +13,15 @@ use std::{
 use co_core::{
     Clock as _,
     DecisionId,
+    Finished,
     MemberName,
     PrLinked,
+    PrRow,
     PrSettled,
     PrState,
     PullRequestRef,
     Refusal,
+    RowsDesigned,
     RunRef,
     StaffLimits,
     TaskId,
@@ -107,6 +110,7 @@ use co_page::{
 
 use crate::{
     Company,
+    HEAD,
     Hand,
     LEAD,
     Mail,
@@ -382,26 +386,30 @@ pub(crate) fn sample() -> Outcome<Talk> {
 }
 
 /// The question whether the shop delivers on Sundays, which waits on the owner as the item 5 of their list.
-fn sundays(ask: MessageId) -> Outcome<Vec<Record>> {
-    let at = "2026-05-04T09:10:00+00:00";
-    let item = Awaited {
+fn sundays() -> Outcome<Awaited> {
+    Ok(Awaited {
         n: 5,
         by: LEAD.into(),
-        at: at.parse()?,
+        at: "2026-05-04T09:10:00+00:00".parse()?,
         what: "Offer delivery on Sundays?".into(),
         recommend: "yes".parse()?,
         link: None,
         run: None,
         details: None,
         button: None,
-    };
+    })
+}
+
+/// `item` of the owner's list as the team lead's question about the calendar of the first task, which the message `ask`
+/// carries.
+pub(crate) fn asked(item: Awaited, ask: MessageId) -> Outcome<Vec<Record>> {
     let question = Question {
         id: "Q-0001".parse()?,
         at: item.at,
         asker: LEAD.into(),
         about: About {
             task: "T-0001".parse()?,
-            row: None,
+            row: Some("Calendar".parse()?),
         },
         what: item.what.clone(),
         why: "One in five orders asks for a Sunday.".into(),
@@ -420,7 +428,7 @@ fn sundays(ask: MessageId) -> Outcome<Vec<Record>> {
         advice: String::new(),
     };
     let sent = Mail {
-        at,
+        at: &item.at.to_string(),
         from: (LEAD, "lead-1"),
         to: "owner",
         text: &item.what,
@@ -444,7 +452,8 @@ fn sundays(ask: MessageId) -> Outcome<Vec<Record>> {
 }
 
 /// The company of the talk. Its first task has two sayings from elsewhere, one with a decision that was replaced, two
-/// comments on the page, one answered and one at a row that nobody has, a question that waits on the owner, and what merged.
+/// comments on the page, one answered and one at a row that nobody has, a question that waits on the owner, and what merged. A
+/// note, that question, the merge and an end are of the row that is done.
 fn told() -> Outcome<Told> {
     let company = Company::of(&MEMBERS)?;
     for (nth, task) in TASKS[..2].iter().enumerate() {
@@ -482,12 +491,14 @@ fn told() -> Outcome<Told> {
         url: pull(url).into(),
         author: String::new(),
     };
-    company.log(
-        "T-0001",
-        "2026-05-03T09:00:00+00:00",
-        "local_dev",
-        link.into(),
-    )?;
+    let named = PrRow {
+        url: pull(url).into(),
+        row: "Calendar".into(),
+        beside: Vec::new(),
+    };
+    for body in [link.into(), named.into()] {
+        company.log("T-0001", "2026-05-03T09:00:00+00:00", "local_dev", body)?;
+    }
     let merged = PrSettled {
         url: pull(url).into(),
         state: PrState::Merged,
@@ -498,6 +509,32 @@ fn told() -> Outcome<Told> {
         "local_dev",
         merged.into(),
     )?;
+    let finished = |row: &str, dropped: Option<&str>| Finished {
+        row: row.into(),
+        results: Vec::new(),
+        dropped: dropped.map(str::to_owned),
+        seen: None,
+        parts: Vec::new(),
+        met: Vec::new(),
+        beside: None,
+    };
+    let designed = RowsDesigned {
+        rows: vec!["Calendar".into(), "Map".into()],
+        of: "Delivery".into(),
+        url: pull("https://github.com/acme/site/pull/11"),
+        commit: HEAD.parse()?,
+    };
+    let split = finished("Delivery", Some("its design split it"));
+    for (at, body) in [
+        ("2026-05-02T12:00:00+00:00", designed.into()),
+        ("2026-05-02T12:00:00+00:00", split.into()),
+        (
+            "2026-05-04T08:31:00+00:00",
+            finished("Calendar", None).into(),
+        ),
+    ] {
+        company.log("T-0001", at, "local_dev", body)?;
+    }
 
     let note = Note {
         text:
@@ -509,6 +546,7 @@ fn told() -> Outcome<Told> {
             kind: FileKind::Png,
             size: 48_200,
         }],
+        row: Some("Calendar".into()),
         late: None,
     };
     company.log("T-0001", "2026-05-04T08:40:00+00:00", LEAD, note.into())?;
@@ -516,21 +554,22 @@ fn told() -> Outcome<Told> {
     let told = Told::of(company)?;
     let desk = &told.desk;
     desk.write("2026-05-04T08:00:00Z", "T-0002", "Where do the buses stop?")?;
-    let (word, asked) = desk.write(
+    let (word, sent) = desk.write_at(
+        Some("Calendar"),
         "2026-05-04T09:00:00Z",
         "T-0001",
         "When can I see the calendar?",
     )?;
-    desk.read(&asked, "2026-05-04T09:01:00+00:00")?;
+    desk.read(&sent, "2026-05-04T09:01:00+00:00")?;
     let ready = "The calendar is ready: https://github.com/acme/site/pull/12 has it.";
     desk.answer(
         MEMBERS[1],
-        (word, &asked),
+        (word, &sent),
         "2026-05-04T09:05:00+00:00",
         ready,
     )?;
     let next = desk.mail.room.read(Mailroom::next_id);
-    desk.mail.room.add(sundays(next)?)?;
+    desk.mail.room.add(asked(sundays()?, next)?)?;
     desk.write(
         "2026-05-04T09:20:00Z",
         "T-0001",

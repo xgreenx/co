@@ -15,7 +15,10 @@ use co_core::{
     Repo,
     TaskId,
 };
-use co_ledger::Projects;
+use co_ledger::{
+    Projects,
+    decisions::RowName,
+};
 use co_messages::members::{
     KeptStaff,
     Members,
@@ -68,16 +71,9 @@ impl Reader {
         }
     }
 
-    /// Those of `merges`, of a task with the repositories `repos`, that the page may name.
-    pub(crate) fn shown_merges(
-        &self,
-        merges: Vec<(PullRequestRef, At)>,
-        repos: &[Repo],
-    ) -> Vec<(PullRequestRef, At)> {
-        let shown = |(pr, _): &(PullRequestRef, At)| {
-            !self.screen.names([pr.to_string().as_str()], repos)
-        };
-        merges.into_iter().filter(shown).collect()
+    /// Whether the page may name `pr`, of a task with the repositories `repos`.
+    pub(crate) fn names_pr(&self, pr: &PullRequestRef, repos: &[Repo]) -> bool {
+        !self.screen.names([pr.to_string().as_str()], repos)
     }
 
     /// Each task whose log does not load, by its id, but those the page never names.
@@ -106,6 +102,11 @@ impl Reader {
             .find(|known| *known == name)
             .and_then(|name| name.parse().ok())
             .or_else(|| self.member(name))
+    }
+
+    /// `row`, of a task with the repositories `repos`, where the page may show its name.
+    pub(crate) fn row_name(&self, row: &RowName, repos: &[Repo]) -> Option<RowName> {
+        self.line(&row.to_string(), repos).map(|_| row.clone())
     }
 
     /// `text` as the page shows it.

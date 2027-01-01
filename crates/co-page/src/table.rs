@@ -41,7 +41,10 @@ use co_ledger::{
         TimeUsed,
     },
 };
-use co_messages::word::Said;
+use co_messages::word::{
+    Said,
+    Word,
+};
 use co_shown::Line;
 use co_store::{
     Need,
@@ -85,7 +88,10 @@ use crate::{
     talk::{
         Judge,
         TaskTalk,
-        pieces::Piece,
+        pieces::{
+            OwnWord,
+            Piece,
+        },
     },
     tasks::{
         Bases,
@@ -527,6 +533,10 @@ impl<S, A> WorkTable<S, A> {
             word.is_some_and(|word| {
                 word.at_row().is_some() && word.task() == Some(&open.id)
             })
+        });
+        let at_rows = at_rows.map(|said| OwnWord {
+            said,
+            row: said.word.as_ref().and_then(Word::at_row).cloned(),
         });
         let mut pieces: BTreeMap<_, _> = at_rows.map(Piece::said).collect();
         self.talk.add_answers(&mut pieces)?;

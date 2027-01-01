@@ -44,6 +44,7 @@ use crate::{
     day::HIDDEN,
     talk::{
         Said,
+        finished,
         question,
         task,
     },
@@ -85,8 +86,22 @@ impl Desk {
             talk: Arc::new(self.said.route()),
             seen: Arc::clone(&self.seen),
         };
-        let Mail { tasks } = route.serve(()).expect("the mail");
+        let Mail { mut tasks } = route.serve(()).expect("the mail");
+        for task in &mut tasks {
+            task.rows.clear();
+        }
         tasks
+    }
+
+    /// The rows of T-0001 with something unread.
+    fn rows(&self) -> Vec<(String, usize)> {
+        let route = Unread {
+            talk: Arc::new(self.said.route()),
+            seen: Arc::clone(&self.seen),
+        };
+        let Mail { tasks } = route.serve(()).expect("the mail");
+        let rows = tasks.into_iter().flat_map(|task| task.rows);
+        rows.map(|at| (at.row.to_string(), at.unread)).collect()
     }
 
     /// The owner asks about T-0001 as the word `n`, and dev-1 answers `text`.
@@ -120,7 +135,11 @@ impl Desk {
 
 fn unread(unread: usize) -> Vec<TaskMail> {
     let task: TaskId = task("T-0001");
-    vec![TaskMail { task, unread }]
+    vec![TaskMail {
+        task,
+        unread,
+        rows: Vec::new(),
+    }]
 }
 
 /// Breaks: count the owner's own word, or forget a mark when the daemon starts anew.
@@ -178,6 +197,36 @@ fn an_answer_at_a_row_is_read_there_or_in_the_whole_talk() {
     assert_eq!(desk.mail(), []);
 }
 
+/// A row's count has each entry of its talk, also once the row is done and no table has it. Breaks: count the answers alone;
+/// count at one row what stands at another or at none; leave out a row that ended; or keep unread at a row what was read in
+/// the whole talk.
+#[test]
+fn what_is_unread_at_a_row_is_all_that_its_talk_has() {
+    let desk = Desk::open("2026-01-01T00:00:00Z");
+    let page = &desk.said.page;
+    let url = "https://github.com/acme/shop/pull/2";
+    page.merged_for(60, url, ["Oven", "Door"]);
+    for (second, row) in [(70, Some("Oven")), (71, None)] {
+        let told = Told {
+            text: "It is in.".into(),
+            files: Vec::new(),
+            row: row.map(str::to_owned),
+            late: None,
+        };
+        page.log("T-0001", second, "local_dev", told.into());
+    }
+    page.log("T-0001", 80, "local_dev", finished("Oven", None));
+    desk.said.asks_at(Some("Door"), question());
+    desk.answered_at(Some("Oven"), 1, "It is off.");
+    assert_eq!(desk.mail(), unread(6));
+    assert_eq!(
+        desk.rows(),
+        [("Door".to_owned(), 2), ("Oven".to_owned(), 4)]
+    );
+    desk.reads(&desk.newest());
+    assert_eq!(desk.rows(), []);
+}
+
 /// Break: begin the file without a moment, and all that was ever said is unread on the first day.
 #[test]
 fn what_was_said_before_the_file_began_is_read() {
@@ -217,6 +266,7 @@ fn a_members_note_stands_in_the_talk_and_is_unread() {
     let told = Told {
         text: "The oven is in.".into(),
         files: vec![picture.clone()],
+        row: None,
         late: None,
     };
     desk.said.page.log("T-0001", 60, "local_dev", told.into());
@@ -238,7 +288,8 @@ fn a_members_note_stands_in_the_talk_and_is_unread() {
     assert_eq!(desk.mail(), []);
 }
 
-/// Breaks: count each merge of a day, or let one that the page never names count or give the day its place.
+/// Breaks: count each merge of a day; let one that the page never names count or give the day its place; or leave a merge
+/// unseen that came once the day was read, or unread for good since the day stands below it.
 #[test]
 fn what_merged_on_one_day_is_one_line() {
     let desk = Desk::open("2026-01-01T00:00:00Z");
@@ -257,7 +308,26 @@ fn what_merged_on_one_day_is_one_line() {
     assert!(!entry.place.to_string().contains(HIDDEN), "{}", entry.place);
     desk.reads(&entry);
     desk.said.page.merges("T-0001", 240, &pull(3));
-    assert_eq!(desk.mail(), [], "a day is unread once");
+    assert_eq!(desk.mail(), unread(1), "it was not there");
+    desk.reads(&desk.newest());
+    assert_eq!(desk.mail(), []);
+}
+
+/// Break: keep a request for two rows unread at the one, or in the whole talk, once it was read at the other.
+#[test]
+fn a_merge_for_two_rows_is_read_at_either() {
+    let desk = Desk::open("2026-01-01T00:00:00Z");
+    let url = "https://github.com/acme/shop/pull/2";
+    desk.said.page.merged_for(60, url, ["Oven", "Door"]);
+    assert_eq!(
+        desk.rows(),
+        [("Door".to_owned(), 1), ("Oven".to_owned(), 1)]
+    );
+    let oven = "Oven".parse().expect("a row");
+    let place = desk.newest().place.to_string();
+    let marked = desk.seen.seen(&task("T-0001"), Some(&oven), &place);
+    marked.expect("a mark");
+    assert_eq!((desk.mail(), desk.rows()), (vec![], vec![]));
 }
 
 /// Breaks: take a place that is still to come, or one that is none.
