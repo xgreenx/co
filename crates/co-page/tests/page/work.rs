@@ -276,3 +276,38 @@ fn a_hidden_ask_that_its_member_had_in_hand_hides_the_row() {
         assert_eq!(matches!(work, Work::Chat(_)), shown, "{second}: {work:?}");
     }
 }
+
+/// A page names its piece by plain fields, and the answer comes to it through JSON twice. Breaks: take a row for a review, or both at
+/// once; or lose whether a conversation rests, one without a line too.
+#[test]
+fn a_question_and_its_answer_read_back() {
+    let ask = |fields: &str| serde_json::from_str::<Ask>(fields);
+    let row = ask(r#"{"row":"T-0001/Menu"}"#).expect("a row");
+    assert!(matches!(row, Ask::Row(_)), "{row:?}");
+    let review = r#"{"change":"https://github.com/acme/shop/pull/9","reader":"rev-1"}"#;
+    let review = ask(review).expect("a review");
+    assert!(matches!(review, Ask::Review(_)), "{review:?}");
+    for unfit in [
+        "{}",
+        r#"{"row":"Menu"}"#,
+        r#"{"reader":"rev-1"}"#,
+        r#"{"row":"T-0001/Menu","reader":"rev-1"}"#,
+    ] {
+        ask(unfit).expect_err(unfit);
+    }
+
+    let desk = Desk::of_row();
+    for stands in [
+        Stands::Runs(at(BEGAN)),
+        Stands::Rests(Some(at(TOOK))),
+        Stands::Rests(None),
+    ] {
+        let work = Work::Chat(Chat {
+            stands,
+            ..desk.chat()
+        });
+        let text = serde_json::to_string(&work).expect("a text");
+        let read: Work = serde_json::from_str(&text).expect("an answer");
+        assert_eq!(read, work, "{text}");
+    }
+}
