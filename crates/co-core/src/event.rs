@@ -931,7 +931,7 @@ pub struct PlanSplit {
 /// Rows that came into the plan from the merged design of a larger one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RowsDesigned {
-    /// The rows' ids.
+    /// The rows' ids; none for a design that leaves its row one piece.
     pub rows: Vec<String>,
     /// The id of the row that was designed.
     pub of: String,
@@ -1486,6 +1486,9 @@ pub struct PrTagged {
     /// Where its change is in the scopes that call for the importance; nowhere for a tag of a person.
     #[serde(default, skip_serializing_if = "ScopePlaces::is_empty")]
     pub holds: ScopePlaces,
+    /// The sessions of those who get no seat by it: of a design, who was left out of its call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub without: Vec<String>,
 }
 
 /// A tag taken back from a linked PR: that importance's review groups leave it.

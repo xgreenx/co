@@ -20,6 +20,8 @@ impl Points {
     pub const SCALE: [u8; 9] = [0, 1, 2, 3, 5, 8, 13, 21, 34];
     /// From how many points on a row is designed before anybody builds it.
     pub const DESIGNED: Points = Points(13);
+    /// From how many on, where its `risk` names something.
+    pub const DESIGNED_AT_RISK: Points = Points(8);
     /// The points of an ask, which is a piece of work without a row.
     pub const ONE: Points = Points(1);
 }

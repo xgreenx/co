@@ -1305,7 +1305,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr take https://github.com/ada/company/pull/9",
                 "pr leave https://github.com/ada/company/pull/9",
                 "change leave C-0001",
-                "pr propose https://github.com/ada/company/pull/9 --none busy",
                 "wait add ask --recommend yes",
                 "wait edit 1 --why because",
                 "wait done 1",

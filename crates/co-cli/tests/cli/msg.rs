@@ -177,7 +177,10 @@ use co_review::{
 };
 use co_roles::knowledge::Checkout;
 use co_staff::doorbell::INBOX;
-use co_store::order::Subtask;
+use co_store::{
+    action::Action,
+    order::Subtask,
+};
 use co_sys::Process;
 use serde::{
     Serialize,
@@ -606,6 +609,75 @@ fn a_send_to_a_piece_of_work_says_who_works_on_it_or_comes_to_it_or_that_nobody_
         let ran = member.run(Msg::Send(send)).expect("the send answers");
         assert_eq!(ran.out, format!("sent M-74007 to T-0001/Menu: {said}\n"));
     }
+}
+
+/// Breaks: send a word for everybody on a design to the first alone; stop at one whom it does not reach, or leave them unnamed; or
+/// call it sent where it reached nobody.
+#[test]
+fn a_word_to_everybody_on_a_design_goes_to_each_and_names_whom_it_missed() {
+    let all: Vec<Action> = [
+        "architect/draft/T-0001/Menu/1",
+        "developer/review/acme/designs#7",
+        "security-auditor/review/acme/designs#7",
+    ]
+    .map(|action| action.parse().expect("an action"))
+    .into();
+    let send = Send {
+        to: "https://github.com/acme/designs/pull/7".to_owned(),
+        body_file: body("send-design", "the goal moved\n"),
+        notice: true,
+        re: None,
+        ask: false,
+        verdict: Vec::new(),
+        link: Vec::new(),
+        take: Vec::new(),
+        end: Vec::new(),
+        merge: None,
+        sha: None,
+        by_itself: false,
+        after: Vec::new(),
+        file: Vec::new(),
+        row: None,
+    };
+    let request = send.to_request().map(|pr| pr.to_string());
+    assert_eq!(request.as_ref(), Some(&send.to));
+    let answer = Send {
+        re: Some(id("M-0001")),
+        ..send.clone()
+    };
+    assert_eq!(answer.to_request(), None, "an answer has one reader");
+
+    let daemon = Scripted::new()
+        .then(&sent_to("M-0002", "arch-1"))
+        .then_refused("no seat of that role is open there")
+        .then(&sent_to("M-0003", "aud-1"));
+    let member = Member::with(daemon);
+    let mut out = Vec::new();
+    let code = send
+        .clone()
+        .run_for(&all, &mut member.mail(&member.daemon, &no_rows, &mut out));
+    assert_eq!(code.expect("it reached two"), ExitCode::SUCCESS);
+    for (n, action) in all.iter().enumerate() {
+        let (outgoing, _) = member.daemon.asked::<SendRoute>(n);
+        assert_eq!(outgoing.address, action.to_string());
+        assert_eq!(outgoing.text, "the goal moved\n");
+    }
+    let out = String::from_utf8(out).expect("text");
+    let missed = "not reached:\n- developer/review/acme/designs#7: no seat of that role is open there\n";
+    assert!(out.ends_with(missed), "{out}");
+
+    let member = Member::with(Scripted::new().then_refused("over").then_refused("over"));
+    let mut out = Vec::new();
+    let refused = send
+        .run_for(
+            &all[..2],
+            &mut member.mail(&member.daemon, &no_rows, &mut out),
+        )
+        .expect_err("nobody");
+    assert!(
+        refused.reason().starts_with("it reached nobody"),
+        "{refused}"
+    );
 }
 
 /// Break: print nothing of the draft, and its author waits for a review.

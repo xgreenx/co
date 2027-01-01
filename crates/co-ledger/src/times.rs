@@ -56,9 +56,6 @@ pub struct Waits {
     /// A seat stands open for this long after its last call before the lead hears of it.
     #[serde(deserialize_with = "Waits::time")]
     pub alone: Minutes,
-    /// This long after the call the drafts of a design go out, whoever's is missing.
-    #[serde(deserialize_with = "Waits::time")]
-    pub draft: Minutes,
 }
 
 impl Default for Waits {
@@ -67,7 +64,6 @@ impl Default for Waits {
             seat: Minutes(15),
             next: Minutes(3),
             alone: Minutes(20),
-            draft: Minutes(30),
         }
     }
 }

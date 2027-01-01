@@ -3,6 +3,7 @@
 use co_store::{
     Plan,
     RowError,
+    SHARES,
 };
 
 /// Breaks: take the first of two rows with one name, or the finished one before the open one.
@@ -37,7 +38,10 @@ fn a_table_gets_the_column_of_what_its_rows_share() {
         "# Plan\n\n| task | Owner | state | shares |\n|:---|---|---|---|\n| Menu: a \\| b | dev-2 | open |  |\n\
          | Fee | dev-3 |  |  |\n{other}"
     );
-    let written = Plan::from(text.as_str()).with_shares("Menu");
+    let written = Plan::from(text.as_str()).with_column("Menu", SHARES);
     assert_eq!(written.as_ref(), Ok(&wide));
-    assert_eq!(Plan::from(wide.as_str()).with_shares("Fee"), Ok(wide));
+    assert_eq!(
+        Plan::from(wide.as_str()).with_column("Fee", SHARES),
+        Ok(wide)
+    );
 }

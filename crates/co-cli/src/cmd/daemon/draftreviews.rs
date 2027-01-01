@@ -12,6 +12,7 @@ use std::{
 };
 
 use co_core::{
+    CompanyRoles,
     PullRequestRef,
     Refusal,
 };
@@ -20,6 +21,7 @@ use co_messages::{
     messages::record::Wake,
 };
 use co_review::form::ReviewForm;
+use co_store::action::Action;
 use co_watch::{
     calls::CallBoard,
     duty::{
@@ -77,15 +79,19 @@ impl Duty for DraftReviews {
         told: &mut DraftReviewsTold,
         _: Timestamp,
     ) -> Result<Vec<Tell>, Refusal> {
-        let members: Vec<(String, String)> = self.staff.read(|_, roster| {
+        let members: Vec<(String, String, String)> = self.staff.read(|_, roster| {
             let members = roster.members().iter();
             members
-                .map(|member| (member.name.clone(), member.session.clone()))
+                .map(|member| {
+                    let position = CompanyRoles::position_of(&member.role);
+                    let name = member.name.clone();
+                    (name, member.session.clone(), position.to_owned())
+                })
                 .collect()
         })?;
         let before = mem::take(&mut told.0);
         let mut tells = Vec::new();
-        for (name, session) in members {
+        for (name, session, position) in members {
             let folder = self.work.join(name);
             let forms = match ReviewForm::of_drafts(&folder) {
                 Ok(forms) => forms,
@@ -103,7 +109,11 @@ impl Duty for DraftReviews {
                     Some(true) => continue,
                     None if !heard => continue,
                     Some(false) if !heard => {
-                        let to = To::piece(&session, [form.request.clone()]);
+                        // The form is this member's own, whoever works on the request.
+                        let role = form.position.as_ref().unwrap_or(&position);
+                        let review =
+                            Action::review(role.as_str(), form.request.clone().into());
+                        let to = To::called(&session, review);
                         tells.push(Tell::act(to, form.is_ready(&path), Wake::Now));
                     }
                     None | Some(false) => {}

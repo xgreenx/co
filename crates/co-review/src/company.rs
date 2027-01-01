@@ -809,7 +809,8 @@ impl Company<'_> {
         let known = self.known_for(rewrite)?;
         let planned = store.write(|write| {
             let planned = self.written(write, rewrite, known.clone())?;
-            self.says_shares(rewrite.task_id, planned)
+            let planned = self.says_shares(rewrite.task_id, planned)?;
+            self.says_risk(planned)
         });
         planned.map_err(|error| self.counted(error))
     }

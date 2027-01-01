@@ -174,31 +174,35 @@ fn a_row_split_anew_answers_for_it() {
     );
 }
 
-/// Breaks: write a row of 13 points and ask nobody to design it, or do so where the heading has a capital; ask it of one of
-/// 8, of one that somebody builds, or where no repository holds designs; or write the row before a role is refused.
+/// No command of a test reaches GitHub, so a design that opens stops there, behind the row.
+const OPENS: &str = "is written and its design is not open";
+
+/// Breaks: write a row of 13 points and open no design, or do so where the heading has a capital; open one of a smaller row, of
+/// one that somebody builds, or where no repository holds designs; or write the row before a role is refused.
 #[test]
-fn a_large_row_names_who_designs_it() {
-    let desk = TwoRows::new();
+fn a_large_row_opens_its_design() {
     let large = ["--set", "points=13"];
-    let roled = [&large[..], &["--role", "architect"]].concat();
-    let before = desk.0.plan();
+    let desk = TwoRows::new();
+    assert_eq!(desk.row("team-lead", "Fee", &large), None);
+    let roled = ["--set", "points=21", "--role", "on-call"];
     let why = desk.row("team-lead", "Fee", &roled).expect("a refusal");
     assert!(why.contains("no repository for designs"), "{why}");
-    assert_eq!(desk.0.plan(), before);
-    assert_eq!(desk.row("team-lead", "Fee", &large), None);
+
+    for large in [large, ["--set", "Points=13"]] {
+        let desk = TwoRows::designing();
+        let why = desk.row("team-lead", "Page", &large).expect("no GitHub");
+        assert!(why.contains(OPENS), "{why}");
+        let page = PAGE.replace("| 2 |", "| 13 |");
+        assert_eq!(desk.0.plan(), [HEAD, FEE, &page, TAIL].concat());
+    }
 
     let desk = TwoRows::designing();
     let before = desk.0.plan();
-    for large in [large, ["--set", "Points=13"]] {
-        let why = desk.row("team-lead", "Page", &large).expect("a refusal");
-        assert!(why.contains("--role architect"), "{why}");
-        let listed = "`--role <role>`, once for each, of code-owner, on-call, performance-engineer, release-operator, \
-                      security-auditor, team-lead, or";
-        assert!(why.contains(listed), "{why}");
-        assert_eq!(desk.0.plan(), before);
-    }
-    let small = ["--set", "points=8"];
-    assert_eq!(desk.row("team-lead", "Page", &small), None);
+    let cook = ["--set", "points=13", "--role", "cook"];
+    let why = desk.row("team-lead", "Page", &cook).expect("a refusal");
+    assert!(why.contains("\"cook\" is no role"), "{why}");
+    assert_eq!(desk.0.plan(), before);
+    assert_eq!(desk.row("team-lead", "Page", &["--set", "points=5"]), None);
     let built = PAGE.replace(
         "dry-developer",
         "dry-developer (took; was free (developer))",
@@ -207,26 +211,47 @@ fn a_large_row_names_who_designs_it() {
     assert_eq!(desk.row("team-lead", "Page", &large), None);
 }
 
-/// No command of a test reaches GitHub, so the design stops there, behind the row. Breaks: open no design; or write the row
-/// before a role that writes none is refused.
+/// Breaks: write a row of 8 points that says nothing of its risk; ask of it again at the next write, of a row that somebody
+/// took, of another number, or where no repository holds designs; take a word that names nothing; or open no design of a risky
+/// one.
 #[test]
-fn a_large_row_is_written_and_then_its_design_opens() {
+fn a_row_of_eight_points_says_once_what_it_touches() {
+    let eight = ["--set", "points=8"];
+    assert_eq!(TwoRows::new().row("team-lead", "Fee", &eight), None);
+
     let desk = TwoRows::designing();
-    let roled = |role| ["--set", "points=13", "--role", role];
     let before = desk.0.plan();
-    let why = desk.row("team-lead", "Page", &roled("cook"));
-    let why = why.expect("a refusal");
-    assert!(why.contains("\"cook\" is no role"), "{why}");
+    let why = desk.row("team-lead", "Fee", &eight).expect("a refusal");
+    for part in ["--set \"risk=money\"", "A contract is money", "- Fee"] {
+        assert!(why.contains(part), "{part}: {why}");
+    }
+    let bad = ["--set", "points=8", "--set", "risk=luck"];
+    let why = desk.row("team-lead", "Fee", &bad).expect("a refusal");
+    assert!(why.contains("`luck` is none of money, keys"), "{why}");
     assert_eq!(desk.0.plan(), before);
 
-    let why = desk.row("team-lead", "Page", &roled("architect"));
-    let why = why.expect("no GitHub");
+    let none = ["--set", "points=8", "--set", "risk=none"];
+    assert_eq!(desk.row("team-lead", "Fee", &none), None);
     assert!(
-        why.contains("is written and its design is not open"),
-        "{why}"
+        desk.0.plan().contains("| points | state | risk |"),
+        "{}",
+        desk.0.plan()
     );
-    let large = PAGE.replace("| 2 |", "| 13 |");
-    assert_eq!(desk.0.plan(), [HEAD, FEE, &large, TAIL].concat());
+    assert_eq!(desk.row("team-lead", "Fee", &["--add", "In cents."]), None);
+    let why = desk.row("team-lead", "Fee", &["--set", "risk=money, keys"]);
+    let why = why.expect("no GitHub");
+    assert!(why.contains(OPENS), "{why}");
+
+    let taken = "dry-developer (took; was free (developer))";
+    let built = PAGE.replace("dry-developer", taken);
+    let old = FEE.replace("| 3 |", "| 8 |");
+    desk.0.plans(&[HEAD, &old, &built, TAIL].concat());
+    assert_eq!(desk.row("team-lead", "Page", &eight), None, "it is taken");
+    assert_eq!(
+        desk.row("team-lead", "Fee", &["--add", "So."]),
+        None,
+        "an old one"
+    );
 }
 
 /// Breaks: ask for a second design of a row whose design is open, or merged; or write the row before a role is refused there.
@@ -240,7 +265,7 @@ fn a_row_with_a_design_is_asked_for_no_other() {
             desk.0.settled(DESIGN);
         }
         let before = desk.0.plan();
-        let roled = ["--set", points, "--role", "architect"];
+        let roled = ["--set", points, "--role", "on-call"];
         let why = desk.row("team-lead", "Page", &roled).expect("a refusal");
         assert!(why.contains(&format!("has its design: {DESIGN}")), "{why}");
         assert_eq!(desk.0.plan(), before);

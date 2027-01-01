@@ -615,9 +615,11 @@ impl<G> StageReads<G> {
             if task.is_unmended(row.id(), prs.iter().copied()) {
                 stood.next = Next::of(&state, &[], steps);
             }
-            let designed_first = designs_first && row.is_designed_first();
-            if designed_first && matches!(stood.next, Next::Begin(_)) {
-                stood.next = Next::Begin(LargeRow { task, row }.design());
+            if designs_first
+                && matches!(stood.next, Next::Begin(_))
+                && let Some(large) = LargeRow::of(task, row)
+            {
+                stood.next = Next::Begin(large.design());
             }
             if stood.next == Next::Write && resting.holds(task, row) {
                 stood.next = Next::Place;

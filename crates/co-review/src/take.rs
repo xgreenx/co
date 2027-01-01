@@ -224,8 +224,9 @@ impl Takes for Task {
                 row.owner
             )));
         }
-        if limits.designs_first && row.is_designed_first() {
-            let design = LargeRow { task: self, row };
+        if limits.designs_first
+            && let Some(design) = LargeRow::of(self, row)
+        {
             return Some(Refusal::new(format!("{design}")));
         }
         let reach = row.repos_in(&self.repos);

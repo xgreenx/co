@@ -18,7 +18,10 @@ use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_review::{
     company::Company as Desk,
-    design::Design,
+    design::{
+        Asked,
+        Design,
+    },
 };
 use co_store::order::Subtask;
 
@@ -46,15 +49,41 @@ use crate::{
 const BASE: &str = "refs/co/base";
 
 /// Open the design of a row (team lead, manager): a draft request with the row's goal alone in it, in the repository
-/// whose path rule in routing.toml names `designs/**`. `co` calls one free member of each role on it, an architect and a
-/// developer always among them. Run again after it stopped halfway, it goes on.
+/// whose path rule in routing.toml names `designs/**`. `co` calls one free architect, who writes it. Once it is ready three
+/// others read it to prove it wrong: another architect, a developer, and a security auditor or the role that `--role` names.
+/// Run again after it stopped halfway, it goes on.
 #[derive(Debug, Args)]
 pub struct DesignArgs {
     /// The row, such as T-0001/Menu.
     pub(crate) row: Subtask,
-    /// A role that writes one too, beside the architect and the developer; once for each.
+    #[command(flatten)]
+    pub(crate) who: WhoReads,
+}
+
+/// Who has a part in a design, beside those whom `co` calls by itself.
+#[derive(Clone, Debug, Default, Args)]
+pub struct WhoReads {
+    /// Of a row that shares a format with another program: the role that reads its design for that one.
     #[arg(long, value_name = "role")]
-    pub(crate) role: Vec<String>,
+    pub(crate) role: Option<String>,
+    /// A member who is to have no part in the design, such as one who read an earlier one; once for each.
+    #[arg(long, value_name = "member")]
+    pub(crate) without: Vec<String>,
+}
+
+impl WhoReads {
+    /// Whether it names nobody.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.role.is_none() && self.without.is_empty()
+    }
+
+    /// What is asked of a design by it.
+    pub(crate) fn asked(&self) -> Asked<'_> {
+        Asked {
+            role: self.role.as_deref(),
+            without: &self.without,
+        }
+    }
 }
 
 impl Command for DesignArgs {
@@ -90,9 +119,9 @@ impl DesignArgs {
         co: &mut Desk<'_>,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
-        let DesignArgs { row, role } = self;
+        let DesignArgs { row, who } = self;
         let github = place.github()?.with_reserve();
-        let design = co.design(&row, &role)?;
+        let design = co.design(&row, who.asked())?;
         let folder = tempfile::tempdir()
             .map_err(|e| Refusal::new(format!("a folder for the design: {e}")))?;
         let requests = CompanyRequests {
@@ -112,8 +141,9 @@ impl DesignArgs {
         let pr = opener.opened()?;
         co.opens_design(&design, &pr)?;
         out.print(format_args!(
-            "{pr} is the design of {row}; `co` calls for it: {}\n`co pr state {pr}` shows who has which.\n",
-            design.roles.join(", ")
+            "{pr} is the design of {row}; `co` calls an architect to write it. Once it is ready these read it: {}\n`co pr state \
+             {pr}` shows who has which.\n",
+            design.readers.join(", ")
         ))
     }
 }

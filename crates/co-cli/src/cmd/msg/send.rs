@@ -71,6 +71,7 @@ use co_review::{
     },
 };
 use co_store::{
+    action::Action,
     called::called,
     order::Subtask,
     task::Turn,
@@ -144,10 +145,10 @@ impl BodyFile {
 }
 
 /// `co msg send`.
-#[derive(Debug, Args)]
+#[derive(Clone, Debug, Args)]
 pub struct Send {
-    /// The piece of work it is about: a row as `T-0001/Menu`, the review of a request in a role as `<link>#developer`, or a
-    /// draft of a design as `architect/draft/T-0001/Menu/1`.
+    /// The piece of work it is about: a row as `T-0001/Menu`, the review of a request in a role as `<link>#developer`, or
+    /// with the link of a design alone everybody on that, who writes it and who reads it.
     /// Whoever works on it reads it, now or when somebody takes it on. Else a team lead, or manager.
     /// A question beside any row goes to `<role>/research/T-0001/<row or subject>`; a worker's name
     /// and a role are refused where a chat of that role answers such questions.
@@ -282,6 +283,43 @@ impl Send {
     /// Whether it asks something new, no answer and no merge line.
     pub(crate) fn asks_anew(&self) -> bool {
         !self.notice && self.re.is_none() && self.merge.is_none()
+    }
+
+    /// The request whose link alone it goes to; none for an answer and a merge line, which one reader gets.
+    pub fn to_request(&self) -> Option<PullRequestRef> {
+        let is_one = self.re.is_some() || self.merge.is_some();
+        self.to.parse().ok().filter(|_| !is_one)
+    }
+
+    /// Runs it once for each of `all`, and names whom it did not reach. Refused where it reached nobody.
+    pub fn run_for(
+        self,
+        all: &[Action],
+        mail: &mut Mail<'_>,
+    ) -> Result<ExitCode, Refusal> {
+        let text = BodyFile::Text(self.body_file.read()?);
+        let mut missed = Vec::new();
+        for action in all {
+            let one = Send {
+                to: action.to_string(),
+                body_file: text.clone(),
+                ..self.clone()
+            };
+            if let Err(why) = one.run(mail) {
+                missed.push(format!("- {action}: {}\n", why.reason()));
+            }
+        }
+        if missed.len() == all.len() {
+            return Err(Refusal::new(format!(
+                "it reached nobody on the design:\n{}",
+                missed.concat()
+            )));
+        }
+        if !missed.is_empty() {
+            mail.out
+                .print(format_args!("not reached:\n{}", missed.concat()))?;
+        }
+        Ok(ExitCode::SUCCESS)
     }
 
     /// Runs it, to the exit code it ends with.

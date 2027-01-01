@@ -753,7 +753,7 @@ impl Sending {
         let lead = || self.lead_of(asking, lead.as_deref());
         if !waits {
             return Err(Refusal::new(format!(
-                "a message waits at a row, at a research beside it, at a draft of its design, at a look at it or at a review of a request, and {typed} is \
+                "a message waits at a row, at a research beside it, at its design, at a look at it or at a review of a request, and {typed} is \
                  none: write to {}",
                 lead()?
             )));

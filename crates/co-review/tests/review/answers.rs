@@ -1447,6 +1447,7 @@ fn nobody_is_asked_how_a_design_is_seen_live() -> Outcome {
         importance: "design:architect".to_owned(),
         groups: vec![vec!["architect".to_owned()]],
         holds: ScopePlaces::default(),
+        without: Vec::new(),
     };
     case.desk.write_as("local_developer", seat)?;
     assert_eq!(stays()?, None);

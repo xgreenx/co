@@ -1437,10 +1437,7 @@ fn a_large_row_says_how_far_its_design_is() {
          | Hall: behind it | free (developer) | Door | 13 | open |\n",
     );
     for (designs_first, says) in [
-        (
-            true,
-            "`co pr design T-0001/Door --role <role>` opens its design",
-        ),
+        (true, "`co pr design T-0001/Door` opens its design"),
         (false, "any free developer may begin it"),
     ] {
         let limits = StaffLimits {

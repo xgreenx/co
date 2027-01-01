@@ -296,6 +296,12 @@ impl RowEnds for LiveOffers {
         });
         Ok(tells.collect())
     }
+
+    fn frees(&self, row: &Subtask) -> Result<bool, Refusal> {
+        let set = self.looks.settings();
+        let mut company = self.looks.company(&set);
+        Ok(company.leaves_whole(&*self.looks.github(), row)?)
+    }
 }
 
 /// The offers that go out together.

@@ -33,7 +33,6 @@ use co_fixtures::tasks::{
 use co_review::{
     answers::StillAsks,
     at_rest::Moves,
-    before_code::RowPoints,
     pr_row::RowOfPr,
     wanted::Wanted,
 };
@@ -528,6 +527,7 @@ fn a_link_asks_nothing_of_a_row_that_it_does_not_take() -> Outcome {
         importance: "design:architect".to_owned(),
         groups: vec![vec!["architect".to_owned()]],
         holds: ScopePlaces::default(),
+        without: Vec::new(),
     };
     case.desk.write_as("manager", seat)?;
     assert!(!asked("dev-a")?, "it is a design");
@@ -636,6 +636,7 @@ fn a_design_is_asked_for_no_point_of_its_row() -> Outcome {
         importance: "design:developer".to_owned(),
         groups: vec![vec!["developer".to_owned()]],
         holds: ScopePlaces::default(),
+        without: Vec::new(),
     };
     let assigned = Assigned {
         role: "developer".to_owned(),
@@ -766,30 +767,6 @@ fn an_answer_is_about_a_point_of_the_row_and_leaves_it_to_one_that_builds_it() -
         assert!(why.contains(says), "{why}");
     }
     assert!(case.kept("Oven")?.is_empty());
-    Ok(())
-}
-
-/// Breaks: let a draft leave out a point; or refuse one that answers each, in a list or not.
-#[test]
-fn a_draft_of_a_design_answers_each_point_of_its_row() -> Outcome {
-    let case = Case::of_points()?;
-    let store = case.desk.store();
-    let points = RowPoints::of_design(store.as_ref(), &pull(URL))?;
-    let told = points.to_string();
-    let task = &case.desk.task;
-    assert!(
-        told.contains(&format!("\n- P-0001.1 {task}/Marks: \"Show the marks\"")),
-        "{told}"
-    );
-    let first = "One table.\n- `P-0001.1=changed: a count; why: a list is long`";
-    let why = points.answered_in(first).err().ok_or("a refusal")?;
-    let why = why.to_string();
-    assert!(why.contains("- P-0002.1 "), "{why}");
-    assert!(!why.contains("- P-0001.1 "), "{why}");
-    points.answered_in(&format!("{first}\nP-0002.1=as asked"))?;
-    let none = RowPoints::of_design(store.as_ref(), &pull(OTHER))?;
-    none.answered_in("One table.")?;
-    assert_eq!(none.to_string(), "");
     Ok(())
 }
 

@@ -59,6 +59,7 @@ use co_messages::{
     },
 };
 use co_store::{
+    order::Subtask,
     roster::{
         Change,
         Except,
@@ -110,9 +111,16 @@ struct Kept {
     full: Arc<Mutex<bool>>,
     /// What the end of a row tells its builder; empty where a test leaves that out.
     word: Arc<Mutex<String>>,
+    /// Whether a merged design leaves its row one piece; none while GitHub does not answer.
+    whole: Arc<Mutex<Option<bool>>>,
 }
 
 impl RowEnds for Kept {
+    fn frees(&self, _: &Subtask) -> Result<bool, Refusal> {
+        let whole = *self.whole.lock().unwrap();
+        whole.ok_or_else(|| Refusal::new("GitHub is silent"))
+    }
+
     fn end(
         &self,
         _: &TaskId,
@@ -177,6 +185,7 @@ impl Case {
             routing: desk.tasks.routing().clone(),
             full: Arc::default(),
             word: Arc::default(),
+            whole: Arc::new(Mutex::new(Some(false))),
         };
         let duty = Case::duty(&desk, &kept);
         let case = Case { desk, kept, duty };
@@ -483,6 +492,7 @@ fn designs(url: &str) -> PrTagged {
         importance: "design:architect".to_owned(),
         groups: vec![vec!["architect".to_owned()]],
         holds: ScopePlaces::default(),
+        without: Vec::new(),
     }
 }
 
@@ -514,6 +524,28 @@ fn a_merged_design_is_told_to_the_team_lead_once_until_its_row_ends() {
     case.plan(&row("dropped"));
     assert_eq!(case.told(), []);
     assert_eq!(open(&case), 0);
+}
+
+/// Breaks: ask the lead to split a row whose design lists no rows; tell of it at each pass; or give up where GitHub is silent.
+#[test]
+fn a_row_whose_design_lists_none_is_free_and_its_lead_has_nothing_to_do() {
+    let mut case = Case::new();
+    case.plan("| Menu: the page | free (developer) | | open |");
+    case.links(URL);
+    case.log(designs(URL));
+    *case.kept.whole.lock().unwrap() = None;
+    case.settles(URL, PrState::Merged);
+    assert_eq!(case.told(), [], "nobody knows yet");
+    *case.kept.whole.lock().unwrap() = Some(true);
+    let told = case.told();
+    let [(to, text)] = told.as_slice() else {
+        panic!("one notice: {told:?}")
+    };
+    assert!(text.contains("free as one piece"), "{text}");
+    assert!(!text.contains("co plan split"), "{text}");
+    let asks = |mailroom: &Mailroom| mailroom.inbox(to).queue().count();
+    assert_eq!(case.desk.room.read(asks), 0);
+    assert_eq!(case.told(), []);
 }
 
 /// Breaks: tell of a design whose row the owner's stop holds while others go on; or never, once he lifts it.

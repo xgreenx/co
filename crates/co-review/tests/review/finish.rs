@@ -262,6 +262,7 @@ fn a_design_neither_holds_a_row_s_end_nor_is_what_it_leaves() -> Outcome {
             importance: "design:developer".to_owned(),
             groups: vec![vec!["developer".to_owned()]],
             holds: ScopePlaces::default(),
+            without: Vec::new(),
         };
         let of_row = PrRow {
             url: pull(TWO).into(),

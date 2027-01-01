@@ -7,6 +7,7 @@ mod owner;
 mod plain;
 mod planned;
 mod points;
+mod risk;
 mod shares;
 mod stage;
 mod state;
@@ -78,6 +79,12 @@ pub use points::{
     OffScale,
     Points,
 };
+pub use risk::{
+    RISK,
+    Risk,
+    RiskError,
+    Touch,
+};
 pub use shares::{
     SHARES,
     Share,
@@ -147,7 +154,14 @@ const WHAT: &str = "what";
 /// The column of which features of its task a row serves.
 pub(crate) const FEATURE: &str = "feature";
 /// The columns that say when a row is worked on and how much it is, and nothing of what it builds.
-const ORDERS: [&str; 5] = [NEEDS, POINTS, FEATURE, SHARES, "runs in parallel with"];
+const ORDERS: [&str; 6] = [
+    NEEDS,
+    POINTS,
+    FEATURE,
+    SHARES,
+    RISK,
+    "runs in parallel with",
+];
 /// The columns of the files a row owns.
 const FILES: [&str; 2] = ["files it owns", "files"];
 static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
@@ -205,6 +219,9 @@ pub struct Row {
     pub names_no_share: bool,
     /// How much work it is; none where its `points` cell says none of the scale, or its table has no such column.
     pub points: Option<Points>,
+    /// What a mistake in it would cost, as its `risk` cell names it; none where that says nothing, or its table has no such
+    /// column.
+    pub risk: Result<Option<Risk>, RiskError>,
     /// The features it serves; empty in a table without that column.
     pub features: Vec<FeatureName>,
     /// Whether it leaves open which features it serves: its cell says nothing, or its table has no such column.
@@ -224,11 +241,6 @@ impl Row {
     /// The row's short name, the first word of its label (`A`, `C1`, `F-parser`).
     pub fn id(&self) -> &str {
         Row::id_of(self.label.split_whitespace().next().unwrap_or("—"))
-    }
-
-    /// Whether it is so large that it is designed and split before anybody builds it: one that somebody took is built.
-    pub fn is_designed_first(&self) -> bool {
-        self.points >= Some(Points::DESIGNED) && self.taker().is_none()
     }
 
     /// Whether it changes a program, by the first of the marks `[build]` and `[no build]` in its label: a later one is a word
@@ -820,6 +832,7 @@ impl Plan {
                     names_no_share: get(SHARES)
                         .is_none_or(|cell| FeatureName::is_silent(&cell)),
                     points: get(POINTS).and_then(|cell| cell.parse().ok()),
+                    risk: get(RISK).map_or(Ok(None), |cell| Risk::of_cell(&cell)),
                     features: get(FEATURE)
                         .map(|cell| FeatureName::listed(&cell))
                         .unwrap_or_default(),

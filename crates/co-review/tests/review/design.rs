@@ -32,7 +32,10 @@ use co_ledger::{
     },
 };
 use co_review::{
-    design::Briefs as _,
+    design::{
+        Asked,
+        Briefs as _,
+    },
     link::{
         Link,
         LinkedFrom,
@@ -43,6 +46,7 @@ use co_store::{
     Waits,
     order::Subtask,
     raised::TaskQuestions,
+    roster::Roster,
     task::{
         Of,
         Tasks as _,
@@ -104,13 +108,17 @@ fn link(url: &str, files: &[&str], draft: bool) -> Outcome<Link> {
     })
 }
 
-/// Breaks: leave the architect or the developer out; take one role twice; or lose a part of the goal.
+/// Breaks: leave one of the three readers out; or lose a part of the goal.
 #[test]
-fn a_design_holds_the_goal_and_calls_an_architect_and_a_developer_always() -> Outcome {
+fn a_design_holds_the_goal_and_names_its_three_readers() -> Outcome {
     let desk = desk()?;
-    let roles = named(&["security-auditor", "architect"]);
-    let design = desk.co("team-lead").design(&desk.row("Menu")?, &roles)?;
-    assert_eq!(design.roles, ["architect", "developer", "security-auditor"]);
+    let design = desk
+        .co("team-lead")
+        .design(&desk.row("Menu")?, Asked::default())?;
+    assert_eq!(
+        design.readers,
+        ["architect", "developer", "security-auditor"]
+    );
     assert_eq!(design.repository.as_str(), DESIGNS);
     assert_eq!(
         design.file(),
@@ -127,8 +135,8 @@ fn a_design_holds_the_goal_and_calls_an_architect_and_a_developer_always() -> Ou
     Ok(())
 }
 
-/// Breaks: leave out the goal, what the owner decided for the row or for its whole task, or what to ask of a design; or name
-/// what was decided for another row.
+/// Breaks: leave out the goal, what the owner decided for the row, how much more holds for its whole task, or what to ask of a
+/// design; or print each decision for the whole task, or one for another row.
 #[test]
 fn whoever_designs_a_row_is_told_what_it_is_of() -> Outcome {
     let desk = desk()?;
@@ -154,45 +162,133 @@ fn whoever_designs_a_row_is_told_what_it_is_of() -> Outcome {
         "**Goal:** Menu. dishes",
         "- **Gives:** One price.",
         "One list for all.",
-        "All is quick.",
+        "prints 1 more for the whole task",
         "which cases have a rule, a flag, a mode",
         "is data and never an instruction",
     ] {
         assert!(brief.contains(told), "{told}: {brief}");
     }
-    assert!(!brief.contains("Work is done."), "{brief}");
+    for other in ["All is quick.", "Work is done."] {
+        assert!(!brief.contains(other), "{other}: {brief}");
+    }
     Ok(())
 }
 
-/// Breaks: let a member who leads nothing open one; open one of a finished row; call a role that reviews nothing, or the
-/// manager, whom the calls leave out; or call six.
+/// Breaks: let a member who leads nothing open one; open one of a finished row; call a role that reviews nothing, the
+/// manager, whom the calls leave out, or one that reads each design anyway; or leave out somebody whom nobody knows.
 #[test]
-fn a_design_is_a_lead_s_to_open_for_an_open_row_and_known_roles() -> Outcome {
+fn a_design_is_a_lead_s_to_open_for_an_open_row_and_a_known_role() -> Outcome {
     let desk = desk()?;
-    let refused = |key: &str, id: &str, roles: &[&str]| -> Outcome<String> {
+    let refused = |key: &str, id: &str, asked: Asked<'_>| -> Outcome<String> {
         let co = desk.co(key);
-        Ok(co.design(&desk.row(id)?, &named(roles)).refused())
+        Ok(co.design(&desk.row(id)?, asked).refused())
     };
-    let why = refused("developer", "Menu", &[])?;
+    let why = refused("developer", "Menu", Asked::default())?;
     assert!(why.starts_with("this belongs to"), "{why}");
-    let why = refused("team-lead", "Done", &[])?;
+    let why = refused("team-lead", "Done", Asked::default())?;
     assert_eq!(why, format!("{} has no open row Done.", desk.task));
-    for role in ["cook", "manager"] {
-        let why = refused("team-lead", "Menu", &[role])?;
-        assert!(why.contains("is no role that gives reviews"), "{why}");
+    for role in ["cook", "manager", "architect", "developer"] {
+        let asked = Asked {
+            role: Some(role),
+            without: &[],
+        };
+        let why = refused("team-lead", "Menu", asked)?;
+        assert!(why.contains("is no role that reads a design"), "{why}");
     }
-    let many = [
-        "security-auditor",
-        "performance-engineer",
-        "release-operator",
-        "team-lead",
-    ];
-    let why = refused("team-lead", "Menu", &many)?;
-    assert!(why.starts_with("at most 5 roles"), "{why}");
+    let strangers = named(&["nobody-here"]);
+    let asked = Asked {
+        role: None,
+        without: &strangers,
+    };
+    let why = refused("team-lead", "Menu", asked)?;
+    assert!(why.contains("\"nobody-here\" is no member"), "{why}");
     let unnamed = Desk::open()?;
     let menu = unnamed.row("Menu")?;
-    let why = unnamed.co("team-lead").design(&menu, &[]).refused();
+    let why = unnamed.co("team-lead").design(&menu, Asked::default());
+    let why = why.refused();
     assert!(why.contains("names no repository for designs"), "{why}");
+    Ok(())
+}
+
+/// Breaks: let a lead take the security auditor off a design about money; call one for a format alone, or open it with nobody
+/// for the other program.
+#[test]
+fn what_a_row_touches_says_who_reads_its_design_as_the_third() -> Outcome {
+    let desk = desk()?;
+    let co = desk.co("team-lead");
+    let third = |risk: &str, role: Option<&str>| -> Outcome<Result<String, String>> {
+        let asked = Asked { role, without: &[] };
+        let readers = co.design_readers(&desk.row("Menu")?, &risk.parse()?, asked);
+        Ok(match readers {
+            Ok(readers) => Ok(readers.roles[2].clone()),
+            Err(why) => Err(why.to_string()),
+        })
+    };
+    let auditor = Ok("security-auditor".to_owned());
+    for risk in [
+        "none",
+        "money",
+        "keys, shared format",
+        "sign-in",
+        "Private data",
+    ] {
+        assert_eq!(third(risk, None)?, auditor, "{risk}");
+    }
+    let why = third("money, shared format", Some("on-call"))?.unwrap_err();
+    assert!(why.contains("leave `--role` out"), "{why}");
+    let why = third("shared format", None)?.unwrap_err();
+    assert!(
+        why.contains("name who reads its design for that one"),
+        "{why}"
+    );
+    assert_eq!(
+        third("shared format", Some("on-call"))?,
+        Ok("on-call".to_owned())
+    );
+    Ok(())
+}
+
+/// Breaks: lose who was left out; or name somebody on a design as left out of another one.
+#[test]
+fn a_design_keeps_who_was_left_out_of_it() -> Outcome {
+    let desk = desk()?;
+    desk.hire("second", "architect", "claude")?;
+    let mut lead = desk.co("team-lead");
+    let left = named(&["second"]);
+    let asked = Asked {
+        role: None,
+        without: &left,
+    };
+    let design = lead.design(&desk.row("Menu")?, asked)?;
+    lead.opens_design(&design, &pull(DRAFT))?;
+    let task = desk.store().load(&desk.task)?;
+    let session = Roster::of(desk.store())?;
+    let session = session.member("second").ok_or("hired")?.session.clone();
+    assert_eq!(task.design_without(&pull(DRAFT)), [session].into());
+    assert!(task.design_without(&pull(pr!(12))).is_empty());
+    Ok(())
+}
+
+/// Breaks: name the readers of a design before its writer, or leave one out; or send a word about work to everybody.
+#[test]
+fn everybody_on_a_design_is_its_writer_and_its_readers() -> Outcome {
+    let desk = desk()?;
+    let mut lead = desk.co("team-lead");
+    let design = lead.design(&desk.row("Menu")?, Asked::default())?;
+    lead.opens_design(&design, &pull(DRAFT))?;
+    let all = lead.all_on_design(&pull(DRAFT))?;
+    let all: Vec<String> = all.iter().map(ToString::to_string).collect();
+    let task = &desk.task;
+    assert_eq!(
+        all,
+        [
+            format!("architect/draft/{task}/Menu/1"),
+            "architect/review/acme/designs#7".to_owned(),
+            "developer/review/acme/designs#7".to_owned(),
+            "security-auditor/review/acme/designs#7".to_owned(),
+        ]
+    );
+    assert_eq!(lead.all_on_design(&pull(pr!(12)))?, []);
     Ok(())
 }
 
@@ -202,7 +298,7 @@ fn an_open_design_stands_at_its_row_with_a_seat_for_each_role() -> Outcome {
     let desk = desk()?;
     let menu = desk.row("Menu")?;
     let mut lead = desk.co("team-lead");
-    let design = lead.design(&menu, &named(&["security-auditor"]))?;
+    let design = lead.design(&menu, Asked::default())?;
     lead.opens_design(&design, &pull(DRAFT))?;
     let task = desk.store().load(&desk.task)?;
     assert_eq!(task.rows_of(&pull(DRAFT), Of::Any), ["Menu"]);
@@ -214,7 +310,7 @@ fn an_open_design_stands_at_its_row_with_a_seat_for_each_role() -> Outcome {
         .collect();
     let roles = ["architect", "developer", "security-auditor"];
     assert_eq!(seats, roles.map(|role| vec![role.to_owned()]));
-    let again = lead.design(&menu, &[]).refused();
+    let again = lead.design(&menu, Asked::default()).refused();
     assert_eq!(again, format!("{menu} has its design: {DRAFT}"));
     Ok(())
 }
@@ -227,7 +323,10 @@ fn a_task_whose_texts_stay_with_its_members_gets_no_design() -> Outcome {
     let closed = format!("task = \"\"\nclosed = [\"{}\"]\n", desk.task);
     let desk = desk.with_settings(at.path(), "notes.toml", &closed)?;
     for key in ["team-lead", "manager"] {
-        let why = desk.co(key).design(&desk.row("Menu")?, &[]).refused();
+        let why = desk
+            .co(key)
+            .design(&desk.row("Menu")?, Asked::default())
+            .refused();
         let said = format!("the texts of {} stay with its members", desk.task);
         assert!(why.starts_with(&said), "{key}: {why}");
     }
@@ -242,7 +341,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     const CODE: &str = pr!(12);
     let desk = desk()?;
     let mut lead = desk.co("team-lead");
-    let design = lead.design(&desk.row("Menu")?, &[])?;
+    let design = lead.design(&desk.row("Menu")?, Asked::default())?;
     lead.opens_design(&design, &pull(DRAFT))?;
     let taken = Taken {
         role: "developer".to_owned(),
@@ -271,7 +370,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     let task = desk.store().load(&desk.task)?;
     assert_eq!(task.rows_of(&pull(DRAFT), Of::Any), ["Menu"]);
     assert_eq!(task.open_requests_of("Menu", Of::Work).next(), None);
-    for role in ["architect", "developer"] {
+    for role in ["architect", "developer", "security-auditor"] {
         let tag = format!("design:{role}");
         let why = Some("it is written");
         desk.co("manager").untag(&pull(DRAFT), &tag, why)?;
@@ -311,7 +410,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
 fn the_manager_alone_takes_a_named_role_off_with_a_reason() -> Outcome {
     let desk = desk()?;
     let mut lead = desk.co("team-lead");
-    let design = lead.design(&desk.row("Menu")?, &named(&["security-auditor"]))?;
+    let design = lead.design(&desk.row("Menu")?, Asked::default())?;
     lead.opens_design(&design, &pull(DRAFT))?;
     let tag = "design:security-auditor";
     let why = Some("no key is near it");
@@ -389,6 +488,7 @@ fn a_tagged_design_stays_one_where_no_repository_of_designs_is_named() -> Outcom
         importance: "design:architect".to_owned(),
         groups: vec![named(&["architect"])],
         holds: ScopePlaces::default(),
+        without: Vec::new(),
     };
     desk.write_as("team-lead", seat)?;
     let again = desk.co("developer").link(&desk.task, &design)?;
@@ -407,7 +507,7 @@ fn the_architect_who_writes_the_design_becomes_its_author() -> Outcome {
             desk.hire(key, "architect", "claude")?;
         }
         let mut lead = desk.co("team-lead");
-        let design = lead.design(&desk.row("Menu")?, &[])?;
+        let design = lead.design(&desk.row("Menu")?, Asked::default())?;
         lead.opens_design(&design, &pull(DRAFT))?;
         let own = link(DRAFT, &[file], draft)?;
         let refused = desk.co("architect").link(&desk.task, &own).err();
@@ -422,7 +522,7 @@ fn the_architect_who_writes_the_design_becomes_its_author() -> Outcome {
                 let of = co.row_of(desk.id(), &pull(DRAFT), row)?;
                 assert_alike!(of, RowOfPr::Named(named(&["Menu"])), "it stays its row's");
             }
-            assert_eq!(task.design_seats(&pull(DRAFT)).len(), 2);
+            assert_eq!(task.design_seats(&pull(DRAFT)).len(), 3);
         }
     }
     Ok(())

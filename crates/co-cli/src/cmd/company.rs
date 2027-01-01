@@ -30,7 +30,6 @@ mod open;
 mod pass;
 mod plan;
 mod point;
-mod propose;
 mod push;
 pub(crate) mod reply;
 mod resolve;
@@ -180,7 +179,6 @@ pub use open::OpenArgs;
 pub use pass::PassArgs;
 pub use plan::PlanArgs;
 pub use point::PointArgs;
-pub use propose::ProposeArgs;
 pub use push::{
     Landing,
     PushArgs,
@@ -323,7 +321,6 @@ handed! {
         Helped(HelpedArgs),
         Take(SeatArgs),
         Leave(SeatLeaveArgs),
-        Propose(ProposeArgs),
         First(FirstArgs),
         Apart(ApartArgs),
         Says(SaysArgs),

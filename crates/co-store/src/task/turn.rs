@@ -740,23 +740,20 @@ impl Task {
         tagged.flat_map(|by| by.values().flatten()).collect()
     }
 
-    /// Since when `pr`, the design of a row, calls the first of its roles; none for any other request, and once no role of
-    /// it is called any more.
-    pub fn design_called(&self, pr: &PullRequestRef) -> Option<At> {
-        if self.design_seats(pr).is_empty() {
-            return None;
-        }
-        let mut called = self.events.iter().filter(|event| match &event.body {
-            Body::PrTagged(tagged) => {
-                self.is_one(pr, tagged.url.of(self).first().as_ref())
-                    && Designs::is_seat(&tagged.importance)
+    /// The sessions of those who are to have no part in `pr`, the design of a row, neither writing nor reading it.
+    pub fn design_without(&self, pr: &PullRequestRef) -> BTreeSet<String> {
+        let tags = self.events.iter().filter_map(|event| match &event.body {
+            Body::PrTagged(tagged) if Designs::is_seat(&tagged.importance) => {
+                Some(tagged)
             }
-            _ => false,
+            _ => None,
         });
-        called.next().map(|event| event.at)
+        let of_it =
+            tags.filter(|tagged| self.is_one(pr, tagged.url.of(self).first().as_ref()));
+        of_it.flat_map(|tagged| tagged.without.clone()).collect()
     }
 
-    /// The roles that `pr`, the design of a row, calls while it is a draft; none for any other request.
+    /// The roles that read `pr`, the design of a row, once it is ready; none for any other request.
     pub fn design_seats(&self, pr: &PullRequestRef) -> Vec<&Group> {
         let tagged = self.tagged.get(pr).into_iter().flatten();
         let seats = tagged.filter(|(tag, _)| Designs::is_seat(tag));

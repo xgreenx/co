@@ -178,7 +178,15 @@ impl Command for MsgArgs {
                 let conversation = Session::from_env(company.env(), None)
                     .ok()
                     .and_then(|session| session.claude?.parse().ok());
-                let code = msg.run(&mut Mail {
+                let request = match msg.as_ref() {
+                    Msg::Send(send) => send.to_request(),
+                    _ => None,
+                };
+                let all = match request {
+                    Some(pr) => company.reviewing()?.all_on_design(&pr)?,
+                    None => Vec::new(),
+                };
+                let mail = &mut Mail {
                     daemon: &daemon,
                     github: &github,
                     merges: &merges,
@@ -192,7 +200,11 @@ impl Command for MsgArgs {
                     conversation,
                     filtered: company.has_hooks() && io::stdout().filtered(),
                     out: &mut *ctx.out,
-                })?;
+                };
+                let code = match *msg {
+                    Msg::Send(send) if !all.is_empty() => send.run_for(&all, mail)?,
+                    msg => msg.run(mail)?,
+                };
                 if let Some(to) = to {
                     // The message is sent, whatever the store says.
                     match company.shape_beside(&to) {

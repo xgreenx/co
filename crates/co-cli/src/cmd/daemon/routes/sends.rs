@@ -24,16 +24,13 @@ use co_messages::{
         ResolveRoute,
     },
 };
-use co_watch::{
-    calls::{
-        CalledSends,
-        HearRoute,
-        LeaveRoute,
-        ReadingRoute,
-        SeatTakes,
-        ServedTakes,
-    },
-    designdrafts::HandInRoute,
+use co_watch::calls::{
+    CalledSends,
+    HearRoute,
+    LeaveRoute,
+    ReadingRoute,
+    SeatTakes,
+    ServedTakes,
 };
 
 use super::Handlers;
@@ -121,10 +118,6 @@ impl Common<'_> {
                 identify.clone(),
             )),
             Arc::new(Served::<HearRoute, _>::of(takes, identify.clone())),
-            Arc::new(Served::<HandInRoute, _>::of(
-                Arc::clone(&self.drafts),
-                identify.clone(),
-            )),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(

@@ -36,7 +36,6 @@ pub mod dayreader;
 pub mod deadline;
 pub mod deploys;
 pub mod designasks;
-pub mod designdrafts;
 pub mod diskclean;
 pub mod diskspace;
 pub mod dockerkeep;

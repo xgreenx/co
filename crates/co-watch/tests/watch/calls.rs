@@ -170,7 +170,6 @@ use co_watch::{
         SeatTakes,
         Taken as TakenSeat,
     },
-    designdrafts::DraftBox,
     duty::{
         Duty as _,
         Passed,
@@ -179,7 +178,6 @@ use co_watch::{
     event::GitHubEvent,
     headchecks::HeadChecks,
     hook::Kind as EventKind,
-    onduty::OnDuty,
     prs::Hears as _,
     recalls::{
         Push,
@@ -351,28 +349,6 @@ impl Seats {
         of_role.next().unwrap().stands
     }
 
-    /// The drafts of the designs, as the daemon of `desk` keeps them.
-    pub(crate) fn drafts(
-        desk: &Desk,
-        staff: &Arc<KeptStaff>,
-        board: &CallBoard,
-        news: &CallNews,
-    ) -> DraftBox {
-        let told = desk.tasks.suite().root().join("told");
-        fs::create_dir_all(&told).unwrap();
-        DraftBox::open(
-            told.join(DraftBox::FILE),
-            OnDuty {
-                staff: Arc::clone(staff),
-                settings: settings(StaffLimits::default()),
-            },
-            board.clone(),
-            news.clone(),
-            Arc::new(Password),
-        )
-        .unwrap()
-    }
-
     /// `told` with a peer, a team lead, an architect and the manager, each at rest, and its author at work.
     pub(crate) fn of(told: Told) -> Seats {
         let desk = Desk::planned(&[]);
@@ -387,7 +363,6 @@ impl Seats {
             CallNews::of(Arc::clone(&desk.room)),
             CallBoard::of(Live::default()),
         );
-        let drafts = Arc::new(Seats::drafts(&desk, &staff, &board, &news));
         let duty = Calls {
             staff,
             store: Arc::clone(&desk.store),
@@ -403,7 +378,6 @@ impl Seats {
             sides: Arc::new(Other(Vec::new())),
             designs: Arc::new(NoDesigns),
             yes: Arc::new(Asks::of(false)),
-            drafts,
             sizes: Arc::new(Sizes::default()),
             idle: Arc::new(Idling::default()),
             exchange: Bell::hung().0,
@@ -434,9 +408,6 @@ impl Seats {
         fs::write(build.path().join("times.toml"), text).unwrap();
         let waits = Waits::of(&Build::at(build.path())).unwrap();
         seats.duty.board = CallBoard::of(waits.into());
-        let (desk, duty) = (&seats.desk, &seats.duty);
-        let drafts = Seats::drafts(desk, &duty.staff, &duty.board, &duty.news);
-        seats.duty.drafts = Arc::new(drafts);
         seats
     }
 
@@ -558,15 +529,24 @@ impl Seats {
         );
     }
 
-    /// The request is the design of a row, which calls an architect and a developer.
+    /// The request is the design of a row, which an architect and a developer read.
     pub(crate) fn calls_designers(&self) {
+        self.calls_all_but(&[]);
+    }
+
+    /// The same, in which the members `without` have no part.
+    fn calls_all_but(&self, without: &[&str]) {
         for role in ["architect", "developer"] {
-            self.calls_designer(role);
+            self.reads_design(role, without);
         }
     }
 
-    /// The design calls `role` too.
+    /// The request is the design of a row, which `role` reads.
     pub(crate) fn calls_designer(&self, role: &str) {
+        self.reads_design(role, &[]);
+    }
+
+    fn reads_design(&self, role: &str, without: &[&str]) {
         self.desk.plan(&[("Menu", "free (developer)", "open")]);
         let row = PrRow {
             url: pull(URL).into(),
@@ -579,6 +559,7 @@ impl Seats {
             importance: format!("design:{role}"),
             groups: vec![vec![role.to_owned()]],
             holds: ScopePlaces::default(),
+            without: without.iter().map(|&one| one.to_owned()).collect(),
         };
         self.write(LEAD, seat);
     }
@@ -1150,45 +1131,120 @@ fn a_draft_calls_nobody() {
     assert_eq!(seats.called(), [FIRST, LEAD]);
 }
 
-/// Breaks: call nobody on a design that is a draft; call by the reviews that it needs once it is ready, or go on by its
-/// roles then; ask for a review of it before; or take the seat of a draft for one of a review.
+/// Breaks: call nobody on a design that is a draft, or each who reads it once it is ready; say in the message what its take
+/// prints, so that the writer reads it twice; or take the seat back while they write.
 #[test]
-fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
+fn a_design_that_is_a_draft_calls_one_architect_who_writes_it() {
     let mut seats = Seats::of(DRAFT);
-    let row = PrRow {
-        url: pull(URL).into(),
-        row: "Menu".to_owned(),
-        beside: Vec::new(),
-    };
-    seats.write(AUTHOR, row);
     seats.calls_designers();
     let calls = seats.turn();
-    let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
-    assert_eq!(to, [ARCHITECT, FIRST], "the lead's review waits: {calls:?}");
-    for (_, text) in &calls {
-        assert!(text.contains("waits for a design"), "{text}");
-        assert!(!text.contains("review"), "{text}");
-    }
-    let taken = seats.taken(ARCHITECT, Some(URL)).unwrap();
-    let action = |taken: &TakenSeat| taken.action.as_ref().map(ToString::to_string);
-    let draft = action(&taken).unwrap();
-    assert_eq!(draft, "architect/draft/T-0001/Menu/1");
-    let ask = taken.said;
-    assert!(ask.contains("waits for your design"), "{ask}");
-    assert!(ask.contains("What [\"Menu\"] of T-0001 is for."), "{ask}");
-    assert!(ask.contains("co pr propose"), "{ask}");
-    assert!(!ask.contains("co verdict"), "{ask}");
-    assert_eq!(seats.called(), Vec::<String>::new(), "each hears once");
+    let [(to, text)] = calls.as_slice() else {
+        panic!("one call: {calls:?}")
+    };
+    assert_eq!(to, ARCHITECT);
+    assert!(text.contains("waits for a design"), "{text}");
+    assert!(
+        seats.take(FIRST, Some(URL)).is_err(),
+        "nobody writes beside them"
+    );
 
-    // The same commit, ready: each seat is one of a review, that of the member who wrote a draft too.
+    let brief = "What [\"Menu\"] of T-0001 is for.";
+    let taken = seats.taken(ARCHITECT, Some(URL)).unwrap();
+    let action = taken.action.as_ref().map(ToString::to_string);
+    assert_eq!(action.as_deref(), Some("architect/draft/T-0001/Menu/1"));
+    for part in [
+        brief,
+        "design.md",
+        "a line for each point of the owner",
+        "rows.md",
+    ] {
+        assert!(taken.said.contains(part), "{part}: {}", taken.said);
+    }
+    let asked = |mailroom: &Mailroom| {
+        let inbox = mailroom.inbox(ARCHITECT);
+        inbox.queue().map(|ask| ask.text.clone()).collect()
+    };
+    let asked: Vec<String> = seats.desk.room.read(asked);
+    assert!(!asked.iter().any(|text| text.contains(brief)), "{asked:?}");
+
+    seats.is(ARCHITECT, "architect", Presence::Working);
+    seats.desk.at("2026-12-17T18:00:00Z");
+    assert_eq!(seats.called(), [""; 0], "it has no clock");
+    assert!(seats.reading(ARCHITECT).is_some());
+    let again = seats.take(ARCHITECT, Some(URL)).unwrap();
+    assert!(again.contains(brief), "{again}");
+    seats.is(ARCHITECT, "architect", Presence::Off);
+    seats.desk.hire(THIRD, "dry-third", "architect");
+    seats.is(THIRD, "architect", Presence::Idle);
+    assert_eq!(seats.called(), [THIRD], "its writer went off");
+}
+
+/// Breaks: give the author of a design a seat on it; take the design from them while it is read; or leave out what its readers do with it.
+#[test]
+fn nobody_reads_a_design_of_their_own() {
+    let mut seats = Seats::of(DRAFT);
+    seats.calls_designers();
+    seats.called();
+    seats.take(ARCHITECT, Some(URL)).unwrap();
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    seats.write(ARCHITECT, linked);
+    assert_eq!(seats.called(), [""; 0]);
+    assert!(seats.reading(ARCHITECT).is_some(), "they write on");
+
     seats.github(READY);
     let calls = seats.turn();
-    let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
-    assert_eq!(to, [ARCHITECT, FIRST, LEAD], "{calls:?}");
-    let asked = |(_, text): &(String, String)| text.contains("review");
-    assert!(calls.iter().all(asked), "{calls:?}");
-    let review = action(&seats.taken(ARCHITECT, Some(URL)).unwrap()).unwrap();
-    assert!(review.starts_with("architect/review/"), "{review}");
+    let of_design = |(to, _): &&(String, String)| [ARCHITECT, FIRST].contains(&&**to);
+    let told: Vec<&(String, String)> = calls.iter().filter(of_design).collect();
+    let [(to, text)] = told.as_slice() else {
+        panic!("the developer alone: {calls:?}")
+    };
+    assert_eq!(to, FIRST);
+    assert!(seats.take(ARCHITECT, Some(URL)).is_err());
+    let shown = seats.duty.board.seats(&pull(URL)).unwrap().seats;
+    let architects = shown.iter().find(|seat| seat.group == ["architect"]);
+    assert!(architects.unwrap().able.is_empty(), "{architects:?}");
+    let read = seats.take(FIRST, Some(URL)).unwrap();
+    assert!(read.contains("read it to prove it wrong"), "{text} {read}");
+
+    let has = |seats: &Seats| {
+        let set = seats.duty.settings.now();
+        let have = seats.duty.staff.seats(&set).unwrap();
+        have.iter().any(|one| one.session == ARCHITECT)
+    };
+    assert!(has(&seats), "a word at their design reaches them");
+    seats.github(Told {
+        state: PrState::Merged,
+        ..READY
+    });
+    seats.called();
+    let settled = PrSettled {
+        url: pull(URL).into(),
+        state: PrState::Merged,
+    };
+    seats.write(WATCHER, settled);
+    seats.called();
+    assert!(!has(&seats), "it is over");
+}
+
+/// Breaks: call somebody who was left out to write the design, or to read it.
+#[test]
+fn who_was_left_out_of_a_design_neither_writes_nor_reads_it() {
+    let mut seats = Seats::of(DRAFT);
+    seats.calls_all_but(&[ARCHITECT, FIRST]);
+    let calls = seats.turn();
+    let [(to, text)] = calls.as_slice() else {
+        panic!("one word to the lead: {calls:?}")
+    };
+    assert_ne!(to, ARCHITECT);
+    assert!(text.contains("Nobody can write the design"), "{text}");
+    seats.github(READY);
+    seats.turn();
+    for member in [ARCHITECT, FIRST] {
+        assert!(seats.take(member, Some(URL)).is_err(), "{member}");
+    }
 }
 
 /// Breaks: go by the switch for a request from outside, and its new commit calls nobody; or leave out whose verdict is
@@ -2192,7 +2248,7 @@ fn a_seat_that_is_not_all_a_request_lacks_is_no_ask_of_the_lead() {
         ..PASSED
     });
     draft.calls_designer("developer");
-    assert_eq!(draft.called(), [FIRST]);
+    assert_eq!(draft.called(), [ARCHITECT]);
     draft.desk.at(late);
     assert_eq!(draft.called(), [""; 0], "it is a draft");
 
@@ -2377,8 +2433,8 @@ fn a_call_says_that_the_verdict_ends_it_and_a_design_s_does_not() {
     let mut seats = Seats::of(DRAFT);
     seats.calls_designers();
     seats.called();
-    seats.take(FIRST, Some(URL)).unwrap();
-    assert_eq!(acts(&seats, FIRST), [Vec::new()]);
+    seats.take(ARCHITECT, Some(URL)).unwrap();
+    assert_eq!(acts(&seats, ARCHITECT), [Vec::new()]);
 }
 
 /// Breaks: leave the seat its reader's until the time ends; hand it to the one who gave it back, as its last reader; tell them

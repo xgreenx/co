@@ -1408,6 +1408,7 @@ impl Desk {
             importance: Designs::seat("architect"),
             groups: vec![vec!["architect".to_owned()]],
             holds: ScopePlaces::default(),
+            without: Vec::new(),
         };
         self.records([linked(url), of.into(), seat.into()]);
     }

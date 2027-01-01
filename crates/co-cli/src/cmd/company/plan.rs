@@ -124,12 +124,9 @@ impl Command for PlanArgs {
             Some(PlanPart::Row(row)) => {
                 let designs_first =
                     place.build().limits().map_err(Refusal::of)?.designs_first;
-                let held = store
-                    .plan(row.row.task.as_str())?
-                    .one_row(&row.row.row)
-                    .ok();
+                let held = store.text(row.row.task.as_str(), HandFile::Plan.file())?;
                 let task = store.load(row.row.task.as_str())?;
-                let design = row.design(&co, designs_first, &task, held.as_ref())?;
+                let design = row.design(&co, designs_first, &task, &held)?;
                 let (id, planned) = row.write(&mut co)?;
                 place.tell_planned(out, store, &id, &[planned])?;
                 if let Some(design) = design {
@@ -138,7 +135,7 @@ impl Command for PlanArgs {
                     // The row is written, and nobody takes it before its design.
                     opened.map_err(|why| {
                         Refusal::new(format!(
-                            "{row} is written and its design is not open: {}. `co pr design {row} --role <role>` opens it",
+                            "{row} is written and its design is not open: {}. `co pr design {row}` opens it",
                             why.reason()
                         ))
                     })?;

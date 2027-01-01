@@ -32,13 +32,17 @@ use co_fixtures::{
         pull,
     },
 };
-use co_messages::members::KeptStaff;
+use co_messages::{
+    members::KeptStaff,
+    msg::notices::About,
+};
 use co_review::form::{
     DraftWords,
     Form as _,
     ReviewForm,
 };
 use co_store::{
+    action::Action,
     roster::FOLDER,
     store::StoreError,
 };
@@ -143,6 +147,12 @@ fn a_reviewer_hears_once_that_the_request_of_their_form_is_ready() {
         panic!("one message: {sent:?}")
     };
     assert_eq!(tell.address, "local_auditor");
+    let review = Action::review("security-auditor", pull(URL).into());
+    assert_eq!(
+        tell.on,
+        About::Call(review),
+        "whoever works on the request has no such form"
+    );
     for part in [
         URL,
         &path.display().to_string(),
