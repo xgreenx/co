@@ -5,10 +5,7 @@
 
 use std::{
     ffi::OsString,
-    fs::{
-        self,
-        Permissions,
-    },
+    fs,
     io::{
         self,
         ErrorKind,
@@ -24,7 +21,7 @@ use co_core::{
     CliTokens,
     company::OWNER,
 };
-use co_sys::OwnFolder as _;
+use co_sys::PlainFolder;
 use serde::Deserialize;
 
 use crate::{
@@ -266,14 +263,23 @@ impl Codex {
         })
     }
 
-    /// Codex's home, made private: `codex login` needs it to exist, and the sign-in it writes there is the member's.
+    /// Codex's home, made private: `codex login` needs it to exist, and the sign-in it writes there is the member's. A link
+    /// in its place, or in that of the launcher's folder, is refused.
     fn keep_home(&self) -> Result<(), AdapterError> {
-        let io = |source| AdapterError::Io {
-            path: self.home.clone(),
-            source,
+        let launchers = self.home.ancestors().nth(2).unwrap_or(&self.home);
+        let kept = || -> io::Result<()> {
+            let below = self
+                .home
+                .strip_prefix(launchers)
+                .map_err(io::Error::other)?;
+            PlainFolder::made_below(launchers, below)?.close_to_others()
         };
-        self.home.make_own().map_err(io)?;
-        fs::set_permissions(&self.home, Permissions::from_mode(0o700)).map_err(io)
+        kept()
+            .map_err(PlainFolder::explained)
+            .map_err(|source| AdapterError::Io {
+                path: self.home.clone(),
+                source,
+            })
     }
 }
 

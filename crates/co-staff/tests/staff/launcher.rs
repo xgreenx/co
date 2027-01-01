@@ -14,7 +14,13 @@ use std::{
         Write,
     },
     net::Shutdown,
-    os::unix::net::UnixStream,
+    os::unix::{
+        fs::{
+            PermissionsExt as _,
+            symlink,
+        },
+        net::UnixStream,
+    },
     path::{
         Path,
         PathBuf,
@@ -470,7 +476,7 @@ impl Place {
             .tempdir_in("/tmp")
             .expect("a sockets folder");
         let doorbell = Doorbell::at(sockets.path(), RING_TIMEOUT);
-        for folder in ["work", "skills/plain-words"] {
+        for folder in ["work", "skills/plain-words/tools"] {
             fs::create_dir_all(root.path().join(folder)).expect("a folder");
         }
         fs::write(
@@ -478,6 +484,9 @@ impl Place {
             "plain words",
         )
         .expect("a skill");
+        let tool = root.path().join("skills/plain-words/tools/check.sh");
+        fs::write(&tool, "exit 0").expect("a tool of the skill");
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("it runs");
         Place {
             root,
             sockets,
@@ -546,6 +555,29 @@ impl Place {
             mail: mailbox,
             timing: FAST,
         }
+    }
+
+    /// Runs a launcher with one message, whose CLI ends its turn, until it halts or that turn is over: the managers' notices.
+    fn told_by_a_halt_or_a_done_turn(&self) -> Vec<String> {
+        let mailbox = Mailbox::holding(&[1]);
+        let launcher = self
+            .launch(DONE, &mailbox)
+            .open()
+            .expect("the launcher opens");
+        let stop = StopOnDrop(launcher.stopper());
+
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let stop = stop;
+                mailbox.wait("a halt or a done turn", |steps| {
+                    !steps.told.is_empty() || steps.over > 0
+                });
+                drop(stop);
+            });
+            launcher.run()
+        });
+
+        mailbox.told()
     }
 
     fn ring(&self) {
@@ -642,6 +674,11 @@ fn each_summon_resumes_the_conversation_the_first_one_named() {
         place.state("agent/skills/plain-words/SKILL.md"),
         "plain words"
     );
+    let tool = place
+        .folder()
+        .join("state/agent/skills/plain-words/tools/check.sh");
+    let tool = fs::metadata(tool).expect("the skill's tool");
+    assert_eq!(tool.permissions().mode() & 0o777, 0o755);
     let record = place.record();
     assert_eq!(
         (record.launcher, record.harness, record.busy),
@@ -676,6 +713,44 @@ fn a_turns_end_keeps_the_plans_limits_read_once_while_fresh() {
     assert_eq!(record.limits, [Plan::limit()]);
     assert!(record.limits_at.is_some(), "{record:?}");
     assert_eq!(place.state("reads"), "[(\"ZV_ENV\", \"set\")]\n");
+}
+
+/// Breaks: open a folder or a file of the CLI's home through a link; put the file in the place of a link without a word; or
+/// summon the member all the same.
+#[test]
+fn a_link_on_the_way_to_a_file_of_the_setup_halts_the_member_and_nothing_is_written_through_it()
+ {
+    for (link, leads_to_a_file) in [
+        ("", false),
+        ("state", false),
+        ("state/agent", false),
+        ("state/agent/card.md", true),
+        ("state/agent/skills", false),
+        ("state/agent/skills/plain-words", false),
+        ("state/agent/skills/plain-words/SKILL.md", true),
+    ] {
+        let place = Place::new();
+        let outside = place.root.path().join("outside");
+        fs::create_dir(&outside).expect("a folder outside");
+        let theirs = outside.join("theirs");
+        fs::write(&theirs, "theirs").expect("a file outside");
+        // `components` leaves out the end that joining nothing adds.
+        let at: PathBuf = place.folder().join(link).components().collect();
+        fs::create_dir_all(at.parent().expect("a folder above")).expect("the folders");
+        let leads = if leads_to_a_file { &theirs } else { &outside };
+        symlink(leads, &at).expect("a link");
+
+        let told = place.told_by_a_halt_or_a_done_turn();
+
+        assert_eq!(told.len(), 1, "a link at {link:?}: {told:?}");
+        assert!(told[0].contains("a link"), "a link at {link:?}: {told:?}");
+        assert_eq!(place.state("starts"), "", "a link at {link:?}");
+        let text = fs::read_to_string(&theirs).expect("the file outside");
+        assert_eq!(text, "theirs", "a link at {link:?}");
+        let through = ["agent", "state/agent", "card.md", "plain-words", "SKILL.md"]
+            .map(|written| outside.join(written).exists());
+        assert_eq!(through, [false; 5], "a link at {link:?}");
+    }
 }
 
 /// Breaks: record no refusal, and a member at its limit looks as if it rested; or keep the refusal after a done turn.
@@ -1168,25 +1243,7 @@ fn a_setup_without_a_sign_in_or_an_answer_counts_as_one_failed_summon() {
         for (setups, halted) in [(2, false), (3, true)] {
             let place = Place::new();
             place.keep_state("setups", &format!("{status}\n").repeat(setups));
-            let mailbox = Mailbox::holding(&[1]);
-            let launcher = place
-                .launch(DONE, &mailbox)
-                .open()
-                .expect("the launcher opens");
-            let stop = StopOnDrop(launcher.stopper());
-
-            thread::scope(|scope| {
-                scope.spawn(|| {
-                    let stop = stop;
-                    mailbox.wait("a halt or a done turn", |steps| {
-                        !steps.told.is_empty() || steps.over > 0
-                    });
-                    drop(stop);
-                });
-                launcher.run()
-            });
-
-            let told = mailbox.told();
+            let told = place.told_by_a_halt_or_a_done_turn();
             assert_eq!(
                 told.len(),
                 usize::from(halted),
@@ -1245,7 +1302,7 @@ fn a_moved_build_ends_the_launcher_between_turns() {
     let place = Place::new();
     let mailbox = Mailbox::holding(&[1]);
     let link = place.root.path().join("co-current");
-    std::os::unix::fs::symlink("build-a", &link).expect("the build link");
+    symlink("build-a", &link).expect("the build link");
     let launcher = Launch {
         build: Some(link.clone()),
         ..place.launch(DONE, &mailbox)
@@ -1259,7 +1316,7 @@ fn a_moved_build_ends_the_launcher_between_turns() {
             let stop = stop;
             mailbox.over(1);
             fs::remove_file(&link).expect("the old link removed");
-            std::os::unix::fs::symlink("build-b", &link).expect("the new link");
+            symlink("build-b", &link).expect("the new link");
             mailbox.hold(&[1, 2]);
             place.queue_ring();
             drop(stop);

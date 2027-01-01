@@ -49,6 +49,7 @@ use rustix::{
         FileType,
         Mode,
         OFlags,
+        fchmod,
         mkdirat,
         open,
         openat,
@@ -195,6 +196,24 @@ impl PlainFolder {
         Ok(PlainFolder(folder))
     }
 
+    /// What to tell of an `error` of this type: that a link stood on the way, where it was one.
+    pub fn explained(error: io::Error) -> io::Error {
+        match Errno::from_io_error(&error) {
+            // As macOS and Linux name it. A file in the place of a folder has the second name too.
+            Some(Errno::LOOP | Errno::NOTDIR) => io::Error::new(
+                error.kind(),
+                "a link stands there or in the place of a folder above it, or a file in that of such a folder, so \
+                 nothing was written",
+            ),
+            _ => error,
+        }
+    }
+
+    /// Lets this user alone into it.
+    pub fn close_to_others(&self) -> io::Result<()> {
+        Ok(fchmod(&self.0, Mode::RWXU)?)
+    }
+
     /// The names in it.
     pub fn names(&self) -> io::Result<Vec<OsString>> {
         let mut names = Vec::new();
@@ -243,6 +262,17 @@ impl PlainFolder {
     /// Puts `data` in the place of its file `name`, whole and for everybody to read whatever the umask, by a file beside it
     /// whose name begins with `spare`. A link of that name is replaced, never written through.
     pub fn replace(&self, name: &OsStr, spare: &str, data: &[u8]) -> io::Result<()> {
+        self.replace_as(name, spare, data, 0o644)
+    }
+
+    /// [`PlainFolder::replace`], the file of `mode` whatever the umask.
+    pub fn replace_as(
+        &self,
+        name: &OsStr,
+        spare: &str,
+        data: &[u8],
+        mode: u32,
+    ) -> io::Result<()> {
         let new = PlainFolder::WRITTEN
             .union(OFlags::CREATE)
             .union(OFlags::EXCL);
@@ -255,7 +285,7 @@ impl PlainFolder {
         };
         let written = (|| {
             (&file).write_all(data)?;
-            file.set_permissions(Permissions::from_mode(0o644))?;
+            file.set_permissions(Permissions::from_mode(mode))?;
             Ok(renameat(&self.0, &beside, &self.0, name)?)
         })();
         if written.is_err() {

@@ -7,7 +7,10 @@ use std::{
         ErrorKind,
         Read as _,
     },
-    os::unix::fs::symlink,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
     path::Path,
     time::{
         Duration,
@@ -120,8 +123,11 @@ fn a_held_folder_is_written_through_no_link() {
     assert!(held.cut(second, 0).is_err());
     held.replace(second, ".spare-", b"own")
         .expect("the name is another file's");
-    held.replace(link, ".spare-", b"own")
+    held.replace_as(link, ".spare-", b"own", 0o755)
         .expect("the link goes");
+    let own = fs::symlink_metadata(moved.join("link")).expect("the file");
+    assert!(own.is_file());
+    assert_eq!(own.permissions().mode() & 0o777, 0o755);
     assert_eq!(fs::read_to_string(&outside).expect("it stands"), "theirs");
     let mut names = held.names().expect("the names");
     names.sort();

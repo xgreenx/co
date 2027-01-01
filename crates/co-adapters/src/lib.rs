@@ -323,7 +323,7 @@ pub enum AdapterError {
         /// Why.
         why: String,
     },
-    /// A file of the CLI's home did not read.
+    /// A file of the CLI's home did not read, or the home was not kept.
     #[error("{path}: {source}")]
     Io {
         /// The file.
