@@ -37,6 +37,7 @@ use crate::{
     Conversation,
     Counted,
     Ended,
+    Guarding,
     Heard,
     Install,
     Output,
@@ -59,6 +60,10 @@ const SKILLS: &str = ".gemini/config/skills";
 
 /// agy's settings.
 const SETTINGS: &str = ".gemini/antigravity-cli/settings.json";
+
+/// The shell startup file under the CLI's home: its one line, from the settings, clears the CLI's own variables from
+/// each shell it opens for a command, so no command it runs keeps them.
+const ENV_FILE: &str = ".zshenv";
 
 /// The main agent's tools: an agent file that names none gets a small read-only set, with no command to run. Each file goes
 /// through a command, since the lock can't tell a tool that agy runs in its own process from agy itself.
@@ -287,14 +292,25 @@ impl ReadUsage for AgyUsage {
 struct Antigravity {
     program: Program,
     model: String,
+    /// How its on-machine service is checked, and the line that clears its variables from a command.
+    guard: Guarding,
 }
 
 impl Antigravity {
     fn of(install: Install) -> Result<Antigravity, AdapterError> {
         install.stands(Vendor::Antigravity)?;
+        // agy serves on this machine, so its settings must say how its service is checked, or it does not start.
+        let guard =
+            install
+                .guard
+                .filter(Guarding::stands)
+                .ok_or(AdapterError::Service {
+                    vendor: Vendor::Antigravity,
+                })?;
         Ok(Antigravity {
             program: install.program,
             model: install.model,
+            guard,
         })
     }
 }
@@ -384,7 +400,7 @@ impl Adapter for Antigravity {
         #[expect(clippy::expect_used, reason = "two booleans always serialize")]
         let settings =
             serde_json::to_string_pretty(&settings).expect("two booleans serialize");
-        Ok(vec![
+        let mut written = vec![
             Written {
                 path: agent.path()?,
                 text: agent.file()?,
@@ -393,7 +409,20 @@ impl Adapter for Antigravity {
                 path: PathBuf::from(SETTINGS),
                 text: settings + "\n",
             },
-        ])
+        ];
+        written.extend(self.before_start());
+        Ok(written)
+    }
+
+    fn before_start(&self) -> Vec<Written> {
+        vec![Written {
+            path: PathBuf::from(ENV_FILE),
+            text: format!("{}\n", self.guard.clear.trim_end()),
+        }]
+    }
+
+    fn guard(&self) -> Option<Guarding> {
+        Some(self.guard.clone())
     }
 
     /// By `antigravity login --status`.

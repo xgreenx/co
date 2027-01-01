@@ -18,6 +18,7 @@ use co_adapters::{
     Adapter,
     AdapterError,
     Card,
+    Guarding,
     Install,
     Vendor,
     codex::HOST,
@@ -110,10 +111,19 @@ impl Installed {
 
     fn adapter(&self, vendor: Vendor, words: Words) -> Box<dyn Adapter> {
         let folder = self.at("launchers/ruby-1");
+        // Only a vendor that serves on this machine reads these; the others ignore them.
+        let guard = matches!(vendor, Vendor::Antigravity).then(|| Guarding {
+            clear: "unset -m 'SAMPLE_*'".to_owned(),
+            ports: 2,
+            ask: "/probe/read".to_owned(),
+            body: "{}".to_owned(),
+            headers: Vec::new(),
+        });
         let install = Install {
             program: led(self.at("cli"), &folder, words),
             model: "one".to_owned(),
             folder,
+            guard,
         };
         vendor.adapter(install).expect("an adapter")
     }

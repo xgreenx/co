@@ -1,13 +1,22 @@
 //! The harness that runs members' sessions.
 
-use std::path::PathBuf;
+use std::{
+    io,
+    path::PathBuf,
+};
 
+use co_adapters::Written;
 use co_core::{
     Home,
+    IfThere as _,
     LauncherRecord,
     Presence,
 };
+use co_sys::PlainFolder;
 use jiff::Timestamp;
+
+/// How the name of a file begins that is to take the place of one a start lays.
+const SPARE: &str = ".setup-";
 
 /// The launchers' folders, `~/.cache/co-harness/<member name>`, one per member in another harness.
 #[derive(Clone, Debug)]
@@ -38,6 +47,35 @@ impl Launchers {
     }
 }
 
+/// Laying a start's files under a CLI's home folder.
+pub trait Lay {
+    /// Writes each of `files` into this folder, whole and for everybody to read. Each must have a plain name; a link
+    /// in a file's place is refused, and nothing is written through one, so a link cannot redirect a write to the
+    /// file it names. For a start that lays its files outside the launcher's own
+    /// [`Launch::write`](launcher::Launch), such as a person's `co harness cli`.
+    fn lay(&self, files: &[Written]) -> io::Result<()>;
+}
+
+impl Lay for PlainFolder {
+    fn lay(&self, files: &[Written]) -> io::Result<()> {
+        for file in files {
+            let name = file.path.as_os_str();
+            if file.path.file_name() != Some(name) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{}: not a plain file name", file.path.display()),
+                ));
+            }
+            // Opened for the refusal of a link alone; a link gives `ELOOP`, not `if_there`'s `NotFound`.
+            self.open_plain(name).if_there()?;
+            self.replace_as(name, SPARE, file.text.as_bytes(), 0o644)?;
+        }
+        Ok(())
+    }
+}
+
+/// The check that a vendor CLI's local service refuses a call without a token before each turn.
+pub mod guard;
 /// A harness member's launcher: `co harness run <member>`.
 pub mod launcher;
 mod tokens;
