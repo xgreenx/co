@@ -39,9 +39,7 @@ struct Weighed {
 struct Weigh {
     /// The number of the text, from 1.
     n: usize,
-    /// What goes wrong in the step for a worker who never reads it; empty where nothing does.
-    without: String,
-    /// From 0 to 3: how surely the step goes wrong without it.
+    /// From 0 to 3: how much the worker should have read it for its next hour.
     worth: u8,
     /// The words of the text that say so.
     proof: String,
@@ -88,9 +86,7 @@ impl Look {
         };
         let bears = (1..).zip(&texts).filter_map(|(n, text)| {
             let weigh = memories.iter().find(|weigh| weigh.n == n)?;
-            let says = [&weigh.without, &weigh.say];
-            let holds =
-                weigh.worth >= ENOUGH && says.iter().all(|part| !part.trim().is_empty());
+            let holds = weigh.worth >= ENOUGH && !weigh.say.trim().is_empty();
             (holds && text.words.line_of(&weigh.proof).is_some()).then(|| {
                 let (words, say) = (weigh.proof.clone(), weigh.say.clone());
                 let (id, key) = (text.id.clone(), text.key());
