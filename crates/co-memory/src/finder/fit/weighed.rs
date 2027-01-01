@@ -2,6 +2,7 @@
 
 use std::{
     collections::{
+        BTreeMap,
         BTreeSet,
         HashMap,
     },
@@ -35,6 +36,7 @@ use super::{
         Step,
     },
     Graded,
+    writer::ENOUGH,
 };
 
 /// For how many calls of its reader it holds.
@@ -200,8 +202,9 @@ impl Weighed {
         drop(readers);
     }
 
-    /// The texts that need no weighing for `step`: within the last calls of its reader each was found to be [`FAR`] from the work, or
-    /// was weighed for every kind of step that this one is. One that is nearer may settle a step of another kind.
+    /// The texts that need no weighing for `step`, by the newest grade that each got within the last calls of its reader: it was [`FAR`]
+    /// from the work, or it was weighed for every kind of step that this one is. One that is nearer may settle a step of another kind.
+    /// One that was worth [`ENOUGH`] never rests: its reader may not have got it, and has it in view otherwise.
     pub fn still(&self, step: &Step) -> BTreeSet<String> {
         let reader = (step.conversation.clone(), step.thread.clone());
         let mut readers = self.0.lock().whole();
@@ -214,14 +217,20 @@ impl Weighed {
         });
         let kinds = step.about.kinds();
         let texts = looks.iter().flat_map(|look| &look.texts);
-        let held = texts.filter(|text| {
+        let newest: BTreeMap<&String, Option<u8>> =
+            texts.map(|text| (&text.id, text.worth)).collect();
+        let held = newest.into_iter().filter(|(id, worth)| {
             let for_kind = |kind| {
                 let mut same = looks.iter().filter(|look| look.kinds.contains(kind));
-                same.any(|look| look.texts.iter().any(|one| one.id == text.id))
+                same.any(|look| look.texts.iter().any(|one| one.id == **id))
             };
-            text.worth.is_some_and(|worth| worth <= FAR) || kinds.iter().all(for_kind)
+            match worth {
+                Some(..=FAR) => true,
+                Some(ENOUGH..) => false,
+                _ => kinds.iter().all(for_kind),
+            }
         });
-        let held = held.map(|text| text.id.clone()).collect();
+        let held = held.map(|(id, _)| id.clone()).collect();
         drop(readers);
         held
     }

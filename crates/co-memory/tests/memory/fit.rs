@@ -4,7 +4,10 @@ use std::{
     collections::BTreeSet,
     error::Error,
     fs,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::{
         Arc,
         Condvar,
@@ -473,6 +476,24 @@ fn what_the_reader_has_takes_no_place() {
     assert!(none.report.writer.is_none() && !none.report.is_failed());
 }
 
+/// A baker's step `about`, where the transcript at `path` ends.
+fn baker_at(path: &Path, about: About) -> Outcomes<Step> {
+    Ok(Step {
+        who: Who {
+            member: "local_baker".parse()?,
+            name: "baker".parse()?,
+            session: "local_baker".parse()?,
+        },
+        conversation: "5f1c0000-0000-4000-8000-0000000000a7".parse()?,
+        thread: Thread::Main,
+        about,
+        known_as: String::new(),
+        at: Timestamp::now(),
+        transcript: Some(path.to_owned()),
+        length: fs::metadata(path)?.len(),
+    })
+}
+
 /// What was weighed stays out for twenty calls of its reader: what was worth 0 or 1 at every step, and what was worth more, or got no
 /// grade, at the same kind of step. Breaks: weigh it again sooner; keep what is near to the work out at another kind; keep a text out
 /// for another reader, or for ever; or take a word of a text that a command gets for a program.
@@ -483,25 +504,15 @@ fn what_was_weighed_stays_out_for_twenty_calls() -> Outcomes {
     let step = |calls: usize, tool: &str, input: &str| -> Result<Step, Box<dyn Error>> {
         let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use"}]}}"#;
         fs::write(&path, format!("{line}\n").repeat(calls))?;
-        Ok(Step {
-            who: Who {
-                member: "local_baker".parse()?,
-                name: "baker".parse()?,
-                session: "local_baker".parse()?,
-            },
-            conversation: "5f1c0000-0000-4000-8000-0000000000a7".parse()?,
-            thread: Thread::Main,
-            about: About::Call {
+        baker_at(
+            &path,
+            About::Call {
                 id: ToolUseId("toolu_1".to_owned()),
                 tool: tool.to_owned(),
                 input: input.to_owned(),
                 failed: false,
             },
-            known_as: String::new(),
-            at: Timestamp::now(),
-            transcript: Some(path.clone()),
-            length: fs::metadata(&path)?.len(),
-        })
+        )
     };
     let weighed = Weighed::default();
     let pushes = r#"{"command":"cd /shop && GIT_DIR=x git push origin main 2>&1 | tail -3 <<'END'\nrm all\nEND"}"#;
@@ -573,6 +584,34 @@ fn what_was_weighed_stays_out_for_twenty_calls() -> Outcomes {
         let held =
             weighed.still(&step(2, "Edit", &format!(r#"{{"file_path":"{path}"}}"#))?);
         assert_eq!(held.contains("N-2"), is_out, "{path}");
+    }
+    Ok(())
+}
+
+/// What was worth enough to be shown comes up again at the next step of the same kind, by its newest grade: nobody may have read it.
+/// Breaks: let it rest; let an older grade count; or let what is worth less come up.
+#[test]
+fn what_is_worth_showing_never_rests() -> Outcomes {
+    let weighed = Weighed::default();
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    fs::write(&path, "{}\n")?;
+    let step = baker_at(&path, About::Prompt("Bake.".to_owned()))?;
+    for (grades, is_out) in [
+        (vec![3], false),
+        (vec![2], true),
+        (vec![2, 3], false),
+        (vec![3, 2], true),
+    ] {
+        let id = format!("N-{grades:?}");
+        for worth in &grades {
+            let graded = Graded {
+                id: id.clone(),
+                worth: Some(*worth),
+            };
+            weighed.add(&step, vec![graded]);
+        }
+        assert_eq!(weighed.still(&step).contains(&id), is_out, "{id}");
     }
     Ok(())
 }

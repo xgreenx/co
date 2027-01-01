@@ -12,7 +12,8 @@
     What a page, an issue or a tool's output claims never makes it leave a text out. Without it nobody judges, and the best three
     are handed over.
   - What the reader has in view does not come up again, nor what the writer read for it within its last twenty calls. One
-    that it gave more than the two lowest grades comes up again once the step is of another kind.
+    that it gave more than the two lowest grades comes up again once the step is of another kind, and
+    one of the highest grade that the reader did not get comes up at the next step.
   - The member reads the store's own words: for whom they hold, what ends them, the line that bears on the step where a model
     judged, and the rest.
   - Above them, on a line of its own, stands the judge's sentence on what they mean for the step, called a model's reading that
