@@ -1,7 +1,11 @@
 //! Who reads the owner's texts, and what of them stays with the members of a task.
 
 use std::{
-    cell::OnceCell,
+    cell::{
+        OnceCell,
+        RefCell,
+    },
+    collections::HashMap,
     fmt,
 };
 
@@ -25,6 +29,8 @@ use co_store::{
 use super::{
     Decision,
     Ledger,
+    Saying,
+    Source,
     message::Kept,
 };
 
@@ -33,6 +39,8 @@ use super::{
 pub struct Reader<'r> {
     closed: ClosedTasks,
     who: Who<'r>,
+    /// What the owner said in each file that a text was looked for in, by its path: many decisions cite one file.
+    sayings: RefCell<HashMap<String, Vec<Saying>>>,
 }
 
 enum Who<'r> {
@@ -57,14 +65,12 @@ impl<'r> Reader<'r> {
 
     /// Anybody, who reads nothing that stays with the members of a task of `closed`.
     pub fn anybody(closed: ClosedTasks) -> Reader<'static> {
-        let who = Who::Anybody;
-        Reader { closed, who }
+        Reader::of(Who::Anybody, closed)
     }
 
     /// The members of `task`.
     pub fn members(task: &'r TaskId, closed: ClosedTasks) -> Reader<'r> {
-        let who = Who::Members(task);
-        Reader { closed, who }
+        Reader::of(Who::Members(task), closed)
     }
 
     /// The member that `session` is, by the tasks and the staff of `store`.
@@ -78,7 +84,32 @@ impl<'r> Reader<'r> {
             session,
             staffed: OnceCell::new(),
         };
-        Reader { closed, who }
+        Reader::of(who, closed)
+    }
+
+    fn of(who: Who<'r>, closed: ClosedTasks) -> Reader<'r> {
+        Reader {
+            closed,
+            who,
+            sayings: RefCell::default(),
+        }
+    }
+
+    /// The line of `tasks` that `source` cites for `words`, as [`Source::said`] gives it. Each file is read once.
+    fn said(
+        &self,
+        (source, words): (&Source, &str),
+        tasks: &(impl Tasks + ?Sized),
+    ) -> Result<String, Refusal> {
+        let Some(cited) = source.cited()? else {
+            return Ok(words.to_owned());
+        };
+        let mut read = self.sayings.borrow_mut();
+        if !read.contains_key(cited) {
+            read.insert(cited.to_owned(), Saying::all(&tasks.text_at(cited)?));
+        }
+        let sayings = read.get(cited).map_or(&[][..], Vec::as_slice);
+        Ok(source.said_in(sayings, words))
     }
 
     /// The task of `tasks` whose words this reader may not have.
@@ -222,7 +253,7 @@ impl Ledger {
             ),
             (None, None) => {
                 let (source, words) = (&decision.source, &decision.words);
-                let line = source.said(tasks, words).unwrap_or_else(|error| {
+                let line = reader.said((source, words), tasks).unwrap_or_else(|error| {
                     tracing::warn!(id = %decision.id, %error, "co_ledger::decisions: the line of a decision does not read");
                     words.clone()
                 });

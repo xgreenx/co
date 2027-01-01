@@ -1,11 +1,15 @@
 //! What a reader gets of the owner's texts behind a decision, and the one block that puts them before whoever works on a row.
 
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     error::Error,
 };
 
-use co_core::Build;
+use co_core::{
+    Build,
+    company::OWNER,
+};
 use co_fixtures::tasks::{
     TaskFolder,
     session,
@@ -25,12 +29,17 @@ use co_ledger::{
         Reach,
         Reader,
         RowName,
+        Source,
         Texts,
     },
 };
 use co_store::{
     stamp::UtcDay as _,
-    task::Tasks as _,
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::Tasks,
 };
 
 use crate::decisions::approvals;
@@ -323,5 +332,72 @@ fn what_was_pasted_stands_by_its_first_line() -> Outcome {
         "{told}"
     );
     assert!(told.contains("`co decision show P-0001`"), "{told}");
+    Ok(())
+}
+
+/// A store that remembers which files it was asked for.
+struct Asked<'s> {
+    store: &'s ReadStore,
+    paths: RefCell<Vec<String>>,
+}
+
+impl Tasks for Asked<'_> {
+    fn place(&self) -> String {
+        self.store.place()
+    }
+
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.paths.borrow_mut().push(path.to_owned());
+        self.store.read(path)
+    }
+
+    fn folders(&self) -> Result<BTreeSet<String>, StoreError> {
+        self.store.folders()
+    }
+
+    fn parts(&self, task_id: &str) -> Result<Vec<String>, StoreError> {
+        self.store.parts(task_id)
+    }
+}
+
+/// Breaks: read the intake once more for each decision that cites it; or give one decision the line of another.
+#[test]
+fn an_intake_that_many_decisions_cite_is_read_once() -> Outcome {
+    let shop = Shop::open()?;
+    let lines: String = (0..3)
+        .map(|n| format!("- **{OWNER}, 2026-12-17T09:0{n}Z, chat**: \"Sell {n}.\"\n"))
+        .collect();
+    std::fs::write(shop.folder.root().join("T-0001/intake.md"), lines)?;
+    let store = shop.folder.store();
+    for n in 0..3 {
+        let said = message(n, &format!("Sell {n}."))?;
+        let source =
+            Source::intake("T-0001", usize::try_from(n)? + 1).ok_or("no line")?;
+        shop.decide_with(
+            "T-0001",
+            (&said, &said.text),
+            of_task("T-0001", &[])?,
+            |draft| Draft {
+                source,
+                message: None,
+                ..draft
+            },
+        )?;
+    }
+    let asked = Asked {
+        store,
+        paths: RefCell::default(),
+    };
+    let ledger = Ledger::of(store)?;
+    let reader = Reader::anybody(Build::compiled().closed_tasks()?);
+    for n in 0..3 {
+        let id = format!("P-000{}", n + 1).parse()?;
+        let decision = ledger.recorded(id).ok_or("no such decision")?;
+        assert_eq!(
+            ledger.texts(decision, &asked, &reader).text,
+            format!("Sell {n}.")
+        );
+    }
+    assert_eq!(*asked.paths.borrow(), ["T-0001/intake.md"]);
     Ok(())
 }
