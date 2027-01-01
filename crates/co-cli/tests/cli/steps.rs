@@ -212,7 +212,7 @@ impl Desk {
     /// The member has the review seat of `url`, and nobody another one.
     fn reads(&self, url: Option<&str>) -> Outcome {
         let mut followed = BTreeMap::new();
-        for url in url {
+        if let Some(url) = url {
             let seat = r#"{"group":["developer"],"name":null,"since":"2026-12-20T10:00:00+00:00"}"#;
             let mut seat: OpenSeat = serde_json::from_str(seat)?;
             seat.to = Some(self.session.clone());
